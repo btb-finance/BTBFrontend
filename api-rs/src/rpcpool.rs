@@ -1,6 +1,7 @@
 //! Several public RPC nodes per chain instead of one: ranked by this server itself (speed and how far behind the
-//! newest block each is), with every call spread over the best three and moved to the next node on an error, a
-//! timeout or a rate limit; a node that fails rests for a minute. data/rpcs.json is the starting list (built from
+//! newest block each is). Calls go to the fastest node (warm connection, no batch waiting on a slow node) and move to
+//! the next on an error, a timeout or a rate limit; a node that fails rests for a minute, and for five minutes after
+//! that the chain spreads its calls over the best three. data/rpcs.json is the starting list (built from
 //! chainlist.org/rpcs.json: https, no API key, no tracking, checked for Multicall3 and getLogs); the server then
 //! refreshes it from chainlist every day by itself, adding new nodes that prove the right chain id and dropping
 //! ones that stopped answering, and re-ranks every 15 minutes.
@@ -26,7 +27,12 @@ struct Node {
 struct Pool {
     chains: Mutex<HashMap<i64, Vec<Node>>>,
     turn: AtomicUsize,
+    /// When each chain last hit a rate limit or a failing node: calls spread over several nodes for a while after.
+    strained: Mutex<HashMap<i64, Instant>>,
 }
+
+/// How long after a rate limit a chain keeps spreading its calls.
+const STRAIN: Duration = Duration::from_secs(300);
 
 fn candidates() -> &'static HashMap<i64, Vec<&'static str>> {
     static C: OnceLock<HashMap<i64, Vec<&'static str>>> = OnceLock::new();
@@ -43,6 +49,7 @@ fn pool() -> &'static Pool {
     P.get_or_init(|| Pool {
         chains: Mutex::new(candidates().iter().map(|(id, urls)| (*id, urls.iter().map(|u| Node { url: u, ms: 0, lag: 0, rest_until: None }).collect())).collect()),
         turn: AtomicUsize::new(0),
+        strained: Mutex::new(HashMap::new()),
     })
 }
 
@@ -55,7 +62,10 @@ fn order(chain: i64) -> Vec<&'static str> {
     let (awake, resting): (Vec<&Node>, Vec<&Node>) = nodes.iter().partition(|n| n.rest_until.map_or(true, |t| t <= now));
     let mut ranked: Vec<&Node> = awake;
     ranked.sort_by_key(|n| (n.lag > 20, if n.ms == 0 { u32::MAX } else { n.ms }));
-    let k = ranked.len().min(SPREAD).max(1);
+    // Normally every call goes to the fastest node: its connection stays warm and a batch never waits on a slower
+    // one. After a rate limit or a failure, the chain spreads over the best few for STRAIN.
+    let strained = p.strained.lock().unwrap().get(&chain).is_some_and(|t| t.elapsed() < STRAIN);
+    let k = if strained { ranked.len().min(SPREAD).max(1) } else { 1 };
     let start = p.turn.fetch_add(1, Ordering::Relaxed) % k;
     let mut out: Vec<&'static str> = Vec::new();
     for i in 0..ranked.len() {
@@ -67,6 +77,7 @@ fn order(chain: i64) -> Vec<&'static str> {
 }
 
 fn rest(chain: i64, url: &str) {
+    pool().strained.lock().unwrap().insert(chain, Instant::now());
     if let Some(nodes) = pool().chains.lock().unwrap().get_mut(&chain) {
         if let Some(n) = nodes.iter_mut().find(|n| n.url == url) {
             n.rest_until = Some(Instant::now() + REST);
@@ -116,9 +127,20 @@ pub async fn rank(http: &reqwest::Client) {
     let jobs: Vec<(i64, &'static str)> = pool().chains.lock().unwrap().iter().flat_map(|(id, nodes)| nodes.iter().map(move |n| (*id, n.url))).collect();
     let results = futures::future::join_all(jobs.into_iter().map(|(id, url)| async move {
         let t = Instant::now();
-        let r = http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] })).timeout(Duration::from_secs(6)).send().await;
+        // A small batch, the way BTB reads: a node that refuses batches (some answer one object, a 400, or "too many
+        // calls in batch") is only a last resort, since a refused batch falls back to one call at a time.
+        let batch = json!([
+            { "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] },
+            { "jsonrpc": "2.0", "id": 2, "method": "eth_chainId", "params": [] },
+            { "jsonrpc": "2.0", "id": 3, "method": "eth_getBalance", "params": ["0x0000000000000000000000000000000000000000", "latest"] }
+        ]);
+        let r = http.post(url).json(&batch).timeout(Duration::from_secs(6)).send().await;
         let block = match r {
-            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| u64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()),
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| {
+                let arr = v.as_array().filter(|a| a.len() == 3 && a.iter().all(|x| x.get("result").is_some()))?;
+                let b = arr.iter().find(|x| x["id"] == 1)?;
+                u64::from_str_radix(b["result"].as_str()?.trim_start_matches("0x"), 16).ok()
+            }),
             _ => None,
         };
         (id, url, block, t.elapsed().as_millis() as u32)
