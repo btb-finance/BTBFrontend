@@ -1,0 +1,250 @@
+//! Several public RPC nodes per chain instead of one: ranked by this server itself (speed and how far behind the
+//! newest block each is), with every call spread over the best three and moved to the next node on an error, a
+//! timeout or a rate limit; a node that fails rests for a minute. data/rpcs.json is the starting list (built from
+//! chainlist.org/rpcs.json: https, no API key, no tracking, checked for Multicall3 and getLogs); the server then
+//! refreshes it from chainlist every day by itself, adding new nodes that prove the right chain id and dropping
+//! ones that stopped answering, and re-ranks every 15 minutes.
+
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const SPREAD: usize = 3;
+/// Most nodes kept per chain; new ones from chainlist replace those that stopped answering.
+const MAX_PER_CHAIN: usize = 8;
+const REST: Duration = Duration::from_secs(60);
+
+struct Node {
+    url: &'static str,
+    ms: u32,
+    lag: u64,
+    rest_until: Option<Instant>,
+}
+
+struct Pool {
+    chains: Mutex<HashMap<i64, Vec<Node>>>,
+    turn: AtomicUsize,
+}
+
+fn candidates() -> &'static HashMap<i64, Vec<&'static str>> {
+    static C: OnceLock<HashMap<i64, Vec<&'static str>>> = OnceLock::new();
+    C.get_or_init(|| {
+        let raw: HashMap<String, Vec<String>> = serde_json::from_str(include_str!("../data/rpcs.json")).expect("rpcs.json");
+        raw.into_iter()
+            .filter_map(|(k, v)| Some((k.parse().ok()?, v.into_iter().map(|u| &*Box::leak(u.into_boxed_str())).collect())))
+            .collect()
+    })
+}
+
+fn pool() -> &'static Pool {
+    static P: OnceLock<Pool> = OnceLock::new();
+    P.get_or_init(|| Pool {
+        chains: Mutex::new(candidates().iter().map(|(id, urls)| (*id, urls.iter().map(|u| Node { url: u, ms: 0, lag: 0, rest_until: None }).collect())).collect()),
+        turn: AtomicUsize::new(0),
+    })
+}
+
+/// The nodes to try for one call, in order: the best three (ranked, not resting) rotated so calls spread, then the rest.
+fn order(chain: i64) -> Vec<&'static str> {
+    let now = Instant::now();
+    let p = pool();
+    let map = p.chains.lock().unwrap();
+    let Some(nodes) = map.get(&chain) else { return crate::txstatus::rpc_for(chain).into_iter().collect() };
+    let (awake, resting): (Vec<&Node>, Vec<&Node>) = nodes.iter().partition(|n| n.rest_until.map_or(true, |t| t <= now));
+    let mut ranked: Vec<&Node> = awake;
+    ranked.sort_by_key(|n| (n.lag > 20, if n.ms == 0 { u32::MAX } else { n.ms }));
+    let k = ranked.len().min(SPREAD).max(1);
+    let start = p.turn.fetch_add(1, Ordering::Relaxed) % k;
+    let mut out: Vec<&'static str> = Vec::new();
+    for i in 0..ranked.len() {
+        let idx = if i < k { (start + i) % k } else { i };
+        out.push(ranked[idx].url);
+    }
+    out.extend(resting.iter().map(|n| n.url));
+    out
+}
+
+fn rest(chain: i64, url: &str) {
+    if let Some(nodes) = pool().chains.lock().unwrap().get_mut(&chain) {
+        if let Some(n) = nodes.iter_mut().find(|n| n.url == url) {
+            n.rest_until = Some(Instant::now() + REST);
+        }
+    }
+}
+
+/// One JSON-RPC request (or a batch) to the chain, trying up to three nodes. Returns the node's whole JSON answer,
+/// so callers can read `result` or `error` themselves. A JSON-RPC error that is about the call (a revert) is
+/// returned as is; only transport failures, rate limits and server errors move on to the next node.
+pub async fn post(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
+    let mut last = String::from("no RPC for this chain");
+    for url in order(chain).into_iter().take(3) {
+        match http.post(url).json(body).timeout(timeout).send().await {
+            Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
+                last = format!("{url} answered {}", r.status());
+                rest(chain, url);
+            }
+            Ok(r) => match r.json::<Value>().await {
+                Ok(v) => {
+                    let msg = v["error"]["message"].as_str().unwrap_or("").to_lowercase();
+                    if msg.contains("rate") || msg.contains("limit exceeded") || msg.contains("too many") {
+                        last = format!("{url}: {msg}");
+                        rest(chain, url);
+                        continue;
+                    }
+                    return Ok(v);
+                }
+                Err(e) => {
+                    last = format!("{url}: {e}");
+                    rest(chain, url);
+                }
+            },
+            Err(e) => {
+                last = format!("{url}: {e}");
+                rest(chain, url);
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Re-ranks every chain's nodes: eth_blockNumber on each, timing the answer and comparing heights. Run at startup
+/// and every 15 minutes; a node that does not answer goes to the back.
+pub async fn rank(http: &reqwest::Client) {
+    // Every node the pool holds now (the seed list plus what chainlist added).
+    let jobs: Vec<(i64, &'static str)> = pool().chains.lock().unwrap().iter().flat_map(|(id, nodes)| nodes.iter().map(move |n| (*id, n.url))).collect();
+    let results = futures::future::join_all(jobs.into_iter().map(|(id, url)| async move {
+        let t = Instant::now();
+        let r = http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] })).timeout(Duration::from_secs(6)).send().await;
+        let block = match r {
+            Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| u64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()),
+            _ => None,
+        };
+        (id, url, block, t.elapsed().as_millis() as u32)
+    }))
+    .await;
+    let mut top: HashMap<i64, u64> = HashMap::new();
+    for (id, _, b, _) in &results {
+        if let Some(b) = b {
+            let e = top.entry(*id).or_insert(0);
+            *e = (*e).max(*b);
+        }
+    }
+    let mut map = pool().chains.lock().unwrap();
+    for (id, url, block, ms) in results {
+        if let Some(n) = map.get_mut(&id).and_then(|v| v.iter_mut().find(|n| n.url == url)) {
+            match block {
+                Some(b) => {
+                    n.ms = ms.max(1);
+                    n.lag = top.get(&id).copied().unwrap_or(b).saturating_sub(b);
+                }
+                None => {
+                    n.ms = u32::MAX;
+                    n.lag = u64::MAX;
+                }
+            }
+        }
+    }
+}
+
+/// Pulls chainlist.org's list and adds new public nodes for the chains BTB serves: https only, no API key in the
+/// URL, not marked as tracking, and only after the node answers eth_chainId with the right id. Nodes that did not
+/// answer the last ranking make room first. Returns how many were added.
+pub async fn refresh(http: &reqwest::Client) -> usize {
+    let Ok(r) = http.get("https://chainlist.org/rpcs.json").timeout(Duration::from_secs(30)).send().await else { return 0 };
+    let Ok(list) = r.json::<Vec<Value>>().await else { return 0 };
+    let served: Vec<i64> = pool().chains.lock().unwrap().keys().copied().collect();
+    let key_like = |u: &str| u.contains("${") || u.split(|c: char| !c.is_ascii_alphanumeric()).any(|w| w.len() >= 24 && w.chars().all(|c| c.is_ascii_hexdigit()));
+    let mut fresh: Vec<(i64, String)> = Vec::new();
+    for c in &list {
+        let Some(id) = c["chainId"].as_i64().filter(|id| served.contains(id)) else { continue };
+        let have: Vec<String> = pool().chains.lock().unwrap().get(&id).map(|v| v.iter().map(|n| n.url.trim_end_matches('/').to_string()).collect()).unwrap_or_default();
+        for e in c["rpc"].as_array().into_iter().flatten() {
+            let (url, tracking) = match e { Value::String(u) => (u.as_str(), ""), _ => (e["url"].as_str().unwrap_or(""), e["tracking"].as_str().unwrap_or("")) };
+            let u = url.trim_end_matches('/');
+            if u.starts_with("https://") && !key_like(u) && tracking != "yes" && !have.iter().any(|h| h == u) {
+                fresh.push((id, u.to_string()));
+            }
+        }
+    }
+    let checked = futures::future::join_all(fresh.into_iter().map(|(id, url)| async move {
+        let ok = match http.post(&url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": [] })).timeout(Duration::from_secs(6)).send().await {
+            Ok(r) => r.json::<Value>().await.ok().and_then(|v| i64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()) == Some(id),
+            Err(_) => false,
+        };
+        (id, url, ok)
+    }))
+    .await;
+    let mut added = 0;
+    let mut map = pool().chains.lock().unwrap();
+    for (id, url, ok) in checked {
+        let Some(nodes) = map.get_mut(&id) else { continue };
+        if !ok {
+            continue;
+        }
+        if nodes.len() >= MAX_PER_CHAIN {
+            // Make room only by dropping a node that did not answer the last ranking.
+            let Some(i) = nodes.iter().position(|n| n.ms == u32::MAX) else { continue };
+            nodes.remove(i);
+        }
+        nodes.push(Node { url: Box::leak(url.into_boxed_str()), ms: 0, lag: 0, rest_until: None });
+        added += 1;
+    }
+    added
+}
+
+/// Starts the background upkeep (call once at startup): rank now and every 15 minutes, refresh from chainlist
+/// every day (then rank the newcomers straight away).
+pub fn start(http: reqwest::Client) {
+    tokio::spawn(async move {
+        let mut last_refresh: Option<Instant> = None;
+        loop {
+            if last_refresh.map_or(true, |t| t.elapsed() >= Duration::from_secs(86_400)) {
+                // First rank the seed list so known-dead nodes are marked before chainlist adds replacements.
+                rank(&http).await;
+                let n = refresh(&http).await;
+                tracing::info!("rpc pool: {n} new nodes from chainlist");
+                last_refresh = Some(Instant::now());
+            }
+            rank(&http).await;
+            tokio::time::sleep(Duration::from_secs(900)).await;
+        }
+    });
+}
+
+/// The pool's current view, for /health and debugging: per chain, the nodes in ranked order with speed and lag.
+pub fn status() -> Value {
+    let map = pool().chains.lock().unwrap();
+    let mut out = serde_json::Map::new();
+    for (id, nodes) in map.iter() {
+        let mut v: Vec<&Node> = nodes.iter().collect();
+        v.sort_by_key(|n| (n.lag > 20, if n.ms == 0 { u32::MAX } else { n.ms }));
+        out.insert(id.to_string(), json!(v.iter().map(|n| json!({ "url": n.url, "ms": n.ms, "lag": n.lag, "resting": n.rest_until.map_or(false, |t| t > Instant::now()) })).collect::<Vec<_>>()));
+    }
+    Value::Object(out)
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    #[ignore]
+    async fn rank_live() {
+        let http = reqwest::Client::new();
+        super::rank(&http).await;
+        let t = std::time::Instant::now();
+        let added = super::refresh(&http).await;
+        println!("refresh from chainlist: {added} new nodes in {:?}", t.elapsed());
+        super::rank(&http).await;
+        let s = super::status();
+        for id in ["1", "8453", "4663", "56"] {
+            println!("{id}: {}", s[id].as_array().unwrap().iter().take(3).map(|n| format!("{} {}ms lag {}", n["url"].as_str().unwrap(), n["ms"], n["lag"])).collect::<Vec<_>>().join(" | "));
+        }
+        let t = std::time::Instant::now();
+        let mut ok = 0;
+        for _ in 0..30 {
+            if super::post(&http, 1, &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] }), std::time::Duration::from_secs(8)).await.is_ok() { ok += 1; }
+        }
+        println!("30 calls: {ok} ok in {:?}", t.elapsed());
+    }
+}

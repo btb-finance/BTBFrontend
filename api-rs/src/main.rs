@@ -15,6 +15,7 @@ mod overview;
 mod solana;
 mod portfolio;
 mod btb;
+mod rpcpool;
 mod tokens;
 mod launchpads;
 mod pumpmeta;
@@ -111,6 +112,7 @@ async fn run() {
     let upstream = std::env::var("UPSTREAM_URL").unwrap_or_else(|_| "https://btb.finance".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
     let http = reqwest::Client::builder().user_agent("btb-api/0.1").build().expect("http client");
+    rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), upstream, convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), upstream_tools: Arc::new(RwLock::new(None)) };
     // Old minute windows are dropped every few minutes so the table stays small.
     {

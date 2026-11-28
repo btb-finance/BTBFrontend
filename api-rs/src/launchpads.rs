@@ -146,15 +146,11 @@ pub(crate) fn eth(wei: u128) -> String {
 
 /// A dry run from the wallet: "passed", or "reverted" with the revert data so a custom error can be read.
 pub(crate) async fn simulate(http: &reqwest::Client, chain: i64, from: &str, to: &str, data: &str, value: u128) -> Value {
-    let Some(url) = swap::rpc_url(chain) else { return json!({ "status": "reverted", "reason": "no RPC for this chain" }) };
     let mut c = json!({ "from": from, "to": to, "data": data });
     if value > 0 {
         c["value"] = json!(format!("0x{value:x}"));
     }
-    let r: Result<Value, String> = async {
-        http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [c, "latest"] })).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())
-    }
-    .await;
+    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [c, "latest"] }), Duration::from_secs(20)).await;
     match r {
         Ok(v) if v.get("error").is_none() => json!({ "status": "passed", "result": v["result"] }),
         Ok(v) => {

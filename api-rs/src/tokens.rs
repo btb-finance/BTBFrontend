@@ -75,17 +75,7 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
 }
 
 async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {
-    let url = crate::swap::rpc_url(chain).ok_or("no RPC for this chain")?;
-    let v: Value = http
-        .post(url)
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }), Duration::from_secs(12)).await?;
     if let Some(e) = v.get("error") {
         return Err(e["message"].as_str().unwrap_or("rpc error").to_string());
     }

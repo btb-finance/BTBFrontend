@@ -163,7 +163,6 @@ fn as_f64(dec: &str, decimals: u32) -> f64 {
 /// eth_call for many (to, data) pairs on one chain: JSON-RPC batches of 40, one by one when a node refuses batches.
 /// Each answer is the hex result, or None when that call failed.
 async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) -> Result<Vec<Option<String>>, String> {
-    let url = crate::txstatus::rpc_for(chain).ok_or("no RPC")?;
     let mut out = vec![None; reqs.len()];
     for (ci, chunk) in reqs.chunks(40).enumerate() {
         let body: Vec<Value> = chunk
@@ -171,8 +170,7 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
             .enumerate()
             .map(|(i, (to, data))| json!({ "jsonrpc": "2.0", "id": i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
             .collect();
-        let r = http.post(url).json(&body).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
-        let v: Value = r.json().await.map_err(|e| e.to_string())?;
+        let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(15)).await?;
         if let Some(arr) = v.as_array() {
             for x in arr {
                 if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) {
@@ -184,18 +182,7 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
         } else {
             // No batch support: ask one at a time, a few in flight.
             let single = join_all(chunk.iter().map(|(to, data)| async move {
-                let r: Option<Value> = async {
-                    http.post(url)
-                        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
-                        .timeout(Duration::from_secs(12))
-                        .send()
-                        .await
-                        .ok()?
-                        .json()
-                        .await
-                        .ok()
-                }
-                .await;
+                let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }), Duration::from_secs(12)).await.ok();
                 r.and_then(|v| v["result"].as_str().filter(|s| s.len() > 2).map(String::from))
             }))
             .await;

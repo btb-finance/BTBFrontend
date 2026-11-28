@@ -60,11 +60,7 @@ async fn symbol(http: &reqwest::Client, chain: i64, token: &str) -> String {
     swap::eth_call(http, chain, token, "0x95d89b41", None).await.ok().and_then(|h| swap::decode_string(&h)).unwrap_or_else(|| "?".into())
 }
 async fn native_balance(http: &reqwest::Client, chain: i64, owner: &str) -> u128 {
-    let Some(url) = swap::rpc_url(chain) else { return 0 };
-    let r: Option<Value> = async {
-        http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [owner, "latest"] })).timeout(Duration::from_secs(12)).send().await.ok()?.json().await.ok()
-    }
-    .await;
+    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [owner, "latest"] }), Duration::from_secs(12)).await.ok();
     r.and_then(|v| v["result"].as_str().map(hex_u128)).unwrap_or(0)
 }
 fn approve_data(spender: &str, amount: u128) -> String {
@@ -76,23 +72,11 @@ async fn simulate(http: &reqwest::Client, chain: i64, from: &str, to: &str, data
     if let Some(b) = blocked_by {
         return json!({ "status": "skipped", "reason": b });
     }
-    let Some(url) = swap::rpc_url(chain) else { return json!({ "status": "reverted", "reason": "no RPC for this chain" }) };
     let mut call = json!({ "from": from, "to": to, "data": data });
     if value > 0 {
         call["value"] = json!(format!("0x{value:x}"));
     }
-    let r: Result<Value, String> = async {
-        http.post(url)
-            .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] }))
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?
-            .json()
-            .await
-            .map_err(|e| e.to_string())
-    }
-    .await;
+    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] }), Duration::from_secs(15)).await;
     let reason = match r {
         Ok(v) if v.get("error").is_none() => return json!({ "status": "passed" }),
         Ok(v) => {
