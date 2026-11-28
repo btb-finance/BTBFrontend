@@ -73,9 +73,16 @@ fn sol_nodes(method: &str) -> Vec<String> {
     let awake = pick.iter().filter(|u| !resting(u)).count().max(1);
     let k = awake.min(3);
     let start = TURN.fetch_add(1, Ordering::Relaxed) % k;
-    let mut out: Vec<String> = std::env::var("SOLANA_RPC_URL").ok().filter(|s| !s.trim().is_empty()).into_iter().collect();
+    let mut out: Vec<String> = crate::keys::get("SOLANA_RPC_URL").into_iter().collect();
+
     for i in 0..pick.len() {
         out.push(pick[if i < k { (start + i) % k } else { i }].to_string());
+    }
+    // Alchemy (ALCHEMY_KEY, limited free tier): last resort for the heavy methods only, after the free full nodes.
+    if heavy {
+        if let Some(k) = crate::keys::get("ALCHEMY_KEY") {
+            out.push(format!("https://solana-mainnet.g.alchemy.com/v2/{}", k.trim()));
+        }
     }
     out
 }
@@ -107,7 +114,7 @@ pub async fn sol_rank(http: &reqwest::Client) {
 async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let mut last = String::from("no Solana RPC answered");
-    for url in sol_nodes(method).into_iter().take(3) {
+    for url in sol_nodes(method).into_iter().take(4) {
         let v: Value = match http.post(&url).json(&body).timeout(Duration::from_secs(12)).send().await {
             Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() || r.status().as_u16() == 403 => {
                 last = format!("Solana RPC answered {}", r.status());
