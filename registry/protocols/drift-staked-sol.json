@@ -1,0 +1,114 @@
+{
+  "name": "Drift Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Liquid staking token for SOL built by Drift and run on Sanctum's stake pool. dSOL is a standard SPL token that appreciates against SOL as rewards accrue. An agent can hold, transfer and read the supply of dSOL, and can buy or sell it through swaps.",
+  "website": "https://app.drift.trade",
+  "docs": "https://sanctum.so/blog/introducing-dsol-drift-protocol-liquid-staking-token",
+  "defillama": "https://defillama.com/protocol/drift-staked-sol",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+      "name": "SanctumSpl stake pool program (dSOL pool program)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "9mhGNSPArRMHpLDMSmxAvuoizBqtBGqYdT8WGuqgxNdn",
+      "name": "dSOL stake pool account",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "Dso1bDeDjCQxTrWHqUUi63oBvV7Mdm6WaobLbQ7gnPQ",
+      "name": "dSOL token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of dSOL between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "approve(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Delegate an amount of dSOL to a spender token account."
+        },
+        {
+          "signature": "burn(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn dSOL from a token account owned by the signer."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total dSOL supply and decimals from the mint account."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Buy dSOL with SOL",
+      "how": "swap SOL for dSOL on Sanctum (app.sanctum.so), which deposits into the pool; the on-chain instruction for a direct deposit was not read"
+    },
+    {
+      "name": "migrate-stake",
+      "description": "Move an active stake account into dSOL",
+      "how": "use the Migrate tab at app.sanctum.so/migrate, which delegates to the Drift Validator"
+    },
+    {
+      "name": "hold-dsol",
+      "description": "Hold and transfer dSOL",
+      "how": "SPL Token transfer or transferChecked of mint Dso1bDeDjCQxTrWHqUUi63oBvV7Mdm6WaobLbQ7gnPQ between token accounts"
+    },
+    {
+      "name": "check-pool",
+      "description": "Read pool and supply",
+      "how": "read pool account 9mhGNSPArRMHpLDMSmxAvuoizBqtBGqYdT8WGuqgxNdn and getTokenSupply on the dSOL mint"
+    }
+  ],
+  "risks": [
+    "The Drift Validator charges a 10% commission, per Sanctum's launch post. Migrated stake earns rewards after that commission.",
+    "The pool program is Sanctum's build of the SPL stake pool, and its instruction set was not read. Do not assume SPL instruction names.",
+    "Unstake and fee details were not confirmed from an official page. Check on Sanctum before acting.",
+    "Swap prices on DEXs can differ from the pool rate. Use the pool rate for accounting."
+  ],
+  "notes": "The pool program (SP12tWFx... , listed as SanctumSpl), the pool account and the dSOL mint come from Sanctum's LST registry, and were checked on mainnet. The pool account is owned by the SP12 program, and the pool-mint field inside the pool account decodes to the dSOL mint. The program account is executable. Drift's own docs were not found, and Sanctum's launch post gives the mint only as an explorer link.",
+  "sources": [
+    "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "https://sanctum.so/blog/introducing-dsol-drift-protocol-liquid-staking-token",
+    "https://api.llama.fi/protocol/drift-staked-sol",
+    "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "drift-staked-sol"
+}

@@ -1,0 +1,197 @@
+{
+  "slug": "curvance",
+  "name": "Curvance",
+  "category": "Lending",
+  "description": "Isolated lending markets on Monad. Each market pairs a borrowable cToken (lend and borrow) with collateral cTokens. Lend to earn interest, post collateral, borrow, repay, and withdraw. A 20 minute hold period applies after sensitive actions.",
+  "website": "https://curvance.com",
+  "docs": "https://docs.curvance.com",
+  "defillama": "https://defillama.com/protocol/curvance",
+  "chains": [
+    "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "monad",
+      "chainId": 143,
+      "address": "0xa6A2A92F126b79Ee0804845ee6B52899b4491093",
+      "name": "MarketManager (WMON | USDC market)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "statusOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns three values for an account: total collateral value, maximum debt it can take on, and current debt value (the docs do not state a unit, so check the market before relying on it)."
+        },
+        {
+          "signature": "isListed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if a cToken is listed in this market manager."
+        },
+        {
+          "signature": "actionsPaused(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns three pause flags for a cToken. The first is the mint pause flag, and the docs use it to check whether deposits are open."
+        }
+      ]
+    },
+    {
+      "chain": "monad",
+      "chainId": 143,
+      "address": "0x8EE9FC28B8Da872c38A496e9dDB9700bb7261774",
+      "name": "cUSDC (borrowable, WMON | USDC market)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Lend USDC and receive cUSDC shares. Arguments: assets (USDC amount, 6 decimals), receiver. Approve this cUSDC address to spend the USDC first. Check maxDeposit and previewDeposit first."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact USDC amount. Arguments: assets, receiver, owner. Owner is the account whose shares are burned (your own address for your own position)."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn cUSDC shares and receive USDC. Arguments: shares, receiver, owner. Use it for a redeem-all."
+        },
+        {
+          "signature": "borrow(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow USDC against posted collateral. Arguments: assets (USDC, 6 decimals), receiver. Starts the 20 minute hold period. No approval is needed."
+        },
+        {
+          "signature": "repay(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay your own USDC debt. Argument: assets. Approve this cUSDC address to spend the USDC first. Use the projected debt for a full repay."
+        },
+        {
+          "signature": "repayFor(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt owned by another account. Arguments: assets, owner. Approve this cUSDC address first."
+        },
+        {
+          "signature": "debtBalance(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current debt of an account, in the debt token's smallest unit."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares you would receive for a deposit. Based on the last accrued exchange rate, so it can be slightly off."
+        }
+      ]
+    },
+    {
+      "chain": "monad",
+      "chainId": 143,
+      "address": "0x1e240E30E51491546deC3aF16B0b4EAC8Dd110D4",
+      "name": "cWMON (collateral, WMON | USDC market)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "depositAsCollateral(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit WMON and post it as collateral in one call. Arguments: assets (WMON amount in wei), receiver. Approve this cWMON address to spend WMON first."
+        },
+        {
+          "signature": "postCollateral(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Post shares you already hold as collateral. Argument: shares."
+        },
+        {
+          "signature": "removeCollateral(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Un-post collateral shares. Argument: shares. Reverts if the account would become under-collateralized or is inside the hold period."
+        },
+        {
+          "signature": "collateralPosted(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares an account has posted as collateral in this cToken."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "lend-usdc",
+      "description": "Lend USDC to earn interest",
+      "how": "approve cUSDC to spend USDC, then cUSDC.deposit(amount, user); check maxDeposit and previewDeposit first"
+    },
+    {
+      "name": "withdraw-usdc",
+      "description": "Withdraw lent USDC",
+      "how": "cUSDC.withdraw(amount, user, user) for an amount, or cUSDC.redeem(shares, user, user) for everything"
+    },
+    {
+      "name": "post-collateral",
+      "description": "Use WMON as collateral",
+      "how": "approve cWMON to spend WMON, then cWMON.depositAsCollateral(amount, user)"
+    },
+    {
+      "name": "borrow-usdc",
+      "description": "Borrow USDC against collateral",
+      "how": "check MarketManager.statusOf(user), then cUSDC.borrow(amount, user); the 20 minute hold period starts"
+    },
+    {
+      "name": "repay-usdc",
+      "description": "Repay USDC debt",
+      "how": "approve cUSDC to spend USDC, then cUSDC.repay(amount); use debtBalance plus a buffer for a full repay"
+    },
+    {
+      "name": "check-position",
+      "description": "Read collateral, capacity and debt",
+      "how": "MarketManager.statusOf(user) returns collateral value, max debt and current debt"
+    }
+  ],
+  "risks": [
+    "Markets are isolated. Each market has its own collateral and debt, so a problem in one market does not pool with another.",
+    "A 20 minute hold period applies after borrowing and other sensitive actions. Repaying, transfers, and some withdrawals are blocked during it.",
+    "Borrows must meet a minimum loan size, and partial repayments cannot leave a debt below it.",
+    "Liquidations can leave bad debt, which is socialized to lenders through the exchange rate.",
+    "Each cToken can be paused, and pause flags are checked with actionsPaused.",
+    "Delegation lets another address post or remove your collateral. Only approve addresses you trust.",
+    "Prices come from oracle adaptors. Oracle problems affect borrowing limits and liquidations."
+  ],
+  "notes": "Monad mainnet only (chain id 143). Addresses come from the Monad contract-addresses page in Curvance's docs. The WMON | USDC market is shown here. Each address returned eth_getCode on Monad. None of the contracts is verified on Sourcify, so the signatures come from the Curvance developer docs (cToken, BorrowableCToken, Market Manager and the quick-start guides). Other markets, the SimplePositionManager, zappers, and the Earn vaults are not included. The docs list 0xa6A2... as the MarketManager for this market; each market has its own manager.",
+  "sources": [
+    "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+    "https://docs.curvance.com/app/developer-docs/lending-protocol/ctoken.md",
+    "https://docs.curvance.com/app/developer-docs/lending-protocol/borrowablectoken.md",
+    "https://docs.curvance.com/app/developer-docs/lending-protocol/market-manager.md",
+    "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/lend-assets.md",
+    "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/withdraw.md",
+    "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/collateralize.md",
+    "https://docs.curvance.com/app/developer-docs/quick-start-guides/borrowing-and-repayment/borrow.md",
+    "https://docs.curvance.com/app/developer-docs/quick-start-guides/borrowing-and-repayment/repaying-debt.md",
+    "https://docs.curvance.com/app/llms.txt",
+    "https://rpc.monad.xyz",
+    "https://api.llama.fi/protocol/curvance"
+  ],
+  "researchedAt": "2026-11-28"
+}

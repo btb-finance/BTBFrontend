@@ -1,0 +1,64 @@
+{
+  "slug": "theo",
+  "name": "Theo Network (thUSD and thBILL)",
+  "category": "RWA",
+  "description": "Yield-bearing stablecoin thUSD, backed by thBILL (tokenized U.S. Treasury exposure) and a hedged physical-gold carry strategy. Holders can stake thUSD into sthUSD to receive the yield. An agent can hold thUSD, or stake and unstake it through sthUSD.",
+  "website": "https://app.theo.xyz",
+  "docs": "https://docs.theo.xyz",
+  "defillama": "https://defillama.com/protocol/theo-network-thusd",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xa3fE5c7596024E6811E14F029937D5bd8Ae485b3",
+      "name": "thUSD",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.theo.xyz/resources/addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xA808Bc9775cb41c52C7842f8b50427fE7A770326",
+      "name": "sthUSD (staked thUSD)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.theo.xyz/developers/deployed-addresses.md",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "hold",
+      "description": "Hold thUSD",
+      "how": "read thUSD balances with balanceOf on 0xa3fE5c7596024E6811E14F029937D5bd8Ae485b3 on Ethereum"
+    },
+    {
+      "name": "stake",
+      "description": "Stake thUSD into sthUSD to earn yield",
+      "how": "approve sthUSD (0xA808Bc9775cb41c52C7842f8b50427fE7A770326) for the thUSD amount, then call its deposit function. The sthUSD ABI could not be verified, so confirm the function and its arguments on Etherscan before sending."
+    }
+  ],
+  "risks": [
+    "Both contracts are ERC-1967 proxies, so the implementation can be upgraded. Theo can change the code behind these addresses.",
+    "The backing includes a physical-gold carry strategy and Treasury exposure through thBILL. Yield and peg depend on those strategies and on custody and redemption.",
+    "A different project called Tharwa uses thUSD and sthUSD names with different contracts. Do not use Tharwa addresses for Theo.",
+    "Neither contract's ABI was verified on Sourcify, so no function signatures are listed."
+  ],
+  "notes": "thUSD and sthUSD addresses come from Theo's official deployed addresses pages (docs.theo.xyz/resources/addresses and docs.theo.xyz/developers/deployed-addresses.md). The docs site returned HTTP 403 to my fetch tool, so the addresses were taken from search excerpts of those pages and cross-checked against the Theo Trust Center (trust.theo.xyz), which shows the same sthUSD address. Both addresses have code on Ethereum (eth_getCode returns a short proxy). thBILL's Ethereum address was not found in the sources and is left out. The DefiLlama entry is theo-network-thusd, which covers thUSD. Check the docs for the thBILL address and the sthUSD function list.",
+  "sources": [
+    "https://docs.theo.xyz/resources/addresses",
+    "https://docs.theo.xyz/developers/deployed-addresses.md",
+    "https://docs.theo.xyz/products/thusd.md",
+    "https://trust.theo.xyz",
+    "https://api.llama.fi/protocol/theo-network-thusd"
+  ],
+  "researchedAt": "2026-11-28"
+}

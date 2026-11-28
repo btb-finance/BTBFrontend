@@ -1,0 +1,119 @@
+{
+  "slug": "bybit-staked-sol",
+  "name": "Bybit Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Bybit's liquid staking token for SOL on Solana, bbSOL, issued through a SanctumSpl stake pool. bbSOL is a standard SPL token that rises against SOL as staking rewards accrue. An agent can hold, transfer and read the supply of bbSOL, and can deposit SOL into the pool or withdraw it.",
+  "website": "https://www.bybit.com/en/web3/staking/BybitSOL",
+  "docs": "https://www.bybit.com/en/learn/web3/what-is-bbsol",
+  "defillama": "https://defillama.com/protocol/bybit-staked-sol",
+  "chains": ["solana"],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "2aMLkB5p5gVvCwKkdSo5eZAL1WwhZbxezQr1wxiynRhq",
+      "name": "bbSOL stake pool account",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://api.mainnet-beta.solana.com",
+      "keyFunctions": [
+        {
+          "signature": "DepositSol(u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: deposit SOL into the bbSOL pool reserve and mint bbSOL at the current pool ratio. Argument: lamports to deposit."
+        },
+        {
+          "signature": "DepositSolWithSlippage",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: same as DepositSol but fails if fewer than the minimum bbSOL is minted."
+        },
+        {
+          "signature": "WithdrawSol(u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: burn bbSOL and withdraw SOL from the reserve. Argument: bbSOL amount to burn."
+        },
+        {
+          "signature": "WithdrawSolWithSlippage",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: same as WithdrawSol but fails if less than the minimum lamports are returned."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B",
+      "name": "bbSOL token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://api.mainnet-beta.solana.com",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of bbSOL between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total bbSOL supply and decimals from the mint account."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+      "name": "SanctumSpl stake pool program",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Stake SOL for bbSOL",
+      "how": "call DepositSol(lamports) on pool account 2aMLkB5p5gVvCwKkdSo5eZAL1WwhZbxezQr1wxiynRhq, or DepositSolWithSlippage to set a minimum output"
+    },
+    {
+      "name": "unstake",
+      "description": "Redeem bbSOL for SOL",
+      "how": "call WithdrawSol(amount) on the pool account, or WithdrawSolWithSlippage; the withdrawal depends on the reserve holding enough SOL"
+    },
+    {
+      "name": "hold-bbsol",
+      "description": "Hold and transfer bbSOL",
+      "how": "SPL Token transfer or transferChecked of mint Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B between token accounts"
+    }
+  ],
+  "risks": [
+    "bbSOL is worth more SOL over time, so its price in SOL rises slowly. Use the pool ratio for accounting, not the DEX price.",
+    "Instant exits through DEX swaps can cost price impact. Direct withdrawals depend on the pool reserve.",
+    "Pool management and fees are set by the pool manager. Check the current fee terms on Bybit's pages before large deposits."
+  ],
+  "notes": "Pool account and mint were read on-chain. The pool account is owned by the SanctumSpl program (SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY), and its pool_mint field equals the bbSOL mint. Bybit and Sanctum pages that list bbSOL addresses could not be read during this research, so the pool and mint are not yet confirmed against an official page. The mint is also listed on third-party explorers. Re-check against Bybit's official pages when possible. Instruction names follow the SanctumSpl program interface.",
+  "sources": [
+    "https://api.mainnet-beta.solana.com",
+    "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+    "https://www.bybit.com/en/learn/web3/what-is-bbsol",
+    "https://api.llama.fi/protocol/bybit-staked-sol"
+  ],
+  "researchedAt": "2026-11-28"
+}

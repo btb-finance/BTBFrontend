@@ -1,0 +1,482 @@
+{
+  "slug": "harvest-finance",
+  "name": "Harvest Finance",
+  "category": "Yield Aggregator",
+  "description": "Yield vaults run by Harvest. Autopilot vaults on Base are ERC-4626 vaults: deposit USDC, WETH, EURC or cbBTC, and Harvest allocates across yield markets. Withdraw or redeem shares at any time, subject to available liquidity.",
+  "website": "https://harvest.finance",
+  "docs": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md",
+  "defillama": "https://defillama.com/protocol/harvest-finance",
+  "chains": [
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x0d877Dc7C8Fa3aD980DfDb18B48eC9F8768359C4",
+      "name": "Autopilot USDC vault (bAutopilot_USDC)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+        },
+        {
+          "signature": "mint(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total underlying held by the vault across its allocations."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying value of a share amount at the current price."
+        },
+        {
+          "signature": "convertToShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares worth a given underlying amount at the current price."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of the given assets would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets a redemption of the given shares would return now."
+        },
+        {
+          "signature": "previewWithdraw(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that would be burned to withdraw the given assets now."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most shares the owner can redeem right now."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+        },
+        {
+          "signature": "execute((address,bytes)[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x7872893e528Fe2c0829e405960db5B742112aa97",
+      "name": "Autopilot WETH vault (bAutopilot_wETH)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+        },
+        {
+          "signature": "mint(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total underlying held by the vault across its allocations."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying value of a share amount at the current price."
+        },
+        {
+          "signature": "convertToShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares worth a given underlying amount at the current price."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of the given assets would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets a redemption of the given shares would return now."
+        },
+        {
+          "signature": "previewWithdraw(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that would be burned to withdraw the given assets now."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most shares the owner can redeem right now."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+        },
+        {
+          "signature": "execute((address,bytes)[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x180493090667A35D8511Be743835dAD8715d33be",
+      "name": "Autopilot EURC vault (bAutopilot_EURC)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+        },
+        {
+          "signature": "mint(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total underlying held by the vault across its allocations."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying value of a share amount at the current price."
+        },
+        {
+          "signature": "convertToShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares worth a given underlying amount at the current price."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of the given assets would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets a redemption of the given shares would return now."
+        },
+        {
+          "signature": "previewWithdraw(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that would be burned to withdraw the given assets now."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most shares the owner can redeem right now."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+        },
+        {
+          "signature": "execute((address,bytes)[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x31A421271414641cb5063B71594b642D2666dB6B",
+      "name": "Autopilot cbBTC vault (bAutopilot_cbBTC)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+        },
+        {
+          "signature": "mint(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total underlying held by the vault across its allocations."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying value of a share amount at the current price."
+        },
+        {
+          "signature": "convertToShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares worth a given underlying amount at the current price."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of the given assets would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets a redemption of the given shares would return now."
+        },
+        {
+          "signature": "previewWithdraw(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that would be burned to withdraw the given assets now."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most shares the owner can redeem right now."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+        },
+        {
+          "signature": "execute((address,bytes)[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Harvest vaults API",
+      "url": "https://api.harvest.finance/vaults",
+      "auth": "api-key",
+      "use": "All Harvest vaults with APYs and TVL, used by the Autopilot app. Needs a key sent as the key query parameter (ask Harvest for one; it is not published here). The on-chain values (totalAssets, convertToAssets) do not need it.",
+      "source": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md"
+    },
+    {
+      "name": "Harvest pools and APY (internal)",
+      "url": "https://api-ui.harvest.finance/pools",
+      "auth": "api-key",
+      "use": "Pools with APYs and TVL for the Harvest front end. Key required, as for /vaults.",
+      "source": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md"
+    }
+  ],
+  "actions": [
+    {
+      "name": "deposit",
+      "description": "Deposit an asset into an Autopilot vault",
+      "how": "approve the vault for asset() by the amount, then deposit(amount, you). Receive vault shares (balanceOf)."
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw by amount or exit fully",
+      "how": "withdraw(assets, you, you) for an amount, or redeem(shares, you, you) for all shares (shares = balanceOf(you)). Check maxWithdraw(you) or maxRedeem(you) first."
+    },
+    {
+      "name": "check-position",
+      "description": "Value a position in the asset",
+      "how": "convertToAssets(balanceOf(you)) gives the underlying amount, using the vault's own decimals for the shares."
+    },
+    {
+      "name": "preview",
+      "description": "Preview a deposit or exit before sending",
+      "how": "previewDeposit(assets), previewRedeem(shares) or previewWithdraw(assets) return the expected amounts at the current price."
+    }
+  ],
+  "risks": [
+    "Harvest's manager allocates vault funds across lending and yield markets with execute(). Losses or failures in those markets reduce the share price.",
+    "Withdrawals are limited by liquidity in the allocations. Check maxWithdraw and maxRedeem, since a large exit can be partly blocked.",
+    "Share decimals differ from the asset decimals (for example 8 share decimals for USDC). Always use decimals() and convertToAssets rather than assuming a 1:1 ratio.",
+    "The API endpoints need a key issued by Harvest, and the vault set can change. Read the current vault list from the app's source or the API before depositing.",
+    "Harvest's original Ethereum V1 vaults (fUSDC, fWETH and others) come from an older README. Their current status was not checked on chain, so they are not listed as active."
+  ],
+  "notes": "Harvest's current product on this list is Autopilot: four ERC-4626 vaults on Base (USDC, WETH, EURC, cbBTC). Each vault address comes from the official harvestfi/harvest-autopilot-miniapp constants file, and each was checked on chain (the asset() call matches the token in that file, and the Sourcify ABI is ERC-4626). The largest vault is bAutopilot_USDC (about 680,000 USDC of assets at research time). There is no per-pool factory for Autopilot; each vault is a single contract. The original Harvest V1 vaults (Vault.sol, a Solidity 0.5.16 proxy created by VaultFactory.createVault, which is governance-only) are documented in the harvest-finance/harvest README on Ethereum (for example fUSDC 0xf0358e8c3CD5Fa238a29301d0bEa3D63A17bEdBE, fWETH 0xFE09e53A81Fe2808bc493ea64319109B5bAa573e). That README is older than the Autopilot product, so the V1 vaults are not listed as active. The V1 vault interface is deposit(uint256), withdraw(uint256 numberOfShares), getPricePerFullShare() and underlying(). Harvest's mainnet deployer, harvester and other operational addresses are in the same README. Autopilot chains: Base only in the sources used here, although DefiLlama lists Harvest on Ethereum, Arbitrum, Polygon and zkSync Era as well.",
+  "sources": [
+    "https://github.com/harvestfi/harvest-autopilot-miniapp",
+    "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+    "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/app/api/vaults/route.ts",
+    "https://sourcify.dev/server/v2/contract/8453/0x0d877Dc7C8Fa3aD980DfDb18B48eC9F8768359C4?fields=abi",
+    "https://github.com/harvest-finance/harvest",
+    "https://github.com/harvest-finance/harvest/blob/master/README.md",
+    "https://github.com/harvest-finance/harvest/blob/master/contracts/Vault.sol",
+    "https://github.com/harvest-finance/harvest/blob/master/contracts/VaultFactory.sol",
+    "https://github.com/harvest-finance/harvest-api",
+    "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md",
+    "https://github.com/harvest-finance/harvest-api/blob/master/docs/integration.md",
+    "https://harvest.finance",
+    "https://api.llama.fi/protocol/harvest-finance"
+  ],
+  "researchedAt": "2026-11-28"
+}

@@ -1,0 +1,102 @@
+{
+  "name": "Marinade Native",
+  "category": "Staking",
+  "description": "Marinade's native staking product. Users keep their SOL in their own Solana stake accounts, and Marinade is set as the stake authority so it can manage delegation. No token is issued. An agent can create a Marinade Native stake account, migrate an existing one, request an unstake, and read rewards with the SDK.",
+  "website": "https://marinade.finance",
+  "docs": "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+  "defillama": "https://defillama.com/protocol/marinade-native",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "mnspJQyF1KdDEs5c6YJPocYdY1esBgVQFufM2dY9oDk",
+      "name": "Marinade Native Staking Proxy program",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+      "keyFunctions": [
+        {
+          "signature": "buildCreateAuthorizedStakeInstructions(user, amount)",
+          "kind": "write",
+          "payable": false,
+          "description": "SDK builder. Creates a new stake account funded with amount lamports, with Marinade set as stake authority. The new stake account keypair must also sign. The SOL is staked from the signer's wallet."
+        },
+        {
+          "signature": "buildAuthorizeInstructions(user, stakeAccounts)",
+          "kind": "write",
+          "payable": false,
+          "description": "SDK builder. Migrates existing stake accounts by changing their stake authority to Marinade. Each account must be active and owned by the user."
+        },
+        {
+          "signature": "initPrepareForRevoke(user, amount)",
+          "kind": "write",
+          "payable": false,
+          "description": "SDK builder for the first unstake step. Pays the flat unstake fee from the user's wallet and returns the message to sign for the second step."
+        },
+        {
+          "signature": "callPrepareForRevoke(user, signature, amount)",
+          "kind": "write",
+          "payable": false,
+          "description": "SDK builder for the second unstake step. Submits the signed message from initPrepareForRevoke so Marinade starts deactivating the user's stake accounts."
+        },
+        {
+          "signature": "buildRevokeInstructions(user, stakeAccounts)",
+          "kind": "write",
+          "payable": false,
+          "description": "SDK builder. Returns the instructions that finish the unstake for the given stake accounts so they can be merged and withdrawn after the epoch."
+        },
+        {
+          "signature": "fetchRewards(user)",
+          "kind": "read",
+          "payable": false,
+          "description": "SDK call that reads the rewards accrued on a user's Marinade Native stake accounts."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake-native",
+      "description": "Stake SOL natively through Marinade",
+      "how": "buildCreateAuthorizedStakeInstructions(user, lamports), sign with the new stake keypair and the user wallet, then send"
+    },
+    {
+      "name": "migrate-stake",
+      "description": "Move an existing stake account to Marinade Native",
+      "how": "buildAuthorizeInstructions(user, [stakeAccount]) changes the stake authority to Marinade"
+    },
+    {
+      "name": "unstake-native",
+      "description": "Request unstake of Marinade Native stake",
+      "how": "initPrepareForRevoke, then callPrepareForRevoke with the signed message, then buildRevokeInstructions after the epoch; withdraw the merged stake account"
+    },
+    {
+      "name": "check-rewards",
+      "description": "Read rewards on Native stake",
+      "how": "fetchRewards(user) through the SDK"
+    }
+  ],
+  "risks": [
+    "Unstaking has a flat fee and takes effect after the epoch, when the stake is deactivated and merged.",
+    "Marinade Native uses stake authorities that are program-derived addresses. Marinade governance can change which authorities are used, per the docs.",
+    "Positions split across Max Yield, Select and Recipe stake authorities. Filtering on one authority misses the others, per the docs.",
+    "Native stake is not liquid. There is no token, so the position cannot be traded while it is staked."
+  ],
+  "notes": "The program ID mnspJQyF1KdDEs5c6YJPocYdY1esBgVQFufM2dY9oDk is executable on mainnet. Marinade's developer page also lists a Native Staking program ID NAtiSToLkRkBhxFGcFVJg1Nby8RRLC6qKvjwM4zs5gC, but that account does not exist on mainnet, so it is left out. keyFunctions are the SDK builder names from @marinade.finance/native-staking-sdk (version 2.0.0), not raw Solana instruction names. Stake authority addresses for Max Yield (stWirqFCf2Uts1JBL1Jsd3r6VBWhgnpdPxCTe1MFjrq), Select (STNi1NHDUi6Hvibvonawgze8fM83PFLeJhuGMEXyGps) and exit authority (ex9CfkBZZd6Nv9XdnoDmmB45ymbu4arXVk7g5pWnt3N) come from the docs page. They are not in contracts because they are authorities, and the set grows over time. The source repository linked from npm (marinade-finance/native-staking) was not reachable.",
+  "sources": [
+    "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+    "https://docs.marinade.finance/developers/contract-addresses",
+    "https://unpkg.com/@marinade.finance/native-staking-sdk@2.0.0/README.md",
+    "https://registry.npmjs.org/@marinade.finance/native-staking-sdk/latest",
+    "https://api.llama.fi/protocol/marinade-native",
+    "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "marinade-native"
+}

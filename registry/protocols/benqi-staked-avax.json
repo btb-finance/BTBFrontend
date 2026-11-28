@@ -1,0 +1,140 @@
+{
+  "slug": "benqi-staked-avax",
+  "name": "Benqi Staked AVAX (sAVAX)",
+  "category": "Liquid Staking",
+  "description": "Liquid staking on Avalanche. An agent can stake AVAX to receive sAVAX, which accrues staking rewards through its exchange rate. To exit, it requests an unlock, waits out the cooldown, and then redeems the AVAX.",
+  "website": "https://benqi.fi",
+  "docs": "https://docs.benqi.fi/benqi-liquid-staking/overview",
+  "defillama": "https://defillama.com/protocol/benqi-staked-avax",
+  "chains": [
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x2b2C81e08f1Af8835a78Bb2A90AE924ACE0eA4bE",
+      "name": "sAVAX (BENQI Staked AVAX, proxy)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.benqi.fi/resources/contracts/liquid-staking",
+      "keyFunctions": [
+        {
+          "signature": "submit()",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake AVAX and receive sAVAX. Send the AVAX as msg.value. Returns the sAVAX share amount minted. Reverts on zero value. No approval needed."
+        },
+        {
+          "signature": "requestUnlock(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start unstaking. Argument: sAVAX amount in wei. The sAVAX moves into contract custody and a cooldown starts. No approval needed, but the caller must hold that much sAVAX. The AVAX amount is fixed at the exchange rate when the unlock starts."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem one unlock request after its cooldown, while it is still inside the redemption window. Argument: unlock request index. Sends the AVAX to the caller."
+        },
+        {
+          "signature": "redeem()",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem every unlock request that is currently redeemable. Sends the total AVAX to the caller. Requests still cooling down are skipped."
+        },
+        {
+          "signature": "redeemOverdueShares(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Get back the sAVAX held in custody for an unlock request that has expired without being redeemed. Argument: unlock request index. The sAVAX returns to the caller."
+        },
+        {
+          "signature": "getUnlockRequestCount(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of open unlock requests for an account. Argument: account. Use the index range 0 to count minus 1 with redeem(uint256)."
+        },
+        {
+          "signature": "getPooledAvaxByShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Convert an sAVAX share amount into AVAX at the current exchange rate. Use it to show the value of sAVAX."
+        },
+        {
+          "signature": "getSharesByPooledAvax(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Convert an AVAX amount into sAVAX shares at the current exchange rate. Returns 0 when the pool is empty."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "sAVAX balance of an account, in wei. sAVAX has 18 decimals."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total sAVAX in circulation."
+        },
+        {
+          "signature": "totalPooledAvax()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total AVAX controlled by the protocol, used with totalShares for the exchange rate."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Stake AVAX for sAVAX",
+      "how": "sAVAX.submit() with AVAX as value; sAVAX is minted to the caller"
+    },
+    {
+      "name": "unstake-request",
+      "description": "Start unstaking sAVAX",
+      "how": "sAVAX.requestUnlock(amount); the cooldown starts and the sAVAX is held by the contract until redeemed"
+    },
+    {
+      "name": "unstake-redeem",
+      "description": "Redeem AVAX from a finished unlock request",
+      "how": "after the cooldown, call sAVAX.redeem(index) for one request, or sAVAX.redeem() to redeem all redeemable requests"
+    },
+    {
+      "name": "check-unlocks",
+      "description": "List how many unlock requests an account has",
+      "how": "sAVAX.getUnlockRequestCount(user), then redeem by index as needed"
+    },
+    {
+      "name": "price",
+      "description": "Read the sAVAX to AVAX rate",
+      "how": "sAVAX.getPooledAvaxByShares(1e18) gives AVAX per sAVAX"
+    }
+  ],
+  "risks": [
+    "Unstaking is not instant. A request waits through a cooldown, and then only inside a limited redemption window. If the window passes, the request expires and redeemOverdueShares returns the sAVAX instead of AVAX.",
+    "The AVAX paid out on redeem uses the exchange rate from when the unlock started, so the amount is fixed at request time.",
+    "If sAVAX is swapped on a DEX, the price can differ from its exchange rate. Compare against getPooledAvaxByShares before trading.",
+    "BENQI governance and its roles can pause staking, pause minting or change the cooldown and redemption periods.",
+    "The proxy is upgradeable. Its implementation can change through BENQI admin control."
+  ],
+  "notes": "The sAVAX proxy address comes from BENQI's official docs page (docs.benqi.fi/resources/contracts/liquid-staking). The proxy is a transparent upgradeable proxy whose implementation is 0x97f85201c422fb5a4f229279b95feb5057666c82, read from the EIP1967 slot. That implementation is not verified on Sourcify or Blockscout. Function signatures come from BENQI's public StakedAvax.sol source in the BENQI-Smart-Contracts repo, and each function listed above was confirmed by its selector in the deployed implementation bytecode. The repo's cancelUnlockRequest, cancelRedeemableUnlockRequests, cancelPendingUnlockRequests and getPaginatedUnlockRequests functions are not in the deployed code, and the repo's accrueRewards and setRedeemPeriod are not either, so the deployed contract may differ from the repo source. They are left out. Cooldown and redemption periods are set by governance; read the current values from the contract before relying on them.",
+  "sources": [
+    "https://docs.benqi.fi/resources/contracts/liquid-staking",
+    "https://docs.benqi.fi/benqi-liquid-staking/overview",
+    "https://docs.benqi.fi/benqi-liquid-staking/architecture",
+    "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/sAVAX/StakedAvax.sol",
+    "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/sAVAX/IStakedAvax.sol",
+    "https://github.com/Benqi-fi/BENQI-Smart-Contracts",
+    "https://staking.benqi.fi",
+    "https://api.llama.fi/protocol/benqi-staked-avax"
+  ],
+  "researchedAt": "2026-11-28"
+}

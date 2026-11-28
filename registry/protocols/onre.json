@@ -1,0 +1,82 @@
+{
+  "slug": "onre",
+  "name": "OnRe",
+  "category": "RWA",
+  "description": "OnRe tokenizes reinsurance risk on Solana. ONyc is its yield token, backed by reinsurance-linked assets, and the OnRe program mints and redeems it. An agent can hold, transfer and read the supply of ONyc, and read the OnRe program for minting and redemption.",
+  "website": "https://app.onre.finance",
+  "docs": "https://docs.onre.finance",
+  "defillama": "https://defillama.com/protocol/onre",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe",
+      "name": "OnRe Program",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5",
+      "name": "ONyc token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of ONyc between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total ONyc supply and decimals from the mint account."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "hold-onyc",
+      "description": "Hold and transfer ONyc",
+      "how": "SPL Token transfer or transferChecked of mint 5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5 between token accounts"
+    },
+    {
+      "name": "mint-and-redeem-onyc",
+      "description": "Subscribe to or redeem ONyc through the OnRe program",
+      "how": "Not verified. The instruction names of program onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe were not read. The docs describe a minting contract for deposits and an offer contract for repurchases at NAV."
+    }
+  ],
+  "risks": [
+    "ONyc is backed by reinsurance-linked assets. Redemption and repurchase depend on the protocol's liquidity and terms, not on an open market.",
+    "The ONyc mint authority is a PDA owned by the OnRe program, so the program controls supply. Its upgrade authority can change the program.",
+    "Reinsurance losses or delayed claim payments can reduce the value of ONyc. Check the protocol's reports before large positions.",
+    "Some Solana addresses on the OnRe docs page are labelled inconsistently. Use the program and mint addresses here and check the rest on-chain."
+  ],
+  "notes": "Program ID, ONyc mint and mint authority come from the OnRe token configuration page. The program and mint were confirmed on-chain: the program is an executable upgradeable program and the mint is an SPL Token mint whose mint authority is owned by the program. The docs page lists one address (FvmhydbpHGQzMUp51GmhB1fwsrkyfmnRsTg7oPwDe25f) for both the program upgrade authority and an ONyc SA Tech Vault, so it is left out. Instruction names were not read, so keyFunctions for the program are empty. The mint authority PDA AbpE5YLpdpxj2jRczG9P341Jicf67NvZsaZYrATbMnNX is not listed as a contract. Only Solana is covered.",
+  "sources": [
+    "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+    "https://immunefi.com/bug-bounty/onre/information/",
+    "https://api.mainnet-beta.solana.com",
+    "https://api.llama.fi/protocol/onre"
+  ],
+  "researchedAt": "2026-11-28"
+}

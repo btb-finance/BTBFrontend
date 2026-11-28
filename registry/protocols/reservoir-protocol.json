@@ -1,0 +1,411 @@
+{
+  "slug": "reservoir-protocol",
+  "name": "Reservoir Protocol",
+  "category": "Stablecoin Issuer",
+  "description": "Reservoir issues rUSD, a dollar stablecoin minted 1:1 from USDC through the Peg Stability Module, and srUSD, a savings token that accrues interest in rUSD terms. wsrUSD is a wrapped version that accrues interest each block. An agent can mint rUSD from USDC, stake rUSD into srUSD or wsrUSD, and redeem back to rUSD or USDC on Ethereum.",
+  "website": "https://app.reservoir.xyz",
+  "docs": "https://docs.reservoir.xyz",
+  "defillama": "https://defillama.com/protocol/reservoir-protocol",
+  "chains": [
+    "ethereum",
+    "arbitrum",
+    "base",
+    "bsc",
+    "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+      "name": "rUSD",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender to burn rUSD on your behalf. Needed for redemptions through the PSM (the PSM burns rUSD from you) and for srUSD or wsrUSD staking flows that burn rUSD from the caller."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "rUSD balance of an address, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x738d1115B90efa71AE468F1287fc864775e23a31",
+      "name": "srUSD (Savings rUSD)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the Savings Module to burn srUSD from you. Needed before redeem on the Savings Module."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "srUSD balance of an address, 18 decimals. Value in rUSD = balance x currentPrice on the Savings Module, scaled by 1e8."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xd3fd63209fa2d55b07a0f6db36c2f43900be3094",
+      "name": "wsrUSD (Wrapped Savings rUSD)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 deposit. Arguments: assets (rUSD amount, 18 decimals, as reported by asset() on chain), receiver. Approve this contract for rUSD first. Mints wsrUSD shares with no fees, per the docs."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner. Burns wsrUSD shares of the owner."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-4626 redeem by share amount. Arguments: wsrUSD shares, receiver, owner. Returns rUSD to the receiver."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Converts a wsrUSD share amount into rUSD at the current rate. Use it to value a wsrUSD position."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that a deposit of the given rUSD amount would mint."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x04716DB62C085D9e08050fcF6F7D775A03d07720",
+      "name": "Credit Enforcer",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "mintStablecoin(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint rUSD from USDC through the USDC PSM. Argument: USDC amount in 6 decimals. Approve the USDC PSM (0x4809010926aec940b550D34a46A52739f996D75D) for USDC first, not this contract. Output is 1:1 in rUSD (18 decimals). Reverts if the debt cap or solvency ratio checks fail."
+        },
+        {
+          "signature": "mintSavingcoin(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Convert rUSD into srUSD through the Savings Module. Argument: rUSD amount in 18 decimals. Approve the Savings Module (0x5475611Dffb8ef4d697Ae39df9395513b6E947d7) for rUSD first. srUSD minted = rUSD x 1e8 / currentPrice."
+        },
+        {
+          "signature": "psm()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the PSM this enforcer uses (the USDC PSM on Ethereum)."
+        },
+        {
+          "signature": "sm()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the Savings Module this enforcer uses."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+      "name": "Peg Stability Module (USDC)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem rUSD for USDC 1:1. Argument: USDC amount in 6 decimals (the PSM burns amount x 1e12 rUSD from the caller). Approve the PSM for rUSD first. Paused during emergencies, and limited by the PSM's USDC liquidity."
+        },
+        {
+          "signature": "redeem(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as redeem(uint256) but sends the USDC to a recipient. Arguments: recipient, USDC amount in 6 decimals."
+        },
+        {
+          "signature": "underlying()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the underlying stablecoin of this PSM (USDC on Ethereum)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5475611Dffb8ef4d697Ae39df9395513b6E947d7",
+      "name": "Savings Module",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn srUSD and receive rUSD. Argument: the rUSD amount you want (18 decimals). The contract burns the matching srUSD plus any redeem fee (a micro fee of about one day of interest). Approve the Savings Module for srUSD first. Per the docs, redemptions are fulfilled immediately when the PSM has liquidity."
+        },
+        {
+          "signature": "redeem(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as redeem(uint256) but mints the rUSD to a recipient. Arguments: recipient, rUSD amount."
+        },
+        {
+          "signature": "previewMint(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "srUSD that a given rUSD amount would mint, at the current price."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "srUSD that would be burned to receive a given rUSD amount, including the redeem fee."
+        },
+        {
+          "signature": "currentPrice()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current srUSD price in rUSD, scaled by 1e8. It rises as interest accrues."
+        },
+        {
+          "signature": "currentRate()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current savings interest rate set by governance."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+      "name": "rUSD (non-Ethereum copy)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "rUSD balance on Arbitrum, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+      "name": "wsrUSD (non-Ethereum copy)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Converts wsrUSD shares into rUSD at the current rate on Arbitrum."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+      "name": "rUSD (non-Ethereum copy)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "rUSD balance on Base, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x62344be8CA1c339B46274a4017dd87AF436900B1",
+      "name": "wsrUSD (non-Ethereum copy)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Converts wsrUSD shares into rUSD at the current rate on Base."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+      "name": "rUSD (non-Ethereum copy)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "rUSD balance on BNB Chain, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+      "name": "wsrUSD (non-Ethereum copy)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Converts wsrUSD shares into rUSD at the current rate on BNB Chain."
+        }
+      ]
+    },
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0x866d66F64FB81461903E1e38d998E747EcF35E78",
+      "name": "rUSD (non-Ethereum copy)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "rUSD balance on HyperEVM, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0x04716DB62C085D9e08050fcF6F7D775A03d07720",
+      "name": "wsrUSD (non-Ethereum copy)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Converts wsrUSD shares into rUSD at the current rate on HyperEVM."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "mint-rusd",
+      "description": "Mint rUSD from USDC at 1:1",
+      "how": "approve the USDC PSM for USDC, then call CreditEnforcer.mintStablecoin(amount) with USDC in 6 decimals. Receive rUSD 1:1 (rUSD has 18 decimals)."
+    },
+    {
+      "name": "save-srusd",
+      "description": "Convert rUSD into srUSD (interest accrues daily)",
+      "how": "approve the Savings Module for rUSD, then call CreditEnforcer.mintSavingcoin(amount) with rUSD in 18 decimals. Check previewMint first."
+    },
+    {
+      "name": "save-wsrusd",
+      "description": "Deposit rUSD into wsrUSD (interest accrues each block, no fees)",
+      "how": "approve wsrUSD for rUSD, then call deposit(assets, receiver) on the wsrUSD contract on the chain you want."
+    },
+    {
+      "name": "redeem-srusd",
+      "description": "Turn srUSD back into rUSD",
+      "how": "approve the Savings Module for srUSD, then call Savings Module redeem(amount) with the rUSD amount you want. The fee is deducted from srUSD burned."
+    },
+    {
+      "name": "redeem-rusd-to-usdc",
+      "description": "Redeem rUSD for USDC 1:1",
+      "how": "approve the USDC PSM for rUSD, then call PSM.redeem(usdcAmount) with USDC in 6 decimals. Fails while the PSM is paused or short of USDC liquidity. Check the PSM's USDC balance first."
+    },
+    {
+      "name": "check-position",
+      "description": "Read rUSD, srUSD and wsrUSD values",
+      "how": "balanceOf on rUSD and srUSD, convertToAssets on wsrUSD, and currentPrice on the Savings Module (srUSD value in rUSD = balance x currentPrice / 1e8)."
+    }
+  ],
+  "risks": [
+    "rUSD and srUSD are offered to non-U.S. users and users in non-sanctioned countries only, according to the docs. Agents should check the user's eligibility before using them.",
+    "Redemptions to USDC depend on the PSM's liquidity. The PSM is automatically topped up, but large redemptions can wait. The Savings Module redeems instantly only when rUSD liquidity is available.",
+    "Savings rates are set by governance and can change. srUSD carries a micro fee on redemption. wsrUSD has no fees, per the docs.",
+    "Stablecoin backing includes real-world and digital assets, not only USDC. The Credit Enforcer blocks mints when debt caps or solvency ratios fail, and the docs describe proof of reserves as the peg check.",
+    "Pause and emergency roles exist on the PSM and other contracts (SUPERVISOR and MANAGER roles). Governance can pause redemptions or change parameters.",
+    "The docs say the core contracts are all on Ethereum. Balances of rUSD and wsrUSD on other chains need to be moved to Ethereum (or swapped) before they can be redeemed through the PSM or Savings Module."
+  ],
+  "notes": "Ethereum addresses come from Reservoir's Smart Contract Addresses page and were confirmed on-chain: each has bytecode on Ethereum, names and symbols match (rUSD, srUSD, wsrUSD), and the Credit Enforcer's psm() returns the USDC PSM 0x4809... (its underlying is USDC 0xA0b8...). The Credit Enforcer's sm() returns the Savings Module 0x5475.... ABIs were verified on Sourcify (exact match). The PSM and Savings Module mint(from, to, amount) functions are CONTROLLER-only, so users go through the Credit Enforcer. The rUSD and wsrUSD addresses on Arbitrum, Base, BNB Chain and HyperEVM come from the docs table, and each was checked on-chain by name and symbol through a public RPC. The docs say the core contracts (including all redemption paths) are on Ethereum. Other chains in DefiLlama (Berachain, Plasma, Sonic, Solana and more) are not covered. The term product trUSD (RollingBond contracts) and the DAM token are not covered. Reservoir's wsrUSD asset() on Ethereum returns rUSD on-chain. Token decimals are 18 for rUSD, srUSD and wsrUSD. The PSM uses 6-decimal USDC.",
+  "sources": [
+    "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "https://docs.reservoir.xyz/products/stablecoin-rusd.md",
+    "https://docs.reservoir.xyz/products/savings-srusd-and-wsrusd.md",
+    "https://docs.reservoir.xyz/protocol-architecture/peg-stability-module.md",
+    "https://docs.reservoir.xyz/protocol-architecture/savings-module.md",
+    "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/CreditEnforcer.sol",
+    "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/PegStabilityModule.sol",
+    "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/SavingModule.sol",
+    "https://sourcify.dev/server/v2/contract/1/0x04716DB62C085D9e08050fcF6F7D775A03d07720?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x4809010926aec940b550D34a46A52739f996D75D?fields=abi",
+    "https://app.reservoir.xyz",
+    "https://api.llama.fi/protocol/reservoir-protocol"
+  ],
+  "researchedAt": "2026-11-28"
+}

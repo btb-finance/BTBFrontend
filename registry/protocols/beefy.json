@@ -1,0 +1,1373 @@
+{
+  "slug": "beefy",
+  "name": "Beefy Finance",
+  "category": "Yield Aggregator",
+  "description": "Auto-compounding yield vaults on about 40 chains. Deposit a token into a vault and receive a mooToken receipt; the strategy harvests and reinvests rewards, and getPricePerFullShare rises over time. Withdraw by burning mooTokens. The BeefyZapRouter can zap any supported token in or out in one transaction.",
+  "website": "https://beefy.com",
+  "docs": "https://docs.beefy.finance",
+  "defillama": "https://defillama.com/protocol/beefy",
+  "chains": [
+    "ethereum",
+    "arbitrum",
+    "base",
+    "avalanche",
+    "bsc",
+    "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5Cc9400FfB4Da168Cf271e912F589462C3A00d1F",
+      "name": "BeefyZapRouter (ethereum)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+        },
+        {
+          "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+        },
+        {
+          "signature": "tokenManager()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+        },
+        {
+          "signature": "permit2()",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap Permit2 contract the router uses for signed zaps."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the router (Beefy keeper)."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when zaps are paused. Check before building an order."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xC551dDCE8e5E657503Cd67A39713c06F2c0d2e97",
+      "name": "BeefyVaultV7Factory (ethereum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xC4c68922058f45952C05296ABef16d8b5BD2190f",
+      "name": "mooCurveTriCryptoUSDT vault (id convex-tricrypto-usdt, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3a40143c325D294806017F8D5606610B2d86c54e",
+      "name": "mooCurveETH+-WETH vault (id curve-eth+-weth, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xf49F7bB6F4F50d272A0914a671895c4384696E5A",
+      "name": "BeefyZapRouter (arbitrum)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+        },
+        {
+          "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+        },
+        {
+          "signature": "tokenManager()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+        },
+        {
+          "signature": "permit2()",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap Permit2 contract the router uses for signed zaps."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the router (Beefy keeper)."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when zaps are paused. Check before building an order."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x8396f3d25d07531a80770Ce3DEA025932C4953f7",
+      "name": "BeefyVaultV7Factory (arbitrum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x0C0846C5D8194BC327669763aC6af9b788edB409",
+      "name": "mooSiloV2ArbitrumUSDC (Valamore) vault (id silov2-arbitrum-usdc-valamore, eol)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x749e0767C811a4AE867dDac6280aE8b2C57b75B1",
+      "name": "mooBeefyUniswapwstETH-WETH vault (id uniswap-cow-arb-wsteth-weth-vault, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x6F19Da51d488926C007B9eBaa5968291a2eC6a63",
+      "name": "BeefyZapRouter (base)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+        },
+        {
+          "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+        },
+        {
+          "signature": "tokenManager()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+        },
+        {
+          "signature": "permit2()",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap Permit2 contract the router uses for signed zaps."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the router (Beefy keeper)."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when zaps are paused. Check before building an order."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xBC4a342B0c057501E081484A2d24e576E854F823",
+      "name": "BeefyVaultV7Factory (base)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xF1C55b6E063ee90A33FFE62deBe618962bae021e",
+      "name": "mooMorphoBaseSteakhouseHighYieldUSDC vault (id morpho-base-steakhouse-high-yield-usdc, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x83152eE78d8f20Bba134A5FF000D551355Ce3996",
+      "name": "mooMorphoBaseGauntletFrontierUSDC vault (id morpho-base-gauntlet-frontier-usdc, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x2E72e1436F1a2B2e0d2fa4394Ac06857c7b281B3",
+      "name": "BeefyZapRouter (avalanche)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+        },
+        {
+          "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+        },
+        {
+          "signature": "tokenManager()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+        },
+        {
+          "signature": "permit2()",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap Permit2 contract the router uses for signed zaps."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the router (Beefy keeper)."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when zaps are paused. Check before building an order."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xee78529E158E82AC54c89608A9664F5597050526",
+      "name": "BeefyVaultV7Factory (avalanche)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xd1Fec8530a8E824f051D80Ce17D238e96A75BCB2",
+      "name": "mooSiloV2AvalancheUSDC MEV vault (id silov2-avalanche-usdc-mev, eol)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x7e74446ee441A8dA46F61F9ADa7f8368d26e0eEa",
+      "name": "mooSiloV2AvalancheUSDT-Valamore vault (id silov2-avalanche-usdt-valamore, eol)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xe596eC590DE52C09c8D1C7A1294B32F957A7c94e",
+      "name": "BeefyVaultV7Factory (bsc)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xb26642B6690E4c4c9A6dAd6115ac149c700C7dfE",
+      "name": "mooCakeV2CAKE-BNB vault (id cakev2-cake-bnb, eol)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xAd61143796D90FD5A61d89D63a546C7dB0a70475",
+      "name": "mooCakeV2BNB-BUSD vault (id cakev2-busd-bnb, eol)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0x63B257a372AA04c8a078D43BCAAdaD359ce1faa2",
+      "name": "BeefyZapRouter (fraxtal)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+        },
+        {
+          "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+        },
+        {
+          "signature": "tokenManager()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+        },
+        {
+          "signature": "permit2()",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap Permit2 contract the router uses for signed zaps."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the router (Beefy keeper)."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when zaps are paused. Check before building an order."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0x91BB303E972995EbE5f593BCddBb6F5Ef49Dbcbd",
+      "name": "BeefyVaultV7Factory (fraxtal)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://registry.npmjs.org/blockchain-addressbook",
+      "keyFunctions": [
+        {
+          "signature": "instance()",
+          "kind": "read",
+          "payable": false,
+          "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+        },
+        {
+          "signature": "cloneVault()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+        },
+        {
+          "signature": "cloneContract(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0x39000468968Aca34C390f95C9f6bE7a19d79F732",
+      "name": "mooCurveFRAX-FXB_20291231 vault (id curve-fraxtal-fxb_20291231, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xcb25214EC41Ea480068638897FcBd6F1206F5521",
+      "name": "mooCurveWfrxETH-sfrxETH vault (id curve-fraxtal-sfrxeth, active)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://api.beefy.finance/vaults",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+        },
+        {
+          "signature": "depositAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the caller's entire want balance. Approve the vault first."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+        },
+        {
+          "signature": "withdrawAll()",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn the caller's entire mooToken balance and receive the matching want."
+        },
+        {
+          "signature": "getPricePerFullShare()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+        },
+        {
+          "signature": "balance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+        },
+        {
+          "signature": "available()",
+          "kind": "read",
+          "payable": false,
+          "description": "Want sitting idle in the vault and not yet sent to the strategy."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mooToken shares issued (18 decimals)."
+        },
+        {
+          "signature": "want()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+        },
+        {
+          "signature": "strategy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Beefy vaults list",
+      "url": "https://api.beefy.finance/vaults",
+      "auth": "none",
+      "use": "All vaults with id, chain, status (active or eol), want token (tokenAddress), earnContractAddress (the vault to call), strategy, assets, strategyTypeId and pricePerFullShare. Filter by chain and status active before depositing.",
+      "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+    },
+    {
+      "name": "Beefy APY",
+      "url": "https://api.beefy.finance/apy",
+      "auth": "none",
+      "use": "Live APY per vault id as a decimal (0.037 means 3.7%). Join to /vaults on id.",
+      "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+    },
+    {
+      "name": "Beefy APY breakdown",
+      "url": "https://api.beefy.finance/apy/breakdown",
+      "auth": "none",
+      "use": "Components of each vault's APY (base yield, rewards, trading fees) so an agent can see where the yield comes from.",
+      "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+    },
+    {
+      "name": "Beefy TVL",
+      "url": "https://api.beefy.finance/tvl",
+      "auth": "none",
+      "use": "TVL in USD keyed by chain id, then by vault id. Use it to rank vaults by size.",
+      "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+    },
+    {
+      "name": "Beefy LP prices",
+      "url": "https://api.beefy.finance/lps",
+      "auth": "none",
+      "use": "USD price of each LP token that a vault holds as want. Useful to value a mooToken position in USD.",
+      "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+    }
+  ],
+  "actions": [
+    {
+      "name": "find-vault",
+      "description": "Pick a vault by chain, asset and APY",
+      "how": "GET https://api.beefy.finance/vaults and filter status == active and chain; GET https://api.beefy.finance/apy for the APY; check the risks field before depositing."
+    },
+    {
+      "name": "deposit",
+      "description": "Deposit a want token into a vault",
+      "how": "approve vault.want() for the amount, then vault.deposit(amount) (or depositAll() for the full balance). Shares received = amount * totalSupply / balance (first deposit: 1 share per want unit). The mooToken balance is the receipt."
+    },
+    {
+      "name": "withdraw",
+      "description": "Redeem mooTokens for want",
+      "how": "vault.withdraw(shares) with shares as mooToken units (18 decimals), or withdrawAll() for the full mooToken balance. The vault pulls from the strategy when idle funds are short, so a withdrawal can cost gas-heavy calls but no approval."
+    },
+    {
+      "name": "check-position",
+      "description": "Value a mooToken position",
+      "how": "position in want = mooBalance * vault.getPricePerFullShare() / 1e18. In USD multiply by the want price from https://api.beefy.finance/lps or the vault's assets."
+    },
+    {
+      "name": "zap-in",
+      "description": "Deposit any supported token through the zap router",
+      "how": "approve zapTokenManager (not the router) for the input token, build an Order and a Step[] route (Beefy builds the route off-chain), then router.executeOrder(order, route). Set minOutputAmount to guard slippage. Direct deposit of want is simpler when the caller already holds want."
+    }
+  ],
+  "risks": [
+    "Each vault runs a strategy that compounds rewards from third-party protocols (Curve, Convex, Morpho, Silo, Aave and others). Losses or exploits in those protocols reach the vault.",
+    "Beefy's owner can change a vault's strategy (proposeStrat then upgradeStrat). Read strategy() and the vault's risks field before large deposits.",
+    "Vaults with status eol are retired and no longer harvested. They can still hold funds, so withdraw before rewards stop accruing.",
+    "getPricePerFullShare can fall if the strategy takes a loss, so a position may be worth less than the amount deposited.",
+    "The zap router runs arbitrary external calls in each route step. A 2025 exploit on the Arbitrum router (DeFiHackLabs, 2025-08-13) used that path. Prefer direct vault deposits where possible.",
+    "Routes for zaps are built off-chain by Beefy, and their freshness and slippage are set by the builder, not by the contract alone."
+  ],
+  "notes": "Vault deposits and withdrawals are the same on every chain (BeefyVaultV7, see the vault-contract docs). Vaults are created per pool from BeefyVaultV7Factory (factory addresses from blockchain-addressbook, each checked on chain: code present and instance() readable), so a new pool means a new vault address listed in /vaults. Only six chains are covered here. Beefy also runs vaults on Polygon, Optimism, Sonic, Monad, Mantle, Berachain, Gnosis, Linea, Scroll and others; read /vaults for the full list. The BSC BeefyZapRouter address in blockchain-addressbook (0xFF529D914449459ecc443aF359e4fB4E3497176c) has no contract code on BSC RPCs, so it is left out; BSC vaults are covered directly. The Fraxtal factory entry in blockchain-addressbook is marked todo in its source, but the address has code and returns a BeefyVaultV7 instance. Largest vaults by TVL in this list: Arbitrum Silo V2 USDC (about $11.6M, retired), Ethereum convex-tricrypto-usdt (about $7.7M), Ethereum curve-eth+-weth (about $3.7M). Several of the largest vaults on other chains are retired too. Vault addresses are the earnContractAddress values from api.beefy.finance/vaults; each was checked on chain (want() and strategy() match the API). Beefy's own zap quotes and route builder are not documented as a public API in the sources used, so an agent should treat zap-in as advanced and prefer direct deposits.",
+  "sources": [
+    "https://docs.beefy.finance/developer-documentation/vault-contract",
+    "https://docs.beefy.finance/developer-documentation/zap-contracts",
+    "https://docs.beefy.finance/developer-documentation/beefy-api",
+    "https://api.beefy.finance/vaults",
+    "https://api.beefy.finance/apy",
+    "https://api.beefy.finance/tvl",
+    "https://api.beefy.finance/lps",
+    "https://registry.npmjs.org/blockchain-addressbook",
+    "https://github.com/beefyfinance/beefy-contracts/blob/master/contracts/BIFI/vaults/BeefyVaultV7Factory.sol",
+    "https://github.com/beefyfinance/beefy-v2/blob/main/src/config/abi/StandardVaultAbi.ts",
+    "https://github.com/beefyfinance/beefy-v2/blob/main/src/config/abi/BeefyZapRouterAbi.ts",
+    "https://github.com/beefyfinance/beefy-v2/blob/main/scripts/checkZapAddresses.ts",
+    "https://github.com/SunWeb3Sec/DeFiHackLabs/blob/main/past/2025/README.md",
+    "https://beefy.com",
+    "https://api.llama.fi/protocol/beefy"
+  ],
+  "researchedAt": "2026-11-28"
+}

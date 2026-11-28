@@ -1,0 +1,335 @@
+{
+  "slug": "liquity-v1",
+  "name": "Liquity V1 (LUSD, Stability Pool)",
+  "category": "CDP",
+  "description": "Immutable borrowing protocol on Ethereum. Lock ETH as trove collateral, borrow LUSD with no interest (a one-time borrowing fee applies), and repay to free the collateral. Stability Pool depositors earn liquidated ETH and LQTY rewards.",
+  "website": "https://www.liquity.org",
+  "docs": "https://docs.liquity.org",
+  "defillama": "https://defillama.com/protocol/liquity-v1",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x24179CD81c9e782A4096035f7eC97fB8B783e007",
+      "name": "BorrowerOperations (trove entry point)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "openTrove(uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a trove. Send ETH as the value (collateral). Arguments: maxFeePercentage (1e18 is 100 percent, so 0.5 percent is 5e15), LUSDAmount in wei (at least 1800 LUSD; the 200 LUSD gas compensation and the borrowing fee are added to the debt on top), upperHint and lowerHint (sorted-list position hints; get them from HintHelpers.getApproxHint)."
+        },
+        {
+          "signature": "adjustTrove(uint256,uint256,uint256,bool,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Change collateral and debt in one call. Arguments: maxFeePercentage, collWithdrawal (ETH to take out in wei), LUSDChange (LUSD to borrow or repay), isDebtIncrease (true to borrow more, false to repay), upperHint, lowerHint. Send ETH as value to add collateral."
+        },
+        {
+          "signature": "addColl(address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Add ETH collateral to an open trove. Send ETH as the value. Arguments: upperHint, lowerHint."
+        },
+        {
+          "signature": "withdrawColl(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw ETH collateral. Arguments: collWithdrawal in wei, upperHint, lowerHint. Reverts if the trove would drop below 110 percent collateral ratio (150 percent while the system is in recovery mode)."
+        },
+        {
+          "signature": "withdrawLUSD(uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow more LUSD against an open trove. Arguments: maxFeePercentage, LUSDAmount, upperHint, lowerHint. The borrowing fee is added to the debt."
+        },
+        {
+          "signature": "repayLUSD(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay LUSD debt. Arguments: LUSDAmount, upperHint, lowerHint. No approval is needed: the LUSD is burned from the caller's balance."
+        },
+        {
+          "signature": "closeTrove()",
+          "kind": "write",
+          "payable": false,
+          "description": "Close the trove. The caller must hold LUSD equal to the debt minus the 200 LUSD gas compensation. The ETH collateral is sent back to the caller in the same transaction."
+        },
+        {
+          "signature": "claimCollateral()",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim ETH left in the surplus pool after a redemption, or after a liquidation in recovery mode."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xA39739EF8b0231DbFA0DcdA07d7e29faAbCf4bb2",
+      "name": "TroveManager",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "liquidate(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Liquidate a trove whose collateral ratio is below 110 percent. Anyone can call it. Argument: the borrower address. The caller receives gas compensation in LUSD and ETH."
+        },
+        {
+          "signature": "redeemCollateral(uint256,address,address,address,uint256,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap LUSD for ETH at face value, taking collateral from the lowest-collateralized troves first. Arguments: LUSDamount, firstRedemptionHint, upperPartialRedemptionHint, lowerPartialRedemptionHint, partialRedemptionHintNICR, maxIterations (caps how many troves the call processes), maxFeePercentage. Get the hints from HintHelpers.getRedemptionHints."
+        },
+        {
+          "signature": "getEntireDebtAndColl(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns collateral, debt, and pending ETH and LUSD rewards from liquidations for a trove. Amounts are in wei."
+        },
+        {
+          "signature": "getTroveStatus(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Trove status code: 0 does not exist, 1 active, 2 closed by owner, 3 closed by liquidation, 4 closed by redemption."
+        },
+        {
+          "signature": "getCurrentICR(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current collateral ratio of a trove. Arguments: borrower, ETH price in USD with 18 decimals. 1e18 means 100 percent."
+        },
+        {
+          "signature": "getTroveOwnersCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of troves currently open."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x66017D22b0f8556afDd19FC67041899Eb65a21bb",
+      "name": "StabilityPool",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "provideToSP(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit LUSD into the Stability Pool. Arguments: amount in wei, frontEndTag (zero address if no front end). No approval is needed. Starts earning liquidated ETH and LQTY rewards. Not allowed for addresses that are registered front ends."
+        },
+        {
+          "signature": "withdrawFromSP(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw LUSD from the pool. Argument: amount in wei. Passing 0 only claims the ETH and LQTY gains. A non-zero withdrawal reverts while any trove is under-collateralized and waiting for liquidation."
+        },
+        {
+          "signature": "withdrawETHGainToTrove(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Move accrued ETH gains into your trove as collateral without withdrawing LUSD. Arguments: upperHint, lowerHint."
+        },
+        {
+          "signature": "getDepositorETHGain(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "ETH gain available to a depositor, in wei."
+        },
+        {
+          "signature": "getDepositorLQTYGain(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "LQTY gain available to a depositor, in wei."
+        },
+        {
+          "signature": "getCompoundedLUSDDeposit(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current LUSD value of a depositor's stake after any liquidation losses."
+        },
+        {
+          "signature": "getTotalLUSDDeposits()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total LUSD held in the Stability Pool."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5f98805A4E8be255a32880FDeC7F6728C6568bA0",
+      "name": "LUSD token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "LUSD balance of an address, in wei (18 decimals)."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send LUSD to an address. Amount in wei."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Let a third-party contract pull LUSD with transferFrom. The Liquity contracts do not need this approval."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x4f9Fbb3f1E99B56e0Fe2892e623Ed36A76Fc605d",
+      "name": "LQTYStaking",
+      "role": "staking",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "stake(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake LQTY to earn a share of protocol fees paid in ETH and LUSD. Argument: amount in wei. No approval is needed. Any pending gains are paid out first."
+        },
+        {
+          "signature": "unstake(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unstake LQTY. Argument: amount in wei. Passing 0 only claims the pending ETH and LUSD gains."
+        },
+        {
+          "signature": "getPendingETHGain(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending ETH fee gain for a staker, in wei."
+        },
+        {
+          "signature": "getPendingLUSDGain(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending LUSD fee gain for a staker, in wei."
+        },
+        {
+          "signature": "stakes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount of LQTY a user has staked, in wei."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xE84251b93D9524E0d2e621Ba7dc7cb3579F997C0",
+      "name": "HintHelpers",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "getApproxHint(uint256,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Approximate sorted-list position for a new or adjusted trove. Arguments: nominal collateral ratio (1e18 scale), number of trials, random seed (use any number). Returns a hint address to pass as upperHint or lowerHint."
+        },
+        {
+          "signature": "getRedemptionHints(uint256,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hints for redeemCollateral. Arguments: LUSD amount to redeem, ETH price with 18 decimals, maxIterations. Returns the first redemption hint, the partial redemption hint NICR, and the LUSD amount that will actually be redeemed."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "open-trove",
+      "description": "Lock ETH and borrow LUSD",
+      "how": "send ETH as value to BorrowerOperations.openTrove(maxFee, LUSDAmount, upperHint, lowerHint); LUSDAmount must be at least 1800 LUSD and the 200 LUSD gas compensation is added to the debt on top; no approval needed"
+    },
+    {
+      "name": "repay",
+      "description": "Repay LUSD debt",
+      "how": "BorrowerOperations.repayLUSD(amount, upperHint, lowerHint); the caller needs the LUSD in its wallet; no approval needed"
+    },
+    {
+      "name": "adjust-collateral",
+      "description": "Add or remove ETH collateral",
+      "how": "addColl with ETH value to add, or withdrawColl(amount, upperHint, lowerHint) to remove; the trove must stay above 110 percent"
+    },
+    {
+      "name": "close-trove",
+      "description": "Repay everything and get the ETH back",
+      "how": "hold LUSD for the debt minus 200 LUSD, then call BorrowerOperations.closeTrove(); not possible in recovery mode"
+    },
+    {
+      "name": "stability-deposit",
+      "description": "Earn ETH from liquidations",
+      "how": "StabilityPool.provideToSP(amount, zeroAddress) after holding LUSD; no approval needed"
+    },
+    {
+      "name": "claim-stability-gains",
+      "description": "Claim ETH and LQTY gains from the Stability Pool",
+      "how": "StabilityPool.withdrawFromSP(0) for a depositor"
+    },
+    {
+      "name": "stake-lqty",
+      "description": "Stake LQTY to earn fee income",
+      "how": "LQTYStaking.stake(amount); LQTYStaking.unstake(0) claims gains"
+    },
+    {
+      "name": "redeem-lusd",
+      "description": "Swap LUSD for ETH at face value",
+      "how": "get hints from HintHelpers.getRedemptionHints(amount, price, maxIterations), then TroveManager.redeemCollateral(...)"
+    }
+  ],
+  "risks": [
+    "The contracts are immutable. No admin can pause them or fix a bug after deployment.",
+    "A trove is liquidated when its collateral ratio falls below 110 percent. Keep a margin and watch the ETH price.",
+    "While the whole system is below 150 percent collateral, recovery mode blocks some actions and changes the withdrawal rule.",
+    "Any LUSD holder can redeem against your trove at face value. A redemption closes or shrinks your trove and you receive ETH at the oracle price.",
+    "Each trove carries 200 LUSD of gas compensation as part of its debt, and closing the trove removes it. Minimum net debt is 1800 LUSD.",
+    "The ETH price comes from an oracle. Oracle problems affect opening, adjusting, and liquidating troves.",
+    "Stability Pool depositors absorb liquidation losses in LUSD and receive the liquidated ETH in return.",
+    "Withdrawing LUSD from the Stability Pool with a non-zero amount reverts while an under-collateralized trove is waiting for liquidation."
+  ],
+  "notes": "Ethereum mainnet only. Addresses come from the official deployment file in the liquity/dev repo (packages/lib-ethers/deployments/default/mainnet.json). The file also lists other contracts that are not listed here (ActivePool, DefaultPool, SortedTroves, PriceFeed, CollSurplusPool, CommunityIssuance, LockupContractFactory, Unipool, the LQTY token, MultiTroveGetter). Verified ABIs for the contracts above came from Sourcify (chain 1). Liquity V2 is a separate protocol with its own registry entry.",
+  "sources": [
+    "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "https://raw.githubusercontent.com/liquity/dev/main/README.md",
+    "https://sourcify.dev/server/v2/contract/1/0x24179CD81c9e782A4096035f7eC97fB8B783e007?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xA39739EF8b0231DbFA0DcdA07d7e29faAbCf4bb2?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x66017D22b0f8556afDd19FC67041899Eb65a21bb?fields=sources",
+    "https://sourcify.dev/server/v2/contract/1/0x5f98805A4E8be255a32880FDeC7F6728C6568bA0?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x4f9Fbb3f1E99B56e0Fe2892e623Ed36A76Fc605d?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xE84251b93D9524E0d2e621Ba7dc7cb3579F997C0?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x6DEA81C8171D0bA574754EF6F8b412F2Ed88c54D?fields=sources",
+    "https://api.llama.fi/protocol/liquity-v1"
+  ],
+  "researchedAt": "2026-11-28"
+}

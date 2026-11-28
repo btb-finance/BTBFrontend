@@ -1,0 +1,253 @@
+{
+  "slug": "stader",
+  "name": "Stader",
+  "category": "Liquid Staking",
+  "description": "Liquid staking for ETH. Deposit ETH to mint ETHx, a yield-bearing token whose value grows against ETH over time. Redeem ETHx by opening a withdrawal request and claiming the ETH once it is finalized.",
+  "website": "https://staderlabs.com",
+  "docs": "https://staderlabs.gitbook.io/ethereum",
+  "defillama": "https://defillama.com/protocol/stader",
+  "chains": [
+    "ethereum",
+    "arbitrum",
+    "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xcf5EA1b38380f6aF39068375516Daf40Ed70D299",
+      "name": "StaderStakePoolsManager (stake pool manager)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake ETH and mint ETHx. Argument: receiver, the address that gets the ETHx. Send the ETH as msg.value. Returns the ETHx minted. No approval needed."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "How much ETHx a given ETH amount (in wei) would mint right now."
+        },
+        {
+          "signature": "previewWithdraw(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "How much ETH a given ETHx amount (in wei) is worth right now, before any withdrawal fee or finalization delay."
+        },
+        {
+          "signature": "getExchangeRate()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current ETHx to ETH exchange rate, scaled to 18 decimals. It rises over time as staking rewards accrue."
+        },
+        {
+          "signature": "minDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "Smallest ETH amount (in wei) accepted by deposit."
+        },
+        {
+          "signature": "maxDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest ETH amount (in wei) the pool accepts in one deposit right now."
+        },
+        {
+          "signature": "isVaultHealthy()",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether the vault is in a healthy state. Check it before large deposits."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when the stake pool manager is paused and deposits will revert."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x9F0491B32DBce587c50c4C43AB303b06478193A7",
+      "name": "UserWithdrawalManager",
+      "role": "exchange",
+      "proxy": true,
+      "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "requestWithdraw(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start an ETHx to ETH withdrawal. Arguments: ethXAmount (ETHx in wei) and owner (the address that can claim the ETH later). Approve this contract for the ETHx amount first. Returns a request id."
+        },
+        {
+          "signature": "claim(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the ETH for a finalized withdrawal request. Argument: the request id. Only works after the request is finalized, and the ETH goes to the request owner."
+        },
+        {
+          "signature": "getRequestIdsByUser(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All withdrawal request ids opened by a user. Use it to find claimable requests."
+        },
+        {
+          "signature": "userWithdrawRequests(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns owner, ethXAmount, ethExpected, ethFinalized, requestBlock for a request id. A request is ready to claim when ethFinalized is above zero."
+        },
+        {
+          "signature": "nextRequestIdToFinalize()",
+          "kind": "read",
+          "payable": false,
+          "description": "The next request id waiting to be finalized. Requests below this id are finalized."
+        },
+        {
+          "signature": "nextRequestId()",
+          "kind": "read",
+          "payable": false,
+          "description": "The id the next withdrawal request will receive."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when withdrawals are paused."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xA35b1B31Ce002FBF2058D22F30f95D405200A15b",
+      "name": "ETHx token",
+      "role": "token",
+      "proxy": true,
+      "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for an ETHx amount. Approve the UserWithdrawalManager before requestWithdraw."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "ETHx balance of an address, 18 decimals."
+        },
+        {
+          "signature": "allowance(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Remaining ETHx a spender may pull from an owner."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send ETHx to another address. Amount in wei (18 decimals)."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xED65C5085a18Fa160Af0313E60dcc7905E944Dc7",
+      "name": "ETHx token (Arbitrum)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "ETHx balance on Arbitrum, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send ETHx on Arbitrum. Amount in wei. This is the bridged token; minting and redeeming happen on Ethereum."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0xc54B43eaF921A5194c7973A4d65E055E5a1453c2",
+      "name": "ETHx token (Optimism)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "ETHx balance on Optimism, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send ETHx on Optimism. Amount in wei. This is the bridged token; minting and redeeming happen on Ethereum."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Stake ETH for ETHx",
+      "how": "StaderStakePoolsManager.deposit(receiver) with ETH as msg.value (on Ethereum mainnet). Check minDeposit and paused first."
+    },
+    {
+      "name": "unstake",
+      "description": "Redeem ETHx for ETH through a withdrawal request",
+      "how": "approve the UserWithdrawalManager for the ETHx amount, then requestWithdraw(ethXAmount, owner). Note the request id from the return value or getRequestIdsByUser."
+    },
+    {
+      "name": "claim",
+      "description": "Claim ETH from a finalized withdrawal request",
+      "how": "check userWithdrawRequests(requestId) until ethFinalized is above zero, then UserWithdrawalManager.claim(requestId)."
+    },
+    {
+      "name": "check-rate",
+      "description": "Read the current ETHx to ETH rate",
+      "how": "StaderStakePoolsManager.getExchangeRate(), or previewWithdraw(1e18) for the value of one ETHx"
+    }
+  ],
+  "risks": [
+    "Redeeming ETHx is not instant. A withdrawal request must be finalized by the protocol before the ETH can be claimed, and finalization depends on validator exits and vault liquidity.",
+    "The ETHx to ETH rate is set by the protocol's accounting and can fall as well as rise, for example after slashing or penalties.",
+    "The Ethereum contracts are upgradeable proxies. Stader can change their implementations, and admin roles can pause deposits and withdrawals.",
+    "Arbitrum and Optimism hold bridged ETHx. Minting and redeeming happen only on Ethereum, so moving ETHx to L2 means bridging it back before redeeming.",
+    "Stader is also running wind-down and migration on some older tokens (such as MaticX). Check the current status on the Stader docs before using a token other than ETHx."
+  ],
+  "notes": "Ethereum mainnet, Arbitrum and Optimism ETHx addresses come from the ETH Mainnet, Arbitrum and Optimism sections of the stader-labs/ethx README. The mainnet pool manager, withdrawal manager and ETHx token were checked on-chain (eth_getCode) and against Sourcify (exact match, EIP-1967 proxies). Function signatures come from the verified implementation ABIs; the Sourcify entry at the proxy address only shows the proxy ABI. The L2 token addresses did not return a Sourcify match, so they rest on the README and on eth_getCode. The README also lists Holesky testnet, Polygon, and legacy BSC and other chains that DefiLlama tags for Stader; they are not included here. The stake pool manager's deposit also has a (address,string) overload that takes a referral id; the (address) form is listed.",
+  "sources": [
+    "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "https://github.com/stader-labs/ethx/blob/main/INTEGRATION.md",
+    "https://staderlabs.gitbook.io/ethereum/smart-contracts",
+    "https://staderlabs.gitbook.io/ethereum/ethx-integration",
+    "https://sourcify.dev/server/v2/contract/1/0xcf5EA1b38380f6aF39068375516Daf40Ed70D299?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/1/0x9F0491B32DBce587c50c4C43AB303b06478193A7?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/1/0xA35b1B31Ce002FBF2058D22F30f95D405200A15b?fields=abi,proxyResolution",
+    "https://api.llama.fi/protocol/stader"
+  ],
+  "researchedAt": "2026-11-28"
+}

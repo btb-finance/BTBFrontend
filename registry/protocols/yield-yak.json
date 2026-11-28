@@ -1,0 +1,362 @@
+{
+  "slug": "yield-yak",
+  "name": "Yield Yak",
+  "category": "Yield Aggregator",
+  "description": "Autocompounding strategies on Avalanche. Deposit a token into a strategy, get receipt shares, and rewards are reinvested automatically. Withdraw shares for the underlying token. Also runs YakRouter, a DEX aggregator that finds the best route across Avalanche DEXes.",
+  "website": "https://yieldyak.com",
+  "docs": "https://docs.yieldyak.com",
+  "defillama": "https://defillama.com/protocol/yield-yak",
+  "chains": [
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xC4729E56b831d74bBc18797e0e17A295fA77488c",
+      "name": "YakRouter (aggregator)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/yieldyak/yak-aggregator/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "swapNoSplit((uint256,uint256,address[],address[]),address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap through a single route of adapters with no split. Arguments: Trade (amountIn, amountOut = minimum output required, path = token addresses, adapters = one adapter per hop), recipient, fee (integrator fee in basis points, zero for none). Approve the router for path[0] for amountIn first. Reverts with Insufficient output amount below amountOut."
+        },
+        {
+          "signature": "swapNoSplitFromAVAX((uint256,uint256,address[],address[]),address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Swap native AVAX for a token. Send AVAX as msg.value equal to amountIn. path[0] must be WAVAX."
+        },
+        {
+          "signature": "swapNoSplitToAVAX((uint256,uint256,address[],address[]),address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap a token for native AVAX. path must end in WAVAX. Approve the router for path[0] first."
+        },
+        {
+          "signature": "swapNoSplitWithPermit((uint256,uint256,address[],address[]),address,uint256,uint256,uint8,bytes32,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap a token with an EIP-2612 permit, so no separate approve. Arguments: Trade, recipient, fee, deadline, v, r, s."
+        },
+        {
+          "signature": "findBestPath(uint256,address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Best route for a swap. Arguments: amountIn, tokenIn, tokenOut, maxSteps (1 to 4). Returns amounts, adapters, path and gasEstimate. Use the adapters and path from the result in swapNoSplit."
+        },
+        {
+          "signature": "findBestPathWithGas(uint256,address,address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Same as findBestPath but also weighs gas. The last argument is the gas price in wei."
+        },
+        {
+          "signature": "NAME()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns YakRouter. Use it to confirm the contract."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xFB692D03BBEA21D8665035779dd3082c2B1622d0",
+      "name": "Yield Yak: Benqi USDC strategy (BENQI-USDC-2)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDC-2.json",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit depositToken. Argument: amount in the token's smallest unit. Approve the strategy for the amount first. Mints receipt shares to the caller. Reverts when DEPOSITS_ENABLED is false. Before depositing, the strategy reinvests pending rewards."
+        },
+        {
+          "signature": "depositWithPermit(uint256,uint256,uint8,bytes32,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit using an EIP-2612 permit signature instead of a separate approve. Arguments: amount, deadline, v, r, s. Reverts for tokens without permit."
+        },
+        {
+          "signature": "depositFor(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit on behalf of another account. The receipt shares go to the account argument. Caller still pays the deposit token."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem receipt shares for depositToken. Argument: share amount (the strategy's own 18 decimal token, not depositToken). Returns depositToken minus any withdraw fee. Use getDepositTokensForShares to preview."
+        },
+        {
+          "signature": "reinvest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim pending rewards, swap them and add to the position. Callable only by externally owned accounts (not contracts). Pays the caller a reward of reinvestRewardBips of the rewards."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Receipt share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total receipt shares issued."
+        },
+        {
+          "signature": "totalDeposits()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total depositToken held by the strategy, including what is deployed to the lending or staking contract."
+        },
+        {
+          "signature": "getDepositTokensForShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Depositwise value of a share amount: shares * totalDeposits / totalSupply. Use it to value a position."
+        },
+        {
+          "signature": "getSharesForDepositTokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares minted for a deposit amount, at the current price."
+        },
+        {
+          "signature": "estimateReinvestReward()",
+          "kind": "read",
+          "payable": false,
+          "description": "Reward a caller would earn for calling reinvest now (zero if pending rewards are below minTokensToReinvest)."
+        },
+        {
+          "signature": "checkReward()",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending reward tokens not yet reinvested."
+        },
+        {
+          "signature": "depositToken()",
+          "kind": "read",
+          "payable": false,
+          "description": "Token the strategy accepts for deposit (LP token or single asset)."
+        },
+        {
+          "signature": "rewardToken()",
+          "kind": "read",
+          "payable": false,
+          "description": "Reward token the strategy harvests (WAVAX for these strategies)."
+        },
+        {
+          "signature": "DEPOSITS_ENABLED()",
+          "kind": "read",
+          "payable": false,
+          "description": "False means no new deposits (withdrawals still work). Check this before depositing."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the strategy (Yield Yak multisig or admin)."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xa45B0A446B91eBDBbB041f491e7244AAeB7f557A",
+      "name": "Yield Yak: Benqi USDT strategy (BENQI-USDT-2)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDT-2.json",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit depositToken. Argument: amount in the token's smallest unit. Approve the strategy for the amount first. Mints receipt shares to the caller. Reverts when DEPOSITS_ENABLED is false. Before depositing, the strategy reinvests pending rewards."
+        },
+        {
+          "signature": "depositWithPermit(uint256,uint256,uint8,bytes32,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit using an EIP-2612 permit signature instead of a separate approve. Arguments: amount, deadline, v, r, s. Reverts for tokens without permit."
+        },
+        {
+          "signature": "depositFor(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit on behalf of another account. The receipt shares go to the account argument. Caller still pays the deposit token."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem receipt shares for depositToken. Argument: share amount (the strategy's own 18 decimal token, not depositToken). Returns depositToken minus any withdraw fee. Use getDepositTokensForShares to preview."
+        },
+        {
+          "signature": "reinvest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim pending rewards, swap them and add to the position. Callable only by externally owned accounts (not contracts). Pays the caller a reward of reinvestRewardBips of the rewards."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Receipt share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total receipt shares issued."
+        },
+        {
+          "signature": "totalDeposits()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total depositToken held by the strategy, including what is deployed to the lending or staking contract."
+        },
+        {
+          "signature": "getDepositTokensForShares(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Depositwise value of a share amount: shares * totalDeposits / totalSupply. Use it to value a position."
+        },
+        {
+          "signature": "getSharesForDepositTokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares minted for a deposit amount, at the current price."
+        },
+        {
+          "signature": "estimateReinvestReward()",
+          "kind": "read",
+          "payable": false,
+          "description": "Reward a caller would earn for calling reinvest now (zero if pending rewards are below minTokensToReinvest)."
+        },
+        {
+          "signature": "checkReward()",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending reward tokens not yet reinvested."
+        },
+        {
+          "signature": "depositToken()",
+          "kind": "read",
+          "payable": false,
+          "description": "Token the strategy accepts for deposit (LP token or single asset)."
+        },
+        {
+          "signature": "rewardToken()",
+          "kind": "read",
+          "payable": false,
+          "description": "Reward token the strategy harvests (WAVAX for these strategies)."
+        },
+        {
+          "signature": "DEPOSITS_ENABLED()",
+          "kind": "read",
+          "payable": false,
+          "description": "False means no new deposits (withdrawals still work). Check this before depositing."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the strategy (Yield Yak multisig or admin)."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Yield Yak farms list (Avalanche)",
+      "url": "https://staging-api.yieldyak.com/43114/farms",
+      "auth": "none",
+      "use": "All strategies on Avalanche with address, name, platform, tags, depositToken (address, symbol, decimals, underlying), rewardToken, totalDeposits and totalSupply (raw units), pendingRewards, reinvestRewardBips and a deprecated flag. Filter deprecated false. Replace 43114 with 42161 for Arbitrum.",
+      "source": "https://github.com/DefiLlama/DefiLlama-Adapters/blob/master/projects/yieldyak/index.js"
+    },
+    {
+      "name": "Yield Yak APY list (Avalanche)",
+      "url": "https://staging-api.yieldyak.com/43114/apys",
+      "auth": "none",
+      "use": "APR and APY per strategy address, with lastReinvest timestamp. Join to /farms on address.",
+      "source": "https://github.com/DefiLlama/yield-server/blob/master/src/adaptors/yield-yak-aggregator/index.js"
+    },
+    {
+      "name": "Yield Yak docs",
+      "url": "https://docs.yieldyak.com",
+      "auth": "none",
+      "use": "Human-readable docs for strategies, vaults and the aggregator.",
+      "source": "https://github.com/yieldyak/docs"
+    }
+  ],
+  "actions": [
+    {
+      "name": "find-strategy",
+      "description": "Pick a strategy by token and APY",
+      "how": "GET https://staging-api.yieldyak.com/43114/farms and /apys; keep deprecated false and check DEPOSITS_ENABLED() on the strategy before depositing."
+    },
+    {
+      "name": "deposit",
+      "description": "Deposit depositToken into a strategy",
+      "how": "approve the strategy for the amount, then deposit(amount). Or depositWithPermit(...) to skip the approve. Receive receipt shares (balanceOf)."
+    },
+    {
+      "name": "withdraw",
+      "description": "Redeem receipt shares",
+      "how": "withdraw(shares). Preview the amount with getDepositTokensForShares(shares). Works even when deposits are disabled."
+    },
+    {
+      "name": "check-position",
+      "description": "Value a position",
+      "how": "depositToken amount = balanceOf(user) * totalDeposits() / totalSupply(), or getDepositTokensForShares(balanceOf(user))."
+    },
+    {
+      "name": "swap",
+      "description": "Swap tokens through the aggregator",
+      "how": "findBestPath(amountIn, tokenIn, tokenOut, maxSteps) on the router, approve the router for tokenIn, then swapNoSplit(trade, recipient, 0) with trade.amountOut set to the minimum acceptable output."
+    }
+  ],
+  "risks": [
+    "The two largest Yield Yak strategies on Avalanche (Benqi USDC and USDT) have DEPOSITS_ENABLED false at the time of research, so they accept withdrawals only. Check the flag before depositing.",
+    "Yield Yak strategies lend or stake through the platform (Benqi here). Platform risk, reward token price moves and withdraw fees apply.",
+    "Strategies are owner-controlled. The owner can change fees, pause deposits and rescue funds through the owner and dev functions, so read the owner address and the fee settings before large deposits.",
+    "reinvest() is open to externally owned accounts and pays the caller a reward, so keepers may call it at any time. Harvest timing is not guaranteed.",
+    "The router takes an integrator fee argument, and MIN_FEE is set by Yield Yak maintainers. A swap reverts if the fee is below the minimum."
+  ],
+  "notes": "Yield Yak has no factory or registry for strategies. Each strategy is deployed separately and listed in deployments/mainnet/<NAME>.json in the yieldyak/smart-contracts repo (about 730 mainnet deployment files, all on Avalanche in that folder). Every strategy follows the YakStrategy base (BaseStrategy in the repo): deposit, depositFor, depositWithPermit, withdraw, reinvest and the share math. The ABI for each strategy is in its deployment file, so check the ABI there when a strategy has a different implementation (Benqi, Pharaoh, Blackhole and others differ). Largest strategies on Avalanche by deposited amount (from the farms API, raw units): Benqi USDC-2 (about 217,000 USDC) and Benqi USDT-2 (about 48,700 USDT). Both are listed as examples and both have DEPOSITS_ENABLED false. Several larger totalDeposits values in the API are in non-stable token units and are not comparable. Older Benqi USDC strategy at 0x918dE58A4C0D98A3a7c34AF539eB3Ca4e6fAA146 is in the deployments folder but is not listed here. Addresses were checked on chain (Avalanche RPC): the router returns NAME() = YakRouter, the two strategies have code and return depositToken, rewardToken, totalDeposits and owner. The Yield Yak API host is staging-api.yieldyak.com; it is the host DefiLlama uses, and no separate production host was found in the sources used. Arbitrum has its own Yak deployments and the repo also contains strategies for other chains, which are not covered here.",
+  "sources": [
+    "https://github.com/yieldyak/smart-contracts",
+    "https://github.com/yieldyak/smart-contracts/blob/master/contracts/YakStrategy.sol",
+    "https://github.com/yieldyak/smart-contracts/blob/master/contracts/strategies/BaseStrategy.sol",
+    "https://github.com/yieldyak/smart-contracts/blob/master/contracts/interfaces/IYakStrategy.sol",
+    "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDC-2.json",
+    "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDT-2.json",
+    "https://github.com/yieldyak/yak-aggregator",
+    "https://github.com/yieldyak/yak-aggregator/blob/master/README.md",
+    "https://github.com/yieldyak/yak-aggregator/blob/master/src/YakRouter.sol",
+    "https://github.com/yieldyak/yak-aggregator/blob/master/deployments/AvalancheDeployments.sol",
+    "https://github.com/yieldyak/smart-contracts/blob/master/contracts/interfaces/IYakRouter.sol",
+    "https://staging-api.yieldyak.com/43114/farms",
+    "https://staging-api.yieldyak.com/43114/apys",
+    "https://github.com/DefiLlama/DefiLlama-Adapters/blob/master/projects/yieldyak/index.js",
+    "https://github.com/DefiLlama/yield-server/blob/master/src/adaptors/yield-yak-aggregator/index.js",
+    "https://docs.yieldyak.com",
+    "https://yieldyak.com",
+    "https://api.llama.fi/protocol/yield-yak"
+  ],
+  "researchedAt": "2026-11-28"
+}

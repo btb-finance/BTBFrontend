@@ -1,0 +1,542 @@
+{
+  "slug": "lagoon",
+  "name": "Lagoon",
+  "category": "Onchain Capital Allocator",
+  "description": "Lagoon vaults are ERC-7540 tokenized vaults. Users request deposits and redemptions that a curator settles later, and some vaults also allow instant sync deposits and redeems. An agent can request a deposit or redeem, claim settled shares or assets, and read vault state.",
+  "website": "https://lagoon.finance",
+  "docs": "https://docs.lagoon.finance",
+  "defillama": "https://defillama.com/protocol/lagoon",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8D6f5479B14348186faE9BC7E636e947c260f9B1",
+      "name": "Lagoon Factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+      "name": "ProtocolRegistry",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x6C77c47FB8168E22976C3B0338CB1769c952249f",
+      "name": "Vault implementation v0.6.0 (logic)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+      "keyFunctions": [
+        {
+          "signature": "requestDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+        },
+        {
+          "signature": "requestDeposit(uint256,address,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as requestDeposit with a fourth argument: referral address."
+        },
+        {
+          "signature": "deposit(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "cancelRequestDeposit()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller pending deposit request."
+        },
+        {
+          "signature": "cancelRequestDeposit(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel a pending deposit request for a controller. Argument: controller."
+        },
+        {
+          "signature": "syncDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+        },
+        {
+          "signature": "requestRedeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "syncRedeem(uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+        },
+        {
+          "signature": "claimSharesAndRequestRedeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets the vault reports."
+        },
+        {
+          "signature": "previewSyncDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+        },
+        {
+          "signature": "isAllowed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an account is allowed to use the vault. Argument: account."
+        },
+        {
+          "signature": "syncMode()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x6FC0F2320483fa03FBFdF626DDbAE2CC4B112b51",
+      "name": "Lagoon Factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+      "name": "ProtocolRegistry",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xd04DeaBa7fD06634764CbFfe140011C69063aC77",
+      "name": "Vault implementation v0.6.0 (logic)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+      "keyFunctions": [
+        {
+          "signature": "requestDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+        },
+        {
+          "signature": "requestDeposit(uint256,address,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as requestDeposit with a fourth argument: referral address."
+        },
+        {
+          "signature": "deposit(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "cancelRequestDeposit()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller pending deposit request."
+        },
+        {
+          "signature": "cancelRequestDeposit(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel a pending deposit request for a controller. Argument: controller."
+        },
+        {
+          "signature": "syncDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+        },
+        {
+          "signature": "requestRedeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "syncRedeem(uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+        },
+        {
+          "signature": "claimSharesAndRequestRedeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets the vault reports."
+        },
+        {
+          "signature": "previewSyncDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+        },
+        {
+          "signature": "isAllowed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an account is allowed to use the vault. Argument: account."
+        },
+        {
+          "signature": "syncMode()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x9De724B0efEe0FbA07FE21a16B9Bf9bBb5204Fb4",
+      "name": "Lagoon Factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+      "name": "ProtocolRegistry",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x3f5A9e1D82c595d14bA93c97eB8a77928cFdee70",
+      "name": "Vault implementation v0.6.0 (logic)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+      "keyFunctions": [
+        {
+          "signature": "requestDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+        },
+        {
+          "signature": "requestDeposit(uint256,address,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as requestDeposit with a fourth argument: referral address."
+        },
+        {
+          "signature": "deposit(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "cancelRequestDeposit()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller pending deposit request."
+        },
+        {
+          "signature": "cancelRequestDeposit(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel a pending deposit request for a controller. Argument: controller."
+        },
+        {
+          "signature": "syncDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+        },
+        {
+          "signature": "requestRedeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "syncRedeem(uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+        },
+        {
+          "signature": "claimSharesAndRequestRedeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets the vault reports."
+        },
+        {
+          "signature": "previewSyncDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+        },
+        {
+          "signature": "isAllowed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an account is allowed to use the vault. Argument: account."
+        },
+        {
+          "signature": "syncMode()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xC094C224ce0406BC338E00837B96aD2e265F7287",
+      "name": "Lagoon Factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xD7F69ba99c6981Eab5579Aa16871Ae94c509d578",
+      "name": "ProtocolRegistry",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x41669dB18dD923f726572cCFd4B1929e203fCC9d",
+      "name": "Vault implementation v0.6.0 (logic)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+      "keyFunctions": [
+        {
+          "signature": "requestDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+        },
+        {
+          "signature": "requestDeposit(uint256,address,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as requestDeposit with a fourth argument: referral address."
+        },
+        {
+          "signature": "deposit(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "cancelRequestDeposit()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller pending deposit request."
+        },
+        {
+          "signature": "cancelRequestDeposit(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel a pending deposit request for a controller. Argument: controller."
+        },
+        {
+          "signature": "syncDeposit(uint256,address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+        },
+        {
+          "signature": "requestRedeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+        },
+        {
+          "signature": "syncRedeem(uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+        },
+        {
+          "signature": "claimSharesAndRequestRedeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets the vault reports."
+        },
+        {
+          "signature": "previewSyncDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+        },
+        {
+          "signature": "isAllowed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an account is allowed to use the vault. Argument: account."
+        },
+        {
+          "signature": "syncMode()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "request-deposit",
+      "description": "Request an async deposit",
+      "how": "approve the vault for the asset, then vault.requestDeposit(assets, controller, owner); after settlement call vault.deposit(assets, receiver, controller)"
+    },
+    {
+      "name": "sync-deposit",
+      "description": "Deposit in one call when allowed",
+      "how": "check syncMode() and previewSyncDeposit(assets), then vault.syncDeposit(assets, receiver, referral)"
+    },
+    {
+      "name": "request-redeem",
+      "description": "Request an async redemption",
+      "how": "vault.requestRedeem(shares, controller, owner); after settlement call vault.redeem(shares, receiver, controller) or withdraw(assets, receiver, controller)"
+    },
+    {
+      "name": "sync-redeem",
+      "description": "Redeem in one call when allowed",
+      "how": "vault.syncRedeem(shares, receiver, minimumAssets)"
+    }
+  ],
+  "risks": [
+    "Deposits and redemptions settle only when the curator processes them. The timing is not fixed.",
+    "The curator and vault owner control strategy and fees. They are trusted parties.",
+    "Access can be restricted per account (isAllowed) and compliance guardrails can reject a call.",
+    "The Logic contract is an implementation. Call the user vault proxy address, not the Logic address, which is listed here only for its ABI."
+  ],
+  "notes": "Factory and ProtocolRegistry addresses come from the Lagoon networks page; they are lowercase there and checksummed here. Factory deploys vault proxies from the implementation. ABI not published on Sourcify; use the Lagoon docs and deployment app. Key functions come from the Vault v0.6.0 ABI published with the smart contract reference; the Logic contract address on Ethereum and Base has a verified ABI with 102 functions, and the Arbitrum and Avalanche Logic contracts have the same function count on Sourcify. Individual vault proxy addresses are not published in the docs, so find them through the factory events or the Lagoon app. DefiLlama lists 23 chains; only Ethereum, Base, Arbitrum and Avalanche are covered here. The FeeRegistry is referenced in the docs but no address is given, so it is omitted.",
+  "sources": [
+    "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+    "https://docs.lagoon.finance/developer-hub/vault-abis.md",
+    "https://api.llama.fi/protocol/lagoon",
+    "https://sourcify.dev/server/v2/contract/1/0x6C77c47FB8168E22976C3B0338CB1769c952249f",
+    "https://sourcify.dev/server/v2/contract/8453/0xd04DeaBa7fD06634764CbFfe140011C69063aC77"
+  ],
+  "researchedAt": "2026-11-28"
+}

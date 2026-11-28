@@ -1,0 +1,131 @@
+{
+  "slug": "tydro",
+  "name": "Tydro on Ink",
+  "category": "Lending",
+  "description": "Aave V3 based lending market on Ink. Supply assets to earn interest, borrow against collateral at variable rate, repay, and withdraw. A health factor below 1 makes a position liquidatable.",
+  "website": "https://tydro.com",
+  "docs": "https://docs.tydro.com",
+  "defillama": "https://defillama.com/protocol/tydro",
+  "chains": [
+    "ink"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ink",
+      "chainId": 57073,
+      "address": "0x2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA",
+      "name": "Pool (main market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "supply(address,uint256,address,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply an asset and receive aTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (use 0). Approve the Pool for the amount first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), to. Reverts if the health factor would drop below 1 while there is debt."
+        },
+        {
+          "signature": "borrow(address,uint256,uint256,uint16,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (must be 2, variable rate, the only option), referralCode (use 0), onBehalfOf. Check getUserAccountData first."
+        },
+        {
+          "signature": "repay(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay variable debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (2), onBehalfOf. Approve the Pool for the amount first."
+        },
+        {
+          "signature": "setUserUseReserveAsCollateral(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the health factor below the liquidation threshold."
+        },
+        {
+          "signature": "setUserEMode(uint8)",
+          "kind": "write",
+          "payable": false,
+          "description": "Switch to an efficiency mode category (higher borrowing power for correlated assets). Argument: category id, 0 for none."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns totalCollateralBase, totalDebtBase, availableBorrowsBase, currentLiquidationThreshold, ltv, healthFactor. Base values use the oracle base currency, usually USD with 8 decimals. healthFactor has 18 decimals."
+        },
+        {
+          "signature": "getReserveData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Full reserve data for an asset, including the aToken and debt token addresses and the current rates."
+        },
+        {
+          "signature": "getReservesList()",
+          "kind": "read",
+          "payable": false,
+          "description": "List of assets that have reserves in the Pool."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "supply",
+      "description": "Deposit an asset to earn interest",
+      "how": "approve the Pool for the amount, then Pool.supply(asset, amount, onBehalfOf, 0)"
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw a supplied asset",
+      "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw everything"
+    },
+    {
+      "name": "borrow",
+      "description": "Borrow against collateral",
+      "how": "check getUserAccountData(user).healthFactor, then Pool.borrow(asset, amount, 2, 0, onBehalfOf)"
+    },
+    {
+      "name": "repay",
+      "description": "Repay variable debt",
+      "how": "approve the Pool for the amount, then Pool.repay(asset, amount, 2, onBehalfOf)"
+    },
+    {
+      "name": "toggle-collateral",
+      "description": "Enable or disable a supplied asset as collateral",
+      "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+    },
+    {
+      "name": "check-position",
+      "description": "Read collateral, debt and health factor",
+      "how": "Pool.getUserAccountData(user); a healthFactor below 1e18 means liquidatable"
+    }
+  ],
+  "risks": [
+    "Positions can be liquidated when the health factor falls below 1. Keep a margin and check it after each borrow or price move.",
+    "Only variable rate borrowing (mode 2) is available through the Pool.",
+    "Tydro markets are governed. Governance and its roles can change reserve settings, freeze reserves, or pause the Pool.",
+    "The Pool is an upgradeable proxy, so its logic can change.",
+    "Prices come from TydroOracle. Oracle problems affect borrowing limits and liquidations."
+  ],
+  "notes": "Ink only (chain id 57073). Addresses come from the official contract-addresses page in Tydro's docs. The Pool address answered eth_getCode on Ink, and its EIP-1967 implementation slot is set, so it is a proxy. No verified ABI was found on Sourcify, so the signatures come from the Pool docs page (the Aave V3 interface). The docs also list an L2Pool at 0x2aB3580a805fB10CbAd567212C70e26C1B6769eC with calldata-compressed versions of supply, withdraw, borrow and repay (bytes32 arguments) and an L2Encoder at 0x988B5d3863bdEE83339Be41cD31344Dfd9FD197c for packing them. These are not listed as callable contracts here because the way L2Pool is addressed was not confirmed. Other Tydro contracts (data provider, PoolAddressesProvider, ACL manager) are on the same official page.",
+  "sources": [
+    "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/contract-addresses.md",
+    "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/pool.md",
+    "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/l2-pool.md",
+    "https://docs.tydro.com/llms.txt",
+    "https://rpc-gel.inkonchain.com",
+    "https://api.llama.fi/protocol/tydro"
+  ],
+  "researchedAt": "2026-11-28"
+}

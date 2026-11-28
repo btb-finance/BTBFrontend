@@ -1,0 +1,357 @@
+{
+  "slug": "curve-llamalend",
+  "name": "Curve LlamaLend",
+  "category": "Lending",
+  "description": "Isolated lending markets from Curve. Lenders deposit crvUSD into a market vault to earn interest. Borrowers post a collateral token and borrow crvUSD in a loan that is liquidated gradually across bands. Anyone can read each market's loans and health.",
+  "website": "https://curve.finance/lend",
+  "docs": "https://docs.curve.finance",
+  "defillama": "https://defillama.com/protocol/curve-llamalend",
+  "chains": [
+    "ethereum",
+    "arbitrum",
+    "optimism",
+    "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0",
+      "name": "OneWayLendingFactory (Ethereum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+      "keyFunctions": [
+        {
+          "signature": "market_count()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of lending markets created by this factory on Ethereum. Use it with vaults(i) and controllers(i) to list every market."
+        },
+        {
+          "signature": "vaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Lender vault address of market index i. Deposit crvUSD into this vault to earn interest."
+        },
+        {
+          "signature": "controllers(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Controller address of market index i. Borrowers open and manage loans through this contract."
+        },
+        {
+          "signature": "collateral_tokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Collateral token of market index i."
+        },
+        {
+          "signature": "borrowed_tokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrowed token of market index i. This is crvUSD for every LlamaLend market."
+        },
+        {
+          "signature": "names(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Name of market index i, for example WETH-long."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5AE28c9197a4a6570216fC7e53E7e0221D7A0FEF",
+      "name": "Vault (WETH-long market, example)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://sourcify.dev/server/v2/contract/1/0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Lend crvUSD to this market. Argument: crvUSD amount in 18 decimals. Approve crvUSD to the vault first. Shares go to the caller."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive crvUSD. Argument: share amount. Use maxRedeem first to see what is available right now, since withdrawals depend on unborrowed liquidity."
+        },
+        {
+          "signature": "withdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a crvUSD amount by burning the matching shares. Argument: crvUSD amount. Limited by available liquidity."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Maximum shares the owner can redeem right now."
+        },
+        {
+          "signature": "lend_apr()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current lending APR for suppliers. Scaled to 1e18."
+        },
+        {
+          "signature": "borrow_apr()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current borrowing APR. Scaled to 1e18."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total crvUSD held by the vault, including amounts lent out."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for vault share tokens. Only needed if the shares are moved by another contract."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xaade9230AA9161880E13a38C83400d3D1995267b",
+      "name": "Controller (WETH-long market, example)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0xaade9230AA9161880E13a38C83400d3D1995267b?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "create_loan(uint256,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Open a loan. Arguments: collateral amount, crvUSD debt amount, N (number of soft-liquidation bands, which sets the liquidation range). Approve the collateral token to this controller first. Reverts if the loan would be too close to liquidation."
+        },
+        {
+          "signature": "add_collateral(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add collateral to your own loan. Argument: collateral amount. Approve the collateral token first."
+        },
+        {
+          "signature": "remove_collateral(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove collateral from your loan. Argument: collateral amount. Reverts if the loan would become unhealthy."
+        },
+        {
+          "signature": "borrow_more(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Increase your debt. Arguments: collateral added (0 for none), crvUSD to borrow. Reverts if the loan would become unhealthy."
+        },
+        {
+          "signature": "repay(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay crvUSD debt on your loan. Argument: crvUSD amount. Approve crvUSD to this controller first. Repaying the full debt closes the loan."
+        },
+        {
+          "signature": "health(address,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Health of a loan as an int256 scaled to 1e18. Arguments: user, full flag (true counts the full position). Below 0 means liquidatable."
+        },
+        {
+          "signature": "debt(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current crvUSD debt of a user on this market."
+        },
+        {
+          "signature": "loan_exists(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if the user has an open loan on this market."
+        },
+        {
+          "signature": "user_state(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Four uint256 values describing a user's loan state (collateral, stablecoin and debt figures, plus band data). Read the Curve docs for the field order before relying on a single value."
+        },
+        {
+          "signature": "max_borrowable(uint256,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest crvUSD debt a collateral amount can support over N bands. Arguments: collateral, N, current debt (0 for a new loan)."
+        },
+        {
+          "signature": "min_collateral(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Minimum collateral needed for a debt over N bands. Arguments: debt, N."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xcaEC110C784c9DF37240a8Ce096D352A75922DeA",
+      "name": "OneWayLendingFactory (Arbitrum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+      "keyFunctions": [
+        {
+          "signature": "market_count()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of lending markets on Arbitrum. Use with vaults(i) and controllers(i) to list them."
+        },
+        {
+          "signature": "vaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Lender vault address of market index i on Arbitrum."
+        },
+        {
+          "signature": "controllers(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Controller address of market index i on Arbitrum."
+        },
+        {
+          "signature": "collateral_tokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Collateral token of market index i on Arbitrum."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0x5EA8f3D674C70b020586933A0a5b250734798BeF",
+      "name": "OneWayLendingFactory (Optimism)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+      "keyFunctions": [
+        {
+          "signature": "market_count()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of lending markets on Optimism. Use with vaults(i) and controllers(i) to list them."
+        },
+        {
+          "signature": "vaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Lender vault address of market index i on Optimism."
+        },
+        {
+          "signature": "controllers(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Controller address of market index i on Optimism."
+        },
+        {
+          "signature": "collateral_tokens(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Collateral token of market index i on Optimism."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xf3c9bdAB17B7016fBE3B77D17b1602A7db93ac66",
+      "name": "OneWayLendingFactory (Fraxtal)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+      "keyFunctions": [
+        {
+          "signature": "market_count()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of lending markets on Fraxtal. Use with vaults(i) and controllers(i) to list them."
+        },
+        {
+          "signature": "vaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Lender vault address of market index i on Fraxtal."
+        },
+        {
+          "signature": "controllers(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Controller address of market index i on Fraxtal."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "lend",
+      "description": "Deposit crvUSD into a market vault to earn the lending APR",
+      "how": "approve crvUSD to the vault, then vault.deposit(amount)"
+    },
+    {
+      "name": "unlend",
+      "description": "Withdraw crvUSD from a market vault",
+      "how": "check maxRedeem(owner), then vault.redeem(shares) or vault.withdraw(assets); withdrawals depend on unborrowed liquidity"
+    },
+    {
+      "name": "borrow",
+      "description": "Open a loan with collateral and borrow crvUSD",
+      "how": "approve the collateral token to the controller, then controller.create_loan(collateralAmount, debtAmount, N); check health and max_borrowable first"
+    },
+    {
+      "name": "borrow-more",
+      "description": "Borrow more on an existing loan",
+      "how": "controller.borrow_more(0, debtAmount) or with extra collateral controller.borrow_more(collateralAmount, debtAmount) after approving collateral"
+    },
+    {
+      "name": "repay",
+      "description": "Repay crvUSD on a loan",
+      "how": "approve crvUSD to the controller, then controller.repay(amount); repaying the full debt closes the loan"
+    },
+    {
+      "name": "check-position",
+      "description": "Read a loan's health and debt",
+      "how": "controller.health(user, true), controller.debt(user), controller.user_state(user)"
+    }
+  ],
+  "risks": [
+    "Loans are liquidated when health drops below 0. Soft liquidation across bands can start before a hard liquidation, so check health after price moves.",
+    "Each market has its own collateral token, oracle and N range. A bad collateral price can cause losses only in that market, but depositors in the market share that loss.",
+    "Lender withdrawals depend on unborrowed crvUSD. When utilization is high, redeem may return less than maxRedeem suggests or be unavailable until borrowers repay.",
+    "Market rates follow the monetary policy of each market and can change with utilization.",
+    "Curve governance and market admins can change fees and some market parameters. Read the market's controller before depositing."
+  ],
+  "notes": "Factory addresses come from the official curve-lending-js repo (src/constants/aliases.ts, ONE_WAY factory per chain). The Ethereum factory was checked on Sourcify. The Arbitrum and Optimism factories were checked on Sourcify, and the Fraxtal factory has code on chain but no verified ABI on Sourcify. The WETH-long market on Ethereum (vault 0x5AE2 and controller 0xaade) is an example read from the Ethereum factory at index 1 (vaults(1) and controllers(1)); the factory holds 48 markets on Ethereum, so enumerate with market_count, vaults and controllers for others. The controller ABI was checked against the live Sourcify-verified controller. The vault ABI comes from the curve-lending-js Vault ABI file; the vault is an EIP1167 minimal proxy, so its functions were not checked on Sourcify. Curve Lend on Sonic (factory 0x30d1859dad5a52ae03b6e259d1b48c4b12933993 in the same aliases file) is not listed here because DefiLlama does not list Sonic for this protocol.",
+  "sources": [
+    "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+    "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/OneWayLendingFactoryABI.json",
+    "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/Vault.json",
+    "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/Controller.json",
+    "https://github.com/curvefi/curve-lending-js",
+    "https://sourcify.dev/server/v2/contract/1/0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xaade9230AA9161880E13a38C83400d3D1995267b?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0xcaEC110C784c9DF37240a8Ce096D352A75922DeA?fields=abi",
+    "https://sourcify.dev/server/v2/contract/10/0x5EA8f3D674C70b020586933A0a5b250734798BeF?fields=abi",
+    "https://curve.finance/lend",
+    "https://docs.curve.finance",
+    "https://api.llama.fi/protocol/curve-llamalend"
+  ],
+  "researchedAt": "2026-11-28"
+}

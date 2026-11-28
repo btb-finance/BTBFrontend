@@ -1,0 +1,83 @@
+{
+  "slug": "huma",
+  "name": "Huma Finance",
+  "category": "RWA",
+  "description": "Huma Finance on Solana: the PST and mPST token mints and the Huma program IDs. An agent can check PST or mPST holdings and look up the program accounts. Huma's EVM pool contracts are not listed because their addresses did not show code on the chains checked.",
+  "website": "https://huma.finance",
+  "docs": "https://docs.huma.finance",
+  "defillama": "https://defillama.com/protocol/huma",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "HumaXepHnjaRCpjYTokxY4UtaJcmx41prQ8cxGmFC5fn",
+      "name": "Huma program",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "EVQ4s1b6N1vmWFDv8PRNc77kufBP8HcrSNWXQAhRsJq9",
+      "name": "Huma Institutional program",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "59obFNBzyTBGowrkif5uK7ojS58vsuWz3ZCvg6tfZAGw",
+      "name": "PST mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "HUPfpnsaJtJGpJxAPNX1vXah7BgYiQYt1c2JMgMumvPs",
+      "name": "mPST mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "check-balance",
+      "description": "Read how much PST or mPST a wallet holds",
+      "how": "Read the Solana token accounts for the wallet that match the PST or mPST mint above"
+    },
+    {
+      "name": "learn-protocol",
+      "description": "Read Huma product and pool rules before acting",
+      "how": "Read https://docs.huma.finance/products/huma-2.0/user-manuals/pst.md for the PST rules and the pool pages under docs.huma.finance/products/huma-institutional for pool types"
+    }
+  ],
+  "risks": [
+    "Yield comes from real-world payment flows and pools, which carry credit and default risk.",
+    "The program IDs and mints are the Solana addresses from Huma's own docs. Check that you are on the expected program before sending any transaction."
+  ],
+  "notes": "Solana addresses come from Huma's smart-contracts page and were confirmed as live accounts on Solana mainnet (both programs are executable, both mints are SPL token accounts). The docs also list Arf pool contracts on an EVM chain (PoolConfig, JuniorTranche, PoolSafe, SeniorTranche, CreditManager, Credit for the 3-month and 6-month pools). They are left out: the docs link them to a Notion page rather than an explorer, and they returned no code on Ethereum, Base, Arbitrum, BSC or Plasma RPCs. Monad RPC returned 403 and could not be checked. The Stellar contracts listed in the docs are not included. Instruction names for the Solana programs were not in the docs, so no keyFunctions are given.",
+  "sources": [
+    "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+    "https://docs.huma.finance",
+    "https://docs.huma.finance/llms.txt",
+    "https://api.llama.fi/protocol/huma",
+    "https://defillama.com/protocol/huma",
+    "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28"
+}

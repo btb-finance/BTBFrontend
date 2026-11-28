@@ -1,0 +1,329 @@
+{
+  "slug": "fluid-dex",
+  "name": "Fluid DEX",
+  "category": "Dexs",
+  "description": "Fluid DEX is an AMM whose pools draw liquidity from Fluid's shared Liquidity layer, so an LP position can also be used as collateral (Smart Collateral). An agent can list pools from the resolver, read reserves and prices, and swap or manage liquidity directly on each pool contract.",
+  "website": "https://fluid.io",
+  "docs": "https://docs.fluid.instadapp.io",
+  "defillama": "https://defillama.com/protocol/fluid-dex",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+      "name": "DexFactory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "totalDexes()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of DEX pools deployed through this factory. Use it as the upper bound when enumerating pools with getDexAddress."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id. Argument: the id, from 1 up to totalDexes()."
+        },
+        {
+          "signature": "isDex(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if the address is a DEX pool created by this factory."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07",
+      "name": "DexResolver",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "getAllDexAddresses()",
+          "kind": "read",
+          "payable": false,
+          "description": "Every DEX pool address on this chain. Use it to discover pools before reading their reserves or swapping."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id, the same lookup as on the factory."
+        },
+        {
+          "signature": "getDexPricesAndExchangePrices(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Prices and exchange prices for one pool. The ABI marks it non-view, so call it with eth_call and do not send a transaction."
+        },
+        {
+          "signature": "getDexCollateralReserves(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Collateral reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "getDexDebtReserves(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Debt reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x05Bd8269A20C472b148246De20E6852091BF16Ff",
+      "name": "DexReservesResolver",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "getAllPoolAddresses()",
+          "kind": "read",
+          "payable": false,
+          "description": "Every pool address on this chain, as seen by the reserves resolver."
+        },
+        {
+          "signature": "getDexLimits(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Withdraw and borrow limits for a pool. Read withdrawable.available and borrowable.available to see the most a swap can move."
+        },
+        {
+          "signature": "estimateSwapIn(address,bool,uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Estimate the output for an exact input swap on a pool. Arguments: pool, swap0to1, amountIn, amountOutMin. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "estimateSwapOut(address,bool,uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Estimate the input needed for an exact output swap on a pool. Arguments: pool, swap0to1, amountOut, amountInMax. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "getPoolConstantsView(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Static configuration for a pool: its id, its tokens, and related addresses."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+      "name": "DexFactory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "totalDexes()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of DEX pools deployed through this factory on Base."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+        },
+        {
+          "signature": "isDex(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if the address is a DEX pool created by this factory."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07",
+      "name": "DexResolver",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "getAllDexAddresses()",
+          "kind": "read",
+          "payable": false,
+          "description": "Every DEX pool address on Base. Use it to discover pools before reading reserves or swapping."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id, the same lookup as on the factory."
+        },
+        {
+          "signature": "getDexPricesAndExchangePrices(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Prices and exchange prices for one pool. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "getDexCollateralReserves(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Collateral reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "getDexDebtReserves(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Debt reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x05Bd8269A20C472b148246De20E6852091BF16Ff",
+      "name": "DexReservesResolver",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "getAllPoolAddresses()",
+          "kind": "read",
+          "payable": false,
+          "description": "Every pool address on Base, as seen by the reserves resolver."
+        },
+        {
+          "signature": "getDexLimits(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Withdraw and borrow limits for a pool. Read withdrawable.available and borrowable.available to see the most a swap can move."
+        },
+        {
+          "signature": "estimateSwapIn(address,bool,uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Estimate the output for an exact input swap on a pool. Arguments: pool, swap0to1, amountIn, amountOutMin. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "estimateSwapOut(address,bool,uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Estimate the input needed for an exact output swap on a pool. Arguments: pool, swap0to1, amountOut, amountInMax. The ABI marks it non-view, so call it with eth_call."
+        },
+        {
+          "signature": "getPoolConstantsView(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Static configuration for a pool: its id, its tokens, and related addresses."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+      "name": "DexFactory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "totalDexes()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of DEX pools deployed through this factory on Arbitrum."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+      "name": "DexFactory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "totalDexes()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of DEX pools deployed through this factory on Polygon."
+        },
+        {
+          "signature": "getDexAddress(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "find-pools",
+      "description": "List Fluid DEX pools on a chain",
+      "how": "DexResolver.getAllDexAddresses() on that chain. Read the pool's tokens with getPoolConstantsView(pool) on the reserves resolver."
+    },
+    {
+      "name": "swap",
+      "description": "Swap on one Fluid DEX pool",
+      "how": "estimate with DexReservesResolver.estimateSwapIn(pool, swap0to1, amountIn, amountOutMin) via eth_call. Approve the pool for the input token, then call swapIn(swap0to1, amountIn, amountOutMin, to) on the pool address. swapOut(swap0to1, amountOut, amountInMax, to) is the exact-output version. Each pool is its own contract, so the call goes to the pool, not to the factory."
+    },
+    {
+      "name": "deposit-withdraw-liquidity",
+      "description": "Add or remove liquidity on a pool",
+      "how": "pool-level functions deposit(...), withdraw(...) and their perfect variants (depositPerfect, withdrawPerfect, withdrawPerfectInOneToken). Verified signatures are in notes. Approve the pool for each token first. Check the pool's limits with getDexLimits before large moves."
+    },
+    {
+      "name": "check-pool-state",
+      "description": "Read reserves, prices and limits for one pool",
+      "how": "eth_call getDexCollateralReserves(pool), getDexDebtReserves(pool), getDexPricesAndExchangePrices(pool) and getDexLimits(pool) on the DexReservesResolver or DexResolver."
+    }
+  ],
+  "risks": [
+    "Each pool is a separate contract with its own token pair, fee and limits. Check which pool you are calling with getPoolConstantsView before sending any transaction.",
+    "Pools are created by allow-listed deployers, so pool quality, token choice and fee setting vary. Check the tokens and the pool's limits first.",
+    "Smart Collateral means an LP position also backs borrowing in Fluid Vaults. A large move on the DEX can change borrow health for the same user.",
+    "Fluid governance and its auth roles can change pool parameters, pause pools or change limits.",
+    "Resolver functions that are marked non-view in the ABI must be called with eth_call. Sending them as transactions wastes gas and does nothing useful."
+  ],
+  "notes": "Factory and resolver addresses are the same on every EVM chain Fluid supports (DexFactory 0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085, DexReservesResolver 0x05Bd8269A20C472b148246De20E6852091BF16Ff, DexResolver 0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07 on Ethereum, Base and Arbitrum). Plasma and BNB use a different DexResolver address, not included here. They are listed in the official deployments file. On Base, the factory reported 18 DEX pools when researched. Pool-level signatures were read from a verified Base pool on Sourcify and are the same on every pool of this type: swapIn(bool,uint256,uint256,address), swapOut(bool,uint256,uint256,address), swapInWithCallback(bool,uint256,uint256,address), swapOutWithCallback(bool,uint256,uint256,address), deposit(uint256,uint256,uint256,bool), depositPerfect(uint256,uint256,uint256,bool), withdraw(uint256,uint256,uint256,address), withdrawPerfect(uint256,uint256,uint256,address), withdrawPerfectInOneToken(uint256,uint256,uint256,address), borrow(uint256,uint256,uint256,address), payback(uint256,uint256,uint256,bool), plus borrowPerfect and paybackPerfect. Argument meanings for deposit and withdraw come from Fluid's documentation and were not fully verified, so read the verified source before using them. The earlier DexReservesResolver address (0xE8a07a...) from older proposals was not used. The resolver table in the official deployments file is the source for these addresses. Fluid's DEX Lite (deprecated) is not included. Fluid DefiLlama lists five chains (Ethereum, Arbitrum, Plasma, Polygon, Base); Plasma is omitted for this entry.",
+  "sources": [
+    "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/README.md",
+    "https://docs.fluid.instadapp.io/integrate/dex-swaps.html",
+    "https://docs.fluid.instadapp.io/autogenerated-docs/protocols/dex/factory/main.html",
+    "https://sourcify.dev/server/v2/contract/8453/0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0x05Bd8269A20C472b148246De20E6852091BF16Ff?fields=abi",
+    "https://api.llama.fi/protocol/fluid-dex"
+  ],
+  "researchedAt": "2026-11-28"
+}

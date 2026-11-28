@@ -1,0 +1,144 @@
+{
+  "slug": "sthype",
+  "name": "stHYPE",
+  "category": "Liquid Staking",
+  "description": "Liquid staking for HYPE on HyperEVM, run by Valantis. Deposit HYPE to mint stHYPE, a token that represents your stake and grows against HYPE as rewards accrue. Redeem stHYPE for HYPE instantly up to the available liquidity, or in a queued burn that is claimed later.",
+  "website": "https://app.valantis.xyz",
+  "docs": "https://docs.valantis.xyz/stakedhype",
+  "defillama": "https://defillama.com/protocol/sthype",
+  "chains": [
+    "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0xB96f07367e69e86d6e9C3F29215885104813eeAE",
+      "name": "OverseerV1 (stake and unstake entry point)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,string)",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake HYPE and mint stHYPE. Arguments: to (the address that receives stHYPE) and communityCode (a validator or frontend code string, or an empty string for none). Send the HYPE as msg.value. Returns the stHYPE minted, which is the same amount as the HYPE sent."
+        },
+        {
+          "signature": "mint(address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake HYPE with no community code. Argument: to (the address that receives stHYPE). Send the HYPE as msg.value."
+        },
+        {
+          "signature": "burnAndRedeemIfPossible(address,uint256,string)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unstake stHYPE. Arguments: to (receives the HYPE), amount of stHYPE in wei, and communityCode (empty string for none). Approve the Overseer for the stHYPE amount first. Pays out up to maxRedeemable() instantly. The rest goes into a queued burn, and the returned burnID is used later with redeem. Reverts while redemptions are paused or a slash is pending."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the HYPE for a queued burn once it is redeemable. Argument: burnID. Sends the HYPE to the address set when the burn was created."
+        },
+        {
+          "signature": "redeemable(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a queued burn with the given burnID can be claimed with redeem."
+        },
+        {
+          "signature": "maxRedeemable()",
+          "kind": "read",
+          "payable": false,
+          "description": "HYPE that can be paid out instantly right now. A burn larger than this is only partly instant."
+        },
+        {
+          "signature": "pendingSlashExists()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a slashing event is still being accounted for. Mint and redeem can be blocked while it is true."
+        }
+      ]
+    },
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0xfFaa4a3D97fE9107Cef8a3F48c069F577Ff76cC1",
+      "name": "stHYPE token",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the OverseerV1 for an stHYPE amount in wei before calling burnAndRedeemIfPossible."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "stHYPE balance of an address, 18 decimals."
+        },
+        {
+          "signature": "allowance(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Remaining stHYPE a spender may pull from an owner."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send stHYPE. Amount in wei. The docs note that the token has a per-address transfer disable switch that the protocol can set."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Stake HYPE for stHYPE",
+      "how": "call OverseerV1.mint(receiver, communityCode) with HYPE as msg.value. Use an empty string as communityCode if you have no code. Check pendingSlashExists() first."
+    },
+    {
+      "name": "unstake-instant",
+      "description": "Unstake stHYPE and take the instant part of the HYPE now",
+      "how": "read maxRedeemable(); approve OverseerV1 for the stHYPE amount; call burnAndRedeemIfPossible(receiver, amount, \"\"). The instant part is paid at once. Save the returned burnID for any remainder."
+    },
+    {
+      "name": "claim-queued-unstake",
+      "description": "Claim the rest of an unstake once it is ready",
+      "how": "poll redeemable(burnID) until it returns true, then call OverseerV1.redeem(burnID)."
+    },
+    {
+      "name": "check-liquidity",
+      "description": "See how much HYPE can be unstaked instantly",
+      "how": "OverseerV1.maxRedeemable() returns the instant HYPE capacity in wei."
+    }
+  ],
+  "risks": [
+    "Unstaking is not always instant. Anything above maxRedeemable() waits in a queued burn that can take days to become redeemable, and the default pause window is 7 days.",
+    "Slashing: when a slash is pending, mint and redeem can be blocked until accounting catches up.",
+    "Redemptions and mints can be paused by roles on the Overseer. Pauses can last up to 14 days.",
+    "The stHYPE and Overseer contracts are upgradeable proxies. Valantis governance and roles can change them.",
+    "Community codes route stake to chosen validators. Pick a code only if you understand which validators it sends stake to."
+  ],
+  "notes": "Mainnet addresses (HyperEVM, chain id 999) come from the Valantis stHYPE docs page Contract Addresses. The stHYPE proxy and the OverseerV1 proxy were confirmed with eth_getCode on rpc.hyperliquid.xyz/evm. The stHYPE ABI comes from its verified Sourcify entry. The Overseer has no verified Sourcify entry, so its function list was checked by reading the EIP-1967 implementation slot and confirming each selector appears in the implementation bytecode. Selectors confirmed present: mint(address,string), mint(address), mint(address,uint256), burnAndRedeemIfPossible(address,uint256,string), redeem(uint256), redeemable(uint256), maxRedeemable(), pendingSlashExists(). The integration page is inconsistent on the community code type: its signature line shows uint256, while its burn call and example use string. Both mint variants exist in the bytecode, so confirm the intended one before calling mint with a code. The wstHYPE proxy (0x94e8396e0869c9F2200760aF0621aFd240E1CF38) is also on HyperEVM and is not listed here because its ABI was not verified. wstHYPE is a wrapped form of stHYPE that the docs say is the basis for the HyperCore token. Testnet addresses are not included.",
+  "sources": [
+    "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+    "https://docs.valantis.xyz/stakedhype/integrate.md",
+    "https://docs.valantis.xyz/stakedhype.md",
+    "https://docs.valantis.xyz/llms.txt",
+    "https://sourcify.dev/server/v2/contract/999/0xfFaa4a3D97fE9107Cef8a3F48c069F577Ff76cC1?fields=abi,proxyResolution",
+    "https://api.llama.fi/protocol/sthype"
+  ],
+  "researchedAt": "2026-11-28"
+}

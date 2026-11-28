@@ -1,0 +1,522 @@
+{
+  "slug": "btb-smart-account",
+  "name": "BTB Smart Account",
+  "category": "Liquidity Manager",
+  "description": "BTB's own non-custodial wallet for automated liquidity. Each user gets one smart wallet (same address on Base and Robinhood Chain) that an automation agent can manage without ever being able to take money out: the agent can open, rebalance, compound, collect, stake and swap within the owner's limits, only through BTB-listed adapters and contracts; withdrawals go only to the owner. Powers auto-rebalance on btb.finance for Aero, Uniswap V3, UP, Giga and Alandale.",
+  "website": "https://btb.finance",
+  "docs": "https://github.com/btb-finance/BTBSmartAccountV2#readme",
+  "defillama": "",
+  "chains": [
+    "base",
+    "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xc922eb8dCF5D61CEeFaeCe86265F5f0D6dC0EC77",
+      "name": "Wallet factory (current)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "createAccount((address,uint64,uint16,address[],bytes[]))",
+          "kind": "write",
+          "payable": false,
+          "description": "Create the caller's BTB wallet, directly on the current release. Setup: (agent, agentExpiresAt unix seconds, maxActionsPerDay up to 200, adapters to enable, one config bytes per adapter). The wallet address depends only on the owner, so it is the same on Base and Robinhood Chain."
+        },
+        {
+          "signature": "accountOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The owner's wallet address, or zero if none yet (also finds wallets made by the first V6 factory)."
+        },
+        {
+          "signature": "predictAccount(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Where the owner's wallet will be, before it is created."
+        },
+        {
+          "signature": "applyLatest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Anyone can call: moves new wallets to the queued release once the BTB Safe's 48 hour delay has passed."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+      "name": "Wallet implementation, release 4 (each wallet is a UUPS proxy to this)",
+      "role": "implementation",
+      "proxy": false,
+      "source": "https://basescan.org/address/0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+      "keyFunctions": [
+        {
+          "signature": "run(address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Run one action through an adapter: (adapter, params encoded for that adapter). Owner or the wallet's agent. The adapter must be listed in BTBRegistry and enabled by the owner; the wallet makes every call itself, only to registry-listed targets, with exact approvals it clears afterwards, and the adapter checks the result or everything reverts."
+        },
+        {
+          "signature": "setAgent(address,uint64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: set the automation agent and when its permission expires (unix seconds). The agent can rebalance, compound, collect, stake and swap within the rules, never withdraw."
+        },
+        {
+          "signature": "setAdapter(address,bool,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: enable or disable an adapter for this wallet with its config (adapter, enabled, config)."
+        },
+        {
+          "signature": "setPaused(bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: pause or resume the agent."
+        },
+        {
+          "signature": "setMaxActionsPerDay(uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: daily limit on agent actions (at most 200)."
+        },
+        {
+          "signature": "withdraw(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send an amount of a token to the owner."
+        },
+        {
+          "signature": "withdrawNative(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send native ETH to the owner."
+        },
+        {
+          "signature": "withdrawAll(address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only (wallet version 3 and later): every listed token and all ETH to the owner in one call."
+        },
+        {
+          "signature": "sweepToOwner(address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner or agent (version 4): same as withdrawAll, and only ever to the owner."
+        },
+        {
+          "signature": "withdrawNft(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send a position NFT (collection, tokenId) to the owner."
+        },
+        {
+          "signature": "isAgent(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True while the address is the wallet's unexpired agent."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "The wallet's owner."
+        },
+        {
+          "signature": "VERSION()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wallet release: 4 is current."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xF14D03C30Ae072e1E7c531Ce8e8A2Ed6a7417Eb5",
+      "name": "BTBRegistry (adapters, targets, pools, oracles; admin is the BTB Safe)",
+      "role": "registry",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "isAdapter(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if BTB lists the adapter."
+        },
+        {
+          "signature": "isTarget(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if a wallet may call this contract (position managers, routers, gauges)."
+        },
+        {
+          "signature": "isListedPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True for admin-listed deep pools, where the agent may open positions."
+        },
+        {
+          "signature": "oracleFor(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The pool used as the time-weighted price floor for swaps between two tokens."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xc922eb8dCF5D61CEeFaeCe86265F5f0D6dC0EC77",
+      "name": "Wallet factory (current)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "createAccount((address,uint64,uint16,address[],bytes[]))",
+          "kind": "write",
+          "payable": false,
+          "description": "Create the caller's BTB wallet, directly on the current release. Setup: (agent, agentExpiresAt unix seconds, maxActionsPerDay up to 200, adapters to enable, one config bytes per adapter). The wallet address depends only on the owner, so it is the same on Base and Robinhood Chain."
+        },
+        {
+          "signature": "accountOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The owner's wallet address, or zero if none yet (also finds wallets made by the first V6 factory)."
+        },
+        {
+          "signature": "predictAccount(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Where the owner's wallet will be, before it is created."
+        },
+        {
+          "signature": "applyLatest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Anyone can call: moves new wallets to the queued release once the BTB Safe's 48 hour delay has passed."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+      "name": "Wallet implementation, release 4 (each wallet is a UUPS proxy to this)",
+      "role": "implementation",
+      "proxy": false,
+      "source": "https://basescan.org/address/0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+      "keyFunctions": [
+        {
+          "signature": "run(address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Run one action through an adapter: (adapter, params encoded for that adapter). Owner or the wallet's agent. The adapter must be listed in BTBRegistry and enabled by the owner; the wallet makes every call itself, only to registry-listed targets, with exact approvals it clears afterwards, and the adapter checks the result or everything reverts."
+        },
+        {
+          "signature": "setAgent(address,uint64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: set the automation agent and when its permission expires (unix seconds). The agent can rebalance, compound, collect, stake and swap within the rules, never withdraw."
+        },
+        {
+          "signature": "setAdapter(address,bool,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: enable or disable an adapter for this wallet with its config (adapter, enabled, config)."
+        },
+        {
+          "signature": "setPaused(bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: pause or resume the agent."
+        },
+        {
+          "signature": "setMaxActionsPerDay(uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: daily limit on agent actions (at most 200)."
+        },
+        {
+          "signature": "withdraw(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send an amount of a token to the owner."
+        },
+        {
+          "signature": "withdrawNative(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send native ETH to the owner."
+        },
+        {
+          "signature": "withdrawAll(address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only (wallet version 3 and later): every listed token and all ETH to the owner in one call."
+        },
+        {
+          "signature": "sweepToOwner(address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner or agent (version 4): same as withdrawAll, and only ever to the owner."
+        },
+        {
+          "signature": "withdrawNft(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner only: send a position NFT (collection, tokenId) to the owner."
+        },
+        {
+          "signature": "isAgent(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True while the address is the wallet's unexpired agent."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "The wallet's owner."
+        },
+        {
+          "signature": "VERSION()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wallet release: 4 is current."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xF14D03C30Ae072e1E7c531Ce8e8A2Ed6a7417Eb5",
+      "name": "BTBRegistry (adapters, targets, pools, oracles; admin is the BTB Safe)",
+      "role": "registry",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "isAdapter(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if BTB lists the adapter."
+        },
+        {
+          "signature": "isTarget(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if a wallet may call this contract (position managers, routers, gauges)."
+        },
+        {
+          "signature": "isListedPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True for admin-listed deep pools, where the agent may open positions."
+        },
+        {
+          "signature": "oracleFor(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The pool used as the time-weighted price floor for swaps between two tokens."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9275baf6E1ea3033AD132956e4347D4d25e96BB6",
+      "name": "AerodromeCLAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Concentrated liquidity on Aero and Aerodrome Slipstream (and UP on Robinhood Chain): open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x9275baf6E1ea3033AD132956e4347D4d25e96BB6",
+      "name": "AerodromeCLAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Concentrated liquidity on Aero and Aerodrome Slipstream (and UP on Robinhood Chain): open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3801B52d9011901A7fAEf1FDb34C9E2ebdECa715",
+      "name": "UniswapV3Adapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap V3 liquidity: open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x3801B52d9011901A7fAEf1FDb34C9E2ebdECa715",
+      "name": "UniswapV3Adapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Uniswap V3 liquidity: open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x5A72E43960F4dA336a6459391CDEeD680D4084c8",
+      "name": "RouterSwapAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Swaps through KyberSwap and Uniswap routers, floored by a time-weighted price. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x5A72E43960F4dA336a6459391CDEeD680D4084c8",
+      "name": "RouterSwapAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Swaps through KyberSwap and Uniswap routers, floored by a time-weighted price. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x8e5a57b34B6fC7ebED179930d2202912f8b39399",
+      "name": "AeroGaugeAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Stake, claim (claimEmissions) and unstake on Aero gauges. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x8e5a57b34B6fC7ebED179930d2202912f8b39399",
+      "name": "AeroGaugeAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Stake, claim (claimEmissions) and unstake on Aero gauges. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x0993a62835e7c1534C2f3525828Ec9f3e60781AB",
+      "name": "MasterChefV3Adapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Stake, claim and unstake in MasterChef V3 farms (Giga). Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x5116F68d95b6d8584A47CDAA66A5ec2441b9E458",
+      "name": "AlgebraAdapter",
+      "role": "adapter",
+      "proxy": false,
+      "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+      "keyFunctions": [
+        {
+          "signature": "plan(address,bytes,uint256,bytes,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Algebra Integral liquidity (Alandale) plus signed LUTE reward claims. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    "Create a wallet: factory.createAccount(setup), or the Auto LP flow on btb.finance",
+    "Hand a position to automation: move the position NFT into the wallet and set an agent",
+    "Withdraw: owner calls withdraw, withdrawNft or withdrawAll; the agent can only sweepToOwner"
+  ],
+  "risks": [
+    "Not audited (the repo's SECURITY.md and SOLIDITY_RELEASE_REVIEW.md describe the internal review).",
+    "BTBRegistry and the factory are admin controlled by the BTB Safe (2-of-3 on both chains); new wallet releases wait 48 hours before applyLatest.",
+    "An agent can lose money to bad timing within the owner's limits (rebalances, swaps at the time-weighted price less the owner's slippage) but cannot move funds out of the wallet."
+  ],
+  "notes": "Addresses are identical on Base (8453) and Robinhood Chain (4663) via CREATE2 (salt keccak256(\"BTB Smart Account V6\")). The first V6 factory 0xE10280d01F95bC88DA149a224e68debc0721f8E6 still serves accountOf for older wallets. Release 4 (sweepToOwner) applied on both chains on 2026-10-04. The agent address uses BTBAgentBatch 0xC1962EfeC30e3Bd876dc3bB81f1Bd42FcD746CEC as EIP-7702 code to batch unstake, rebalance and restake.",
+  "sources": [
+    "https://github.com/btb-finance/BTBSmartAccountV2",
+    "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json"
+  ],
+  "researchedAt": "2026-11-28"
+}

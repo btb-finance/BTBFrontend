@@ -1,0 +1,215 @@
+{
+  "slug": "hyperlend-pooled",
+  "name": "HyperLend Pooled",
+  "category": "Lending",
+  "description": "Pooled lending market on HyperEVM, an Aave V3 fork. An agent can supply assets to earn interest, borrow against collateral, repay, and withdraw. Wrapped HYPE (WHYPE) can be supplied and borrowed as native HYPE through the gateway.",
+  "website": "https://hyperlend.finance",
+  "docs": "https://docs.hyperlend.finance",
+  "defillama": "https://defillama.com/protocol/hyperlend-pooled",
+  "chains": [
+    "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b",
+      "name": "Pool (core pools, proxy)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "supply(address,uint256,address,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply an asset and receive hTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), recipient. Reverts if the health factor would drop below 1 while the caller has debt."
+        },
+        {
+          "signature": "borrow(address,uint256,uint256,uint16,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (2 for variable), referralCode, onBehalfOf. Reverts if the health factor would fall below 1."
+        },
+        {
+          "signature": "repay(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (2 for variable), onBehalfOf. Approve the Pool for the amount first."
+        },
+        {
+          "signature": "repayWithATokens(address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt using the supplied hToken balance instead of the wallet token. Arguments: asset, amount, interestRateMode (2 for variable). No approval needed."
+        },
+        {
+          "signature": "setUserUseReserveAsCollateral(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the caller's health factor below 1."
+        },
+        {
+          "signature": "setUserEMode(uint8)",
+          "kind": "write",
+          "payable": false,
+          "description": "Switch the caller into an efficiency mode category (0 for none). Only works if the account's collateral and debt all belong to that category."
+        },
+        {
+          "signature": "flashLoanSimple(address,address,uint256,bytes,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Single-asset flash loan. Arguments: receiver contract (must implement executeOperation), asset, amount, params, referralCode. The receiver must repay amount plus fee within the same transaction."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns totalCollateralBase, totalDebtBase, availableBorrowsBase, currentLiquidationThreshold, ltv and healthFactor. Base values use the oracle's 8 decimal USD. healthFactor has 18 decimals; below 1e18 means liquidatable."
+        },
+        {
+          "signature": "getReserveData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Full reserve struct for an asset: configuration, liquidity and borrow indexes, rates, and the hToken and debt token addresses."
+        },
+        {
+          "signature": "getReservesList()",
+          "kind": "read",
+          "payable": false,
+          "description": "List of all reserve asset addresses in the core pool."
+        }
+      ]
+    },
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0x49558c794ea2aC8974C9F27886DDfAa951E99171",
+      "name": "WrappedTokenGatewayV3 (native HYPE)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/hyperlendx/hyperlend-core/v3.6.0/src/contracts/helpers/WrappedTokenGatewayV3.sol",
+      "keyFunctions": [
+        {
+          "signature": "depositETH(address,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Supply native HYPE. Send HYPE as msg.value. Arguments: pool (unused, pass the Pool address), onBehalfOf, referralCode (0 for none). Wraps to WHYPE and supplies it."
+        },
+        {
+          "signature": "withdrawETH(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw supplied WHYPE as native HYPE. Arguments: pool (unused), amount (type(uint256).max for the full balance), recipient. Approve the gateway to spend the caller's hWHYPE (aToken) first."
+        },
+        {
+          "signature": "repayETH(address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Repay WHYPE debt with native HYPE. Send HYPE as msg.value. Arguments: pool (unused), amount, onBehalfOf. Excess HYPE is returned."
+        },
+        {
+          "signature": "borrowETH(address,uint256,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow native HYPE. Arguments: pool (unused), amount in wei, referralCode. The caller must first approve the gateway for credit delegation on the variable debt token of WHYPE."
+        },
+        {
+          "signature": "getWETHAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the WHYPE token address the gateway wraps to."
+        }
+      ]
+    },
+    {
+      "chain": "hyperevm",
+      "chainId": 999,
+      "address": "0x4f4d4cA1e0a8A21FE0B460613bEbe917f2eb4326",
+      "name": "ProtocolDataProvider",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "getAllReservesTokens()",
+          "kind": "read",
+          "payable": false,
+          "description": "Symbol and address pairs for every reserve in the core pool."
+        },
+        {
+          "signature": "getUserReserveData(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's supplied and borrowed balances and flags for one asset. Arguments: asset, user."
+        },
+        {
+          "signature": "getReserveConfigurationData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Risk parameters for an asset: LTV, liquidation threshold, decimals, and whether it is active, frozen or borrowing enabled."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "supply",
+      "description": "Deposit an asset to earn interest",
+      "how": "approve the Pool for the amount, then Pool.supply(asset, amount, onBehalfOf, 0); hTokens are minted to onBehalfOf. For native HYPE use WrappedTokenGateway.depositETH with HYPE as value."
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw a supplied asset",
+      "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw the full balance. For native HYPE use WrappedTokenGateway.withdrawETH after approving hWHYPE to the gateway."
+    },
+    {
+      "name": "borrow",
+      "description": "Borrow against collateral",
+      "how": "check Pool.getUserAccountData(user).healthFactor first, then Pool.borrow(asset, amount, 2, 0, onBehalfOf). Stable rate mode is not used here."
+    },
+    {
+      "name": "repay",
+      "description": "Repay a variable debt",
+      "how": "approve the Pool for the amount, then Pool.repay(asset, amount, 2, onBehalfOf); for native HYPE use WrappedTokenGateway.repayETH with HYPE as value"
+    },
+    {
+      "name": "toggle-collateral",
+      "description": "Enable or disable a supplied asset as collateral",
+      "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+    },
+    {
+      "name": "check-position",
+      "description": "Read collateral, debt and health factor",
+      "how": "Pool.getUserAccountData(user); healthFactor below 1e18 means liquidatable"
+    }
+  ],
+  "risks": [
+    "Positions can be liquidated if the health factor falls below 1. Keep a margin above 1 and check it after each borrow or price move.",
+    "Only the core pool is covered here. HyperLend isolated pools have their own Pool and reserve list and carry separate risk.",
+    "HyperLend governance, its multisigs and emergency admin can freeze reserves or pause the pool. The Pool is an upgradeable proxy.",
+    "Borrowing native HYPE through the gateway needs a credit delegation approval on the WHYPE variable debt token, and withdrawing it needs an approval on the hWHYPE aToken.",
+    "Oracle prices come from the HyperLend oracle contract. A stale or manipulated price can trigger liquidations or bad debt."
+  ],
+  "notes": "Addresses come from HyperLend's official developer docs page (docs.hyperlend.finance/developer-documentation/contract-addresses), which also lists the Pool implementation, PoolAddressesProvider, oracle, ACL manager and governance multisigs. The Pool proxy 0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b has code on HyperEVM, and its implementation 0xBEBb62C7FF8B96dB4325D9481c44e09A92d49B06 has a verified ABI on Sourcify (the function signatures above come from it, and the ABI follows the Aave V3 Pool interface). The WrappedTokenGatewayV3 and ProtocolDataProvider addresses have code on chain. The gateway function signatures come from HyperLend's hyperlend-core v3.6.0 source, and the selectors were confirmed in the deployed bytecode. The data provider selectors were confirmed in its deployed bytecode. Isolated pools are not included. Read the pool address from PoolAddressesProvider 0x72c98246a98bFe64022a3190e7710E157497170C if the market is upgraded.",
+  "sources": [
+    "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+    "https://docs.hyperlend.finance",
+    "https://github.com/hyperlendx/hyperlend-core",
+    "https://raw.githubusercontent.com/hyperlendx/hyperlend-core/v3.6.0/src/contracts/helpers/WrappedTokenGatewayV3.sol",
+    "https://sourcify.dev/server/v2/contract/999/0xBEBb62C7FF8B96dB4325D9481c44e09A92d49B06?fields=abi",
+    "https://app.hyperlend.finance",
+    "https://hyperlend.finance",
+    "https://api.llama.fi/protocol/hyperlend-pooled"
+  ],
+  "researchedAt": "2026-11-28"
+}

@@ -1,0 +1,429 @@
+{
+  "slug": "aero",
+  "name": "Aero",
+  "category": "Dexs",
+  "description": "Aero is the merged successor of Aerodrome (Base) and Velodrome (Optimism). It runs a classic v2 AMM with volatile and stable pools, and Slipstream, a concentrated liquidity AMM. An agent can swap, add or remove liquidity, and open, adjust or close Slipstream position NFTs on Base and Optimism.",
+  "website": "https://aero.xyz",
+  "docs": "https://aero.xyz",
+  "defillama": "https://defillama.com/protocol/aero-slipstream",
+  "chains": [
+    "base",
+    "robinhood",
+    "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+      "name": "Aero CL NonfungiblePositionManager (current)",
+      "role": "position-manager",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+          "kind": "write",
+          "payable": false,
+          "description": "Open a concentrated liquidity position: (token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 0). Approve both tokens first."
+        },
+        {
+          "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Add to a position: (tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline)."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove liquidity: (tokenId, liquidity, amount0Min, amount1Min, deadline); then collect."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": false,
+          "description": "Collect fees and removed tokens: (tokenId, recipient, amount0Max, amount1Max)."
+        },
+        {
+          "signature": "positions(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's tokens, tick spacing, range and liquidity."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9CB220581b91b0C83223012FE69688b92aD07a76",
+      "name": "Aero CL pool factory (current)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": [
+        {
+          "signature": "getPool(address,address,int24)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool for (tokenA, tokenB, tickSpacing)."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+      "name": "Aero CL NonfungiblePositionManager (current)",
+      "role": "position-manager",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+          "kind": "write",
+          "payable": false,
+          "description": "Open a concentrated liquidity position: (token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 0). Approve both tokens first."
+        },
+        {
+          "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Add to a position: (tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline)."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove liquidity: (tokenId, liquidity, amount0Min, amount1Min, deadline); then collect."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": false,
+          "description": "Collect fees and removed tokens: (tokenId, recipient, amount0Max, amount1Max)."
+        },
+        {
+          "signature": "positions(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's tokens, tick spacing, range and liquidity."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xc63d7338c178e805c544B8f897066bD3BBcBE136",
+      "name": "Aero CL pool factory (current)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": [
+        {
+          "signature": "getPool(address,address,int24)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool for (tokenA, tokenB, tickSpacing)."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee",
+      "name": "AERO token (since the 2026-10-22 launch)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xBF7977E1521e9a3032bf7243Ee4712f311f13915",
+      "name": "sAERO escrow (staked AERO positions as NFTs)",
+      "role": "staking",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x49d7d4f17Ec56Ef8fA04E464AF5D1A4942CC31e6",
+      "name": "Aero root voter (allocate sAERO votes)",
+      "role": "voter",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x382409fad8503FbCdbB27A4211551fa03e884078",
+      "name": "Aero leaf voter (gauges, same address on every Aero chain)",
+      "role": "voter",
+      "proxy": false,
+      "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+      "keyFunctions": [
+        {
+          "signature": "gauges(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The gauge for a pool."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x698Cb2b6dd822994581fEa6eA4Fc755d1363A92F",
+      "name": "Slipstream SwapRouter (Aerodrome/Velodrome, before the Aero merger)",
+      "role": "router",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))",
+          "kind": "write",
+          "payable": true,
+          "description": "Exact-in swap on one Slipstream pool. Tuple fields in order: tokenIn, tokenOut, tickSpacing (selects the pool, not a fee tier), recipient, deadline (unix seconds), amountIn, amountOutMinimum (slippage guard), sqrtPriceLimitX96 (0 for no price limit). Approve the router for amountIn first."
+        },
+        {
+          "signature": "exactInput((bytes,address,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Exact-in multi-hop swap. Tuple fields: path (packed token addresses and tick spacings), recipient, deadline, amountIn, amountOutMinimum. Approve the router for amountIn first."
+        },
+        {
+          "signature": "multicall(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Run several router calls in one transaction. Each array element is the calldata of another function on this router."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the Slipstream pool factory this router uses."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53",
+      "name": "Slipstream NonfungiblePositionManager (Aerodrome/Velodrome, before the Aero merger)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a concentrated liquidity position and mint its NFT to the recipient. Tuple fields in order: token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 (only used if the pool must be created first, pass 0 otherwise). Approve the manager for both tokens first."
+        },
+        {
+          "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Tuple fields: tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline. Approve the manager for both tokens first."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity from a position. Tuple fields: tokenId, liquidity, amount0Min, amount1Min, deadline. The removed tokens stay owed to the position until collect is called."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": true,
+          "description": "Withdraw owed tokens and collected fees. Tuple fields: tokenId, recipient, amount0Max, amount1Max. Pass the maximum uint128 value for both amounts to collect everything."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Delete a position NFT. Only call it after all liquidity is removed and collected."
+        },
+        {
+          "signature": "positions(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Position data for a tokenId: nonce, operator, token0, token1, tickSpacing, tickLower, tickUpper, liquidity, fee growth inside for both tokens, and tokens owed for both tokens."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns the Slipstream pool factory this manager uses."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef",
+      "name": "Slipstream PoolFactory (latest Gauges V3 deployment) (Aerodrome/Velodrome, before the Aero merger)",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "getPool(address,address,int24)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a token pair and tick spacing. Returns the zero address if that pool does not exist."
+        },
+        {
+          "signature": "tickSpacings()",
+          "kind": "read",
+          "payable": false,
+          "description": "List of tick spacings this factory supports. Each pool is identified by its pair plus one of these spacings."
+        },
+        {
+          "signature": "createPool(address,address,int24,uint160)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a pool for a pair and tick spacing with an initial sqrt price. Most agents do not need this, since positions can be opened on pools that already exist."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43",
+      "name": "v2 Router (volatile and stable pools) (Aerodrome/Velodrome, before the Aero merger)",
+      "role": "router",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/aerodrome-finance/contracts/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "swapExactTokensForTokens(uint256,uint256,(address,address,bool,address)[],address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap an exact input amount along a route. Arguments: amountIn, amountOutMin (slippage guard), routes (each hop: from, to, stable flag, pool factory; the router's defaultFactory() is the usual factory), to (recipient), deadline. Approve the router for amountIn first."
+        },
+        {
+          "signature": "addLiquidity(address,address,bool,uint256,uint256,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add liquidity to a v2 pool. Arguments: tokenA, tokenB, stable (true for the stable pool, false for the volatile pool), amountADesired, amountBDesired, amountAMin, amountBMin, to (receives LP tokens), deadline. Approve both tokens first."
+        },
+        {
+          "signature": "removeLiquidity(address,address,bool,uint256,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn LP tokens for the two underlying tokens. Arguments: tokenA, tokenB, stable, liquidity (LP amount), amountAMin, amountBMin, to, deadline. Approve the router for the LP token first."
+        },
+        {
+          "signature": "getAmountsOut(uint256,(address,address,bool,address)[])",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a swap along a route before executing it. Returns one amount per hop, input first and output last."
+        },
+        {
+          "signature": "poolFor(address,address,bool,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a token pair, stable flag and factory."
+        },
+        {
+          "signature": "defaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The default v2 pool factory used by the router."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0xa062aE8A9c5e11aaA026fc2670B0D65cCc8B2858",
+      "name": "v2 Router on Optimism (from the Velodrome deployment list) (Aerodrome/Velodrome, before the Aero merger)",
+      "role": "router",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/velodrome-finance/contracts/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "swapExactTokensForTokens(uint256,uint256,(address,address,bool,address)[],address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap an exact input amount along a route. Arguments: amountIn, amountOutMin (slippage guard), routes (from, to, stable flag, pool factory), to (recipient), deadline. Approve the router for amountIn first."
+        },
+        {
+          "signature": "addLiquidity(address,address,bool,uint256,uint256,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add liquidity to a v2 pool. Arguments: tokenA, tokenB, stable, amountADesired, amountBDesired, amountAMin, amountBMin, to, deadline. Approve both tokens first."
+        },
+        {
+          "signature": "removeLiquidity(address,address,bool,uint256,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn LP tokens for the two underlying tokens. Arguments: tokenA, tokenB, stable, liquidity, amountAMin, amountBMin, to, deadline. Approve the router for the LP token first."
+        },
+        {
+          "signature": "getAmountsOut(uint256,(address,address,bool,address)[])",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a swap along a route. Returns one amount per hop, input first."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "swap-concentrated",
+      "description": "Swap on a Slipstream pool",
+      "how": "approve SwapRouter for amountIn, then SwapRouter.exactInputSingle(tokenIn, tokenOut, tickSpacing, recipient, deadline, amountIn, amountOutMinimum, 0). Pick the tickSpacing of the pool you want."
+    },
+    {
+      "name": "open-concentrated-position",
+      "description": "Open a Slipstream position",
+      "how": "approve NonfungiblePositionManager for both tokens, then call mint with tickLower and tickUpper around the current tick. The NFT tokenId is returned and sent to recipient."
+    },
+    {
+      "name": "close-concentrated-position",
+      "description": "Remove all liquidity from a Slipstream position",
+      "how": "NonfungiblePositionManager.decreaseLiquidity(tokenId, liquidity, 0, 0, deadline), then collect(tokenId, recipient, max, max), then burn(tokenId) if the position should be deleted. Read liquidity from positions(tokenId)."
+    },
+    {
+      "name": "swap-v2",
+      "description": "Swap on a v2 volatile or stable pool",
+      "how": "approve the Router for amountIn, then Router.swapExactTokensForTokens(amountIn, amountOutMin, routes, to, deadline). Quote first with getAmountsOut(amountIn, routes)."
+    },
+    {
+      "name": "add-liquidity-v2",
+      "description": "Add liquidity to a v2 pool",
+      "how": "approve both tokens for the Router, then Router.addLiquidity(tokenA, tokenB, stable, amountADesired, amountBDesired, amountAMin, amountBMin, to, deadline). LP tokens are minted to `to`."
+    }
+  ],
+  "risks": [
+    "Concentrated positions earn fees only while the price is inside their tick range. Out-of-range positions earn nothing and hold a single token.",
+    "Slipstream has more than one deployment on Base. This entry uses the latest Gauges V3 set from the official README. Pools created under older deployments use older factories and position managers.",
+    "Positions staked in a gauge can pay an early unstake penalty if withdrawn before the pool's minimum stake time, according to the README notes on the V3 gauges.",
+    "The router and manager contracts are upgradeable through governance and the Aero team, and the team can change gauge and fee settings.",
+    "The v2 router takes a stable flag. Calling with the wrong flag routes to a different pool, or to a pool that does not exist, so check the pool address with poolFor first."
+  ],
+  "notes": "Aero is the merged brand of Aerodrome (Base) and Velodrome (Optimism). DefiLlama lists the Slipstream product as aero-slipstream and the combined protocol as aero-protocol (https://defillama.com/protocol/aero-protocol); this entry uses aero-slipstream as its DefiLlama slug. Base contracts come from the aerodrome-finance README tables. The Optimism v2 router comes from the velodrome-finance README, so it may still carry the old naming; it was confirmed on Sourcify and by eth_getCode. Ethereum, Arbitrum, Ink, Unichain and other chains that DefiLlama lists for Aero were not added because no official deployment address was found for them. The Aero docs site (docs.aero.xyz) could not be reached while researching, so the docs field points to the main site. Slipstream quoters (MixedQuoterV3 and Quoter) are not included, but they are listed in the same README for price quotes. Aero (the Aerodrome and Velodrome merger) launched 2026-10-22: new AERO token, sAERO instead of veAERO, a new CL position manager 0x4857...C60b on Base and Robinhood Chain. Old AERO upgrades 1:1 on aero.xyz. BTB's auto-rebalance and Aero Allocator use these contracts.",
+  "sources": [
+    "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+    "https://raw.githubusercontent.com/aerodrome-finance/contracts/main/README.md",
+    "https://raw.githubusercontent.com/velodrome-finance/contracts/main/README.md",
+    "https://sourcify.dev/server/v2/contract/8453/0x698Cb2b6dd822994581fEa6eA4Fc755d1363A92F?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43?fields=abi",
+    "https://sourcify.dev/server/v2/contract/10/0xa062aE8A9c5e11aaA026fc2670B0D65cCc8B2858?fields=abi",
+    "https://api.llama.fi/protocol/aero-slipstream",
+    "https://api.llama.fi/protocol/aero-protocol",
+    "https://aero.xyz/"
+  ],
+  "researchedAt": "2026-11-28"
+}

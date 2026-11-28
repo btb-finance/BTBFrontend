@@ -1,0 +1,1004 @@
+{
+  "slug": "ichi",
+  "name": "ICHI",
+  "category": "Liquidity Manager",
+  "description": "Single-sided and two-sided liquidity vaults on Uniswap V3 style DEXes. Deposit one token (or both) and receive vault LP shares. ICHI manages the concentrated positions and their ranges, and withdrawals return both tokens in proportion.",
+  "website": "https://www.ichi.org",
+  "docs": "https://github.com/ichidao/ichi-vaults-sdk",
+  "defillama": "https://defillama.com/protocol/ichi",
+  "chains": [
+    "hedera",
+    "base",
+    "ethereum",
+    "bsc",
+    "sonic",
+    "celo"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "hedera",
+      "chainId": 295,
+      "address": "0x1B0ef045830466171D617dD0F1142aD699A4Cd63",
+      "name": "ICHI DepositGuard (SaucerSwap, hedera)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "hedera",
+      "chainId": 295,
+      "address": "0xb62399d23d1c81f08ea445a42d7f15cc12090a71",
+      "name": "ICHIVaultFactory (SaucerSwap, hedera)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xe2381b5AFae99B899596Bc550184a080dAa31F26",
+      "name": "ICHI DepositGuard (UniswapV3, base)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xaBe5B5AC472Ead17B4B4CaC7fAF42430748ab3b3",
+      "name": "ICHIVaultFactory (UniswapV3, base)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3E1aFdB89B6Ea49e828C565ab6A36a485b7A4775",
+      "name": "ICHI DepositGuard (UniswapV3, ethereum)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5a40DFaF8C1115196A1CDF529F97122030F26112",
+      "name": "ICHIVaultFactory (UniswapV3, ethereum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xa9b751f37857790D0412c81B072DB57CCc0aF545",
+      "name": "ICHI DepositGuard (UniswapV3, bsc)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x065356d9f628cDd1bb9F2384E2972CdAC50f51b7",
+      "name": "ICHIVaultFactory (UniswapV3, bsc)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "sonic",
+      "chainId": 146,
+      "address": "0x65CD1f0ac298519BE4891B5812053e00BD2074AC",
+      "name": "ICHI DepositGuard (SwapX, sonic)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "sonic",
+      "chainId": 146,
+      "address": "0x34513e8A327987Bb44acF5A925a7f3b4092d8b5F",
+      "name": "ICHIVaultFactory (SwapX, sonic)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "celo",
+      "chainId": 42220,
+      "address": "0x141dB85183DDB07Dee22C33846aebDe2101D9F25",
+      "name": "ICHI DepositGuard (Velodrome, celo)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+        },
+        {
+          "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+        },
+        {
+          "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+        },
+        {
+          "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+        },
+        {
+          "signature": "vaultKey(address,address,address,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+        },
+        {
+          "signature": "ICHIVaultFactory()",
+          "kind": "read",
+          "payable": false,
+          "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+        },
+        {
+          "signature": "WRAPPED_NATIVE()",
+          "kind": "read",
+          "payable": false,
+          "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+        }
+      ]
+    },
+    {
+      "chain": "celo",
+      "chainId": 42220,
+      "address": "0x82DcA62C4B5Dd28Cc85CE8Ae3B170Ce020e33870",
+      "name": "ICHIVaultFactory (Velodrome, celo)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+      "keyFunctions": [
+        {
+          "signature": "createICHIVault(address,bool,address,bool,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+        },
+        {
+          "signature": "getICHIVault(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+        },
+        {
+          "signature": "genKey(address,address,address,uint24,bool,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+        },
+        {
+          "signature": "allVaults(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault at a given index in the factory's list of all vaults."
+        },
+        {
+          "signature": "uniswapV3Factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying DEX factory the vaults use."
+        },
+        {
+          "signature": "feeRecipient()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address that receives vault fees."
+        },
+        {
+          "signature": "baseFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base fee charged by the factory, as set by its owner."
+        },
+        {
+          "signature": "ammFee()",
+          "kind": "read",
+          "payable": false,
+          "description": "AMM fee component of fees, as set by the owner."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x6559ca201e82977745b4619A07323f43500A85e1",
+      "name": "ICHI vault WETH/USDC 0.05% (USDC side, single-sided)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://basescan.org/address/0x6559ca201e82977745b4619A07323f43500A85e1",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit token0 and token1 amounts (deposit0, deposit1) and mint LP shares to 'to'. Approve the vault for each token you deposit. For a single-sided vault pass 0 for the token that is not allowed. Reverts above deposit0Max or deposit1Max."
+        },
+        {
+          "signature": "withdraw(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn LP shares and receive token0 and token1 in proportion. Arguments: shares, to. Returns amount0 and amount1."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held by the vault across its base and limit positions and idle balance."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total LP shares outstanding."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (sorted by address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 style pool the vault manages."
+        },
+        {
+          "signature": "allowToken0()",
+          "kind": "read",
+          "payable": false,
+          "description": "True if deposits in token0 are accepted."
+        },
+        {
+          "signature": "allowToken1()",
+          "kind": "read",
+          "payable": false,
+          "description": "True if deposits in token1 are accepted."
+        },
+        {
+          "signature": "maxTotalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Cap on total LP shares. Deposits above it revert."
+        },
+        {
+          "signature": "deposit0Max()",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest token0 amount accepted per deposit."
+        },
+        {
+          "signature": "deposit1Max()",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest token1 amount accepted per deposit."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying pool."
+        },
+        {
+          "signature": "baseLower()",
+          "kind": "read",
+          "payable": false,
+          "description": "Lower tick of the base position."
+        },
+        {
+          "signature": "baseUpper()",
+          "kind": "read",
+          "payable": false,
+          "description": "Upper tick of the base position."
+        },
+        {
+          "signature": "limitLower()",
+          "kind": "read",
+          "payable": false,
+          "description": "Lower tick of the limit position."
+        },
+        {
+          "signature": "limitUpper()",
+          "kind": "read",
+          "payable": false,
+          "description": "Upper tick of the limit position."
+        },
+        {
+          "signature": "rebalance(int24,int24,int24,int24,int256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner-only. Moves the base and limit ranges and swaps the balance. Not a user function; users should watch the ranges for changes."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+      "name": "ICHI vault WETH/USDC 0.05% (WETH side, single-sided)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://basescan.org/address/0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit token0 and token1 amounts (deposit0, deposit1) and mint LP shares to 'to'. Approve the vault for each token you deposit. For a single-sided vault pass 0 for the token that is not allowed. Reverts above deposit0Max or deposit1Max."
+        },
+        {
+          "signature": "withdraw(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn LP shares and receive token0 and token1 in proportion. Arguments: shares, to. Returns amount0 and amount1."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held by the vault across its base and limit positions and idle balance."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total LP shares outstanding."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (sorted by address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 style pool the vault manages."
+        },
+        {
+          "signature": "allowToken0()",
+          "kind": "read",
+          "payable": false,
+          "description": "True if deposits in token0 are accepted."
+        },
+        {
+          "signature": "allowToken1()",
+          "kind": "read",
+          "payable": false,
+          "description": "True if deposits in token1 are accepted."
+        },
+        {
+          "signature": "maxTotalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Cap on total LP shares. Deposits above it revert."
+        },
+        {
+          "signature": "deposit0Max()",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest token0 amount accepted per deposit."
+        },
+        {
+          "signature": "deposit1Max()",
+          "kind": "read",
+          "payable": false,
+          "description": "Largest token1 amount accepted per deposit."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying pool."
+        },
+        {
+          "signature": "baseLower()",
+          "kind": "read",
+          "payable": false,
+          "description": "Lower tick of the base position."
+        },
+        {
+          "signature": "baseUpper()",
+          "kind": "read",
+          "payable": false,
+          "description": "Upper tick of the base position."
+        },
+        {
+          "signature": "limitLower()",
+          "kind": "read",
+          "payable": false,
+          "description": "Lower tick of the limit position."
+        },
+        {
+          "signature": "limitUpper()",
+          "kind": "read",
+          "payable": false,
+          "description": "Upper tick of the limit position."
+        },
+        {
+          "signature": "rebalance(int24,int24,int24,int24,int256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Owner-only. Moves the base and limit ranges and swaps the balance. Not a user function; users should watch the ranges for changes."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "ICHI vaults SDK",
+      "url": "https://github.com/ichidao/ichi-vaults-sdk",
+      "auth": "none",
+      "use": "Official TypeScript SDK with deposit, withdraw, getVaultsByPool, getVaultTvl and getVaultMetrics helpers. Use its address config and ABIs as the reference.",
+      "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/README.md"
+    }
+  ],
+  "actions": [
+    {
+      "name": "find-vault",
+      "description": "Find a vault for a pair and fee",
+      "how": "vaultKey = guard.vaultKey(vaultDeployer, token0, token1, fee, allowToken0, allowToken1) (or factory.genKey), then factory.getICHIVault(key). Zero address means no vault. Token order must match the sorted token0 and token1."
+    },
+    {
+      "name": "deposit-single",
+      "description": "Deposit one token into a vault",
+      "how": "approve the DepositGuard for the token, then guard.forwardDepositToICHIVault(vault, vaultDeployer, token, amount, minimumProceeds, you). Use the native variant to send the chain's native token."
+    },
+    {
+      "name": "deposit-two-sided",
+      "description": "Deposit both tokens directly into a vault",
+      "how": "approve the vault for token0 and token1, then vault.deposit(deposit0, deposit1, you). Check deposit0Max and deposit1Max first."
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw LP shares",
+      "how": "approve the DepositGuard for the vault shares, then guard.forwardWithdrawFromICHIVault(vault, vaultDeployer, shares, you, minAmount0, minAmount1). Or vault.withdraw(shares, you) directly."
+    },
+    {
+      "name": "check-position",
+      "description": "Value a position",
+      "how": "amount0, amount1 = getTotalAmounts(); your share = balanceOf(you) / totalSupply(). Multiply to get your amounts."
+    }
+  ],
+  "risks": [
+    "ICHI vaults manage a Uniswap V3 style position (base and limit ranges). Price moves outside the range, and impermanent loss, reduce the position value.",
+    "The owner of each vault can rebalance the ranges and swap the balance (rebalance). Users depend on the owner's operation, so check the vault owner and recent rebalances before large deposits.",
+    "Vault shares cap at maxTotalSupply and deposits cap at deposit0Max and deposit1Max, so a large deposit can revert.",
+    "Single-sided vaults accept only one token. The minimumProceeds, minAmount0 and minAmount1 arguments are the slippage guards, so set them above zero rather than leaving them at 0.",
+    "The factory sets fees (baseFee, ammFee) that the owner can change, and the vault tokens are plain ERC-20 shares."
+  ],
+  "notes": "ICHI has one factory per DEX per chain (ICHIVaultFactory) and one DepositGuard per DEX per chain. The guard is the user entry point for deposits and withdrawals, and the vault itself is also callable directly. Every vault is a separate contract created by createICHIVault, so there is no single vault per chain; vaults are found with genKey and getICHIVault. Addresses come from the official ichidao/ichi-vaults-sdk config (src/utils/config/addresses.ts). Every factory and guard pair was checked on chain: code present, and DepositGuard.ICHIVaultFactory() equals the factory in this entry. Factory and guard ABIs were checked on Sourcify for Base only; the other chains use the same contract versions per the SDK config (guard version 2 on all six). Chains chosen by DefiLlama TVL: Hedera (about $1.9M), Base (about $1.0M), Ethereum (about $0.5M), BSC (about $0.25M), Sonic (about $0.23M), Celo (about $0.23M). Other ICHI chains (Polygon, Flare, Linea, Nibiru, Arbitrum and others) are in the SDK config and are not listed here. Vault examples: a search of the Base UniswapV3 factory for WETH, USDC and cbBTC pairs (fees 100 to 10000, all allow-flag combinations) found two vaults for WETH/USDC 0.05%, one per side. Both are small (about 9 USDC and 0.002 WETH of assets at research time), so they are examples of the lookup path, not large vaults. No larger ICHI vault was verified from official sources. The SDK's public subgraph endpoints no longer resolve, so vault lists by TVL need a Graph API key or on-chain scanning. The two Base vault addresses were read from getICHIVault on the Base factory and are linked to their Basescan pages.",
+  "sources": [
+    "https://github.com/ichidao/ichi-vaults-sdk",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/abis/DepositGuard.json",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/abis/IchiVault.json",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/functions/deposit.ts",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/graphql/constants.ts",
+    "https://github.com/ichidao/ichi-vaults-sdk/blob/main/README.md",
+    "https://github.com/ichidao/ichi-sdk",
+    "https://sourcify.dev/server/v2/contract/8453/0xaBe5B5AC472Ead17B4B4CaC7fAF42430748ab3b3?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0xe2381b5AFae99B899596Bc550184a080dAa31F26?fields=abi",
+    "https://basescan.org/address/0x6559ca201e82977745b4619A07323f43500A85e1",
+    "https://basescan.org/address/0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+    "https://www.ichi.org",
+    "https://api.llama.fi/protocol/ichi"
+  ],
+  "researchedAt": "2026-11-28"
+}

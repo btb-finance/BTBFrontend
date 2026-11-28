@@ -1,0 +1,262 @@
+{
+  "slug": "aera-v3",
+  "name": "Aera V3",
+  "category": "Onchain Capital Allocator",
+  "description": "Aera V3 vaults are onchain treasury vaults run by a curator under guardian controls. Depositors enter and exit a vault with a supported token through its provisioner. An agent can read vault state, and deposit or withdraw through enter and exit.",
+  "website": "https://www.aera.finance",
+  "docs": "https://docs.gauntlet.xyz/guides/concepts/supported-protocols/aera-v3/overview",
+  "defillama": "https://defillama.com/protocol/aera-v3",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3bd9248048df95Db4fBD748C6CD99C1bAa40bAD0",
+      "name": "gtUSDa vault (Aera V3)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+      "keyFunctions": [
+        {
+          "signature": "enter(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "exit(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "provisioner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the provisioner that handles enter and exit."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault share balance of an account. Argument: account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total vault shares in circulation."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Decimals of the vault share token."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x000000000001CdB57E58Fa75Fe420a0f4D6640D5",
+      "name": "gtUSDa vault (Aera V3)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+      "keyFunctions": [
+        {
+          "signature": "enter(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "exit(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "provisioner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the provisioner that handles enter and exit."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault share balance of an account. Argument: account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total vault shares in circulation."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Decimals of the vault share token."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x000000001DC8bd45d7E7829fb1c969cbe4D0D1eC",
+      "name": "gtUSDa vault (Aera V3)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+      "keyFunctions": [
+        {
+          "signature": "enter(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "exit(address,address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+        },
+        {
+          "signature": "provisioner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the provisioner that handles enter and exit."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault share balance of an account. Argument: account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total vault shares in circulation."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Decimals of the vault share token."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+      "name": "Multi Depositor vault factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+      "keyFunctions": [
+        {
+          "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+      "name": "Multi Depositor vault factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+      "keyFunctions": [
+        {
+          "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xd1883062629157Ff6Eae51ca355aCA4f52d2BD4E",
+      "name": "Multi Depositor vault factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+      "keyFunctions": [
+        {
+          "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8f1FdB45160234d6E7e3653F5Af8e09A2Ce25AEb",
+      "name": "Single Depositor vault factory",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+      "keyFunctions": [
+        {
+          "signature": "create(bytes32,string,(address,address,address,address),(address,address,address),address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a single depositor vault for one depositor. Arguments: salt, description, base vault parameters, single depositor parameters, expectedVaultAddress. Used by the vault operator."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "deposit",
+      "description": "Deposit a supported token into a vault",
+      "how": "approve the token if the provisioner pulls it, then vault.enter(sender, token, tokenAmount, unitsAmount, recipient); read the rules in Aera docs first"
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw a token from a vault",
+      "how": "vault.exit(sender, token, tokenAmount, unitsAmount, recipient)"
+    },
+    {
+      "name": "check-position",
+      "description": "Read a share balance",
+      "how": "vault.balanceOf(account) and vault.totalSupply()"
+    }
+  ],
+  "risks": [
+    "Vaults are managed by a curator and guardians. Their strategies can lose value.",
+    "Guardians can pause the vault and change hooks and submit rules, so the same call may fail later.",
+    "Some vaults use whitelist checks (the gtUSDa vault exposes a WHITELIST contract), so unapproved callers can be refused.",
+    "Factories can have several versions per chain. Check which factory created a vault with Gauntlet before trusting it."
+  ],
+  "notes": "Vault addresses come from Gauntlet deployed vaults page (gtUSDa on Ethereum, Base and Arbitrum). Vault key functions come from the verified ABI on each chain. Factory addresses come from Gauntlet factory reference; the Base Vault factory (0x1A8E10A9503e747Aeb81DA5941bCDa6C6a9741B9) has bytecode but no verified ABI, so it is omitted. The Gauntlet page lists other vaults (gpAAFalconX, gpSyrupUSDC, gtBTC, gtUSCC on Ethereum, and gtUSDa on Optimism) whose vault type and ABI were not checked, so they are omitted. Optimism is not covered here. The Aera organization GitHub repo was not found, so no source code link is given for the vault ABI.",
+  "sources": [
+    "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+    "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+    "https://docs.gauntlet.xyz/guides/concepts/supported-protocols/aera-v3/overview",
+    "https://api.llama.fi/protocol/aera-v3",
+    "https://sourcify.dev/server/v2/contract/1/0x3bd9248048df95Db4fBD748C6CD99C1bAa40bAD0",
+    "https://sourcify.dev/server/v2/contract/1/0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+    "https://sourcify.dev/server/v2/contract/42161/0xd1883062629157Ff6Eae51ca355aCA4f52d2BD4E"
+  ],
+  "researchedAt": "2026-11-28"
+}

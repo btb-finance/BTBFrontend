@@ -1,0 +1,160 @@
+{
+  "name": "Phantom Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Liquid staking token for SOL offered by Phantom (PSOL). PSOL is a standard SPL token that gains value against SOL as rewards accrue. An agent can hold and transfer PSOL, read its supply, and read or act on the SPL stake pool that issues it.",
+  "website": "https://phantom.com",
+  "docs": "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+  "defillama": "https://defillama.com/protocol/phantom-sol",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy",
+      "name": "SPL Stake Pool program (Solana Labs)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://github.com/solana-program/stake-pool/blob/main/program/src/lib.rs",
+      "keyFunctions": [
+        {
+          "signature": "DepositSol(lamports: u64)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit SOL into the stake pool and mint PSOL to the depositor. Needs the pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ and the PSOL mint as accounts."
+        },
+        {
+          "signature": "DepositSolWithSlippage(lamports_in: u64, minimum_pool_tokens_out: u64)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as DepositSol, but fails if fewer PSOL than the minimum are minted. Use this to cap slippage."
+        },
+        {
+          "signature": "WithdrawSol(pool_tokens: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn PSOL and receive SOL from the pool's reserve. Argument: PSOL amount to burn. Reverts if the reserve cannot cover it."
+        },
+        {
+          "signature": "WithdrawSolWithSlippage(pool_tokens_in: u64, minimum_lamports_out: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as WithdrawSol, but fails if less SOL than the minimum would be returned."
+        },
+        {
+          "signature": "DepositStake()",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an active stake account into the pool and receive PSOL."
+        },
+        {
+          "signature": "WithdrawStake(pool_tokens: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn PSOL and receive a stake account instead of SOL. Use this when the SOL reserve is short. The stake takes about two to three days to deactivate and withdraw."
+        },
+        {
+          "signature": "UpdateStakePoolBalance()",
+          "kind": "write",
+          "payable": false,
+          "description": "Permissionless crank that updates the pool's total SOL and PSOL price after each epoch."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ",
+      "name": "PSOL stake pool account",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL",
+      "name": "PSOL token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of PSOL between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "approve(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Delegate an amount of PSOL to a spender token account."
+        },
+        {
+          "signature": "burn(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn PSOL from a token account owned by the signer."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total PSOL supply and decimals from the mint account."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Deposit SOL to get PSOL",
+      "how": "call DepositSol(lamports) or DepositSolWithSlippage on program SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy with SOL attached; PSOL is minted to the depositor"
+    },
+    {
+      "name": "unstake",
+      "description": "Burn PSOL for SOL",
+      "how": "call WithdrawSol or WithdrawSolWithSlippage; if the reserve is short, use WithdrawStake to get a stake account instead"
+    },
+    {
+      "name": "hold-psol",
+      "description": "Hold and transfer PSOL",
+      "how": "SPL Token transfer or transferChecked of mint pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL between token accounts"
+    },
+    {
+      "name": "check-pool",
+      "description": "Read pool balance and PSOL supply",
+      "how": "read pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ and getTokenSupply on the PSOL mint"
+    }
+  ],
+  "risks": [
+    "Phantom's fee table applies: a protocol fee on rewards, and an exit fee when unstaking or swapping PSOL. Check the current table before acting.",
+    "If the SOL reserve is short, WithdrawSol cannot pay out, and the PSOL converts to a native stake that takes about two to three days to withdraw.",
+    "Rewards update at the start of each epoch, so the PSOL price moves once per epoch.",
+    "Staking rewards and APY are variable, and principal can be lost."
+  ],
+  "notes": "The pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ is owned by the SPL Stake Pool program and its pool-mint field decodes to the PSOL mint, both checked on mainnet. The PSOL mint comes from Phantom's own PSOL page. The pool account and the program address are from Sanctum's LST registry. Program keyFunctions are the SPL stake pool instruction enum variants, read from the official solana-program/stake-pool repository, and the SPL Stake Pool program is the official Solana Labs program. Phantom's pool manager and fee account addresses are not listed.",
+  "sources": [
+    "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+    "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "https://github.com/solana-program/stake-pool/blob/main/program/src/instruction.rs",
+    "https://github.com/solana-program/stake-pool/blob/main/program/src/lib.rs",
+    "https://spl.solana.com/stake-pool",
+    "https://api.llama.fi/protocol/phantom-sol",
+    "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "phantom-sol"
+}

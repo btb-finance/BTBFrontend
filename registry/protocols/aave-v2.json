@@ -1,0 +1,246 @@
+{
+  "slug": "aave-v2",
+  "name": "Aave V2",
+  "category": "Lending",
+  "description": "The previous generation Aave lending market, still holding funds on Ethereum, Avalanche and Polygon. An agent can supply assets to earn aTokens, withdraw them, borrow against collateral and repay debt. New activity is better done on Aave V3.",
+  "website": "https://aave.com",
+  "docs": "https://docs.aave.com",
+  "defillama": "https://defillama.com/protocol/aave-v2",
+  "chains": [
+    "ethereum",
+    "avalanche",
+    "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x7d2768dE32b0b80b7a3454c06BdAc94A69DDc7A9",
+      "name": "LendingPool (Ethereum main market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply an asset and receive aTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), recipient. Reverts if the health factor would drop below 1 while the caller has debt."
+        },
+        {
+          "signature": "borrow(address,uint256,uint256,uint16,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (1 for stable, 2 for variable), referralCode, onBehalfOf. Stable mode is only available on reserves where it is enabled. Reverts if the health factor would fall below 1."
+        },
+        {
+          "signature": "repay(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (1 stable, 2 variable), onBehalfOf. Approve the Pool for the amount first."
+        },
+        {
+          "signature": "setUserUseReserveAsCollateral(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the caller's health factor below 1."
+        },
+        {
+          "signature": "swapBorrowRateMode(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Switch an existing borrow between stable (1) and variable (2) rate. Arguments: asset, current rate mode (1 or 2) of the debt being switched."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns totalCollateralETH, totalDebtETH, availableBorrowsETH, currentLiquidationThreshold, ltv and healthFactor for a user. Values are in ETH with 18 decimals. healthFactor below 1e18 means liquidatable."
+        },
+        {
+          "signature": "getReserveData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Reserve state for an asset: liquidity and borrow rates, indexes, and the aToken, stable debt token and variable debt token addresses."
+        },
+        {
+          "signature": "getReservesList()",
+          "kind": "read",
+          "payable": false,
+          "description": "List of all reserve asset addresses in the market."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x057835Ad21a177dbdd3090bB1CAE03EaCF78Fc6d",
+      "name": "AaveProtocolDataProvider (Ethereum)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAllReservesTokens()",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns symbol and address pairs for every reserve. Use it to map symbols to token addresses."
+        },
+        {
+          "signature": "getUserReserveData(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's supplied and borrowed balances for one asset. Arguments: asset, user."
+        },
+        {
+          "signature": "getReserveConfigurationData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Risk parameters for an asset: LTV, liquidation threshold, decimals, and whether it is active, frozen or borrowing enabled."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x4F01AeD16D97E3aB5ab2B501154DC9bb0F1A5A2C",
+      "name": "LendingPool (Avalanche main market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Avalanche.sol",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply an asset on Avalanche and receive aTokens. Arguments: asset, amount, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied asset on Avalanche. Arguments: asset, amount (type(uint256).max for full balance), recipient."
+        },
+        {
+          "signature": "borrow(address,uint256,uint256,uint16,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow on Avalanche. Arguments: asset, amount, interestRateMode (1 stable, 2 variable), referralCode, onBehalfOf."
+        },
+        {
+          "signature": "repay(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt on Avalanche. Arguments: asset, amount, interestRateMode, onBehalfOf. Approve the Pool for the amount first."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Collateral, debt, borrow capacity and health factor for a user on the Avalanche market. Values use the market's base currency with 18 decimals. healthFactor below 1e18 means liquidatable."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x8dFf5E27EA6b7AC08EbFdf9eB090F32ee9a30fcf",
+      "name": "LendingPool (Polygon main market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Polygon.sol",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint16)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply an asset on Polygon and receive aTokens. Arguments: asset, amount, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied asset on Polygon. Arguments: asset, amount (type(uint256).max for full balance), recipient."
+        },
+        {
+          "signature": "borrow(address,uint256,uint256,uint16,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow on Polygon. Arguments: asset, amount, interestRateMode (1 stable, 2 variable), referralCode, onBehalfOf."
+        },
+        {
+          "signature": "repay(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt on Polygon. Arguments: asset, amount, interestRateMode, onBehalfOf. Approve the Pool for the amount first."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Collateral, debt, borrow capacity and health factor for a user on the Polygon market. Values use the market's base currency with 18 decimals. healthFactor below 1e18 means liquidatable."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "supply",
+      "description": "Deposit an asset to earn interest",
+      "how": "approve the Pool for the amount, then Pool.deposit(asset, amount, onBehalfOf, 0); aTokens are minted to onBehalfOf"
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw a supplied asset",
+      "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw the full balance"
+    },
+    {
+      "name": "borrow",
+      "description": "Borrow against collateral",
+      "how": "check getUserAccountData(user).healthFactor first, then Pool.borrow(asset, amount, 2, 0, onBehalfOf) for variable rate (or 1 for stable where enabled)"
+    },
+    {
+      "name": "repay",
+      "description": "Repay a borrow",
+      "how": "approve the Pool for the amount, then Pool.repay(asset, amount, rateMode, onBehalfOf); use type(uint256).max to clear the debt"
+    },
+    {
+      "name": "toggle-collateral",
+      "description": "Enable or disable a supplied asset as collateral",
+      "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+    },
+    {
+      "name": "check-position",
+      "description": "Read collateral, debt and health factor",
+      "how": "Pool.getUserAccountData(user); healthFactor below 1e18 means liquidatable"
+    }
+  ],
+  "risks": [
+    "Aave V2 is the legacy market. Aave points new users to V3, and V2 receives fewer updates. Check the Aave announcements before using it.",
+    "Positions can be liquidated if the health factor falls below 1. Keep a margin above 1 and check it after each borrow or price move.",
+    "Stable rate borrowing exists on V2 but is only available on some reserves. Check the reserve configuration first.",
+    "Aave governance and its guardians can freeze reserves or pause the market.",
+    "The Pool is an upgradeable proxy. Its implementation can change through governance."
+  ],
+  "notes": "Addresses come from Aave's bgd-labs address book (AaveV2Ethereum.sol, AaveV2Avalanche.sol, AaveV2Polygon.sol), which links each address to its block explorer page. On Ethereum, the pool proxy, its implementation (0x02D84abD89Ee9DB409572f19B6e1596c301F3c81, verified on Sourcify, source of the function signatures above) and the data provider were checked on chain. The Avalanche and Polygon pool proxies and data providers have code on chain, but their implementations were not checked on Sourcify, so their function lists assume the same V2 interface as Ethereum. The pool proxies are upgradeable, so read the current Pool from the LendingPoolAddressesProvider (Ethereum 0xB53C1a33016B2DC2fF3653530bfF1848a515c8c5, Avalanche 0xb6A86025F0FE1862B372cb0ca18CE3EDe02A318f, Polygon 0xd05e3E715d945B59290df0ae8eF85c1BdB684744) if you need to confirm the address at run time.",
+  "sources": [
+    "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+    "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Avalanche.sol",
+    "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Polygon.sol",
+    "https://github.com/bgd-labs/aave-address-book",
+    "https://sourcify.dev/server/v2/contract/1/0x02D84abD89Ee9DB409572f19B6e1596c301F3c81?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x057835Ad21a177dbdd3090bB1CAE03EaCF78Fc6d?fields=abi",
+    "https://aave.com/docs",
+    "https://api.llama.fi/protocol/aave-v2"
+  ],
+  "researchedAt": "2026-11-28"
+}

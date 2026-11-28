@@ -1,0 +1,459 @@
+{
+  "slug": "frax",
+  "name": "Frax Finance",
+  "category": "Stablecoin and Liquid Staking",
+  "description": "Frax issues frxUSD, a stablecoin backed by tokenized U.S. Treasury funds, with sfrxUSD as its yield-bearing savings token. It also issues frxETH, an ETH liquid staking token, with sfrxETH as its yield-bearing version. An agent can stake and unstake frxUSD and frxETH, mint frxETH from ETH, and redeem frxETH for ETH through the redemption queue.",
+  "website": "https://frax.com",
+  "docs": "https://docs.frax.com",
+  "defillama": "https://defillama.com/protocol/frax",
+  "chains": [
+    "ethereum",
+    "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xCAcd6fd266aF91b8AeD52aCCc382b4e165586E29",
+      "name": "frxUSD token",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for an frxUSD amount in its smallest unit (18 decimals). Approve the Hop contract before staking frxUSD on Ethereum."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxUSD balance of an address, 18 decimals."
+        },
+        {
+          "signature": "allowance(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Remaining frxUSD a spender may pull from an owner."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send frxUSD. Amount in wei (18 decimals)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xcf62F905562626CfcDD2261162a51fd02Fc9c5b6",
+      "name": "sfrxUSD token (savings vault)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+      "keyFunctions": [
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "How much frxUSD a given amount of sfrxUSD shares is worth now. Argument: shares in wei. Share value rises as yield accrues."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxUSD an unstake of the given sfrxUSD amount would return now."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total frxUSD held by the vault backing sfrxUSD."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x99b5587ab54a49e3f827d10175caf69c0187bfa8",
+      "name": "MintRedeemHop (Ethereum stake and unstake)",
+      "role": "bridge",
+      "proxy": false,
+      "source": "https://docs.frax.com/frxusd/stake-and-unstake-supported-networks",
+      "keyFunctions": [
+        {
+          "signature": "quote(address,bytes32,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "LayerZero fee for a stake or unstake. Arguments: _oft is the lockbox for the direction (frxUSD lockbox to stake, sfrxUSD lockbox to unstake), _to is the receiver as bytes32 (left-padded address), _amountLD is the amount in wei. Returns a MessagingFee struct with nativeFee and lzTokenFee. Send nativeFee as msg.value to mintRedeem."
+        },
+        {
+          "signature": "mintRedeem(address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake frxUSD for sfrxUSD, or unstake sfrxUSD back to frxUSD, on Ethereum. Arguments: _oft (the frxUSD lockbox 0x566a6442a5a6e9895b9dca97cc7879d632c6e4b0 to stake, or the sfrxUSD lockbox 0x7311cea93ccf5f4f7b789ee31eba5d9b9290e126 to unstake) and _amountLD in wei. Approve the Hop for frxUSD or sfrxUSD first. Send the nativeFee from quote as msg.value."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xfc00000000000000000000000000000000000001",
+      "name": "frxUSD token (Fraxtal)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the Fraxtal stake contract for an frxUSD amount before deposit."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxUSD balance of an address on Fraxtal, 18 decimals."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xBFc4D34Db83553725eC6c768da71D2D9c1456B55",
+      "name": "frxUSD stake and unstake contract (Fraxtal)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-fraxtal",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake frxUSD for sfrxUSD on Fraxtal. Arguments: assets in wei and receiver. Approve this contract for the frxUSD amount first. Returns the sfrxUSD shares minted."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unstake sfrxUSD back to frxUSD on Fraxtal. Arguments: shares in wei, receiver, and owner (the caller's address). Approve this contract for the sfrxUSD amount first. Returns the frxUSD assets received."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "sfrxUSD shares a deposit of the given frxUSD amount would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxUSD an unstake of the given sfrxUSD shares would return now."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxUSD value of the given sfrxUSD shares now."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xfc00000000000000000000000000000000000008",
+      "name": "sfrxUSD token (Fraxtal)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "sfrxUSD balance of an address on Fraxtal, 18 decimals."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the Fraxtal stake contract for an sfrxUSD amount before unstaking."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5E8422345238F34275888049021821E8E08CAa1f",
+      "name": "frxETH token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a frxETH amount in wei. Approve sfrxETH before depositing frxETH into it, and the redemption queue before entering it."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxETH balance of an address, 18 decimals."
+        },
+        {
+          "signature": "allowance(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Remaining frxETH a spender may pull from an owner."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send frxETH. Amount in wei."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xac3E018457B222d93114458476f3E3416Abbe38F",
+      "name": "sfrxETH token (savings vault)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake frxETH for sfrxETH. Arguments: assets (frxETH in wei) and receiver. Approve this contract for the frxETH amount first. Returns the sfrxETH shares minted."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unstake sfrxETH back to frxETH. Arguments: shares in wei, receiver, and owner (the caller's address). Returns the frxETH assets. This does not give ETH; to get ETH, send the frxETH to the redemption queue."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "sfrxETH shares a deposit of the given frxETH amount would mint now."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxETH an unstake of the given sfrxETH shares would return now."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxETH value of the given sfrxETH shares now. The value rises as staking yield accrues."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x7Bc6bad540453360F744666D625fec0ee1320cA3",
+      "name": "FraxEtherMinter V2",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.frax.com/protocol/assets/frxeth/addresses",
+      "keyFunctions": [
+        {
+          "signature": "mintFrxEth()",
+          "kind": "write",
+          "payable": true,
+          "description": "Send ETH as msg.value and receive frxETH to the sender. Fails while mintFrxEthPaused() is true."
+        },
+        {
+          "signature": "mintFrxEthAndGive(address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as mintFrxEth, but the frxETH goes to the recipient given as the argument."
+        },
+        {
+          "signature": "submitAndDeposit(address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Send ETH as msg.value and receive sfrxETH directly. Argument: recipient. Converts the ETH to frxETH and stakes it in one step."
+        },
+        {
+          "signature": "mintFrxEthPaused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting frxETH is paused."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xfDC69e6BE352BD5644C438302DE4E311AAD5565b",
+      "name": "FraxEtherRedemptionQueue V2",
+      "role": "exchange",
+      "proxy": false,
+      "source": "https://docs.frax.com/protocol/assets/frxeth/addresses",
+      "keyFunctions": [
+        {
+          "signature": "enterRedemptionQueue(address,uint120)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem frxETH for ETH through the queue. Arguments: recipient and amount of frxETH in wei. Approve the queue for the amount first. You receive a redemption ticket NFT. ETH is paid after a waiting period that depends on the validator exit queue."
+        },
+        {
+          "signature": "enterRedemptionQueueViaSfrxEth(address,uint120)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as enterRedemptionQueue, but you pay in sfrxETH shares. Arguments: recipient and sfrxETH amount in wei. Approve the queue for sfrxETH first."
+        },
+        {
+          "signature": "fullRedeemNft(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim all the ETH for a matured redemption ticket NFT. Arguments: nft id and recipient. Reverts if the NFT is not mature or the queue lacks ETH for it."
+        },
+        {
+          "signature": "partialRedeemNft(uint256,address,uint120)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim part of a matured ticket's ETH. Arguments: nft id, recipient, and amount in wei."
+        },
+        {
+          "signature": "nftInformation(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Details of a redemption ticket NFT (five values, including a status flag, timing and amounts). Use it to check whether the ticket can be claimed yet."
+        },
+        {
+          "signature": "ethShortageOrSurplus()",
+          "kind": "read",
+          "payable": false,
+          "description": "Signed value comparing the queue's ETH with the outstanding tickets. A negative value means the queue is short of ETH."
+        },
+        {
+          "signature": "redemptionQueueState()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current state of the redemption queue (five values, including timing settings that affect the waiting period)."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xfc00000000000000000000000000000000000006",
+      "name": "frxETH token (Fraxtal)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "frxETH balance of an address on Fraxtal, 18 decimals."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a frxETH amount on Fraxtal."
+        }
+      ]
+    },
+    {
+      "chain": "fraxtal",
+      "chainId": 252,
+      "address": "0xFC00000000000000000000000000000000000005",
+      "name": "sfrxETH token (Fraxtal)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "sfrxETH balance of an address on Fraxtal, 18 decimals."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for an sfrxETH amount on Fraxtal."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake-frxusd",
+      "description": "Stake frxUSD for sfrxUSD",
+      "how": "Ethereum: approve the Hop (0x99b5587ab54a49e3f827d10175caf69c0187bfa8) for the frxUSD amount, read the fee with quote(frxUSDLockbox, bytes32 receiver, amount), then mintRedeem(frxUSDLockbox, amount) with the nativeFee as msg.value. Fraxtal: approve 0xBFc4D34Db83553725eC6c768da71D2D9c1456B55 and call deposit(amount, receiver)."
+    },
+    {
+      "name": "unstake-sfrxusd",
+      "description": "Unstake sfrxUSD back to frxUSD",
+      "how": "Ethereum: approve the Hop for sfrxUSD, then quote and mintRedeem(sfrxUSDLockbox, amount) with the fee as msg.value. Fraxtal: approve 0xBFc4D34Db83553725eC6c768da71D2D9c1456B55 and call redeem(shares, receiver, owner)."
+    },
+    {
+      "name": "stake-frxeth",
+      "description": "Stake frxETH for sfrxETH on Ethereum",
+      "how": "approve sfrxETH (0xac3E018457B222d93114458476f3E3416Abbe38F) for the frxETH amount, then deposit(assets, receiver)."
+    },
+    {
+      "name": "mint-frxeth",
+      "description": "Mint frxETH from ETH",
+      "how": "call FraxEtherMinter V2 mintFrxEth() with ETH as msg.value (or submitAndDeposit(receiver) to get sfrxETH in one step)."
+    },
+    {
+      "name": "redeem-frxeth-for-eth",
+      "description": "Redeem frxETH for ETH through the queue",
+      "how": "approve the FraxEtherRedemptionQueue V2 for the frxETH amount, call enterRedemptionQueue(recipient, amount) to get a ticket NFT, wait until nftInformation shows it is redeemable, then fullRedeemNft(nftId, recipient)."
+    },
+    {
+      "name": "check-yield",
+      "description": "Read the sfrxUSD and sfrxETH value per share",
+      "how": "convertToAssets(1e18) on sfrxUSD (0xcf62F905562626CfcDD2261162a51fd02Fc9c5b6) or sfrxETH (0xac3E018457B222d93114458476f3E3416Abbe38F) gives the underlying value of one share."
+    }
+  ],
+  "risks": [
+    "Redeeming frxETH for ETH through the queue takes time. The wait depends on the validator exit queue, and a ticket can only be claimed after it matures.",
+    "If the redemption queue lacks ETH, earlier tickets are paid first and later tickets wait. Check ethShortageOrSurplus before relying on a fast exit.",
+    "Staking frxUSD on Ethereum needs a LayerZero fee paid in ETH and uses lockbox contracts. A failed or delayed cross-chain message can leave funds in flight.",
+    "frxUSD is backed by tokenized U.S. Treasury funds held by custodians, so its peg depends on redemption and reserve operations outside the chain.",
+    "Frax contracts are upgradeable proxies on several chains, and Frax governance and operator roles can pause minting, staking, or redemptions."
+  ],
+  "notes": "Addresses come from the official Frax docs repository (FraxFinance/docs on GitHub): the frxUSD contract page, the frxUSD stake and unstake quickstarts, the Frax Ether address page, and misc/constants/mainnet.ts. The sfrxUSD and sfrxETH Ethereum addresses and the frxUSD and frxETH token addresses were checked with eth_getCode. Verified Sourcify ABIs were used for sfrxUSD, sfrxETH, FraxEtherMinter V2, the redemption queue V2, the frxUSD and sfrxUSD proxy implementations, the MintRedeemHop, and the Fraxtal stake contract. Ethereum frxUSD and sfrxUSD are staked through the Hop and lockboxes as the official guide does, not through a direct ERC-4626 deposit. Other chains on DefiLlama for frxUSD (Arbitrum, Base, Solana and about 25 more) and the frxUSD lockboxes are not listed as contracts here; see the frxUSD supported networks page for the full list of sfrxUSD and Hop addresses. Fraxtal sfrxETH and frxETH addresses are listed from the constants file and were checked with eth_getCode only. The Fraxtal frxUSD token and the Fraxtal sfrxUSD contract are listed for their token functions only.",
+  "sources": [
+    "https://docs.frax.com/frxusd/frxusd-contracts",
+    "https://docs.frax.com/frxusd/stake-and-unstake-supported-networks",
+    "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-ethereum",
+    "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-fraxtal",
+    "https://docs.frax.com/protocol/assets/frxeth/addresses",
+    "https://github.com/FraxFinance/docs/blob/master/misc/constants/mainnet.ts",
+    "https://github.com/FraxFinance/docs/blob/master/pages/protocol/assets/frxeth/frxethv2/technical.mdx",
+    "https://sourcify.dev/server/v2/contract/1/0xac3E018457B222d93114458476f3E3416Abbe38F?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/1/0x7Bc6bad540453360F744666D625fec0ee1320cA3?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/1/0xfDC69e6BE352BD5644C438302DE4E311AAD5565b?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/1/0x99b5587ab54a49e3f827d10175caf69c0187bfa8?fields=abi,proxyResolution",
+    "https://sourcify.dev/server/v2/contract/252/0xBFc4D34Db83553725eC6c768da71D2D9c1456B55?fields=abi,proxyResolution",
+    "https://api.llama.fi/protocol/frax-usd",
+    "https://api.llama.fi/protocol/frax-ether"
+  ],
+  "researchedAt": "2026-11-28"
+}
