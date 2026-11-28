@@ -22,6 +22,8 @@ const CHAINS = { 1: mainnet, 8453: base, 56: bsc, 4663: robinhoodChain, 5042: ar
 const KRYSTAL_CHAINS = new Set<number>([1, 56, 8453]);
 const LLAMA_CHAIN: Record<number, string> = { 1: 'ethereum', 8453: 'base', 56: 'bsc' };
 const DEADLINE_MS = 18_000;
+/** The Uniswap V4 fallback scans Transfer logs; BNB Chain's public RPCs never finish that scan (measured 2026-11-28), so cap it there. */
+const LOG_SCAN_DEADLINE_MS = 6_000;
 const ZERO = '0x0000000000000000000000000000000000000000';
 
 const clients = new Map<number, PublicClient>();
@@ -69,6 +71,14 @@ export interface WalletPositionsResult {
 export async function walletPositions(address: `0x${string}`, chain?: string): Promise<WalletPositionsResult> {
   const want = chain ? chainKey(chain) : null;
   const chains = LP_CHAINS.filter((id) => !want || chainKey(LP_CHAIN_NAMES[id]) === want);
+  // A wallet that never sent a transaction on a chain and holds none of its gas coin there cannot have opened a
+  // position on it: skip those chains (one cheap nonce + balance read each, started first, alongside the lookups
+  // below) instead of scanning every DEX. A chain that does not answer in time counts as used.
+  const usedP = Promise.all(chains.map(async (id) => {
+    const c = clientFor(id);
+    const [nonce, bal] = await withDeadline(Promise.all([c.getTransactionCount({ address }), c.getBalance({ address })]), 2_500).catch(() => [1, 1n] as const);
+    return [id, Number(nonce) > 0 || bal > 0n] as const;
+  }));
   const [auto, krystal, snap] = await Promise.all([
     convex().query(api.autoRebalance.listForAddress, { address }).catch(() => null),
     krystalOpen(address),
@@ -81,11 +91,13 @@ export async function walletPositions(address: `0x${string}`, chain?: string): P
   const found: Found[] = [];
   const notRead: string[] = [];
   const reads: Promise<void>[] = [];
-  const read = (label: string, chainId: LpChainId, owner: `0x${string}`, run: () => Promise<LiquidityPosition[]>) => {
-    reads.push(withDeadline(run(), DEADLINE_MS)
+  const read = (label: string, chainId: LpChainId, owner: `0x${string}`, run: () => Promise<LiquidityPosition[]>, ms = DEADLINE_MS) => {
+    reads.push(withDeadline(run(), ms)
       .then((items) => { for (const p of items) found.push({ ...p, chainId, owner }); })
       .catch(() => { notRead.push(`${LP_CHAIN_NAMES[chainId]} ${label}${owner === address ? '' : ' (smart wallet)'}`); }));
   };
+
+  const used = new Map<number, boolean>(await usedP);
 
   for (const chainId of chains) {
     const client = clientFor(chainId);
@@ -104,14 +116,17 @@ export async function walletPositions(address: `0x${string}`, chain?: string): P
     const krystalRows = (krystal ?? []).filter((r) => r.chainId === chainId);
 
     for (const owner of owners) {
+      // The wallet itself: only chains it has used. A BTB smart wallet: only chains where it runs auto-management.
+      if (owner === address ? !used.get(chainId) : !jobs.some((j) => j.chainId === chainId && j.wallet.toLowerCase() === owner)) continue;
       for (const { label, d } of v3Like) read(label, chainId, owner, () => fetchV3Positions(client, owner, d));
       for (const d of stakingDeploymentsFor(chainId)) read('staked positions', chainId, owner, () => fetchStakedPositions(client, owner, d));
-      if (v4) {
+      // BTB smart wallets cannot hold Uniswap V4 positions (their adapters are V3-style, Aero, Algebra and gauges).
+      if (v4 && owner === address) {
         // V4's manager cannot list an owner's positions: Krystal's ids where it indexes the chain, else a log scan.
         const ids = owner === address && krystal && KRYSTAL_CHAINS.has(chainId)
           ? krystalRows.filter((r) => r.tokenAddress?.toLowerCase() === v4.positionManager.toLowerCase()).map((r) => BigInt(r.tokenId))
           : undefined;
-        read('Uniswap V4', chainId, owner, () => fetchV4Positions(client, owner, ids, v4, v4DeployBlockFor(chainId)));
+        read('Uniswap V4', chainId, owner, () => fetchV4Positions(client, owner, ids, v4, v4DeployBlockFor(chainId)), !ids && chainId === 56 ? LOG_SCAN_DEADLINE_MS : DEADLINE_MS);
       }
     }
     // Aerodrome positions in gauges: Krystal names the gauge for the wallet's own; auto-management records it for the smart wallet's.
@@ -119,7 +134,7 @@ export async function walletPositions(address: `0x${string}`, chain?: string): P
       const gauge = r.id?.split('_')[1];
       return r.farming && gauge && /^0x[0-9a-fA-F]{40}$/.test(gauge) && r.tokenAddress ? [{ id: BigInt(r.tokenId), gauge: gauge as `0x${string}`, manager: r.tokenAddress as `0x${string}` }] : [];
     });
-    if (staked.length) read('Aerodrome gauges', chainId, address, () => fetchAerodromeStakedByIds(client, address, staked));
+    if (staked.length && used.get(chainId)) read('Aerodrome gauges', chainId, address, () => fetchAerodromeStakedByIds(client, address, staked));
     for (const w of smart) {
       const mine = jobs.filter((j) => j.chainId === chainId && j.wallet.toLowerCase() === w && j.gauge)
         .map((j) => ({ id: BigInt(j.tokenId), gauge: j.gauge as `0x${string}`, manager: j.positionManager as `0x${string}` }));
