@@ -16,6 +16,7 @@ mod solana;
 mod portfolio;
 mod btb;
 mod rpcpool;
+mod positions;
 mod tokens;
 mod launchpads;
 mod pumpmeta;
@@ -392,6 +393,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/btb", "build_btb", &[]);
     let r = route_tool!(r, "/api/v1/wallets/:address/tokens", "wallet_tokens", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/:address/balance", "token_balance", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/:address/positions", "wallet_positions", &[]);
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);

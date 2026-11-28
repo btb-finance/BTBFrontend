@@ -288,7 +288,7 @@ fn u128_hex(dec: &str) -> String {
 }
 
 /// DefiLlama prices for (chain, address) pairs, in batches of 80.
-async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
+pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
     let ids: Vec<String> = keys.iter().filter_map(|(c, a)| llama_chain(*c).map(|s| format!("{s}:{a}"))).collect::<HashSet<_>>().into_iter().collect();
     let mut out = HashMap::new();
     let pages = join_all(ids.chunks(80).map(|chunk| {

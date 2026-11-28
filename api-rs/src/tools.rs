@@ -116,6 +116,16 @@ pub fn definitions() -> Vec<Value> {
         }, "required": ["wallet", "chain", "token"] },
         "annotations": read,
     }));
+    more.push(json!({
+        "name": "wallet_positions",
+        "title": "Wallet LP positions",
+        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain and Arc (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. Public on-chain data, read-only.",
+        "inputSchema": { "type": "object", "properties": {
+            "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The wallet address." },
+            "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood or arc." }
+        }, "required": ["address"] },
+        "annotations": read,
+    }));
     let mut list = vec![
         json!({
             "name": "top_pools",
@@ -249,7 +259,7 @@ pub fn has(name: &str) -> bool {
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
             | "lending_rates" | "staking_rates" | "tx_status"
             | "find_token" | "quote_swap" | "sign_status"
-            | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance"
+            | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
             | "build_swap" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
     )
 }
@@ -467,6 +477,7 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
                 _ => Err(bad("launchpad must be clanker, zora, pons or flap (Pump on Solana is build_pump_launch)")),
             }
         }
+        "wallet_positions" => crate::positions::wallet_positions(args, ctx).await,
         "wallet_tokens" | "token_balance" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
             if !crate::launchpads::is_addr(&w) {
