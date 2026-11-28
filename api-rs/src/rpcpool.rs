@@ -208,6 +208,7 @@ pub fn start(http: reqwest::Client) {
                 last_refresh = Some(Instant::now());
             }
             rank(&http).await;
+            crate::solana::sol_rank(&http).await;
             tokio::time::sleep(Duration::from_secs(900)).await;
         }
     });
