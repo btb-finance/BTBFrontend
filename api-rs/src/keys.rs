@@ -1,5 +1,5 @@
 //! Secret keys, from their own environment variables or all together in BTB_KEYS, one Flux setting instead of
-//! several: `blockscout=...,alchemy=...,pinata=...,pinata_secret=...` (commas; ";" works too) (a value may contain
+//! several: `blockscout=...;alchemy=...;pinata=...;pinata_secret=...` (semicolons: Flux splits its env list on commas, so never use commas there) (a value may contain
 //! "=", only the first one splits). A variable of its own wins over BTB_KEYS. Values are never logged.
 
 /// The key for an environment variable name, e.g. "BLOCKSCOUT_API_KEY".
