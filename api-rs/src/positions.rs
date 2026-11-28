@@ -573,25 +573,78 @@ const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
 
 /// Every ERC-721 the owner holds on the chain, as (contract, token id), from Blockscout's index in about a second;
 /// None when there is no key, no index for the chain, or it does not answer (then the chain is read the slow way).
+/// One Blockscout PRO request: at most four in flight across the whole server (it refuses more than five at once with
+/// 429), retried twice after a short wait on a 429 or a failure.
+async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<Value> {
+    static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    let gate = GATE.get_or_init(|| tokio::sync::Semaphore::new(4));
+    for attempt in 0..3 {
+        let r = {
+            let _permit = gate.acquire().await.ok()?;
+            http.get(url).timeout(Duration::from_secs(8)).send().await
+        };
+        match r {
+            Ok(r) if r.status().is_success() => return r.json().await.ok(),
+            _ => tokio::time::sleep(Duration::from_millis(400 * (attempt + 1))).await,
+        }
+    }
+    None
+}
+
 async fn indexed_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option<Vec<(String, u128)>> {
     if !BLOCKSCOUT_CHAINS.contains(&chain) {
         return alchemy_nfts(http, chain, owner).await;
     }
     let key = crate::keys::get("BLOCKSCOUT_API_KEY")?;
-    let mut out = Vec::new();
-    let mut next = String::new();
-    for _ in 0..10 {
-        let url = format!("https://api.blockscout.com/{chain}/api/v2/addresses/{owner}/nft?type=ERC-721&apikey={}{next}", key.trim());
-        let v: Value = http.get(url).timeout(Duration::from_secs(8)).send().await.ok().filter(|r| r.status().is_success())?.json().await.ok()?;
-        for i in v["items"].as_array().into_iter().flatten() {
-            if let (Some(c), Some(id)) = (i["token"]["address_hash"].as_str(), i["id"].as_str().and_then(|x| x.parse::<u128>().ok())) {
-                out.push((c.to_lowercase(), id));
+    // Ask per position manager ("which of this contract's NFTs does the owner hold?"), all at once, instead of
+    // listing every NFT the wallet has: collectors hold hundreds of unrelated NFTs.
+    let mut contracts: Vec<&str> = DEXES.iter().filter(|d| d.chain == chain).map(|d| d.npm).collect();
+    contracts.extend(V4S.iter().filter(|v| v.chain == chain).map(|v| v.posm));
+    contracts.sort_by_key(|c| c.to_lowercase());
+    contracts.dedup_by_key(|c| c.to_lowercase());
+    let one = |c: String| {
+        let key = key.clone();
+        async move {
+            let mut ids = Vec::new();
+            let mut next = String::new();
+            for _ in 0..5 {
+                let url = format!("https://api.blockscout.com/{chain}/api/v2/tokens/{c}/instances?holder_address_hash={owner}&apikey={key}{next}");
+                let v: Value = blockscout_get(http, &url).await?;
+                for i in v["items"].as_array().into_iter().flatten() {
+                    if let Some(id) = i["id"].as_str().and_then(|x| x.parse::<u128>().ok()) {
+                        ids.push((c.to_lowercase(), id));
+                    }
+                }
+                match v["next_page_params"].as_object() {
+                    Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
+                    _ => break,
+                }
             }
+            Some(ids)
         }
-        match v["next_page_params"].as_object() {
-            Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
-            _ => break,
-        }
+    };
+    // Four at a time per chain; blockscout_get also caps the whole server at four (Blockscout answers 429 past five).
+    let mut per: Vec<Option<Vec<(String, u128)>>> = Vec::new();
+    for group in contracts.chunks(4) {
+        let res = join_all(group.iter().map(|c| {
+            let one = &one;
+            async move {
+                match one(c.to_string()).await {
+                    Some(x) => Some(x),
+                    None => {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        one(c.to_string()).await
+                    }
+                }
+            }
+        }))
+        .await;
+        per.extend(res);
+    }
+    // Every manager must answer; otherwise the chain is read the direct way.
+    let mut out = Vec::new();
+    for r in per {
+        out.extend(r?);
     }
     Some(out)
 }
