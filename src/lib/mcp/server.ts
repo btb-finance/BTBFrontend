@@ -423,6 +423,24 @@ export function buildServer(): McpServer {
     try { return text(await quoteSwap(a)); } catch (e) { return failWith(e); }
   });
 
+  server.registerTool('token_balance', {
+    title: 'One token balance',
+    description: 'One wallet\'s balance of one token on one chain, in a single read (well under a second): token is "native" for the gas coin, a symbol (USDC, WETH, BTB) or a contract address. With the USD value when the price is known.',
+    inputSchema: z.object({
+      wallet: z.string().regex(/^0x[0-9a-fA-F]{40}$/),
+      chain: z.string().describe('Chain name or id, e.g. base, ethereum, 42161.'),
+      token: z.string().describe('"native", a symbol or a contract address.'),
+    }),
+    annotations: READ,
+  }, async (a) => {
+    // Answered by BTB's Rust service on Flux.
+    try {
+      const r = await fetch(`${SIGN_STATUS_API}/api/v1/wallets/${a.wallet}/balance?chain=${encodeURIComponent(a.chain)}&token=${encodeURIComponent(a.token)}`, { signal: AbortSignal.timeout(15_000) });
+      const body = await r.json() as unknown;
+      return r.ok ? text(body) : fail(`The balance service answered ${r.status}: ${JSON.stringify(body).slice(0, 300)}`);
+    } catch (e) { return fail(`The balance service is not reachable right now (${(e as Error).message}).`); }
+  });
+
   server.registerTool('wallet_tokens', {
     title: 'Wallet token balances',
     description: 'The tokens a wallet holds, read from chain now, on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Unichain and Robinhood Chain (or one chain), with USD values, newest-listed tokens included. Pass search (a symbol, name or address) to find one token across chains, e.g. before "sell all my X". Public data, read-only. Takes up to about 15 seconds.',

@@ -1,0 +1,266 @@
+//! Wallet token balances, read from chain: every listed token on a chain through Multicall3 (one eth_call per 500
+//! tokens), skipping chains the wallet never used; and one token's balance on one chain in a single call.
+//! Token lists and USD prices come from LI.FI, kept an hour.
+
+use crate::launchpads::{calldata, selector, unhex, word, T};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const BATCH: usize = 500;
+/// Chains read when none is named: the ones people hold tokens on most.
+const DEFAULT_CHAINS: &[i64] = &[1, 8453, 56, 42161, 10, 137, 130, 4663, 43114];
+
+#[derive(Clone)]
+pub struct Tok {
+    pub address: String,
+    pub symbol: String,
+    pub name: String,
+    pub decimals: u32,
+    pub price: Option<f64>,
+}
+
+type List = Arc<Vec<Tok>>;
+fn lists() -> &'static Mutex<HashMap<i64, (Instant, List)>> {
+    static L: OnceLock<Mutex<HashMap<i64, (Instant, List)>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// LI.FI's token list for a chain (flagged tokens dropped), cached an hour.
+pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
+    if let Some((at, l)) = lists().lock().unwrap().get(&chain) {
+        if at.elapsed() < Duration::from_secs(3600) {
+            return l.clone();
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain}")).timeout(Duration::from_secs(10)).send().await {
+        if let Ok(b) = r.json::<Value>().await {
+            for t in b["tokens"][chain.to_string()].as_array().into_iter().flatten() {
+                if t["verificationStatus"].as_str() == Some("flagged") {
+                    continue;
+                }
+                let (Some(a), Some(s), Some(d)) = (t["address"].as_str(), t["symbol"].as_str(), t["decimals"].as_u64()) else { continue };
+                out.push(Tok {
+                    address: a.to_lowercase(),
+                    symbol: s.to_string(),
+                    name: t["name"].as_str().unwrap_or(s).to_string(),
+                    decimals: d as u32,
+                    price: t["priceUSD"].as_str().and_then(|p| p.parse().ok()).filter(|p: &f64| *p > 0.0),
+                });
+            }
+        }
+    }
+    // BTB's own tokens are not on LI.FI's list; always read them on Ethereum.
+    if chain == 1 {
+        for (a, sym, name) in [
+            (crate::btb::BTB, "BTB", "BTB"),
+            (crate::btb::BTBB, "BTBB", "BTB Bear"),
+            (crate::btb::WRAPPER, "OPOS", "BTB pool token"),
+            (crate::btb::FLIP, "FLIP", "FLIP"),
+        ] {
+            let a = a.to_lowercase();
+            if !out.iter().any(|t| t.address == a) {
+                out.push(Tok { address: a, symbol: sym.into(), name: name.into(), decimals: 18, price: None });
+            }
+        }
+    }
+    let l = Arc::new(out);
+    if !l.is_empty() {
+        lists().lock().unwrap().insert(chain, (Instant::now(), l.clone()));
+    }
+    l
+}
+
+async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {
+    let url = crate::swap::rpc_url(chain).ok_or("no RPC for this chain")?;
+    let v: Value = http
+        .post(url)
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    if let Some(e) = v.get("error") {
+        return Err(e["message"].as_str().unwrap_or("rpc error").to_string());
+    }
+    Ok(v["result"].clone())
+}
+
+fn hex_u128(v: &Value) -> u128 {
+    let s = v.as_str().unwrap_or("0x0").trim_start_matches("0x");
+    let s = s.trim_start_matches('0');
+    if s.len() > 32 { u128::MAX } else { u128::from_str_radix(if s.is_empty() { "0" } else { s }, 16).unwrap_or(0) }
+}
+
+/// True when the wallet ever sent a transaction on the chain or holds its gas coin there; true when unsure.
+pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (bool, u128) {
+    let (n, b) = futures::join!(rpc(http, chain, "eth_getTransactionCount", json!([wallet, "latest"])), rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])));
+    match (n, b) {
+        (Ok(n), Ok(b)) => {
+            let bal = hex_u128(&b);
+            (hex_u128(&n) > 0 || bal > 0, bal)
+        }
+        (_, Ok(b)) => (true, hex_u128(&b)),
+        _ => (true, 0),
+    }
+}
+
+/// balanceOf(wallet) for many tokens in one Multicall3 aggregate3 call (failures read as zero).
+async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> Result<Vec<u128>, String> {
+    let call = format!("0x{}{}", selector("balanceOf(address)"), &calldata("x(address)", &[T::Addr(wallet.into())])[10..]);
+    let calls: Vec<T> = tokens.iter().map(|t| T::Tup(vec![T::Addr(t.address.clone()), T::Bool(true), T::Bytes(unhex(&call))])).collect();
+    let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(calls)]);
+    let out = rpc(http, chain, "eth_call", json!([{ "to": MULTICALL3, "data": data }, "latest"])).await?;
+    Ok(decode_aggregate3(&unhex(out.as_str().unwrap_or("0x")), tokens.len()))
+}
+
+/// Decodes (bool success, bytes returnData)[] and takes the first word of each successful result.
+fn decode_aggregate3(b: &[u8], n: usize) -> Vec<u128> {
+    let mut out = vec![0u128; n];
+    let at = |o: usize| word(b, o / 32) as usize;
+    if b.len() < 64 {
+        return out;
+    }
+    let arr = at(0);
+    let len = word(&b[arr..], 0) as usize;
+    let base = arr + 32;
+    for (i, slot) in out.iter_mut().enumerate().take(len.min(n)) {
+        let el = base + word(&b[base..], i) as usize;
+        if el + 64 > b.len() || word(&b[el..], 0) == 0 {
+            continue;
+        }
+        let data = el + word(&b[el..], 1) as usize;
+        if data + 64 <= b.len() && word(&b[data..], 0) >= 32 {
+            *slot = word(&b[data + 32..], 0);
+        }
+    }
+    out
+}
+
+fn units(raw: u128, dec: u32) -> String {
+    crate::lite::format_units(&raw.to_string(), dec as usize)
+}
+
+fn chain_name(id: i64) -> String {
+    crate::swap::kyber_slug(id).map(String::from).unwrap_or_else(|| id.to_string())
+}
+
+fn matches(t: &Tok, q: &str) -> bool {
+    let q = q.trim().to_lowercase();
+    t.address == q || t.symbol.to_lowercase() == q.trim_start_matches('$') || t.name.to_lowercase() == q
+}
+
+/// Every token a wallet holds on one chain: gas coin plus every listed token with a balance.
+async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
+    let (was_used, native) = used(http, chain, wallet).await;
+    if !was_used && !fresh {
+        return json!({ "chainId": chain, "chain": chain_name(chain), "skipped": "never used: no transactions and no gas coin", "tokens": [] });
+    }
+    let list = token_list(http, chain).await;
+    let mut held = Vec::new();
+    let native_tok = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned();
+    if native > 0 {
+        if let Some(t) = native_tok.filter(|t| search.map_or(true, |q| matches(t, q))) {
+            held.push((t, native));
+        }
+    }
+    let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.map_or(true, |q| matches(t, q))).cloned().collect();
+    let chunks: Vec<&[Tok]> = erc.chunks(BATCH).collect();
+    let mut partial = false;
+    for group in chunks.chunks(4) {
+        let res = futures::future::join_all(group.iter().map(|c| balances(http, chain, wallet, c))).await;
+        for (c, r) in group.iter().zip(res) {
+            match r {
+                Ok(b) => held.extend(c.iter().cloned().zip(b).filter(|(_, x)| *x > 0)),
+                Err(_) => partial = true,
+            }
+        }
+    }
+    let tokens: Vec<Value> = held
+        .into_iter()
+        .map(|(t, raw)| {
+            let bal = units(raw, t.decimals);
+            let usd = t.price.map(|p| bal.parse::<f64>().unwrap_or(0.0) * p);
+            json!({ "chain": chain_name(chain), "chainId": chain, "address": t.address, "symbol": t.symbol, "name": t.name, "decimals": t.decimals, "balance": bal, "priceUsd": t.price, "usd": usd.map(|u| (u * 100.0).round() / 100.0) })
+        })
+        .collect();
+    let mut r = json!({ "chainId": chain, "chain": chain_name(chain), "tokens": tokens, "listed": erc.len() });
+    if partial {
+        r["partial"] = json!("some token batches did not answer; read again or pass chain");
+    }
+    r
+}
+
+pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
+    let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(|| DEFAULT_CHAINS.to_vec());
+    let per = futures::future::join_all(chains.iter().map(|c| read_chain(http, *c, wallet, search, fresh || chain.is_some()))).await;
+    let mut tokens: Vec<Value> = per.iter().flat_map(|c| c["tokens"].as_array().cloned().unwrap_or_default()).filter(|t| t["usd"].as_f64().map_or(min_usd <= 0.0, |u| u >= min_usd)).collect();
+    tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(-1.0).total_cmp(&a["usd"].as_f64().unwrap_or(-1.0)));
+    let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();
+    json!({
+        "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0, "tokens": tokens.iter().take(100).collect::<Vec<_>>(),
+        "chainsRead": per.iter().map(|c| { let mut m = json!({ "chainId": c["chainId"], "chain": c["chain"] }); for k in ["skipped", "partial"] { if !c[k].is_null() { m[k] = c[k].clone(); } } m }).collect::<Vec<_>>(),
+        "note": "Chains the wallet never used (no transactions, no gas coin) are skipped; pass chain to read one anyway.",
+    })
+}
+
+/// One token's balance on one chain: "native" (or the gas coin's symbol), a symbol, or a contract address.
+pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, token: &str) -> Result<Value, String> {
+    let q = token.trim();
+    let is_native = q.eq_ignore_ascii_case("native") || q.eq_ignore_ascii_case("0x0000000000000000000000000000000000000000");
+    let list = token_list(http, chain).await;
+    let t = if is_native {
+        list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned()
+    } else {
+        list.iter().find(|t| matches(t, q)).cloned()
+    };
+    let t = match t {
+        Some(t) => t,
+        None if q.len() == 42 && q.starts_with("0x") => {
+            // Not listed: read symbol and decimals from the contract.
+            let (s, d) = futures::join!(rpc(http, chain, "eth_call", json!([{ "to": q, "data": "0x95d89b41" }, "latest"])), rpc(http, chain, "eth_call", json!([{ "to": q, "data": "0x313ce567" }, "latest"])));
+            Tok { address: q.to_lowercase(), symbol: s.ok().and_then(|v| crate::swap::decode_string(v.as_str().unwrap_or(""))).unwrap_or_else(|| "?".into()), name: String::new(), decimals: d.map(|v| hex_u128(&v) as u32).unwrap_or(18), price: None }
+        }
+        None => return Err(format!("No token \"{q}\" listed on {}. Pass its contract address.", chain_name(chain))),
+    };
+    let raw = if t.address == "0x0000000000000000000000000000000000000000" {
+        hex_u128(&rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])).await?)
+    } else {
+        let data = calldata("balanceOf(address)", &[T::Addr(wallet.into())]);
+        hex_u128(&rpc(http, chain, "eth_call", json!([{ "to": t.address, "data": data }, "latest"])).await?)
+    };
+    let bal = units(raw, t.decimals);
+    let usd = t.price.map(|p| ((bal.parse::<f64>().unwrap_or(0.0) * p) * 100.0).round() / 100.0);
+    Ok(json!({ "wallet": wallet, "chain": chain_name(chain), "chainId": chain, "token": { "address": t.address, "symbol": t.symbol, "name": t.name, "decimals": t.decimals }, "balance": bal, "raw": raw.to_string(), "priceUsd": t.price, "usd": usd }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[tokio::test]
+    #[ignore]
+    async fn live() {
+        let http = reqwest::Client::new();
+        let w = "0xA6a1f137D07bE21A0BF4d15B11D295A09DF04d22";
+        let t = std::time::Instant::now();
+        let r = super::wallet_tokens(&http, w, None, None, 0.0, false).await;
+        println!("all chains {:?}: total ${} {} tokens; {}", t.elapsed(), r["totalUsd"], r["tokens"].as_array().unwrap().len(), r["chainsRead"]);
+        for x in r["tokens"].as_array().unwrap().iter().take(5) {
+            println!("  {} {} {} ${}", x["chain"], x["symbol"], x["balance"], x["usd"]);
+        }
+        let t = std::time::Instant::now();
+        let r = super::wallet_tokens(&http, w, None, None, 0.5, false).await;
+        println!("again (lists cached) {:?}", t.elapsed());
+        let _ = r;
+        let t = std::time::Instant::now();
+        let b = super::token_balance(&http, w, 1, "BTB").await.unwrap();
+        println!("token_balance {:?}: {} {}", t.elapsed(), b["balance"], b["token"]["symbol"]);
+        let b = super::token_balance(&http, w, 8453, "native").await.unwrap();
+        println!("native base: {} {}", b["balance"], b["token"]["symbol"]);
+    }
+}

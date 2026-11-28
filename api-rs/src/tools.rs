@@ -93,6 +93,29 @@ pub fn definitions() -> Vec<Value> {
         }, "required": ["wallet", "action"] },
         "annotations": read,
     }));
+    more.push(json!({
+        "name": "wallet_tokens",
+        "title": "Wallet token balances",
+        "description": "The tokens an EVM wallet holds, read from chain now, with USD values: Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Unichain, Robinhood Chain and Avalanche, or one chain. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
+        "inputSchema": { "type": "object", "properties": {
+            "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+            "chain": { "type": "string", "description": "Only this chain (any chain BTB reads, e.g. base, arbitrum, linea)." },
+            "search": { "type": "string", "description": "Only this token: symbol, name or address." },
+            "minUsd": { "type": "number", "minimum": 0, "description": "Hide holdings worth less than this. Default 0." }
+        }, "required": ["wallet"] },
+        "annotations": read,
+    }));
+    more.push(json!({
+        "name": "token_balance",
+        "title": "One token balance",
+        "description": "One wallet's balance of one token on one chain, in a single read (well under a second): token is \"native\" for the gas coin, a symbol (USDC, WETH, BTB) or a contract address. With the USD value when the price is known.",
+        "inputSchema": { "type": "object", "properties": {
+            "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+            "chain": { "type": "string", "description": "Chain name or id, e.g. base, ethereum, 42161." },
+            "token": { "type": "string", "description": "\"native\", a symbol or a contract address." }
+        }, "required": ["wallet", "chain", "token"] },
+        "annotations": read,
+    }));
     let mut list = vec![
         json!({
             "name": "top_pools",
@@ -226,7 +249,7 @@ pub fn has(name: &str) -> bool {
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
             | "lending_rates" | "staking_rates" | "tx_status"
             | "find_token" | "quote_swap" | "sign_status"
-            | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb"
+            | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance"
             | "build_swap" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
     )
 }
@@ -443,6 +466,23 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
                 }
                 _ => Err(bad("launchpad must be clanker, zora, pons or flap (Pump on Solana is build_pump_launch)")),
             }
+        }
+        "wallet_tokens" | "token_balance" => {
+            let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
+            if !crate::launchpads::is_addr(&w) {
+                return Err(bad("wallet must be a 0x address"));
+            }
+            let chain = match opt_str(args, "chain")? {
+                Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| crate::swap::rpc_url(*id).is_some()).ok_or_else(|| bad(&format!("Unknown chain \"{c}\"")))?),
+                None => None,
+            };
+            if name == "token_balance" {
+                let chain = chain.ok_or_else(|| bad("chain is required"))?;
+                let token = opt_str(args, "token")?.ok_or_else(|| bad("token is required"))?;
+                return crate::tokens::token_balance(ctx.http, &w, chain, &token).await.map_err(ToolError);
+            }
+            let search = opt_str(args, "search")?;
+            Ok(crate::tokens::wallet_tokens(ctx.http, &w, chain, search.as_deref(), opt_num(args, "minUsd")?.unwrap_or(0.0), false).await)
         }
         "build_btb" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();

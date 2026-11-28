@@ -15,6 +15,7 @@ mod overview;
 mod solana;
 mod portfolio;
 mod btb;
+mod tokens;
 mod launchpads;
 mod pumpmeta;
 mod lite;
@@ -203,6 +204,22 @@ async fn pump_img(State(app): State<App>, Path(id): Path<String>) -> Response {
 
 // ---- REST ----
 
+/// The JSON type a tool's schema declares for one argument ("number", "boolean", ...), read once per tool.
+fn param_type(tool: &str, arg: &str) -> Option<String> {
+    static TYPES: std::sync::OnceLock<HashMap<String, HashMap<String, String>>> = std::sync::OnceLock::new();
+    let t = TYPES.get_or_init(|| {
+        tools::definitions()
+            .iter()
+            .filter_map(|d| {
+                let props = d["inputSchema"]["properties"].as_object()?;
+                let m = props.iter().filter_map(|(k, v)| Some((k.clone(), v["type"].as_str()?.to_string()))).collect();
+                Some((d["name"].as_str()?.to_string(), m))
+            })
+            .collect()
+    });
+    t.get(tool)?.get(arg).cloned()
+}
+
 /// Query strings → typed arguments, as src/lib/api/v1.ts coerces them from each tool's schema.
 fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -> Map<String, Value> {
     let mut m = Map::new();
@@ -223,7 +240,13 @@ fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -
             ("compare_yield", "kinds") => json!(v.split(',').map(str::trim).filter(|x| !x.is_empty()).collect::<Vec<_>>()),
             (_, "limit" | "minTvlUsd" | "amountUsd" | "days" | "pools") => number(v),
             (_, "stableOnly") => json!(v == "true" || v == "1"),
-            _ => json!(v),
+            // Everything else takes the type the tool's own schema declares, so a new number or boolean
+            // argument works over GET without being listed here.
+            _ => match param_type(tool, name).as_deref() {
+                Some("number" | "integer") => number(v),
+                Some("boolean") => json!(v == "true" || v == "1"),
+                _ => json!(v),
+            },
         };
         m.insert(name.to_string(), val);
     }
@@ -365,6 +388,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/launch", "build_token_launch", &[]);
     let r = route_tool!(r, "/api/v1/launch/claim", "build_launch_claim", &[]);
     let r = route_tool!(r, "/api/v1/btb", "build_btb", &[]);
+    let r = route_tool!(r, "/api/v1/wallets/:address/tokens", "wallet_tokens", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/:address/balance", "token_balance", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
