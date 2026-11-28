@@ -96,7 +96,7 @@ pub fn definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_tokens",
         "title": "Wallet token balances",
-        "description": "The tokens an EVM wallet holds, read from chain now, with USD values: Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Unichain, Robinhood Chain and Avalanche, or one chain. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
+        "description": "The tokens an EVM wallet holds, read from chain now, with USD values, on every chain BTB reads (about 40), or one chain. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
             "chain": { "type": "string", "description": "Only this chain (any chain BTB reads, e.g. base, arbitrum, linea)." },
@@ -119,10 +119,10 @@ pub fn definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_positions",
         "title": "Wallet LP positions",
-        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain and Arc (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. Public on-chain data, read-only.",
+        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. Public on-chain data, read-only.",
         "inputSchema": { "type": "object", "properties": {
             "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The wallet address." },
-            "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood or arc." }
+            "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood, arc or unichain." }
         }, "required": ["address"] },
         "annotations": read,
     }));

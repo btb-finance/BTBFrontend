@@ -28,7 +28,7 @@ fn llama_chain(id: i64) -> Option<&'static str> {
 pub fn chain_label(id: i64) -> String {
     match id {
         1 => "Ethereum", 10 => "Optimism", 25 => "Cronos", 50 => "XDC", 56 => "BNB Chain", 130 => "Unichain", 137 => "Polygon",
-        143 => "Monad", 146 => "Sonic", 196 => "X Layer", 252 => "Fraxtal", 324 => "zkSync Era", 480 => "World Chain",
+        143 => "Monad", 146 => "Sonic", 250 => "Fantom", 81457 => "Blast", 196 => "X Layer", 252 => "Fraxtal", 324 => "zkSync Era", 480 => "World Chain",
         999 => "HyperEVM", 1135 => "Lisk", 1329 => "Sei", 1776 => "Injective", 1868 => "Soneium", 1923 => "Swellchain",
         2222 => "Kava", 2818 => "Morph", 4663 => "Robinhood Chain", 5000 => "Mantle", 5042 => "Arc", 8217 => "Kaia",
         8453 => "Base", 9745 => "Plasma", 34443 => "Mode", 42161 => "Arbitrum", 42220 => "Celo", 43114 => "Avalanche",
@@ -309,6 +309,62 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
     out
 }
 
+fn hex_u128(h: &str) -> u128 {
+    let t = h.trim_start_matches("0x").trim_start_matches('0');
+    if t.len() > 32 { u128::MAX } else { u128::from_str_radix(if t.is_empty() { "0" } else { t }, 16).unwrap_or(0) }
+}
+
+/// EigenLayer restaking on Ethereum: StrategyManager.getDeposits(wallet) gives (strategies, shares); each strategy's
+/// sharesToUnderlyingView gives the restaked amount of its underlying token (the beacon-chain strategy is native ETH).
+/// Rows of (symbol, amount, usd, strategy).
+async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
+    const SM: &str = "0x858646372CC42E1A627fcE94aa7A7033e7CF075A";
+    const BEACON: &str = "0xbeac0eeeeeeeeeeeeeeeeeeeeeeeeeeeeeebeac0";
+    let Ok(h) = crate::swap::eth_call(http, 1, SM, &format!("0x94f649dd{}", pad_addr(wallet)), None).await else { return vec![] };
+    let b = crate::launchpads::unhex(&h);
+    let w = |i: usize| -> u128 { b.get(i * 32 + 16..i * 32 + 32).map(|x| u128::from_be_bytes(x.try_into().unwrap())).unwrap_or(0) };
+    if b.len() < 128 {
+        return vec![];
+    }
+    let (o1, o2) = (w(0) as usize / 32, w(1) as usize / 32);
+    let n = w(o1) as usize;
+    let strategies: Vec<String> = (0..n.min(30)).map(|i| format!("0x{}", crate::launchpads::unhex(&h).get((o1 + 1 + i) * 32 + 12..(o1 + 2 + i) * 32).map(|x| x.iter().map(|y| format!("{y:02x}")).collect::<String>()).unwrap_or_default())).collect();
+    let shares: Vec<u128> = (0..n.min(30)).map(|i| w(o2 + 1 + i)).collect();
+    let rows = join_all(strategies.iter().zip(shares).filter(|(_, sh)| *sh > 0).map(|(st, sh)| async move {
+        if st.eq_ignore_ascii_case(BEACON) {
+            return Some((st.clone(), "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".to_string(), "ETH".to_string(), 18u32, sh));
+        }
+        let q = format!("0x7a8b2637{:064x}", sh);
+        // One retry each: under a busy overview a single failed read would otherwise drop a whole restaked balance.
+        let read = |data: String| async move {
+            match crate::swap::eth_call(http, 1, st, &data, None).await {
+                Ok(x) => Ok(x),
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    crate::swap::eth_call(http, 1, st, &data, None).await
+                }
+            }
+        };
+        let (u, amt) = futures::join!(read("0x2495a599".into()), read(q));
+        let token = format!("0x{}", &u.ok()?.trim_start_matches("0x")[24..64]);
+        let amount = hex_u128(&amt.ok()?);
+        let (sym, dec) = futures::join!(crate::swap::eth_call(http, 1, &token, "0x95d89b41", None), crate::swap::eth_call(http, 1, &token, "0x313ce567", None));
+        Some((st.clone(), token, sym.ok().and_then(|x| crate::swap::decode_string(&x)).unwrap_or_else(|| "?".into()), dec.map(|d| hex_u128(&d) as u32).unwrap_or(18), amount))
+    }))
+    .await;
+    let rows: Vec<(String, String, String, u32, u128)> = rows.into_iter().flatten().collect();
+    // bEIGEN (EIGEN's backing token, 1:1) is priced as EIGEN.
+    let price_key = |t: &str| if t.eq_ignore_ascii_case("0x83E9115d334D248Ce39a6f36144aEaB5b3456e75") { "0xec53bf9167f50cdeb3ae105f56099aaab9061f83".to_string() } else { t.to_lowercase() };
+    let px = prices(http, &rows.iter().map(|r| (1i64, price_key(&r.1))).collect::<Vec<_>>()).await;
+    rows.into_iter()
+        .map(|(st, token, sym, dec, amount)| {
+            let amt = amount as f64 / 10f64.powi(dec as i32);
+            let usd = px.get(&(1, price_key(&token))).map(|p| amt * p);
+            json!({ "chainId": 1, "chain": "Ethereum", "kind": "restaked", "name": format!("{sym} restaked"), "symbol": sym, "amount": crate::lite::format_units(&amount.to_string(), dec as usize), "usd": usd.map(r2), "strategy": st })
+        })
+        .collect()
+}
+
 /// Aave V3 on one chain: (supplied USD, borrowed USD, health factor).
 async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>)> {
     let h = crate::swap::eth_call(http, chain, pool, &format!("0xbf92857c{}", pad_addr(wallet)), None).await.ok()?;
@@ -454,7 +510,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
                 async move { (*c, aave_account(http, *c, p, &w).await) }
             }),
     );
-    let (scans, aave, late) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } });
+    // EigenLayer is one cheap read on Ethereum (getDeposits), so it always runs.
+    let (scans, aave, late, eigen) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet));
     nonces.extend(late);
     let aave_on: HashSet<i64> = aave.iter().filter(|(_, x)| x.is_some()).map(|(c, _)| *c).collect();
 
@@ -539,6 +596,14 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         let g = groups.entry("Aave V3".into()).or_insert_with(|| ("aave-v3".into(), "Lending".into(), 0.0, vec![]));
         g.2 += aave_rows.iter().filter_map(|r| r["usd"].as_f64()).sum::<f64>();
         g.3.extend(aave_rows);
+    }
+    if !eigen.is_empty() {
+        let usd: f64 = eigen.iter().filter_map(|r| r["usd"].as_f64()).sum();
+        total += usd;
+        *by_kind.entry("restaked").or_default() += usd;
+        let g = groups.entry("EigenLayer (EigenCloud)".into()).or_insert_with(|| ("eigencloud".into(), "Restaking".into(), 0.0, vec![]));
+        g.2 += usd;
+        g.3.extend(eigen);
     }
     let mut protocols: Vec<Value> = groups
         .into_iter()
