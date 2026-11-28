@@ -2,7 +2,7 @@
 //! Ethereum, Base, BNB Chain, Robinhood Chain and Arc: Uniswap V3 and V4, PancakeSwap, SushiSwap, Aerodrome, Aero,
 //! Giga, Ramses, UP and Alandale, including positions staked in gauges and farms. Pair, amounts, USD value, range,
 //! live uncollected fees and staking rewards. Where Blockscout indexes the chain (BLOCKSCOUT_API_KEY: Ethereum,
-//! Robinhood Chain, Arc) the wallet's position NFTs are listed first and only those are decoded, which also replaces
+//! Robinhood Chain, Arc; ALCHEMY_KEY for Base and BNB Chain) the wallet's position NFTs are listed first and only those are decoded, which also replaces
 //! the Uniswap V4 log scan; elsewhere each DEX is asked directly. Reads go through the RPC pool as Multicall3 batches;
 //! chains the wallet never used are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
 //! Port of src/lib/mcp/positions.ts and the readers it calls.
@@ -574,10 +574,10 @@ const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
 /// Every ERC-721 the owner holds on the chain, as (contract, token id), from Blockscout's index in about a second;
 /// None when there is no key, no index for the chain, or it does not answer (then the chain is read the slow way).
 async fn indexed_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option<Vec<(String, u128)>> {
-    let key = std::env::var("BLOCKSCOUT_API_KEY").ok().filter(|k| !k.trim().is_empty())?;
     if !BLOCKSCOUT_CHAINS.contains(&chain) {
-        return None;
+        return alchemy_nfts(http, chain, owner).await;
     }
+    let key = crate::keys::get("BLOCKSCOUT_API_KEY")?;
     let mut out = Vec::new();
     let mut next = String::new();
     for _ in 0..10 {
@@ -590,6 +590,38 @@ async fn indexed_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option
         }
         match v["next_page_params"].as_object() {
             Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
+            _ => break,
+        }
+    }
+    Some(out)
+}
+
+/// Base and BNB Chain through Alchemy's NFT API (ALCHEMY_KEY, a limited free key): only the position managers BTB
+/// reads are asked about, so each lookup stays small. None when there is no key or it does not answer.
+async fn alchemy_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option<Vec<(String, u128)>> {
+    let key = crate::keys::get("ALCHEMY_KEY")?;
+    let net = match chain {
+        8453 => "base-mainnet",
+        56 => "bnb-mainnet",
+        _ => return None,
+    };
+    let mut contracts: Vec<&str> = DEXES.iter().filter(|d| d.chain == chain).map(|d| d.npm).collect();
+    contracts.extend(V4S.iter().filter(|v| v.chain == chain).map(|v| v.posm));
+    contracts.sort();
+    contracts.dedup();
+    let filter: String = contracts.iter().map(|c| format!("&contractAddresses[]={c}")).collect();
+    let mut out = Vec::new();
+    let mut page = String::new();
+    for _ in 0..3 {
+        let url = format!("https://{net}.g.alchemy.com/nft/v3/{}/getNFTsForOwner?owner={owner}&withMetadata=false&pageSize=100{filter}{page}", key.trim());
+        let v: Value = http.get(url).timeout(Duration::from_secs(8)).send().await.ok().filter(|r| r.status().is_success())?.json().await.ok()?;
+        for n in v["ownedNfts"].as_array().into_iter().flatten() {
+            if let (Some(c), Some(id)) = (n["contract"]["address"].as_str(), n["tokenId"].as_str().and_then(|x| x.parse::<u128>().ok())) {
+                out.push((c.to_lowercase(), id));
+            }
+        }
+        match v["pageKey"].as_str() {
+            Some(k) if !k.is_empty() => page = format!("&pageKey={k}"),
             _ => break,
         }
     }

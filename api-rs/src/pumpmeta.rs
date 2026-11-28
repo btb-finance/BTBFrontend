@@ -91,7 +91,7 @@ fn metadata_json(m: &Meta, image: &str) -> Value {
 /// Pinata credentials: PINATA_JWT, or PINATA_API_KEY plus PINATA_API_SECRET (short enough for hosts that cap env values).
 pub enum PinataAuth { Jwt(String), Key(String, String) }
 
-fn env(name: &str) -> Option<String> { std::env::var(name).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) }
+fn env(name: &str) -> Option<String> { crate::keys::get(name) }
 
 pub fn pinata_auth() -> Option<PinataAuth> {
     if let Some(j) = env("PINATA_JWT") { return Some(PinataAuth::Jwt(j)); }
