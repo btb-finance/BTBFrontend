@@ -107,7 +107,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let (portfolio, tokens, positions) = futures::join!(
         crate::portfolio::wallet_portfolio(&pa, ctx),
         async { Ok::<Value, String>(crate::tokens::wallet_tokens(ctx.http, &wallet, None, None, 0.5, false).await) },
-        upstream(ctx.http, "wallet_positions", json!({ "address": wallet })),
+        async { let mut m = Map::new(); m.insert("address".into(), json!(wallet)); crate::positions::wallet_positions(&m, ctx).await.map_err(|e| e.0) },
     );
     let mut sources = Map::new();
     let portfolio = match portfolio {

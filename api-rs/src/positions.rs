@@ -1,0 +1,938 @@
+//! wallet_positions in Rust: every concentrated-liquidity position a wallet (and its BTB smart wallets) holds on
+//! Ethereum, Base, BNB Chain, Robinhood Chain and Arc: Uniswap V3 and V4, PancakeSwap, SushiSwap, Aerodrome, Aero,
+//! Giga, Ramses, UP and Alandale, including positions staked in gauges and farms. Pair, amounts, USD value, range,
+//! live uncollected fees and staking rewards. Reads go through the RPC pool as Multicall3 batches; chains the wallet
+//! never used are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
+//! Port of src/lib/mcp/positions.ts and the readers it calls.
+
+use crate::launchpads::{calldata, keccak, selector, unhex, T};
+use crate::tools::{bad, opt_str, Ctx, ToolError};
+use futures::future::join_all;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+const ZERO: &str = "0x0000000000000000000000000000000000000000";
+const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042];
+
+fn chain_name(id: i64) -> &'static str {
+    match id {
+        1 => "Ethereum",
+        8453 => "Base",
+        56 => "BNB Chain",
+        4663 => "Robinhood Chain",
+        5042 => "Arc",
+        _ => "?",
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Layout {
+    /// Uniswap V3 and forks: fee at field 4, ticks() fee growth outside at fields 2-3.
+    V3,
+    /// Slipstream (Aerodrome, Aero, UP): tickSpacing at field 4, pools keyed by spacing, fee growth at 3-4.
+    Slip,
+    /// Ramses V3: no nonce or operator, tickSpacing third; fees from tokensOwed only.
+    Compact,
+    /// Algebra Integral (Alandale): no fee field, one pool per pair, globalState, fee growth at 4-5.
+    Algebra,
+}
+
+struct Dex {
+    chain: i64,
+    label: &'static str,
+    protocol: &'static str,
+    npm: &'static str,
+    factory: &'static str,
+    layout: Layout,
+}
+
+/// The same deployments src/protocols/lpChains.ts reads, generated from it on 2026-11-28 (full addresses, not typed).
+const DEXES: &[Dex] = &[
+    Dex { chain: 1, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
+    Dex { chain: 1, label: "PancakeSwap V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
+    Dex { chain: 1, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0x2214A42d8e2A1d20635c2cb0664422c528B6A432", factory: "0xbACEB8eC6b9355Dfc0269C18bac9d6E2Bdc29C4F", layout: Layout::V3 },
+    Dex { chain: 56, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x7b8A01B39D58278b5DE7e48c8449c9f4F5170613", factory: "0xdB1d10011AD0Ff90774D0C6Bb92e5C5c8b4461F7", layout: Layout::V3 },
+    Dex { chain: 56, label: "PancakeSwap V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
+    Dex { chain: 4663, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x73991a25c818bf1f1128deaab1492d45638de0d3", factory: "0x1f7d7550b1b028f7571e69a784071f0205fd2efa", layout: Layout::V3 },
+    Dex { chain: 4663, label: "PancakeSwap V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
+    Dex { chain: 4663, label: "Giga V3", protocol: "giga-v3", npm: "0xA79F5775b0B49E51202c48DDF03F380FaA96f641", factory: "0xEce6eCd61177336ea6Fb9b17937AC439D85EE20B", layout: Layout::V3 },
+    Dex { chain: 4663, label: "Ramses V3", protocol: "ramses-v3", npm: "0x2ebd7b85a4e08d5b508b04ba147976c94afe6590", factory: "0xE0c4ceb92d08CA985bB70fe0a22fEb121A9854A8", layout: Layout::Compact },
+    Dex { chain: 4663, label: "UP", protocol: "up-v3", npm: "0x07F44c47743A2f36414A82b9F558ECFCf0EEdCEf", factory: "0x1ac9dB4a2608ba45D6127B1737949b51Bb54B7F3", layout: Layout::Slip },
+    Dex { chain: 4663, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0x51d0e5188afe12d502e29D982d20C190e7816107", factory: "0xE51960f1B45f1C9FB6D166E6a884F866fC70433B", layout: Layout::V3 },
+    Dex { chain: 4663, label: "Alandale", protocol: "alandale-cl", npm: "0xe62a5F67516dBDBA2Aa28b1512C8Ff44E42cB5c3", factory: "0x16494A80E08Bcb9285D87b67149d7b01774D82F8", layout: Layout::Algebra },
+    Dex { chain: 4663, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xc63d7338c178e805c544B8f897066bD3BBcBE136", layout: Layout::Slip },
+    Dex { chain: 5042, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x39654A85A4C05127f5Fd6ED22CAeC077A0fB1377", factory: "0xf0db7b58379503491d857dB50AC9ece64c653918", layout: Layout::V3 },
+    Dex { chain: 5042, label: "Aerodrome", protocol: "aerodrome-cl", npm: "0xc84bB45D43CD25D02b83B4C085eaA4e08da8f473", factory: "0xb89Df768aF2CFE637ceB352c587Fe8edAf491d03", layout: Layout::Slip },
+    Dex { chain: 8453, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1", factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD", layout: Layout::V3 },
+    Dex { chain: 8453, label: "PancakeSwap V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
+    Dex { chain: 8453, label: "Aerodrome (old)", protocol: "aerodrome-cl", npm: "0x827922686190790b37229fd06084350E74485b72", factory: "0x5e7BB104d84c7CB9B682AaC2F3d509f5F406809A", layout: Layout::Slip },
+    Dex { chain: 8453, label: "Aerodrome (old, gauge caps)", protocol: "aerodrome-cl", npm: "0xa990C6a764b73BF43cee5Bb40339c3322FB9D55F", factory: "0xaDe65c38CD4849aDBA595a4323a8C7DdfE89716a", layout: Layout::Slip },
+    Dex { chain: 8453, label: "Aerodrome", protocol: "aerodrome-cl", npm: "0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53", factory: "0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef", layout: Layout::Slip },
+    Dex { chain: 8453, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0x9CB220581b91b0C83223012FE69688b92aD07a76", layout: Layout::Slip },
+];
+
+struct V4 {
+    chain: i64,
+    posm: &'static str,
+    state_view: &'static str,
+    deploy_block: u64,
+}
+const V4S: &[V4] = &[
+    V4 { chain: 1, posm: "0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e", state_view: "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227", deploy_block: 21680000 },
+    V4 { chain: 56, posm: "0x7A4a5c919aE2541AeD11041A1AEeE68f1287f95b", state_view: "0xd13Dd3D6E93f276FAfc9Db9E6BB47C1180aeE0c4", deploy_block: 45970000 },
+    V4 { chain: 4663, posm: "0x58daec3116aae6d93017baaea7749052e8a04fa7", state_view: "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b", deploy_block: 0 },
+    V4 { chain: 5042, posm: "0x6049c9a0e26405C0985f9E3685C87d0aE917f82B", state_view: "0xF3334192D15450CdD385c8B70e03f9A6bD9E673b", deploy_block: 0 },
+    V4 { chain: 8453, posm: "0x7C5f5A4bBd8fD63184577525326123B519429bDc", state_view: "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71", deploy_block: 25350000 },
+];
+
+const UP_VOTER: &str = "0x7F749fDD351C1Ceed82d76d7699CB631Eb8332a7";
+const GIGA_CHEF: &str = "0x60380925A8b1007F70f60A6A42bffE391374B09a";
+const KRYSTAL_CHAINS: &[i64] = &[1, 56, 8453];
+
+// ---- byte helpers ----
+
+fn w(b: &[u8], i: usize) -> &[u8] {
+    b.get(i * 32..i * 32 + 32).unwrap_or(&[0u8; 32])
+}
+fn u(b: &[u8], i: usize) -> u128 {
+    u128::from_be_bytes(w(b, i)[16..32].try_into().unwrap())
+}
+fn int(b: &[u8], i: usize) -> i64 {
+    i64::from_be_bytes(w(b, i)[24..32].try_into().unwrap())
+}
+fn f(b: &[u8], i: usize) -> f64 {
+    w(b, i).iter().fold(0f64, |a, x| a * 256.0 + *x as f64)
+}
+fn addr(b: &[u8], i: usize) -> String {
+    format!("0x{}", w(b, i)[12..].iter().map(|x| format!("{x:02x}")).collect::<String>())
+}
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+/// (a - b) mod 2^256 as f64: fee growth counters wrap by design.
+fn sub256(a: &[u8], b: &[u8]) -> f64 {
+    let mut out = [0u8; 32];
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let mut d = a[i] as i16 - b[i] as i16 - borrow;
+        borrow = if d < 0 { d += 256; 1 } else { 0 };
+        out[i] = d as u8;
+    }
+    out.iter().fold(0f64, |acc, x| acc * 256.0 + *x as f64)
+}
+fn sub256_bytes(a: &[u8], b: &[u8]) -> [u8; 32] {
+    let mut out = [0u8; 32];
+    let mut borrow = 0i16;
+    for i in (0..32).rev() {
+        let mut d = a[i] as i16 - b[i] as i16 - borrow;
+        borrow = if d < 0 { d += 256; 1 } else { 0 };
+        out[i] = d as u8;
+    }
+    out
+}
+/// abi word for a signed integer (two's complement, sign-extended to 256 bits).
+fn sword(x: i64) -> [u8; 32] {
+    let mut out = if x < 0 { [0xffu8; 32] } else { [0u8; 32] };
+    out[24..].copy_from_slice(&x.to_be_bytes());
+    out
+}
+
+fn call_data(sig: &str, words: &[[u8; 32]]) -> Vec<u8> {
+    let mut d = unhex(&selector(sig));
+    for x in words {
+        d.extend_from_slice(x);
+    }
+    d
+}
+fn aw(a: &str) -> [u8; 32] {
+    let mut o = [0u8; 32];
+    let b = unhex(a);
+    o[32 - b.len().min(20)..].copy_from_slice(&b[..b.len().min(20)]);
+    o
+}
+fn uw(x: u128) -> [u8; 32] {
+    let mut o = [0u8; 32];
+    o[16..].copy_from_slice(&x.to_be_bytes());
+    o
+}
+
+// ---- Multicall3 ----
+
+/// Many reads on one chain: Multicall3 aggregate3 in batches of 300, each answer the raw return bytes (None when
+/// that call failed). Goes through the RPC pool.
+async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
+    let mut out = vec![None; calls.len()];
+    let chunks: Vec<(usize, &[(String, Vec<u8>)])> = calls.chunks(300).enumerate().map(|(i, c)| (i * 300, c)).collect();
+    let res = join_all(chunks.iter().map(|(_, c)| async move {
+        let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(c.iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
+        let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, "latest"] }), Duration::from_secs(20)).await.ok()?;
+        Some(unhex(v["result"].as_str()?))
+    }))
+    .await;
+    for ((start, c), r) in chunks.iter().zip(res) {
+        let Some(b) = r else { continue };
+        if b.len() < 64 {
+            continue;
+        }
+        let arr = u(&b, 0) as usize;
+        let len = u(&b[arr..], 0) as usize;
+        let base = arr + 32;
+        for i in 0..len.min(c.len()) {
+            let el = base + u(&b[base..], i) as usize;
+            if el + 64 > b.len() || u(&b[el..], 0) == 0 {
+                continue;
+            }
+            let data = el + u(&b[el..], 1) as usize;
+            let n = u(&b[data..], 0) as usize;
+            if data + 32 + n <= b.len() && n > 0 {
+                out[start + i] = Some(b[data + 32..data + 32 + n].to_vec());
+            }
+        }
+    }
+    out
+}
+
+// ---- token metadata, remembered ----
+
+fn metas() -> &'static Mutex<HashMap<(i64, String), (String, u32)>> {
+    static M: OnceLock<Mutex<HashMap<(i64, String), (String, u32)>>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn native_symbol(chain: i64) -> &'static str {
+    match chain {
+        56 => "BNB",
+        5042 => "USDC",
+        _ => "ETH",
+    }
+}
+
+async fn token_meta(http: &reqwest::Client, chain: i64, tokens: &[String]) -> HashMap<String, (String, u32)> {
+    let mut out = HashMap::new();
+    let mut need = Vec::new();
+    {
+        let m = metas().lock().unwrap();
+        for t in tokens.iter().collect::<HashSet<_>>() {
+            if t == ZERO {
+                out.insert(t.clone(), (native_symbol(chain).to_string(), 18));
+            } else if let Some(x) = m.get(&(chain, t.clone())) {
+                out.insert(t.clone(), x.clone());
+            } else {
+                need.push(t.clone());
+            }
+        }
+    }
+    if need.is_empty() {
+        return out;
+    }
+    let calls: Vec<(String, Vec<u8>)> = need.iter().flat_map(|t| [(t.clone(), unhex("95d89b41")), (t.clone(), unhex("313ce567"))]).collect();
+    let r = mc(http, chain, &calls).await;
+    let mut m = metas().lock().unwrap();
+    for (i, t) in need.iter().enumerate() {
+        let sym = r[i * 2].as_ref().and_then(|b| crate::swap::decode_string(&format!("0x{}", hex(b)))).or_else(|| {
+            // bytes32 symbols (old tokens)
+            r[i * 2].as_ref().filter(|b| b.len() == 32).map(|b| String::from_utf8_lossy(b).trim_end_matches('\0').to_string())
+        });
+        let dec = r[i * 2 + 1].as_ref().map(|b| u(b, 0) as u32);
+        if let (Some(s), Some(d)) = (sym.clone(), dec) {
+            m.insert((chain, t.clone()), (s, d));
+        }
+        out.insert(t.clone(), (sym.unwrap_or_else(|| "?".into()), dec.unwrap_or(18)));
+    }
+    out
+}
+
+// ---- positions ----
+
+#[derive(Clone)]
+struct Pos {
+    chain: i64,
+    owner: String,
+    dex: &'static str,
+    protocol: &'static str,
+    npm: String,
+    id: u128,
+    token0: String,
+    token1: String,
+    fee_or_spacing: i64,
+    tick_lower: i64,
+    tick_upper: i64,
+    liquidity: u128,
+    fgi0: Vec<u8>,
+    fgi1: Vec<u8>,
+    owed0: f64,
+    owed1: f64,
+    layout: Layout,
+    // filled later
+    pool: Option<String>,
+    sqrt_price: f64,
+    tick: i64,
+    fee_ppm: Option<i64>,
+    fees0: f64,
+    fees1: f64,
+    staked: Option<Value>,
+}
+
+fn decode_position(d: &Dex, owner: &str, id: u128, b: &[u8]) -> Option<Pos> {
+    // Field offsets per layout: token0, token1, feeOrSpacing, tickLower, tickUpper, liquidity, fgi0, fgi1, owed0, owed1.
+    let o: [usize; 10] = match d.layout {
+        Layout::V3 | Layout::Slip => [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        Layout::Compact => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+        Layout::Algebra => [2, 3, usize::MAX, 4, 5, 6, 7, 8, 9, 10],
+    };
+    if b.len() < 32 * (o[9] + 1) {
+        return None;
+    }
+    Some(Pos {
+        chain: d.chain,
+        owner: owner.to_lowercase(),
+        dex: d.label,
+        protocol: d.protocol,
+        npm: d.npm.to_lowercase(),
+        id,
+        token0: addr(b, o[0]),
+        token1: addr(b, o[1]),
+        fee_or_spacing: if o[2] == usize::MAX { 0 } else { int(b, o[2]) },
+        tick_lower: int(b, o[3]),
+        tick_upper: int(b, o[4]),
+        liquidity: u(b, o[5]),
+        fgi0: w(b, o[6]).to_vec(),
+        fgi1: w(b, o[7]).to_vec(),
+        owed0: f(b, o[8]),
+        owed1: f(b, o[9]),
+        layout: d.layout,
+        pool: None,
+        sqrt_price: 0.0,
+        tick: 0,
+        fee_ppm: None,
+        fees0: 0.0,
+        fees1: 0.0,
+        staked: None,
+    })
+}
+
+/// Positions the owner holds in its wallet on one position manager (balanceOf + tokenOfOwnerByIndex).
+async fn owned_ids(http: &reqwest::Client, chain: i64, npm: &str, owner: &str) -> Vec<u128> {
+    let n = mc(http, chain, &[(npm.to_string(), call_data("balanceOf(address)", &[aw(owner)]))]).await;
+    let n = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(0).min(200);
+    if n == 0 {
+        return vec![];
+    }
+    let calls: Vec<(String, Vec<u8>)> = (0..n).map(|i| (npm.to_string(), call_data("tokenOfOwnerByIndex(address,uint256)", &[aw(owner), uw(i as u128)]))).collect();
+    mc(http, chain, &calls).await.into_iter().flatten().map(|b| u(&b, 0)).collect()
+}
+
+async fn read_positions(http: &reqwest::Client, d: &Dex, owner: &str, ids: &[u128]) -> Vec<Pos> {
+    if ids.is_empty() {
+        return vec![];
+    }
+    let calls: Vec<(String, Vec<u8>)> = ids.iter().map(|id| (d.npm.to_string(), call_data("positions(uint256)", &[uw(*id)]))).collect();
+    let r = mc(http, d.chain, &calls).await;
+    ids.iter().zip(r).filter_map(|(id, b)| decode_position(d, owner, *id, &b?)).collect()
+}
+
+/// Pool address, price, tick and fee for every position, then live uncollected fees from fee growth.
+async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
+    // 1) pools from each position manager's factory (read from the manager itself when not known).
+    let mut factories: HashMap<String, String> = DEXES.iter().filter(|d| d.chain == chain && !d.factory.is_empty()).map(|d| (d.npm.to_lowercase(), d.factory.to_lowercase())).collect();
+    let missing: Vec<String> = ps.iter().map(|p| p.npm.clone()).filter(|n| !factories.contains_key(n)).collect::<HashSet<_>>().into_iter().collect();
+    if !missing.is_empty() {
+        let r = mc(http, chain, &missing.iter().map(|n| (n.clone(), unhex("c45a0155"))).collect::<Vec<_>>()).await;
+        for (n, b) in missing.iter().zip(r) {
+            if let Some(b) = b {
+                factories.insert(n.clone(), addr(&b, 0));
+            }
+        }
+    }
+    let key = |p: &Pos| format!("{}:{}:{}:{}", p.npm, p.token0, p.token1, p.fee_or_spacing);
+    let mut uniq: Vec<usize> = Vec::new();
+    let mut seen = HashSet::new();
+    for (i, p) in ps.iter().enumerate() {
+        if seen.insert(key(p)) {
+            uniq.push(i);
+        }
+    }
+    let pool_calls: Vec<(String, Vec<u8>)> = uniq
+        .iter()
+        .map(|&i| {
+            let p = &ps[i];
+            let fac = factories.get(&p.npm).cloned().unwrap_or_else(|| ZERO.into());
+            let data = match p.layout {
+                Layout::Algebra => call_data("poolByPair(address,address)", &[aw(&p.token0), aw(&p.token1)]),
+                Layout::Slip | Layout::Compact => call_data("getPool(address,address,int24)", &[aw(&p.token0), aw(&p.token1), sword(p.fee_or_spacing)]),
+                Layout::V3 => call_data("getPool(address,address,uint24)", &[aw(&p.token0), aw(&p.token1), uw(p.fee_or_spacing as u128)]),
+            };
+            (fac, data)
+        })
+        .collect();
+    let pools = mc(http, chain, &pool_calls).await;
+    let mut pool_of: HashMap<String, String> = HashMap::new();
+    for (&i, b) in uniq.iter().zip(pools) {
+        if let Some(b) = b {
+            let a = addr(&b, 0);
+            if a != ZERO {
+                pool_of.insert(key(&ps[i]), a);
+            }
+        }
+    }
+    // 2) price, tick and fee per pool, fee growth globals.
+    let pool_list: Vec<(String, Layout)> = uniq.iter().filter_map(|&i| pool_of.get(&key(&ps[i])).map(|a| (a.clone(), ps[i].layout))).collect::<Vec<_>>();
+    let mut state_calls = Vec::new();
+    for (a, l) in &pool_list {
+        let algebra = *l == Layout::Algebra;
+        state_calls.push((a.clone(), unhex(if algebra { "e76c01e4" } else { "3850c7bd" }))); // globalState() / slot0()
+        state_calls.push((a.clone(), unhex("ddca3f43"))); // fee()
+        state_calls.push((a.clone(), unhex(if algebra { "6378ae44" } else { "f3058399" }))); // totalFeeGrowth0Token / feeGrowthGlobal0X128
+        state_calls.push((a.clone(), unhex(if algebra { "ecdecf42" } else { "46141319" }))); // totalFeeGrowth1Token / feeGrowthGlobal1X128
+    }
+    let st = mc(http, chain, &state_calls).await;
+    let mut state: HashMap<String, (f64, i64, Option<i64>, Vec<u8>, Vec<u8>)> = HashMap::new();
+    for (i, (a, l)) in pool_list.iter().enumerate() {
+        let Some(s) = &st[i * 4] else { continue };
+        let fee = if *l == Layout::Algebra { Some(u(s, 2) as i64) } else { st[i * 4 + 1].as_ref().map(|b| u(b, 0) as i64) };
+        let g0 = st[i * 4 + 2].clone().unwrap_or_default();
+        let g1 = st[i * 4 + 3].clone().unwrap_or_default();
+        state.insert(a.clone(), (f(s, 0), int(s, 1), fee, g0, g1));
+    }
+    // 3) ticks for live fee growth (not Ramses: its tick struct differs; tokensOwed only there).
+    let live: Vec<usize> = (0..ps.len()).filter(|&i| ps[i].liquidity > 0 && ps[i].layout != Layout::Compact && pool_of.get(&key(&ps[i])).is_some_and(|a| state.get(a).is_some_and(|s| s.3.len() >= 32 && s.4.len() >= 32))).collect();
+    let tick_calls: Vec<(String, Vec<u8>)> = live
+        .iter()
+        .flat_map(|&i| {
+            let p = &ps[i];
+            let a = pool_of[&key(p)].clone();
+            [(a.clone(), call_data("ticks(int24)", &[sword(p.tick_lower)])), (a, call_data("ticks(int24)", &[sword(p.tick_upper)]))]
+        })
+        .collect();
+    let ticks = mc(http, chain, &tick_calls).await;
+    for p in ps.iter_mut() {
+        let k = key(p);
+        if let Some(a) = pool_of.get(&k) {
+            p.pool = Some(a.clone());
+            if let Some(s) = state.get(a) {
+                p.sqrt_price = s.0;
+                p.tick = s.1;
+                p.fee_ppm = s.2.or(if p.layout == Layout::V3 { Some(p.fee_or_spacing) } else { None });
+            }
+        }
+        p.fees0 = p.owed0;
+        p.fees1 = p.owed1;
+    }
+    for (j, &i) in live.iter().enumerate() {
+        let (Some(lo), Some(hi)) = (&ticks[j * 2], &ticks[j * 2 + 1]) else { continue };
+        let p = &ps[i];
+        let s = &state[p.pool.as_ref().unwrap()];
+        let (o0, o1) = match p.layout {
+            Layout::Algebra => (4, 5),
+            Layout::Slip => (3, 4),
+            _ => (2, 3),
+        };
+        let inside = |global: &[u8], below: &[u8], above: &[u8]| -> [u8; 32] {
+            let b = if p.tick >= p.tick_lower { below.to_vec() } else { sub256_bytes(global, below).to_vec() };
+            let a = if p.tick < p.tick_upper { above.to_vec() } else { sub256_bytes(global, above).to_vec() };
+            sub256_bytes(&sub256_bytes(global, &b), &a)
+        };
+        let in0 = inside(&s.3, w(lo, o0), w(hi, o0));
+        let in1 = inside(&s.4, w(lo, o1), w(hi, o1));
+        let l = p.liquidity as f64;
+        let two128 = 2f64.powi(128);
+        let d0 = sub256(&in0, &p.fgi0) * l / two128;
+        let d1 = sub256(&in1, &p.fgi1) * l / two128;
+        // A wrapped subtraction from a bad read shows up as an absurd number: keep tokensOwed then.
+        if d0 < two128 && d1 < two128 {
+            let p = &mut ps[i];
+            p.fees0 = p.owed0 + d0;
+            p.fees1 = p.owed1 + d1;
+        }
+    }
+}
+
+// ---- staking ----
+
+/// Remembered pool -> gauge lists (they only grow), per chain and source, refreshed with only the new indexes.
+fn gauge_lists() -> &'static Mutex<HashMap<String, (Instant, Vec<String>, usize)>> {
+    static G: OnceLock<Mutex<HashMap<String, (Instant, Vec<String>, usize)>>> = OnceLock::new();
+    G.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Every gauge of a voter (UP) or of an Aero factory's pools, remembered; re-read at most every 10 minutes and only
+/// for pools added since.
+async fn gauges(http: &reqwest::Client, chain: i64, source: &str, aero: bool) -> Vec<String> {
+    let k = format!("{chain}:{source}");
+    let (known, have) = {
+        let g = gauge_lists().lock().unwrap();
+        match g.get(&k) {
+            Some((at, list, n)) if at.elapsed() < Duration::from_secs(600) => return list.clone(),
+            Some((_, list, n)) => (list.clone(), *n),
+            None => (vec![], 0),
+        }
+    };
+    let len_sig = if aero { "allPoolsLength()" } else { "length()" };
+    let n = mc(http, chain, &[(source.to_string(), unhex(&selector(len_sig)))]).await;
+    let n = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(have);
+    let mut list = known;
+    if n > have {
+        let pool_calls: Vec<(String, Vec<u8>)> = (have..n).map(|i| (source.to_string(), call_data(if aero { "allPools(uint256)" } else { "pools(uint256)" }, &[uw(i as u128)]))).collect();
+        let pools: Vec<String> = mc(http, chain, &pool_calls).await.into_iter().flatten().map(|b| addr(&b, 0)).collect();
+        let gauge_calls: Vec<(String, Vec<u8>)> = pools.iter().map(|p| if aero { (p.clone(), unhex(&selector("gauge()"))) } else { (source.to_string(), call_data("gauges(address)", &[aw(p)])) }).collect();
+        for g in mc(http, chain, &gauge_calls).await.into_iter().flatten() {
+            let a = addr(&g, 0);
+            if a != ZERO && !list.contains(&a) {
+                list.push(a);
+            }
+        }
+    }
+    gauge_lists().lock().unwrap().insert(k, (Instant::now(), list.clone(), n.max(have)));
+    list
+}
+
+/// Positions an owner has staked: UP gauges (voter), Aero gauges (factory pools) and Giga's MasterChef farm.
+async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
+    let mut out = Vec::new();
+    let venues: Vec<(&Dex, Option<&str>, bool, &str)> = DEXES
+        .iter()
+        .filter(|d| d.chain == chain)
+        .filter_map(|d| match d.protocol {
+            "up-v3" => Some((d, Some(UP_VOTER), false, "UP")),
+            "aero-cl" => Some((d, None, true, "AERO")),
+            "giga-v3" => Some((d, None, false, "GIGA")),
+            _ => None,
+        })
+        .collect();
+    for (d, voter, aero, reward) in venues {
+        let entries: Vec<(u128, String, bool)> = if d.protocol == "giga-v3" {
+            let n = mc(http, chain, &[(GIGA_CHEF.into(), call_data("balanceOf(address)", &[aw(owner)]))]).await;
+            let n = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(0).min(100);
+            let calls: Vec<(String, Vec<u8>)> = (0..n).map(|i| (GIGA_CHEF.to_string(), call_data("tokenOfOwnerByIndex(address,uint256)", &[aw(owner), uw(i as u128)]))).collect();
+            mc(http, chain, &calls).await.into_iter().flatten().map(|b| (u(&b, 0), GIGA_CHEF.to_string(), false)).collect()
+        } else {
+            let src = if aero { d.factory } else { voter.unwrap() };
+            let gs = gauges(http, chain, src, aero).await;
+            let calls: Vec<(String, Vec<u8>)> = gs.iter().map(|g| (g.clone(), call_data("stakedValues(address)", &[aw(owner)]))).collect();
+            let mut e = Vec::new();
+            for (g, b) in gs.iter().zip(mc(http, chain, &calls).await) {
+                let Some(b) = b else { continue };
+                if b.len() < 64 {
+                    continue;
+                }
+                let n = u(&b, 1) as usize;
+                for i in 0..n.min(50) {
+                    e.push((u(&b, 2 + i), g.clone(), aero));
+                }
+            }
+            e
+        };
+        if entries.is_empty() {
+            continue;
+        }
+        let earned_calls: Vec<(String, Vec<u8>)> = entries
+            .iter()
+            .map(|(id, c, aero)| {
+                if d.protocol == "giga-v3" {
+                    (c.clone(), call_data("pendingReward(uint256)", &[uw(*id)]))
+                } else if *aero {
+                    (c.clone(), calldata("earned(address,uint256[])", &[T::Addr(owner.into()), T::Arr(vec![T::U(*id)])]).trim_start_matches("0x").to_string().pipe_unhex())
+                } else {
+                    (c.clone(), call_data("earned(address,uint256)", &[aw(owner), uw(*id)]))
+                }
+            })
+            .collect();
+        let earned = mc(http, chain, &earned_calls).await;
+        let ids: Vec<u128> = entries.iter().map(|e| e.0).collect();
+        let mut ps = read_positions(http, d, owner, &ids).await;
+        for p in ps.iter_mut() {
+            if let Some(i) = entries.iter().position(|e| e.0 == p.id) {
+                let e = earned[i].as_ref().map(|b| f(b, 0) / 1e18).unwrap_or(0.0);
+                p.staked = Some(json!({ "in": if d.protocol == "giga-v3" { "farm" } else { "gauge" }, "contract": entries[i].1, "reward": reward, "earned": round_sig(e) }));
+            }
+        }
+        out.extend(ps);
+    }
+    out
+}
+
+trait PipeUnhex {
+    fn pipe_unhex(self) -> Vec<u8>;
+}
+impl PipeUnhex for String {
+    fn pipe_unhex(self) -> Vec<u8> {
+        unhex(&self)
+    }
+}
+
+// ---- Uniswap V4 ----
+
+async fn krystal(http: &reqwest::Client, wallet: &str) -> Option<Vec<Value>> {
+    let url = format!("https://api.krystal.app/all/v1/lp/userPositions?addresses={wallet}&chainIds=1,56,8453&positionStatus=open&orderBy=lastAction&orderASC=false&limit=100&offset=0");
+    let v: Value = http.get(url).header("accept", "application/json").timeout(Duration::from_secs(5)).send().await.ok()?.json().await.ok()?;
+    Some(v["positions"].as_array()?.iter().filter(|p| !p["status"].as_str().unwrap_or("").to_uppercase().contains("CLOSED") && p["closedTime"].as_i64().unwrap_or(0) == 0).cloned().collect())
+}
+
+async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {
+    let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }), Duration::from_secs(20)).await?;
+    if let Some(e) = v.get("error") {
+        return Err(e["message"].as_str().unwrap_or("rpc error").to_string());
+    }
+    Ok(v["result"].clone())
+}
+
+/// Token ids sent to the owner on a V4 position manager, from Transfer logs. A node that caps the block span
+/// (Robinhood Chain: 10M) is walked in chunks, two at a time, so older positions are not missed.
+async fn v4_log_ids(http: &reqwest::Client, v: &V4, owner: &str) -> Result<Vec<u128>, String> {
+    let topic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    let to = format!("0x{}", hex(&aw(owner)));
+    let head = u64::from_str_radix(rpc(http, v.chain, "eth_blockNumber", json!([])).await?.as_str().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0);
+    let q = |from: u64, toblk: u64| rpc(http, v.chain, "eth_getLogs", json!([{ "address": v.posm, "topics": [topic, null, to], "fromBlock": format!("0x{from:x}"), "toBlock": format!("0x{toblk:x}") }]));
+    // A work list of block ranges, two in flight: a node that caps the span (Robinhood Chain: 10M, others less)
+    // gets that range split by its own cap; the pool may route chunks to different nodes, so each answer decides.
+    let cap_of = |e: &str| -> Option<u64> { e.split("only ").nth(1).and_then(|s| s.split_whitespace().next()).and_then(|n| n.parse().ok()) };
+    let mut todo: Vec<(u64, u64)> = vec![(v.deploy_block, head)];
+    let mut logs: Vec<Value> = Vec::new();
+    let mut tries = 0;
+    while !todo.is_empty() {
+        tries += 1;
+        if tries > 60 {
+            return Err("too many log ranges".into());
+        }
+        let batch: Vec<(u64, u64)> = todo.drain(..todo.len().min(2)).collect();
+        let res = join_all(batch.iter().map(|(a, b)| q(*a, *b))).await;
+        for ((a, b), r) in batch.into_iter().zip(res) {
+            match r {
+                Ok(x) => logs.extend(x.as_array().cloned().unwrap_or_default()),
+                Err(e) => match cap_of(&e) {
+                    Some(cap) if cap > 1 => {
+                        let step = cap - 1;
+                        let mut x = a;
+                        while x <= b {
+                            todo.push((x, (x + step).min(b)));
+                            x += step + 1;
+                        }
+                    }
+                    // Anything else (a rate limit the pool could not route around): one more try, then give up.
+                    _ if !e.contains("retry") => {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        match q(a, b).await {
+                            Ok(x) => logs.extend(x.as_array().cloned().unwrap_or_default()),
+                            Err(e2) => return Err(e2),
+                        }
+                    }
+                    _ => return Err(e),
+                },
+            }
+        }
+    }
+    let mut ids: Vec<u128> = logs.iter().filter_map(|l| l["topics"][3].as_str().map(|t| u(&unhex(t), 0))).collect();
+    ids.sort();
+    ids.dedup();
+    Ok(ids)
+}
+
+async fn v4_positions(http: &reqwest::Client, v: &V4, owner: &str, known: Option<Vec<u128>>) -> Result<Vec<Pos>, String> {
+    let ids = match known {
+        Some(ids) => ids,
+        None => v4_log_ids(http, v, owner).await?,
+    };
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let ids: Vec<u128> = ids.into_iter().rev().take(300).collect();
+    let own = mc(http, v.chain, &ids.iter().map(|id| (v.posm.to_string(), call_data("ownerOf(uint256)", &[uw(*id)]))).collect::<Vec<_>>()).await;
+    let ids: Vec<u128> = ids.iter().zip(own).filter(|(_, o)| o.as_ref().is_some_and(|b| addr(b, 0).eq_ignore_ascii_case(owner))).map(|(i, _)| *i).collect();
+    if ids.is_empty() {
+        return Ok(vec![]);
+    }
+    let info = mc(http, v.chain, &ids.iter().flat_map(|id| [(v.posm.to_string(), call_data("getPoolAndPositionInfo(uint256)", &[uw(*id)])), (v.posm.to_string(), call_data("getPositionLiquidity(uint256)", &[uw(*id)]))]).collect::<Vec<_>>()).await;
+    let mut out = Vec::new();
+    let mut keyed = Vec::new();
+    for (i, id) in ids.iter().enumerate() {
+        let (Some(k), Some(l)) = (&info[i * 2], &info[i * 2 + 1]) else { continue };
+        let packed = w(k, 5);
+        if packed.iter().all(|x| *x == 0) {
+            continue;
+        }
+        // PositionInfo: poolId (200 bits) | tickUpper (24) | tickLower (24) | hasSubscriber (8).
+        let p = u128::from_be_bytes(packed[16..32].try_into().unwrap());
+        let s24 = |x: u128| { let v = (x & 0xff_ffff) as i64; if v >= 0x80_0000 { v - 0x100_0000 } else { v } };
+        let (tl, tu) = (s24(p >> 8), s24(p >> 32));
+        let pool_id = keccak(&k[..160]);
+        keyed.push((pool_id, tl, tu, *id));
+        out.push(Pos {
+            chain: v.chain, owner: owner.to_lowercase(), dex: "Uniswap V4", protocol: "uniswap-v4", npm: v.posm.to_lowercase(), id: *id,
+            token0: addr(k, 0), token1: addr(k, 1), fee_or_spacing: u(k, 2) as i64, tick_lower: tl, tick_upper: tu, liquidity: u(l, 0),
+            fgi0: vec![0; 32], fgi1: vec![0; 32], owed0: 0.0, owed1: 0.0, layout: Layout::V3, pool: Some(format!("0x{}", hex(&pool_id))),
+            sqrt_price: 0.0, tick: 0, fee_ppm: Some(u(k, 2) as i64), fees0: 0.0, fees1: 0.0, staked: None,
+        });
+    }
+    // Price and fees from the StateView: getSlot0(poolId), getFeeGrowthInside(poolId, lower, upper),
+    // getPositionInfo(poolId, keccak(posm, lower, upper, salt = tokenId)).
+    let calls: Vec<(String, Vec<u8>)> = keyed
+        .iter()
+        .flat_map(|(pid, tl, tu, id)| {
+            let mut pk = unhex(v.posm);
+            pk.extend_from_slice(&sword(*tl)[29..]);
+            pk.extend_from_slice(&sword(*tu)[29..]);
+            pk.extend_from_slice(&uw(*id));
+            let key = keccak(&pk);
+            [
+                (v.state_view.to_string(), call_data("getSlot0(bytes32)", &[*pid])),
+                (v.state_view.to_string(), call_data("getFeeGrowthInside(bytes32,int24,int24)", &[*pid, sword(*tl), sword(*tu)])),
+                (v.state_view.to_string(), call_data("getPositionInfo(bytes32,bytes32)", &[*pid, key])),
+            ]
+        })
+        .collect();
+    let r = mc(http, v.chain, &calls).await;
+    for (i, p) in out.iter_mut().enumerate() {
+        if let Some(s) = &r[i * 3] {
+            p.sqrt_price = f(s, 0);
+            p.tick = int(s, 1);
+        }
+        if let (Some(g), Some(pi)) = (&r[i * 3 + 1], &r[i * 3 + 2]) {
+            let l = u(pi, 0) as f64;
+            let two128 = 2f64.powi(128);
+            let d0 = sub256(w(g, 0), w(pi, 1)) * l / two128;
+            let d1 = sub256(w(g, 1), w(pi, 2)) * l / two128;
+            if d0 < two128 && d1 < two128 {
+                p.fees0 = d0;
+                p.fees1 = d1;
+            }
+        }
+    }
+    Ok(out)
+}
+
+// ---- amounts and output ----
+
+fn amounts(p: &Pos) -> (f64, f64) {
+    let l = p.liquidity as f64;
+    if l == 0.0 || p.sqrt_price == 0.0 {
+        return (0.0, 0.0);
+    }
+    let sp = p.sqrt_price / 2f64.powi(96);
+    let sa = 1.0001f64.powf(p.tick_lower as f64 / 2.0);
+    let sb = 1.0001f64.powf(p.tick_upper as f64 / 2.0);
+    if sp <= sa {
+        (l * (sb - sa) / (sa * sb), 0.0)
+    } else if sp >= sb {
+        (0.0, l * (sb - sa))
+    } else {
+        (l * (sb - sp) / (sp * sb), l * (sp - sa))
+    }
+}
+
+fn round_sig(x: f64) -> Value {
+    if x == 0.0 || !x.is_finite() {
+        return json!(0);
+    }
+    let d = (5 - x.abs().log10().floor() as i32).clamp(0, 18);
+    let m = 10f64.powi(d);
+    json!((x * m).round() / m)
+}
+
+async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<Value> {
+    let r = http
+        .post(format!("{}/api/query", convex.trim_end_matches('/')))
+        .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": wallet }, "format": "json" }))
+        .timeout(Duration::from_secs(6))
+        .send()
+        .await;
+    let Ok(r) = r else { return vec![] };
+    r.json::<Value>().await.ok().and_then(|v| v["value"]["jobs"].as_array().cloned()).unwrap_or_default()
+}
+
+pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let http = ctx.http;
+    let wallet = opt_str(a, "address")?.or(opt_str(a, "wallet")?).unwrap_or_default().trim().to_lowercase();
+    if !crate::launchpads::is_addr(&wallet) {
+        return Err(bad("address must be a 0x wallet address"));
+    }
+    let only = match opt_str(a, "chain")? {
+        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood or arc"))?),
+        None => None,
+    };
+    let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.map_or(true, |o| o == *c)).collect();
+    let (jobs, kr, used) = futures::join!(
+        convex_jobs(http, ctx.convex, &wallet),
+        krystal(http, &wallet),
+        join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || crate::tokens::used(http, *c, &w).await.0) } }))
+    );
+    let used: HashMap<i64, bool> = used.into_iter().collect();
+    let smart: Vec<String> = jobs.iter().filter_map(|j| j["wallet"].as_str().map(str::to_lowercase)).filter(|w| *w != wallet).collect::<HashSet<_>>().into_iter().collect();
+    let smart_chains = |w: &str, c: i64| jobs.iter().any(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(c) && j["wallet"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(w)));
+
+    let mut not_read: Vec<String> = Vec::new();
+    let per_chain = join_all(chains.iter().map(|&c| {
+        let wallet = wallet.clone();
+        let smart = smart.clone();
+        let kr = kr.clone();
+        let used_here = *used.get(&c).unwrap_or(&true);
+        async move {
+            let mut owners: Vec<String> = Vec::new();
+            if used_here {
+                owners.push(wallet.clone());
+            }
+            owners.extend(smart.iter().filter(|w| smart_chains(w, c)).cloned());
+            if owners.is_empty() {
+                return (c, vec![], vec![], used_here);
+            }
+            let mut found: Vec<Pos> = Vec::new();
+            let mut missed: Vec<String> = Vec::new();
+            // V3-style managers and staking for every owner, and Uniswap V4 for the wallet, all at the same time.
+            let v3_and_staked = async {
+                let reads = join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| async move {
+                    let ids = owned_ids(http, c, d.npm, &o).await;
+                    read_positions(http, d, &o, &ids).await
+                }))
+                .await;
+                let st = join_all(owners.iter().map(|o| staked(http, c, o))).await;
+                reads.into_iter().chain(st).flatten().collect::<Vec<Pos>>()
+            };
+            // Uniswap V4: the wallet only (BTB smart wallets cannot hold V4).
+            let v4 = async {
+                let Some(v) = V4S.iter().find(|v| v.chain == c).filter(|_| used_here) else { return Ok(vec![]) };
+                let known: Option<Vec<u128>> = if KRYSTAL_CHAINS.contains(&c) {
+                    kr.as_ref().map(|rows| rows.iter().filter(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(c) && r["tokenAddress"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(v.posm))).filter_map(|r| r["tokenId"].as_str().and_then(|s| s.parse().ok())).collect())
+                } else {
+                    None
+                };
+                // BNB Chain's public nodes never finish the full log scan: without Krystal ids, skip it.
+                if known.is_none() && c == 56 {
+                    return Err(());
+                }
+                match tokio::time::timeout(Duration::from_secs(25), v4_positions(http, v, &wallet, known)).await {
+                    Ok(Ok(ps)) => Ok(ps),
+                    _ => Err(()),
+                }
+            };
+            let (a, b) = futures::join!(v3_and_staked, v4);
+            found.extend(a);
+            match b {
+                Ok(ps) => found.extend(ps),
+                Err(()) => missed.push(format!("{} Uniswap V4", chain_name(c))),
+            }
+            // One row per NFT (a position can come back enumerated and staked).
+            let mut seen = HashSet::new();
+            found.retain(|p| seen.insert(format!("{}:{}", p.npm, p.id)) && (p.liquidity > 0 || p.owed0 > 0.0 || p.owed1 > 0.0 || p.staked.is_some()));
+            let (mut v4, mut rest): (Vec<Pos>, Vec<Pos>) = found.into_iter().partition(|p| p.protocol == "uniswap-v4");
+            enrich(http, c, &mut rest).await;
+            rest.append(&mut v4);
+            (c, rest, missed, used_here)
+        }
+    }))
+    .await;
+
+    // Token metadata and prices.
+    let mut all: Vec<Pos> = Vec::new();
+    let mut skipped: Vec<&str> = Vec::new();
+    for (c, ps, missed, used_here) in per_chain {
+        if !used_here {
+            skipped.push(chain_name(c));
+        }
+        not_read.extend(missed);
+        all.extend(ps);
+    }
+    let mut meta: HashMap<(i64, String), (String, u32)> = HashMap::new();
+    for c in chains.iter() {
+        let toks: Vec<String> = all.iter().filter(|p| p.chain == *c).flat_map(|p| [p.token0.clone(), p.token1.clone()]).collect();
+        if !toks.is_empty() {
+            for (t, m) in token_meta(http, *c, &toks).await {
+                meta.insert((*c, t), m);
+            }
+        }
+    }
+    let wrapped = |c: i64, t: &str| -> String {
+        if t != ZERO {
+            return t.to_string();
+        }
+        match c {
+            8453 => "0x4200000000000000000000000000000000000006".into(),
+            56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
+            1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
+            _ => t.to_string(),
+        }
+    };
+    let keys: Vec<(i64, String)> = all.iter().flat_map(|p| [(p.chain, wrapped(p.chain, &p.token0)), (p.chain, wrapped(p.chain, &p.token1))]).collect();
+    let prices = crate::portfolio::prices(http, &keys).await;
+
+    let (mut value, mut fees, mut unpriced) = (0.0, 0.0, 0usize);
+    let mut rows: Vec<Value> = all
+        .iter()
+        .map(|p| {
+            let (m0, m1) = (meta.get(&(p.chain, p.token0.clone())).cloned().unwrap_or(("?".into(), 18)), meta.get(&(p.chain, p.token1.clone())).cloned().unwrap_or(("?".into(), 18)));
+            let (r0, r1) = amounts(p);
+            let (a0, a1) = (r0 / 10f64.powi(m0.1 as i32), r1 / 10f64.powi(m1.1 as i32));
+            let (f0, f1) = (p.fees0 / 10f64.powi(m0.1 as i32), p.fees1 / 10f64.powi(m1.1 as i32));
+            let p0 = prices.get(&(p.chain, wrapped(p.chain, &p.token0))).copied();
+            let p1 = prices.get(&(p.chain, wrapped(p.chain, &p.token1))).copied();
+            let (vu, fu) = match (p0, p1) {
+                (Some(x), Some(y)) => (Some(a0 * x + a1 * y), Some(f0 * x + f1 * y)),
+                _ => (None, None),
+            };
+            match vu {
+                Some(v) => {
+                    value += v;
+                    fees += fu.unwrap_or(0.0);
+                }
+                None => unpriced += 1,
+            }
+            let scale = 10f64.powi(m0.1 as i32 - m1.1 as i32);
+            let px = |t: i64| 1.0001f64.powf(t as f64) * scale;
+            let current = (p.sqrt_price / 2f64.powi(96)).powi(2) * scale;
+            let full = p.tick_lower <= -887_000 && p.tick_upper >= 887_000;
+            let job = jobs.iter().find(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && j["tokenId"].as_str() == Some(&p.id.to_string()));
+            let k = kr.as_ref().and_then(|rows| rows.iter().find(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && r["tokenId"].as_str() == Some(&p.id.to_string())));
+            json!({
+                "chain": chain_name(p.chain), "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
+                "feePct": p.fee_ppm.map(|x| x as f64 / 10_000.0), "tokenId": p.id.to_string(), "positionManager": p.npm,
+                "heldBy": if p.owner == wallet { "wallet" } else { "BTB smart wallet" }, "owner": p.owner,
+                "inRange": p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper,
+                "price": if full { json!({ "current": round_sig(current), "range": "full range", "unit": format!("{} per {}", m1.0, m0.0) }) } else { json!({ "current": round_sig(current), "rangeLow": round_sig(px(p.tick_lower)), "rangeHigh": round_sig(px(p.tick_upper)), "unit": format!("{} per {}", m1.0, m0.0) }) },
+                "amounts": { m0.0.clone(): round_sig(a0), m1.0.clone(): round_sig(a1) },
+                "uncollectedFees": { m0.0.clone(): round_sig(f0), m1.0.clone(): round_sig(f1) },
+                "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
+                "staked": p.staked, "closed": p.liquidity == 0,
+                "autoManaged": job.map(|j| json!({ "active": j["active"], "status": j["status"], "checkEvery": format!("{} min", j["intervalMin"]), "rebalances": j["rebalances"], "compound": j["compound"] })),
+                "krystal": k.map(|r| json!({ "pnlUsd": r["pnl"], "aprPct": r["apr"], "vsHoldUsd": r["compareWithHodl"], "depositedUsd": r["totalDepositValue"] })),
+            })
+        })
+        .collect();
+    rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
+    let n = rows.len();
+    Ok(json!({
+        "address": wallet,
+        "ownersRead": std::iter::once(json!({ "address": wallet, "kind": "wallet" })).chain(smart.iter().map(|s| json!({ "address": s, "kind": "BTB smart wallet" }))).collect::<Vec<_>>(),
+        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": if n > unpriced { json!((value * 100.0).round() / 100.0) } else { Value::Null }, "uncollectedFeesUsd": if n > unpriced { json!((fees * 100.0).round() / 100.0) } else { Value::Null }, "unpriced": unpriced },
+        "positions": rows,
+        "notRead": not_read,
+        "skippedChains": skipped,
+        "sources": [format!("On-chain reads of {}. Chains the wallet never used are skipped. Closed positions are not listed.", chains.iter().map(|c| chain_name(*c)).collect::<Vec<_>>().join(", ")), if kr.is_some() { "Krystal LP index (PnL, V4 ids)." } else { "Krystal LP index did not answer: no PnL." }],
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sub_wraps() {
+        let a = [0u8; 32];
+        let mut b = [0u8; 32];
+        b[31] = 1;
+        assert!(super::sub256(&a, &b) > 1e76);
+    }
+}
+
+#[cfg(test)]
+mod v4_debug {
+    #[tokio::test]
+    #[ignore]
+    async fn robinhood_v4_scan() {
+        let http = reqwest::Client::new();
+        crate::rpcpool::rank(&http).await;
+        let v = super::V4S.iter().find(|v| v.chain == 4663).unwrap();
+        let t = std::time::Instant::now();
+        let r = super::v4_log_ids(&http, v, "0xa6a1f137d07be21a0bf4d15b11d295a09df04d22").await;
+        println!("{:?} in {:?}", r.as_ref().map(|x| x.len()), t.elapsed());
+        if let Err(e) = r { println!("error: {e}"); }
+    }
+}
