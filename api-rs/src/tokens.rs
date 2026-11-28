@@ -133,6 +133,23 @@ fn decode_aggregate3(b: &[u8], n: usize) -> Vec<u128> {
     out
 }
 
+/// The address to price a token by: the gas coin is priced as its wrapped token.
+fn wrapped_for_price(chain: i64, addr: &str) -> String {
+    if addr != "0x0000000000000000000000000000000000000000" {
+        return addr.to_string();
+    }
+    match chain {
+        1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        8453 | 10 | 130 => "0x4200000000000000000000000000000000000006",
+        42161 => "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+        56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+        137 => "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
+        43114 => "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
+        _ => addr,
+    }
+    .to_string()
+}
+
 fn units(raw: u128, dec: u32) -> String {
     crate::lite::format_units(&raw.to_string(), dec as usize)
 }
@@ -172,9 +189,15 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
             }
         }
     }
+    // Prices for what is actually held come from DefiLlama first: LI.FI's list price is sometimes far off (it had
+    // RPL on Optimism at $290,945 instead of $1.24 on 2026-11-28). LI.FI's is the fallback for tokens DefiLlama lacks.
+    let llama = crate::portfolio::prices(http, &held.iter().map(|(t, _)| (chain, wrapped_for_price(chain, &t.address))).collect::<Vec<_>>()).await;
     let tokens: Vec<Value> = held
         .into_iter()
-        .map(|(t, raw)| {
+        .map(|(mut t, raw)| {
+            if let Some(p) = llama.get(&(chain, wrapped_for_price(chain, &t.address))) {
+                t.price = Some(*p);
+            }
             let bal = units(raw, t.decimals);
             let usd = t.price.map(|p| bal.parse::<f64>().unwrap_or(0.0) * p);
             json!({ "chain": chain_name(chain), "chainId": chain, "address": t.address, "symbol": t.symbol, "name": t.name, "decimals": t.decimals, "balance": bal, "priceUsd": t.price, "usd": usd.map(|u| (u * 100.0).round() / 100.0) })
@@ -225,6 +248,8 @@ pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, tok
         let data = calldata("balanceOf(address)", &[T::Addr(wallet.into())]);
         hex_u128(&rpc(http, chain, "eth_call", json!([{ "to": t.address, "data": data }, "latest"])).await?)
     };
+    let price = crate::portfolio::prices(http, &[(chain, wrapped_for_price(chain, &t.address))]).await.get(&(chain, wrapped_for_price(chain, &t.address))).copied().or(t.price);
+    let t = Tok { price, ..t };
     let bal = units(raw, t.decimals);
     let usd = t.price.map(|p| ((bal.parse::<f64>().unwrap_or(0.0) * p) * 100.0).round() / 100.0);
     Ok(json!({ "wallet": wallet, "chain": chain_name(chain), "chainId": chain, "token": { "address": t.address, "symbol": t.symbol, "name": t.name, "decimals": t.decimals }, "balance": bal, "raw": raw.to_string(), "priceUsd": t.price, "usd": usd }))
