@@ -1,0 +1,403 @@
+{
+  "slug": "yearn",
+  "name": "Yearn Finance V3",
+  "category": "Yield Aggregator",
+  "description": "Yearn V3 vaults are ERC-4626 vaults that put deposits to work in strategies. An agent can find endorsed vaults in the registry, deposit an asset through the 4626 Router, and redeem shares or withdraw the asset.",
+  "website": "https://yearn.fi",
+  "docs": "https://docs.yearn.fi",
+  "defillama": "https://defillama.com/protocol/yearn-finance",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+      "name": "V3 Registry (current, stable address on all EVM chains)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "getEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+        },
+        {
+          "signature": "numEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+        },
+        {
+          "signature": "isEndorsed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+        },
+        {
+          "signature": "vaultInfo(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+        },
+        {
+          "signature": "getAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "List the underlying assets that have endorsed vaults in this registry."
+        },
+        {
+          "signature": "numAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many underlying assets the registry tracks."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+      "name": "V3 Registry (current)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "getEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+        },
+        {
+          "signature": "numEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+        },
+        {
+          "signature": "isEndorsed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+        },
+        {
+          "signature": "vaultInfo(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+        },
+        {
+          "signature": "getAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "List the underlying assets that have endorsed vaults in this registry."
+        },
+        {
+          "signature": "numAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many underlying assets the registry tracks."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+      "name": "V3 Registry (current)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "getEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+        },
+        {
+          "signature": "numEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+        },
+        {
+          "signature": "isEndorsed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+        },
+        {
+          "signature": "vaultInfo(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+        },
+        {
+          "signature": "getAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "List the underlying assets that have endorsed vaults in this registry."
+        },
+        {
+          "signature": "numAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many underlying assets the registry tracks."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+      "name": "V3 Registry (current)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "getEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+        },
+        {
+          "signature": "numEndorsedVaults(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+        },
+        {
+          "signature": "isEndorsed(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+        },
+        {
+          "signature": "vaultInfo(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+        },
+        {
+          "signature": "getAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "List the underlying assets that have endorsed vaults in this registry."
+        },
+        {
+          "signature": "numAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many underlying assets the registry tracks."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x311de24e48C360B9A7765E7aB7eCDBABCd27B134",
+      "name": "VaultFactory 3.1.1",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "deploy_new_vault(address,string,string,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new Yearn V3 vault. Arguments: asset, name, symbol, role_manager (address that manages the vault roles), profit_max_unlock_time (seconds over which profits unlock)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+      "name": "4626 Router",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+        },
+        {
+          "signature": "redeem(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "WETH9()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+      "name": "4626 Router",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+        },
+        {
+          "signature": "redeem(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "WETH9()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+      "name": "4626 Router",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+        },
+        {
+          "signature": "redeem(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "WETH9()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+      "name": "4626 Router",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+        },
+        {
+          "signature": "redeem(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+        },
+        {
+          "signature": "WETH9()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "find-vault",
+      "description": "Find endorsed vaults for an asset",
+      "how": "Registry.getEndorsedVaults(asset) on the chain you want; check isEndorsed(vault) before depositing"
+    },
+    {
+      "name": "deposit",
+      "description": "Deposit an asset into a vault",
+      "how": "approve the 4626 Router for the asset, then Router.deposit(vault, amount, to, minSharesOut)"
+    },
+    {
+      "name": "redeem",
+      "description": "Redeem vault shares",
+      "how": "approve the Router for the vault shares, then Router.redeem(vault, shares, to, maxLoss)"
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw an exact amount of the asset",
+      "how": "approve the Router for the vault shares, then Router.withdraw(vault, amount, to, maxLoss)"
+    }
+  ],
+  "risks": [
+    "Vault strategies can lose money. Yearn vaults do not guarantee the deposited amount.",
+    "Vaults have their own fees, role managers and strategies. Governance and role managers can change them.",
+    "Retired or shut down vaults may not allow new deposits. Check isEndorsed and read the vault before depositing.",
+    "Withdrawals can be limited by liquidity in the strategies. Set maxLoss with care."
+  ],
+  "notes": "Core contracts use the same address on every EVM chain (Yearn deploys with CREATE2). Addresses are listed only on the chains where eth_getCode returned bytecode and the ABI was read from Sourcify: Ethereum, Base, Arbitrum and Optimism. VaultFactory 3.1.1 has a verified ABI on Ethereum only. Individual vault addresses are not listed; find them with the registry. Older factory versions (3.0.x, 3.1.0) and the Role Manager and Accountant contracts are not included. Polygon, Fantom and Katana appear on DefiLlama but are not covered here.",
+  "sources": [
+    "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "https://docs.yearn.fi/ai/raw/developers/addresses/v3-contracts.md",
+    "https://api.llama.fi/protocol/yearn-finance",
+    "https://sourcify.dev/server/v2/contract/1/0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+    "https://sourcify.dev/server/v2/contract/1/0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+    "https://sourcify.dev/server/v2/contract/1/0x311de24e48C360B9A7765E7aB7eCDBABCd27B134"
+  ],
+  "researchedAt": "2026-11-28"
+}

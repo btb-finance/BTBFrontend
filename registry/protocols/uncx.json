@@ -1,0 +1,557 @@
+{
+  "slug": "uncx",
+  "name": "UNCX Network V2",
+  "category": "Token Locker",
+  "description": "UNCX Network locks tokens and LP tokens for a set time so the team or the holder cannot withdraw early. An agent can lock LP tokens with lockLPToken, read a user's locks, extend or split a lock, and withdraw after the unlock date.",
+  "website": "https://uncx.network",
+  "docs": "https://docs.uncx.network",
+  "defillama": "https://defillama.com/protocol/uncx-network-v2",
+  "chains": [
+    "ethereum",
+    "base",
+    "bsc",
+    "arbitrum",
+    "polygon",
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x59d7D55DdC58494FbBbca29904f108ece82Ac7FB",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xc4E637D37113192F4F1F060DaEbD7758De7F4131",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x7229247bD5cf29FA9B0764Aa1568732be024084b",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x63F4B2C082B1E0bbA38874567E053800379bF8D7",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x939d71ADe0Bf94d3F8cf578413bF2a2f248BF58b",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x07DD74C2dF2bC4eB04cf8eDb2F695AA79Ba590Eb",
+      "name": "LockerV2 (LP locker)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+      "keyFunctions": [
+        {
+          "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+          "kind": "write",
+          "payable": true,
+          "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+        },
+        {
+          "signature": "withdraw(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+        },
+        {
+          "signature": "incrementLock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+        },
+        {
+          "signature": "relock(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+        },
+        {
+          "signature": "splitLock(uint256,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+        },
+        {
+          "signature": "transferLockOwnership(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+        },
+        {
+          "signature": "getNumLocksForToken(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of locks for a token (LP token) address."
+        },
+        {
+          "signature": "getUserNumLocksForToken(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of a user's locks for a given token. Arguments: user, token."
+        },
+        {
+          "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+        },
+        {
+          "signature": "getUserNumLockedTokens(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of different tokens a user has locked."
+        },
+        {
+          "signature": "getUserLockedTokenAtIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Token address of a user's locked token by index. Arguments: user, index."
+        },
+        {
+          "signature": "gFees()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "lock-lp",
+      "description": "Lock LP tokens until a date",
+      "how": "approve the locker for the LP amount, read gFees(), then lockLPToken(lpToken, amount, unlockDate, referral, feeInEth, withdrawer, countryCode) with the native fee as value when feeInEth is true"
+    },
+    {
+      "name": "withdraw-lock",
+      "description": "Withdraw a lock after its unlock date",
+      "how": "withdraw(lockId, amount) from the withdrawer address; find lockIds with getUserLockForTokenAtIndex"
+    },
+    {
+      "name": "extend-lock",
+      "description": "Extend a lock",
+      "how": "relock(lockId, newUnlockDate) with the new unlock date in unix seconds"
+    },
+    {
+      "name": "check-locks",
+      "description": "List a user's locks",
+      "how": "getUserNumLockedTokens(user), then getUserLockedTokenAtIndex and getUserNumLocksForToken per token"
+    }
+  ],
+  "risks": [
+    "Locked tokens cannot be withdrawn before the unlock date, and relocking is one way for the owner to lengthen it. Confirm the unlock date and withdrawer before paying the fee.",
+    "The locker contracts have owner-only functions (setFees, setMigrator, setDev, transferOwnership) that can change fees or where migrations go. The owner is an admin key, so check the owner before trusting the lock.",
+    "The lockers are built for Uniswap V2 style LP tokens. Locking an arbitrary token may not match the locker's assumptions."
+  ],
+  "notes": "LockerV2 addresses come from the latest deployments list in the official uncx-network/liquidity-locker-univ2-contracts repo README. All six listed have code on their chains, and the ABI for each is verified on Sourcify with the same function set. Optimism (0x5923c3911d9424F7725CAd33Ed176A6b885484D6) and Telos and IOTA EVM lockers in the same README are not listed. The README covers liquidity (LP) lockers only. The UNCX Network V2 token lockers and the vesting contracts that DefiLlama tracks were not found in an official source with a usable address, so they are not included. The README was dated April and June 2024, so a current check on each chain's explorer is advised before use.",
+  "sources": [
+    "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "https://raw.githubusercontent.com/uncx-network/liquidity-locker-univ2-contracts/master/README.md",
+    "https://docs.uncx.network",
+    "https://api.llama.fi/protocol/uncx-network-v2",
+    "https://defillama.com/protocol/uncx-network-v2",
+    "https://sourcify.dev/server/v2/contract/1/0x59d7D55DdC58494FbBbca29904f108ece82Ac7FB"
+  ],
+  "researchedAt": "2026-11-28"
+}

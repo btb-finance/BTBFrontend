@@ -1,0 +1,211 @@
+{
+  "slug": "aster-usdf",
+  "name": "Aster USDF",
+  "category": "Stablecoin",
+  "description": "USDF is Aster's dollar stablecoin, minted 1:1 from USDT. asUSDF is the yield-bearing version: stake USDF on Aster Earn to receive asUSDF, whose value rises as yield accrues. An agent can mint USDF, stake or unstake asUSDF, and redeem USDF back to USDT on BNB Chain.",
+  "website": "https://www.asterdex.com/en/usdf",
+  "docs": "https://docs.asterdex.com/usdf-stablecoin/overview",
+  "defillama": "https://defillama.com/protocol/aster-usdf",
+  "chains": [
+    "bsc"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x5A110fC00474038f6c02E89C707D638602EA44B5",
+      "name": "USDF token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender (the USDF minting contract to redeem, or the asUSDF contract to stake) to pull USDF. Required before deposit or requestWithdraw on those contracts."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "USDF balance of an address, in 18 decimals."
+        },
+        {
+          "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Send USDF cross-chain through LayerZero (the token is an OFT). Pass the SendParam struct (destination endpoint id, recipient as bytes32, amount, minimum amount, extra options, compose message, OFT command), a MessagingFee (native fee, LZ token fee) and a refund address. Quote the fee first with quoteSend."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xC271fc70dD9E678ac1AB632f797894fe4BE2C345",
+      "name": "USDF Minting Contract (proxy)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint USDF by depositing USDT at a 1:1 ratio. Argument: USDT amount in the USDT token's base units (check decimals() on BNB Chain). Approve this contract for the USDT first. Fails when USDT deposits are disabled."
+        },
+        {
+          "signature": "requestWithdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start a redemption of USDF for USDT. Argument: USDF amount. A redemption fee of 0.1% applies on Aster. Processing takes 1 to 2 days, up to 7 days for large amounts. Claim the payout with claimWithdraw once processed."
+        },
+        {
+          "signature": "claimWithdraw(uint256[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim finished redemptions. Argument: the list of request IDs to claim."
+        },
+        {
+          "signature": "USDT()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the USDT token used for minting and redeeming."
+        },
+        {
+          "signature": "USDTDepositEnabled()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting USDF from USDT is open."
+        },
+        {
+          "signature": "withdrawEnabled()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when redemptions can be requested."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x917AF46B3C3c6e1Bb7286B9F59637Fb7C65851Fb",
+      "name": "asUSDF token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "asUSDF balance of an address, in 18 decimals. Multiply by the exchange price on the Earn contract to get the USDF value."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0xdB57a53C428a9faFcbFefFB6dd80d0f427543695",
+      "name": "asUSDF Earn Contract (proxy)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake USDF and receive asUSDF. Argument: USDF amount in base units (18 decimals for USDF). Approve this contract for USDF first. Holding asUSDF earns yield through the rising exchange price."
+        },
+        {
+          "signature": "requestWithdraw(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start unstaking asUSDF back to USDF. Argument: amount to unstake. A waiting period of about 2 hours applies before the claim. There is no fee on asUSDF mint or withdrawal, per the FAQ."
+        },
+        {
+          "signature": "claimWithdraw(uint256[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim finished asUSDF withdrawals. Argument: the list of request IDs to claim, after the waiting period."
+        },
+        {
+          "signature": "exchangePrice()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current exchange price (net asset value) of asUSDF, scaled by EXCHANGE_PRICE_DECIMALS. Use it to value asUSDF."
+        },
+        {
+          "signature": "asUSDF()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the asUSDF token."
+        },
+        {
+          "signature": "USDF()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the USDF token that this contract stakes."
+        },
+        {
+          "signature": "withdrawEnabled()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when withdrawal requests are open."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "mint-usdf",
+      "description": "Mint USDF from USDT at 1:1",
+      "how": "approve the USDF Minting Contract for USDT, then call deposit(amount). 100 USDT gives 100 USDF. Use BNB Chain USDT (18 decimals)."
+    },
+    {
+      "name": "stake-usdf",
+      "description": "Stake USDF to receive asUSDF",
+      "how": "approve the asUSDF Earn Contract for USDF, then call deposit(amount). Check the exchangePrice() to see the asUSDF value."
+    },
+    {
+      "name": "unstake-asusdf",
+      "description": "Turn asUSDF back into USDF",
+      "how": "call requestWithdraw(amount) on the asUSDF Earn Contract, wait about 2 hours, then claimWithdraw([requestId]) once the request is finished."
+    },
+    {
+      "name": "redeem-usdf",
+      "description": "Redeem USDF for USDT",
+      "how": "approve the USDF Minting Contract for USDF if required, call requestWithdraw(amount), wait 1 to 2 days (up to 7 for large amounts), then claimWithdraw([requestId]). A 0.1% fee applies. Swapping on PancakeSwap is the instant alternative with swap fees."
+    },
+    {
+      "name": "check-position",
+      "description": "Read USDF and asUSDF balances and the asUSDF value",
+      "how": "balanceOf(user) on USDF and asUSDF, and exchangePrice() on the asUSDF Earn Contract. Value of asUSDF in USDF = asUSDF balance x exchangePrice, scaled by the contract's EXCHANGE_PRICE_DECIMALS."
+    }
+  ],
+  "risks": [
+    "Yield comes from delta-neutral strategies on centralized exchanges. Their performance and custody are outside the contract, and the APY is not guaranteed.",
+    "The minting contract has custody functions for a Ceffu address (transferToCeffu). Funds can leave the contract for off-chain custody.",
+    "Redemptions are not instant. Plan for 1 to 2 days, or up to 7 days for large amounts, before USDT arrives. Swapping on DEXes is faster but has slippage and fees.",
+    "The contracts are pausable and upgradeable (UUPS and beacon-style proxies with role-based admin). Pauses and upgrades are controlled by admin roles and a timelock address.",
+    "USDF targets a 1:1 peg with USDT. A depeg would affect redemptions and DEX prices."
+  ],
+  "notes": "Addresses are from Aster's official Smart Contracts page (docs.asterdex.com/overview/smart-contracts.md). USDF token, USDF Minting and asUSDF Earn are on BNB Chain (chainId 56), and each has bytecode on the BNB RPC. The USDF and asUSDF tokens are not proxies (zero EIP-1967 implementation slot). The minting and Earn contracts are EIP-1967 proxies; their implementation ABIs were read from Sourcify (implementations 0x9be60400d043864a99a8fe1be479c9eb299198c1 and 0x29f30635431426363d130aa163816ead1101662f), and the function signatures above come from those verified ABIs. The mintAsUSDF(uint256) function on the minting contract is not described in the docs, so it is left out. The docs also list an asBNB, asBTC and asCAKE Earn set and an Aster Deposit Bridge; they are not covered. Arbitrum and Ethereum USDF deployments are not listed here.",
+  "sources": [
+    "https://docs.asterdex.com/overview/smart-contracts.md",
+    "https://docs.asterdex.com/usdf-stablecoin/overview/how-usdf-works.md",
+    "https://docs.asterdex.com/usdf-stablecoin/overview/faqs.md",
+    "https://docs.asterdex.com/earn/overview/mint-asusdf.md",
+    "https://sourcify.dev/server/v2/contract/56/0x5A110fC00474038f6c02E89C707D638602EA44B5?fields=abi",
+    "https://sourcify.dev/server/v2/contract/56/0x917AF46B3C3c6e1Bb7286B9F59637Fb7C65851Fb?fields=abi",
+    "https://sourcify.dev/server/v2/contract/56/0x9be60400d043864a99a8fe1be479c9eb299198c1?fields=abi",
+    "https://sourcify.dev/server/v2/contract/56/0x29f30635431426363d130aa163816ead1101662f?fields=abi",
+    "https://www.asterdex.com/en/usdf",
+    "https://api.llama.fi/protocol/aster-usdf"
+  ],
+  "researchedAt": "2026-11-28"
+}

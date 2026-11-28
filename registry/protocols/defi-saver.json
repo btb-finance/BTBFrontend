@@ -1,0 +1,303 @@
+{
+  "slug": "defi-saver",
+  "name": "DeFi Saver",
+  "category": "Smart Wallet",
+  "description": "DeFi Saver gives each user a smart wallet (DSProxy) that runs DeFi recipes, such as leverage, repay and collateral actions across Aave, Morpho, Compound, Liquity and others. Automation bots can execute saved strategies when a trigger fires. An agent can find a user's wallet, look up contract addresses in the registry, and build recipes for the wallet to execute.",
+  "website": "https://defisaver.com",
+  "docs": "https://docs.defisaver.com",
+  "defillama": "https://defillama.com/protocol/defi-saver-asset-management",
+  "chains": [
+    "ethereum",
+    "arbitrum",
+    "base",
+    "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x0cCB1F91beb8590949880D2a61C26C11d6280319",
+      "name": "DFSProxyRegistryV2",
+      "role": "registry",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "getMcdProxy(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "DeFi Saver smart wallet (DSProxy) for an owner address."
+        },
+        {
+          "signature": "getAllProxies(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All wallet proxies tracked for an owner address."
+        },
+        {
+          "signature": "MCD_REGISTRY()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the Maker registry used by the proxy registry."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x287778F121F134C66212FB16c9b53eC991D32f5b",
+      "name": "DFSRegistry",
+      "role": "registry",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "getAddr(bytes4)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current address of a DeFi Saver contract by its 4-byte id. Use this instead of hardcoding executors or actions."
+        },
+        {
+          "signature": "isRegistered(bytes4)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a 4-byte id is registered in DFSRegistry."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x6e7dEde13E011Eee74E0c731A06c158377fc1Cae",
+      "name": "RecipeExecutor",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Ethereum recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+        },
+        {
+          "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+          "kind": "write",
+          "payable": true,
+          "description": "Ethereum recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3727C31D4D4c5270290FFb20C4C358C84c0792C9",
+      "name": "StrategyExecutor",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+      "keyFunctions": [
+        {
+          "signature": "executeStrategy(uint256,uint256,bytes[],bytes[],(uint64,bool,bytes[],bytes32[]))",
+          "kind": "write",
+          "payable": false,
+          "description": "Run an automated strategy for a subscription. Called by DeFi Saver's automation bots when a trigger fires, not by users."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x4fe554C08d0e0a1f52ba83F334f65bc618140D89",
+      "name": "DFSProxyRegistryV2",
+      "role": "registry",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+      "keyFunctions": [
+        {
+          "signature": "getMcdProxy(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "DeFi Saver smart wallet for an owner address on arbitrum, or the zero address if none."
+        },
+        {
+          "signature": "getAllProxies(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All wallet proxies tracked for an owner address on arbitrum."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x1674Df46e92A393d6B29139BF8C2d2885F40F7B2",
+      "name": "RecipeExecutor",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+      "keyFunctions": [
+        {
+          "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Arbitrum recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+        },
+        {
+          "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+          "kind": "write",
+          "payable": true,
+          "description": "Arbitrum recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x28C8bCf583bD10dc718A7596d1bEFF23990d1907",
+      "name": "DFSProxyRegistryV2",
+      "role": "registry",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+      "keyFunctions": [
+        {
+          "signature": "getMcdProxy(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "DeFi Saver smart wallet for an owner address on base, or the zero address if none."
+        },
+        {
+          "signature": "getAllProxies(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All wallet proxies tracked for an owner address on base."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xB81865b724eF6DAc41DFf125E5445701924ea19D",
+      "name": "RecipeExecutor",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+      "keyFunctions": [
+        {
+          "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Base recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+        },
+        {
+          "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+          "kind": "write",
+          "payable": true,
+          "description": "Base recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0xa1651732a4F6a9aec2261304a7E2cd5790A224e5",
+      "name": "DFSProxyRegistryV2",
+      "role": "registry",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+      "keyFunctions": [
+        {
+          "signature": "getMcdProxy(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "DeFi Saver smart wallet for an owner address on optimism, or the zero address if none."
+        },
+        {
+          "signature": "getAllProxies(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All wallet proxies tracked for an owner address on optimism."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0x3296C0f3Ff67B00306e5Ce251CDfA1E0160F5742",
+      "name": "RecipeExecutor",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+      "keyFunctions": [
+        {
+          "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Optimism recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+        },
+        {
+          "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+          "kind": "write",
+          "payable": true,
+          "description": "Optimism recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xe4719f2d5b85F589B809AC8A1b9463238836325c",
+      "name": "StrategyExecutorL2",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+      "keyFunctions": [
+        {
+          "signature": "executeStrategy(uint256,uint256,bytes[],bytes[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Run an automated strategy on Arbitrum. Called by DeFi Saver's automation bots when a trigger fires, not by users."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "find-wallet",
+      "description": "Find a user's DeFi Saver smart wallet",
+      "how": "DFSProxyRegistryV2.getMcdProxy(owner) on the chain; the zero address means none"
+    },
+    {
+      "name": "run-recipe",
+      "description": "Execute a recipe through the user's smart wallet",
+      "how": "build the recipe (name, callData[], subData[], actionIds[], paramMapping[]) with each action's id from DFSRegistry.getAddr, then call the user's wallet proxy to run RecipeExecutor.executeRecipe"
+    },
+    {
+      "name": "lookup-address",
+      "description": "Get the current address of a DeFi Saver contract",
+      "how": "DFSRegistry.getAddr(bytes4 id) on the chain; do not hardcode executor addresses"
+    }
+  ],
+  "risks": [
+    "Recipes run with the power of the user's smart wallet. A wrong recipe can move or approve funds, so simulate and check each action before sending.",
+    "Automated strategies are executed by DeFi Saver's bots. Users must authorize subscriptions, and they can be cancelled.",
+    "Contracts are upgradable through the DFSRegistry, which has a wait period on changes. Addresses can change over time.",
+    "Each underlying lending protocol carries its own liquidation and market risk."
+  ],
+  "notes": "Addresses come from the addresses folder of the official defisaver/defisaver-v3-contracts repo (mainnet.json, arbitrum.json, base.json, optimism.json). The DeFi Saver docs link to a DecenterApps copy of the repo; the addresses here are from the defisaver org repo. Each contract listed has code on its chain, and the DFSProxyRegistryV2, DFSRegistry and RecipeExecutor ABIs were checked on Sourcify (the StrategyExecutor entries were checked on Sourcify as well). The per-action contracts (AaveV3Supply, MorphoBlueBorrow, and so on) are not listed; get their ids from DFSRegistry.getAddr. A wallet creation function was not confirmed on the registry ABI, so none is listed. Solana and the DeFi Saver Perps product are not covered.",
+  "sources": [
+    "https://docs.defisaver.com",
+    "https://github.com/DecenterApps/defisaver-v3-contracts",
+    "https://api.github.com/repos/defisaver/defisaver-v3-contracts/contents/addresses",
+    "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+    "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+    "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+    "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+    "https://api.llama.fi/protocol/defi-saver-asset-management",
+    "https://defillama.com/protocol/defi-saver-asset-management"
+  ],
+  "researchedAt": "2026-11-28"
+}

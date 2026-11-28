@@ -1,0 +1,134 @@
+{
+  "slug": "orca",
+  "name": "Orca Whirlpools",
+  "category": "Dexs",
+  "description": "Orca Whirlpools is Orca's concentrated liquidity AMM on Solana. An agent can swap between two tokens across one or two pools, and open, change, harvest and close liquidity positions in a chosen price range.",
+  "website": "https://www.orca.so",
+  "docs": "https://github.com/orca-so/whirlpools/tree/main/docs",
+  "defillama": "https://defillama.com/protocol/orca-dex",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+      "name": "Whirlpool program",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md",
+      "keyFunctions": [
+        {
+          "signature": "swap",
+          "kind": "write",
+          "payable": false,
+          "description": "Exact-in or exact-out swap through one whirlpool. Takes the amount, a threshold (minimum out for exact in, maximum in for exact out), a price limit, and direction flags. Pass the pool's vault, tick array and oracle accounts; the SDK fills these in."
+        },
+        {
+          "signature": "two_hop_swap",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap through two whirlpools in one instruction, for token A to token C through token B. Takes the same kind of amount and threshold arguments as swap, per leg."
+        },
+        {
+          "signature": "open_position",
+          "kind": "write",
+          "payable": false,
+          "description": "Create an empty position NFT in a tick range. Takes the tick lower and upper bounds. Add liquidity with increase_liquidity afterwards."
+        },
+        {
+          "signature": "open_position_with_metadata",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as open_position but also creates the position's metadata account, so wallets show it with a name."
+        },
+        {
+          "signature": "increase_liquidity",
+          "kind": "write",
+          "payable": false,
+          "description": "Add liquidity to a position. Arguments: liquidity amount, token A maximum, and token B maximum. Needs the token accounts for both sides, and the tick arrays covering the position range."
+        },
+        {
+          "signature": "decrease_liquidity",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove liquidity from a position. Arguments: liquidity amount, token A minimum and token B minimum (slippage guards). Removed tokens go to the owner's token accounts."
+        },
+        {
+          "signature": "collect_fees",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the trading fees a position has earned, sent to the owner's token accounts."
+        },
+        {
+          "signature": "collect_reward",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim one reward token's emissions for a position. Takes the reward index (Whirlpools pools have up to three reward slots)."
+        },
+        {
+          "signature": "update_fees_and_rewards",
+          "kind": "write",
+          "payable": false,
+          "description": "Refresh a position's accrued fees and rewards without claiming. Call before reading owed amounts if you need them up to date."
+        },
+        {
+          "signature": "close_position",
+          "kind": "write",
+          "payable": false,
+          "description": "Delete an empty position and return its rent. Remove all liquidity and collect fees and rewards first."
+        },
+        {
+          "signature": "initialize_pool",
+          "kind": "write",
+          "payable": false,
+          "description": "Create a new whirlpool for a token pair, tick spacing and starting price. Most agents only need existing pools."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Orca Whirlpools TypeScript SDK",
+      "url": "https://github.com/orca-so/whirlpools",
+      "auth": "none",
+      "use": "Use the @orca-so/whirlpools package to build swaps and position transactions with the right tick arrays and accounts. The legacy @orca-so/whirlpools-sdk works with Solana web3.js. Use the SDK instead of hand-building accounts.",
+      "source": "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md"
+    }
+  ],
+  "actions": [
+    {
+      "name": "swap",
+      "description": "Swap tokens on a whirlpool",
+      "how": "Build the swap with the Orca SDK (quote, slippage, tick arrays) or the swap instruction, then sign and send. Route through Jupiter if the best path crosses several pools."
+    },
+    {
+      "name": "open-position",
+      "description": "Open a liquidity position in a price range",
+      "how": "open_position_with_metadata (or open_position), then increase_liquidity with the chosen liquidity amount and maximum amounts for both tokens."
+    },
+    {
+      "name": "close-position",
+      "description": "Remove liquidity and close a position",
+      "how": "decrease_liquidity with the full liquidity, then collect_fees and collect_reward for each reward index, then close_position."
+    }
+  ],
+  "risks": [
+    "Concentrated positions earn fees only while the pool price is inside their range. Out-of-range positions hold one token and earn nothing until the price returns.",
+    "Pools can be created permissionlessly for any token pair, including copycat or scam tokens. Check the mint and the pool's liquidity before providing liquidity.",
+    "Use slippage thresholds on every swap and on liquidity changes, since the price can move between quoting and sending.",
+    "Orca's program is upgradeable by its program authority and fee authorities, which can change fee rates and reward settings."
+  ],
+  "notes": "Program ID whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc comes from Orca's official repository README, which lists it as the deployment on Solana mainnet, and it was confirmed as an executable program with getAccountInfo. The README also points to a verifiable build on the Osec API. Instruction names were taken from the program source folder in the official repository (programs/whirlpool/src/instructions), and the v2 folder has newer versions of several instructions (including swap, two_hop_swap, increase_liquidity, decrease_liquidity, collect_fees, collect_reward and reposition_liquidity_v2) Use the SDK to pick the right version for each pool. Orca's older orca.so docs site was not checked directly, so the docs field points to the official GitHub docs folder. Eclipse, the other chain DefiLlama lists for Orca, is not included. Instruction arguments are described in plain language and not as exact Anchor types, since the IDL was not published in the repository path that was checked.",
+  "sources": [
+    "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md",
+    "https://github.com/orca-so/whirlpools",
+    "https://api.github.com/repos/orca-so/whirlpools/contents/programs/whirlpool/src/instructions",
+    "https://api.github.com/repos/orca-so/whirlpools/contents/programs/whirlpool/src/instructions/v2",
+    "https://api.llama.fi/protocol/orca-dex"
+  ],
+  "researchedAt": "2026-11-28"
+}

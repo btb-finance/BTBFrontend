@@ -1,0 +1,755 @@
+{
+  "slug": "vfat",
+  "name": "vfat.io Sickle",
+  "category": "Yield Aggregator",
+  "description": "Smart-wallet farm manager. Each user gets a Sickle wallet (one per address) that holds LP tokens and farm positions, and strategy contracts deposit, harvest, compound and withdraw for them across DEX farms (MasterChef style staking and position NFTs). An agent deposits by approving its predicted Sickle address and calling a strategy.",
+  "website": "https://vfat.io",
+  "docs": "https://github.com/vfat-io/sickle-public",
+  "defillama": "https://defillama.com/protocol/vfat",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "bsc",
+    "avalanche",
+    "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95",
+      "name": "SickleFactory (ethereum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/pancakev3.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xa6002cE302caDF7f6658b35eaCdb1Ab408636430",
+      "name": "FarmStrategy, LP tokens (ethereum)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0xa6002cE302caDF7f6658b35eaCdb1Ab408636430?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+        },
+        {
+          "signature": "withdraw((address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+        },
+        {
+          "signature": "harvest((address[],address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+        },
+        {
+          "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+        },
+        {
+          "signature": "connectorRegistry()",
+          "kind": "read",
+          "payable": false,
+          "description": "ConnectorRegistry that maps farms to protocol connectors."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xd6B71D2DBdafD0F87E6E91bcC5DbF023424f5A5b",
+      "name": "NftFarmStrategy, position NFTs (ethereum)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0xd6B71D2DBdafD0F87E6E91bcC5DbF023424f5A5b?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+        },
+        {
+          "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x71D234A3e1dfC161cc1d081E6496e76627baAc31",
+      "name": "SickleFactory (base)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/base_pancakev3.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9b381108Ef12A138a5b7cF231Fbbef4f20e72306",
+      "name": "FarmStrategy, LP tokens (base)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/8453/0x9b381108Ef12A138a5b7cF231Fbbef4f20e72306?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+        },
+        {
+          "signature": "withdraw((address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+        },
+        {
+          "signature": "harvest((address[],address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+        },
+        {
+          "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+        },
+        {
+          "signature": "connectorRegistry()",
+          "kind": "read",
+          "payable": false,
+          "description": "ConnectorRegistry that maps farms to protocol connectors."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9774e26f467f1ac603b63444bcdeb4b519a4f3ea",
+      "name": "NftFarmStrategy, position NFTs (base)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/8453/0x9774e26f467f1ac603b63444bcdeb4b519a4f3ea?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+        },
+        {
+          "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+      "name": "SickleFactory (arbitrum)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/arbitrum_pancakev3.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x32ddFf55910c80b188239fE670F8432094a64B72",
+      "name": "FarmStrategy, LP tokens (arbitrum)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/42161/0x32ddFf55910c80b188239fE670F8432094a64B72?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+        },
+        {
+          "signature": "withdraw((address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+        },
+        {
+          "signature": "harvest((address[],address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+        },
+        {
+          "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+          "kind": "write",
+          "payable": false,
+          "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+        },
+        {
+          "signature": "connectorRegistry()",
+          "kind": "read",
+          "payable": false,
+          "description": "ConnectorRegistry that maps farms to protocol connectors."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95",
+      "name": "NftFarmStrategy, position NFTs (arbitrum)",
+      "role": "strategy",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/42161/0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95?fields=abi",
+      "keyFunctions": [
+        {
+          "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+        },
+        {
+          "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+        },
+        {
+          "signature": "getSickle(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet for an owner. Reverts if the owner has none."
+        },
+        {
+          "signature": "factory()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleFactory this strategy uses."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+      "name": "SickleFactory (bsc)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/bsc_pancakev3.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+      "name": "SickleFactory (avalanche)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/avax_blackhole.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    },
+    {
+      "chain": "monad",
+      "chainId": 143,
+      "address": "0x233D9067677dCf1a161954D45B4C965B9d567168",
+      "name": "SickleFactory (monad)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/monad_uniswap_v4.js",
+      "keyFunctions": [
+        {
+          "signature": "deploy(address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+        },
+        {
+          "signature": "getOrDeploy(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+        },
+        {
+          "signature": "predict(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+        },
+        {
+          "signature": "sickles(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+        },
+        {
+          "signature": "admins(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of a Sickle wallet, given the Sickle address."
+        },
+        {
+          "signature": "referralCodes(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Referral code stored for a Sickle wallet (zero if none)."
+        },
+        {
+          "signature": "isActive()",
+          "kind": "read",
+          "payable": false,
+          "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+        },
+        {
+          "signature": "implementation()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Sickle implementation that every wallet is a clone of."
+        },
+        {
+          "signature": "registry()",
+          "kind": "read",
+          "payable": false,
+          "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "vfat farms list",
+      "url": "https://api.vfat.io/v4/farms?chainId=8453",
+      "auth": "none",
+      "use": "Farms and vaults that vfat supports on a chain (replace chainId). Each entry has pool address and tokens, protocol id, type, depositOptionKind, isDepositSupported, positionStandard, routerAddress, nftManagerAddress, rewards and extraAprs. Filter isDepositSupported true and isKilled false before routing a deposit.",
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/vfio_etherex_pools.js"
+    },
+    {
+      "name": "vfat chain tokens",
+      "url": "https://api.vfat.io/v4/chain-tokens?chainId=8453&pageSize=999",
+      "auth": "none",
+      "use": "Token list per chain with addresses and decimals, used to resolve token addresses for deposits.",
+      "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/vfio_etherex_pools.js"
+    }
+  ],
+  "actions": [
+    {
+      "name": "find-farm",
+      "description": "Pick a farm for a token pair or LP",
+      "how": "GET https://api.vfat.io/v4/farms?chainId=<id>, keep isDepositSupported true and isKilled false, then match pool.underlying tokens and extraAprs."
+    },
+    {
+      "name": "deposit-lp",
+      "description": "Deposit LP tokens into a farm",
+      "how": "approve factory.predict(you) for the LP token, then the chain's FarmStrategy.deposit((lpToken, amountIn, stakingContractAddress, extraData), approved, referralCode). Your Sickle is deployed on the first call."
+    },
+    {
+      "name": "deposit-nft",
+      "description": "Deposit a liquidity position NFT into a farm",
+      "how": "approve factory.predict(you) for the NFT (or setApprovalForAll), then NftFarmStrategy.depositErc721(nftContract, tokenId, stakingContract, extraData, approved, referralCode)."
+    },
+    {
+      "name": "harvest",
+      "description": "Claim farm rewards",
+      "how": "FarmStrategy.harvest((tokensOut, stakingContractAddress, extraData)). Rewards are sent back to the caller."
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw LP from a farm",
+      "how": "FarmStrategy.withdraw((lpToken, amountOut, stakingContractAddress, extraData)), or exit(...) to harvest and withdraw in one call."
+    },
+    {
+      "name": "check-position",
+      "description": "Find your Sickle and read its position",
+      "how": "factory.sickles(you) returns your Sickle (zero if none). Positions are then read from the farm contract that holds the LP for that Sickle (protocol specific)."
+    }
+  ],
+  "risks": [
+    "Each Sickle is a smart wallet that holds your LP tokens and NFTs. The owner can act through it, and the approved address can run automation on it. Set approved to zero or to an address you trust.",
+    "Strategies call the Sickle through delegatecall into whitelisted modules, and vfat admins can change the whitelist (SickleRegistry.setWhitelistedTargets and setWhitelistedCallers). The set of contracts a Sickle can call can change over time.",
+    "Fees are set per action in SickleRegistry (capped at 5 percent, MAX_FEE 500 bp) and charged through FeesLib when a zap or swap is used.",
+    "Farm and LP risks apply: impermanent loss on LP positions, reward token price moves, and the risks of the underlying DEX or lending protocol. The farm list flags depositable and killed farms, but it does not vouch for their safety.",
+    "The factory can be deactivated by its admin (isActive false), which stops new Sickle deployments until it is reactivated. Existing Sickles keep working."
+  ],
+  "notes": "vfat.io's Sickle system is a per-user wallet (a clone of the Sickle implementation, one per owner address, created with create2 using the owner address as salt) plus strategy contracts that move funds into farms. Users do not hold farm positions directly. Tokens and NFTs are pulled from the owner into the owner's Sickle, and the Sickle holds the farm position. Sickle.multicall and the factory's getOrDeploy only accept whitelisted callers (SickleRegistry.isWhitelistedCaller), so an agent should call the strategy contracts, not the Sickle, unless it is whitelisted. Factory addresses are from vfat-tools per-chain files and each was checked on chain (code present, registry(), implementation() and isActive() readable). The same factory address 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf is used on Arbitrum, BSC, Avalanche and Fraxtal. Strategy addresses are only listed for Ethereum, Base and Arbitrum. Each one was checked on chain (factory() equals the factory above) and its ABI comes from Sourcify. BSC, Avalanche and Monad have factories but no strategy addresses in the sources used, so they are not listed. Fraxtal is also a Sickle chain (factory 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf in vfat-tools) and is not covered here. Registry and implementation per chain: Ethereum registry 0x991Ce3079450F466Ba3b6e6beCCD1880E2a88581, implementation 0x5290487Bb9A8610c844539D4b46F6c6A324D665f. Base registry 0x2Ef5EAFA8711E2441Bd519EED5d09F8DFEf2Ecf3, implementation 0xFfF75D099baeE29F447866bC5299Cd67C04761C8. Arbitrum and BSC registry 0x2eAF44EdB2bA47D21f5CBD1b6a8746d866940Dab, implementation 0x7f4b6f10C34470ebDdF5E7ab049d8DFFb01F8A6f. Avalanche registry 0x08F0F10ef017Cc57D2af1E1C2365807BdFF99E9C, same implementation. Monad registry 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf, implementation 0x3575Aa02Ae85D8Cd2AaE6DCaA5D8750cFc9622e6. Fee collector (registry.collector) on Ethereum, Base, Arbitrum and BSC is 0x19eD284C58cA6077A4a243755BbeD90DC35942D4. The largest vfat chain by TVL is Base (about $12.8M in DefiLlama), and Ethereum is second (about $2.5M). vfat does not create one vault per pool, so there are no per-vault examples: each farm is a staking contract used through the strategies. Function signatures are from the deployed contracts on Sourcify. The current FarmStrategy in sickle-public has a different deposit signature (DepositParams and PositionSettings), so call the deployed addresses above with the signatures listed here.",
+  "sources": [
+    "https://github.com/vfat-io/sickle-public",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/SickleFactory.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/Sickle.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/SickleRegistry.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/base/Multicall.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/base/SickleStorage.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/strategies/FarmStrategy.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/structs/FarmStrategyStructs.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/libraries/TransferLib.sol",
+    "https://github.com/vfat-io/sickle-public/blob/main/contracts/libraries/NftTransferLib.sol",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/pancakev3.js",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/base_pancakev3.js",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/arbitrum_pancakev3.js",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/bsc_pancakev3.js",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/avax_blackhole.js",
+    "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/monad_uniswap_v4.js",
+    "https://sourcify.dev/server/v2/contract/42161/0x32ddFf55910c80b188239fE670F8432094a64B72?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95?fields=abi",
+    "https://api.vfat.io/v4/farms?chainId=8453",
+    "https://vfat.io",
+    "https://api.llama.fi/protocol/vfat"
+  ],
+  "researchedAt": "2026-11-28"
+}

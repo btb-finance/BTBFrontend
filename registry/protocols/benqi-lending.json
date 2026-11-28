@@ -1,0 +1,304 @@
+{
+  "slug": "benqi-lending",
+  "name": "Benqi Lending",
+  "category": "Lending",
+  "description": "Compound style lending market on Avalanche. An agent can supply AVAX, USDC and other assets to earn interest, enter markets to use them as collateral, borrow against that collateral, and claim BENQI and AVAX rewards.",
+  "website": "https://benqi.fi",
+  "docs": "https://docs.benqi.fi",
+  "defillama": "https://defillama.com/protocol/benqi-lending",
+  "chains": [
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x486Af39519B4Dc9a7fCcd318217352830E8AD9b4",
+      "name": "Comptroller (Unitroller proxy)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+      "keyFunctions": [
+        {
+          "signature": "enterMarkets(address[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Turn markets on as collateral for the caller. Argument: list of qToken addresses (for example qiAVAX, qiUSDC). Needed before the caller can borrow against a supplied asset."
+        },
+        {
+          "signature": "exitMarket(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stop using a qToken as collateral. Argument: qToken address. Reverts if the caller would be undercollateralized afterwards."
+        },
+        {
+          "signature": "getAssetsIn(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "qToken markets an account has entered as collateral. Argument: account."
+        },
+        {
+          "signature": "getAccountLiquidity(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns (error code, liquidity, shortfall) for an account across all entered markets. Error code 0 means success. Shortfall above 0 means liquidatable."
+        },
+        {
+          "signature": "claimReward(uint8,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim accrued rewards for a holder. Arguments: rewardType (0 for QI, 1 for AVAX), holder address. Claims across all markets."
+        },
+        {
+          "signature": "getAllMarkets()",
+          "kind": "read",
+          "payable": false,
+          "description": "All qToken market addresses listed on the Comptroller."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x5C0401e81Bc07Ca70fAD469b451682c0d747Ef1c",
+      "name": "qiAVAX (AVAX market)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+      "keyFunctions": [
+        {
+          "signature": "mint()",
+          "kind": "write",
+          "payable": true,
+          "description": "Supply AVAX. Send AVAX as msg.value. Returns qiAVAX to the caller. No approval needed."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem qiAVAX for AVAX. Argument: qiAVAX amount (in qiToken units, 8 decimals)."
+        },
+        {
+          "signature": "borrow(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow AVAX. Argument: AVAX amount in wei. Requires the market to be entered and enough collateral."
+        },
+        {
+          "signature": "repayBorrow()",
+          "kind": "write",
+          "payable": true,
+          "description": "Repay AVAX debt. Send AVAX as msg.value. To repay the full debt without overpaying, use the Maximillion contract instead."
+        },
+        {
+          "signature": "borrowBalanceCurrent(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest and return the account's current AVAX debt. Argument: account. Call it as a transaction, or use borrowBalanceStored for a view."
+        },
+        {
+          "signature": "exchangeRateCurrent()",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest and return the current exchange rate between qiAVAX and AVAX."
+        },
+        {
+          "signature": "balanceOfUnderlying(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest and return the account's supplied AVAX balance. Argument: account."
+        },
+        {
+          "signature": "getAccountSnapshot(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Returns (error, qiToken balance, borrow balance, exchange rate) for an account, using the last accrued state."
+        },
+        {
+          "signature": "supplyRatePerTimestamp()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current supply rate per second, scaled to 1e18."
+        },
+        {
+          "signature": "borrowRatePerTimestamp()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current borrow rate per second, scaled to 1e18."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xBEb5d47A3f720Ec0a390d04b4d41ED7d9688bC7F",
+      "name": "qiUSDC (USDC market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+      "keyFunctions": [
+        {
+          "signature": "mint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply USDC. Argument: USDC amount in its 6 decimal units. Approve USDC to this qiToken first. Returns a success code (0 for success)."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem qiUSDC for USDC. Argument: qiUSDC amount (8 decimals)."
+        },
+        {
+          "signature": "borrow(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow USDC. Argument: USDC amount in 6 decimal units. Requires the market to be entered and enough collateral."
+        },
+        {
+          "signature": "repayBorrow(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay USDC debt. Argument: USDC amount. Approve USDC to this qiToken first. Pass the full debt amount from borrowBalanceCurrent to close the loan."
+        },
+        {
+          "signature": "borrowBalanceCurrent(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest and return the account's current USDC debt. Argument: account."
+        },
+        {
+          "signature": "exchangeRateCurrent()",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest and return the current exchange rate between qiUSDC and USDC."
+        },
+        {
+          "signature": "underlying()",
+          "kind": "read",
+          "payable": false,
+          "description": "The underlying token address (USDC) of this market."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xF362feA9659cf036792c9cb02f8ff8198E21B4cB",
+      "name": "qisAVAX (sAVAX market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+      "keyFunctions": [
+        {
+          "signature": "mint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply sAVAX as collateral or to earn interest. Argument: sAVAX amount in wei. Approve sAVAX to this qiToken first. Returns a success code (0 for success)."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem qisAVAX for sAVAX. Argument: qisAVAX amount (8 decimals)."
+        },
+        {
+          "signature": "borrow(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow sAVAX. Argument: sAVAX amount in wei. Requires the market to be entered and enough collateral."
+        },
+        {
+          "signature": "repayBorrow(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay sAVAX debt. Argument: sAVAX amount. Approve sAVAX to this qiToken first."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xd78DEd803b28A5A9C860c2cc7A4d84F611aA4Ef8",
+      "name": "Maximillion (AVAX repay helper)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+      "keyFunctions": [
+        {
+          "signature": "repayBehalf(address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Repay a borrower's entire AVAX debt on qiAVAX. Argument: borrower address. Send AVAX as msg.value. Any excess AVAX is sent back to the caller."
+        },
+        {
+          "signature": "repayBehalfExplicit(address,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Repay a borrower's AVAX debt on a given qToken. Arguments: borrower, qToken. Send AVAX as msg.value."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "supply",
+      "description": "Supply an asset to earn interest",
+      "how": "for AVAX call qiAVAX.mint() with AVAX as value; for other assets approve the underlying to the qToken, then qToken.mint(amount)"
+    },
+    {
+      "name": "withdraw",
+      "description": "Redeem a supplied asset",
+      "how": "qToken.redeem(qTokenAmount); redeem the full balance by reading balanceOf(user) on the qToken"
+    },
+    {
+      "name": "use-as-collateral",
+      "description": "Turn a supplied market on as collateral",
+      "how": "Comptroller.enterMarkets([qToken]); Comptroller.exitMarket(qToken) to turn it off"
+    },
+    {
+      "name": "borrow",
+      "description": "Borrow against collateral",
+      "how": "enter the collateral market, check Comptroller.getAccountLiquidity(user) shows positive liquidity, then qToken.borrow(amount)"
+    },
+    {
+      "name": "repay",
+      "description": "Repay a borrow",
+      "how": "USDC or sAVAX: approve the underlying to the qToken, then qToken.repayBorrow(amount). AVAX: qiAVAX.repayBorrow() with AVAX value, or Maximillion.repayBehalf(user) to repay the full debt"
+    },
+    {
+      "name": "claim-rewards",
+      "description": "Claim BENQI (QI) and AVAX rewards",
+      "how": "Comptroller.claimReward(0, user) for QI and Comptroller.claimReward(1, user) for AVAX"
+    },
+    {
+      "name": "check-position",
+      "description": "Read liquidity and shortfall for an account",
+      "how": "Comptroller.getAccountLiquidity(user); a shortfall above 0 means the account can be liquidated"
+    }
+  ],
+  "risks": [
+    "Positions can be liquidated when the shortfall is above 0. Keep a margin and check it after each borrow or price move.",
+    "Interest accrues on each market, so read borrowBalanceCurrent rather than stored values when repaying the full amount.",
+    "The Comptroller is a Unitroller proxy and the BENQI admin can change the implementation and market parameters, including collateral factors and pause flags.",
+    "Assets that BENQI removed from core markets (for example qiBTC.e, qiBUSD and qiQI) are kept as historical records. Do not supply to them.",
+    "Liquidity can be low in a market. A borrow or redeem can revert when the pool has no free cash."
+  ],
+  "notes": "Addresses come from BENQI's official docs page (docs.benqi.fi/resources/contracts/core-markets). The Comptroller and the qTokens have code on Avalanche, and the Comptroller implementation at 0xd8E426C61b0FBBda06e9F603263ABea09d717dBD and the qiAVAX implementation have verified ABIs on Sourcify. The function signatures above come from those ABIs. qiUSDC and qisAVAX are delegators, and their ABI (73 items) is verified on Sourcify. Maximillion (0xd78DEd...) has a verified ABI. The isolated Avalanche ecosystem markets listed on BENQI's docs (https://docs.benqi.fi/resources/contracts/isolated-markets-avalanche-ecosystem-markets) are not covered here. The qToken and Comptroller functions in this file are from the core market ABIs, and the qiAVAX and qisAVAX entries were checked for the signatures listed.",
+  "sources": [
+    "https://docs.benqi.fi/resources/contracts/core-markets",
+    "https://docs.benqi.fi/resources/contracts",
+    "https://github.com/Benqi-fi/BENQI-Smart-Contracts",
+    "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/lending/Comptroller.sol",
+    "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/lending/Maximillion.sol",
+    "https://sourcify.dev/server/v2/contract/43114/0xd8E426C61b0FBBda06e9F603263ABea09d717dBD?fields=abi",
+    "https://sourcify.dev/server/v2/contract/43114/0x5C0401e81Bc07Ca70fAD469b451682c0d747Ef1c?fields=abi",
+    "https://sourcify.dev/server/v2/contract/43114/0xF362feA9659cf036792c9cb02f8ff8198E21B4cB?fields=abi",
+    "https://app.benqi.fi",
+    "https://api.llama.fi/protocol/benqi-lending"
+  ],
+  "researchedAt": "2026-11-28"
+}

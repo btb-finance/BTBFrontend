@@ -1,0 +1,187 @@
+{
+  "slug": "tbtc",
+  "name": "tBTC",
+  "category": "Bitcoin Bridge",
+  "description": "tBTC v2 is an ERC-20 token on Ethereum, fully backed by Bitcoin held by threshold-controlled wallets. An agent can hold and transfer tBTC on Ethereum, mint tBTC from a Bitcoin deposit that has been revealed to the Bridge, and unmint or redeem tBTC back to Bitcoin.",
+  "website": "https://threshold.network",
+  "docs": "https://docs.threshold.network",
+  "defillama": "https://defillama.com/protocol/tbtc",
+  "chains": [
+    "ethereum",
+    "bitcoin"
+  ],
+  "vm": "mixed",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x18084fbA666a33d37592fA2633fD49a74DD93a88",
+      "name": "TBTC v2 token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTC.json",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a tBTC amount in its smallest unit (18 decimals). Approve TBTCVault before unmint or unmintAndRedeem."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "tBTC balance of an address, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send tBTC. Amount in wei (18 decimals)."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn tBTC held by the caller. This does not release Bitcoin. To get BTC back, use TBTCVault.unmintAndRedeem."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x9C070027cdC9dc8F82416B2e5314E11DFb4FE3CD",
+      "name": "TBTCVault",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTCVault.json",
+      "keyFunctions": [
+        {
+          "signature": "mint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint tBTC from your Bank balance. Argument: amount in tBTC wei, a multiple of the satoshi multiplier (10^10) to avoid dust. The vault takes amount divided by 10^10 satoshis from your Bank balance and mints the same amount of tBTC to you. Requires the vault allowance on the Bank balance."
+        },
+        {
+          "signature": "unmint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn tBTC and return the value to your Bank balance (no Bitcoin is sent). Argument: amount in tBTC wei. Approve TBTCVault for the amount first."
+        },
+        {
+          "signature": "unmintAndRedeem(uint256,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn tBTC and request a redemption to Bitcoin. Arguments: amount in tBTC wei and redemptionData (the encoded wallet, Bitcoin output script and other data the Bridge expects). Approve TBTCVault for the amount first. The Bitcoin payout is made later by the wallet."
+        },
+        {
+          "signature": "isOptimisticMintingPaused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when optimistic minting is paused by a guardian. Check it before expecting a fast mint."
+        },
+        {
+          "signature": "optimisticMintingDebt(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Outstanding optimistic minting debt for an address. Argument: the depositor address."
+        },
+        {
+          "signature": "optimisticMintingDelay()",
+          "kind": "read",
+          "payable": false,
+          "description": "Seconds a requested optimistic mint waits before it can be finalized."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5e4861a80B55f035D899f66772117F00FA0E8e7B",
+      "name": "Bridge (proxy)",
+      "role": "bridge",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/Bridge.json",
+      "keyFunctions": [
+        {
+          "signature": "revealDeposit((bytes4,bytes,bytes,bytes4),(uint32,bytes8,bytes20,bytes20,bytes4,address))",
+          "kind": "write",
+          "payable": false,
+          "description": "Reveal a Bitcoin deposit to the Bridge so the wallet can sweep it into tBTC. Arguments: fundingTx (version, inputVector, outputVector, locktime, as taken from the Bitcoin transaction) and reveal (fundingOutputIndex, blindingFactor, walletPubKeyHash, refundPubKeyHash, refundLocktime, and vault, which is the TBTCVault address to mint into). The Bitcoin transaction must already be confirmed, and the reveal must happen before the refund locktime."
+        },
+        {
+          "signature": "requestRedemption(bytes20,(bytes32,uint32,uint64),bytes,uint64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request a redemption of tBTC to a Bitcoin output script. Arguments: wallet pubkey hash, the wallet main UTXO (tx hash, output index, value), redeemerOutputScript, and amount in satoshis. Usually called through TBTCVault.unmintAndRedeem instead."
+        },
+        {
+          "signature": "redemptionParameters()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current redemption settings such as the request timeout and minimum amount. Read it before sizing a redemption."
+        },
+        {
+          "signature": "activeWalletPubKeyHash()",
+          "kind": "read",
+          "payable": false,
+          "description": "The pubkey hash of the wallet currently taking new deposits."
+        },
+        {
+          "signature": "liveWalletsCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of live wallets holding BTC for the system."
+        },
+        {
+          "signature": "isVaultTrusted(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when the Bridge trusts a vault contract to receive minted balance. Check it for the TBTCVault address before using a custom vault."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "hold-transfer-tbtc",
+      "description": "Hold and transfer tBTC on Ethereum",
+      "how": "ERC-20 calls on 0x18084fbA666a33d37592fA2633fD49a74DD93a88: balanceOf, transfer, approve. Amounts are 18 decimals."
+    },
+    {
+      "name": "mint-tbtc-from-bitcoin",
+      "description": "Mint tBTC from a Bitcoin deposit",
+      "how": "send BTC to the deposit address the tBTC app or the tBTC docs give for your Ethereum address (a deposit with a refund locktime). Once the deposit is confirmed and revealed to the Bridge (revealDeposit), the wallet sweeps it and the Bank balance is credited. Then call TBTCVault.mint(amount) with amount a multiple of 10^10 wei. Check isOptimisticMintingPaused() first."
+    },
+    {
+      "name": "redeem-tbtc-to-bitcoin",
+      "description": "Redeem tBTC back to BTC",
+      "how": "approve TBTCVault for the tBTC amount, then call unmintAndRedeem(amount, redemptionData) with redemptionData encoding the Bitcoin output script. The wallet pays the BTC out later; the payout is not instant."
+    },
+    {
+      "name": "unmint-to-bank",
+      "description": "Move tBTC back to the Bank balance without a Bitcoin payout",
+      "how": "approve TBTCVault, then unmint(amount)."
+    }
+  ],
+  "risks": [
+    "Minting and redeeming depend on Bitcoin confirmations and on the threshold wallets. Bitcoin deposits can take hours before tBTC is minted, and BTC payouts take hours too.",
+    "Bitcoin deposits must be revealed before their refund locktime or they become refundable to the depositor. Reveal them in time.",
+    "tBTC is backed by BTC held in threshold-controlled wallets. A wallet failure, a fraud challenge, or a slashing event can pause or delay redemptions.",
+    "Optimistic minting can be paused by guardians. While paused, a deposit may wait for the full sweep before tBTC is minted.",
+    "The Bridge and related contracts are upgradeable proxies controlled by Threshold governance, and the Bridge has a governance delay for parameter changes."
+  ],
+  "notes": "Mainnet addresses come from the official tbtc-v2 deployment files on GitHub (solidity/deployments/mainnet). The TBTC token, TBTCVault and Bridge were confirmed with eth_getCode on Ethereum. The Bridge is an EIP-1967 proxy; its current implementation (0xFf889B9C66c41ec7943AcD362177c381995A95A7) was read from the proxy storage slot and matches Sourcify, so the ABI for the listed functions comes from that implementation. The TBTC token and TBTCVault have verified Sourcify entries. The Bitcoin side (wallets, deposit addresses, and the redemption payout) is not an EVM contract, so it is described in the actions only. The Bank contract (0x65Fbae61ad2C8836fFbFB502A0dA41b0789D9Fc6) holds the Bank balances used by TBTCVault.mint and was not added as a contract entry. VendingMachineV3 (0x7570a2350183b4BdF7CA74faD3Fc19048E6437e6) converts legacy tBTC v1 into tBTC v2 and is not listed here because it is for v1 holders only. The DefiLlama chain list includes Bitcoin, which is covered in the actions and risks, not in the contract list. Deposit flow details are approximate; check the tBTC docs for the exact reveal fields before building a mint flow.",
+  "sources": [
+    "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTC.json",
+    "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTCVault.json",
+    "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/Bridge.json",
+    "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/VendingMachineV3.json",
+    "https://github.com/keep-network/tbtc-v2/tree/main/solidity/deployments/mainnet",
+    "https://sourcify.dev/server/v2/contract/1/0x5e4861a80B55f035D899f66772117F00FA0E8e7B?fields=abi,proxyResolution",
+    "https://api.llama.fi/protocol/tbtc"
+  ],
+  "researchedAt": "2026-11-28"
+}

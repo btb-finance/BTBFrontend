@@ -1,0 +1,167 @@
+{
+  "name": "Marinade Liquid Staking",
+  "category": "Liquid Staking",
+  "description": "Marinade's liquid staking pool on Solana. Deposit SOL to receive mSOL, which appreciates against SOL as rewards accrue. An agent can stake SOL, unstake instantly through the liquidity pool, start a delayed unstake and claim it later, and hold or transfer mSOL.",
+  "website": "https://marinade.finance",
+  "docs": "https://docs.marinade.finance",
+  "defillama": "https://defillama.com/protocol/marinade-liquid-staking",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD",
+      "name": "Marinade liquid staking program",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.marinade.finance/developers/contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "deposit(lamports: u64)",
+          "kind": "write",
+          "payable": true,
+          "description": "Stake SOL and receive mSOL. Argument: lamports to deposit. The SOL is sent with the call and mSOL is minted to the signer's token account. No approval step."
+        },
+        {
+          "signature": "deposit_stake_account(validator_index: u32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an existing stake account into the pool and receive mSOL for its value. Argument: index of the validator in the pool's validator list."
+        },
+        {
+          "signature": "liquid_unstake(msol_amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap mSOL back to SOL right away using the liquidity pool. Argument: mSOL amount in base units. A protocol fee applies, and the amount you can get depends on the pool's SOL balance."
+        },
+        {
+          "signature": "order_unstake(msol_amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start a delayed unstake. Argument: mSOL amount. Burns the mSOL and creates a ticket that is paid out later with claim."
+        },
+        {
+          "signature": "claim()",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim SOL from a delayed unstake ticket once it is ready. No arguments."
+        },
+        {
+          "signature": "add_liquidity(lamports: u64)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit SOL into the mSOL/SOL liquidity pool and receive LP tokens. Argument: lamports."
+        },
+        {
+          "signature": "remove_liquidity(tokens: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn LP tokens to receive SOL and mSOL from the liquidity pool. Argument: LP token amount in base units."
+        },
+        {
+          "signature": "withdraw_stake_account(stake_index: u32, validator_index: u32, msol_amount: u64, beneficiary: Pubkey)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem mSOL for a stake account split from the pool, paid to the beneficiary. Arguments: stake index, validator index, mSOL amount, beneficiary address."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC",
+      "name": "Marinade main state account",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.marinade.finance/developers/contract-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+      "name": "mSOL token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.marinade.finance/developers/contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of mSOL between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "approve(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Delegate an amount of mSOL to a spender token account."
+        },
+        {
+          "signature": "burn(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn mSOL from a token account owned by the signer."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total mSOL supply and decimals from the mint account."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Deposit SOL to get mSOL",
+      "how": "call deposit(lamports) on program MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD with SOL attached; mSOL is minted to the signer"
+    },
+    {
+      "name": "unstake-instant",
+      "description": "Swap mSOL for SOL now",
+      "how": "call liquid_unstake(msol_amount); the liquidity pool pays SOL and takes a fee"
+    },
+    {
+      "name": "unstake-delayed",
+      "description": "Unstake without the pool's liquidity",
+      "how": "call order_unstake(msol_amount), wait until the ticket is ready, then call claim()"
+    },
+    {
+      "name": "hold-msol",
+      "description": "Hold and transfer mSOL",
+      "how": "SPL Token transfer or transferChecked of mint mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So between token accounts"
+    },
+    {
+      "name": "check-state",
+      "description": "Read pool state and mSOL supply",
+      "how": "read account 8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC and getTokenSupply on the mSOL mint"
+    }
+  ],
+  "risks": [
+    "Instant unstake (liquid_unstake) pays a fee and can only pay out as much SOL as the liquidity pool holds.",
+    "Delayed unstake takes at least one epoch while the stake is deactivated, so the SOL is not immediate.",
+    "The program is upgradeable and governed by Marinade. Its behavior can change through upgrades."
+  ],
+  "notes": "Program, state account and mSOL mint were checked on mainnet: the program is executable and owned by the BPF upgradeable loader, the state account is owned by the program, and the mSOL mint is owned by the SPL Token program. All three addresses are listed on Marinade's contract addresses page. Validator-list, stake-list and liquidity-pool accounts are not listed. Marinade Native, a separate product that does not issue mSOL, is in its own entry.",
+  "sources": [
+    "https://docs.marinade.finance/developers/contract-addresses",
+    "https://github.com/marinade-finance/liquid-staking-program/blob/main/programs/marinade-finance/src/lib.rs",
+    "https://api.llama.fi/protocol/marinade-liquid-staking",
+    "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "marinade-liquid-staking"
+}

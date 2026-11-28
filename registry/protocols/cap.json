@@ -1,0 +1,176 @@
+{
+  "slug": "cap",
+  "name": "Cap (cUSD, stcUSD)",
+  "category": "Stablecoin",
+  "description": "Stablecoin protocol on Ethereum. Mint cUSD by depositing a backing asset (USDC) and burn cUSD to get the asset back. Stake cUSD into stcUSD (ERC-4626) to earn yield, which vests over time.",
+  "website": "https://cap.app",
+  "docs": "https://docs.cap.app",
+  "defillama": "https://defillama.com/protocol/cap",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC",
+      "name": "cUSD (CapToken, with the vault functions)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-mega.json",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit a backing asset and receive cUSD. Arguments: asset (USDC address), amountIn in the asset's smallest unit, minAmountOut (cUSD, slippage guard), receiver, deadline (unix seconds). Approve this cUSD address to spend amountIn of the asset first. Deposit caps can silently reduce the amount taken."
+        },
+        {
+          "signature": "burn(address,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn cUSD and receive one backing asset. Arguments: asset, amountIn of cUSD, minAmountOut of the asset, receiver, deadline. No approval is needed when burning your own cUSD."
+        },
+        {
+          "signature": "redeem(uint256,uint256[],address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn cUSD and receive a share of every backing asset. Arguments: amountIn of cUSD, minAmountsOut (one entry per asset, in the order of assets()), receiver, deadline."
+        },
+        {
+          "signature": "assets()",
+          "kind": "read",
+          "payable": false,
+          "description": "List of backing assets the cUSD vault accepts."
+        },
+        {
+          "signature": "availableBalance(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount of a backing asset held in the vault and not lent out. Redemptions draw on this."
+        },
+        {
+          "signature": "getMintAmount(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Preview for a deposit. Arguments: asset, amountIn. Returns the cUSD amount out and the fee."
+        },
+        {
+          "signature": "getRedeemAmount(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Preview for a redemption. Argument: cUSD amountIn. Returns the amount of each backing asset and the fees."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x88887bE419578051FF9F4eb6C858A951921D8888",
+      "name": "stcUSD (StakedCap, ERC-4626)",
+      "role": "staking",
+      "proxy": true,
+      "source": "https://docs.cap.app/developers/contracts/tokens.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake cUSD and receive stcUSD shares. Arguments: assets (cUSD amount in wei), receiver. Approve the stcUSD address to spend the cUSD first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn stcUSD shares and receive cUSD. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact cUSD amount, burning the matching stcUSD shares. Arguments: assets, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "cUSD value of a number of stcUSD shares. Rises as yield vests."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total cUSD held by the stcUSD vault, including yield that has not vested yet."
+        },
+        {
+          "signature": "lockedProfit()",
+          "kind": "read",
+          "payable": false,
+          "description": "Yield that is still vesting. Zero means the last yield cycle has finished."
+        },
+        {
+          "signature": "notify()",
+          "kind": "write",
+          "payable": false,
+          "description": "Start a new yield vesting cycle. The docs say to call it only after lockedProfit() reaches zero. Access rules are set in the contract."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "mint-cusd",
+      "description": "Deposit USDC and receive cUSD",
+      "how": "approve cUSD (0xcCcc...) to spend USDC, then cUSD.mint(USDC, amountIn, minAmountOut, receiver, deadline)"
+    },
+    {
+      "name": "burn-cusd",
+      "description": "Burn cUSD for USDC",
+      "how": "cUSD.burn(USDC, amountIn, minAmountOut, receiver, deadline); redeem(...) gives a share of every backing asset"
+    },
+    {
+      "name": "stake-cusd",
+      "description": "Stake cUSD to earn yield",
+      "how": "approve stcUSD (0x8888...) to spend cUSD, then stcUSD.deposit(amount, receiver)"
+    },
+    {
+      "name": "unstake-cusd",
+      "description": "Withdraw cUSD from stcUSD",
+      "how": "stcUSD.redeem(shares, receiver, owner) or withdraw(assets, receiver, owner); yield shows up in convertToAssets"
+    },
+    {
+      "name": "check-position",
+      "description": "Read backing and yield",
+      "how": "cUSD.availableBalance(asset), stcUSD.convertToAssets(shares), stcUSD.lockedProfit()"
+    }
+  ],
+  "risks": [
+    "Minting and burning go through a dynamic fee model and deposit caps. The fee and the cap can change, so check the preview before you act.",
+    "Redemptions are paid from assets in the vault that are not lent out. When utilization is high, a burn can revert or return less.",
+    "Part of the backing can be placed in ERC-4626 yield strategies (fractional reserve). Losses there reduce the backing.",
+    "stcUSD yield vests over a set period. Value per share can move in steps when yield is notified.",
+    "Operators can borrow backing assets through the lender module, so bad debt there can affect the backing.",
+    "The cUSD and stcUSD contracts are upgradeable proxies, so their logic can change."
+  ],
+  "notes": "Ethereum mainnet only. On-chain checks: 0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC returns symbol cUSD and 0x88887bE419578051FF9F4eb6C858A951921D8888 returns symbol stcUSD on chain 1. Do not use 0xA62571EbdFfAbC3051a2e5B9e1f57b23D830c8Fd (listed as cusd for Ethereum in oft-deployments.json): it is the OFT lockbox, and it does not answer symbol() or asset(). The same cUSD and stcUSD addresses appear in cap-mega.json for other chains (Monad, MegaETH, Katana); those chains are not covered here, and Tempo uses different addresses. Vault functions (mint, burn, redeem, preview) are called on the cUSD address, which is a proxy whose implementation exposes them (verified on Sourcify through the implementation). Contract addresses for the oracle, fee auction, and lender are not included.",
+  "sources": [
+    "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-mega.json",
+    "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/oft-deployments.json",
+    "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-infra.json",
+    "https://docs.cap.app/developers/contracts/tokens.md",
+    "https://docs.cap.app/developers/contracts/vault.md",
+    "https://docs.cap.app/developers/contracts/minter.md",
+    "https://docs.cap.app/developers/contracts/fractional-reserve.md",
+    "https://docs.cap.app/developers/contracts.md",
+    "https://docs.cap.app/llms-full.txt",
+    "https://sourcify.dev/server/v2/contract/1/0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xbdaa34082f1a1a3c32190a672bc9dd1b69791b97?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x42c0e0ef7C2F35de073F4d6f9c0e4483429c3D31?fields=abi",
+    "https://ethereum-rpc.publicnode.com",
+    "https://api.llama.fi/protocol/cap"
+  ],
+  "researchedAt": "2026-11-28"
+}

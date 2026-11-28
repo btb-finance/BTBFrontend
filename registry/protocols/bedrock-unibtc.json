@@ -1,0 +1,368 @@
+{
+  "slug": "bedrock-unibtc",
+  "name": "Bedrock uniBTC",
+  "category": "Bitcoin Liquid Staking",
+  "description": "uniBTC is Bedrock's BTC token, minted 1 to 1 against wrapped BTC deposited into its Vault. It is available on many chains and is used to stake BTC through Babylon. An agent can mint uniBTC from WBTC or another allowed token, hold and transfer uniBTC, and start an unstake on Ethereum that returns wrapped BTC after a delay.",
+  "website": "https://app.bedrock.technology",
+  "docs": "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc",
+  "defillama": "https://defillama.com/protocol/bedrock-unibtc",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "bsc"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x004E9C3EF86bc1ca1f0bB5C7662861Ee93350568",
+      "name": "uniBTC token (Ethereum)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a uniBTC amount in wei (18 decimals). Approve the Redeem contract before creating a delayed redeem."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "uniBTC balance of an address, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send uniBTC. Amount in wei (18 decimals)."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn uniBTC held by the caller. This does not return wrapped BTC; use the Redeem contract to unstake."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x047D41F2544B7F63A8e991aF2068a363d210d6Da",
+      "name": "uniBTC Vault (Ethereum, mint)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake an allowed wrapped BTC token and receive uniBTC 1 to 1. Arguments: the token address (for example WBTC 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599) and the amount in the token's smallest unit. Approve the Vault for the amount first. Reverts if the token is not on the allowed list or minting is paused. Check caps(token) for the limit."
+        },
+        {
+          "signature": "allowedTokenList(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a token is accepted for minting uniBTC on this chain."
+        },
+        {
+          "signature": "caps(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Maximum amount of a token the Vault accepts, in its smallest unit."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting through the Vault is paused."
+        },
+        {
+          "signature": "paused(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting with a specific token is paused."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xAA732c9c110A84d090a72da230eAe1E779f89246",
+      "name": "uniBTC Redeem (Ethereum, unstake)",
+      "role": "exchange",
+      "proxy": true,
+      "source": "https://sourcify.dev/server/v2/contract/1/0xAA732c9c110A84d090a72da230eAe1E779f89246?fields=abi,proxyResolution",
+      "keyFunctions": [
+        {
+          "signature": "createDelayedRedeem(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start an unstake. Arguments: the wrapped BTC token to receive (WBTC on Ethereum) and the uniBTC amount in wei. Approve this contract for the uniBTC amount first. Subject to the per-token daily cap, the fee rate, and the blacklist. The docs describe a delay of about 8 days before the wrapped BTC can be claimed."
+        },
+        {
+          "signature": "getUserDelayedRedeems(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "All delayed redeem requests for a user. Use it to find request indexes."
+        },
+        {
+          "signature": "getClaimableUserDelayedRedeems(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Delayed redeem requests for a user that are ready to claim now."
+        },
+        {
+          "signature": "canClaimDelayedRedeem(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when the delayed redeem at a given index for a user can be claimed. Arguments: user and index."
+        },
+        {
+          "signature": "claimDelayedRedeems(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim up to the given number of matured delayed redeems for the caller, sending the wrapped BTC to the caller. Argument: maximum number of redeems to claim."
+        },
+        {
+          "signature": "getCurrentCap(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Remaining daily unstake capacity for a wrapped BTC token. Check it before sizing an unstake, since requests above the cap are rejected."
+        },
+        {
+          "signature": "redeemFeeRate()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current withdrawal fee rate. The docs state 0.5 percent at the last update."
+        },
+        {
+          "signature": "redeemDelay()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current delay in seconds before a delayed redeem can be claimed."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x93919784C523f39CACaa98Ee0a9d96c3F32b593e",
+      "name": "uniBTC token (Base)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a uniBTC amount in wei on Base."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "uniBTC balance of an address on Base, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send uniBTC on Base. Amount in wei."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9f283B0401d9698e86097fdC44820BcBE5DcfeFb",
+      "name": "uniBTC Vault (Base, mint)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake an allowed wrapped BTC token on Base and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+        },
+        {
+          "signature": "allowedTokenList(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a token is accepted for minting uniBTC on Base."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting through the Base Vault is paused."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x6B2a01A5f79dEb4c2f3c0eDa7b01DF456FbD726a",
+      "name": "uniBTC token (Arbitrum)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a uniBTC amount in wei on Arbitrum."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "uniBTC balance of an address on Arbitrum, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send uniBTC on Arbitrum. Amount in wei."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x84E5C854A7fF9F49c888d69DECa578D406C26800",
+      "name": "uniBTC Vault (Arbitrum, mint)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake an allowed wrapped BTC token on Arbitrum and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+        },
+        {
+          "signature": "allowedTokenList(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a token is accepted for minting uniBTC on Arbitrum."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting through the Arbitrum Vault is paused."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x6B2a01A5f79dEb4c2f3c0eDa7b01DF456FbD726a",
+      "name": "uniBTC token (BNB Chain)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender for a uniBTC amount in wei on BNB Chain."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "uniBTC balance of an address on BNB Chain, 18 decimals."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send uniBTC on BNB Chain. Amount in wei."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x84E5C854A7fF9F49c888d69DECa578D406C26800",
+      "name": "uniBTC Vault (BNB Chain, mint)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+      "keyFunctions": [
+        {
+          "signature": "mint(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake an allowed wrapped BTC token on BNB Chain and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+        },
+        {
+          "signature": "allowedTokenList(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a token is accepted for minting uniBTC on BNB Chain."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when minting through the BNB Chain Vault is paused."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake-btc",
+      "description": "Mint uniBTC from wrapped BTC",
+      "how": "approve the Vault on the chain (Ethereum 0x047D41F2544B7F63A8e991aF2068a363d210d6Da, Base 0x9f283B0401d9698e86097fdC44820BcBE5DcfeFb, Arbitrum or BNB Chain 0x84E5C854A7fF9F49c888d69DECa578D406C26800) for the wrapped BTC amount, then call mint(tokenAddress, amount). You receive uniBTC 1 to 1. Check allowedTokenList and paused first."
+    },
+    {
+      "name": "unstake-btc",
+      "description": "Unstake uniBTC for wrapped BTC on Ethereum",
+      "how": "check getCurrentCap(WBTC) and redeemFeeRate(); approve the Redeem contract (0xAA732c9c110A84d090a72da230eAe1E779f89246) for the uniBTC amount; call createDelayedRedeem(WBTC, amount). After the delay (about 8 days per the docs), call claimDelayedRedeems(n) or wait for canClaimDelayedRedeem to return true."
+    },
+    {
+      "name": "check-unstake-status",
+      "description": "See pending unstake requests",
+      "how": "getUserDelayedRedeems(user) lists requests, and getClaimableUserDelayedRedeems(user) lists the ones ready to claim."
+    }
+  ],
+  "risks": [
+    "Unstaking is slow. The docs describe about 8 days before wrapped BTC can be claimed, and the unstake contract has a daily cap per token that can reject large requests.",
+    "The docs list the unstake function as still under development and open on Ethereum only, with WBTC as the only withdrawal asset. Other networks may not support unstaking yet.",
+    "A withdrawal fee applies (0.5 percent at the last docs update). Check redeemFeeRate before unstaking.",
+    "Addresses on the Redeem blacklist cannot withdraw. Bedrock can add addresses to the blacklist.",
+    "uniBTC is 1 to 1 with the wrapped BTC it was minted from, but the peg depends on the custody of that wrapped BTC and on the Vault and bridge contracts. Bridged copies on other chains depend on bridge security.",
+    "Bedrock contracts are upgradeable proxies with a ProxyAdmin, so the implementations can change."
+  ],
+  "notes": "Addresses come from the official Bedrock uniBTC GitHub deployments folder (deployments/ethereum.md, base.md, arbitrum.md, bsc.md) and the Bedrock docs page Smart Contracts / uniBTC. On-chain checks: each uniBTC token and Vault address has code on its chain, and the EIP-1967 implementation slot is set for each proxy. The Ethereum uniBTC, Vault and Redeem functions were matched to their implementation bytecode (selectors present). The uniBTC and Vault ABIs come from the uniBTC ABI document in the same GitHub repo. The Redeem ABI comes from its verified Sourcify entry; its implementation was not checked against the docs in full. DefiLlama lists 18 chains for uniBTC, including Hemi, TAC, Taiko, Bitlayer, BOB, Bitcoin, Mantle, Optimism, ZetaChain, Mode, Berachain, BSquared, Merlin, RSK, and Binance. Only Ethereum, Base, Arbitrum and BNB Chain are covered here. The Optimism, Mantle and other chains are in the same GitHub folder and can be added. Solana and Aptos token ids appear in the same file and are not covered.",
+  "sources": [
+    "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+    "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+    "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+    "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+    "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/abis.md",
+    "https://docs.bedrock.technology/security/smart-contracts/unibtc.md",
+    "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc/unstaking.md",
+    "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc/unstaking/step-by-step-to-unstake-unibtc.md",
+    "https://sourcify.dev/server/v2/contract/1/0xAA732c9c110A84d090a72da230eAe1E779f89246?fields=abi,proxyResolution",
+    "https://api.llama.fi/protocol/bedrock-unibtc"
+  ],
+  "researchedAt": "2026-11-28"
+}

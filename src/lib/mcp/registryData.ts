@@ -3,6 +3,223 @@ import type { ProtocolEntry } from './registry';
 
 export const PROTOCOLS: ProtocolEntry[] = [
  {
+  "slug": "3jane-lending",
+  "name": "3Jane Lending",
+  "category": "Uncollateralized Lending",
+  "description": "Credit based money market on Ethereum. Supply USDC to earn yield through the senior tranche (USD3) and junior tranche (sUSD3), or borrow USDC on a credit line set by underwriting. The Helper contract takes USDC directly.",
+  "website": "https://www.3jane.xyz",
+  "docs": "https://docs.3jane.xyz",
+  "defillama": "https://defillama.com/protocol/3jane-lending",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x82736F81A56935c8429ADdbDa4aEBec737444505",
+    "name": "Helper (USDC in and out, USD3 and sUSD3 deposits, credit line draws)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://docs.3jane.xyz/developers/addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit USDC into USD3. Arguments: assets (USDC amount, 6 decimals), receiver, hop (true also stakes the USD3 into sUSD3 for the receiver, and the receiver must be whitelisted). Approve the Helper to spend the USDC first."
+     },
+     {
+      "signature": "redeem(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem USD3 shares for USDC. Arguments: shares, receiver. Approve the Helper for your USD3 shares first, because it redeems them on your behalf."
+     },
+     {
+      "signature": "borrow((address,address,address,address,uint256),uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Draw USDC on your credit line. Arguments: MarketParams tuple (loanToken, collateralToken, oracle, irm, lltv) and assets. Returns the USDC received and the borrow shares. Only accounts with a credit line can borrow."
+     },
+     {
+      "signature": "repay((address,address,address,address,uint256),uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay credit line debt in USDC. Arguments: MarketParams tuple, assets, onBehalf, data (empty bytes). Approve the Helper to spend the USDC first."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x056B269Eb1f75477a8666ae8C7fE01b64dD55eCc",
+    "name": "USD3 (senior tranche, ERC-4626)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.3jane.xyz/developers/addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit waEthUSDC (the wrapped USDC the strategy uses) and receive USD3 shares. Arguments: assets, receiver. Most users deposit USDC through the Helper instead."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem USD3 shares for waEthUSDC. Arguments: shares, receiver, owner. Redemption conditions vary, so check the FAQ first."
+     },
+     {
+      "signature": "redeem(uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as the three argument redeem, with maxLoss, the largest loss in basis points you accept."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact waEthUSDC amount. Arguments: assets, receiver, owner."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xf689555121e529Ff0463e191F9Bd9d1E496164a7",
+    "name": "sUSD3 (junior tranche, ERC-4626)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.3jane.xyz/developers/addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake USD3 shares into the junior tranche. Arguments: assets (USD3 amount), receiver. Approve sUSD3 to spend your USD3 first."
+     },
+     {
+      "signature": "startCooldown(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start the cooldown on sUSD3 shares before they can be withdrawn. Argument: shares. Check cooldownDuration and getCooldownStatus."
+     },
+     {
+      "signature": "cancelCooldown()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel an active cooldown."
+     },
+     {
+      "signature": "getCooldownStatus(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Cooldown state for an address: three values. See the source for their meaning."
+     },
+     {
+      "signature": "redeem(uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem sUSD3 shares for USD3. Arguments: shares, receiver, owner, maxLoss (basis points). Check the cooldown first."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xDe6e08ac208088cc62812Ba30608D852c6B0EcBc",
+    "name": "MorphoCredit (core money market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://docs.3jane.xyz/developers/addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "supply((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply waEthUSDC to a market. Arguments: MarketParams tuple (loanToken, collateralToken, oracle, irm, lltv), assets, shares (use 0 when passing assets), onBehalf, data (empty bytes)."
+     },
+     {
+      "signature": "withdraw((address,address,address,address,uint256),uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied position. Arguments: MarketParams tuple, assets, shares, onBehalf, receiver."
+     },
+     {
+      "signature": "borrow((address,address,address,address,uint256),uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow against your credit line. Arguments: MarketParams tuple, assets, shares, onBehalf, receiver. Only accounts with a credit line can borrow."
+     },
+     {
+      "signature": "repay((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay borrowed waEthUSDC. Arguments: MarketParams tuple, assets, shares, onBehalf, data. Approve the contract for the amount first."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply-usdc",
+    "description": "Deposit USDC into USD3",
+    "how": "approve the Helper for the USDC, then Helper.deposit(amount, receiver, false); minimum deposit is 1,000 USDC"
+   },
+   {
+    "name": "stake-usd3",
+    "description": "Stake USD3 into the junior tranche",
+    "how": "approve sUSD3 for your USD3, then sUSD3.deposit(shares, receiver)"
+   },
+   {
+    "name": "redeem-usd3",
+    "description": "Redeem USD3 for USDC",
+    "how": "approve the Helper for your USD3 shares, then Helper.redeem(shares, receiver)"
+   },
+   {
+    "name": "unstake-susd3",
+    "description": "Withdraw from sUSD3",
+    "how": "sUSD3.startCooldown(shares), wait for the cooldown, then sUSD3.redeem(shares, receiver, owner, maxLoss)"
+   },
+   {
+    "name": "borrow-usdc",
+    "description": "Draw USDC on a credit line",
+    "how": "only with a credit line: Helper.borrow(marketParams, assets)"
+   },
+   {
+    "name": "repay-usdc",
+    "description": "Repay credit line debt",
+    "how": "approve the Helper for USDC, then Helper.repay(marketParams, assets, onBehalf, 0x)"
+   }
+  ],
+  "risks": [
+   "Loans are underwritten off chain and drawn on credit lines. Defaults reduce the value backing the tranches.",
+   "Redemptions are not always instant. USD3 and sUSD3 have their own conditions, and sUSD3 uses a cooldown and a withdrawal window.",
+   "sUSD3 is the junior tranche. Read the loss distribution docs to see how losses are split between the tranches before choosing one.",
+   "USD3 and sUSD3 are Yearn-style strategies that hold waEthUSDC (Aave-wrapped USDC), so the Aave wrapper is part of the risk.",
+   "Contracts are upgradeable proxies. Upgrades go through timelocks (24 hour for parameters, 7 day for upgrades) and a multisig.",
+   "Some paths are allowlisted. The Helper requires a whitelisted receiver for the hop path into sUSD3."
+  ],
+  "notes": "Ethereum mainnet only. Core addresses come from the 3Jane addresses page. USD3, sUSD3 and MorphoCredit are proxies, so their ABIs were read from the implementation contracts on Sourcify. The Helper is verified on Sourcify. sUSD3 itself is not verified, so its functions come from the implementation ABI. The Helper's wrap step uses waEthUSDC, which is not listed as a contract here. The Liquity-style LCC facility vaults, the LCC helpers and oracles, CreditLine, ProtocolConfig, and the Rewards Distributor are on the same page but not listed.",
+  "sources": [
+   "https://docs.3jane.xyz/developers/addresses.md",
+   "https://docs.3jane.xyz/llms.txt",
+   "https://docs.3jane.xyz/usd3-susd3/supply-usdc.md",
+   "https://sourcify.dev/server/v2/contract/1/0x82736F81A56935c8429ADdbDa4aEBec737444505?fields=sources",
+   "https://sourcify.dev/server/v2/contract/1/0x82736F81A56935c8429ADdbDa4aEBec737444505?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xd1f1c3f485063712873285bf4ef25ab068f13893?fields=sources",
+   "https://sourcify.dev/server/v2/contract/1/0xb326c390a607b4317a1d205dff4afb1a42ca7157?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x6093d95f6c102163d19f5681e7d84997060bbaed?fields=abi",
+   "https://ethereum-rpc.publicnode.com",
+   "https://api.llama.fi/protocol/3jane-lending"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "aave-horizon-rwa",
   "name": "Aave Horizon RWA",
   "category": "Lending",
@@ -138,6 +355,252 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://defillama.com/protocol/aave-horizon-rwa",
    "https://aave.com/docs/aave-v3/horizon",
    "https://aave.com/docs/aave-v3/getting-started/graphql"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "aave-v2",
+  "name": "Aave V2",
+  "category": "Lending",
+  "description": "The previous generation Aave lending market, still holding funds on Ethereum, Avalanche and Polygon. An agent can supply assets to earn aTokens, withdraw them, borrow against collateral and repay debt. New activity is better done on Aave V3.",
+  "website": "https://aave.com",
+  "docs": "https://docs.aave.com",
+  "defillama": "https://defillama.com/protocol/aave-v2",
+  "chains": [
+   "ethereum",
+   "avalanche",
+   "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7d2768dE32b0b80b7a3454c06BdAc94A69DDc7A9",
+    "name": "LendingPool (Ethereum main market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply an asset and receive aTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), recipient. Reverts if the health factor would drop below 1 while the caller has debt."
+     },
+     {
+      "signature": "borrow(address,uint256,uint256,uint16,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (1 for stable, 2 for variable), referralCode, onBehalfOf. Stable mode is only available on reserves where it is enabled. Reverts if the health factor would fall below 1."
+     },
+     {
+      "signature": "repay(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (1 stable, 2 variable), onBehalfOf. Approve the Pool for the amount first."
+     },
+     {
+      "signature": "setUserUseReserveAsCollateral(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the caller's health factor below 1."
+     },
+     {
+      "signature": "swapBorrowRateMode(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Switch an existing borrow between stable (1) and variable (2) rate. Arguments: asset, current rate mode (1 or 2) of the debt being switched."
+     },
+     {
+      "signature": "getUserAccountData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns totalCollateralETH, totalDebtETH, availableBorrowsETH, currentLiquidationThreshold, ltv and healthFactor for a user. Values are in ETH with 18 decimals. healthFactor below 1e18 means liquidatable."
+     },
+     {
+      "signature": "getReserveData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Reserve state for an asset: liquidity and borrow rates, indexes, and the aToken, stable debt token and variable debt token addresses."
+     },
+     {
+      "signature": "getReservesList()",
+      "kind": "read",
+      "payable": false,
+      "description": "List of all reserve asset addresses in the market."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x057835Ad21a177dbdd3090bB1CAE03EaCF78Fc6d",
+    "name": "AaveProtocolDataProvider (Ethereum)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+    "keyFunctions": [
+     {
+      "signature": "getAllReservesTokens()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns symbol and address pairs for every reserve. Use it to map symbols to token addresses."
+     },
+     {
+      "signature": "getUserReserveData(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's supplied and borrowed balances for one asset. Arguments: asset, user."
+     },
+     {
+      "signature": "getReserveConfigurationData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Risk parameters for an asset: LTV, liquidation threshold, decimals, and whether it is active, frozen or borrowing enabled."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x4F01AeD16D97E3aB5ab2B501154DC9bb0F1A5A2C",
+    "name": "LendingPool (Avalanche main market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Avalanche.sol",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply an asset on Avalanche and receive aTokens. Arguments: asset, amount, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied asset on Avalanche. Arguments: asset, amount (type(uint256).max for full balance), recipient."
+     },
+     {
+      "signature": "borrow(address,uint256,uint256,uint16,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow on Avalanche. Arguments: asset, amount, interestRateMode (1 stable, 2 variable), referralCode, onBehalfOf."
+     },
+     {
+      "signature": "repay(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt on Avalanche. Arguments: asset, amount, interestRateMode, onBehalfOf. Approve the Pool for the amount first."
+     },
+     {
+      "signature": "getUserAccountData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral, debt, borrow capacity and health factor for a user on the Avalanche market. Values use the market's base currency with 18 decimals. healthFactor below 1e18 means liquidatable."
+     }
+    ]
+   },
+   {
+    "chain": "polygon",
+    "chainId": 137,
+    "address": "0x8dFf5E27EA6b7AC08EbFdf9eB090F32ee9a30fcf",
+    "name": "LendingPool (Polygon main market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Polygon.sol",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply an asset on Polygon and receive aTokens. Arguments: asset, amount, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied asset on Polygon. Arguments: asset, amount (type(uint256).max for full balance), recipient."
+     },
+     {
+      "signature": "borrow(address,uint256,uint256,uint16,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow on Polygon. Arguments: asset, amount, interestRateMode (1 stable, 2 variable), referralCode, onBehalfOf."
+     },
+     {
+      "signature": "repay(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt on Polygon. Arguments: asset, amount, interestRateMode, onBehalfOf. Approve the Pool for the amount first."
+     },
+     {
+      "signature": "getUserAccountData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral, debt, borrow capacity and health factor for a user on the Polygon market. Values use the market's base currency with 18 decimals. healthFactor below 1e18 means liquidatable."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply",
+    "description": "Deposit an asset to earn interest",
+    "how": "approve the Pool for the amount, then Pool.deposit(asset, amount, onBehalfOf, 0); aTokens are minted to onBehalfOf"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw a supplied asset",
+    "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw the full balance"
+   },
+   {
+    "name": "borrow",
+    "description": "Borrow against collateral",
+    "how": "check getUserAccountData(user).healthFactor first, then Pool.borrow(asset, amount, 2, 0, onBehalfOf) for variable rate (or 1 for stable where enabled)"
+   },
+   {
+    "name": "repay",
+    "description": "Repay a borrow",
+    "how": "approve the Pool for the amount, then Pool.repay(asset, amount, rateMode, onBehalfOf); use type(uint256).max to clear the debt"
+   },
+   {
+    "name": "toggle-collateral",
+    "description": "Enable or disable a supplied asset as collateral",
+    "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+   },
+   {
+    "name": "check-position",
+    "description": "Read collateral, debt and health factor",
+    "how": "Pool.getUserAccountData(user); healthFactor below 1e18 means liquidatable"
+   }
+  ],
+  "risks": [
+   "Aave V2 is the legacy market. Aave points new users to V3, and V2 receives fewer updates. Check the Aave announcements before using it.",
+   "Positions can be liquidated if the health factor falls below 1. Keep a margin above 1 and check it after each borrow or price move.",
+   "Stable rate borrowing exists on V2 but is only available on some reserves. Check the reserve configuration first.",
+   "Aave governance and its guardians can freeze reserves or pause the market.",
+   "The Pool is an upgradeable proxy. Its implementation can change through governance."
+  ],
+  "notes": "Addresses come from Aave's bgd-labs address book (AaveV2Ethereum.sol, AaveV2Avalanche.sol, AaveV2Polygon.sol), which links each address to its block explorer page. On Ethereum, the pool proxy, its implementation (0x02D84abD89Ee9DB409572f19B6e1596c301F3c81, verified on Sourcify, source of the function signatures above) and the data provider were checked on chain. The Avalanche and Polygon pool proxies and data providers have code on chain, but their implementations were not checked on Sourcify, so their function lists assume the same V2 interface as Ethereum. The pool proxies are upgradeable, so read the current Pool from the LendingPoolAddressesProvider (Ethereum 0xB53C1a33016B2DC2fF3653530bfF1848a515c8c5, Avalanche 0xb6A86025F0FE1862B372cb0ca18CE3EDe02A318f, Polygon 0xd05e3E715d945B59290df0ae8eF85c1BdB684744) if you need to confirm the address at run time.",
+  "sources": [
+   "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Ethereum.sol",
+   "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Avalanche.sol",
+   "https://raw.githubusercontent.com/bgd-labs/aave-address-book/main/src/AaveV2Polygon.sol",
+   "https://github.com/bgd-labs/aave-address-book",
+   "https://sourcify.dev/server/v2/contract/1/0x02D84abD89Ee9DB409572f19B6e1596c301F3c81?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x057835Ad21a177dbdd3090bB1CAE03EaCF78Fc6d?fields=abi",
+   "https://aave.com/docs",
+   "https://api.llama.fi/protocol/aave-v2"
   ],
   "researchedAt": "2026-11-28"
  },
@@ -1890,6 +2353,697 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "aera-v3",
+  "name": "Aera V3",
+  "category": "Onchain Capital Allocator",
+  "description": "Aera V3 vaults are onchain treasury vaults run by a curator under guardian controls. Depositors enter and exit a vault with a supported token through its provisioner. An agent can read vault state, and deposit or withdraw through enter and exit.",
+  "website": "https://www.aera.finance",
+  "docs": "https://docs.gauntlet.xyz/guides/concepts/supported-protocols/aera-v3/overview",
+  "defillama": "https://defillama.com/protocol/aera-v3",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3bd9248048df95Db4fBD748C6CD99C1bAa40bAD0",
+    "name": "gtUSDa vault (Aera V3)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+    "keyFunctions": [
+     {
+      "signature": "enter(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "exit(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "provisioner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the provisioner that handles enter and exit."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault share balance of an account. Argument: account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total vault shares in circulation."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Decimals of the vault share token."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x000000000001CdB57E58Fa75Fe420a0f4D6640D5",
+    "name": "gtUSDa vault (Aera V3)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+    "keyFunctions": [
+     {
+      "signature": "enter(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "exit(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "provisioner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the provisioner that handles enter and exit."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault share balance of an account. Argument: account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total vault shares in circulation."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Decimals of the vault share token."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x000000001DC8bd45d7E7829fb1c969cbe4D0D1eC",
+    "name": "gtUSDa vault (Aera V3)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+    "keyFunctions": [
+     {
+      "signature": "enter(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit a token into the vault through the provisioner. Arguments: sender, token (the token deposited), tokenAmount (amount in the token smallest unit), unitsAmount (vault units for the deposit, as the provisioner defines them), recipient (receives the vault shares). Approve the token first if the provisioner pulls it. Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "exit(address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a token from the vault through the provisioner. Arguments: sender, token, tokenAmount, unitsAmount, recipient (receives the token). Check Aera docs for the exact unitsAmount rules before calling."
+     },
+     {
+      "signature": "provisioner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the provisioner that handles enter and exit."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault share balance of an account. Argument: account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total vault shares in circulation."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Decimals of the vault share token."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+    "name": "Multi Depositor vault factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+    "keyFunctions": [
+     {
+      "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+    "name": "Multi Depositor vault factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+    "keyFunctions": [
+     {
+      "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xd1883062629157Ff6Eae51ca355aCA4f52d2BD4E",
+    "name": "Multi Depositor vault factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+    "keyFunctions": [
+     {
+      "signature": "create(bytes32,string,(string,string),(address,address,address,address),(address,address,address),address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a new multi depositor vault. Arguments: salt, description, ERC-20 name and symbol tuple, base vault parameters, fee vault parameters, beforeTransferHook address, expectedVaultAddress. Used by the vault operator, not depositors."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8f1FdB45160234d6E7e3653F5Af8e09A2Ce25AEb",
+    "name": "Single Depositor vault factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+    "keyFunctions": [
+     {
+      "signature": "create(bytes32,string,(address,address,address,address),(address,address,address),address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a single depositor vault for one depositor. Arguments: salt, description, base vault parameters, single depositor parameters, expectedVaultAddress. Used by the vault operator."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit a supported token into a vault",
+    "how": "approve the token if the provisioner pulls it, then vault.enter(sender, token, tokenAmount, unitsAmount, recipient); read the rules in Aera docs first"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw a token from a vault",
+    "how": "vault.exit(sender, token, tokenAmount, unitsAmount, recipient)"
+   },
+   {
+    "name": "check-position",
+    "description": "Read a share balance",
+    "how": "vault.balanceOf(account) and vault.totalSupply()"
+   }
+  ],
+  "risks": [
+   "Vaults are managed by a curator and guardians. Their strategies can lose value.",
+   "Guardians can pause the vault and change hooks and submit rules, so the same call may fail later.",
+   "Some vaults use whitelist checks (the gtUSDa vault exposes a WHITELIST contract), so unapproved callers can be refused.",
+   "Factories can have several versions per chain. Check which factory created a vault with Gauntlet before trusting it."
+  ],
+  "notes": "Vault addresses come from Gauntlet deployed vaults page (gtUSDa on Ethereum, Base and Arbitrum). Vault key functions come from the verified ABI on each chain. Factory addresses come from Gauntlet factory reference; the Base Vault factory (0x1A8E10A9503e747Aeb81DA5941bCDa6C6a9741B9) has bytecode but no verified ABI, so it is omitted. The Gauntlet page lists other vaults (gpAAFalconX, gpSyrupUSDC, gtBTC, gtUSCC on Ethereum, and gtUSDa on Optimism) whose vault type and ABI were not checked, so they are omitted. Optimism is not covered here. The Aera organization GitHub repo was not found, so no source code link is given for the vault ABI.",
+  "sources": [
+   "https://docs.gauntlet.xyz/contract-reference/deployed-vaults",
+   "https://docs.gauntlet.xyz/contract-reference/factory-addresses",
+   "https://docs.gauntlet.xyz/guides/concepts/supported-protocols/aera-v3/overview",
+   "https://api.llama.fi/protocol/aera-v3",
+   "https://sourcify.dev/server/v2/contract/1/0x3bd9248048df95Db4fBD748C6CD99C1bAa40bAD0",
+   "https://sourcify.dev/server/v2/contract/1/0x29722cC9a1cACff4a15914F9bC274B46F3b90B4F",
+   "https://sourcify.dev/server/v2/contract/42161/0xd1883062629157Ff6Eae51ca355aCA4f52d2BD4E"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "aero",
+  "name": "Aero",
+  "category": "Dexs",
+  "description": "Aero is the merged successor of Aerodrome (Base) and Velodrome (Optimism). It runs a classic v2 AMM with volatile and stable pools, and Slipstream, a concentrated liquidity AMM. An agent can swap, add or remove liquidity, and open, adjust or close Slipstream position NFTs on Base and Optimism.",
+  "website": "https://aero.xyz",
+  "docs": "https://aero.xyz",
+  "defillama": "https://defillama.com/protocol/aero-slipstream",
+  "chains": [
+   "base",
+   "robinhood",
+   "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+    "name": "Aero CL NonfungiblePositionManager (current)",
+    "role": "position-manager",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": [
+     {
+      "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+      "kind": "write",
+      "payable": false,
+      "description": "Open a concentrated liquidity position: (token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 0). Approve both tokens first."
+     },
+     {
+      "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Add to a position: (tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline)."
+     },
+     {
+      "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove liquidity: (tokenId, liquidity, amount0Min, amount1Min, deadline); then collect."
+     },
+     {
+      "signature": "collect((uint256,address,uint128,uint128))",
+      "kind": "write",
+      "payable": false,
+      "description": "Collect fees and removed tokens: (tokenId, recipient, amount0Max, amount1Max)."
+     },
+     {
+      "signature": "positions(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's tokens, tick spacing, range and liquidity."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x9CB220581b91b0C83223012FE69688b92aD07a76",
+    "name": "Aero CL pool factory (current)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": [
+     {
+      "signature": "getPool(address,address,int24)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool for (tokenA, tokenB, tickSpacing)."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x4857DB576eE0e45F10525eC59527BfD10beeC60b",
+    "name": "Aero CL NonfungiblePositionManager (current)",
+    "role": "position-manager",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": [
+     {
+      "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+      "kind": "write",
+      "payable": false,
+      "description": "Open a concentrated liquidity position: (token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 0). Approve both tokens first."
+     },
+     {
+      "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Add to a position: (tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline)."
+     },
+     {
+      "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove liquidity: (tokenId, liquidity, amount0Min, amount1Min, deadline); then collect."
+     },
+     {
+      "signature": "collect((uint256,address,uint128,uint128))",
+      "kind": "write",
+      "payable": false,
+      "description": "Collect fees and removed tokens: (tokenId, recipient, amount0Max, amount1Max)."
+     },
+     {
+      "signature": "positions(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's tokens, tick spacing, range and liquidity."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xc63d7338c178e805c544B8f897066bD3BBcBE136",
+    "name": "Aero CL pool factory (current)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": [
+     {
+      "signature": "getPool(address,address,int24)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool for (tokenA, tokenB, tickSpacing)."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x3f5bF3EdAc59d650D8fDf9657a71F2f904A3a4Ee",
+    "name": "AERO token (since the 2026-10-22 launch)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xBF7977E1521e9a3032bf7243Ee4712f311f13915",
+    "name": "sAERO escrow (staked AERO positions as NFTs)",
+    "role": "staking",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x49d7d4f17Ec56Ef8fA04E464AF5D1A4942CC31e6",
+    "name": "Aero root voter (allocate sAERO votes)",
+    "role": "voter",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x382409fad8503FbCdbB27A4211551fa03e884078",
+    "name": "Aero leaf voter (gauges, same address on every Aero chain)",
+    "role": "voter",
+    "proxy": false,
+    "source": "https://github.com/Dromos-Labs/metadex-public/tree/main/deployment-addresses",
+    "keyFunctions": [
+     {
+      "signature": "gauges(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The gauge for a pool."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x698Cb2b6dd822994581fEa6eA4Fc755d1363A92F",
+    "name": "Slipstream SwapRouter (Aerodrome/Velodrome, before the Aero merger)",
+    "role": "router",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "exactInputSingle((address,address,int24,address,uint256,uint256,uint256,uint160))",
+      "kind": "write",
+      "payable": true,
+      "description": "Exact-in swap on one Slipstream pool. Tuple fields in order: tokenIn, tokenOut, tickSpacing (selects the pool, not a fee tier), recipient, deadline (unix seconds), amountIn, amountOutMinimum (slippage guard), sqrtPriceLimitX96 (0 for no price limit). Approve the router for amountIn first."
+     },
+     {
+      "signature": "exactInput((bytes,address,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Exact-in multi-hop swap. Tuple fields: path (packed token addresses and tick spacings), recipient, deadline, amountIn, amountOutMinimum. Approve the router for amountIn first."
+     },
+     {
+      "signature": "multicall(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several router calls in one transaction. Each array element is the calldata of another function on this router."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the Slipstream pool factory this router uses."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53",
+    "name": "Slipstream NonfungiblePositionManager (Aerodrome/Velodrome, before the Aero merger)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a concentrated liquidity position and mint its NFT to the recipient. Tuple fields in order: token0, token1, tickSpacing, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline, sqrtPriceX96 (only used if the pool must be created first, pass 0 otherwise). Approve the manager for both tokens first."
+     },
+     {
+      "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Tuple fields: tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline. Approve the manager for both tokens first."
+     },
+     {
+      "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity from a position. Tuple fields: tokenId, liquidity, amount0Min, amount1Min, deadline. The removed tokens stay owed to the position until collect is called."
+     },
+     {
+      "signature": "collect((uint256,address,uint128,uint128))",
+      "kind": "write",
+      "payable": true,
+      "description": "Withdraw owed tokens and collected fees. Tuple fields: tokenId, recipient, amount0Max, amount1Max. Pass the maximum uint128 value for both amounts to collect everything."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Delete a position NFT. Only call it after all liquidity is removed and collected."
+     },
+     {
+      "signature": "positions(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Position data for a tokenId: nonce, operator, token0, token1, tickSpacing, tickLower, tickUpper, liquidity, fee growth inside for both tokens, and tokens owed for both tokens."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the Slipstream pool factory this manager uses."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xf8f2eB4940CFE7d13603DDDD87f123820Fc061Ef",
+    "name": "Slipstream PoolFactory (latest Gauges V3 deployment) (Aerodrome/Velodrome, before the Aero merger)",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "getPool(address,address,int24)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a token pair and tick spacing. Returns the zero address if that pool does not exist."
+     },
+     {
+      "signature": "tickSpacings()",
+      "kind": "read",
+      "payable": false,
+      "description": "List of tick spacings this factory supports. Each pool is identified by its pair plus one of these spacings."
+     },
+     {
+      "signature": "createPool(address,address,int24,uint160)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a pool for a pair and tick spacing with an initial sqrt price. Most agents do not need this, since positions can be opened on pools that already exist."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43",
+    "name": "v2 Router (volatile and stable pools) (Aerodrome/Velodrome, before the Aero merger)",
+    "role": "router",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/aerodrome-finance/contracts/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "swapExactTokensForTokens(uint256,uint256,(address,address,bool,address)[],address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap an exact input amount along a route. Arguments: amountIn, amountOutMin (slippage guard), routes (each hop: from, to, stable flag, pool factory; the router's defaultFactory() is the usual factory), to (recipient), deadline. Approve the router for amountIn first."
+     },
+     {
+      "signature": "addLiquidity(address,address,bool,uint256,uint256,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add liquidity to a v2 pool. Arguments: tokenA, tokenB, stable (true for the stable pool, false for the volatile pool), amountADesired, amountBDesired, amountAMin, amountBMin, to (receives LP tokens), deadline. Approve both tokens first."
+     },
+     {
+      "signature": "removeLiquidity(address,address,bool,uint256,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn LP tokens for the two underlying tokens. Arguments: tokenA, tokenB, stable, liquidity (LP amount), amountAMin, amountBMin, to, deadline. Approve the router for the LP token first."
+     },
+     {
+      "signature": "getAmountsOut(uint256,(address,address,bool,address)[])",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a swap along a route before executing it. Returns one amount per hop, input first and output last."
+     },
+     {
+      "signature": "poolFor(address,address,bool,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a token pair, stable flag and factory."
+     },
+     {
+      "signature": "defaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The default v2 pool factory used by the router."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0xa062aE8A9c5e11aaA026fc2670B0D65cCc8B2858",
+    "name": "v2 Router on Optimism (from the Velodrome deployment list) (Aerodrome/Velodrome, before the Aero merger)",
+    "role": "router",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/velodrome-finance/contracts/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "swapExactTokensForTokens(uint256,uint256,(address,address,bool,address)[],address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap an exact input amount along a route. Arguments: amountIn, amountOutMin (slippage guard), routes (from, to, stable flag, pool factory), to (recipient), deadline. Approve the router for amountIn first."
+     },
+     {
+      "signature": "addLiquidity(address,address,bool,uint256,uint256,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add liquidity to a v2 pool. Arguments: tokenA, tokenB, stable, amountADesired, amountBDesired, amountAMin, amountBMin, to, deadline. Approve both tokens first."
+     },
+     {
+      "signature": "removeLiquidity(address,address,bool,uint256,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn LP tokens for the two underlying tokens. Arguments: tokenA, tokenB, stable, liquidity, amountAMin, amountBMin, to, deadline. Approve the router for the LP token first."
+     },
+     {
+      "signature": "getAmountsOut(uint256,(address,address,bool,address)[])",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a swap along a route. Returns one amount per hop, input first."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "swap-concentrated",
+    "description": "Swap on a Slipstream pool",
+    "how": "approve SwapRouter for amountIn, then SwapRouter.exactInputSingle(tokenIn, tokenOut, tickSpacing, recipient, deadline, amountIn, amountOutMinimum, 0). Pick the tickSpacing of the pool you want."
+   },
+   {
+    "name": "open-concentrated-position",
+    "description": "Open a Slipstream position",
+    "how": "approve NonfungiblePositionManager for both tokens, then call mint with tickLower and tickUpper around the current tick. The NFT tokenId is returned and sent to recipient."
+   },
+   {
+    "name": "close-concentrated-position",
+    "description": "Remove all liquidity from a Slipstream position",
+    "how": "NonfungiblePositionManager.decreaseLiquidity(tokenId, liquidity, 0, 0, deadline), then collect(tokenId, recipient, max, max), then burn(tokenId) if the position should be deleted. Read liquidity from positions(tokenId)."
+   },
+   {
+    "name": "swap-v2",
+    "description": "Swap on a v2 volatile or stable pool",
+    "how": "approve the Router for amountIn, then Router.swapExactTokensForTokens(amountIn, amountOutMin, routes, to, deadline). Quote first with getAmountsOut(amountIn, routes)."
+   },
+   {
+    "name": "add-liquidity-v2",
+    "description": "Add liquidity to a v2 pool",
+    "how": "approve both tokens for the Router, then Router.addLiquidity(tokenA, tokenB, stable, amountADesired, amountBDesired, amountAMin, amountBMin, to, deadline). LP tokens are minted to `to`."
+   }
+  ],
+  "risks": [
+   "Concentrated positions earn fees only while the price is inside their tick range. Out-of-range positions earn nothing and hold a single token.",
+   "Slipstream has more than one deployment on Base. This entry uses the latest Gauges V3 set from the official README. Pools created under older deployments use older factories and position managers.",
+   "Positions staked in a gauge can pay an early unstake penalty if withdrawn before the pool's minimum stake time, according to the README notes on the V3 gauges.",
+   "The router and manager contracts are upgradeable through governance and the Aero team, and the team can change gauge and fee settings.",
+   "The v2 router takes a stable flag. Calling with the wrong flag routes to a different pool, or to a pool that does not exist, so check the pool address with poolFor first."
+  ],
+  "notes": "Aero is the merged brand of Aerodrome (Base) and Velodrome (Optimism). DefiLlama lists the Slipstream product as aero-slipstream and the combined protocol as aero-protocol (https://defillama.com/protocol/aero-protocol); this entry uses aero-slipstream as its DefiLlama slug. Base contracts come from the aerodrome-finance README tables. The Optimism v2 router comes from the velodrome-finance README, so it may still carry the old naming; it was confirmed on Sourcify and by eth_getCode. Ethereum, Arbitrum, Ink, Unichain and other chains that DefiLlama lists for Aero were not added because no official deployment address was found for them. The Aero docs site (docs.aero.xyz) could not be reached while researching, so the docs field points to the main site. Slipstream quoters (MixedQuoterV3 and Quoter) are not included, but they are listed in the same README for price quotes. Aero (the Aerodrome and Velodrome merger) launched 2026-10-22: new AERO token, sAERO instead of veAERO, a new CL position manager 0x4857...C60b on Base and Robinhood Chain. Old AERO upgrades 1:1 on aero.xyz. BTB's auto-rebalance and Aero Allocator use these contracts.",
+  "sources": [
+   "https://raw.githubusercontent.com/aerodrome-finance/slipstream/main/README.md",
+   "https://raw.githubusercontent.com/aerodrome-finance/contracts/main/README.md",
+   "https://raw.githubusercontent.com/velodrome-finance/contracts/main/README.md",
+   "https://sourcify.dev/server/v2/contract/8453/0x698Cb2b6dd822994581fEa6eA4Fc755d1363A92F?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0xe1f8cd9AC4e4A65F54f38a5CdAfCA44f6dD68b53?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43?fields=abi",
+   "https://sourcify.dev/server/v2/contract/10/0xa062aE8A9c5e11aaA026fc2670B0D65cCc8B2858?fields=abi",
+   "https://api.llama.fi/protocol/aero-slipstream",
+   "https://api.llama.fi/protocol/aero-protocol",
+   "https://aero.xyz/"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "arbitrum-bridge",
   "name": "Arbitrum Bridge",
   "category": "Canonical Bridge",
@@ -2933,6 +4087,299 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "aster-usdf",
+  "name": "Aster USDF",
+  "category": "Stablecoin",
+  "description": "USDF is Aster's dollar stablecoin, minted 1:1 from USDT. asUSDF is the yield-bearing version: stake USDF on Aster Earn to receive asUSDF, whose value rises as yield accrues. An agent can mint USDF, stake or unstake asUSDF, and redeem USDF back to USDT on BNB Chain.",
+  "website": "https://www.asterdex.com/en/usdf",
+  "docs": "https://docs.asterdex.com/usdf-stablecoin/overview",
+  "defillama": "https://defillama.com/protocol/aster-usdf",
+  "chains": [
+   "bsc"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x5A110fC00474038f6c02E89C707D638602EA44B5",
+    "name": "USDF token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender (the USDF minting contract to redeem, or the asUSDF contract to stake) to pull USDF. Required before deposit or requestWithdraw on those contracts."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "USDF balance of an address, in 18 decimals."
+     },
+     {
+      "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Send USDF cross-chain through LayerZero (the token is an OFT). Pass the SendParam struct (destination endpoint id, recipient as bytes32, amount, minimum amount, extra options, compose message, OFT command), a MessagingFee (native fee, LZ token fee) and a refund address. Quote the fee first with quoteSend."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xC271fc70dD9E678ac1AB632f797894fe4BE2C345",
+    "name": "USDF Minting Contract (proxy)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint USDF by depositing USDT at a 1:1 ratio. Argument: USDT amount in the USDT token's base units (check decimals() on BNB Chain). Approve this contract for the USDT first. Fails when USDT deposits are disabled."
+     },
+     {
+      "signature": "requestWithdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start a redemption of USDF for USDT. Argument: USDF amount. A redemption fee of 0.1% applies on Aster. Processing takes 1 to 2 days, up to 7 days for large amounts. Claim the payout with claimWithdraw once processed."
+     },
+     {
+      "signature": "claimWithdraw(uint256[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim finished redemptions. Argument: the list of request IDs to claim."
+     },
+     {
+      "signature": "USDT()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the USDT token used for minting and redeeming."
+     },
+     {
+      "signature": "USDTDepositEnabled()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting USDF from USDT is open."
+     },
+     {
+      "signature": "withdrawEnabled()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when redemptions can be requested."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x917AF46B3C3c6e1Bb7286B9F59637Fb7C65851Fb",
+    "name": "asUSDF token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "asUSDF balance of an address, in 18 decimals. Multiply by the exchange price on the Earn contract to get the USDF value."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xdB57a53C428a9faFcbFefFB6dd80d0f427543695",
+    "name": "asUSDF Earn Contract (proxy)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.asterdex.com/overview/smart-contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake USDF and receive asUSDF. Argument: USDF amount in base units (18 decimals for USDF). Approve this contract for USDF first. Holding asUSDF earns yield through the rising exchange price."
+     },
+     {
+      "signature": "requestWithdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start unstaking asUSDF back to USDF. Argument: amount to unstake. A waiting period of about 2 hours applies before the claim. There is no fee on asUSDF mint or withdrawal, per the FAQ."
+     },
+     {
+      "signature": "claimWithdraw(uint256[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim finished asUSDF withdrawals. Argument: the list of request IDs to claim, after the waiting period."
+     },
+     {
+      "signature": "exchangePrice()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current exchange price (net asset value) of asUSDF, scaled by EXCHANGE_PRICE_DECIMALS. Use it to value asUSDF."
+     },
+     {
+      "signature": "asUSDF()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the asUSDF token."
+     },
+     {
+      "signature": "USDF()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the USDF token that this contract stakes."
+     },
+     {
+      "signature": "withdrawEnabled()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when withdrawal requests are open."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "mint-usdf",
+    "description": "Mint USDF from USDT at 1:1",
+    "how": "approve the USDF Minting Contract for USDT, then call deposit(amount). 100 USDT gives 100 USDF. Use BNB Chain USDT (18 decimals)."
+   },
+   {
+    "name": "stake-usdf",
+    "description": "Stake USDF to receive asUSDF",
+    "how": "approve the asUSDF Earn Contract for USDF, then call deposit(amount). Check the exchangePrice() to see the asUSDF value."
+   },
+   {
+    "name": "unstake-asusdf",
+    "description": "Turn asUSDF back into USDF",
+    "how": "call requestWithdraw(amount) on the asUSDF Earn Contract, wait about 2 hours, then claimWithdraw([requestId]) once the request is finished."
+   },
+   {
+    "name": "redeem-usdf",
+    "description": "Redeem USDF for USDT",
+    "how": "approve the USDF Minting Contract for USDF if required, call requestWithdraw(amount), wait 1 to 2 days (up to 7 for large amounts), then claimWithdraw([requestId]). A 0.1% fee applies. Swapping on PancakeSwap is the instant alternative with swap fees."
+   },
+   {
+    "name": "check-position",
+    "description": "Read USDF and asUSDF balances and the asUSDF value",
+    "how": "balanceOf(user) on USDF and asUSDF, and exchangePrice() on the asUSDF Earn Contract. Value of asUSDF in USDF = asUSDF balance x exchangePrice, scaled by the contract's EXCHANGE_PRICE_DECIMALS."
+   }
+  ],
+  "risks": [
+   "Yield comes from delta-neutral strategies on centralized exchanges. Their performance and custody are outside the contract, and the APY is not guaranteed.",
+   "The minting contract has custody functions for a Ceffu address (transferToCeffu). Funds can leave the contract for off-chain custody.",
+   "Redemptions are not instant. Plan for 1 to 2 days, or up to 7 days for large amounts, before USDT arrives. Swapping on DEXes is faster but has slippage and fees.",
+   "The contracts are pausable and upgradeable (UUPS and beacon-style proxies with role-based admin). Pauses and upgrades are controlled by admin roles and a timelock address.",
+   "USDF targets a 1:1 peg with USDT. A depeg would affect redemptions and DEX prices."
+  ],
+  "notes": "Addresses are from Aster's official Smart Contracts page (docs.asterdex.com/overview/smart-contracts.md). USDF token, USDF Minting and asUSDF Earn are on BNB Chain (chainId 56), and each has bytecode on the BNB RPC. The USDF and asUSDF tokens are not proxies (zero EIP-1967 implementation slot). The minting and Earn contracts are EIP-1967 proxies; their implementation ABIs were read from Sourcify (implementations 0x9be60400d043864a99a8fe1be479c9eb299198c1 and 0x29f30635431426363d130aa163816ead1101662f), and the function signatures above come from those verified ABIs. The mintAsUSDF(uint256) function on the minting contract is not described in the docs, so it is left out. The docs also list an asBNB, asBTC and asCAKE Earn set and an Aster Deposit Bridge; they are not covered. Arbitrum and Ethereum USDF deployments are not listed here.",
+  "sources": [
+   "https://docs.asterdex.com/overview/smart-contracts.md",
+   "https://docs.asterdex.com/usdf-stablecoin/overview/how-usdf-works.md",
+   "https://docs.asterdex.com/usdf-stablecoin/overview/faqs.md",
+   "https://docs.asterdex.com/earn/overview/mint-asusdf.md",
+   "https://sourcify.dev/server/v2/contract/56/0x5A110fC00474038f6c02E89C707D638602EA44B5?fields=abi",
+   "https://sourcify.dev/server/v2/contract/56/0x917AF46B3C3c6e1Bb7286B9F59637Fb7C65851Fb?fields=abi",
+   "https://sourcify.dev/server/v2/contract/56/0x9be60400d043864a99a8fe1be479c9eb299198c1?fields=abi",
+   "https://sourcify.dev/server/v2/contract/56/0x29f30635431426363d130aa163816ead1101662f?fields=abi",
+   "https://www.asterdex.com/en/usdf",
+   "https://api.llama.fi/protocol/aster-usdf"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "avant",
+  "name": "Avant",
+  "category": "Stable Value",
+  "description": "DeFi platform on Avalanche issuing avUSD, a stable-value token, and savUSD, its staked yield-bearing version. An agent can hold, transfer and stake avUSD into savUSD. Minting avUSD goes through the AvantMintingV2 contract.",
+  "website": "https://app.avantprotocol.com",
+  "docs": "https://docs.avantprotocol.com",
+  "defillama": "https://defillama.com/protocol/avant-avusd",
+  "chains": [
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x24dE8771bC5DdB3362Db529Fc3358F2df3A0E346",
+    "name": "avUSD",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xcb43139E90f019624e3B76C56FB05394B162A49c",
+    "name": "avUSD AvantMintingV2",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x06d47F3fb376649c3A9Dafe069B3D6E35572219E",
+    "name": "savUSD (Staked avUSD)",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xf2af724f421B072D5C07C68A472EF391ef47bCbD",
+    "name": "Staked avUSD Cooldown Silo",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "hold",
+    "description": "Hold avUSD or savUSD",
+    "how": "read balances of avUSD (0x24dE8771bC5DdB3362Db529Fc3358F2df3A0E346) and savUSD (0x06d47F3fb376649c3A9Dafe069B3D6E35572219E) on Avalanche with balanceOf"
+   },
+   {
+    "name": "transfer",
+    "description": "Send avUSD or savUSD",
+    "how": "ERC-20 transfer on the token contract, if the token follows the standard interface (not verified here)"
+   }
+  ],
+  "risks": [
+   "The Avant contract ABIs are not on Sourcify, so no function signatures are listed except as noted. Read the ABI from the explorer before writing to any of these contracts.",
+   "The contract list includes a Cooldown Silo for savUSD, which suggests unstaking is delayed. Confirm the exact unstake flow in the docs before relying on instant exits.",
+   "Stable-value tokens depend on the strategies behind them (the docs describe market-neutral strategies). A depeg or strategy loss would affect the value of avUSD."
+  ],
+  "notes": "Addresses come from Avant's official Contract Addresses page (docs.avantprotocol.com/security/contract-addresses.md), which lists Avalanche contracts under the avUSD and savUSD sections. Each address was checked with eth_getCode on Avalanche to confirm code is present. The avUSD token, AvantMintingV2 and savUSD have code but no Sourcify ABI, so keyFunctions are empty. Other avUSD contracts on Avalanche (a CCIP lock and release pool, the savUSD LayerZero OFT adapter and CCIP pool) are on the same page and are not listed here. The avBTC and avETH token families appear on the same page for Avalanche and are not included in this entry. Avant's savUSD/avUSD liquidity pools on DEXes are not listed because they are not Avant contracts.",
+  "sources": [
+   "https://docs.avantprotocol.com/security/contract-addresses.md",
+   "https://docs.avantprotocol.com/overview/core-tokens.md",
+   "https://docs.avantprotocol.com",
+   "https://api.llama.fi/protocol/avant-avusd"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "babylon-protocol",
   "name": "Babylon Protocol",
   "category": "Restaking",
@@ -3127,6 +4574,2191 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://raw.githubusercontent.com/ethereum-optimism/optimism/develop/packages/contracts-bedrock/src/L2/L2StandardBridge.sol",
    "https://raw.githubusercontent.com/ethereum-optimism/optimism/develop/packages/contracts-bedrock/src/libraries/Types.sol",
    "https://defillama.com/protocol/base-bridge"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "bedrock-unibtc",
+  "name": "Bedrock uniBTC",
+  "category": "Bitcoin Liquid Staking",
+  "description": "uniBTC is Bedrock's BTC token, minted 1 to 1 against wrapped BTC deposited into its Vault. It is available on many chains and is used to stake BTC through Babylon. An agent can mint uniBTC from WBTC or another allowed token, hold and transfer uniBTC, and start an unstake on Ethereum that returns wrapped BTC after a delay.",
+  "website": "https://app.bedrock.technology",
+  "docs": "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc",
+  "defillama": "https://defillama.com/protocol/bedrock-unibtc",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "bsc"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x004E9C3EF86bc1ca1f0bB5C7662861Ee93350568",
+    "name": "uniBTC token (Ethereum)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a uniBTC amount in wei (18 decimals). Approve the Redeem contract before creating a delayed redeem."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "uniBTC balance of an address, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send uniBTC. Amount in wei (18 decimals)."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn uniBTC held by the caller. This does not return wrapped BTC; use the Redeem contract to unstake."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x047D41F2544B7F63A8e991aF2068a363d210d6Da",
+    "name": "uniBTC Vault (Ethereum, mint)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake an allowed wrapped BTC token and receive uniBTC 1 to 1. Arguments: the token address (for example WBTC 0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599) and the amount in the token's smallest unit. Approve the Vault for the amount first. Reverts if the token is not on the allowed list or minting is paused. Check caps(token) for the limit."
+     },
+     {
+      "signature": "allowedTokenList(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a token is accepted for minting uniBTC on this chain."
+     },
+     {
+      "signature": "caps(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Maximum amount of a token the Vault accepts, in its smallest unit."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting through the Vault is paused."
+     },
+     {
+      "signature": "paused(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting with a specific token is paused."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xAA732c9c110A84d090a72da230eAe1E779f89246",
+    "name": "uniBTC Redeem (Ethereum, unstake)",
+    "role": "exchange",
+    "proxy": true,
+    "source": "https://sourcify.dev/server/v2/contract/1/0xAA732c9c110A84d090a72da230eAe1E779f89246?fields=abi,proxyResolution",
+    "keyFunctions": [
+     {
+      "signature": "createDelayedRedeem(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start an unstake. Arguments: the wrapped BTC token to receive (WBTC on Ethereum) and the uniBTC amount in wei. Approve this contract for the uniBTC amount first. Subject to the per-token daily cap, the fee rate, and the blacklist. The docs describe a delay of about 8 days before the wrapped BTC can be claimed."
+     },
+     {
+      "signature": "getUserDelayedRedeems(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All delayed redeem requests for a user. Use it to find request indexes."
+     },
+     {
+      "signature": "getClaimableUserDelayedRedeems(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Delayed redeem requests for a user that are ready to claim now."
+     },
+     {
+      "signature": "canClaimDelayedRedeem(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when the delayed redeem at a given index for a user can be claimed. Arguments: user and index."
+     },
+     {
+      "signature": "claimDelayedRedeems(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim up to the given number of matured delayed redeems for the caller, sending the wrapped BTC to the caller. Argument: maximum number of redeems to claim."
+     },
+     {
+      "signature": "getCurrentCap(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Remaining daily unstake capacity for a wrapped BTC token. Check it before sizing an unstake, since requests above the cap are rejected."
+     },
+     {
+      "signature": "redeemFeeRate()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current withdrawal fee rate. The docs state 0.5 percent at the last update."
+     },
+     {
+      "signature": "redeemDelay()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current delay in seconds before a delayed redeem can be claimed."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x93919784C523f39CACaa98Ee0a9d96c3F32b593e",
+    "name": "uniBTC token (Base)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a uniBTC amount in wei on Base."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "uniBTC balance of an address on Base, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send uniBTC on Base. Amount in wei."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x9f283B0401d9698e86097fdC44820BcBE5DcfeFb",
+    "name": "uniBTC Vault (Base, mint)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake an allowed wrapped BTC token on Base and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+     },
+     {
+      "signature": "allowedTokenList(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a token is accepted for minting uniBTC on Base."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting through the Base Vault is paused."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x6B2a01A5f79dEb4c2f3c0eDa7b01DF456FbD726a",
+    "name": "uniBTC token (Arbitrum)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a uniBTC amount in wei on Arbitrum."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "uniBTC balance of an address on Arbitrum, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send uniBTC on Arbitrum. Amount in wei."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x84E5C854A7fF9F49c888d69DECa578D406C26800",
+    "name": "uniBTC Vault (Arbitrum, mint)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake an allowed wrapped BTC token on Arbitrum and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+     },
+     {
+      "signature": "allowedTokenList(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a token is accepted for minting uniBTC on Arbitrum."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting through the Arbitrum Vault is paused."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x6B2a01A5f79dEb4c2f3c0eDa7b01DF456FbD726a",
+    "name": "uniBTC token (BNB Chain)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a uniBTC amount in wei on BNB Chain."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "uniBTC balance of an address on BNB Chain, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send uniBTC on BNB Chain. Amount in wei."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x84E5C854A7fF9F49c888d69DECa578D406C26800",
+    "name": "uniBTC Vault (BNB Chain, mint)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake an allowed wrapped BTC token on BNB Chain and receive uniBTC 1 to 1. Arguments: token address and amount in its smallest unit. Approve the Vault for the amount first."
+     },
+     {
+      "signature": "allowedTokenList(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a token is accepted for minting uniBTC on BNB Chain."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting through the BNB Chain Vault is paused."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake-btc",
+    "description": "Mint uniBTC from wrapped BTC",
+    "how": "approve the Vault on the chain (Ethereum 0x047D41F2544B7F63A8e991aF2068a363d210d6Da, Base 0x9f283B0401d9698e86097fdC44820BcBE5DcfeFb, Arbitrum or BNB Chain 0x84E5C854A7fF9F49c888d69DECa578D406C26800) for the wrapped BTC amount, then call mint(tokenAddress, amount). You receive uniBTC 1 to 1. Check allowedTokenList and paused first."
+   },
+   {
+    "name": "unstake-btc",
+    "description": "Unstake uniBTC for wrapped BTC on Ethereum",
+    "how": "check getCurrentCap(WBTC) and redeemFeeRate(); approve the Redeem contract (0xAA732c9c110A84d090a72da230eAe1E779f89246) for the uniBTC amount; call createDelayedRedeem(WBTC, amount). After the delay (about 8 days per the docs), call claimDelayedRedeems(n) or wait for canClaimDelayedRedeem to return true."
+   },
+   {
+    "name": "check-unstake-status",
+    "description": "See pending unstake requests",
+    "how": "getUserDelayedRedeems(user) lists requests, and getClaimableUserDelayedRedeems(user) lists the ones ready to claim."
+   }
+  ],
+  "risks": [
+   "Unstaking is slow. The docs describe about 8 days before wrapped BTC can be claimed, and the unstake contract has a daily cap per token that can reject large requests.",
+   "The docs list the unstake function as still under development and open on Ethereum only, with WBTC as the only withdrawal asset. Other networks may not support unstaking yet.",
+   "A withdrawal fee applies (0.5 percent at the last docs update). Check redeemFeeRate before unstaking.",
+   "Addresses on the Redeem blacklist cannot withdraw. Bedrock can add addresses to the blacklist.",
+   "uniBTC is 1 to 1 with the wrapped BTC it was minted from, but the peg depends on the custody of that wrapped BTC and on the Vault and bridge contracts. Bridged copies on other chains depend on bridge security.",
+   "Bedrock contracts are upgradeable proxies with a ProxyAdmin, so the implementations can change."
+  ],
+  "notes": "Addresses come from the official Bedrock uniBTC GitHub deployments folder (deployments/ethereum.md, base.md, arbitrum.md, bsc.md) and the Bedrock docs page Smart Contracts / uniBTC. On-chain checks: each uniBTC token and Vault address has code on its chain, and the EIP-1967 implementation slot is set for each proxy. The Ethereum uniBTC, Vault and Redeem functions were matched to their implementation bytecode (selectors present). The uniBTC and Vault ABIs come from the uniBTC ABI document in the same GitHub repo. The Redeem ABI comes from its verified Sourcify entry; its implementation was not checked against the docs in full. DefiLlama lists 18 chains for uniBTC, including Hemi, TAC, Taiko, Bitlayer, BOB, Bitcoin, Mantle, Optimism, ZetaChain, Mode, Berachain, BSquared, Merlin, RSK, and Binance. Only Ethereum, Base, Arbitrum and BNB Chain are covered here. The Optimism, Mantle and other chains are in the same GitHub folder and can be added. Solana and Aptos token ids appear in the same file and are not covered.",
+  "sources": [
+   "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/ethereum.md",
+   "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/base.md",
+   "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/arbitrum.md",
+   "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/bsc.md",
+   "https://github.com/Bedrock-Technology/uniBTC/blob/main/deployments/abis.md",
+   "https://docs.bedrock.technology/security/smart-contracts/unibtc.md",
+   "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc/unstaking.md",
+   "https://docs.bedrock.technology/multi-asset-liquid-staking/unibtc/unstaking/step-by-step-to-unstake-unibtc.md",
+   "https://sourcify.dev/server/v2/contract/1/0xAA732c9c110A84d090a72da230eAe1E779f89246?fields=abi,proxyResolution",
+   "https://api.llama.fi/protocol/bedrock-unibtc"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "beefy",
+  "name": "Beefy Finance",
+  "category": "Yield Aggregator",
+  "description": "Auto-compounding yield vaults on about 40 chains. Deposit a token into a vault and receive a mooToken receipt; the strategy harvests and reinvests rewards, and getPricePerFullShare rises over time. Withdraw by burning mooTokens. The BeefyZapRouter can zap any supported token in or out in one transaction.",
+  "website": "https://beefy.com",
+  "docs": "https://docs.beefy.finance",
+  "defillama": "https://defillama.com/protocol/beefy",
+  "chains": [
+   "ethereum",
+   "arbitrum",
+   "base",
+   "avalanche",
+   "bsc",
+   "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5Cc9400FfB4Da168Cf271e912F589462C3A00d1F",
+    "name": "BeefyZapRouter (ethereum)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+     },
+     {
+      "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+     },
+     {
+      "signature": "tokenManager()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+     },
+     {
+      "signature": "permit2()",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap Permit2 contract the router uses for signed zaps."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the router (Beefy keeper)."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when zaps are paused. Check before building an order."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xC551dDCE8e5E657503Cd67A39713c06F2c0d2e97",
+    "name": "BeefyVaultV7Factory (ethereum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xC4c68922058f45952C05296ABef16d8b5BD2190f",
+    "name": "mooCurveTriCryptoUSDT vault (id convex-tricrypto-usdt, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3a40143c325D294806017F8D5606610B2d86c54e",
+    "name": "mooCurveETH+-WETH vault (id curve-eth+-weth, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xf49F7bB6F4F50d272A0914a671895c4384696E5A",
+    "name": "BeefyZapRouter (arbitrum)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+     },
+     {
+      "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+     },
+     {
+      "signature": "tokenManager()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+     },
+     {
+      "signature": "permit2()",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap Permit2 contract the router uses for signed zaps."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the router (Beefy keeper)."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when zaps are paused. Check before building an order."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x8396f3d25d07531a80770Ce3DEA025932C4953f7",
+    "name": "BeefyVaultV7Factory (arbitrum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x0C0846C5D8194BC327669763aC6af9b788edB409",
+    "name": "mooSiloV2ArbitrumUSDC (Valamore) vault (id silov2-arbitrum-usdc-valamore, eol)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x749e0767C811a4AE867dDac6280aE8b2C57b75B1",
+    "name": "mooBeefyUniswapwstETH-WETH vault (id uniswap-cow-arb-wsteth-weth-vault, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x6F19Da51d488926C007B9eBaa5968291a2eC6a63",
+    "name": "BeefyZapRouter (base)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+     },
+     {
+      "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+     },
+     {
+      "signature": "tokenManager()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+     },
+     {
+      "signature": "permit2()",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap Permit2 contract the router uses for signed zaps."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the router (Beefy keeper)."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when zaps are paused. Check before building an order."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xBC4a342B0c057501E081484A2d24e576E854F823",
+    "name": "BeefyVaultV7Factory (base)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xF1C55b6E063ee90A33FFE62deBe618962bae021e",
+    "name": "mooMorphoBaseSteakhouseHighYieldUSDC vault (id morpho-base-steakhouse-high-yield-usdc, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x83152eE78d8f20Bba134A5FF000D551355Ce3996",
+    "name": "mooMorphoBaseGauntletFrontierUSDC vault (id morpho-base-gauntlet-frontier-usdc, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x2E72e1436F1a2B2e0d2fa4394Ac06857c7b281B3",
+    "name": "BeefyZapRouter (avalanche)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+     },
+     {
+      "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+     },
+     {
+      "signature": "tokenManager()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+     },
+     {
+      "signature": "permit2()",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap Permit2 contract the router uses for signed zaps."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the router (Beefy keeper)."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when zaps are paused. Check before building an order."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xee78529E158E82AC54c89608A9664F5597050526",
+    "name": "BeefyVaultV7Factory (avalanche)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xd1Fec8530a8E824f051D80Ce17D238e96A75BCB2",
+    "name": "mooSiloV2AvalancheUSDC MEV vault (id silov2-avalanche-usdc-mev, eol)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x7e74446ee441A8dA46F61F9ADa7f8368d26e0eEa",
+    "name": "mooSiloV2AvalancheUSDT-Valamore vault (id silov2-avalanche-usdt-valamore, eol)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xe596eC590DE52C09c8D1C7A1294B32F957A7c94e",
+    "name": "BeefyVaultV7Factory (bsc)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xb26642B6690E4c4c9A6dAd6115ac149c700C7dfE",
+    "name": "mooCakeV2CAKE-BNB vault (id cakev2-cake-bnb, eol)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xAd61143796D90FD5A61d89D63a546C7dB0a70475",
+    "name": "mooCakeV2BNB-BUSD vault (id cakev2-busd-bnb, eol)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0x63B257a372AA04c8a078D43BCAAdaD359ce1faa2",
+    "name": "BeefyZapRouter (fraxtal)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "executeOrder(((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Zap with an existing approval. Argument 1: Order (inputs as (token, amount) pairs, outputs as (token, minOutputAmount) pairs, relay as (target, value, data), user, recipient). The user must be msg.sender and must have approved zapTokenManager (not the router) for each input token. Argument 2: route steps (target, value, data, tokens) that Beefy builds off-chain. Reverts with Slippage if an output is below minOutputAmount."
+     },
+     {
+      "signature": "executeOrder(((address,uint256)[],uint256,uint256),((address,uint256)[],(address,uint256)[],(address,uint256,bytes),address,address),bytes,(address,uint256,bytes,(address,int32)[])[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Zap with a signed Permit2 batch transfer. Arguments: PermitBatchTransferFrom (permitted tokens and amounts, nonce, deadline), the same Order, the user's EIP-712 signature over the order, and the route. A relayer can submit it for the user. The user must have approved Permit2 for the input tokens."
+     },
+     {
+      "signature": "tokenManager()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the token manager that pulls user tokens. This is the address users approve for zaps."
+     },
+     {
+      "signature": "permit2()",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap Permit2 contract the router uses for signed zaps."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the router (Beefy keeper)."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when zaps are paused. Check before building an order."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0x91BB303E972995EbE5f593BCddBb6F5Ef49Dbcbd",
+    "name": "BeefyVaultV7Factory (fraxtal)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://registry.npmjs.org/blockchain-addressbook",
+    "keyFunctions": [
+     {
+      "signature": "instance()",
+      "kind": "read",
+      "payable": false,
+      "description": "The BeefyVaultV7 implementation that clones copy. Read this to confirm the template before trusting a clone."
+     },
+     {
+      "signature": "cloneVault()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new vault as a minimal proxy (EIP-1167 clone) of instance() and return its address. The factory code does not call an initializer on the clone."
+     },
+     {
+      "signature": "cloneContract(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Clone an arbitrary implementation address and return the clone. Emits ProxyCreated."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0x39000468968Aca34C390f95C9f6bE7a19d79F732",
+    "name": "mooCurveFRAX-FXB_20291231 vault (id curve-fraxtal-fxb_20291231, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xcb25214EC41Ea480068638897FcBd6F1206F5521",
+    "name": "mooCurveWfrxETH-sfrxETH vault (id curve-fraxtal-sfrxeth, active)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://api.beefy.finance/vaults",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit want tokens (the underlying LP or single asset from want()). Arguments: amount in the token's smallest unit. Approve the vault for the amount first. Mints mooToken shares to the caller."
+     },
+     {
+      "signature": "depositAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the caller's entire want balance. Approve the vault first."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mooToken shares and receive want back. Argument: shares (mooToken amount, 18 decimals), not want. Returned want = shares * getPricePerFullShare() / 1e18, minus anything lost in the strategy."
+     },
+     {
+      "signature": "withdrawAll()",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn the caller's entire mooToken balance and receive the matching want."
+     },
+     {
+      "signature": "getPricePerFullShare()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want per mooToken, scaled by 1e18. Rises as the strategy compounds rewards. Divide shares by 1e18 and multiply by this to get the position in want."
+     },
+     {
+      "signature": "balance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total want held by the vault plus the strategy (idle plus deployed)."
+     },
+     {
+      "signature": "available()",
+      "kind": "read",
+      "payable": false,
+      "description": "Want sitting idle in the vault and not yet sent to the strategy."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mooToken shares issued (18 decimals)."
+     },
+     {
+      "signature": "want()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (LP token or single asset). Approve this token, not the mooToken."
+     },
+     {
+      "signature": "strategy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Strategy contract currently used by the vault. Owner can change it through the proposeStrat and upgradeStrat flow."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Beefy vaults list",
+    "url": "https://api.beefy.finance/vaults",
+    "auth": "none",
+    "use": "All vaults with id, chain, status (active or eol), want token (tokenAddress), earnContractAddress (the vault to call), strategy, assets, strategyTypeId and pricePerFullShare. Filter by chain and status active before depositing.",
+    "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+   },
+   {
+    "name": "Beefy APY",
+    "url": "https://api.beefy.finance/apy",
+    "auth": "none",
+    "use": "Live APY per vault id as a decimal (0.037 means 3.7%). Join to /vaults on id.",
+    "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+   },
+   {
+    "name": "Beefy APY breakdown",
+    "url": "https://api.beefy.finance/apy/breakdown",
+    "auth": "none",
+    "use": "Components of each vault's APY (base yield, rewards, trading fees) so an agent can see where the yield comes from.",
+    "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+   },
+   {
+    "name": "Beefy TVL",
+    "url": "https://api.beefy.finance/tvl",
+    "auth": "none",
+    "use": "TVL in USD keyed by chain id, then by vault id. Use it to rank vaults by size.",
+    "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+   },
+   {
+    "name": "Beefy LP prices",
+    "url": "https://api.beefy.finance/lps",
+    "auth": "none",
+    "use": "USD price of each LP token that a vault holds as want. Useful to value a mooToken position in USD.",
+    "source": "https://docs.beefy.finance/developer-documentation/beefy-api"
+   }
+  ],
+  "actions": [
+   {
+    "name": "find-vault",
+    "description": "Pick a vault by chain, asset and APY",
+    "how": "GET https://api.beefy.finance/vaults and filter status == active and chain; GET https://api.beefy.finance/apy for the APY; check the risks field before depositing."
+   },
+   {
+    "name": "deposit",
+    "description": "Deposit a want token into a vault",
+    "how": "approve vault.want() for the amount, then vault.deposit(amount) (or depositAll() for the full balance). Shares received = amount * totalSupply / balance (first deposit: 1 share per want unit). The mooToken balance is the receipt."
+   },
+   {
+    "name": "withdraw",
+    "description": "Redeem mooTokens for want",
+    "how": "vault.withdraw(shares) with shares as mooToken units (18 decimals), or withdrawAll() for the full mooToken balance. The vault pulls from the strategy when idle funds are short, so a withdrawal can cost gas-heavy calls but no approval."
+   },
+   {
+    "name": "check-position",
+    "description": "Value a mooToken position",
+    "how": "position in want = mooBalance * vault.getPricePerFullShare() / 1e18. In USD multiply by the want price from https://api.beefy.finance/lps or the vault's assets."
+   },
+   {
+    "name": "zap-in",
+    "description": "Deposit any supported token through the zap router",
+    "how": "approve zapTokenManager (not the router) for the input token, build an Order and a Step[] route (Beefy builds the route off-chain), then router.executeOrder(order, route). Set minOutputAmount to guard slippage. Direct deposit of want is simpler when the caller already holds want."
+   }
+  ],
+  "risks": [
+   "Each vault runs a strategy that compounds rewards from third-party protocols (Curve, Convex, Morpho, Silo, Aave and others). Losses or exploits in those protocols reach the vault.",
+   "Beefy's owner can change a vault's strategy (proposeStrat then upgradeStrat). Read strategy() and the vault's risks field before large deposits.",
+   "Vaults with status eol are retired and no longer harvested. They can still hold funds, so withdraw before rewards stop accruing.",
+   "getPricePerFullShare can fall if the strategy takes a loss, so a position may be worth less than the amount deposited.",
+   "The zap router runs arbitrary external calls in each route step. A 2025 exploit on the Arbitrum router (DeFiHackLabs, 2025-08-13) used that path. Prefer direct vault deposits where possible.",
+   "Routes for zaps are built off-chain by Beefy, and their freshness and slippage are set by the builder, not by the contract alone."
+  ],
+  "notes": "Vault deposits and withdrawals are the same on every chain (BeefyVaultV7, see the vault-contract docs). Vaults are created per pool from BeefyVaultV7Factory (factory addresses from blockchain-addressbook, each checked on chain: code present and instance() readable), so a new pool means a new vault address listed in /vaults. Only six chains are covered here. Beefy also runs vaults on Polygon, Optimism, Sonic, Monad, Mantle, Berachain, Gnosis, Linea, Scroll and others; read /vaults for the full list. The BSC BeefyZapRouter address in blockchain-addressbook (0xFF529D914449459ecc443aF359e4fB4E3497176c) has no contract code on BSC RPCs, so it is left out; BSC vaults are covered directly. The Fraxtal factory entry in blockchain-addressbook is marked todo in its source, but the address has code and returns a BeefyVaultV7 instance. Largest vaults by TVL in this list: Arbitrum Silo V2 USDC (about $11.6M, retired), Ethereum convex-tricrypto-usdt (about $7.7M), Ethereum curve-eth+-weth (about $3.7M). Several of the largest vaults on other chains are retired too. Vault addresses are the earnContractAddress values from api.beefy.finance/vaults; each was checked on chain (want() and strategy() match the API). Beefy's own zap quotes and route builder are not documented as a public API in the sources used, so an agent should treat zap-in as advanced and prefer direct deposits.",
+  "sources": [
+   "https://docs.beefy.finance/developer-documentation/vault-contract",
+   "https://docs.beefy.finance/developer-documentation/zap-contracts",
+   "https://docs.beefy.finance/developer-documentation/beefy-api",
+   "https://api.beefy.finance/vaults",
+   "https://api.beefy.finance/apy",
+   "https://api.beefy.finance/tvl",
+   "https://api.beefy.finance/lps",
+   "https://registry.npmjs.org/blockchain-addressbook",
+   "https://github.com/beefyfinance/beefy-contracts/blob/master/contracts/BIFI/vaults/BeefyVaultV7Factory.sol",
+   "https://github.com/beefyfinance/beefy-v2/blob/main/src/config/abi/StandardVaultAbi.ts",
+   "https://github.com/beefyfinance/beefy-v2/blob/main/src/config/abi/BeefyZapRouterAbi.ts",
+   "https://github.com/beefyfinance/beefy-v2/blob/main/scripts/checkZapAddresses.ts",
+   "https://github.com/SunWeb3Sec/DeFiHackLabs/blob/main/past/2025/README.md",
+   "https://beefy.com",
+   "https://api.llama.fi/protocol/beefy"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "benqi-lending",
+  "name": "Benqi Lending",
+  "category": "Lending",
+  "description": "Compound style lending market on Avalanche. An agent can supply AVAX, USDC and other assets to earn interest, enter markets to use them as collateral, borrow against that collateral, and claim BENQI and AVAX rewards.",
+  "website": "https://benqi.fi",
+  "docs": "https://docs.benqi.fi",
+  "defillama": "https://defillama.com/protocol/benqi-lending",
+  "chains": [
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x486Af39519B4Dc9a7fCcd318217352830E8AD9b4",
+    "name": "Comptroller (Unitroller proxy)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+    "keyFunctions": [
+     {
+      "signature": "enterMarkets(address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Turn markets on as collateral for the caller. Argument: list of qToken addresses (for example qiAVAX, qiUSDC). Needed before the caller can borrow against a supplied asset."
+     },
+     {
+      "signature": "exitMarket(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stop using a qToken as collateral. Argument: qToken address. Reverts if the caller would be undercollateralized afterwards."
+     },
+     {
+      "signature": "getAssetsIn(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "qToken markets an account has entered as collateral. Argument: account."
+     },
+     {
+      "signature": "getAccountLiquidity(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns (error code, liquidity, shortfall) for an account across all entered markets. Error code 0 means success. Shortfall above 0 means liquidatable."
+     },
+     {
+      "signature": "claimReward(uint8,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim accrued rewards for a holder. Arguments: rewardType (0 for QI, 1 for AVAX), holder address. Claims across all markets."
+     },
+     {
+      "signature": "getAllMarkets()",
+      "kind": "read",
+      "payable": false,
+      "description": "All qToken market addresses listed on the Comptroller."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x5C0401e81Bc07Ca70fAD469b451682c0d747Ef1c",
+    "name": "qiAVAX (AVAX market)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+    "keyFunctions": [
+     {
+      "signature": "mint()",
+      "kind": "write",
+      "payable": true,
+      "description": "Supply AVAX. Send AVAX as msg.value. Returns qiAVAX to the caller. No approval needed."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem qiAVAX for AVAX. Argument: qiAVAX amount (in qiToken units, 8 decimals)."
+     },
+     {
+      "signature": "borrow(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow AVAX. Argument: AVAX amount in wei. Requires the market to be entered and enough collateral."
+     },
+     {
+      "signature": "repayBorrow()",
+      "kind": "write",
+      "payable": true,
+      "description": "Repay AVAX debt. Send AVAX as msg.value. To repay the full debt without overpaying, use the Maximillion contract instead."
+     },
+     {
+      "signature": "borrowBalanceCurrent(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest and return the account's current AVAX debt. Argument: account. Call it as a transaction, or use borrowBalanceStored for a view."
+     },
+     {
+      "signature": "exchangeRateCurrent()",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest and return the current exchange rate between qiAVAX and AVAX."
+     },
+     {
+      "signature": "balanceOfUnderlying(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest and return the account's supplied AVAX balance. Argument: account."
+     },
+     {
+      "signature": "getAccountSnapshot(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns (error, qiToken balance, borrow balance, exchange rate) for an account, using the last accrued state."
+     },
+     {
+      "signature": "supplyRatePerTimestamp()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current supply rate per second, scaled to 1e18."
+     },
+     {
+      "signature": "borrowRatePerTimestamp()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current borrow rate per second, scaled to 1e18."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xBEb5d47A3f720Ec0a390d04b4d41ED7d9688bC7F",
+    "name": "qiUSDC (USDC market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+    "keyFunctions": [
+     {
+      "signature": "mint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply USDC. Argument: USDC amount in its 6 decimal units. Approve USDC to this qiToken first. Returns a success code (0 for success)."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem qiUSDC for USDC. Argument: qiUSDC amount (8 decimals)."
+     },
+     {
+      "signature": "borrow(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow USDC. Argument: USDC amount in 6 decimal units. Requires the market to be entered and enough collateral."
+     },
+     {
+      "signature": "repayBorrow(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay USDC debt. Argument: USDC amount. Approve USDC to this qiToken first. Pass the full debt amount from borrowBalanceCurrent to close the loan."
+     },
+     {
+      "signature": "borrowBalanceCurrent(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest and return the account's current USDC debt. Argument: account."
+     },
+     {
+      "signature": "exchangeRateCurrent()",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest and return the current exchange rate between qiUSDC and USDC."
+     },
+     {
+      "signature": "underlying()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token address (USDC) of this market."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xF362feA9659cf036792c9cb02f8ff8198E21B4cB",
+    "name": "qisAVAX (sAVAX market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+    "keyFunctions": [
+     {
+      "signature": "mint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply sAVAX as collateral or to earn interest. Argument: sAVAX amount in wei. Approve sAVAX to this qiToken first. Returns a success code (0 for success)."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem qisAVAX for sAVAX. Argument: qisAVAX amount (8 decimals)."
+     },
+     {
+      "signature": "borrow(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow sAVAX. Argument: sAVAX amount in wei. Requires the market to be entered and enough collateral."
+     },
+     {
+      "signature": "repayBorrow(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay sAVAX debt. Argument: sAVAX amount. Approve sAVAX to this qiToken first."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xd78DEd803b28A5A9C860c2cc7A4d84F611aA4Ef8",
+    "name": "Maximillion (AVAX repay helper)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.benqi.fi/resources/contracts/core-markets",
+    "keyFunctions": [
+     {
+      "signature": "repayBehalf(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Repay a borrower's entire AVAX debt on qiAVAX. Argument: borrower address. Send AVAX as msg.value. Any excess AVAX is sent back to the caller."
+     },
+     {
+      "signature": "repayBehalfExplicit(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Repay a borrower's AVAX debt on a given qToken. Arguments: borrower, qToken. Send AVAX as msg.value."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply",
+    "description": "Supply an asset to earn interest",
+    "how": "for AVAX call qiAVAX.mint() with AVAX as value; for other assets approve the underlying to the qToken, then qToken.mint(amount)"
+   },
+   {
+    "name": "withdraw",
+    "description": "Redeem a supplied asset",
+    "how": "qToken.redeem(qTokenAmount); redeem the full balance by reading balanceOf(user) on the qToken"
+   },
+   {
+    "name": "use-as-collateral",
+    "description": "Turn a supplied market on as collateral",
+    "how": "Comptroller.enterMarkets([qToken]); Comptroller.exitMarket(qToken) to turn it off"
+   },
+   {
+    "name": "borrow",
+    "description": "Borrow against collateral",
+    "how": "enter the collateral market, check Comptroller.getAccountLiquidity(user) shows positive liquidity, then qToken.borrow(amount)"
+   },
+   {
+    "name": "repay",
+    "description": "Repay a borrow",
+    "how": "USDC or sAVAX: approve the underlying to the qToken, then qToken.repayBorrow(amount). AVAX: qiAVAX.repayBorrow() with AVAX value, or Maximillion.repayBehalf(user) to repay the full debt"
+   },
+   {
+    "name": "claim-rewards",
+    "description": "Claim BENQI (QI) and AVAX rewards",
+    "how": "Comptroller.claimReward(0, user) for QI and Comptroller.claimReward(1, user) for AVAX"
+   },
+   {
+    "name": "check-position",
+    "description": "Read liquidity and shortfall for an account",
+    "how": "Comptroller.getAccountLiquidity(user); a shortfall above 0 means the account can be liquidated"
+   }
+  ],
+  "risks": [
+   "Positions can be liquidated when the shortfall is above 0. Keep a margin and check it after each borrow or price move.",
+   "Interest accrues on each market, so read borrowBalanceCurrent rather than stored values when repaying the full amount.",
+   "The Comptroller is a Unitroller proxy and the BENQI admin can change the implementation and market parameters, including collateral factors and pause flags.",
+   "Assets that BENQI removed from core markets (for example qiBTC.e, qiBUSD and qiQI) are kept as historical records. Do not supply to them.",
+   "Liquidity can be low in a market. A borrow or redeem can revert when the pool has no free cash."
+  ],
+  "notes": "Addresses come from BENQI's official docs page (docs.benqi.fi/resources/contracts/core-markets). The Comptroller and the qTokens have code on Avalanche, and the Comptroller implementation at 0xd8E426C61b0FBBda06e9F603263ABea09d717dBD and the qiAVAX implementation have verified ABIs on Sourcify. The function signatures above come from those ABIs. qiUSDC and qisAVAX are delegators, and their ABI (73 items) is verified on Sourcify. Maximillion (0xd78DEd...) has a verified ABI. The isolated Avalanche ecosystem markets listed on BENQI's docs (https://docs.benqi.fi/resources/contracts/isolated-markets-avalanche-ecosystem-markets) are not covered here. The qToken and Comptroller functions in this file are from the core market ABIs, and the qiAVAX and qisAVAX entries were checked for the signatures listed.",
+  "sources": [
+   "https://docs.benqi.fi/resources/contracts/core-markets",
+   "https://docs.benqi.fi/resources/contracts",
+   "https://github.com/Benqi-fi/BENQI-Smart-Contracts",
+   "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/lending/Comptroller.sol",
+   "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/lending/Maximillion.sol",
+   "https://sourcify.dev/server/v2/contract/43114/0xd8E426C61b0FBBda06e9F603263ABea09d717dBD?fields=abi",
+   "https://sourcify.dev/server/v2/contract/43114/0x5C0401e81Bc07Ca70fAD469b451682c0d747Ef1c?fields=abi",
+   "https://sourcify.dev/server/v2/contract/43114/0xF362feA9659cf036792c9cb02f8ff8198E21B4cB?fields=abi",
+   "https://app.benqi.fi",
+   "https://api.llama.fi/protocol/benqi-lending"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "benqi-staked-avax",
+  "name": "Benqi Staked AVAX (sAVAX)",
+  "category": "Liquid Staking",
+  "description": "Liquid staking on Avalanche. An agent can stake AVAX to receive sAVAX, which accrues staking rewards through its exchange rate. To exit, it requests an unlock, waits out the cooldown, and then redeems the AVAX.",
+  "website": "https://benqi.fi",
+  "docs": "https://docs.benqi.fi/benqi-liquid-staking/overview",
+  "defillama": "https://defillama.com/protocol/benqi-staked-avax",
+  "chains": [
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x2b2C81e08f1Af8835a78Bb2A90AE924ACE0eA4bE",
+    "name": "sAVAX (BENQI Staked AVAX, proxy)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.benqi.fi/resources/contracts/liquid-staking",
+    "keyFunctions": [
+     {
+      "signature": "submit()",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake AVAX and receive sAVAX. Send the AVAX as msg.value. Returns the sAVAX share amount minted. Reverts on zero value. No approval needed."
+     },
+     {
+      "signature": "requestUnlock(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start unstaking. Argument: sAVAX amount in wei. The sAVAX moves into contract custody and a cooldown starts. No approval needed, but the caller must hold that much sAVAX. The AVAX amount is fixed at the exchange rate when the unlock starts."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem one unlock request after its cooldown, while it is still inside the redemption window. Argument: unlock request index. Sends the AVAX to the caller."
+     },
+     {
+      "signature": "redeem()",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem every unlock request that is currently redeemable. Sends the total AVAX to the caller. Requests still cooling down are skipped."
+     },
+     {
+      "signature": "redeemOverdueShares(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Get back the sAVAX held in custody for an unlock request that has expired without being redeemed. Argument: unlock request index. The sAVAX returns to the caller."
+     },
+     {
+      "signature": "getUnlockRequestCount(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of open unlock requests for an account. Argument: account. Use the index range 0 to count minus 1 with redeem(uint256)."
+     },
+     {
+      "signature": "getPooledAvaxByShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Convert an sAVAX share amount into AVAX at the current exchange rate. Use it to show the value of sAVAX."
+     },
+     {
+      "signature": "getSharesByPooledAvax(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Convert an AVAX amount into sAVAX shares at the current exchange rate. Returns 0 when the pool is empty."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "sAVAX balance of an account, in wei. sAVAX has 18 decimals."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total sAVAX in circulation."
+     },
+     {
+      "signature": "totalPooledAvax()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total AVAX controlled by the protocol, used with totalShares for the exchange rate."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake AVAX for sAVAX",
+    "how": "sAVAX.submit() with AVAX as value; sAVAX is minted to the caller"
+   },
+   {
+    "name": "unstake-request",
+    "description": "Start unstaking sAVAX",
+    "how": "sAVAX.requestUnlock(amount); the cooldown starts and the sAVAX is held by the contract until redeemed"
+   },
+   {
+    "name": "unstake-redeem",
+    "description": "Redeem AVAX from a finished unlock request",
+    "how": "after the cooldown, call sAVAX.redeem(index) for one request, or sAVAX.redeem() to redeem all redeemable requests"
+   },
+   {
+    "name": "check-unlocks",
+    "description": "List how many unlock requests an account has",
+    "how": "sAVAX.getUnlockRequestCount(user), then redeem by index as needed"
+   },
+   {
+    "name": "price",
+    "description": "Read the sAVAX to AVAX rate",
+    "how": "sAVAX.getPooledAvaxByShares(1e18) gives AVAX per sAVAX"
+   }
+  ],
+  "risks": [
+   "Unstaking is not instant. A request waits through a cooldown, and then only inside a limited redemption window. If the window passes, the request expires and redeemOverdueShares returns the sAVAX instead of AVAX.",
+   "The AVAX paid out on redeem uses the exchange rate from when the unlock started, so the amount is fixed at request time.",
+   "If sAVAX is swapped on a DEX, the price can differ from its exchange rate. Compare against getPooledAvaxByShares before trading.",
+   "BENQI governance and its roles can pause staking, pause minting or change the cooldown and redemption periods.",
+   "The proxy is upgradeable. Its implementation can change through BENQI admin control."
+  ],
+  "notes": "The sAVAX proxy address comes from BENQI's official docs page (docs.benqi.fi/resources/contracts/liquid-staking). The proxy is a transparent upgradeable proxy whose implementation is 0x97f85201c422fb5a4f229279b95feb5057666c82, read from the EIP1967 slot. That implementation is not verified on Sourcify or Blockscout. Function signatures come from BENQI's public StakedAvax.sol source in the BENQI-Smart-Contracts repo, and each function listed above was confirmed by its selector in the deployed implementation bytecode. The repo's cancelUnlockRequest, cancelRedeemableUnlockRequests, cancelPendingUnlockRequests and getPaginatedUnlockRequests functions are not in the deployed code, and the repo's accrueRewards and setRedeemPeriod are not either, so the deployed contract may differ from the repo source. They are left out. Cooldown and redemption periods are set by governance; read the current values from the contract before relying on them.",
+  "sources": [
+   "https://docs.benqi.fi/resources/contracts/liquid-staking",
+   "https://docs.benqi.fi/benqi-liquid-staking/overview",
+   "https://docs.benqi.fi/benqi-liquid-staking/architecture",
+   "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/sAVAX/StakedAvax.sol",
+   "https://raw.githubusercontent.com/Benqi-fi/BENQI-Smart-Contracts/master/sAVAX/IStakedAvax.sol",
+   "https://github.com/Benqi-fi/BENQI-Smart-Contracts",
+   "https://staking.benqi.fi",
+   "https://api.llama.fi/protocol/benqi-staked-avax"
   ],
   "researchedAt": "2026-11-28"
  },
@@ -3994,6 +7626,1174 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.hiro.so/v2/contracts/interface/SM1793C4R5PZ4NS4VQ4WMP7SKKYVH8JZEWSZ9HCCR/xyk-core-v-1-1"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "btb-smart-account",
+  "name": "BTB Smart Account",
+  "category": "Liquidity Manager",
+  "description": "BTB's own non-custodial wallet for automated liquidity. Each user gets one smart wallet (same address on Base and Robinhood Chain) that an automation agent can manage without ever being able to take money out: the agent can open, rebalance, compound, collect, stake and swap within the owner's limits, only through BTB-listed adapters and contracts; withdrawals go only to the owner. Powers auto-rebalance on btb.finance for Aero, Uniswap V3, UP, Giga and Alandale.",
+  "website": "https://btb.finance",
+  "docs": "https://github.com/btb-finance/BTBSmartAccountV2#readme",
+  "defillama": "",
+  "chains": [
+   "base",
+   "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xc922eb8dCF5D61CEeFaeCe86265F5f0D6dC0EC77",
+    "name": "Wallet factory (current)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "createAccount((address,uint64,uint16,address[],bytes[]))",
+      "kind": "write",
+      "payable": false,
+      "description": "Create the caller's BTB wallet, directly on the current release. Setup: (agent, agentExpiresAt unix seconds, maxActionsPerDay up to 200, adapters to enable, one config bytes per adapter). The wallet address depends only on the owner, so it is the same on Base and Robinhood Chain."
+     },
+     {
+      "signature": "accountOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The owner's wallet address, or zero if none yet (also finds wallets made by the first V6 factory)."
+     },
+     {
+      "signature": "predictAccount(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Where the owner's wallet will be, before it is created."
+     },
+     {
+      "signature": "applyLatest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Anyone can call: moves new wallets to the queued release once the BTB Safe's 48 hour delay has passed."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+    "name": "Wallet implementation, release 4 (each wallet is a UUPS proxy to this)",
+    "role": "implementation",
+    "proxy": false,
+    "source": "https://basescan.org/address/0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+    "keyFunctions": [
+     {
+      "signature": "run(address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Run one action through an adapter: (adapter, params encoded for that adapter). Owner or the wallet's agent. The adapter must be listed in BTBRegistry and enabled by the owner; the wallet makes every call itself, only to registry-listed targets, with exact approvals it clears afterwards, and the adapter checks the result or everything reverts."
+     },
+     {
+      "signature": "setAgent(address,uint64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: set the automation agent and when its permission expires (unix seconds). The agent can rebalance, compound, collect, stake and swap within the rules, never withdraw."
+     },
+     {
+      "signature": "setAdapter(address,bool,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: enable or disable an adapter for this wallet with its config (adapter, enabled, config)."
+     },
+     {
+      "signature": "setPaused(bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: pause or resume the agent."
+     },
+     {
+      "signature": "setMaxActionsPerDay(uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: daily limit on agent actions (at most 200)."
+     },
+     {
+      "signature": "withdraw(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send an amount of a token to the owner."
+     },
+     {
+      "signature": "withdrawNative(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send native ETH to the owner."
+     },
+     {
+      "signature": "withdrawAll(address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only (wallet version 3 and later): every listed token and all ETH to the owner in one call."
+     },
+     {
+      "signature": "sweepToOwner(address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner or agent (version 4): same as withdrawAll, and only ever to the owner."
+     },
+     {
+      "signature": "withdrawNft(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send a position NFT (collection, tokenId) to the owner."
+     },
+     {
+      "signature": "isAgent(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True while the address is the wallet's unexpired agent."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "The wallet's owner."
+     },
+     {
+      "signature": "VERSION()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wallet release: 4 is current."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xF14D03C30Ae072e1E7c531Ce8e8A2Ed6a7417Eb5",
+    "name": "BTBRegistry (adapters, targets, pools, oracles; admin is the BTB Safe)",
+    "role": "registry",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "isAdapter(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if BTB lists the adapter."
+     },
+     {
+      "signature": "isTarget(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if a wallet may call this contract (position managers, routers, gauges)."
+     },
+     {
+      "signature": "isListedPool(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True for admin-listed deep pools, where the agent may open positions."
+     },
+     {
+      "signature": "oracleFor(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The pool used as the time-weighted price floor for swaps between two tokens."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xc922eb8dCF5D61CEeFaeCe86265F5f0D6dC0EC77",
+    "name": "Wallet factory (current)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "createAccount((address,uint64,uint16,address[],bytes[]))",
+      "kind": "write",
+      "payable": false,
+      "description": "Create the caller's BTB wallet, directly on the current release. Setup: (agent, agentExpiresAt unix seconds, maxActionsPerDay up to 200, adapters to enable, one config bytes per adapter). The wallet address depends only on the owner, so it is the same on Base and Robinhood Chain."
+     },
+     {
+      "signature": "accountOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The owner's wallet address, or zero if none yet (also finds wallets made by the first V6 factory)."
+     },
+     {
+      "signature": "predictAccount(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Where the owner's wallet will be, before it is created."
+     },
+     {
+      "signature": "applyLatest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Anyone can call: moves new wallets to the queued release once the BTB Safe's 48 hour delay has passed."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+    "name": "Wallet implementation, release 4 (each wallet is a UUPS proxy to this)",
+    "role": "implementation",
+    "proxy": false,
+    "source": "https://basescan.org/address/0x46e8403b51c7e2FaB5e35Aa2F942abAc678bf889",
+    "keyFunctions": [
+     {
+      "signature": "run(address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Run one action through an adapter: (adapter, params encoded for that adapter). Owner or the wallet's agent. The adapter must be listed in BTBRegistry and enabled by the owner; the wallet makes every call itself, only to registry-listed targets, with exact approvals it clears afterwards, and the adapter checks the result or everything reverts."
+     },
+     {
+      "signature": "setAgent(address,uint64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: set the automation agent and when its permission expires (unix seconds). The agent can rebalance, compound, collect, stake and swap within the rules, never withdraw."
+     },
+     {
+      "signature": "setAdapter(address,bool,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: enable or disable an adapter for this wallet with its config (adapter, enabled, config)."
+     },
+     {
+      "signature": "setPaused(bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: pause or resume the agent."
+     },
+     {
+      "signature": "setMaxActionsPerDay(uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: daily limit on agent actions (at most 200)."
+     },
+     {
+      "signature": "withdraw(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send an amount of a token to the owner."
+     },
+     {
+      "signature": "withdrawNative(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send native ETH to the owner."
+     },
+     {
+      "signature": "withdrawAll(address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only (wallet version 3 and later): every listed token and all ETH to the owner in one call."
+     },
+     {
+      "signature": "sweepToOwner(address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner or agent (version 4): same as withdrawAll, and only ever to the owner."
+     },
+     {
+      "signature": "withdrawNft(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner only: send a position NFT (collection, tokenId) to the owner."
+     },
+     {
+      "signature": "isAgent(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True while the address is the wallet's unexpired agent."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "The wallet's owner."
+     },
+     {
+      "signature": "VERSION()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wallet release: 4 is current."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xF14D03C30Ae072e1E7c531Ce8e8A2Ed6a7417Eb5",
+    "name": "BTBRegistry (adapters, targets, pools, oracles; admin is the BTB Safe)",
+    "role": "registry",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "isAdapter(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if BTB lists the adapter."
+     },
+     {
+      "signature": "isTarget(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if a wallet may call this contract (position managers, routers, gauges)."
+     },
+     {
+      "signature": "isListedPool(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True for admin-listed deep pools, where the agent may open positions."
+     },
+     {
+      "signature": "oracleFor(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The pool used as the time-weighted price floor for swaps between two tokens."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x9275baf6E1ea3033AD132956e4347D4d25e96BB6",
+    "name": "AerodromeCLAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Concentrated liquidity on Aero and Aerodrome Slipstream (and UP on Robinhood Chain): open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x9275baf6E1ea3033AD132956e4347D4d25e96BB6",
+    "name": "AerodromeCLAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Concentrated liquidity on Aero and Aerodrome Slipstream (and UP on Robinhood Chain): open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x3801B52d9011901A7fAEf1FDb34C9E2ebdECa715",
+    "name": "UniswapV3Adapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap V3 liquidity: open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x3801B52d9011901A7fAEf1FDb34C9E2ebdECa715",
+    "name": "UniswapV3Adapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Uniswap V3 liquidity: open, rebalance, compound, collect, close. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x5A72E43960F4dA336a6459391CDEeD680D4084c8",
+    "name": "RouterSwapAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Swaps through KyberSwap and Uniswap routers, floored by a time-weighted price. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x5A72E43960F4dA336a6459391CDEeD680D4084c8",
+    "name": "RouterSwapAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Swaps through KyberSwap and Uniswap routers, floored by a time-weighted price. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x8e5a57b34B6fC7ebED179930d2202912f8b39399",
+    "name": "AeroGaugeAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Stake, claim (claimEmissions) and unstake on Aero gauges. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x8e5a57b34B6fC7ebED179930d2202912f8b39399",
+    "name": "AeroGaugeAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Stake, claim (claimEmissions) and unstake on Aero gauges. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x0993a62835e7c1534C2f3525828Ec9f3e60781AB",
+    "name": "MasterChefV3Adapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Stake, claim and unstake in MasterChef V3 farms (Giga). Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x5116F68d95b6d8584A47CDAA66A5ec2441b9E458",
+    "name": "AlgebraAdapter",
+    "role": "adapter",
+    "proxy": false,
+    "source": "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json",
+    "keyFunctions": [
+     {
+      "signature": "plan(address,bytes,uint256,bytes,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Algebra Integral liquidity (Alandale) plus signed LUTE reward claims. Called by the wallet inside run(); agents pass this adapter's address and encoded params to wallet.run."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   "Create a wallet: factory.createAccount(setup), or the Auto LP flow on btb.finance",
+   "Hand a position to automation: move the position NFT into the wallet and set an agent",
+   "Withdraw: owner calls withdraw, withdrawNft or withdrawAll; the agent can only sweepToOwner"
+  ],
+  "risks": [
+   "Not audited (the repo's SECURITY.md and SOLIDITY_RELEASE_REVIEW.md describe the internal review).",
+   "BTBRegistry and the factory are admin controlled by the BTB Safe (2-of-3 on both chains); new wallet releases wait 48 hours before applyLatest.",
+   "An agent can lose money to bad timing within the owner's limits (rebalances, swaps at the time-weighted price less the owner's slippage) but cannot move funds out of the wallet."
+  ],
+  "notes": "Addresses are identical on Base (8453) and Robinhood Chain (4663) via CREATE2 (salt keccak256(\"BTB Smart Account V6\")). The first V6 factory 0xE10280d01F95bC88DA149a224e68debc0721f8E6 still serves accountOf for older wallets. Release 4 (sweepToOwner) applied on both chains on 2026-10-04. The agent address uses BTBAgentBatch 0xC1962EfeC30e3Bd876dc3bB81f1Bd42FcD746CEC as EIP-7702 code to batch unstake, rebalance and restake.",
+  "sources": [
+   "https://github.com/btb-finance/BTBSmartAccountV2",
+   "https://github.com/btb-finance/BTBSmartAccountV2/blob/main/deployments/v6.json"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "btb",
+  "name": "BTB",
+  "category": "Yield",
+  "description": "BTB Finance's token and its weekly payouts. BTB is paired with about 50 tokens in Uniswap V2 pools on Ethereum through a 1:1,000,000 wrapper that takes a 1% fee on every trade. 100% of those fees go into a pot, and every Friday the pot is paid out in BTB to the people who earned XP that week on btb.finance (daily check in, simulations, posts, invites). No new tokens are printed for rewards; the pot is whatever trading paid that week. BTB Bears are NFTs (0.01 ETH each) that earn BTBB: every BTBB transfer pays 1% to staked Bears. FLIP is a USDC-backed coin with flip up and flip down.",
+  "website": "https://btb.finance",
+  "docs": "https://btb.finance/agents/docs",
+  "defillama": "",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x88888888c90CD71B35830daBFD24743DbC135B51",
+    "name": "BTB token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x88888888c90CD71B35830daBFD24743DbC135B51",
+    "keyFunctions": [
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send BTB (18 decimals). No fee on plain BTB transfers."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "BTB balance."
+     },
+     {
+      "signature": "transferAndCall(address,uint256,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-1363: send BTB and call the receiver in one step."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total BTB supply."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+    "name": "BTB trading wrapper (pairs token, 1% fee to the Friday pot)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+    "keyFunctions": [
+     {
+      "signature": "mint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Wrap BTB: deposit btbAmount (at least 1 BTB; approve BTB to this contract first) and receive btbAmount x 1,000,000 wrapper tokens. Untaxed."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unwrap: burn wrapper tokens (at least 1,000,000 and a multiple of 1,000,000) and receive BTB at 1,000,000 to 1. Untaxed."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Every transfer except mint, burn and treasury payouts pays 1% to the treasury, which funds the Friday payouts. Swapping through a pool counts as a transfer."
+     },
+     {
+      "signature": "TAX_BPS()",
+      "kind": "read",
+      "payable": false,
+      "description": "The transfer fee in basis points: 100 (1%)."
+     },
+     {
+      "signature": "MINT_RATIO()",
+      "kind": "read",
+      "payable": false,
+      "description": "1,000,000 wrapper tokens per BTB."
+     },
+     {
+      "signature": "treasury()",
+      "kind": "read",
+      "payable": false,
+      "description": "Where the 1% fee goes."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
+    "name": "Uniswap V2 Router02 (trades in the BTB pools)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments",
+    "keyFunctions": [
+     {
+      "signature": "swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap into or out of a BTB pool. Use the SupportingFeeOnTransfer variants because the wrapper takes 1% on transfer. Path [tokenIn, wrapper] or [wrapper, tokenOut]."
+     },
+     {
+      "signature": "addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add liquidity to a BTB pool (wrapper plus the paired token)."
+     },
+     {
+      "signature": "getAmountsOut(uint256,address[])",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote before the 1% transfer fee."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f",
+    "name": "Uniswap V2 Factory (find a BTB pool)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments",
+    "keyFunctions": [
+     {
+      "signature": "getPair(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "The BTB pool for a token: getPair(wrapper, token). About 50 pools exist (UNI, ENA, AAVE, LINK, ONDO and more); the first 21 have their liquidity locked forever (LP sent to 0xdead)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x1Ee9d27A62427a4a1c88518E34d04AAdD52a2C7a",
+    "name": "BTB treasury (receives the 1% fee, pays Fridays)",
+    "role": "treasury",
+    "proxy": false,
+    "source": "https://etherscan.io/address/0x88888805E7e3d5c7FB002AD98f08250E79c298dC#readContract",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x88888888aBa934ceA0b4f0000FeA62F1397D02A0",
+    "name": "BTB Bear NFT",
+    "role": "nft",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x88888888aBa934ceA0b4f0000FeA62F1397D02A0",
+    "keyFunctions": [
+     {
+      "signature": "buyNFT(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Mint Bears: amount (up to 200 per call). Send getPrice(amount) in ETH as value (0.01 ETH each on 2026-11-28). 1,000 XP per Bear on btb.finance."
+     },
+     {
+      "signature": "getPrice(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "ETH needed to mint that many Bears."
+     },
+     {
+      "signature": "remainingSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Bears left to mint (of 100,000)."
+     },
+     {
+      "signature": "setApprovalForAll(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the Bear staking contract once before staking."
+     },
+     {
+      "signature": "tokenOfOwnerByIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List a wallet's Bear ids."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8888888Faf81E6a98deb2B90A05B46b6E903e927",
+    "name": "Bear NFT staking (earns BTBB)",
+    "role": "staking",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x8888888Faf81E6a98deb2B90A05B46b6E903e927",
+    "keyFunctions": [
+     {
+      "signature": "stake(uint256[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake Bears by id (approve with setApprovalForAll on the Bear NFT first)."
+     },
+     {
+      "signature": "unstake(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unstake a count of Bears and claim rewards; you get back that many Bears from the pool, not necessarily the same ids."
+     },
+     {
+      "signature": "claim()",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim BTBB rewards."
+     },
+     {
+      "signature": "pendingRewardsNet(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "BTBB the wallet would receive now, after BTBB's 1% transfer fee."
+     },
+     {
+      "signature": "stakedCountOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Bears the wallet has staked."
+     },
+     {
+      "signature": "getStats()",
+      "kind": "read",
+      "payable": false,
+      "description": "(totalStaked, totalRewardsDistributed, pendingToCollect, rewardsLast24h, estimatedAPR) where estimatedAPR / 1e22 is BTBB per Bear per year."
+     },
+     {
+      "signature": "collectFees()",
+      "kind": "write",
+      "payable": false,
+      "description": "Anyone can call: pull the BTBB fees waiting in BTBB into the staking pool."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x88888880d5Ca13018D2dC11e2e4744BD91a5656f",
+    "name": "BTBB (BTB Bear token)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x88888880d5Ca13018D2dC11e2e4744BD91a5656f",
+    "keyFunctions": [
+     {
+      "signature": "mint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Turn BTB into BTBB 1:1 (approve BTB first)."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Turn BTBB back into BTB 1:1."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Every BTBB transfer pays 1%, all of it to staked Bears."
+     },
+     {
+      "signature": "previewTransfer(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "What the receiver gets after the 1% fee."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8888889C878a0aE26033799517461af33a8E50a0",
+    "name": "FLIP (USDC-backed)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0x8888889C878a0aE26033799517461af33a8E50a0",
+    "keyFunctions": [
+     {
+      "signature": "flipUp(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit USDC (6 decimals, at least $1; approve USDC first) to mint FLIP, for when FLIP trades above $1."
+     },
+     {
+      "signature": "flipDown(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn FLIP (at least $1 worth) to get USDC back, for when FLIP trades below $1."
+     },
+     {
+      "signature": "calculateFlipUp(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "FLIP received for a USDC amount."
+     },
+     {
+      "signature": "calculateFlipDown(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "USDC received for a FLIP amount."
+     },
+     {
+      "signature": "isFullyBacked()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when the USDC held covers all FLIP."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "BTB connector (MCP) and REST API",
+    "url": "https://btb.finance/api/mcp",
+    "description": "Pools, yields, wallet portfolio, swaps, lending, launches and sign links for 150+ protocols."
+   }
+  ],
+  "actions": [
+   "Buy or sell BTB: swap through a BTB pool with a fee-on-transfer swap function, or use build_swap",
+   "Wrap or unwrap: mint (BTB to wrapper) and burn (wrapper to BTB)",
+   "Earn the Friday payout: check in daily on btb.finance and earn XP; no deposit or holding needed",
+   "Mint, stake, unstake and claim BTB Bears; wrap BTB into BTBB and back; flip USDC and FLIP: all through the build_btb tool"
+  ],
+  "risks": [
+   "Each trade through a BTB pool pays 1% to the pot.",
+   "Payouts vary week to week with trading volume; nothing is guaranteed.",
+   "Pools are small (about $11K in total as of October 2026), so large trades move the price."
+  ],
+  "notes": "Payouts are pro rata over XP earned that Friday-to-Friday week, delivered from the treasury as BTB (the treasury burns the wrapper it collects to get BTB). The weekly record is shown on btb.finance. Public wording is BTB; the wrapper's onchain name is OPOSSUM (OPOS).",
+  "sources": [
+   "https://sourcify.dev/server/v2/contract/1/0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+   "https://sourcify.dev/server/v2/contract/1/0x88888888c90CD71B35830daBFD24743DbC135B51",
+   "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "bybit-staked-sol",
+  "name": "Bybit Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Bybit's liquid staking token for SOL on Solana, bbSOL, issued through a SanctumSpl stake pool. bbSOL is a standard SPL token that rises against SOL as staking rewards accrue. An agent can hold, transfer and read the supply of bbSOL, and can deposit SOL into the pool or withdraw it.",
+  "website": "https://www.bybit.com/en/web3/staking/BybitSOL",
+  "docs": "https://www.bybit.com/en/learn/web3/what-is-bbsol",
+  "defillama": "https://defillama.com/protocol/bybit-staked-sol",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "2aMLkB5p5gVvCwKkdSo5eZAL1WwhZbxezQr1wxiynRhq",
+    "name": "bbSOL stake pool account",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "DepositSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: deposit SOL into the bbSOL pool reserve and mint bbSOL at the current pool ratio. Argument: lamports to deposit."
+     },
+     {
+      "signature": "DepositSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as DepositSol but fails if fewer than the minimum bbSOL is minted."
+     },
+     {
+      "signature": "WithdrawSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: burn bbSOL and withdraw SOL from the reserve. Argument: bbSOL amount to burn."
+     },
+     {
+      "signature": "WithdrawSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as WithdrawSol but fails if less than the minimum lamports are returned."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B",
+    "name": "bbSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of bbSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total bbSOL supply and decimals from the mint account."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "name": "SanctumSpl stake pool program",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake SOL for bbSOL",
+    "how": "call DepositSol(lamports) on pool account 2aMLkB5p5gVvCwKkdSo5eZAL1WwhZbxezQr1wxiynRhq, or DepositSolWithSlippage to set a minimum output"
+   },
+   {
+    "name": "unstake",
+    "description": "Redeem bbSOL for SOL",
+    "how": "call WithdrawSol(amount) on the pool account, or WithdrawSolWithSlippage; the withdrawal depends on the reserve holding enough SOL"
+   },
+   {
+    "name": "hold-bbsol",
+    "description": "Hold and transfer bbSOL",
+    "how": "SPL Token transfer or transferChecked of mint Bybit2vBJGhPF52GBdNaQfUJ6ZpThSgHBobjWZpLPb4B between token accounts"
+   }
+  ],
+  "risks": [
+   "bbSOL is worth more SOL over time, so its price in SOL rises slowly. Use the pool ratio for accounting, not the DEX price.",
+   "Instant exits through DEX swaps can cost price impact. Direct withdrawals depend on the pool reserve.",
+   "Pool management and fees are set by the pool manager. Check the current fee terms on Bybit's pages before large deposits."
+  ],
+  "notes": "Pool account and mint were read on-chain. The pool account is owned by the SanctumSpl program (SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY), and its pool_mint field equals the bbSOL mint. Bybit and Sanctum pages that list bbSOL addresses could not be read during this research, so the pool and mint are not yet confirmed against an official page. The mint is also listed on third-party explorers. Re-check against Bybit's official pages when possible. Instruction names follow the SanctumSpl program interface.",
+  "sources": [
+   "https://api.mainnet-beta.solana.com",
+   "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+   "https://www.bybit.com/en/learn/web3/what-is-bbsol",
+   "https://api.llama.fi/protocol/bybit-staked-sol"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "cap",
+  "name": "Cap (cUSD, stcUSD)",
+  "category": "Stablecoin",
+  "description": "Stablecoin protocol on Ethereum. Mint cUSD by depositing a backing asset (USDC) and burn cUSD to get the asset back. Stake cUSD into stcUSD (ERC-4626) to earn yield, which vests over time.",
+  "website": "https://cap.app",
+  "docs": "https://docs.cap.app",
+  "defillama": "https://defillama.com/protocol/cap",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC",
+    "name": "cUSD (CapToken, with the vault functions)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-mega.json",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit a backing asset and receive cUSD. Arguments: asset (USDC address), amountIn in the asset's smallest unit, minAmountOut (cUSD, slippage guard), receiver, deadline (unix seconds). Approve this cUSD address to spend amountIn of the asset first. Deposit caps can silently reduce the amount taken."
+     },
+     {
+      "signature": "burn(address,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn cUSD and receive one backing asset. Arguments: asset, amountIn of cUSD, minAmountOut of the asset, receiver, deadline. No approval is needed when burning your own cUSD."
+     },
+     {
+      "signature": "redeem(uint256,uint256[],address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn cUSD and receive a share of every backing asset. Arguments: amountIn of cUSD, minAmountsOut (one entry per asset, in the order of assets()), receiver, deadline."
+     },
+     {
+      "signature": "assets()",
+      "kind": "read",
+      "payable": false,
+      "description": "List of backing assets the cUSD vault accepts."
+     },
+     {
+      "signature": "availableBalance(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount of a backing asset held in the vault and not lent out. Redemptions draw on this."
+     },
+     {
+      "signature": "getMintAmount(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Preview for a deposit. Arguments: asset, amountIn. Returns the cUSD amount out and the fee."
+     },
+     {
+      "signature": "getRedeemAmount(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Preview for a redemption. Argument: cUSD amountIn. Returns the amount of each backing asset and the fees."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x88887bE419578051FF9F4eb6C858A951921D8888",
+    "name": "stcUSD (StakedCap, ERC-4626)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.cap.app/developers/contracts/tokens.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake cUSD and receive stcUSD shares. Arguments: assets (cUSD amount in wei), receiver. Approve the stcUSD address to spend the cUSD first."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn stcUSD shares and receive cUSD. Arguments: shares, receiver, owner."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact cUSD amount, burning the matching stcUSD shares. Arguments: assets, receiver, owner."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "cUSD value of a number of stcUSD shares. Rises as yield vests."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total cUSD held by the stcUSD vault, including yield that has not vested yet."
+     },
+     {
+      "signature": "lockedProfit()",
+      "kind": "read",
+      "payable": false,
+      "description": "Yield that is still vesting. Zero means the last yield cycle has finished."
+     },
+     {
+      "signature": "notify()",
+      "kind": "write",
+      "payable": false,
+      "description": "Start a new yield vesting cycle. The docs say to call it only after lockedProfit() reaches zero. Access rules are set in the contract."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "mint-cusd",
+    "description": "Deposit USDC and receive cUSD",
+    "how": "approve cUSD (0xcCcc...) to spend USDC, then cUSD.mint(USDC, amountIn, minAmountOut, receiver, deadline)"
+   },
+   {
+    "name": "burn-cusd",
+    "description": "Burn cUSD for USDC",
+    "how": "cUSD.burn(USDC, amountIn, minAmountOut, receiver, deadline); redeem(...) gives a share of every backing asset"
+   },
+   {
+    "name": "stake-cusd",
+    "description": "Stake cUSD to earn yield",
+    "how": "approve stcUSD (0x8888...) to spend cUSD, then stcUSD.deposit(amount, receiver)"
+   },
+   {
+    "name": "unstake-cusd",
+    "description": "Withdraw cUSD from stcUSD",
+    "how": "stcUSD.redeem(shares, receiver, owner) or withdraw(assets, receiver, owner); yield shows up in convertToAssets"
+   },
+   {
+    "name": "check-position",
+    "description": "Read backing and yield",
+    "how": "cUSD.availableBalance(asset), stcUSD.convertToAssets(shares), stcUSD.lockedProfit()"
+   }
+  ],
+  "risks": [
+   "Minting and burning go through a dynamic fee model and deposit caps. The fee and the cap can change, so check the preview before you act.",
+   "Redemptions are paid from assets in the vault that are not lent out. When utilization is high, a burn can revert or return less.",
+   "Part of the backing can be placed in ERC-4626 yield strategies (fractional reserve). Losses there reduce the backing.",
+   "stcUSD yield vests over a set period. Value per share can move in steps when yield is notified.",
+   "Operators can borrow backing assets through the lender module, so bad debt there can affect the backing.",
+   "The cUSD and stcUSD contracts are upgradeable proxies, so their logic can change."
+  ],
+  "notes": "Ethereum mainnet only. On-chain checks: 0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC returns symbol cUSD and 0x88887bE419578051FF9F4eb6C858A951921D8888 returns symbol stcUSD on chain 1. Do not use 0xA62571EbdFfAbC3051a2e5B9e1f57b23D830c8Fd (listed as cusd for Ethereum in oft-deployments.json): it is the OFT lockbox, and it does not answer symbol() or asset(). The same cUSD and stcUSD addresses appear in cap-mega.json for other chains (Monad, MegaETH, Katana); those chains are not covered here, and Tempo uses different addresses. Vault functions (mint, burn, redeem, preview) are called on the cUSD address, which is a proxy whose implementation exposes them (verified on Sourcify through the implementation). Contract addresses for the oracle, fee auction, and lender are not included.",
+  "sources": [
+   "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-mega.json",
+   "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/oft-deployments.json",
+   "https://raw.githubusercontent.com/cap-labs-dev/cap-contracts/main/config/cap-infra.json",
+   "https://docs.cap.app/developers/contracts/tokens.md",
+   "https://docs.cap.app/developers/contracts/vault.md",
+   "https://docs.cap.app/developers/contracts/minter.md",
+   "https://docs.cap.app/developers/contracts/fractional-reserve.md",
+   "https://docs.cap.app/developers/contracts.md",
+   "https://docs.cap.app/llms-full.txt",
+   "https://sourcify.dev/server/v2/contract/1/0xcCcc62962d17b8914c62D74FfB843d73B2a3cccC?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xbdaa34082f1a1a3c32190a672bc9dd1b69791b97?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x42c0e0ef7C2F35de073F4d6f9c0e4483429c3D31?fields=abi",
+   "https://ethereum-rpc.publicnode.com",
+   "https://api.llama.fi/protocol/cap"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "chainlink",
@@ -14104,6 +18904,203 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "curvance",
+  "name": "Curvance",
+  "category": "Lending",
+  "description": "Isolated lending markets on Monad. Each market pairs a borrowable cToken (lend and borrow) with collateral cTokens. Lend to earn interest, post collateral, borrow, repay, and withdraw. A 20 minute hold period applies after sensitive actions.",
+  "website": "https://curvance.com",
+  "docs": "https://docs.curvance.com",
+  "defillama": "https://defillama.com/protocol/curvance",
+  "chains": [
+   "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0xa6A2A92F126b79Ee0804845ee6B52899b4491093",
+    "name": "MarketManager (WMON | USDC market)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "statusOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns three values for an account: total collateral value, maximum debt it can take on, and current debt value (the docs do not state a unit, so check the market before relying on it)."
+     },
+     {
+      "signature": "isListed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if a cToken is listed in this market manager."
+     },
+     {
+      "signature": "actionsPaused(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns three pause flags for a cToken. The first is the mint pause flag, and the docs use it to check whether deposits are open."
+     }
+    ]
+   },
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0x8EE9FC28B8Da872c38A496e9dDB9700bb7261774",
+    "name": "cUSDC (borrowable, WMON | USDC market)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Lend USDC and receive cUSDC shares. Arguments: assets (USDC amount, 6 decimals), receiver. Approve this cUSDC address to spend the USDC first. Check maxDeposit and previewDeposit first."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact USDC amount. Arguments: assets, receiver, owner. Owner is the account whose shares are burned (your own address for your own position)."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn cUSDC shares and receive USDC. Arguments: shares, receiver, owner. Use it for a redeem-all."
+     },
+     {
+      "signature": "borrow(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow USDC against posted collateral. Arguments: assets (USDC, 6 decimals), receiver. Starts the 20 minute hold period. No approval is needed."
+     },
+     {
+      "signature": "repay(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay your own USDC debt. Argument: assets. Approve this cUSDC address to spend the USDC first. Use the projected debt for a full repay."
+     },
+     {
+      "signature": "repayFor(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt owned by another account. Arguments: assets, owner. Approve this cUSDC address first."
+     },
+     {
+      "signature": "debtBalance(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current debt of an account, in the debt token's smallest unit."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares you would receive for a deposit. Based on the last accrued exchange rate, so it can be slightly off."
+     }
+    ]
+   },
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0x1e240E30E51491546deC3aF16B0b4EAC8Dd110D4",
+    "name": "cWMON (collateral, WMON | USDC market)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "depositAsCollateral(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit WMON and post it as collateral in one call. Arguments: assets (WMON amount in wei), receiver. Approve this cWMON address to spend WMON first."
+     },
+     {
+      "signature": "postCollateral(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Post shares you already hold as collateral. Argument: shares."
+     },
+     {
+      "signature": "removeCollateral(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Un-post collateral shares. Argument: shares. Reverts if the account would become under-collateralized or is inside the hold period."
+     },
+     {
+      "signature": "collateralPosted(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares an account has posted as collateral in this cToken."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "lend-usdc",
+    "description": "Lend USDC to earn interest",
+    "how": "approve cUSDC to spend USDC, then cUSDC.deposit(amount, user); check maxDeposit and previewDeposit first"
+   },
+   {
+    "name": "withdraw-usdc",
+    "description": "Withdraw lent USDC",
+    "how": "cUSDC.withdraw(amount, user, user) for an amount, or cUSDC.redeem(shares, user, user) for everything"
+   },
+   {
+    "name": "post-collateral",
+    "description": "Use WMON as collateral",
+    "how": "approve cWMON to spend WMON, then cWMON.depositAsCollateral(amount, user)"
+   },
+   {
+    "name": "borrow-usdc",
+    "description": "Borrow USDC against collateral",
+    "how": "check MarketManager.statusOf(user), then cUSDC.borrow(amount, user); the 20 minute hold period starts"
+   },
+   {
+    "name": "repay-usdc",
+    "description": "Repay USDC debt",
+    "how": "approve cUSDC to spend USDC, then cUSDC.repay(amount); use debtBalance plus a buffer for a full repay"
+   },
+   {
+    "name": "check-position",
+    "description": "Read collateral, capacity and debt",
+    "how": "MarketManager.statusOf(user) returns collateral value, max debt and current debt"
+   }
+  ],
+  "risks": [
+   "Markets are isolated. Each market has its own collateral and debt, so a problem in one market does not pool with another.",
+   "A 20 minute hold period applies after borrowing and other sensitive actions. Repaying, transfers, and some withdrawals are blocked during it.",
+   "Borrows must meet a minimum loan size, and partial repayments cannot leave a debt below it.",
+   "Liquidations can leave bad debt, which is socialized to lenders through the exchange rate.",
+   "Each cToken can be paused, and pause flags are checked with actionsPaused.",
+   "Delegation lets another address post or remove your collateral. Only approve addresses you trust.",
+   "Prices come from oracle adaptors. Oracle problems affect borrowing limits and liquidations."
+  ],
+  "notes": "Monad mainnet only (chain id 143). Addresses come from the Monad contract-addresses page in Curvance's docs. The WMON | USDC market is shown here. Each address returned eth_getCode on Monad. None of the contracts is verified on Sourcify, so the signatures come from the Curvance developer docs (cToken, BorrowableCToken, Market Manager and the quick-start guides). Other markets, the SimplePositionManager, zappers, and the Earn vaults are not included. The docs list 0xa6A2... as the MarketManager for this market; each market has its own manager.",
+  "sources": [
+   "https://docs.curvance.com/app/protocol-overview/monad-contract-addresses.md",
+   "https://docs.curvance.com/app/developer-docs/lending-protocol/ctoken.md",
+   "https://docs.curvance.com/app/developer-docs/lending-protocol/borrowablectoken.md",
+   "https://docs.curvance.com/app/developer-docs/lending-protocol/market-manager.md",
+   "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/lend-assets.md",
+   "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/withdraw.md",
+   "https://docs.curvance.com/app/developer-docs/quick-start-guides/loans-and-collateral/collateralize.md",
+   "https://docs.curvance.com/app/developer-docs/quick-start-guides/borrowing-and-repayment/borrow.md",
+   "https://docs.curvance.com/app/developer-docs/quick-start-guides/borrowing-and-repayment/repaying-debt.md",
+   "https://docs.curvance.com/app/llms.txt",
+   "https://rpc.monad.xyz",
+   "https://api.llama.fi/protocol/curvance"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "curve-dex",
   "name": "Curve DEX",
   "category": "Dexs",
@@ -16217,6 +21214,1054 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.llama.fi/protocol/curve-dex"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "curve-llamalend",
+  "name": "Curve LlamaLend",
+  "category": "Lending",
+  "description": "Isolated lending markets from Curve. Lenders deposit crvUSD into a market vault to earn interest. Borrowers post a collateral token and borrow crvUSD in a loan that is liquidated gradually across bands. Anyone can read each market's loans and health.",
+  "website": "https://curve.finance/lend",
+  "docs": "https://docs.curve.finance",
+  "defillama": "https://defillama.com/protocol/curve-llamalend",
+  "chains": [
+   "ethereum",
+   "arbitrum",
+   "optimism",
+   "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0",
+    "name": "OneWayLendingFactory (Ethereum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+    "keyFunctions": [
+     {
+      "signature": "market_count()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of lending markets created by this factory on Ethereum. Use it with vaults(i) and controllers(i) to list every market."
+     },
+     {
+      "signature": "vaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Lender vault address of market index i. Deposit crvUSD into this vault to earn interest."
+     },
+     {
+      "signature": "controllers(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Controller address of market index i. Borrowers open and manage loans through this contract."
+     },
+     {
+      "signature": "collateral_tokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral token of market index i."
+     },
+     {
+      "signature": "borrowed_tokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Borrowed token of market index i. This is crvUSD for every LlamaLend market."
+     },
+     {
+      "signature": "names(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Name of market index i, for example WETH-long."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5AE28c9197a4a6570216fC7e53E7e0221D7A0FEF",
+    "name": "Vault (WETH-long market, example)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://sourcify.dev/server/v2/contract/1/0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Lend crvUSD to this market. Argument: crvUSD amount in 18 decimals. Approve crvUSD to the vault first. Shares go to the caller."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive crvUSD. Argument: share amount. Use maxRedeem first to see what is available right now, since withdrawals depend on unborrowed liquidity."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a crvUSD amount by burning the matching shares. Argument: crvUSD amount. Limited by available liquidity."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Maximum shares the owner can redeem right now."
+     },
+     {
+      "signature": "lend_apr()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current lending APR for suppliers. Scaled to 1e18."
+     },
+     {
+      "signature": "borrow_apr()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current borrowing APR. Scaled to 1e18."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total crvUSD held by the vault, including amounts lent out."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for vault share tokens. Only needed if the shares are moved by another contract."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xaade9230AA9161880E13a38C83400d3D1995267b",
+    "name": "Controller (WETH-long market, example)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0xaade9230AA9161880E13a38C83400d3D1995267b?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "create_loan(uint256,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Open a loan. Arguments: collateral amount, crvUSD debt amount, N (number of soft-liquidation bands, which sets the liquidation range). Approve the collateral token to this controller first. Reverts if the loan would be too close to liquidation."
+     },
+     {
+      "signature": "add_collateral(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add collateral to your own loan. Argument: collateral amount. Approve the collateral token first."
+     },
+     {
+      "signature": "remove_collateral(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove collateral from your loan. Argument: collateral amount. Reverts if the loan would become unhealthy."
+     },
+     {
+      "signature": "borrow_more(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Increase your debt. Arguments: collateral added (0 for none), crvUSD to borrow. Reverts if the loan would become unhealthy."
+     },
+     {
+      "signature": "repay(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay crvUSD debt on your loan. Argument: crvUSD amount. Approve crvUSD to this controller first. Repaying the full debt closes the loan."
+     },
+     {
+      "signature": "health(address,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Health of a loan as an int256 scaled to 1e18. Arguments: user, full flag (true counts the full position). Below 0 means liquidatable."
+     },
+     {
+      "signature": "debt(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current crvUSD debt of a user on this market."
+     },
+     {
+      "signature": "loan_exists(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if the user has an open loan on this market."
+     },
+     {
+      "signature": "user_state(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Four uint256 values describing a user's loan state (collateral, stablecoin and debt figures, plus band data). Read the Curve docs for the field order before relying on a single value."
+     },
+     {
+      "signature": "max_borrowable(uint256,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest crvUSD debt a collateral amount can support over N bands. Arguments: collateral, N, current debt (0 for a new loan)."
+     },
+     {
+      "signature": "min_collateral(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Minimum collateral needed for a debt over N bands. Arguments: debt, N."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xcaEC110C784c9DF37240a8Ce096D352A75922DeA",
+    "name": "OneWayLendingFactory (Arbitrum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+    "keyFunctions": [
+     {
+      "signature": "market_count()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of lending markets on Arbitrum. Use with vaults(i) and controllers(i) to list them."
+     },
+     {
+      "signature": "vaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Lender vault address of market index i on Arbitrum."
+     },
+     {
+      "signature": "controllers(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Controller address of market index i on Arbitrum."
+     },
+     {
+      "signature": "collateral_tokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral token of market index i on Arbitrum."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0x5EA8f3D674C70b020586933A0a5b250734798BeF",
+    "name": "OneWayLendingFactory (Optimism)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+    "keyFunctions": [
+     {
+      "signature": "market_count()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of lending markets on Optimism. Use with vaults(i) and controllers(i) to list them."
+     },
+     {
+      "signature": "vaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Lender vault address of market index i on Optimism."
+     },
+     {
+      "signature": "controllers(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Controller address of market index i on Optimism."
+     },
+     {
+      "signature": "collateral_tokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral token of market index i on Optimism."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xf3c9bdAB17B7016fBE3B77D17b1602A7db93ac66",
+    "name": "OneWayLendingFactory (Fraxtal)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+    "keyFunctions": [
+     {
+      "signature": "market_count()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of lending markets on Fraxtal. Use with vaults(i) and controllers(i) to list them."
+     },
+     {
+      "signature": "vaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Lender vault address of market index i on Fraxtal."
+     },
+     {
+      "signature": "controllers(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Controller address of market index i on Fraxtal."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "lend",
+    "description": "Deposit crvUSD into a market vault to earn the lending APR",
+    "how": "approve crvUSD to the vault, then vault.deposit(amount)"
+   },
+   {
+    "name": "unlend",
+    "description": "Withdraw crvUSD from a market vault",
+    "how": "check maxRedeem(owner), then vault.redeem(shares) or vault.withdraw(assets); withdrawals depend on unborrowed liquidity"
+   },
+   {
+    "name": "borrow",
+    "description": "Open a loan with collateral and borrow crvUSD",
+    "how": "approve the collateral token to the controller, then controller.create_loan(collateralAmount, debtAmount, N); check health and max_borrowable first"
+   },
+   {
+    "name": "borrow-more",
+    "description": "Borrow more on an existing loan",
+    "how": "controller.borrow_more(0, debtAmount) or with extra collateral controller.borrow_more(collateralAmount, debtAmount) after approving collateral"
+   },
+   {
+    "name": "repay",
+    "description": "Repay crvUSD on a loan",
+    "how": "approve crvUSD to the controller, then controller.repay(amount); repaying the full debt closes the loan"
+   },
+   {
+    "name": "check-position",
+    "description": "Read a loan's health and debt",
+    "how": "controller.health(user, true), controller.debt(user), controller.user_state(user)"
+   }
+  ],
+  "risks": [
+   "Loans are liquidated when health drops below 0. Soft liquidation across bands can start before a hard liquidation, so check health after price moves.",
+   "Each market has its own collateral token, oracle and N range. A bad collateral price can cause losses only in that market, but depositors in the market share that loss.",
+   "Lender withdrawals depend on unborrowed crvUSD. When utilization is high, redeem may return less than maxRedeem suggests or be unavailable until borrowers repay.",
+   "Market rates follow the monetary policy of each market and can change with utilization.",
+   "Curve governance and market admins can change fees and some market parameters. Read the market's controller before depositing."
+  ],
+  "notes": "Factory addresses come from the official curve-lending-js repo (src/constants/aliases.ts, ONE_WAY factory per chain). The Ethereum factory was checked on Sourcify. The Arbitrum and Optimism factories were checked on Sourcify, and the Fraxtal factory has code on chain but no verified ABI on Sourcify. The WETH-long market on Ethereum (vault 0x5AE2 and controller 0xaade) is an example read from the Ethereum factory at index 1 (vaults(1) and controllers(1)); the factory holds 48 markets on Ethereum, so enumerate with market_count, vaults and controllers for others. The controller ABI was checked against the live Sourcify-verified controller. The vault ABI comes from the curve-lending-js Vault ABI file; the vault is an EIP1167 minimal proxy, so its functions were not checked on Sourcify. Curve Lend on Sonic (factory 0x30d1859dad5a52ae03b6e259d1b48c4b12933993 in the same aliases file) is not listed here because DefiLlama does not list Sonic for this protocol.",
+  "sources": [
+   "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/aliases.ts",
+   "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/OneWayLendingFactoryABI.json",
+   "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/Vault.json",
+   "https://raw.githubusercontent.com/curvefi/curve-lending-js/master/src/constants/abis/Controller.json",
+   "https://github.com/curvefi/curve-lending-js",
+   "https://sourcify.dev/server/v2/contract/1/0xeA6876DDE9e3467564acBeE1Ed5bac88783205E0?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xaade9230AA9161880E13a38C83400d3D1995267b?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0xcaEC110C784c9DF37240a8Ce096D352A75922DeA?fields=abi",
+   "https://sourcify.dev/server/v2/contract/10/0x5EA8f3D674C70b020586933A0a5b250734798BeF?fields=abi",
+   "https://curve.finance/lend",
+   "https://docs.curve.finance",
+   "https://api.llama.fi/protocol/curve-llamalend"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "defi-saver",
+  "name": "DeFi Saver",
+  "category": "Smart Wallet",
+  "description": "DeFi Saver gives each user a smart wallet (DSProxy) that runs DeFi recipes, such as leverage, repay and collateral actions across Aave, Morpho, Compound, Liquity and others. Automation bots can execute saved strategies when a trigger fires. An agent can find a user's wallet, look up contract addresses in the registry, and build recipes for the wallet to execute.",
+  "website": "https://defisaver.com",
+  "docs": "https://docs.defisaver.com",
+  "defillama": "https://defillama.com/protocol/defi-saver-asset-management",
+  "chains": [
+   "ethereum",
+   "arbitrum",
+   "base",
+   "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x0cCB1F91beb8590949880D2a61C26C11d6280319",
+    "name": "DFSProxyRegistryV2",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "getMcdProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "DeFi Saver smart wallet (DSProxy) for an owner address."
+     },
+     {
+      "signature": "getAllProxies(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All wallet proxies tracked for an owner address."
+     },
+     {
+      "signature": "MCD_REGISTRY()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the Maker registry used by the proxy registry."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x287778F121F134C66212FB16c9b53eC991D32f5b",
+    "name": "DFSRegistry",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "getAddr(bytes4)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current address of a DeFi Saver contract by its 4-byte id. Use this instead of hardcoding executors or actions."
+     },
+     {
+      "signature": "isRegistered(bytes4)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a 4-byte id is registered in DFSRegistry."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x6e7dEde13E011Eee74E0c731A06c158377fc1Cae",
+    "name": "RecipeExecutor",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Ethereum recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+     },
+     {
+      "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+      "kind": "write",
+      "payable": true,
+      "description": "Ethereum recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3727C31D4D4c5270290FFb20C4C358C84c0792C9",
+    "name": "StrategyExecutor",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "executeStrategy(uint256,uint256,bytes[],bytes[],(uint64,bool,bytes[],bytes32[]))",
+      "kind": "write",
+      "payable": false,
+      "description": "Run an automated strategy for a subscription. Called by DeFi Saver's automation bots when a trigger fires, not by users."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x4fe554C08d0e0a1f52ba83F334f65bc618140D89",
+    "name": "DFSProxyRegistryV2",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+    "keyFunctions": [
+     {
+      "signature": "getMcdProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "DeFi Saver smart wallet for an owner address on arbitrum, or the zero address if none."
+     },
+     {
+      "signature": "getAllProxies(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All wallet proxies tracked for an owner address on arbitrum."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x1674Df46e92A393d6B29139BF8C2d2885F40F7B2",
+    "name": "RecipeExecutor",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+    "keyFunctions": [
+     {
+      "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Arbitrum recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+     },
+     {
+      "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+      "kind": "write",
+      "payable": true,
+      "description": "Arbitrum recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x28C8bCf583bD10dc718A7596d1bEFF23990d1907",
+    "name": "DFSProxyRegistryV2",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+    "keyFunctions": [
+     {
+      "signature": "getMcdProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "DeFi Saver smart wallet for an owner address on base, or the zero address if none."
+     },
+     {
+      "signature": "getAllProxies(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All wallet proxies tracked for an owner address on base."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xB81865b724eF6DAc41DFf125E5445701924ea19D",
+    "name": "RecipeExecutor",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+    "keyFunctions": [
+     {
+      "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Base recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+     },
+     {
+      "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+      "kind": "write",
+      "payable": true,
+      "description": "Base recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0xa1651732a4F6a9aec2261304a7E2cd5790A224e5",
+    "name": "DFSProxyRegistryV2",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+    "keyFunctions": [
+     {
+      "signature": "getMcdProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "DeFi Saver smart wallet for an owner address on optimism, or the zero address if none."
+     },
+     {
+      "signature": "getAllProxies(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All wallet proxies tracked for an owner address on optimism."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0x3296C0f3Ff67B00306e5Ce251CDfA1E0160F5742",
+    "name": "RecipeExecutor",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+    "keyFunctions": [
+     {
+      "signature": "executeRecipe((string,bytes[],bytes32[],bytes4[],uint8[][]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Optimism recipe executor. Runs a recipe, a list of encoded actions, from the user's DeFi Saver smart wallet. Designed to be called from the user's DeFi Saver wallet."
+     },
+     {
+      "signature": "executeRecipeFromTxSaver((string,bytes[],bytes32[],bytes4[],uint8[][]),(uint256,address,uint256,uint256,bool))",
+      "kind": "write",
+      "payable": true,
+      "description": "Optimism recipe executor. Same as executeRecipe, with TxSaver gas settings (max cost, fee token, price, deadline, whether to take the fee from the position)."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xe4719f2d5b85F589B809AC8A1b9463238836325c",
+    "name": "StrategyExecutorL2",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+    "keyFunctions": [
+     {
+      "signature": "executeStrategy(uint256,uint256,bytes[],bytes[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Run an automated strategy on Arbitrum. Called by DeFi Saver's automation bots when a trigger fires, not by users."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "find-wallet",
+    "description": "Find a user's DeFi Saver smart wallet",
+    "how": "DFSProxyRegistryV2.getMcdProxy(owner) on the chain; the zero address means none"
+   },
+   {
+    "name": "run-recipe",
+    "description": "Execute a recipe through the user's smart wallet",
+    "how": "build the recipe (name, callData[], subData[], actionIds[], paramMapping[]) with each action's id from DFSRegistry.getAddr, then call the user's wallet proxy to run RecipeExecutor.executeRecipe"
+   },
+   {
+    "name": "lookup-address",
+    "description": "Get the current address of a DeFi Saver contract",
+    "how": "DFSRegistry.getAddr(bytes4 id) on the chain; do not hardcode executor addresses"
+   }
+  ],
+  "risks": [
+   "Recipes run with the power of the user's smart wallet. A wrong recipe can move or approve funds, so simulate and check each action before sending.",
+   "Automated strategies are executed by DeFi Saver's bots. Users must authorize subscriptions, and they can be cancelled.",
+   "Contracts are upgradable through the DFSRegistry, which has a wait period on changes. Addresses can change over time.",
+   "Each underlying lending protocol carries its own liquidation and market risk."
+  ],
+  "notes": "Addresses come from the addresses folder of the official defisaver/defisaver-v3-contracts repo (mainnet.json, arbitrum.json, base.json, optimism.json). The DeFi Saver docs link to a DecenterApps copy of the repo; the addresses here are from the defisaver org repo. Each contract listed has code on its chain, and the DFSProxyRegistryV2, DFSRegistry and RecipeExecutor ABIs were checked on Sourcify (the StrategyExecutor entries were checked on Sourcify as well). The per-action contracts (AaveV3Supply, MorphoBlueBorrow, and so on) are not listed; get their ids from DFSRegistry.getAddr. A wallet creation function was not confirmed on the registry ABI, so none is listed. Solana and the DeFi Saver Perps product are not covered.",
+  "sources": [
+   "https://docs.defisaver.com",
+   "https://github.com/DecenterApps/defisaver-v3-contracts",
+   "https://api.github.com/repos/defisaver/defisaver-v3-contracts/contents/addresses",
+   "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/mainnet.json",
+   "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/arbitrum.json",
+   "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/base.json",
+   "https://raw.githubusercontent.com/defisaver/defisaver-v3-contracts/main/addresses/optimism.json",
+   "https://api.llama.fi/protocol/defi-saver-asset-management",
+   "https://defillama.com/protocol/defi-saver-asset-management"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "derive-v3-options",
+  "name": "Derive",
+  "category": "Derivatives",
+  "description": "Options (and perps and spot) on Derive v3, formerly Lyra. An agent deposits collateral from Ethereum, then trades options through the signed JSON-RPC API, using a session key. Matching happens off-chain and settles through Derive's zk-vApp on Ethereum.",
+  "website": "https://app.derive.xyz",
+  "docs": "https://docs.derive.xyz",
+  "defillama": "https://defillama.com/protocol/derive-v3-options",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xE366CcA474968e33b777E13905829A3b800CFAD3",
+    "name": "ACTION_MANAGER (OnchainActionManager)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.derive.xyz/getting-started/contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,uint64,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit collateral into an existing subaccount. Arguments: protocol spot asset address (collaterals[].address from get_all_currencies, not the ERC20), amount in the ERC20's own decimals, subaccountId, fallbackRecipient (receives the funds if the deposit cannot be applied). Approve this contract for the ERC20 first. Crediting is asynchronous and takes 1 to 2 minutes."
+     },
+     {
+      "signature": "depositToNewSubaccount(address,uint256,uint32,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit collateral and create a new subaccount under a margin manager. Arguments: protocol spot asset address, amount in ERC20 decimals, managerId (the SM-margin manager id), owner (the wallet that owns the subaccount). Approve this contract for the ERC20 first."
+     },
+     {
+      "signature": "submit(uint256,bytes)",
+      "kind": "write",
+      "payable": true,
+      "description": "Generic action entry point used by multisig or smart-contract owners, for example to authorize or revoke a session key. The first argument is the action type and the second is its ABI-encoded data. Follow the docs for the exact action types."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xd330145C17fB6EF2a21ACf1275Ce683A305F58BB",
+    "name": "VAPP (zk-vApp settlement)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.derive.xyz/getting-started/contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7c743D79C9C595cE332314503d84cBBb4E85FA63",
+    "name": "WITHDRAWAL_OUTBOX",
+    "role": "bridge",
+    "proxy": null,
+    "source": "https://docs.derive.xyz/getting-started/contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x2e7dF4fAf35a1599979C7E764444e112d936ec42",
+    "name": "SPOT_VAULT",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.derive.xyz/getting-started/contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xFec48bBC648bd2284520d862Ec67fc68F709915e",
+    "name": "WITHDRAW_FACTORY",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.derive.xyz/getting-started/contracts.md",
+    "keyFunctions": [
+     {
+      "signature": "getWithdrawAddress(bytes32,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the forwarding withdraw address for a recipient and chain ID. Register it with private/register_withdraw_address before using a forwarded withdrawal."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Derive v3 API (JSON-RPC)",
+    "url": "https://api.derive.xyz/v3",
+    "auth": "signature",
+    "use": "Everything off-chain: read tickers, instruments, positions and margin (public and private/get_* methods); place, replace and cancel orders (private/order, private/replace, private/cancel); RFQ and block trades; withdraw (private/withdraw). Private calls need a session key signature. Served over HTTP POST and WebSocket. Testnet base is https://testnet.api.derive.xyz/v3.",
+    "source": "https://docs.derive.xyz/llms.txt"
+   }
+  ],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit USDC or another supported collateral from Ethereum",
+    "how": "approve ACTION_MANAGER for the ERC20, then call deposit(asset, amount, subaccountId, fallbackRecipient) or depositToNewSubaccount(asset, amount, managerId, owner). Use the protocol asset address from get_all_currencies. Credit shows up after 1 to 2 minutes. Alternative: public/register_deposit_address for a deposit address with no signature."
+   },
+   {
+    "name": "trade-option",
+    "description": "Buy or sell an option (or perp or spot) on the orderbook",
+    "how": "list instruments with public/get_all_instruments (option names look like ETH-20240914-2400-C), sign the order Action with a registered session key (EIP-712, see action signing docs), then call private/order with instrument_name, direction, amount, limit_price, max_fee and subaccount_id. Cancel with private/cancel or private/cancel_all."
+   },
+   {
+    "name": "quote-and-price",
+    "description": "Price an order before sending it",
+    "how": "public/order_quote or private/order_quote returns projected fill price, fees and margin impact without placing the order. Read ticker data with public/get_ticker or public/get_tickers."
+   },
+   {
+    "name": "check-positions",
+    "description": "Read subaccount positions, collateral and margin",
+    "how": "private/get_positions, private/get_collaterals, private/get_subaccount and private/get_margin for a subaccount ID. Options also show Greeks in get_positions."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw collateral to an Ethereum address",
+    "how": "private/withdraw with a signed action (withdraw scope) and recipient set to the L1 address. For other chains use a registered withdraw address from private/register_withdraw_address. If the operator is offline, the escape hatch is a claim on WITHDRAWAL_OUTBOX (see docs; function not confirmed here)."
+   },
+   {
+    "name": "session-key",
+    "description": "Create a session key that signs trades for a wallet",
+    "how": "private/set_session_key (signed by the wallet, or submitted through ACTION_MANAGER.submit for contract or multisig owners) with scopes and an expiry. Then log in with session login. Use private/session_keys to list keys."
+   }
+  ],
+  "risks": [
+   "Options are cash-settled and expire at 08:00 UTC on the expiry date. Positions can be liquidated if margin falls below maintenance. Liquidations run as auctions.",
+   "Trading and matching are off-chain. Deposits and withdrawals depend on the operator and on the zk-vApp settlement. If the operator goes offline, the escape hatch on the withdrawal outbox is the fallback exit.",
+   "Session keys have an expiry, an IP allowlist option and scopes. A leaked session key can trade within its scopes until it expires or is revoked.",
+   "Margin type differs by market (SM or PM2). Check private/get_margin before opening large option positions.",
+   "Rate limits apply per wallet and per instrument (see the rate limits docs). Plan batch sizes and retries around them."
+  ],
+  "notes": "Mainnet contract addresses come from the Derive v3 Contracts page (docs.derive.xyz/getting-started/contracts.md). All five addresses return bytecode on Ethereum (eth_getCode via publicnode). ACTION_MANAGER is not verified on Sourcify, so its keyFunctions are copied from Derive's own docs (deposit and depositToNewSubaccount signatures match the docs' Solidity interface), not from a verified ABI. The v2 Matching contract 0xeB8d770ec18DB98Db922E9D83260A585b9F0DeAD appears only as the EIP-712 verifying contract in signatures; it is not a v3 contract and is not listed. Testnet (Sepolia) addresses are not listed. Derive's token addresses are not in the docs page: read them from public/get_all_currencies.",
+  "sources": [
+   "https://docs.derive.xyz/getting-started/contracts.md",
+   "https://docs.derive.xyz/getting-started/depositing.md",
+   "https://docs.derive.xyz/trading/transfers-withdrawals.md",
+   "https://docs.derive.xyz/trading/instrument-names.md",
+   "https://docs.derive.xyz/authentication/contract-owned-accounts.md",
+   "https://docs.derive.xyz/api-reference/orderbook/privateorder.md",
+   "https://docs.derive.xyz/llms.txt",
+   "https://app.derive.xyz",
+   "https://api.llama.fi/protocol/derive-v3-options"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "dfdv-staked-sol",
+  "name": "DFDV Staked SOL",
+  "category": "Liquid Staking",
+  "description": "DeFi Development Corp's liquid staking token for SOL on Solana, dfdvSOL, issued through a SanctumSpl stake pool. dfdvSOL is a standard SPL token that rises against SOL as staking rewards accrue. An agent can hold, transfer and read the supply of dfdvSOL, and can deposit SOL into the pool or withdraw it.",
+  "website": "https://defidevcorp.com",
+  "docs": "https://defidevcorp.com",
+  "defillama": "https://defillama.com/protocol/dfdv-staked-sol",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP",
+    "name": "dfdvSOL stake pool account",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "DepositSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: deposit SOL into the pool reserve and mint dfdvSOL at the current pool ratio. Argument: lamports to deposit."
+     },
+     {
+      "signature": "DepositSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as DepositSol but fails if fewer than the minimum dfdvSOL is minted."
+     },
+     {
+      "signature": "WithdrawSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: burn dfdvSOL and withdraw SOL from the reserve. Argument: dfdvSOL amount to burn."
+     },
+     {
+      "signature": "WithdrawSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as WithdrawSol but fails if less than the minimum lamports are returned."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "sctmB7GPi5L2Q5G9tUSzXvhZ4YiDMEGcRov9KfArQpx",
+    "name": "dfdvSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of dfdvSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total dfdvSOL supply and decimals from the mint account."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "name": "SanctumSpl stake pool program",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake SOL for dfdvSOL",
+    "how": "call DepositSol(lamports) on pool account pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP, or DepositSolWithSlippage to set a minimum output"
+   },
+   {
+    "name": "unstake",
+    "description": "Redeem dfdvSOL for SOL",
+    "how": "call WithdrawSol(amount) on pool account pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP, or WithdrawSolWithSlippage; the withdrawal depends on the reserve holding enough SOL"
+   },
+   {
+    "name": "hold-token",
+    "description": "Hold and transfer dfdvSOL",
+    "how": "SPL Token transfer or transferChecked of mint sctmB7GPi5L2Q5G9tUSzXvhZ4YiDMEGcRov9KfArQpx between token accounts"
+   }
+  ],
+  "risks": [
+   "dfdvSOL's price in SOL rises slowly over time. Use the pool ratio for accounting, not the DEX price.",
+   "Instant exits through DEX swaps can cost price impact. Direct withdrawals depend on the pool reserve.",
+   "Pool management and fees are set by the pool manager. Check current fee terms before large deposits."
+  ],
+  "notes": "Pool account and mint were read on-chain. The pool account is owned by the SanctumSpl program (SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY), and its pool_mint field equals the dfdvSOL mint. The DFDV page fetched during research did not list Solana addresses, so the pool and mint are confirmed on-chain but not yet against an official page. Third-party explorers list the same mint. Re-check against DFDV's official materials when possible. Instruction names follow the SanctumSpl program interface.",
+  "sources": [
+   "https://api.mainnet-beta.solana.com",
+   "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+   "https://defidevcorp.com/?tab=dfdvSOLcom",
+   "https://api.llama.fi/protocol/dfdv-staked-sol"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "name": "Drift Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Liquid staking token for SOL built by Drift and run on Sanctum's stake pool. dSOL is a standard SPL token that appreciates against SOL as rewards accrue. An agent can hold, transfer and read the supply of dSOL, and can buy or sell it through swaps.",
+  "website": "https://app.drift.trade",
+  "docs": "https://sanctum.so/blog/introducing-dsol-drift-protocol-liquid-staking-token",
+  "defillama": "https://defillama.com/protocol/drift-staked-sol",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "name": "SanctumSpl stake pool program (dSOL pool program)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "9mhGNSPArRMHpLDMSmxAvuoizBqtBGqYdT8WGuqgxNdn",
+    "name": "dSOL stake pool account",
+    "role": "pool",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "Dso1bDeDjCQxTrWHqUUi63oBvV7Mdm6WaobLbQ7gnPQ",
+    "name": "dSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of dSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "approve(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Delegate an amount of dSOL to a spender token account."
+     },
+     {
+      "signature": "burn(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn dSOL from a token account owned by the signer."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total dSOL supply and decimals from the mint account."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Buy dSOL with SOL",
+    "how": "swap SOL for dSOL on Sanctum (app.sanctum.so), which deposits into the pool; the on-chain instruction for a direct deposit was not read"
+   },
+   {
+    "name": "migrate-stake",
+    "description": "Move an active stake account into dSOL",
+    "how": "use the Migrate tab at app.sanctum.so/migrate, which delegates to the Drift Validator"
+   },
+   {
+    "name": "hold-dsol",
+    "description": "Hold and transfer dSOL",
+    "how": "SPL Token transfer or transferChecked of mint Dso1bDeDjCQxTrWHqUUi63oBvV7Mdm6WaobLbQ7gnPQ between token accounts"
+   },
+   {
+    "name": "check-pool",
+    "description": "Read pool and supply",
+    "how": "read pool account 9mhGNSPArRMHpLDMSmxAvuoizBqtBGqYdT8WGuqgxNdn and getTokenSupply on the dSOL mint"
+   }
+  ],
+  "risks": [
+   "The Drift Validator charges a 10% commission, per Sanctum's launch post. Migrated stake earns rewards after that commission.",
+   "The pool program is Sanctum's build of the SPL stake pool, and its instruction set was not read. Do not assume SPL instruction names.",
+   "Unstake and fee details were not confirmed from an official page. Check on Sanctum before acting.",
+   "Swap prices on DEXs can differ from the pool rate. Use the pool rate for accounting."
+  ],
+  "notes": "The pool program (SP12tWFx... , listed as SanctumSpl), the pool account and the dSOL mint come from Sanctum's LST registry, and were checked on mainnet. The pool account is owned by the SP12 program, and the pool-mint field inside the pool account decodes to the dSOL mint. The program account is executable. Drift's own docs were not found, and Sanctum's launch post gives the mint only as an explorer link.",
+  "sources": [
+   "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+   "https://sanctum.so/blog/introducing-dsol-drift-protocol-liquid-staking-token",
+   "https://api.llama.fi/protocol/drift-staked-sol",
+   "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "drift-staked-sol"
  },
  {
   "slug": "eigencloud",
@@ -20523,6 +26568,552 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "euler-v2",
+  "name": "Euler V2",
+  "category": "Lending",
+  "description": "Isolated lending markets where each market is an ERC4626 vault with its own collateral list, oracle and rates. An agent can deposit into a vault to earn interest, or post collateral and borrow through the Ethereum Vault Connector (EVC).",
+  "website": "https://www.euler.finance",
+  "docs": "https://docs.euler.finance",
+  "defillama": "https://defillama.com/protocol/euler-v2",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "avalanche",
+   "hyperevm",
+   "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x0C9a3dd6b8F28529d72d7f9cE918D493519EE383",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several calls in one transaction and check account health once at the end. Each item is (targetContract, onBehalfOfAccount, value, data). Use it to deposit, enable a controller and enable collateral in one go. Approve the asset to the vault first."
+     },
+     {
+      "signature": "call(address,address,uint256,bytes)",
+      "kind": "write",
+      "payable": true,
+      "description": "Forward one call to a vault as an account. Arguments: target vault, onBehalfOf account, value (0 for ERC20 markets), calldata. The account must be the caller or an operator it has authorized."
+     },
+     {
+      "signature": "enableController(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Mark a vault as the controller for an account, which is the vault the account borrows from. Arguments: account, vault. Required before borrowing. An account can have only one controller at a time."
+     },
+     {
+      "signature": "enableCollateral(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Allow a vault's shares to count as collateral for an account. Arguments: account, vault. The account must hold shares of that vault."
+     },
+     {
+      "signature": "disableCollateral(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stop counting a vault's shares as collateral. Arguments: account, vault. Reverts if the account would be unhealthy afterwards."
+     },
+     {
+      "signature": "disableController(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove the controller for an account once its debt in that vault is zero. Argument: account."
+     },
+     {
+      "signature": "setAccountOperator(address,address,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Authorize or revoke an operator for an account. Arguments: account, operator, authorized flag. Only grant this to contracts or wallets you trust, since an operator can move the account's positions."
+     },
+     {
+      "signature": "getControllers(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the controller vault list for an account. Argument: account."
+     },
+     {
+      "signature": "getCollaterals(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the collateral vault list for an account. Argument: account."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x29a56a1b8214D9Cf7c5561811750D5cBDb45CC8e",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "createProxy(address,bool,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new market vault. Arguments: desired implementation (the eVaultImplementation address), upgradeable flag, trailing data that encodes the market asset, oracle and unit of account. Follow the Euler docs for the exact trailing data layout."
+     },
+     {
+      "signature": "getProxyListLength()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of market vaults deployed by this factory."
+     },
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List market vault addresses by index range. Arguments: start, end. Use this to enumerate markets."
+     },
+     {
+      "signature": "isProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if an address is a market vault deployed by this factory."
+     },
+     {
+      "signature": "getProxyConfig(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Config of a market vault from this factory: upgradeable flag, implementation address and trailing data (the market asset, oracle and unit of account). Argument: proxy address."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8Ff1C814719096b61aBf00Bb46EAd0c9A529Dd7D",
+    "name": "eVault implementation (template, not a market)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply assets to a market vault and receive vault shares. Arguments: asset amount, receiver. Approve the market asset to the vault first."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw assets from a market vault. Arguments: asset amount, receiver, owner. Reverts if the withdrawal would leave the owner unhealthy."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares for assets. Arguments: share amount, receiver, owner."
+     },
+     {
+      "signature": "borrow(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow the market asset against collateral. Arguments: asset amount, receiver. The caller's account must have this vault enabled as its controller and the collateral vault enabled as collateral. Use EVC batch to set that up in one transaction."
+     },
+     {
+      "signature": "repay(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt in the market asset. Arguments: asset amount, receiver (the account whose debt is repaid). Approve the asset to the vault first."
+     },
+     {
+      "signature": "liquidate(address,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Liquidate an unhealthy account. Arguments: violator account, collateral vault, repay amount, minimum collateral to seize. Repay amount must be approved first."
+     },
+     {
+      "signature": "debtOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current debt of an account in this vault, in asset units."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Maximum assets the owner can withdraw right now, limited by cash and health."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault share balance of an account."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Convert a share amount to asset units at the current exchange rate."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets managed by the vault, including outstanding debt."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying ERC20 asset of the market."
+     },
+     {
+      "signature": "LTVList()",
+      "kind": "read",
+      "payable": false,
+      "description": "Vaults this vault accepts as collateral. Read LTVFull or LTVBorrow for each one before borrowing."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x2C5C13e4600AAbf77c1FdaA7b63d2D654DdFf7C5",
+    "name": "AccountLens",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/LensAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getAccountEnabledVaultsInfo(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Enabled controller and collateral vaults for an account, with balances and debts. Arguments: evc, account. Use this to see a full position in one call."
+     },
+     {
+      "signature": "getAccountLiquidityInfo(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Collateral value, liability value and health for an account in one controller vault. Arguments: account, vault (the controller vault)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x4A7Bc3bf4db4dD6eEE1b2c27A7C9e35A6fD14bDE",
+    "name": "VaultLens",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/LensAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getVaultInfoFull(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Full market data for a vault: asset, supply, borrows, rates, caps, oracle and collateral settings. Argument: vault."
+     },
+     {
+      "signature": "getVaultInfoDynamic(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Live market data for a vault: cash, totals, interest rates and prices. Argument: vault."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x5301c7dD20bD945D2013b48ed0DEE3A284ca8989",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/8453/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several vault calls in one transaction on Base. Same rules as on Ethereum: approve assets to the vault first, and check account health at the end of the batch."
+     },
+     {
+      "signature": "enableController(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Set the borrowing vault for an account on Base. Arguments: account, vault."
+     },
+     {
+      "signature": "enableCollateral(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Enable a vault's shares as collateral on Base. Arguments: account, vault."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x7F321498A801A191a93C840750ed637149dDf8D0",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/8453/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List Base market vault addresses by index range. Arguments: start, end."
+     },
+     {
+      "signature": "isProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if an address is a market vault deployed by this factory on Base."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x6302ef0F34100CDDFb5489fbcB6eE1AA95CD1066",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/42161/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several vault calls in one transaction on Arbitrum. Approve assets to the vault first."
+     },
+     {
+      "signature": "enableController(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Set the borrowing vault for an account on Arbitrum. Arguments: account, vault."
+     },
+     {
+      "signature": "enableCollateral(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Enable a vault's shares as collateral on Arbitrum. Arguments: account, vault."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x78Df1CF5bf06a7f27f2ACc580B934238C1b80D50",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/42161/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List Arbitrum market vault addresses by index range. Arguments: start, end."
+     },
+     {
+      "signature": "isProxy(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if an address is a market vault deployed by this factory on Arbitrum."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xddcbe30A761Edd2e19bba930A977475265F36Fa1",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/43114/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several vault calls in one transaction on Avalanche. Approve assets to the vault first."
+     },
+     {
+      "signature": "enableController(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Set the borrowing vault for an account on Avalanche. Arguments: account, vault."
+     },
+     {
+      "signature": "enableCollateral(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Enable a vault's shares as collateral on Avalanche. Arguments: account, vault."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xaf4B4c18B17F6a2B32F6c398a3910bdCD7f26181",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/43114/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List Avalanche market vault addresses by index range. Arguments: start, end."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0xceAA7cdCD7dDBee8601127a9Abb17A974d613db4",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/999/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several vault calls in one transaction on HyperEVM. Approve assets to the vault first. ABI not verified on Sourcify, so confirm the layout against the Euler docs before use."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0xcF5552580fD364cdBBFcB5Ae345f75674c59273A",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/999/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List HyperEVM market vault addresses by index range. Arguments: start, end."
+     }
+    ]
+   },
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0x7a9324E8f270413fa2E458f5831226d99C7477CD",
+    "name": "Ethereum Vault Connector (EVC)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/143/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "batch((address,address,uint256,bytes)[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several vault calls in one transaction on Monad. Approve assets to the vault first. ABI not verified on Sourcify, so confirm the layout against the Euler docs before use."
+     }
+    ]
+   },
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0xba4Dd672062dE8FeeDb665DD4410658864483f1E",
+    "name": "eVaultFactory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/143/CoreAddresses.json",
+    "keyFunctions": [
+     {
+      "signature": "getProxyListSlice(uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List Monad market vault addresses by index range. Arguments: start, end."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply",
+    "description": "Deposit an asset into a market vault to earn interest",
+    "how": "approve the asset to the vault, then vault.deposit(amount, receiver); the caller receives vault shares"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw supplied assets",
+    "how": "vault.withdraw(amount, receiver, owner) or vault.redeem(shares, receiver, owner); reverts if the account would be unhealthy"
+   },
+   {
+    "name": "borrow",
+    "description": "Borrow an asset against collateral vault shares",
+    "how": "in one EVC.batch: enableController(account, borrowVault), enableCollateral(account, collateralVault), then borrowVault.borrow(amount, receiver). Deposit collateral into the collateral vault first. Check health with the AccountLens before borrowing."
+   },
+   {
+    "name": "repay",
+    "description": "Repay debt in a market",
+    "how": "approve the asset to the vault, then vault.repay(amount, account). Repaying the full debt with the debtOf amount clears the debt."
+   },
+   {
+    "name": "toggle-collateral",
+    "description": "Use or stop using a vault's shares as collateral",
+    "how": "EVC.enableCollateral(account, vault) or EVC.disableCollateral(account, vault)"
+   },
+   {
+    "name": "check-position",
+    "description": "Read collateral, debt and health for an account",
+    "how": "AccountLens.getAccountEnabledVaultsInfo(evc, account) on Ethereum, or getAccountLiquidityInfo for the health figures"
+   },
+   {
+    "name": "find-markets",
+    "description": "List market vaults on a chain",
+    "how": "eVaultFactory.getProxyListLength() then getProxyListSlice(start, end); read VaultLens.getVaultInfoFull(vault) for each market"
+   }
+  ],
+  "risks": [
+   "Each market is isolated. Bad debt in one market does not spread to others, but depositors in a market can lose funds if its oracle, collateral or curator setup fails.",
+   "Market parameters, oracles and interest rate models are set per vault by its governor. Read the vault configuration before depositing.",
+   "Borrowing needs the account's controller and collateral to be enabled on the EVC. A missed step makes the borrow revert.",
+   "Positions can be liquidated when health drops below 1. Keep a margin and check health after price moves.",
+   "Operators authorized with setAccountOperator can move positions for the account. Revoke operators you no longer use.",
+   "Market vaults are proxies created by the factory, so the eVault functions apply to each market address, not to the implementation address."
+  ],
+  "notes": "EVC and eVaultFactory addresses come from Euler's official euler-interfaces repo (addresses/<chainId>/CoreAddresses.json). The AccountLens and VaultLens addresses come from addresses/1/LensAddresses.json. The Ethereum, Base and Arbitrum factories, and the EVC on Ethereum, Base, Arbitrum and Avalanche, were checked against Sourcify ABIs. The Avalanche factory, and the HyperEVM and Monad contracts, have code on chain but no verified ABI on Sourcify, so their function lists were not checked. Individual market vault addresses are not listed here; read them from the factory with getProxyListSlice. The eVault function list comes from the verified implementation ABI on Ethereum. DefiLlama lists more chains (Sonic, Unichain, BNB, Linea, Plasma, Berachain, Mantle and others) that are not covered here.",
+  "sources": [
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/CoreAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/PeripheryAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/1/LensAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/8453/CoreAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/42161/CoreAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/43114/CoreAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/999/CoreAddresses.json",
+   "https://raw.githubusercontent.com/euler-xyz/euler-interfaces/master/addresses/143/CoreAddresses.json",
+   "https://github.com/euler-xyz/euler-interfaces",
+   "https://docs.euler.finance",
+   "https://docs.euler.finance/developers/evk/",
+   "https://www.euler.finance",
+   "https://sourcify.dev/server/v2/contract/1/0x0C9a3dd6b8F28529d72d7f9cE918D493519EE383?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x8Ff1C814719096b61aBf00Bb46EAd0c9A529Dd7D?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x29a56a1b8214D9Cf7c5561811750D5cBDb45CC8e?fields=abi",
+   "https://api.llama.fi/protocol/euler-v2"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "falcon-finance",
   "name": "Falcon Finance",
   "category": "Basis Trading",
@@ -21175,6 +27766,335 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.mainnet-beta.solana.com"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "fluid-dex",
+  "name": "Fluid DEX",
+  "category": "Dexs",
+  "description": "Fluid DEX is an AMM whose pools draw liquidity from Fluid's shared Liquidity layer, so an LP position can also be used as collateral (Smart Collateral). An agent can list pools from the resolver, read reserves and prices, and swap or manage liquidity directly on each pool contract.",
+  "website": "https://fluid.io",
+  "docs": "https://docs.fluid.instadapp.io",
+  "defillama": "https://defillama.com/protocol/fluid-dex",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+    "name": "DexFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "totalDexes()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of DEX pools deployed through this factory. Use it as the upper bound when enumerating pools with getDexAddress."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id. Argument: the id, from 1 up to totalDexes()."
+     },
+     {
+      "signature": "isDex(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if the address is a DEX pool created by this factory."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07",
+    "name": "DexResolver",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "getAllDexAddresses()",
+      "kind": "read",
+      "payable": false,
+      "description": "Every DEX pool address on this chain. Use it to discover pools before reading their reserves or swapping."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id, the same lookup as on the factory."
+     },
+     {
+      "signature": "getDexPricesAndExchangePrices(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Prices and exchange prices for one pool. The ABI marks it non-view, so call it with eth_call and do not send a transaction."
+     },
+     {
+      "signature": "getDexCollateralReserves(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Collateral reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "getDexDebtReserves(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Debt reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x05Bd8269A20C472b148246De20E6852091BF16Ff",
+    "name": "DexReservesResolver",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "getAllPoolAddresses()",
+      "kind": "read",
+      "payable": false,
+      "description": "Every pool address on this chain, as seen by the reserves resolver."
+     },
+     {
+      "signature": "getDexLimits(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Withdraw and borrow limits for a pool. Read withdrawable.available and borrowable.available to see the most a swap can move."
+     },
+     {
+      "signature": "estimateSwapIn(address,bool,uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Estimate the output for an exact input swap on a pool. Arguments: pool, swap0to1, amountIn, amountOutMin. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "estimateSwapOut(address,bool,uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Estimate the input needed for an exact output swap on a pool. Arguments: pool, swap0to1, amountOut, amountInMax. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "getPoolConstantsView(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Static configuration for a pool: its id, its tokens, and related addresses."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+    "name": "DexFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "totalDexes()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of DEX pools deployed through this factory on Base."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+     },
+     {
+      "signature": "isDex(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if the address is a DEX pool created by this factory."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07",
+    "name": "DexResolver",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "getAllDexAddresses()",
+      "kind": "read",
+      "payable": false,
+      "description": "Every DEX pool address on Base. Use it to discover pools before reading reserves or swapping."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id, the same lookup as on the factory."
+     },
+     {
+      "signature": "getDexPricesAndExchangePrices(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Prices and exchange prices for one pool. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "getDexCollateralReserves(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Collateral reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "getDexDebtReserves(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Debt reserves of one pool. The ABI marks it non-view, so call it with eth_call."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x05Bd8269A20C472b148246De20E6852091BF16Ff",
+    "name": "DexReservesResolver",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "getAllPoolAddresses()",
+      "kind": "read",
+      "payable": false,
+      "description": "Every pool address on Base, as seen by the reserves resolver."
+     },
+     {
+      "signature": "getDexLimits(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Withdraw and borrow limits for a pool. Read withdrawable.available and borrowable.available to see the most a swap can move."
+     },
+     {
+      "signature": "estimateSwapIn(address,bool,uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Estimate the output for an exact input swap on a pool. Arguments: pool, swap0to1, amountIn, amountOutMin. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "estimateSwapOut(address,bool,uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Estimate the input needed for an exact output swap on a pool. Arguments: pool, swap0to1, amountOut, amountInMax. The ABI marks it non-view, so call it with eth_call."
+     },
+     {
+      "signature": "getPoolConstantsView(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Static configuration for a pool: its id, its tokens, and related addresses."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+    "name": "DexFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "totalDexes()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of DEX pools deployed through this factory on Arbitrum."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+     }
+    ]
+   },
+   {
+    "chain": "polygon",
+    "chainId": 137,
+    "address": "0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085",
+    "name": "DexFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "totalDexes()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of DEX pools deployed through this factory on Polygon."
+     },
+     {
+      "signature": "getDexAddress(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a DEX id, from 1 up to totalDexes()."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "find-pools",
+    "description": "List Fluid DEX pools on a chain",
+    "how": "DexResolver.getAllDexAddresses() on that chain. Read the pool's tokens with getPoolConstantsView(pool) on the reserves resolver."
+   },
+   {
+    "name": "swap",
+    "description": "Swap on one Fluid DEX pool",
+    "how": "estimate with DexReservesResolver.estimateSwapIn(pool, swap0to1, amountIn, amountOutMin) via eth_call. Approve the pool for the input token, then call swapIn(swap0to1, amountIn, amountOutMin, to) on the pool address. swapOut(swap0to1, amountOut, amountInMax, to) is the exact-output version. Each pool is its own contract, so the call goes to the pool, not to the factory."
+   },
+   {
+    "name": "deposit-withdraw-liquidity",
+    "description": "Add or remove liquidity on a pool",
+    "how": "pool-level functions deposit(...), withdraw(...) and their perfect variants (depositPerfect, withdrawPerfect, withdrawPerfectInOneToken). Verified signatures are in notes. Approve the pool for each token first. Check the pool's limits with getDexLimits before large moves."
+   },
+   {
+    "name": "check-pool-state",
+    "description": "Read reserves, prices and limits for one pool",
+    "how": "eth_call getDexCollateralReserves(pool), getDexDebtReserves(pool), getDexPricesAndExchangePrices(pool) and getDexLimits(pool) on the DexReservesResolver or DexResolver."
+   }
+  ],
+  "risks": [
+   "Each pool is a separate contract with its own token pair, fee and limits. Check which pool you are calling with getPoolConstantsView before sending any transaction.",
+   "Pools are created by allow-listed deployers, so pool quality, token choice and fee setting vary. Check the tokens and the pool's limits first.",
+   "Smart Collateral means an LP position also backs borrowing in Fluid Vaults. A large move on the DEX can change borrow health for the same user.",
+   "Fluid governance and its auth roles can change pool parameters, pause pools or change limits.",
+   "Resolver functions that are marked non-view in the ABI must be called with eth_call. Sending them as transactions wastes gas and does nothing useful."
+  ],
+  "notes": "Factory and resolver addresses are the same on every EVM chain Fluid supports (DexFactory 0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085, DexReservesResolver 0x05Bd8269A20C472b148246De20E6852091BF16Ff, DexResolver 0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07 on Ethereum, Base and Arbitrum). Plasma and BNB use a different DexResolver address, not included here. They are listed in the official deployments file. On Base, the factory reported 18 DEX pools when researched. Pool-level signatures were read from a verified Base pool on Sourcify and are the same on every pool of this type: swapIn(bool,uint256,uint256,address), swapOut(bool,uint256,uint256,address), swapInWithCallback(bool,uint256,uint256,address), swapOutWithCallback(bool,uint256,uint256,address), deposit(uint256,uint256,uint256,bool), depositPerfect(uint256,uint256,uint256,bool), withdraw(uint256,uint256,uint256,address), withdrawPerfect(uint256,uint256,uint256,address), withdrawPerfectInOneToken(uint256,uint256,uint256,address), borrow(uint256,uint256,uint256,address), payback(uint256,uint256,uint256,bool), plus borrowPerfect and paybackPerfect. Argument meanings for deposit and withdraw come from Fluid's documentation and were not fully verified, so read the verified source before using them. The earlier DexReservesResolver address (0xE8a07a...) from older proposals was not used. The resolver table in the official deployments file is the source for these addresses. Fluid's DEX Lite (deprecated) is not included. Fluid DefiLlama lists five chains (Ethereum, Arbitrum, Plasma, Polygon, Base); Plasma is omitted for this entry.",
+  "sources": [
+   "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/deployments/deployments.md",
+   "https://raw.githubusercontent.com/Instadapp/fluid-contracts-public/main/README.md",
+   "https://docs.fluid.instadapp.io/integrate/dex-swaps.html",
+   "https://docs.fluid.instadapp.io/autogenerated-docs/protocols/dex/factory/main.html",
+   "https://sourcify.dev/server/v2/contract/8453/0x91716C4EDA1Fb55e84Bf8b4c7085f84285c19085?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0x11D80CfF056Cef4F9E6d23da8672fE9873e5cC07?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0x05Bd8269A20C472b148246De20E6852091BF16Ff?fields=abi",
+   "https://api.llama.fi/protocol/fluid-dex"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "fluid-lending",
@@ -23660,6 +30580,128 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "forward-industries-sol",
+  "name": "Forward Industries Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Forward Industries' liquid staking token for SOL on Solana, fwdSOL, issued through a SanctumSpl stake pool built with Sanctum. fwdSOL is a standard SPL token that rises against SOL as staking rewards accrue. An agent can hold, transfer and read the supply of fwdSOL, and can deposit SOL into the pool or withdraw it.",
+  "website": "https://www.forwardindustries.com",
+  "docs": "https://www.forwardindustries.com",
+  "defillama": "https://defillama.com/protocol/forward-industries-sol",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "2iZHumJq19hyCYkD3xFoZ6dbiFbJ5nqbwALMdJBYQsJa",
+    "name": "fwdSOL stake pool account",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "DepositSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: deposit SOL into the pool reserve and mint fwdSOL at the current pool ratio. Argument: lamports to deposit."
+     },
+     {
+      "signature": "DepositSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as DepositSol but fails if fewer than the minimum fwdSOL is minted."
+     },
+     {
+      "signature": "WithdrawSol(u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: burn fwdSOL and withdraw SOL from the reserve. Argument: fwdSOL amount to burn."
+     },
+     {
+      "signature": "WithdrawSolWithSlippage",
+      "kind": "write",
+      "payable": false,
+      "description": "Solana instruction: same as WithdrawSol but fails if less than the minimum lamports are returned."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "cPQPBN7WubB3zyQDpzTK2ormx1BMdAym9xkrYUJsctm",
+    "name": "fwdSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://api.mainnet-beta.solana.com",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of fwdSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total fwdSOL supply and decimals from the mint account."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+    "name": "SanctumSpl stake pool program",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake SOL for fwdSOL",
+    "how": "call DepositSol(lamports) on pool account 2iZHumJq19hyCYkD3xFoZ6dbiFbJ5nqbwALMdJBYQsJa, or DepositSolWithSlippage to set a minimum output"
+   },
+   {
+    "name": "unstake",
+    "description": "Redeem fwdSOL for SOL",
+    "how": "call WithdrawSol(amount) on pool account 2iZHumJq19hyCYkD3xFoZ6dbiFbJ5nqbwALMdJBYQsJa, or WithdrawSolWithSlippage; the withdrawal depends on the reserve holding enough SOL"
+   },
+   {
+    "name": "hold-token",
+    "description": "Hold and transfer fwdSOL",
+    "how": "SPL Token transfer or transferChecked of mint cPQPBN7WubB3zyQDpzTK2ormx1BMdAym9xkrYUJsctm between token accounts"
+   }
+  ],
+  "risks": [
+   "fwdSOL's price in SOL rises slowly over time. Use the pool ratio for accounting, not the DEX price.",
+   "Instant exits through DEX swaps can cost price impact. Direct withdrawals depend on the pool reserve.",
+   "The fwdSOL supply is tied to Forward Industries' SOL treasury. Check the current supply before large trades, since treasury changes can affect liquidity.",
+   "Pool management and fees are set by the pool manager. Check current fee terms before large deposits."
+  ],
+  "notes": "Pool account and mint were read on-chain. The pool account is owned by the SanctumSpl program (SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY), and its pool_mint field equals the fwdSOL mint. Forward's homepage fetched during research did not list the fwdSOL mint or pool, so they are confirmed on-chain but not yet against an official page. Forward's December 2025 Sanctum announcement describes fwdSOL but its page could not be read. Re-check against Forward's official materials when possible. Instruction names follow the SanctumSpl program interface.",
+  "sources": [
+   "https://api.mainnet-beta.solana.com",
+   "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+   "https://www.forwardindustries.com/",
+   "https://api.llama.fi/protocol/forward-industries-sol"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "fragment",
   "name": "Fragment",
   "category": "NFT Marketplace",
@@ -23724,6 +30766,465 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://core.telegram.org/method/fragment.getCollectibleInfo"
   ],
   "researchedAt": "2026-11-24"
+ },
+ {
+  "slug": "frax",
+  "name": "Frax Finance",
+  "category": "Stablecoin and Liquid Staking",
+  "description": "Frax issues frxUSD, a stablecoin backed by tokenized U.S. Treasury funds, with sfrxUSD as its yield-bearing savings token. It also issues frxETH, an ETH liquid staking token, with sfrxETH as its yield-bearing version. An agent can stake and unstake frxUSD and frxETH, mint frxETH from ETH, and redeem frxETH for ETH through the redemption queue.",
+  "website": "https://frax.com",
+  "docs": "https://docs.frax.com",
+  "defillama": "https://defillama.com/protocol/frax",
+  "chains": [
+   "ethereum",
+   "fraxtal"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xCAcd6fd266aF91b8AeD52aCCc382b4e165586E29",
+    "name": "frxUSD token",
+    "role": "token",
+    "proxy": true,
+    "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for an frxUSD amount in its smallest unit (18 decimals). Approve the Hop contract before staking frxUSD on Ethereum."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxUSD balance of an address, 18 decimals."
+     },
+     {
+      "signature": "allowance(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Remaining frxUSD a spender may pull from an owner."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send frxUSD. Amount in wei (18 decimals)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xcf62F905562626CfcDD2261162a51fd02Fc9c5b6",
+    "name": "sfrxUSD token (savings vault)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+    "keyFunctions": [
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "How much frxUSD a given amount of sfrxUSD shares is worth now. Argument: shares in wei. Share value rises as yield accrues."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxUSD an unstake of the given sfrxUSD amount would return now."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total frxUSD held by the vault backing sfrxUSD."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x99B5587ab54A49e3F827D10175Caf69C0187bfA8",
+    "name": "MintRedeemHop (Ethereum stake and unstake)",
+    "role": "bridge",
+    "proxy": false,
+    "source": "https://docs.frax.com/frxusd/stake-and-unstake-supported-networks",
+    "keyFunctions": [
+     {
+      "signature": "quote(address,bytes32,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "LayerZero fee for a stake or unstake. Arguments: _oft is the lockbox for the direction (frxUSD lockbox to stake, sfrxUSD lockbox to unstake), _to is the receiver as bytes32 (left-padded address), _amountLD is the amount in wei. Returns a MessagingFee struct with nativeFee and lzTokenFee. Send nativeFee as msg.value to mintRedeem."
+     },
+     {
+      "signature": "mintRedeem(address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake frxUSD for sfrxUSD, or unstake sfrxUSD back to frxUSD, on Ethereum. Arguments: _oft (the frxUSD lockbox 0x566a6442a5a6e9895b9dca97cc7879d632c6e4b0 to stake, or the sfrxUSD lockbox 0x7311cea93ccf5f4f7b789ee31eba5d9b9290e126 to unstake) and _amountLD in wei. Approve the Hop for frxUSD or sfrxUSD first. Send the nativeFee from quote as msg.value."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xFc00000000000000000000000000000000000001",
+    "name": "frxUSD token (Fraxtal)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the Fraxtal stake contract for an frxUSD amount before deposit."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxUSD balance of an address on Fraxtal, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xBFc4D34Db83553725eC6c768da71D2D9c1456B55",
+    "name": "frxUSD stake and unstake contract (Fraxtal)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-fraxtal",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake frxUSD for sfrxUSD on Fraxtal. Arguments: assets in wei and receiver. Approve this contract for the frxUSD amount first. Returns the sfrxUSD shares minted."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unstake sfrxUSD back to frxUSD on Fraxtal. Arguments: shares in wei, receiver, and owner (the caller's address). Approve this contract for the sfrxUSD amount first. Returns the frxUSD assets received."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "sfrxUSD shares a deposit of the given frxUSD amount would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxUSD an unstake of the given sfrxUSD shares would return now."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxUSD value of the given sfrxUSD shares now."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xfc00000000000000000000000000000000000008",
+    "name": "sfrxUSD token (Fraxtal)",
+    "role": "token",
+    "proxy": true,
+    "source": "https://docs.frax.com/frxusd/frxusd-contracts",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "sfrxUSD balance of an address on Fraxtal, 18 decimals."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the Fraxtal stake contract for an sfrxUSD amount before unstaking."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5E8422345238F34275888049021821E8E08CAa1f",
+    "name": "frxETH token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a frxETH amount in wei. Approve sfrxETH before depositing frxETH into it, and the redemption queue before entering it."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxETH balance of an address, 18 decimals."
+     },
+     {
+      "signature": "allowance(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Remaining frxETH a spender may pull from an owner."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send frxETH. Amount in wei."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xac3E018457B222d93114458476f3E3416Abbe38F",
+    "name": "sfrxETH token (savings vault)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake frxETH for sfrxETH. Arguments: assets (frxETH in wei) and receiver. Approve this contract for the frxETH amount first. Returns the sfrxETH shares minted."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unstake sfrxETH back to frxETH. Arguments: shares in wei, receiver, and owner (the caller's address). Returns the frxETH assets. This does not give ETH; to get ETH, send the frxETH to the redemption queue."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "sfrxETH shares a deposit of the given frxETH amount would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxETH an unstake of the given sfrxETH shares would return now."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxETH value of the given sfrxETH shares now. The value rises as staking yield accrues."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7Bc6bad540453360F744666D625fec0ee1320cA3",
+    "name": "FraxEtherMinter V2",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.frax.com/protocol/assets/frxeth/addresses",
+    "keyFunctions": [
+     {
+      "signature": "mintFrxEth()",
+      "kind": "write",
+      "payable": true,
+      "description": "Send ETH as msg.value and receive frxETH to the sender. Fails while mintFrxEthPaused() is true."
+     },
+     {
+      "signature": "mintFrxEthAndGive(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as mintFrxEth, but the frxETH goes to the recipient given as the argument."
+     },
+     {
+      "signature": "submitAndDeposit(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Send ETH as msg.value and receive sfrxETH directly. Argument: recipient. Converts the ETH to frxETH and stakes it in one step."
+     },
+     {
+      "signature": "mintFrxEthPaused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when minting frxETH is paused."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xfDC69e6BE352BD5644C438302DE4E311AAD5565b",
+    "name": "FraxEtherRedemptionQueue V2",
+    "role": "exchange",
+    "proxy": false,
+    "source": "https://docs.frax.com/protocol/assets/frxeth/addresses",
+    "keyFunctions": [
+     {
+      "signature": "enterRedemptionQueue(address,uint120)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem frxETH for ETH through the queue. Arguments: recipient and amount of frxETH in wei. Approve the queue for the amount first. You receive a redemption ticket NFT. ETH is paid after a waiting period that depends on the validator exit queue."
+     },
+     {
+      "signature": "enterRedemptionQueueViaSfrxEth(address,uint120)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as enterRedemptionQueue, but you pay in sfrxETH shares. Arguments: recipient and sfrxETH amount in wei. Approve the queue for sfrxETH first."
+     },
+     {
+      "signature": "fullRedeemNft(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim all the ETH for a matured redemption ticket NFT. Arguments: nft id and recipient. Reverts if the NFT is not mature or the queue lacks ETH for it."
+     },
+     {
+      "signature": "partialRedeemNft(uint256,address,uint120)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim part of a matured ticket's ETH. Arguments: nft id, recipient, and amount in wei."
+     },
+     {
+      "signature": "nftInformation(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Details of a redemption ticket NFT (five values, including a status flag, timing and amounts). Use it to check whether the ticket can be claimed yet."
+     },
+     {
+      "signature": "ethShortageOrSurplus()",
+      "kind": "read",
+      "payable": false,
+      "description": "Signed value comparing the queue's ETH with the outstanding tickets. A negative value means the queue is short of ETH."
+     },
+     {
+      "signature": "redemptionQueueState()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current state of the redemption queue (five values, including timing settings that affect the waiting period)."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xFC00000000000000000000000000000000000006",
+    "name": "frxETH token (Fraxtal)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "frxETH balance of an address on Fraxtal, 18 decimals."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a frxETH amount on Fraxtal."
+     }
+    ]
+   },
+   {
+    "chain": "fraxtal",
+    "chainId": 252,
+    "address": "0xFC00000000000000000000000000000000000005",
+    "name": "sfrxETH token (Fraxtal)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/FraxFinance/docs/master/misc/constants/mainnet.ts",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "sfrxETH balance of an address on Fraxtal, 18 decimals."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for an sfrxETH amount on Fraxtal."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake-frxusd",
+    "description": "Stake frxUSD for sfrxUSD",
+    "how": "Ethereum: approve the Hop (0x99b5587ab54a49e3f827d10175caf69c0187bfa8) for the frxUSD amount, read the fee with quote(frxUSDLockbox, bytes32 receiver, amount), then mintRedeem(frxUSDLockbox, amount) with the nativeFee as msg.value. Fraxtal: approve 0xBFc4D34Db83553725eC6c768da71D2D9c1456B55 and call deposit(amount, receiver)."
+   },
+   {
+    "name": "unstake-sfrxusd",
+    "description": "Unstake sfrxUSD back to frxUSD",
+    "how": "Ethereum: approve the Hop for sfrxUSD, then quote and mintRedeem(sfrxUSDLockbox, amount) with the fee as msg.value. Fraxtal: approve 0xBFc4D34Db83553725eC6c768da71D2D9c1456B55 and call redeem(shares, receiver, owner)."
+   },
+   {
+    "name": "stake-frxeth",
+    "description": "Stake frxETH for sfrxETH on Ethereum",
+    "how": "approve sfrxETH (0xac3E018457B222d93114458476f3E3416Abbe38F) for the frxETH amount, then deposit(assets, receiver)."
+   },
+   {
+    "name": "mint-frxeth",
+    "description": "Mint frxETH from ETH",
+    "how": "call FraxEtherMinter V2 mintFrxEth() with ETH as msg.value (or submitAndDeposit(receiver) to get sfrxETH in one step)."
+   },
+   {
+    "name": "redeem-frxeth-for-eth",
+    "description": "Redeem frxETH for ETH through the queue",
+    "how": "approve the FraxEtherRedemptionQueue V2 for the frxETH amount, call enterRedemptionQueue(recipient, amount) to get a ticket NFT, wait until nftInformation shows it is redeemable, then fullRedeemNft(nftId, recipient)."
+   },
+   {
+    "name": "check-yield",
+    "description": "Read the sfrxUSD and sfrxETH value per share",
+    "how": "convertToAssets(1e18) on sfrxUSD (0xcf62F905562626CfcDD2261162a51fd02Fc9c5b6) or sfrxETH (0xac3E018457B222d93114458476f3E3416Abbe38F) gives the underlying value of one share."
+   }
+  ],
+  "risks": [
+   "Redeeming frxETH for ETH through the queue takes time. The wait depends on the validator exit queue, and a ticket can only be claimed after it matures.",
+   "If the redemption queue lacks ETH, earlier tickets are paid first and later tickets wait. Check ethShortageOrSurplus before relying on a fast exit.",
+   "Staking frxUSD on Ethereum needs a LayerZero fee paid in ETH and uses lockbox contracts. A failed or delayed cross-chain message can leave funds in flight.",
+   "frxUSD is backed by tokenized U.S. Treasury funds held by custodians, so its peg depends on redemption and reserve operations outside the chain.",
+   "Frax contracts are upgradeable proxies on several chains, and Frax governance and operator roles can pause minting, staking, or redemptions."
+  ],
+  "notes": "Addresses come from the official Frax docs repository (FraxFinance/docs on GitHub): the frxUSD contract page, the frxUSD stake and unstake quickstarts, the Frax Ether address page, and misc/constants/mainnet.ts. The sfrxUSD and sfrxETH Ethereum addresses and the frxUSD and frxETH token addresses were checked with eth_getCode. Verified Sourcify ABIs were used for sfrxUSD, sfrxETH, FraxEtherMinter V2, the redemption queue V2, the frxUSD and sfrxUSD proxy implementations, the MintRedeemHop, and the Fraxtal stake contract. Ethereum frxUSD and sfrxUSD are staked through the Hop and lockboxes as the official guide does, not through a direct ERC-4626 deposit. Other chains on DefiLlama for frxUSD (Arbitrum, Base, Solana and about 25 more) and the frxUSD lockboxes are not listed as contracts here; see the frxUSD supported networks page for the full list of sfrxUSD and Hop addresses. Fraxtal sfrxETH and frxETH addresses are listed from the constants file and were checked with eth_getCode only. The Fraxtal frxUSD token and the Fraxtal sfrxUSD contract are listed for their token functions only.",
+  "sources": [
+   "https://docs.frax.com/frxusd/frxusd-contracts",
+   "https://docs.frax.com/frxusd/stake-and-unstake-supported-networks",
+   "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-ethereum",
+   "https://docs.frax.com/frxusd/stake-and-unstake-quickstart-fraxtal",
+   "https://docs.frax.com/protocol/assets/frxeth/addresses",
+   "https://github.com/FraxFinance/docs/blob/master/misc/constants/mainnet.ts",
+   "https://github.com/FraxFinance/docs/blob/master/pages/protocol/assets/frxeth/frxethv2/technical.mdx",
+   "https://sourcify.dev/server/v2/contract/1/0xac3E018457B222d93114458476f3E3416Abbe38F?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/1/0x7Bc6bad540453360F744666D625fec0ee1320cA3?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/1/0xfDC69e6BE352BD5644C438302DE4E311AAD5565b?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/1/0x99b5587ab54a49e3f827d10175caf69c0187bfa8?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/252/0xBFc4D34Db83553725eC6c768da71D2D9c1456B55?fields=abi,proxyResolution",
+   "https://api.llama.fi/protocol/frax-usd",
+   "https://api.llama.fi/protocol/frax-ether"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "gaib",
@@ -24150,6 +31651,2090 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://sourcify.dev/server/v2/contract/1/0xb835004007296f5278fbf85f090af7195361e946"
   ],
   "researchedAt": "2026-11-24"
+ },
+ {
+  "slug": "gamma",
+  "name": "Gamma Strategies",
+  "category": "Liquidity Manager",
+  "description": "Actively managed Uniswap V3 liquidity. Each hypervisor is a single-pool ERC-20 share token that holds a base and a limit position. Deposit two tokens through the UniProxy, and withdraw shares for both tokens directly from the hypervisor.",
+  "website": "https://www.gamma.xyz",
+  "docs": "https://docs.gamma.xyz",
+  "defillama": "https://defillama.com/protocol/gamma",
+  "chains": [
+   "ethereum",
+   "base",
+   "optimism",
+   "arbitrum",
+   "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xD5F4877263b736625ba363385983C2D02B41F35b",
+    "name": "Hypervisor xLQTY-WETH3 (ethereum, Uniswap V3)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=mainnet&protocol=uniswapv3",
+    "keyFunctions": [
+     {
+      "signature": "withdraw(uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+     },
+     {
+      "signature": "getBasePosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+     },
+     {
+      "signature": "getLimitPosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hypervisor LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total hypervisor LP shares."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (lower address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "whitelistedAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+     },
+     {
+      "signature": "directDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x911BfbAca43f117E52197AE62D439d6A645C8886",
+    "name": "UniProxy, whitelisted for xLQTY-WETH3 (ethereum)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://etherscan.io/address/0x911BfbAca43f117E52197AE62D439d6A645C8886",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+     },
+     {
+      "signature": "getDepositAmount(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+     },
+     {
+      "signature": "clearance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Clearing contract that approves each deposit and share mint."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the proxy (Gamma)."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x2060cB6359f03a0864064561D86911bB6f1cA103",
+    "name": "Hypervisor xWETH-UP3 (base, Uniswap V3)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=base&protocol=uniswapv3",
+    "keyFunctions": [
+     {
+      "signature": "withdraw(uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+     },
+     {
+      "signature": "getBasePosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+     },
+     {
+      "signature": "getLimitPosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hypervisor LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total hypervisor LP shares."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (lower address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "whitelistedAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+     },
+     {
+      "signature": "directDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xbd8fD52BE2EC689dac9155FAd51774F63a965D99",
+    "name": "UniProxy, whitelisted for xWETH-UP3 (base)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://basescan.org/address/0xbd8fD52BE2EC689dac9155FAd51774F63a965D99",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+     },
+     {
+      "signature": "getDepositAmount(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+     },
+     {
+      "signature": "clearance()",
+      "kind": "read",
+      "payable": false,
+      "description": "Clearing contract that approves each deposit and share mint."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the proxy (Gamma)."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0xaED05fdd471a4EecEe48B34d38c59CC76681A6C8",
+    "name": "Hypervisor xUSDC-DAI01 (optimism, Uniswap V3)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=optimism&protocol=uniswapv3",
+    "keyFunctions": [
+     {
+      "signature": "withdraw(uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+     },
+     {
+      "signature": "getBasePosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+     },
+     {
+      "signature": "getLimitPosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hypervisor LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total hypervisor LP shares."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (lower address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "whitelistedAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+     },
+     {
+      "signature": "directDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0x40a3E5778f66835265602f92D507AeC708c2C0AD",
+    "name": "UniProxy, whitelisted for xUSDC-DAI01 (optimism)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://optimistic.etherscan.io/address/0x40a3E5778f66835265602f92D507AeC708c2C0AD",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+     },
+     {
+      "signature": "getDepositAmount(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the proxy (Gamma)."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x4949d359F24Ba4882cfc1fc750F99A51863c9ccb",
+    "name": "Hypervisor xXY-USDT5 (arbitrum, Uniswap V3)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+    "keyFunctions": [
+     {
+      "signature": "withdraw(uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+     },
+     {
+      "signature": "getBasePosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+     },
+     {
+      "signature": "getLimitPosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hypervisor LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total hypervisor LP shares."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (lower address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "whitelistedAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+     },
+     {
+      "signature": "directDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b",
+    "name": "UniProxy, whitelisted for xXY-USDT5 (arbitrum)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://arbiscan.io/address/0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Only the ABI is verified here (Sourcify). This proxy does not have the UniProxy deposit signature, so check its source or Gamma's docs before using it. Listed for reference."
+     }
+    ]
+   },
+   {
+    "chain": "polygon",
+    "chainId": 137,
+    "address": "0x1A246D546f52D8145A55DdA01908Fc413111305e",
+    "name": "Hypervisor xUSDC-NCT10 (polygon, Uniswap V3)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=polygon&protocol=uniswapv3",
+    "keyFunctions": [
+     {
+      "signature": "withdraw(uint256,address,address,uint256[4])",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+     },
+     {
+      "signature": "getBasePosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+     },
+     {
+      "signature": "getLimitPosition()",
+      "kind": "read",
+      "payable": false,
+      "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hypervisor LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total hypervisor LP shares."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (lower address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 pool."
+     },
+     {
+      "signature": "whitelistedAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+     },
+     {
+      "signature": "directDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+     }
+    ]
+   },
+   {
+    "chain": "polygon",
+    "chainId": 137,
+    "address": "0x48975Ea6aA25914927241C3A9F493BfEEb8CA591",
+    "name": "UniProxy, whitelisted for xUSDC-NCT10 (polygon)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://polygonscan.com/address/0x48975Ea6aA25914927241C3A9F493BfEEb8CA591",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Gamma hypervisors summary",
+    "url": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+    "auth": "none",
+    "use": "All hypervisors on a chain with address, chainId, tvlUSD, feeApr, rewardApr, lastUpdated, token TVL and totalSupply. Change chain to mainnet, base, arbitrum, polygon or optimism. Use it to rank by TVL and APR.",
+    "source": "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py"
+   },
+   {
+    "name": "Gamma API wrapper base URL",
+    "url": "https://wire3.gamma.xyz",
+    "auth": "none",
+    "use": "Gamma's own API wrapper points at this host, which redirects to api.gamma.xyz. Use api.gamma.xyz directly.",
+    "source": "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py"
+   }
+  ],
+  "actions": [
+   {
+    "name": "find-hypervisor",
+    "description": "Pick a hypervisor by chain and TVL or APR",
+    "how": "GET https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=<chain>&protocol=uniswapv3 and sort by tvlUSD or feeApr."
+   },
+   {
+    "name": "deposit",
+    "description": "Deposit two tokens into a hypervisor (Ethereum, Base, Optimism)",
+    "how": "approve the hypervisor for token0 and token1, use getDepositAmount on the UniProxy to size the second token, then UniProxy.deposit(deposit0, deposit1, you, hypervisor, [0,0,0,0] or minimums). Shares arrive at 'to'."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw shares for both tokens",
+    "how": "hypervisor.withdraw(shares, you, you, [minBase0, minBase1, minLimit0, minLimit1]). No approval needed. Shares = balanceOf(you)."
+   },
+   {
+    "name": "check-position",
+    "description": "Value a position in both tokens",
+    "how": "amount0, amount1 = getTotalAmounts(); your amounts = balanceOf(you) / totalSupply() * (amount0, amount1)."
+   }
+  ],
+  "risks": [
+   "Hypervisors hold a Uniswap V3 position and rebalance it. Price moves outside the range, impermanent loss and fee changes all affect the value.",
+   "Rebalancing and fee changes are controlled by the hypervisor owner (Gamma), and withdrawals depend on the pool's liquidity. Check owner() and the recent rebalance history before large positions.",
+   "Deposits go through the UniProxy and clearance checks. If clearance reverts, the deposit fails and no shares are minted.",
+   "Each hypervisor has its own UniProxy. The proxy whitelisted for a hypervisor is the only address that can call its deposit, so use whitelistedAddress() rather than a fixed address.",
+   "Arbitrum's top hypervisor uses a proxy whose verified ABI differs from the UniProxy deposit signature. Read its source before depositing there."
+  ],
+  "notes": "Gamma's hypervisors are one contract per Uniswap V3 pool and fee, deployed by the HypervisorFactory (createHypervisor, owner-only; getHypervisor mapping) and listed in the API. The factory address for each chain was not found in the official sources used here, so it is not listed. The factory is documented in the GammaStrategies/hypervisor repo (contracts/HypervisorFactory.sol). Each hypervisor was checked on chain (code present, token0, token1, pool, totalSupply and whitelistedAddress readable). For Ethereum, Base and Optimism the whitelisted UniProxy has the UniProxy deposit signature in Sourcify. On Polygon the whitelisted proxy has no verified ABI on Sourcify, so no deposit function is listed for it. Largest hypervisors on each chain from the Gamma API (tvlUSD at research time): Ethereum 0xd5f4877263b736625ba363385983c2d02b41f35b (about $281k), Arbitrum 0x4949d359f24ba4882cfc1fc750f99a51863c9ccb (about $146k), Optimism 0xaed05fdd471a4eecee48b34d38c59cc76681a6c8 (about $36k), Polygon 0x1a246d546f52d8145a55dda01908fc413111305e (about $19k), Base 0x2060cb6359f03a0864064561d86911bb6f1ca103 (about $3.8k). The UniProxy on Ethereum and Base has clearance(); the Optimism proxy has the same deposit signature but no clearance() function. Proxy addresses come from whitelistedAddress() on each hypervisor (read on chain), and the proxy links point to explorer pages. Gamma's API covers 38 chains in DefiLlama's listing. This entry covers five; the summary endpoint works for each chain name in the API's enum. Gamma's docs site (docs.gamma.xyz) was reachable but its contract address pages were not read, so the source for each hypervisor is the API response plus the on-chain checks.",
+  "sources": [
+   "https://github.com/GammaStrategies/hypervisor",
+   "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/Hypervisor.sol",
+   "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/UniProxy.sol",
+   "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/HypervisorFactory.sol",
+   "https://github.com/GammaStrategies/hypervisor/blob/master/README.md",
+   "https://github.com/GammaStrategies/gamma_api_wrapper",
+   "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py",
+   "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+   "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=mainnet&protocol=uniswapv3",
+   "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=base&protocol=uniswapv3",
+   "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=polygon&protocol=uniswapv3",
+   "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=optimism&protocol=uniswapv3",
+   "https://sourcify.dev/server/v2/contract/1/0x911BfbAca43f117E52197AE62D439d6A645C8886?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0xbd8fD52BE2EC689dac9155FAd51774F63a965D99?fields=abi",
+   "https://sourcify.dev/server/v2/contract/10/0x40a3E5778f66835265602f92D507AeC708c2C0AD?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b?fields=abi",
+   "https://www.gamma.xyz",
+   "https://docs.gamma.xyz",
+   "https://api.llama.fi/protocol/gamma"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "gmx",
+  "name": "GMX",
+  "category": "Derivatives",
+  "description": "Decentralized perpetuals and spot-style swaps on GMX V2. An agent can supply liquidity to GM and GLV pools, withdraw them, and open, change or close leveraged positions through the ExchangeRouter. Orders are executed later by keepers, not in the same transaction.",
+  "website": "https://gmx.io",
+  "docs": "https://docs.gmx.io",
+  "defillama": "https://defillama.com/protocol/gmx-evm",
+  "chains": [
+   "arbitrum",
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x1C3fa76e6E1088bCE750f23a5BFcffa1efEF6A41",
+    "name": "ExchangeRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/ExchangeRouter.json",
+    "keyFunctions": [
+     {
+      "signature": "multicall(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several ExchangeRouter calls in one transaction, for example sendWnt (execution fee), sendTokens (collateral into the vault) and createDeposit or createOrder. Pass the execution fee as msg.value. Each element is ABI-encoded calldata for one of the calls."
+     },
+     {
+      "signature": "sendTokens(address,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Move an ERC20 from the caller to a receiver (usually a DepositVault, WithdrawalVault or OrderVault) through the Router. Arguments: token, receiver, amount. Approve the Router contract (not ExchangeRouter) for the token first. Used inside multicall."
+     },
+     {
+      "signature": "sendWnt(address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Send the native token (ETH on Arbitrum, AVAX on Avalanche) as WETH or WAVAX to a receiver, normally the DepositVault or OrderVault, to pay the keeper execution fee. Arguments: receiver, amount. Used inside multicall with msg.value."
+     },
+     {
+      "signature": "createDeposit(((address,address,address,address,address,address,address[],address[]),uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit into a GM market pool. Struct fields in order: receiver, callbackContract, uiFeeReceiver, market, initialLongToken, initialShortToken, longTokenSwapPath, shortTokenSwapPath; then minMarketTokens, shouldUnwrapNativeToken, executionFee, callbackGasLimit, dataList. The tokens must already be in the DepositVault (sendTokens) and the execution fee in WNT (sendWnt) in the same multicall. A keeper mints GM tokens to receiver later."
+     },
+     {
+      "signature": "createWithdrawal(((address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Redeem GM tokens for the pool's underlying tokens. Struct holds receiver, callback contract, UI fee receiver, market, and the long and short swap paths, then min long and short amounts, shouldUnwrapNativeToken, executionFee, callbackGasLimit and dataList. GM tokens must first be sent to the WithdrawalVault with sendTokens in the same multicall."
+     },
+     {
+      "signature": "createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Open, increase, decrease or swap through a market, limit, stop-loss or take-profit order. The struct holds addresses (receiver, callback contract, UI fee receiver, market, initial collateral token, swap path), then eight numbers (size delta in USD with 30 decimals, collateral delta, trigger price, acceptable price, execution fee, callback gas limit, min output, valid-from time), then orderType, decreasePositionSwapType, three bool flags (including isLong), a referral code and dataList. Collateral goes to the OrderVault first with sendTokens, and the execution fee as WNT with sendWnt, in the same multicall."
+     },
+     {
+      "signature": "updateOrder(bytes32,uint256,uint256,uint256,uint256,uint256,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Change a pending order's size, trigger price, acceptable price or min output. Arguments: order key, size delta, acceptable price, trigger price, min output, validFrom, autoCancel."
+     },
+     {
+      "signature": "cancelOrder(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel a pending order by its key. The execution fee and collateral are refunded after a short delay."
+     },
+     {
+      "signature": "cancelDeposit(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel a GM deposit that has not been executed yet by its key. Tokens return to the caller after the cancellation delay."
+     },
+     {
+      "signature": "cancelWithdrawal(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel a GM withdrawal that has not been executed yet by its key."
+     },
+     {
+      "signature": "claimFundingFees(address[],address[],address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Claim accrued funding fees for a list of markets and tokens. Arguments: markets, tokens, receiver."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x7452c558d45f8afC8c83dAe62C3f8A5BE19c71f6",
+    "name": "Router (token approval target)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Router.json",
+    "keyFunctions": []
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x7EAdEE2ca1b4D06a0d82fDF03D715550c26AA12F",
+    "name": "GlvRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvRouter.json",
+    "keyFunctions": [
+     {
+      "signature": "createGlvDeposit(((address,address,address,address,address,address,address,address[],address[]),uint256,uint256,uint256,bool,bool,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit a GM token into a GLV vault. Tokens and the execution fee go to the GlvVault in the same multicall. The struct holds the receiver, callback and UI fee addresses, the market and GLV addresses, the token addresses and swap paths, then minGlvTokens, executionFee, callbackGasLimit, two bool flags and dataList. Check the ABI field order before encoding."
+     },
+     {
+      "signature": "createGlvWithdrawal(((address,address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Redeem GLV tokens for underlying GM tokens or tokens. GLV tokens must first be sent to the GlvVault with sendTokens in the same multicall, along with the WNT execution fee. Struct holds the receiver, callback and UI fee addresses, GLV and market addresses, the swap paths, then min amounts, executionFee, callbackGasLimit and dataList."
+     },
+     {
+      "signature": "multicall(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Batch GlvRouter calls (sendWnt, sendTokens, createGlvDeposit, createGlvWithdrawal) in one transaction. Each element is ABI-encoded calldata."
+     },
+     {
+      "signature": "cancelGlvDeposit(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel an unexecuted GLV deposit by its key."
+     },
+     {
+      "signature": "cancelGlvWithdrawal(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel an unexecuted GLV withdrawal by its key."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x470fbC46bcC0f16532691Df360A07d8Bf5ee0789",
+    "name": "Reader",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Reader.json",
+    "keyFunctions": [
+     {
+      "signature": "getMarkets(address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List GM markets. Arguments: DataStore address (0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8 on Arbitrum), start index, end index."
+     },
+     {
+      "signature": "getAccountPositions(address,address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Open positions for an account. Arguments: DataStore, account, start index, end index."
+     },
+     {
+      "signature": "getPositionInfo(address,address,bytes32,((uint256,uint256),(uint256,uint256),(uint256,uint256)),uint256,address,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Detailed data for one position key: PnL, fees, collateral and liquidation state. The second argument is the price struct (min and max oracle price for the index, long and short tokens). Read it from the Reader's own helpers or the REST API rather than guessing prices."
+     },
+     {
+      "signature": "getPosition(address,bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Raw position struct for a position key (size, collateral, borrowing and funding state)."
+     },
+     {
+      "signature": "getDeposit(address,bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending or executed GM deposit by key. Use it to follow a deposit after createDeposit."
+     },
+     {
+      "signature": "getWithdrawal(address,bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending or executed GM withdrawal by key."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x2C670A23f1E798184647288072e84054938B5497",
+    "name": "GlvReader",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvReader.json",
+    "keyFunctions": [
+     {
+      "signature": "getGlvs(address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List GLV vaults. Arguments: DataStore, start index, end index."
+     },
+     {
+      "signature": "getGlvInfo(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Info for one GLV: its markets, balances and token value. Arguments: DataStore, GLV token address."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8",
+    "name": "DataStore",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/DataStore.json",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x8f550E53DFe96C055D5Bdb267c21F268fCAF63B2",
+    "name": "ExchangeRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/ExchangeRouter.json",
+    "keyFunctions": [
+     {
+      "signature": "multicall(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run several ExchangeRouter calls in one transaction (sendWnt, sendTokens, createDeposit, createWithdrawal, createOrder). Pass the execution fee in AVAX as msg.value. Each element is ABI-encoded calldata."
+     },
+     {
+      "signature": "sendTokens(address,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Move an ERC20 from the caller to a receiver vault through the Router. Arguments: token, receiver, amount. Approve the Router contract (0x820F5FfC5b525cD4d88Cd91aCf2c28F16530Cc68) for the token first. Used inside multicall."
+     },
+     {
+      "signature": "sendWnt(address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Send AVAX, wrapped as WAVAX, to a receiver vault to pay the keeper execution fee. Arguments: receiver, amount. Used inside multicall."
+     },
+     {
+      "signature": "createDeposit(((address,address,address,address,address,address,address[],address[]),uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit into a GM market pool on Avalanche. Same struct as Arbitrum: receiver, callbackContract, uiFeeReceiver, market, initialLongToken, initialShortToken, swap paths, then minMarketTokens, shouldUnwrapNativeToken, executionFee, callbackGasLimit, dataList. Tokens and execution fee must be sent to the DepositVault in the same multicall."
+     },
+     {
+      "signature": "createWithdrawal(((address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Redeem GM tokens on Avalanche. GM tokens must first be sent to the WithdrawalVault with sendTokens in the same multicall."
+     },
+     {
+      "signature": "createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Open, increase, decrease or swap through a market, limit, stop-loss or take-profit order. The struct holds addresses (receiver, callback contract, UI fee receiver, market, initial collateral token, swap path), then eight numbers (size delta in USD with 30 decimals, collateral delta, trigger price, acceptable price, execution fee, callback gas limit, min output, valid-from time), then orderType, decreasePositionSwapType, three bool flags (including isLong), a referral code and dataList. Collateral goes to the OrderVault first with sendTokens, and the execution fee as WNT with sendWnt, in the same multicall."
+     },
+     {
+      "signature": "cancelOrder(bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Cancel a pending order by its key."
+     },
+     {
+      "signature": "updateOrder(bytes32,uint256,uint256,uint256,uint256,uint256,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Change a pending order's size, prices or min output by key."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x820F5FfC5b525cD4d88Cd91aCf2c28F16530Cc68",
+    "name": "Router (token approval target)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Router.json",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x7E425c47b2Ff0bE67228c842B9C792D0BCe58ae6",
+    "name": "GlvRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvRouter.json",
+    "keyFunctions": [
+     {
+      "signature": "createGlvDeposit(((address,address,address,address,address,address,address,address[],address[]),uint256,uint256,uint256,bool,bool,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit a GM token into a GLV vault on Avalanche. Tokens and the AVAX execution fee go to the GlvVault in the same multicall. Struct layout as on Arbitrum."
+     },
+     {
+      "signature": "createGlvWithdrawal(((address,address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+      "kind": "write",
+      "payable": true,
+      "description": "Redeem GLV tokens on Avalanche. GLV tokens go to the GlvVault first, in the same multicall."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x62Cb8740E6986B29dC671B2EB596676f60590A5B",
+    "name": "Reader",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Reader.json",
+    "keyFunctions": [
+     {
+      "signature": "getMarkets(address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List GM markets on Avalanche. Arguments: DataStore (0x2F0b22339414ADeD7D5F06f9D604c7fF5b2fe3f6), start index, end index."
+     },
+     {
+      "signature": "getAccountPositions(address,address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Open positions for an account on Avalanche. Arguments: DataStore, account, start index, end index."
+     },
+     {
+      "signature": "getPosition(address,bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Raw position struct for a position key on Avalanche."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x5C6905A3002f989E1625910ba1793d40a031f947",
+    "name": "GlvReader",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvReader.json",
+    "keyFunctions": [
+     {
+      "signature": "getGlvs(address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List GLV vaults on Avalanche. Arguments: DataStore, start index, end index."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x2F0b22339414ADeD7D5F06f9D604c7fF5b2fe3f6",
+    "name": "DataStore",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/DataStore.json",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "GMX REST API (Arbitrum)",
+    "url": "https://arbitrum-api.gmxinfra.io",
+    "auth": "none",
+    "use": "Read prices and tickers for quoting. Public GET endpoints; see the REST docs for the full list and the Avalanche base URL.",
+    "source": "https://docs.gmx.io/docs/api/rest/"
+   }
+  ],
+  "actions": [
+   {
+    "name": "add-liquidity-gm",
+    "description": "Deposit tokens into a GM market pool and receive GM tokens",
+    "how": "approve the Router for the long or short token, then ExchangeRouter.multicall([sendWnt(DepositVault, executionFee), sendTokens(token, DepositVault, amount), createDeposit(params)]) with msg.value = executionFee. A keeper executes the deposit and mints GM to receiver. Check getDeposit or the order status later. minMarketTokens protects against slippage."
+   },
+   {
+    "name": "remove-liquidity-gm",
+    "description": "Redeem GM tokens for the pool's underlying tokens",
+    "how": "approve the Router for GM, then ExchangeRouter.multicall([sendWnt(WithdrawalVault, executionFee), sendTokens(gmToken, WithdrawalVault, amount), createWithdrawal(params)]). A keeper pays out the underlying tokens to receiver."
+   },
+   {
+    "name": "add-liquidity-glv",
+    "description": "Deposit GM or market tokens into a GLV vault",
+    "how": "approve the Router for the token, then GlvRouter.multicall([sendWnt(GlvVault, executionFee), sendTokens(token, GlvVault, amount), createGlvDeposit(params)]) with msg.value = executionFee."
+   },
+   {
+    "name": "remove-liquidity-glv",
+    "description": "Redeem GLV tokens",
+    "how": "approve the Router for the GLV token, then GlvRouter.multicall([sendWnt(GlvVault, executionFee), sendTokens(glv, GlvVault, amount), createGlvWithdrawal(params)])."
+   },
+   {
+    "name": "open-or-change-position",
+    "description": "Open, increase, decrease or close a leveraged position, or make a limit or stop order",
+    "how": "transfer collateral to the OrderVault with sendTokens and the execution fee with sendWnt, then createOrder(params) in the same multicall. Use orderType and isLong to set the direction. Size is in USD with 30 decimals. Read the market and prices from the REST API or Reader before sizing."
+   },
+   {
+    "name": "cancel-order",
+    "description": "Cancel a pending order or deposit",
+    "how": "ExchangeRouter.cancelOrder(key), cancelDeposit(key) or cancelWithdrawal(key) with the bytes32 key from the creation event"
+   },
+   {
+    "name": "check-positions",
+    "description": "Read open positions and pool markets",
+    "how": "Reader.getAccountPositions(DataStore, account, 0, n) and Reader.getMarkets(DataStore, 0, n) on the chain's Reader address"
+   }
+  ],
+  "risks": [
+   "Orders and deposits are not final when the user transaction is sent. Keepers execute them shortly after. Prices can move in between, so set minimum output and acceptable price fields.",
+   "Pool liquidity providers take the opposite side of traders, so GM and GLV value can fall when traders win.",
+   "Leveraged positions can be liquidated. Keep collateral well above the maintenance margin.",
+   "Execution fees are paid in the native token and are refunded only if an order is cancelled or fails.",
+   "Upgrades and parameter changes are governed through the GMX timelock and role store.",
+   "GLV and GM tokens are shares of pool value. Their price depends on pool PnL, so check the token price before depositing."
+  ],
+  "notes": "Addresses come from the official gmx-synthetics deployments folder (deployments/arbitrum and deployments/avalanche on the main branch). Function signatures were checked against the verified ExchangeRouter, GlvRouter and Reader ABIs on Sourcify; Arbitrum and Avalanche ExchangeRouter ABIs have the same function list. Struct layouts are written from the ABI tuples, so read the exact field names from the ABI before encoding. Vault contracts (DepositVault, WithdrawalVault, OrderVault, GlvVault) are not listed as contracts; their addresses are in the same deployment folder. Botanix and MegaETH, which DefiLlama also lists for GMX, are not covered.  GM and GLV market token addresses are not in this file; get them from the Reader or the REST API.",
+  "sources": [
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/ExchangeRouter.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Router.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvRouter.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Reader.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvReader.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/DataStore.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/ExchangeRouter.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Router.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvRouter.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Reader.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvReader.json",
+   "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/DataStore.json",
+   "https://sourcify.dev/server/v2/contract/42161/0x1C3fa76e6E1088bCE750f23a5BFcffa1efEF6A41?fields=abi",
+   "https://sourcify.dev/server/v2/contract/43114/0x8f550E53DFe96C055D5Bdb267c21F268fCAF63B2?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0x7EAdEE2ca1b4D06a0d82fDF03D715550c26AA12F?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0x470fbC46bcC0f16532691Df360A07d8Bf5ee0789?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0x2C670A23f1E798184647288072e84054938B5497?fields=abi",
+   "https://docs.gmx.io/docs/api/contracts/",
+   "https://github.com/gmx-io/gmx-synthetics/tree/main/audits",
+   "https://gmx.io",
+   "https://api.llama.fi/protocol/gmx-evm"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "grove",
+  "name": "Grove Finance",
+  "category": "Onchain Capital Allocator",
+  "description": "Capital allocator inside the Sky ecosystem. It deploys capital into tokenized RWA funds, Aave, Morpho vaults and Curve LP positions across Ethereum, Base, Avalanche, Plume and Robinhood Chain. An agent can deposit into and swap through the Grove Basin contracts on Ethereum; the allocation controllers are run by Grove's relayer role.",
+  "website": "https://data.grove.finance",
+  "docs": "https://docs.grove.finance",
+  "defillama": "https://defillama.com/protocol/grove-finance",
+  "chains": [
+   "ethereum",
+   "base",
+   "avalanche",
+   "robinhood",
+   "plume"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xfd9dEA9a8D5B955649579Af482DB7198A392A9F5",
+    "name": "MainnetController (ALM controller)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "keyFunctions": [
+     {
+      "signature": "depositERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an amount of the underlying asset into an ERC-4626 vault. Arguments: vault token address, amount in the asset's smallest unit. Grove runs this controller through its relayer role, so public callers are not expected to use it directly."
+     },
+     {
+      "signature": "redeemERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares of an ERC-4626 vault. Arguments: vault token address, number of shares. Same relayer-role restriction as depositERC4626."
+     },
+     {
+      "signature": "mintUSDS(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint USDS through the controller. Argument: usdsAmount in 18 decimals. Relayer-role call."
+     },
+     {
+      "signature": "burnUSDS(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn USDS held by the controller. Argument: usdsAmount in 18 decimals. Relayer-role call."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xf08943f817e1F902dEbC884c7B19Ea5764594Ac9",
+    "name": "JTRSY Grove Basin",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an asset into the Basin for a receiver. Arguments: asset address, receiver address, assetsToDeposit in the asset's smallest unit. Approve the Basin for the amount first. Role or whitelist access was not confirmed, so check before relying on it."
+     },
+     {
+      "signature": "swapExactIn(address,address,uint256,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap an exact amount of one Basin token for another. Arguments: assetIn, assetOut, amountIn, minAmountOut (slippage floor), receiver, referralCode (0 for none). Approve the Basin for assetIn first."
+     },
+     {
+      "signature": "withdraw(address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an asset from the Basin. Arguments: asset address, receiver address, maxAssetsToWithdraw."
+     },
+     {
+      "signature": "previewDeposit(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Preview a deposit before sending it. Arguments: asset address, assetsToDeposit. Use it to check the output before calling deposit."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets held by the Basin."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xCBa428fB052B365557DAf52b744DFfF20d5FbEdD",
+    "name": "BUIDL Grove Basin",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xB30FE1Cf884B48a22a50D22a9282004F2c5E9406",
+    "name": "GROVE token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xF3Ddcaa3BD5D04ba08beC69cf34D9d9C9c112d14",
+    "name": "stGROVE (staked GROVE)",
+    "role": "staking",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x7f8408eBbBC3504F83eeDa52910dd75Eba92C955",
+    "name": "ForeignController (ALM controller, Base)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Base.sol",
+    "keyFunctions": [
+     {
+      "signature": "depositERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an amount of the underlying asset into an ERC-4626 vault on Base. Arguments: vault token address, amount in the asset's smallest unit. Relayer-role call."
+     },
+     {
+      "signature": "redeemERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares of an ERC-4626 vault on Base. Arguments: vault token address, number of shares. Relayer-role call."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x4236B772BEeEAFF57550Aa392A0f227C0b908Ce7",
+    "name": "ForeignController (ALM controller, Avalanche)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Avalanche.sol",
+    "keyFunctions": [
+     {
+      "signature": "depositERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an amount of the underlying asset into an ERC-4626 vault on Avalanche. Arguments: vault token address, amount in the asset's smallest unit. Relayer-role call."
+     },
+     {
+      "signature": "redeemERC4626(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares of an ERC-4626 vault on Avalanche. Arguments: vault token address, number of shares. Relayer-role call."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x2c10885ddec8d52ecF3Ad2B3833765bf36eD80cf",
+    "name": "ForeignController (ALM controller, Robinhood Chain)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Robinhood.sol",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "basin-deposit",
+    "description": "Deposit into a Grove Basin on Ethereum",
+    "how": "check previewDeposit(asset, amount) on the JTRSY or BUIDL Basin, approve the Basin for the amount, then call deposit(asset, receiver, amount)"
+   },
+   {
+    "name": "basin-swap",
+    "description": "Swap between Basin tokens on Ethereum",
+    "how": "check previewSwapExactIn first if available, approve the Basin for amountIn, then call swapExactIn(assetIn, assetOut, amountIn, minAmountOut, receiver, 0) with a slippage floor in minAmountOut"
+   },
+   {
+    "name": "basin-withdraw",
+    "description": "Withdraw from a Grove Basin",
+    "how": "call withdraw(asset, receiver, maxAssetsToWithdraw) on the Basin. The Basin also has initiateRedeem(redeemer, creditTokenAmount) and completeRedeem(redeemRequestId) for a two-step redemption; check the docs for which path applies before using either"
+   }
+  ],
+  "risks": [
+   "Most controller functions run through Grove's relayer role. Public callers should not expect to use them.",
+   "The Basin functions may be restricted by role or allowlist. Access was not confirmed for public callers.",
+   "Grove allocates into RWA funds, Morpho and Aave vaults and Curve LPs. Yield depends on those underlying protocols and on their redemption terms.",
+   "Sky governance controls the protocol and its freezers. Grove contracts can be frozen or have limits changed by governance.",
+   "Plume and Robinhood Chain controllers are listed without verified function signatures. Check the ABI before writing to them."
+  ],
+  "notes": "Addresses for Ethereum, Base, Avalanche and Robinhood Chain come from Grove's official address registry (github.com/grove-labs/grove-address-registry, src/Ethereum.sol, Base.sol, Avalanche.sol, Robinhood.sol), which the docs deployed-contracts page links to. Function signatures for the Ethereum controller, the Ethereum JTRSY Basin, and the Base and Avalanche controllers were confirmed against their Sourcify-verified ABIs. Contract code was checked with eth_getCode on Ethereum and Base. The Plume controller (0x0C462Fff7Cc975bC9F2B0aEB8270febA5FD71e1B) is left out because its ABI is not verified and the Plume RPC could not be reached. Grove's ALM proxies, PSM and Uniswap helpers, the Maker-style allocator vaults (ALLOCATOR_GROVE_A_VAULT is an allocator vault with draw and wipe functions) and the Morpho vault wrappers are in the registry but not listed here. The BUIDL Basin and GROVE token have addresses but no keyFunctions.",
+  "sources": [
+   "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+   "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Base.sol",
+   "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Avalanche.sol",
+   "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Robinhood.sol",
+   "https://github.com/grove-labs/grove-address-registry",
+   "https://docs.grove.finance/deployed-contracts",
+   "https://docs.grove.finance",
+   "https://sourcify.dev/server/v2/contract/1/0xfd9dEA9a8D5B955649579Af482DB7198A392A9F5?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xf08943f817e1F902dEbC884c7B19Ea5764594Ac9?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0x7f8408eBbBC3504F83eeDa52910dd75Eba92C955?fields=abi",
+   "https://sourcify.dev/server/v2/contract/43114/0x4236B772BEeEAFF57550Aa392A0f227C0b908Ce7?fields=abi",
+   "https://api.llama.fi/protocol/grove-finance"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "harvest-finance",
+  "name": "Harvest Finance",
+  "category": "Yield Aggregator",
+  "description": "Yield vaults run by Harvest. Autopilot vaults on Base are ERC-4626 vaults: deposit USDC, WETH, EURC or cbBTC, and Harvest allocates across yield markets. Withdraw or redeem shares at any time, subject to available liquidity.",
+  "website": "https://harvest.finance",
+  "docs": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md",
+  "defillama": "https://defillama.com/protocol/harvest-finance",
+  "chains": [
+   "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x0d877Dc7C8Fa3aD980DfDb18B48eC9F8768359C4",
+    "name": "Autopilot USDC vault (bAutopilot_USDC)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+     },
+     {
+      "signature": "mint(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total underlying held by the vault across its allocations."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying value of a share amount at the current price."
+     },
+     {
+      "signature": "convertToShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares worth a given underlying amount at the current price."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of the given assets would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets a redemption of the given shares would return now."
+     },
+     {
+      "signature": "previewWithdraw(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that would be burned to withdraw the given assets now."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most shares the owner can redeem right now."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+     },
+     {
+      "signature": "execute((address,bytes)[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x7872893e528Fe2c0829e405960db5B742112aa97",
+    "name": "Autopilot WETH vault (bAutopilot_wETH)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+     },
+     {
+      "signature": "mint(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total underlying held by the vault across its allocations."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying value of a share amount at the current price."
+     },
+     {
+      "signature": "convertToShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares worth a given underlying amount at the current price."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of the given assets would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets a redemption of the given shares would return now."
+     },
+     {
+      "signature": "previewWithdraw(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that would be burned to withdraw the given assets now."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most shares the owner can redeem right now."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+     },
+     {
+      "signature": "execute((address,bytes)[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x180493090667A35D8511Be743835dAD8715d33be",
+    "name": "Autopilot EURC vault (bAutopilot_EURC)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+     },
+     {
+      "signature": "mint(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total underlying held by the vault across its allocations."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying value of a share amount at the current price."
+     },
+     {
+      "signature": "convertToShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares worth a given underlying amount at the current price."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of the given assets would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets a redemption of the given shares would return now."
+     },
+     {
+      "signature": "previewWithdraw(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that would be burned to withdraw the given assets now."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most shares the owner can redeem right now."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+     },
+     {
+      "signature": "execute((address,bytes)[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x31A421271414641cb5063B71594b642D2666dB6B",
+    "name": "Autopilot cbBTC vault (bAutopilot_cbBTC)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 deposit. Arguments: assets (amount of the underlying asset in its smallest unit), receiver (gets the shares). Approve the vault for the asset amount first. Returns shares minted."
+     },
+     {
+      "signature": "mint(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 mint. Arguments: shares to mint, receiver. Pulls the matching asset amount. Approve the vault for enough asset first (use previewMint-style math or convertToAssets)."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner (the account whose shares are burned; the caller must be the owner or approved). Limited by maxWithdraw."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 redeem by share amount. Arguments: shares to burn, receiver, owner. Limited by maxRedeem. Use this to exit the whole position (shares = balanceOf)."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "The underlying token the vault accepts (USDC, WETH, EURC or cbBTC on Base). Approve this token, not the vault shares."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total underlying held by the vault across its allocations."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying value of a share amount at the current price."
+     },
+     {
+      "signature": "convertToShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares worth a given underlying amount at the current price."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of the given assets would mint now."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets a redemption of the given shares would return now."
+     },
+     {
+      "signature": "previewWithdraw(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that would be burned to withdraw the given assets now."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most underlying the owner can withdraw right now (limited by liquidity in the allocations)."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most shares the owner can redeem right now."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Share decimals. Different from the asset (USDC vault shares have 8 decimals, WETH 20, cbBTC 10, EURC 8)."
+     },
+     {
+      "signature": "execute((address,bytes)[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Run a batch of calls on the vault's allocations. Used by Harvest's vault manager to rebalance between protocols. Not a user function."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Harvest vaults API",
+    "url": "https://api.harvest.finance/vaults",
+    "auth": "api-key",
+    "use": "All Harvest vaults with APYs and TVL, used by the Autopilot app. Needs a key sent as the key query parameter (ask Harvest for one; it is not published here). The on-chain values (totalAssets, convertToAssets) do not need it.",
+    "source": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md"
+   },
+   {
+    "name": "Harvest pools and APY (internal)",
+    "url": "https://api-ui.harvest.finance/pools",
+    "auth": "api-key",
+    "use": "Pools with APYs and TVL for the Harvest front end. Key required, as for /vaults.",
+    "source": "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md"
+   }
+  ],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit an asset into an Autopilot vault",
+    "how": "approve the vault for asset() by the amount, then deposit(amount, you). Receive vault shares (balanceOf)."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw by amount or exit fully",
+    "how": "withdraw(assets, you, you) for an amount, or redeem(shares, you, you) for all shares (shares = balanceOf(you)). Check maxWithdraw(you) or maxRedeem(you) first."
+   },
+   {
+    "name": "check-position",
+    "description": "Value a position in the asset",
+    "how": "convertToAssets(balanceOf(you)) gives the underlying amount, using the vault's own decimals for the shares."
+   },
+   {
+    "name": "preview",
+    "description": "Preview a deposit or exit before sending",
+    "how": "previewDeposit(assets), previewRedeem(shares) or previewWithdraw(assets) return the expected amounts at the current price."
+   }
+  ],
+  "risks": [
+   "Harvest's manager allocates vault funds across lending and yield markets with execute(). Losses or failures in those markets reduce the share price.",
+   "Withdrawals are limited by liquidity in the allocations. Check maxWithdraw and maxRedeem, since a large exit can be partly blocked.",
+   "Share decimals differ from the asset decimals (for example 8 share decimals for USDC). Always use decimals() and convertToAssets rather than assuming a 1:1 ratio.",
+   "The API endpoints need a key issued by Harvest, and the vault set can change. Read the current vault list from the app's source or the API before depositing.",
+   "Harvest's original Ethereum V1 vaults (fUSDC, fWETH and others) come from an older README. Their current status was not checked on chain, so they are not listed as active."
+  ],
+  "notes": "Harvest's current product on this list is Autopilot: four ERC-4626 vaults on Base (USDC, WETH, EURC, cbBTC). Each vault address comes from the official harvestfi/harvest-autopilot-miniapp constants file, and each was checked on chain (the asset() call matches the token in that file, and the Sourcify ABI is ERC-4626). The largest vault is bAutopilot_USDC (about 680,000 USDC of assets at research time). There is no per-pool factory for Autopilot; each vault is a single contract. The original Harvest V1 vaults (Vault.sol, a Solidity 0.5.16 proxy created by VaultFactory.createVault, which is governance-only) are documented in the harvest-finance/harvest README on Ethereum (for example fUSDC 0xf0358e8c3CD5Fa238a29301d0bEa3D63A17bEdBE, fWETH 0xFE09e53A81Fe2808bc493ea64319109B5bAa573e). That README is older than the Autopilot product, so the V1 vaults are not listed as active. The V1 vault interface is deposit(uint256), withdraw(uint256 numberOfShares), getPricePerFullShare() and underlying(). Harvest's mainnet deployer, harvester and other operational addresses are in the same README. Autopilot chains: Base only in the sources used here, although DefiLlama lists Harvest on Ethereum, Arbitrum, Polygon and zkSync Era as well.",
+  "sources": [
+   "https://github.com/harvestfi/harvest-autopilot-miniapp",
+   "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/constants/index.ts",
+   "https://github.com/harvestfi/harvest-autopilot-miniapp/blob/main/src/app/api/vaults/route.ts",
+   "https://sourcify.dev/server/v2/contract/8453/0x0d877Dc7C8Fa3aD980DfDb18B48eC9F8768359C4?fields=abi",
+   "https://github.com/harvest-finance/harvest",
+   "https://github.com/harvest-finance/harvest/blob/master/README.md",
+   "https://github.com/harvest-finance/harvest/blob/master/contracts/Vault.sol",
+   "https://github.com/harvest-finance/harvest/blob/master/contracts/VaultFactory.sol",
+   "https://github.com/harvest-finance/harvest-api",
+   "https://github.com/harvest-finance/harvest-api/blob/master/docs/api.md",
+   "https://github.com/harvest-finance/harvest-api/blob/master/docs/integration.md",
+   "https://harvest.finance",
+   "https://api.llama.fi/protocol/harvest-finance"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "huma",
+  "name": "Huma Finance",
+  "category": "RWA",
+  "description": "Huma Finance on Solana: the PST and mPST token mints and the Huma program IDs. An agent can check PST or mPST holdings and look up the program accounts. Huma's EVM pool contracts are not listed because their addresses did not show code on the chains checked.",
+  "website": "https://huma.finance",
+  "docs": "https://docs.huma.finance",
+  "defillama": "https://defillama.com/protocol/huma",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "HumaXepHnjaRCpjYTokxY4UtaJcmx41prQ8cxGmFC5fn",
+    "name": "Huma program",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "EVQ4s1b6N1vmWFDv8PRNc77kufBP8HcrSNWXQAhRsJq9",
+    "name": "Huma Institutional program",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "59obFNBzyTBGowrkif5uK7ojS58vsuWz3ZCvg6tfZAGw",
+    "name": "PST mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "HUPfpnsaJtJGpJxAPNX1vXah7BgYiQYt1c2JMgMumvPs",
+    "name": "mPST mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "check-balance",
+    "description": "Read how much PST or mPST a wallet holds",
+    "how": "Read the Solana token accounts for the wallet that match the PST or mPST mint above"
+   },
+   {
+    "name": "learn-protocol",
+    "description": "Read Huma product and pool rules before acting",
+    "how": "Read https://docs.huma.finance/products/huma-2.0/user-manuals/pst.md for the PST rules and the pool pages under docs.huma.finance/products/huma-institutional for pool types"
+   }
+  ],
+  "risks": [
+   "Yield comes from real-world payment flows and pools, which carry credit and default risk.",
+   "The program IDs and mints are the Solana addresses from Huma's own docs. Check that you are on the expected program before sending any transaction."
+  ],
+  "notes": "Solana addresses come from Huma's smart-contracts page and were confirmed as live accounts on Solana mainnet (both programs are executable, both mints are SPL token accounts). The docs also list Arf pool contracts on an EVM chain (PoolConfig, JuniorTranche, PoolSafe, SeniorTranche, CreditManager, Credit for the 3-month and 6-month pools). They are left out: the docs link them to a Notion page rather than an explorer, and they returned no code on Ethereum, Base, Arbitrum, BSC or Plasma RPCs. Monad RPC returned 403 and could not be checked. The Stellar contracts listed in the docs are not included. Instruction names for the Solana programs were not in the docs, so no keyFunctions are given.",
+  "sources": [
+   "https://docs.huma.finance/ecosystem-resources/smart-contracts.md",
+   "https://docs.huma.finance",
+   "https://docs.huma.finance/llms.txt",
+   "https://api.llama.fi/protocol/huma",
+   "https://defillama.com/protocol/huma",
+   "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "hyperlend-pooled",
+  "name": "HyperLend Pooled",
+  "category": "Lending",
+  "description": "Pooled lending market on HyperEVM, an Aave V3 fork. An agent can supply assets to earn interest, borrow against collateral, repay, and withdraw. Wrapped HYPE (WHYPE) can be supplied and borrowed as native HYPE through the gateway.",
+  "website": "https://hyperlend.finance",
+  "docs": "https://docs.hyperlend.finance",
+  "defillama": "https://defillama.com/protocol/hyperlend-pooled",
+  "chains": [
+   "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b",
+    "name": "Pool (core pools, proxy)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "supply(address,uint256,address,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply an asset and receive hTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (0 for none). Approve the Pool for the amount first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), recipient. Reverts if the health factor would drop below 1 while the caller has debt."
+     },
+     {
+      "signature": "borrow(address,uint256,uint256,uint16,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (2 for variable), referralCode, onBehalfOf. Reverts if the health factor would fall below 1."
+     },
+     {
+      "signature": "repay(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (2 for variable), onBehalfOf. Approve the Pool for the amount first."
+     },
+     {
+      "signature": "repayWithATokens(address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt using the supplied hToken balance instead of the wallet token. Arguments: asset, amount, interestRateMode (2 for variable). No approval needed."
+     },
+     {
+      "signature": "setUserUseReserveAsCollateral(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the caller's health factor below 1."
+     },
+     {
+      "signature": "setUserEMode(uint8)",
+      "kind": "write",
+      "payable": false,
+      "description": "Switch the caller into an efficiency mode category (0 for none). Only works if the account's collateral and debt all belong to that category."
+     },
+     {
+      "signature": "flashLoanSimple(address,address,uint256,bytes,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Single-asset flash loan. Arguments: receiver contract (must implement executeOperation), asset, amount, params, referralCode. The receiver must repay amount plus fee within the same transaction."
+     },
+     {
+      "signature": "getUserAccountData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns totalCollateralBase, totalDebtBase, availableBorrowsBase, currentLiquidationThreshold, ltv and healthFactor. Base values use the oracle's 8 decimal USD. healthFactor has 18 decimals; below 1e18 means liquidatable."
+     },
+     {
+      "signature": "getReserveData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Full reserve struct for an asset: configuration, liquidity and borrow indexes, rates, and the hToken and debt token addresses."
+     },
+     {
+      "signature": "getReservesList()",
+      "kind": "read",
+      "payable": false,
+      "description": "List of all reserve asset addresses in the core pool."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0x49558c794ea2aC8974C9F27886DDfAa951E99171",
+    "name": "WrappedTokenGatewayV3 (native HYPE)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/hyperlendx/hyperlend-core/v3.6.0/src/contracts/helpers/WrappedTokenGatewayV3.sol",
+    "keyFunctions": [
+     {
+      "signature": "depositETH(address,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Supply native HYPE. Send HYPE as msg.value. Arguments: pool (unused, pass the Pool address), onBehalfOf, referralCode (0 for none). Wraps to WHYPE and supplies it."
+     },
+     {
+      "signature": "withdrawETH(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw supplied WHYPE as native HYPE. Arguments: pool (unused), amount (type(uint256).max for the full balance), recipient. Approve the gateway to spend the caller's hWHYPE (aToken) first."
+     },
+     {
+      "signature": "repayETH(address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Repay WHYPE debt with native HYPE. Send HYPE as msg.value. Arguments: pool (unused), amount, onBehalfOf. Excess HYPE is returned."
+     },
+     {
+      "signature": "borrowETH(address,uint256,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow native HYPE. Arguments: pool (unused), amount in wei, referralCode. The caller must first approve the gateway for credit delegation on the variable debt token of WHYPE."
+     },
+     {
+      "signature": "getWETHAddress()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the WHYPE token address the gateway wraps to."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0x4f4d4cA1e0a8A21FE0B460613bEbe917f2eb4326",
+    "name": "ProtocolDataProvider",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "getAllReservesTokens()",
+      "kind": "read",
+      "payable": false,
+      "description": "Symbol and address pairs for every reserve in the core pool."
+     },
+     {
+      "signature": "getUserReserveData(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's supplied and borrowed balances and flags for one asset. Arguments: asset, user."
+     },
+     {
+      "signature": "getReserveConfigurationData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Risk parameters for an asset: LTV, liquidation threshold, decimals, and whether it is active, frozen or borrowing enabled."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply",
+    "description": "Deposit an asset to earn interest",
+    "how": "approve the Pool for the amount, then Pool.supply(asset, amount, onBehalfOf, 0); hTokens are minted to onBehalfOf. For native HYPE use WrappedTokenGateway.depositETH with HYPE as value."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw a supplied asset",
+    "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw the full balance. For native HYPE use WrappedTokenGateway.withdrawETH after approving hWHYPE to the gateway."
+   },
+   {
+    "name": "borrow",
+    "description": "Borrow against collateral",
+    "how": "check Pool.getUserAccountData(user).healthFactor first, then Pool.borrow(asset, amount, 2, 0, onBehalfOf). Stable rate mode is not used here."
+   },
+   {
+    "name": "repay",
+    "description": "Repay a variable debt",
+    "how": "approve the Pool for the amount, then Pool.repay(asset, amount, 2, onBehalfOf); for native HYPE use WrappedTokenGateway.repayETH with HYPE as value"
+   },
+   {
+    "name": "toggle-collateral",
+    "description": "Enable or disable a supplied asset as collateral",
+    "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+   },
+   {
+    "name": "check-position",
+    "description": "Read collateral, debt and health factor",
+    "how": "Pool.getUserAccountData(user); healthFactor below 1e18 means liquidatable"
+   }
+  ],
+  "risks": [
+   "Positions can be liquidated if the health factor falls below 1. Keep a margin above 1 and check it after each borrow or price move.",
+   "Only the core pool is covered here. HyperLend isolated pools have their own Pool and reserve list and carry separate risk.",
+   "HyperLend governance, its multisigs and emergency admin can freeze reserves or pause the pool. The Pool is an upgradeable proxy.",
+   "Borrowing native HYPE through the gateway needs a credit delegation approval on the WHYPE variable debt token, and withdrawing it needs an approval on the hWHYPE aToken.",
+   "Oracle prices come from the HyperLend oracle contract. A stale or manipulated price can trigger liquidations or bad debt."
+  ],
+  "notes": "Addresses come from HyperLend's official developer docs page (docs.hyperlend.finance/developer-documentation/contract-addresses), which also lists the Pool implementation, PoolAddressesProvider, oracle, ACL manager and governance multisigs. The Pool proxy 0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b has code on HyperEVM, and its implementation 0xBEBb62C7FF8B96dB4325D9481c44e09A92d49B06 has a verified ABI on Sourcify (the function signatures above come from it, and the ABI follows the Aave V3 Pool interface). The WrappedTokenGatewayV3 and ProtocolDataProvider addresses have code on chain. The gateway function signatures come from HyperLend's hyperlend-core v3.6.0 source, and the selectors were confirmed in the deployed bytecode. The data provider selectors were confirmed in its deployed bytecode. Isolated pools are not included. Read the pool address from PoolAddressesProvider 0x72c98246a98bFe64022a3190e7710E157497170C if the market is upgraded.",
+  "sources": [
+   "https://docs.hyperlend.finance/developer-documentation/contract-addresses",
+   "https://docs.hyperlend.finance",
+   "https://github.com/hyperlendx/hyperlend-core",
+   "https://raw.githubusercontent.com/hyperlendx/hyperlend-core/v3.6.0/src/contracts/helpers/WrappedTokenGatewayV3.sol",
+   "https://sourcify.dev/server/v2/contract/999/0xBEBb62C7FF8B96dB4325D9481c44e09A92d49B06?fields=abi",
+   "https://app.hyperlend.finance",
+   "https://hyperlend.finance",
+   "https://api.llama.fi/protocol/hyperlend-pooled"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "hyperliquid",
@@ -24964,6 +34549,1010 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://rpc.hyperliquid.xyz/evm"
   ],
   "researchedAt": "2026-11-24"
+ },
+ {
+  "slug": "ichi",
+  "name": "ICHI",
+  "category": "Liquidity Manager",
+  "description": "Single-sided and two-sided liquidity vaults on Uniswap V3 style DEXes. Deposit one token (or both) and receive vault LP shares. ICHI manages the concentrated positions and their ranges, and withdrawals return both tokens in proportion.",
+  "website": "https://www.ichi.org",
+  "docs": "https://github.com/ichidao/ichi-vaults-sdk",
+  "defillama": "https://defillama.com/protocol/ichi",
+  "chains": [
+   "hedera",
+   "base",
+   "ethereum",
+   "bsc",
+   "sonic",
+   "celo"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "hedera",
+    "chainId": 295,
+    "address": "0x1B0ef045830466171D617dD0F1142aD699A4Cd63",
+    "name": "ICHI DepositGuard (SaucerSwap, hedera)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "hedera",
+    "chainId": 295,
+    "address": "0xb62399d23d1c81f08eA445A42d7F15cC12090A71",
+    "name": "ICHIVaultFactory (SaucerSwap, hedera)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xe2381b5AFae99B899596Bc550184a080dAa31F26",
+    "name": "ICHI DepositGuard (UniswapV3, base)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xaBe5B5AC472Ead17B4B4CaC7fAF42430748ab3b3",
+    "name": "ICHIVaultFactory (UniswapV3, base)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3E1aFdB89B6Ea49e828C565ab6A36a485b7A4775",
+    "name": "ICHI DepositGuard (UniswapV3, ethereum)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5a40DFaF8C1115196A1CDF529F97122030F26112",
+    "name": "ICHIVaultFactory (UniswapV3, ethereum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0xa9b751f37857790D0412c81B072DB57CCc0aF545",
+    "name": "ICHI DepositGuard (UniswapV3, bsc)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x065356d9f628cDd1bb9F2384E2972CdAC50f51b7",
+    "name": "ICHIVaultFactory (UniswapV3, bsc)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "sonic",
+    "chainId": 146,
+    "address": "0x65CD1f0ac298519BE4891B5812053e00BD2074AC",
+    "name": "ICHI DepositGuard (SwapX, sonic)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "sonic",
+    "chainId": 146,
+    "address": "0x34513e8A327987Bb44acF5A925a7f3b4092d8b5F",
+    "name": "ICHIVaultFactory (SwapX, sonic)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "celo",
+    "chainId": 42220,
+    "address": "0x141dB85183DDB07Dee22C33846aebDe2101D9F25",
+    "name": "ICHI DepositGuard (Velodrome, celo)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "forwardDepositToICHIVault(address,address,address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit one token into an ICHI vault through the guard. Arguments: vault, vaultDeployer (from the chain's config), token (the deposit token), amount (smallest unit), minimumProceeds (minimum LP shares, reverts below it), to (receives the shares). Approve the guard for token first. Use this for a single token deposit."
+     },
+     {
+      "signature": "forwardNativeDepositToICHIVault(address,address,uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit the chain's native token (sent as msg.value) into a vault. Arguments: vault, vaultDeployer, minimumProceeds, to. The guard wraps the native token itself."
+     },
+     {
+      "signature": "forwardWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn vault shares and receive both tokens. Arguments: vault, vaultDeployer, shares, to, minAmount0, minAmount1 (slippage floors). Approve the guard for the vault shares first."
+     },
+     {
+      "signature": "forwardNativeWithdrawFromICHIVault(address,address,uint256,address,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as forwardWithdrawFromICHIVault, but the wrapped native token is unwrapped and sent to the recipient as the chain's native token."
+     },
+     {
+      "signature": "vaultKey(address,address,address,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Key the factory uses to store a vault: vaultDeployer, token0, token1, allowToken0, allowToken1. Use it to look up a vault address before depositing."
+     },
+     {
+      "signature": "ICHIVaultFactory()",
+      "kind": "read",
+      "payable": false,
+      "description": "The ICHIVaultFactory this guard forwards to for this DEX. Check it matches the factory in this entry."
+     },
+     {
+      "signature": "WRAPPED_NATIVE()",
+      "kind": "read",
+      "payable": false,
+      "description": "Wrapped native token of the chain used by the native deposit and withdraw functions."
+     }
+    ]
+   },
+   {
+    "chain": "celo",
+    "chainId": 42220,
+    "address": "0x82DcA62C4B5Dd28Cc85CE8Ae3B170Ce020e33870",
+    "name": "ICHIVaultFactory (Velodrome, celo)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+    "keyFunctions": [
+     {
+      "signature": "createICHIVault(address,bool,address,bool,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a vault for a token pair and fee tier. Arguments: tokenA, allowTokenA, tokenB, allowTokenB, fee (Uniswap-style fee tier, for example 500 for 0.05%). allowToken flags say whether deposits in that token are accepted (one flag true makes a single-sided vault). Check the factory source for who may call it."
+     },
+     {
+      "signature": "getICHIVault(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault address for a key from genKey. Returns the zero address if no vault exists for that key."
+     },
+     {
+      "signature": "genKey(address,address,address,uint24,bool,bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "Build the lookup key for a vault: deployer (vaultDeployer), token0, token1, fee, allowToken0, allowToken1. Use it with getICHIVault to find a vault without an indexer."
+     },
+     {
+      "signature": "allVaults(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault at a given index in the factory's list of all vaults."
+     },
+     {
+      "signature": "uniswapV3Factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying DEX factory the vaults use."
+     },
+     {
+      "signature": "feeRecipient()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address that receives vault fees."
+     },
+     {
+      "signature": "baseFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "Base fee charged by the factory, as set by its owner."
+     },
+     {
+      "signature": "ammFee()",
+      "kind": "read",
+      "payable": false,
+      "description": "AMM fee component of fees, as set by the owner."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x6559ca201e82977745b4619A07323f43500A85e1",
+    "name": "ICHI vault WETH/USDC 0.05% (USDC side, single-sided)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://basescan.org/address/0x6559ca201e82977745b4619A07323f43500A85e1",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit token0 and token1 amounts (deposit0, deposit1) and mint LP shares to 'to'. Approve the vault for each token you deposit. For a single-sided vault pass 0 for the token that is not allowed. Reverts above deposit0Max or deposit1Max."
+     },
+     {
+      "signature": "withdraw(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn LP shares and receive token0 and token1 in proportion. Arguments: shares, to. Returns amount0 and amount1."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held by the vault across its base and limit positions and idle balance."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total LP shares outstanding."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (sorted by address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 style pool the vault manages."
+     },
+     {
+      "signature": "allowToken0()",
+      "kind": "read",
+      "payable": false,
+      "description": "True if deposits in token0 are accepted."
+     },
+     {
+      "signature": "allowToken1()",
+      "kind": "read",
+      "payable": false,
+      "description": "True if deposits in token1 are accepted."
+     },
+     {
+      "signature": "maxTotalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Cap on total LP shares. Deposits above it revert."
+     },
+     {
+      "signature": "deposit0Max()",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest token0 amount accepted per deposit."
+     },
+     {
+      "signature": "deposit1Max()",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest token1 amount accepted per deposit."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying pool."
+     },
+     {
+      "signature": "baseLower()",
+      "kind": "read",
+      "payable": false,
+      "description": "Lower tick of the base position."
+     },
+     {
+      "signature": "baseUpper()",
+      "kind": "read",
+      "payable": false,
+      "description": "Upper tick of the base position."
+     },
+     {
+      "signature": "limitLower()",
+      "kind": "read",
+      "payable": false,
+      "description": "Lower tick of the limit position."
+     },
+     {
+      "signature": "limitUpper()",
+      "kind": "read",
+      "payable": false,
+      "description": "Upper tick of the limit position."
+     },
+     {
+      "signature": "rebalance(int24,int24,int24,int24,int256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner-only. Moves the base and limit ranges and swaps the balance. Not a user function; users should watch the ranges for changes."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+    "name": "ICHI vault WETH/USDC 0.05% (WETH side, single-sided)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://basescan.org/address/0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit token0 and token1 amounts (deposit0, deposit1) and mint LP shares to 'to'. Approve the vault for each token you deposit. For a single-sided vault pass 0 for the token that is not allowed. Reverts above deposit0Max or deposit1Max."
+     },
+     {
+      "signature": "withdraw(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn LP shares and receive token0 and token1 in proportion. Arguments: shares, to. Returns amount0 and amount1."
+     },
+     {
+      "signature": "getTotalAmounts()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total token0 and token1 held by the vault across its base and limit positions and idle balance."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "LP share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total LP shares outstanding."
+     },
+     {
+      "signature": "token0()",
+      "kind": "read",
+      "payable": false,
+      "description": "First token of the pair (sorted by address)."
+     },
+     {
+      "signature": "token1()",
+      "kind": "read",
+      "payable": false,
+      "description": "Second token of the pair."
+     },
+     {
+      "signature": "pool()",
+      "kind": "read",
+      "payable": false,
+      "description": "Underlying Uniswap V3 style pool the vault manages."
+     },
+     {
+      "signature": "allowToken0()",
+      "kind": "read",
+      "payable": false,
+      "description": "True if deposits in token0 are accepted."
+     },
+     {
+      "signature": "allowToken1()",
+      "kind": "read",
+      "payable": false,
+      "description": "True if deposits in token1 are accepted."
+     },
+     {
+      "signature": "maxTotalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Cap on total LP shares. Deposits above it revert."
+     },
+     {
+      "signature": "deposit0Max()",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest token0 amount accepted per deposit."
+     },
+     {
+      "signature": "deposit1Max()",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest token1 amount accepted per deposit."
+     },
+     {
+      "signature": "currentTick()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current tick of the underlying pool."
+     },
+     {
+      "signature": "baseLower()",
+      "kind": "read",
+      "payable": false,
+      "description": "Lower tick of the base position."
+     },
+     {
+      "signature": "baseUpper()",
+      "kind": "read",
+      "payable": false,
+      "description": "Upper tick of the base position."
+     },
+     {
+      "signature": "limitLower()",
+      "kind": "read",
+      "payable": false,
+      "description": "Lower tick of the limit position."
+     },
+     {
+      "signature": "limitUpper()",
+      "kind": "read",
+      "payable": false,
+      "description": "Upper tick of the limit position."
+     },
+     {
+      "signature": "rebalance(int24,int24,int24,int24,int256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Owner-only. Moves the base and limit ranges and swaps the balance. Not a user function; users should watch the ranges for changes."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "ICHI vaults SDK",
+    "url": "https://github.com/ichidao/ichi-vaults-sdk",
+    "auth": "none",
+    "use": "Official TypeScript SDK with deposit, withdraw, getVaultsByPool, getVaultTvl and getVaultMetrics helpers. Use its address config and ABIs as the reference.",
+    "source": "https://github.com/ichidao/ichi-vaults-sdk/blob/main/README.md"
+   }
+  ],
+  "actions": [
+   {
+    "name": "find-vault",
+    "description": "Find a vault for a pair and fee",
+    "how": "vaultKey = guard.vaultKey(vaultDeployer, token0, token1, fee, allowToken0, allowToken1) (or factory.genKey), then factory.getICHIVault(key). Zero address means no vault. Token order must match the sorted token0 and token1."
+   },
+   {
+    "name": "deposit-single",
+    "description": "Deposit one token into a vault",
+    "how": "approve the DepositGuard for the token, then guard.forwardDepositToICHIVault(vault, vaultDeployer, token, amount, minimumProceeds, you). Use the native variant to send the chain's native token."
+   },
+   {
+    "name": "deposit-two-sided",
+    "description": "Deposit both tokens directly into a vault",
+    "how": "approve the vault for token0 and token1, then vault.deposit(deposit0, deposit1, you). Check deposit0Max and deposit1Max first."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw LP shares",
+    "how": "approve the DepositGuard for the vault shares, then guard.forwardWithdrawFromICHIVault(vault, vaultDeployer, shares, you, minAmount0, minAmount1). Or vault.withdraw(shares, you) directly."
+   },
+   {
+    "name": "check-position",
+    "description": "Value a position",
+    "how": "amount0, amount1 = getTotalAmounts(); your share = balanceOf(you) / totalSupply(). Multiply to get your amounts."
+   }
+  ],
+  "risks": [
+   "ICHI vaults manage a Uniswap V3 style position (base and limit ranges). Price moves outside the range, and impermanent loss, reduce the position value.",
+   "The owner of each vault can rebalance the ranges and swap the balance (rebalance). Users depend on the owner's operation, so check the vault owner and recent rebalances before large deposits.",
+   "Vault shares cap at maxTotalSupply and deposits cap at deposit0Max and deposit1Max, so a large deposit can revert.",
+   "Single-sided vaults accept only one token. The minimumProceeds, minAmount0 and minAmount1 arguments are the slippage guards, so set them above zero rather than leaving them at 0.",
+   "The factory sets fees (baseFee, ammFee) that the owner can change, and the vault tokens are plain ERC-20 shares."
+  ],
+  "notes": "ICHI has one factory per DEX per chain (ICHIVaultFactory) and one DepositGuard per DEX per chain. The guard is the user entry point for deposits and withdrawals, and the vault itself is also callable directly. Every vault is a separate contract created by createICHIVault, so there is no single vault per chain; vaults are found with genKey and getICHIVault. Addresses come from the official ichidao/ichi-vaults-sdk config (src/utils/config/addresses.ts). Every factory and guard pair was checked on chain: code present, and DepositGuard.ICHIVaultFactory() equals the factory in this entry. Factory and guard ABIs were checked on Sourcify for Base only; the other chains use the same contract versions per the SDK config (guard version 2 on all six). Chains chosen by DefiLlama TVL: Hedera (about $1.9M), Base (about $1.0M), Ethereum (about $0.5M), BSC (about $0.25M), Sonic (about $0.23M), Celo (about $0.23M). Other ICHI chains (Polygon, Flare, Linea, Nibiru, Arbitrum and others) are in the SDK config and are not listed here. Vault examples: a search of the Base UniswapV3 factory for WETH, USDC and cbBTC pairs (fees 100 to 10000, all allow-flag combinations) found two vaults for WETH/USDC 0.05%, one per side. Both are small (about 9 USDC and 0.002 WETH of assets at research time), so they are examples of the lookup path, not large vaults. No larger ICHI vault was verified from official sources. The SDK's public subgraph endpoints no longer resolve, so vault lists by TVL need a Graph API key or on-chain scanning. The two Base vault addresses were read from getICHIVault on the Base factory and are linked to their Basescan pages.",
+  "sources": [
+   "https://github.com/ichidao/ichi-vaults-sdk",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/utils/config/addresses.ts",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/abis/DepositGuard.json",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/abis/IchiVault.json",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/functions/deposit.ts",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/src/graphql/constants.ts",
+   "https://github.com/ichidao/ichi-vaults-sdk/blob/main/README.md",
+   "https://github.com/ichidao/ichi-sdk",
+   "https://sourcify.dev/server/v2/contract/8453/0xaBe5B5AC472Ead17B4B4CaC7fAF42430748ab3b3?fields=abi",
+   "https://sourcify.dev/server/v2/contract/8453/0xe2381b5AFae99B899596Bc550184a080dAa31F26?fields=abi",
+   "https://basescan.org/address/0x6559ca201e82977745b4619A07323f43500A85e1",
+   "https://basescan.org/address/0xC6636fF1a005017b818f7225F2B2fE35a36463eF",
+   "https://www.ichi.org",
+   "https://api.llama.fi/protocol/ichi"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "immunefi",
@@ -29231,6 +39820,548 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "lagoon",
+  "name": "Lagoon",
+  "category": "Onchain Capital Allocator",
+  "description": "Lagoon vaults are ERC-7540 tokenized vaults. Users request deposits and redemptions that a curator settles later, and some vaults also allow instant sync deposits and redeems. An agent can request a deposit or redeem, claim settled shares or assets, and read vault state.",
+  "website": "https://lagoon.finance",
+  "docs": "https://docs.lagoon.finance",
+  "defillama": "https://defillama.com/protocol/lagoon",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8D6f5479B14348186faE9BC7E636e947c260f9B1",
+    "name": "Lagoon Factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "name": "ProtocolRegistry",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x6C77c47FB8168E22976C3B0338CB1769c952249f",
+    "name": "Vault implementation v0.6.0 (logic)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+    "keyFunctions": [
+     {
+      "signature": "requestDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+     },
+     {
+      "signature": "requestDeposit(uint256,address,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as requestDeposit with a fourth argument: referral address."
+     },
+     {
+      "signature": "deposit(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "cancelRequestDeposit()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller pending deposit request."
+     },
+     {
+      "signature": "cancelRequestDeposit(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel a pending deposit request for a controller. Argument: controller."
+     },
+     {
+      "signature": "syncDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+     },
+     {
+      "signature": "requestRedeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "syncRedeem(uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+     },
+     {
+      "signature": "claimSharesAndRequestRedeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets the vault reports."
+     },
+     {
+      "signature": "previewSyncDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+     },
+     {
+      "signature": "isAllowed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Whether an account is allowed to use the vault. Argument: account."
+     },
+     {
+      "signature": "syncMode()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x6FC0F2320483fa03FBFdF626DDbAE2CC4B112b51",
+    "name": "Lagoon Factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "name": "ProtocolRegistry",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xd04DeaBa7fD06634764CbFfe140011C69063aC77",
+    "name": "Vault implementation v0.6.0 (logic)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+    "keyFunctions": [
+     {
+      "signature": "requestDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+     },
+     {
+      "signature": "requestDeposit(uint256,address,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as requestDeposit with a fourth argument: referral address."
+     },
+     {
+      "signature": "deposit(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "cancelRequestDeposit()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller pending deposit request."
+     },
+     {
+      "signature": "cancelRequestDeposit(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel a pending deposit request for a controller. Argument: controller."
+     },
+     {
+      "signature": "syncDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+     },
+     {
+      "signature": "requestRedeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "syncRedeem(uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+     },
+     {
+      "signature": "claimSharesAndRequestRedeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets the vault reports."
+     },
+     {
+      "signature": "previewSyncDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+     },
+     {
+      "signature": "isAllowed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Whether an account is allowed to use the vault. Argument: account."
+     },
+     {
+      "signature": "syncMode()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x9De724B0efEe0FbA07FE21a16B9Bf9bBb5204Fb4",
+    "name": "Lagoon Factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x6dA4D1859bA1d02D095D2246142CdAd52233e27C",
+    "name": "ProtocolRegistry",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x3f5A9e1D82c595d14bA93c97eB8a77928cFdee70",
+    "name": "Vault implementation v0.6.0 (logic)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+    "keyFunctions": [
+     {
+      "signature": "requestDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+     },
+     {
+      "signature": "requestDeposit(uint256,address,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as requestDeposit with a fourth argument: referral address."
+     },
+     {
+      "signature": "deposit(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "cancelRequestDeposit()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller pending deposit request."
+     },
+     {
+      "signature": "cancelRequestDeposit(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel a pending deposit request for a controller. Argument: controller."
+     },
+     {
+      "signature": "syncDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+     },
+     {
+      "signature": "requestRedeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "syncRedeem(uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+     },
+     {
+      "signature": "claimSharesAndRequestRedeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets the vault reports."
+     },
+     {
+      "signature": "previewSyncDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+     },
+     {
+      "signature": "isAllowed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Whether an account is allowed to use the vault. Argument: account."
+     },
+     {
+      "signature": "syncMode()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xC094C224ce0406BC338E00837B96aD2e265F7287",
+    "name": "Lagoon Factory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xD7F69ba99c6981Eab5579Aa16871Ae94c509d578",
+    "name": "ProtocolRegistry",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x41669dB18dD923f726572cCFd4B1929e203fCC9d",
+    "name": "Vault implementation v0.6.0 (logic)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+    "keyFunctions": [
+     {
+      "signature": "requestDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Request an asynchronous deposit. Arguments: assets (smallest unit), controller (account that will own the request), owner (account the assets come from). Approve the vault for the asset first. The curator settles the request later; then call deposit or claim the shares."
+     },
+     {
+      "signature": "requestDeposit(uint256,address,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as requestDeposit with a fourth argument: referral address."
+     },
+     {
+      "signature": "deposit(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim shares for a settled deposit request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "cancelRequestDeposit()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller pending deposit request."
+     },
+     {
+      "signature": "cancelRequestDeposit(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel a pending deposit request for a controller. Argument: controller."
+     },
+     {
+      "signature": "syncDeposit(uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit and receive shares in one call when the vault sync mode allows it (check syncMode and previewSyncDeposit first). Arguments: assets, receiver, referral."
+     },
+     {
+      "signature": "requestRedeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request an asynchronous redemption of shares. Arguments: shares, controller, owner. The curator settles the request later."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim assets for a settled redeem request in exchange for shares. Arguments: shares, receiver, controller."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim an exact asset amount from a settled redeem request. Arguments: assets, receiver, controller."
+     },
+     {
+      "signature": "syncRedeem(uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares immediately when the sync mode allows it. Arguments: shares, receiver, minimumAssets (the call reverts below this amount)."
+     },
+     {
+      "signature": "claimSharesAndRequestRedeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim settled deposit shares and request to redeem them in one call. Argument: sharesToRedeem."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets the vault reports."
+     },
+     {
+      "signature": "previewSyncDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a synchronous deposit of this many assets would mint. Argument: assets."
+     },
+     {
+      "signature": "isAllowed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Whether an account is allowed to use the vault. Argument: account."
+     },
+     {
+      "signature": "syncMode()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current sync mode enum value. Check the Lagoon docs for what each value allows."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "request-deposit",
+    "description": "Request an async deposit",
+    "how": "approve the vault for the asset, then vault.requestDeposit(assets, controller, owner); after settlement call vault.deposit(assets, receiver, controller)"
+   },
+   {
+    "name": "sync-deposit",
+    "description": "Deposit in one call when allowed",
+    "how": "check syncMode() and previewSyncDeposit(assets), then vault.syncDeposit(assets, receiver, referral)"
+   },
+   {
+    "name": "request-redeem",
+    "description": "Request an async redemption",
+    "how": "vault.requestRedeem(shares, controller, owner); after settlement call vault.redeem(shares, receiver, controller) or withdraw(assets, receiver, controller)"
+   },
+   {
+    "name": "sync-redeem",
+    "description": "Redeem in one call when allowed",
+    "how": "vault.syncRedeem(shares, receiver, minimumAssets)"
+   }
+  ],
+  "risks": [
+   "Deposits and redemptions settle only when the curator processes them. The timing is not fixed.",
+   "The curator and vault owner control strategy and fees. They are trusted parties.",
+   "Access can be restricted per account (isAllowed) and compliance guardrails can reject a call.",
+   "The Logic contract is an implementation. Call the user vault proxy address, not the Logic address, which is listed here only for its ABI."
+  ],
+  "notes": "Factory and ProtocolRegistry addresses come from the Lagoon networks page; they are lowercase there and checksummed here. Factory deploys vault proxies from the implementation. ABI not published on Sourcify; use the Lagoon docs and deployment app. Key functions come from the Vault v0.6.0 ABI published with the smart contract reference; the Logic contract address on Ethereum and Base has a verified ABI with 102 functions, and the Arbitrum and Avalanche Logic contracts have the same function count on Sourcify. Individual vault proxy addresses are not published in the docs, so find them through the factory events or the Lagoon app. DefiLlama lists 23 chains; only Ethereum, Base, Arbitrum and Avalanche are covered here. The FeeRegistry is referenced in the docs but no address is given, so it is omitted.",
+  "sources": [
+   "https://docs.lagoon.finance/resources/networks-and-addresses.md",
+   "https://docs.lagoon.finance/developer-hub/smart-contract-reference.md",
+   "https://docs.lagoon.finance/developer-hub/vault-abis.md",
+   "https://api.llama.fi/protocol/lagoon",
+   "https://sourcify.dev/server/v2/contract/1/0x6C77c47FB8168E22976C3B0338CB1769c952249f",
+   "https://sourcify.dev/server/v2/contract/8453/0xd04DeaBa7fD06634764CbFfe140011C69063aC77"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "layerzero-v2",
   "name": "LayerZero V2",
   "category": "Bridge",
@@ -30536,6 +41667,156 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-24"
  },
  {
+  "slug": "lighter",
+  "name": "Lighter",
+  "category": "Derivatives",
+  "description": "Perpetuals exchange on a zk rollup. Covers the zkLighter mainnet (settles to Ethereum, USDC collateral) and the Lighter exchange on Robinhood Chain (USDG collateral). An agent deposits collateral, trades perps with a signed API key, withdraws, and can also mint or burn shares of the protocol-run LLP pool.",
+  "website": "https://app.lighter.xyz",
+  "docs": "https://docs.lighter.xyz",
+  "defillama": "https://defillama.com/protocol/lighter-robinhood-perps",
+  "chains": [
+   "ethereum",
+   "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3B4D794a66304F130a4Db8F2551B0070dfCf5ca7",
+    "name": "ZkLighter (proxy, zkLighter mainnet)",
+    "role": "exchange",
+    "proxy": true,
+    "source": "https://docs.lighter.xyz/developers/getting-started/environments.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint16,uint8,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit collateral to Lighter. Arguments: _to (the L1 address to credit), _assetIndex (from the assetDetails endpoint), _routeType (0 for perps, 1 for spot; only USDC goes to perps), _amount in the token's decimals (minimum 1 USDC equivalent). For an ERC20, approve this contract for the amount first and send msg.value 0. For ETH, send the ETH amount as msg.value."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x183ef7195d443a3dA7EC1d7003BaCa1ff490757D",
+    "name": "L1CoreMessaging",
+    "role": "bridge",
+    "proxy": null,
+    "source": "https://docs.lighter.xyz/developers/getting-started/environments.md",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x94bAB9693Ba2f6358507eFfcbd372b0660AFfF9d",
+    "name": "Lighter contract (Robinhood Chain)",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://docs.lighter.xyz/developers/robinhood-chain/overview.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint16,uint8,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit USDG (or ETH or a listed tokenized asset) to Lighter on Robinhood Chain. Arguments: _to (L1 address), _assetIndex (from assetDetails on api.rh.lighter.xyz), _routeType (0 perps, 1 spot; only USDG goes to perps), _amount in token decimals (minimum 1 USDG). Approve this contract for USDG first. Signature is taken from the docs and the contract is not verified on Sourcify."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Lighter REST and WebSocket (zkLighter mainnet)",
+    "url": "https://mainnet.zklighter.elliot.ai/api/v1",
+    "auth": "signature",
+    "use": "Market data, account, positions, orders and history (read endpoints are public or need an auth token). Write actions are signed transactions sent with sendTx or sendTxBatch, signed by the official Python or TypeScript WASM signer with a registered API key. WebSocket: wss://mainnet.zklighter.elliot.ai/stream.",
+    "source": "https://docs.lighter.xyz/developers/getting-started/environments.md"
+   },
+   {
+    "name": "Lighter REST and WebSocket (Robinhood Chain)",
+    "url": "https://api.rh.lighter.xyz/api/v1",
+    "auth": "signature",
+    "use": "Same API as mainnet for the Robinhood Chain exchange. Use chain ID 466324 when signing transactions. Keep base URL and chain ID together. WebSocket: wss://api.rh.lighter.xyz/stream.",
+    "source": "https://docs.lighter.xyz/developers/robinhood-chain/overview.md"
+   },
+   {
+    "name": "Lighter deposit bridge (builders)",
+    "url": "https://bridge.lighter.xyz",
+    "auth": "api-key",
+    "use": "Generate a universal deposit address and quote deposits from other chains. Needs an x-api-key that Lighter issues to builders. Robinhood Chain uses createIntentAddress on api.rh.lighter.xyz instead.",
+    "source": "https://docs.lighter.xyz/developers/integration-guides/deposits-transfers-and-withdrawals.md"
+   }
+  ],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit collateral from Ethereum or Robinhood Chain",
+    "how": "approve the Lighter contract for the token, then call deposit(_to, _assetIndex, _routeType, _amount). On Robinhood Chain, a persistent intent address credits USDG on plain transfers without a contract call. The first credited deposit creates the account."
+   },
+   {
+    "name": "trade-perp",
+    "description": "Place, change or cancel a perp order",
+    "how": "create an API key, sign the order with the WASM signer (SignCreateOrder), and send it with sendTx. Read market IDs and decimals from orderBookDetails on each exchange. Market IDs are not shared between mainnet and Robinhood Chain."
+   },
+   {
+    "name": "withdraw-secure",
+    "description": "Withdraw to the account owner's own L1 address",
+    "how": "sign SignWithdraw with the API key (no L1 signature needed) and send it with sendTx. Settles through Ethereum. If the withdrawal is not claimed, call withdrawPendingBalance on ZkLighter."
+   },
+   {
+    "name": "withdraw-fast",
+    "description": "Fast withdrawal to any Ethereum address (USDC on mainnet, USDG on Robinhood Chain)",
+    "how": "API key plus an L1 signature, through the fastwithdraw request. Minimum 4 USDC on mainnet and 1 USDG on Robinhood Chain. Robinhood Chain allows 20 fast withdrawals per hour."
+   },
+   {
+    "name": "transfer",
+    "description": "Move funds between Lighter accounts or subaccounts",
+    "how": "get the fee from transferFeeInfo, then sign and send the transfer. The fee is added on top of the amount."
+   },
+   {
+    "name": "lp-llp-mint-shares",
+    "description": "Deposit USDC into the LLP pool for pool shares",
+    "how": "sign TxTypeL2MintShares (type 18) with the LLP pool account index 281474976710654 as the pool, and send it with sendTx. Minted shares show up in the account endpoint. Check the price per share with publicPoolsMetadata (total asset value divided by total shares)."
+   },
+   {
+    "name": "lp-llp-burn-shares",
+    "description": "Redeem LLP pool shares for USDC",
+    "how": "sign TxTypeL2BurnShares (type 19) for the LLP pool account index 281474976710654 and send it with sendTx. Redemption depends on the pool's available liquidity and strategy allocation."
+   },
+   {
+    "name": "check-account",
+    "description": "Read balances, positions, orders and pool shares",
+    "how": "GET account (by index or by L1 address through accountsByL1Address), accountActiveOrders and publicPoolsMetadata on the exchange's REST base. Use the WebSocket for live updates."
+   }
+  ],
+  "risks": [
+   "Lighter on Robinhood Chain is a separate exchange. Accounts, balances, API keys, nonces and market IDs do not carry over from mainnet.",
+   "Standard-tier maker orders wait 200 ms on Robinhood Chain (no delay on mainnet post-only). Premium tiers depend on 14-day trading volume.",
+   "Liquidations and bankrupt positions are backstopped by LLP, so LLP holders absorb losses. ADL can hit winning traders when LLP cannot cover losses.",
+   "Secure withdrawals settle on Ethereum and can take time. Fast withdrawals use a liquidity pool and have their own limits.",
+   "ZkLighter is an EIP-1967 proxy, so its logic can be upgraded. The protocol governor (a multi-sig) controls upgrades, markets and settings, and an agent has no say in them.",
+   "Public pool creation is restricted to whitelisted addresses, and pool shares are priced from total asset value over total shares."
+  ],
+  "notes": "Mainnet addresses and chain IDs come from the Lighter environments page. ZkLighter's proxy was checked on Sourcify (EIP-1967, implementation 0x94E1f6d3e0c6fC3966747879299A089baF76A80F), but the implementation source is not verified on Sourcify. The deposit signature deposit(address,uint16,uint8,uint256) matches the documented selector 0x8a857083 on that proxy. withdrawPendingBalance (claim a pending secure withdrawal on ZkLighter) and depositBatch are documented by name only; their signatures were not confirmed, so they are not listed as keyFunctions. The withdraw function (selector 0xd20191bd) on L1CoreMessaging is documented, but no signature matching that selector was found, so it is left out. Since 2026-11-08, createOrder, cancelAllOrders, withdraw, changePubKey and burnShares go through L1CoreMessaging, not ZkLighter; that is why L1CoreMessaging is listed. The Robinhood Chain contract was not confirmed by eth_getCode (no public Robinhood mainnet RPC was reachable), and its ABI is not verified. The LLP is a public pool with account index 281474976710654. Other Lighter markets, RWA and binary option products are not covered.",
+  "sources": [
+   "https://docs.lighter.xyz/developers/getting-started/environments.md",
+   "https://docs.lighter.xyz/developers/robinhood-chain/overview.md",
+   "https://docs.lighter.xyz/developers/integration-guides/deposits-transfers-and-withdrawals.md",
+   "https://docs.lighter.xyz/developers/reference/priority-transactions.md",
+   "https://docs.lighter.xyz/developers/integration-guides/manage-public-pools.md",
+   "https://docs.lighter.xyz/trading/liquidations-and-llp-insurance-fund.md",
+   "https://docs.lighter.xyz/trading/liquidations-and-llp-insurance-fund/llp-strategies.md",
+   "https://docs.lighter.xyz/llms.txt",
+   "https://sourcify.dev/server/v2/contract/1/0x3B4D794a66304F130a4Db8F2551B0070dfCf5ca7?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x94E1f6d3e0c6fC3966747879299A089baF76A80F?fields=abi",
+   "https://api.llama.fi/protocol/lighter-robinhood-perps",
+   "https://api.llama.fi/protocol/lighter-llp"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "liquid-collective",
   "name": "Liquid Collective",
   "category": "Liquid Staking",
@@ -30791,6 +42072,341 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://docs.liquidcollective.io/eth/technical-reference/smart-contracts",
    "https://api.llama.fi/protocol/liquid-collective",
    "https://sourcify.dev/server/v2/contract/1/0x0056f9ed62daa4dc3f972340c92326accddd1a9d"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "liquity-v1",
+  "name": "Liquity V1 (LUSD, Stability Pool)",
+  "category": "CDP",
+  "description": "Immutable borrowing protocol on Ethereum. Lock ETH as trove collateral, borrow LUSD with no interest (a one-time borrowing fee applies), and repay to free the collateral. Stability Pool depositors earn liquidated ETH and LQTY rewards.",
+  "website": "https://www.liquity.org",
+  "docs": "https://docs.liquity.org",
+  "defillama": "https://defillama.com/protocol/liquity-v1",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x24179CD81c9e782A4096035f7eC97fB8B783e007",
+    "name": "BorrowerOperations (trove entry point)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "openTrove(uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a trove. Send ETH as the value (collateral). Arguments: maxFeePercentage (1e18 is 100 percent, so 0.5 percent is 5e15), LUSDAmount in wei (at least 1800 LUSD; the 200 LUSD gas compensation and the borrowing fee are added to the debt on top), upperHint and lowerHint (sorted-list position hints; get them from HintHelpers.getApproxHint)."
+     },
+     {
+      "signature": "adjustTrove(uint256,uint256,uint256,bool,address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Change collateral and debt in one call. Arguments: maxFeePercentage, collWithdrawal (ETH to take out in wei), LUSDChange (LUSD to borrow or repay), isDebtIncrease (true to borrow more, false to repay), upperHint, lowerHint. Send ETH as value to add collateral."
+     },
+     {
+      "signature": "addColl(address,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Add ETH collateral to an open trove. Send ETH as the value. Arguments: upperHint, lowerHint."
+     },
+     {
+      "signature": "withdrawColl(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw ETH collateral. Arguments: collWithdrawal in wei, upperHint, lowerHint. Reverts if the trove would drop below 110 percent collateral ratio (150 percent while the system is in recovery mode)."
+     },
+     {
+      "signature": "withdrawLUSD(uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow more LUSD against an open trove. Arguments: maxFeePercentage, LUSDAmount, upperHint, lowerHint. The borrowing fee is added to the debt."
+     },
+     {
+      "signature": "repayLUSD(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay LUSD debt. Arguments: LUSDAmount, upperHint, lowerHint. No approval is needed: the LUSD is burned from the caller's balance."
+     },
+     {
+      "signature": "closeTrove()",
+      "kind": "write",
+      "payable": false,
+      "description": "Close the trove. The caller must hold LUSD equal to the debt minus the 200 LUSD gas compensation. The ETH collateral is sent back to the caller in the same transaction."
+     },
+     {
+      "signature": "claimCollateral()",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim ETH left in the surplus pool after a redemption, or after a liquidation in recovery mode."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xA39739EF8b0231DbFA0DcdA07d7e29faAbCf4bb2",
+    "name": "TroveManager",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "liquidate(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Liquidate a trove whose collateral ratio is below 110 percent. Anyone can call it. Argument: the borrower address. The caller receives gas compensation in LUSD and ETH."
+     },
+     {
+      "signature": "redeemCollateral(uint256,address,address,address,uint256,uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap LUSD for ETH at face value, taking collateral from the lowest-collateralized troves first. Arguments: LUSDamount, firstRedemptionHint, upperPartialRedemptionHint, lowerPartialRedemptionHint, partialRedemptionHintNICR, maxIterations (caps how many troves the call processes), maxFeePercentage. Get the hints from HintHelpers.getRedemptionHints."
+     },
+     {
+      "signature": "getEntireDebtAndColl(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns collateral, debt, and pending ETH and LUSD rewards from liquidations for a trove. Amounts are in wei."
+     },
+     {
+      "signature": "getTroveStatus(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Trove status code: 0 does not exist, 1 active, 2 closed by owner, 3 closed by liquidation, 4 closed by redemption."
+     },
+     {
+      "signature": "getCurrentICR(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current collateral ratio of a trove. Arguments: borrower, ETH price in USD with 18 decimals. 1e18 means 100 percent."
+     },
+     {
+      "signature": "getTroveOwnersCount()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of troves currently open."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x66017D22b0f8556afDd19FC67041899Eb65a21bb",
+    "name": "StabilityPool",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "provideToSP(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit LUSD into the Stability Pool. Arguments: amount in wei, frontEndTag (zero address if no front end). No approval is needed. Starts earning liquidated ETH and LQTY rewards. Not allowed for addresses that are registered front ends."
+     },
+     {
+      "signature": "withdrawFromSP(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw LUSD from the pool. Argument: amount in wei. Passing 0 only claims the ETH and LQTY gains. A non-zero withdrawal reverts while any trove is under-collateralized and waiting for liquidation."
+     },
+     {
+      "signature": "withdrawETHGainToTrove(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Move accrued ETH gains into your trove as collateral without withdrawing LUSD. Arguments: upperHint, lowerHint."
+     },
+     {
+      "signature": "getDepositorETHGain(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "ETH gain available to a depositor, in wei."
+     },
+     {
+      "signature": "getDepositorLQTYGain(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "LQTY gain available to a depositor, in wei."
+     },
+     {
+      "signature": "getCompoundedLUSDDeposit(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current LUSD value of a depositor's stake after any liquidation losses."
+     },
+     {
+      "signature": "getTotalLUSDDeposits()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total LUSD held in the Stability Pool."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5f98805A4E8be255a32880FDeC7F6728C6568bA0",
+    "name": "LUSD token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "LUSD balance of an address, in wei (18 decimals)."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send LUSD to an address. Amount in wei."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Let a third-party contract pull LUSD with transferFrom. The Liquity contracts do not need this approval."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x4f9Fbb3f1E99B56e0Fe2892e623Ed36A76Fc605d",
+    "name": "LQTYStaking",
+    "role": "staking",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "stake(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake LQTY to earn a share of protocol fees paid in ETH and LUSD. Argument: amount in wei. No approval is needed. Any pending gains are paid out first."
+     },
+     {
+      "signature": "unstake(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unstake LQTY. Argument: amount in wei. Passing 0 only claims the pending ETH and LUSD gains."
+     },
+     {
+      "signature": "getPendingETHGain(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending ETH fee gain for a staker, in wei."
+     },
+     {
+      "signature": "getPendingLUSDGain(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending LUSD fee gain for a staker, in wei."
+     },
+     {
+      "signature": "stakes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount of LQTY a user has staked, in wei."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xE84251b93D9524E0d2e621Ba7dc7cb3579F997C0",
+    "name": "HintHelpers",
+    "role": "other",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+    "keyFunctions": [
+     {
+      "signature": "getApproxHint(uint256,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Approximate sorted-list position for a new or adjusted trove. Arguments: nominal collateral ratio (1e18 scale), number of trials, random seed (use any number). Returns a hint address to pass as upperHint or lowerHint."
+     },
+     {
+      "signature": "getRedemptionHints(uint256,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Hints for redeemCollateral. Arguments: LUSD amount to redeem, ETH price with 18 decimals, maxIterations. Returns the first redemption hint, the partial redemption hint NICR, and the LUSD amount that will actually be redeemed."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "open-trove",
+    "description": "Lock ETH and borrow LUSD",
+    "how": "send ETH as value to BorrowerOperations.openTrove(maxFee, LUSDAmount, upperHint, lowerHint); LUSDAmount must be at least 1800 LUSD and the 200 LUSD gas compensation is added to the debt on top; no approval needed"
+   },
+   {
+    "name": "repay",
+    "description": "Repay LUSD debt",
+    "how": "BorrowerOperations.repayLUSD(amount, upperHint, lowerHint); the caller needs the LUSD in its wallet; no approval needed"
+   },
+   {
+    "name": "adjust-collateral",
+    "description": "Add or remove ETH collateral",
+    "how": "addColl with ETH value to add, or withdrawColl(amount, upperHint, lowerHint) to remove; the trove must stay above 110 percent"
+   },
+   {
+    "name": "close-trove",
+    "description": "Repay everything and get the ETH back",
+    "how": "hold LUSD for the debt minus 200 LUSD, then call BorrowerOperations.closeTrove(); not possible in recovery mode"
+   },
+   {
+    "name": "stability-deposit",
+    "description": "Earn ETH from liquidations",
+    "how": "StabilityPool.provideToSP(amount, zeroAddress) after holding LUSD; no approval needed"
+   },
+   {
+    "name": "claim-stability-gains",
+    "description": "Claim ETH and LQTY gains from the Stability Pool",
+    "how": "StabilityPool.withdrawFromSP(0) for a depositor"
+   },
+   {
+    "name": "stake-lqty",
+    "description": "Stake LQTY to earn fee income",
+    "how": "LQTYStaking.stake(amount); LQTYStaking.unstake(0) claims gains"
+   },
+   {
+    "name": "redeem-lusd",
+    "description": "Swap LUSD for ETH at face value",
+    "how": "get hints from HintHelpers.getRedemptionHints(amount, price, maxIterations), then TroveManager.redeemCollateral(...)"
+   }
+  ],
+  "risks": [
+   "The contracts are immutable. No admin can pause them or fix a bug after deployment.",
+   "A trove is liquidated when its collateral ratio falls below 110 percent. Keep a margin and watch the ETH price.",
+   "While the whole system is below 150 percent collateral, recovery mode blocks some actions and changes the withdrawal rule.",
+   "Any LUSD holder can redeem against your trove at face value. A redemption closes or shrinks your trove and you receive ETH at the oracle price.",
+   "Each trove carries 200 LUSD of gas compensation as part of its debt, and closing the trove removes it. Minimum net debt is 1800 LUSD.",
+   "The ETH price comes from an oracle. Oracle problems affect opening, adjusting, and liquidating troves.",
+   "Stability Pool depositors absorb liquidation losses in LUSD and receive the liquidated ETH in return.",
+   "Withdrawing LUSD from the Stability Pool with a non-zero amount reverts while an under-collateralized trove is waiting for liquidation."
+  ],
+  "notes": "Ethereum mainnet only. Addresses come from the official deployment file in the liquity/dev repo (packages/lib-ethers/deployments/default/mainnet.json). The file also lists other contracts that are not listed here (ActivePool, DefaultPool, SortedTroves, PriceFeed, CollSurplusPool, CommunityIssuance, LockupContractFactory, Unipool, the LQTY token, MultiTroveGetter). Verified ABIs for the contracts above came from Sourcify (chain 1). Liquity V2 is a separate protocol with its own registry entry.",
+  "sources": [
+   "https://raw.githubusercontent.com/liquity/dev/main/packages/lib-ethers/deployments/default/mainnet.json",
+   "https://raw.githubusercontent.com/liquity/dev/main/README.md",
+   "https://sourcify.dev/server/v2/contract/1/0x24179CD81c9e782A4096035f7eC97fB8B783e007?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xA39739EF8b0231DbFA0DcdA07d7e29faAbCf4bb2?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x66017D22b0f8556afDd19FC67041899Eb65a21bb?fields=sources",
+   "https://sourcify.dev/server/v2/contract/1/0x5f98805A4E8be255a32880FDeC7F6728C6568bA0?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x4f9Fbb3f1E99B56e0Fe2892e623Ed36A76Fc605d?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0xE84251b93D9524E0d2e621Ba7dc7cb3579F997C0?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x6DEA81C8171D0bA574754EF6F8b412F2Ed88c54D?fields=sources",
+   "https://api.llama.fi/protocol/liquity-v1"
   ],
   "researchedAt": "2026-11-28"
  },
@@ -34876,6 +46492,454 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-24"
  },
  {
+  "name": "Marinade Liquid Staking",
+  "category": "Liquid Staking",
+  "description": "Marinade's liquid staking pool on Solana. Deposit SOL to receive mSOL, which appreciates against SOL as rewards accrue. An agent can stake SOL, unstake instantly through the liquidity pool, start a delayed unstake and claim it later, and hold or transfer mSOL.",
+  "website": "https://marinade.finance",
+  "docs": "https://docs.marinade.finance",
+  "defillama": "https://defillama.com/protocol/marinade-liquid-staking",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD",
+    "name": "Marinade liquid staking program",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.marinade.finance/developers/contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "deposit(lamports: u64)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake SOL and receive mSOL. Argument: lamports to deposit. The SOL is sent with the call and mSOL is minted to the signer's token account. No approval step."
+     },
+     {
+      "signature": "deposit_stake_account(validator_index: u32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an existing stake account into the pool and receive mSOL for its value. Argument: index of the validator in the pool's validator list."
+     },
+     {
+      "signature": "liquid_unstake(msol_amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap mSOL back to SOL right away using the liquidity pool. Argument: mSOL amount in base units. A protocol fee applies, and the amount you can get depends on the pool's SOL balance."
+     },
+     {
+      "signature": "order_unstake(msol_amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start a delayed unstake. Argument: mSOL amount. Burns the mSOL and creates a ticket that is paid out later with claim."
+     },
+     {
+      "signature": "claim()",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim SOL from a delayed unstake ticket once it is ready. No arguments."
+     },
+     {
+      "signature": "add_liquidity(lamports: u64)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit SOL into the mSOL/SOL liquidity pool and receive LP tokens. Argument: lamports."
+     },
+     {
+      "signature": "remove_liquidity(tokens: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn LP tokens to receive SOL and mSOL from the liquidity pool. Argument: LP token amount in base units."
+     },
+     {
+      "signature": "withdraw_stake_account(stake_index: u32, validator_index: u32, msol_amount: u64, beneficiary: Pubkey)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem mSOL for a stake account split from the pool, paid to the beneficiary. Arguments: stake index, validator index, mSOL amount, beneficiary address."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC",
+    "name": "Marinade main state account",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.marinade.finance/developers/contract-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So",
+    "name": "mSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.marinade.finance/developers/contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of mSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "approve(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Delegate an amount of mSOL to a spender token account."
+     },
+     {
+      "signature": "burn(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn mSOL from a token account owned by the signer."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total mSOL supply and decimals from the mint account."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Deposit SOL to get mSOL",
+    "how": "call deposit(lamports) on program MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD with SOL attached; mSOL is minted to the signer"
+   },
+   {
+    "name": "unstake-instant",
+    "description": "Swap mSOL for SOL now",
+    "how": "call liquid_unstake(msol_amount); the liquidity pool pays SOL and takes a fee"
+   },
+   {
+    "name": "unstake-delayed",
+    "description": "Unstake without the pool's liquidity",
+    "how": "call order_unstake(msol_amount), wait until the ticket is ready, then call claim()"
+   },
+   {
+    "name": "hold-msol",
+    "description": "Hold and transfer mSOL",
+    "how": "SPL Token transfer or transferChecked of mint mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So between token accounts"
+   },
+   {
+    "name": "check-state",
+    "description": "Read pool state and mSOL supply",
+    "how": "read account 8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC and getTokenSupply on the mSOL mint"
+   }
+  ],
+  "risks": [
+   "Instant unstake (liquid_unstake) pays a fee and can only pay out as much SOL as the liquidity pool holds.",
+   "Delayed unstake takes at least one epoch while the stake is deactivated, so the SOL is not immediate.",
+   "The program is upgradeable and governed by Marinade. Its behavior can change through upgrades."
+  ],
+  "notes": "Program, state account and mSOL mint were checked on mainnet: the program is executable and owned by the BPF upgradeable loader, the state account is owned by the program, and the mSOL mint is owned by the SPL Token program. All three addresses are listed on Marinade's contract addresses page. Validator-list, stake-list and liquidity-pool accounts are not listed. Marinade Native, a separate product that does not issue mSOL, is in its own entry.",
+  "sources": [
+   "https://docs.marinade.finance/developers/contract-addresses",
+   "https://github.com/marinade-finance/liquid-staking-program/blob/main/programs/marinade-finance/src/lib.rs",
+   "https://api.llama.fi/protocol/marinade-liquid-staking",
+   "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "marinade-liquid-staking"
+ },
+ {
+  "name": "Marinade Native",
+  "category": "Staking",
+  "description": "Marinade's native staking product. Users keep their SOL in their own Solana stake accounts, and Marinade is set as the stake authority so it can manage delegation. No token is issued. An agent can create a Marinade Native stake account, migrate an existing one, request an unstake, and read rewards with the SDK.",
+  "website": "https://marinade.finance",
+  "docs": "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+  "defillama": "https://defillama.com/protocol/marinade-native",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "mnspJQyF1KdDEs5c6YJPocYdY1esBgVQFufM2dY9oDk",
+    "name": "Marinade Native Staking Proxy program",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+    "keyFunctions": [
+     {
+      "signature": "buildCreateAuthorizedStakeInstructions(user, amount)",
+      "kind": "write",
+      "payable": false,
+      "description": "SDK builder. Creates a new stake account funded with amount lamports, with Marinade set as stake authority. The new stake account keypair must also sign. The SOL is staked from the signer's wallet."
+     },
+     {
+      "signature": "buildAuthorizeInstructions(user, stakeAccounts)",
+      "kind": "write",
+      "payable": false,
+      "description": "SDK builder. Migrates existing stake accounts by changing their stake authority to Marinade. Each account must be active and owned by the user."
+     },
+     {
+      "signature": "initPrepareForRevoke(user, amount)",
+      "kind": "write",
+      "payable": false,
+      "description": "SDK builder for the first unstake step. Pays the flat unstake fee from the user's wallet and returns the message to sign for the second step."
+     },
+     {
+      "signature": "callPrepareForRevoke(user, signature, amount)",
+      "kind": "write",
+      "payable": false,
+      "description": "SDK builder for the second unstake step. Submits the signed message from initPrepareForRevoke so Marinade starts deactivating the user's stake accounts."
+     },
+     {
+      "signature": "buildRevokeInstructions(user, stakeAccounts)",
+      "kind": "write",
+      "payable": false,
+      "description": "SDK builder. Returns the instructions that finish the unstake for the given stake accounts so they can be merged and withdrawn after the epoch."
+     },
+     {
+      "signature": "fetchRewards(user)",
+      "kind": "read",
+      "payable": false,
+      "description": "SDK call that reads the rewards accrued on a user's Marinade Native stake accounts."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake-native",
+    "description": "Stake SOL natively through Marinade",
+    "how": "buildCreateAuthorizedStakeInstructions(user, lamports), sign with the new stake keypair and the user wallet, then send"
+   },
+   {
+    "name": "migrate-stake",
+    "description": "Move an existing stake account to Marinade Native",
+    "how": "buildAuthorizeInstructions(user, [stakeAccount]) changes the stake authority to Marinade"
+   },
+   {
+    "name": "unstake-native",
+    "description": "Request unstake of Marinade Native stake",
+    "how": "initPrepareForRevoke, then callPrepareForRevoke with the signed message, then buildRevokeInstructions after the epoch; withdraw the merged stake account"
+   },
+   {
+    "name": "check-rewards",
+    "description": "Read rewards on Native stake",
+    "how": "fetchRewards(user) through the SDK"
+   }
+  ],
+  "risks": [
+   "Unstaking has a flat fee and takes effect after the epoch, when the stake is deactivated and merged.",
+   "Marinade Native uses stake authorities that are program-derived addresses. Marinade governance can change which authorities are used, per the docs.",
+   "Positions split across Max Yield, Select and Recipe stake authorities. Filtering on one authority misses the others, per the docs.",
+   "Native stake is not liquid. There is no token, so the position cannot be traded while it is staked."
+  ],
+  "notes": "The program ID mnspJQyF1KdDEs5c6YJPocYdY1esBgVQFufM2dY9oDk is executable on mainnet. Marinade's developer page also lists a Native Staking program ID NAtiSToLkRkBhxFGcFVJg1Nby8RRLC6qKvjwM4zs5gC, but that account does not exist on mainnet, so it is left out. keyFunctions are the SDK builder names from @marinade.finance/native-staking-sdk (version 2.0.0), not raw Solana instruction names. Stake authority addresses for Max Yield (stWirqFCf2Uts1JBL1Jsd3r6VBWhgnpdPxCTe1MFjrq), Select (STNi1NHDUi6Hvibvonawgze8fM83PFLeJhuGMEXyGps) and exit authority (ex9CfkBZZd6Nv9XdnoDmmB45ymbu4arXVk7g5pWnt3N) come from the docs page. They are not in contracts because they are authorities, and the set grows over time. The source repository linked from npm (marinade-finance/native-staking) was not reachable.",
+  "sources": [
+   "https://docs.marinade.finance/marinade-protocol/protocol-overview/marinade-native/marinade-native-api-and-sdk",
+   "https://docs.marinade.finance/developers/contract-addresses",
+   "https://unpkg.com/@marinade.finance/native-staking-sdk@2.0.0/README.md",
+   "https://registry.npmjs.org/@marinade.finance/native-staking-sdk/latest",
+   "https://api.llama.fi/protocol/marinade-native",
+   "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "marinade-native"
+ },
+ {
+  "slug": "mellow",
+  "name": "Mellow Core Vaults",
+  "category": "Onchain Capital Allocator",
+  "description": "Mellow Core Vaults are onchain vaults run under a mandate, with deposits and redemptions handled by queues. An agent can request a deposit through a deposit queue, request a redemption through a redeem queue, and read the vault liquid assets and claimable shares.",
+  "website": "https://mellow.finance",
+  "docs": "https://docs.mellow.finance",
+  "defillama": "https://defillama.com/protocol/mellow-core",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7207595E4c18a9A829B9dc868F11F3ADd8FCF626",
+    "name": "msvUSD Vault",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "getLiquidAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Value of assets the vault holds liquid, ready for redemptions."
+     },
+     {
+      "signature": "getAssetCount()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many assets the vault accepts."
+     },
+     {
+      "signature": "assetAt(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Asset address at an index. Argument: index (0 up to getAssetCount)."
+     },
+     {
+      "signature": "claimableSharesOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault shares an account can claim after its deposit was processed. Argument: account."
+     },
+     {
+      "signature": "claimShares(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim shares for an account after a deposit request was processed. Argument: account."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xA9e5120dD134E42BE7EBA828C5eA857dc9c75D83",
+    "name": "msvUSD DepositQueue (USDC)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint224,address,bytes32[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Request a deposit into the vault. Arguments: assets (amount in the token smallest unit), referral address (zero address if none), merkleProof (proof of eligibility; empty array if the queue has no allowlist). Approve the queue for the asset first. Native ETH can be sent as value for ETH deposits."
+     },
+     {
+      "signature": "claim(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the shares for an account once its deposit request has been processed. Argument: account. Returns true on success."
+     },
+     {
+      "signature": "claimableOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets an account can still claim from processed deposit requests. Argument: account."
+     },
+     {
+      "signature": "requestOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending deposit request for an account. Returns two values; see the queue source for their meaning. Argument: account."
+     },
+     {
+      "signature": "cancelDepositRequest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller pending deposit request if it has not been processed."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the asset this queue accepts."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xE1fC4025c4C62d0e3876296E1cE86EBB1b6dceC2",
+    "name": "msvUSD RedeemQueue (USDC)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+    "keyFunctions": [
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request a redemption of vault shares. Argument: shares. Approve the queue for the shares first. Redemptions are processed in batches, not instantly."
+     },
+     {
+      "signature": "claim(address,uint32[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim processed redemptions for a receiver. Arguments: receiver, timestamps (the request timestamps to claim)."
+     },
+     {
+      "signature": "requestsOf(address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "List redemption requests for an account, paged. Arguments: account, offset, limit."
+     },
+     {
+      "signature": "getState()",
+      "kind": "read",
+      "payable": false,
+      "description": "Queue state values (four numbers); see the queue source for their meaning."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the asset redemptions are paid in."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit USDC into msvUSD",
+    "how": "approve DepositQueue (USDC) for USDC, then DepositQueue.deposit(assets, referral, merkleProof); claim shares later with claim(account) once processed"
+   },
+   {
+    "name": "redeem",
+    "description": "Request a redemption of msvUSD",
+    "how": "approve RedeemQueue (USDC) for the shares, then RedeemQueue.redeem(shares); claim with claim(receiver, timestamps) after processing"
+   },
+   {
+    "name": "check-vault",
+    "description": "Read vault liquidity and claimable shares",
+    "how": "Vault.getLiquidAssets(), Vault.claimableSharesOf(account)"
+   }
+  ],
+  "risks": [
+   "Deposits and redemptions are processed in batches by the curator. They are not instant.",
+   "The vault mandate sets who can deposit, which assets are accepted and where funds can be allocated. Mandates can change.",
+   "Deposits can be refused if the account is not on an allowlist (merkle proof) or a hook rejects it.",
+   "Curators and admins can pause queues, change limits and move funds between subvaults."
+  ],
+  "notes": "Addresses come from the Mellow Core Deployments page under the msvUSD Ethereum entry. Proxy ABIs have no verified source on Sourcify, so the queue and vault key functions are taken from the verified implementation contracts (Ethereum DepositQueue implementation 0x00000006dA9f179BFE250Dd1c51cD2d3581930c8, RedeemQueue implementation 0x000000000c139266BA06170Ed1DeacA6d11903c1, Vault implementation 0x0000000615B2771511dAa693aC07BE5622869E01). Confirm the proxy behaves the same before sending transactions. Only Ethereum is covered. Core Vaults also run on Robinhood Chain, Monad, Rootstock (RSK) and Mezo; the msvUSD Mezo vault and the strETH, tqETH and earnUSD vaults on the same page are omitted because their ABIs were not checked. The shared Core factory addresses are not included.",
+  "sources": [
+   "https://docs.mellow.finance/core-vaults/core-deployments.md",
+   "https://docs.mellow.finance/core-vaults/architecture/factory.md",
+   "https://api.llama.fi/protocol/mellow-core",
+   "https://sourcify.dev/server/v2/contract/1/0x00000006dA9f179BFE250Dd1c51cD2d3581930c8",
+   "https://sourcify.dev/server/v2/contract/1/0x000000000c139266BA06170Ed1DeacA6d11903c1",
+   "https://sourcify.dev/server/v2/contract/1/0x0000000615B2771511dAa693aC07BE5622869E01"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "meteora-damm-v1",
   "name": "Meteora DAMM V1",
   "category": "Dexs",
@@ -35118,6 +47182,140 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.mainnet-beta.solana.com"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "meteora-dlmm",
+  "name": "Meteora DLMM",
+  "category": "Dexs",
+  "description": "Meteora DLMM (lb_clmm) is a bin-based concentrated liquidity AMM on Solana with dynamic fees. An agent can swap through a pool, and open, change, claim from and close positions made of price bins.",
+  "website": "https://app.meteora.ag",
+  "docs": "https://docs.meteora.ag/developer-guides/dlmm",
+  "defillama": "https://defillama.com/protocol/meteora-dlmm",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+    "name": "lb_clmm program (DLMM)",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/MeteoraAg/dlmm-sdk/main/idls/dlmm.json",
+    "keyFunctions": [
+     {
+      "signature": "swap2",
+      "kind": "write",
+      "payable": false,
+      "description": "Exact-in swap through a DLMM pool. Arguments: amount_in (base units of the input token), min_amount_out (slippage guard), and remaining accounts info for bin arrays. Pass user input and output token accounts, the reserves, the oracle and the host fee account. Pass the bin arrays for the price path."
+     },
+     {
+      "signature": "swap_exact_out2",
+      "kind": "write",
+      "payable": false,
+      "description": "Exact-out swap: specify the output amount and the most input you accept, with remaining accounts info. Build the accounts with the SDK."
+     },
+     {
+      "signature": "initialize_position2",
+      "kind": "write",
+      "payable": false,
+      "description": "Create an empty position on a pool. Arguments: lower_bin_id (signed 32-bit) and width (number of bins, up to the program limit). Add liquidity afterwards."
+     },
+     {
+      "signature": "add_liquidity_by_strategy2",
+      "kind": "write",
+      "payable": false,
+      "description": "Add liquidity across bins with a strategy (spot, curve or bid-ask shapes) on an existing position. Arguments: a liquidity parameter struct (amounts for X and Y, active bin id, and the strategy) and remaining accounts info for bin arrays."
+     },
+     {
+      "signature": "remove_liquidity_by_range2",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove a share of liquidity between two bin ids. Arguments: from_bin_id, to_bin_id (signed 32-bit), bps_to_remove (basis points of the liquidity in that range, 10000 for all), remaining accounts info."
+     },
+     {
+      "signature": "remove_liquidity2",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove liquidity from chosen bins with a per-bin removal struct and remaining accounts info. Use it when you need exact bin control. remove_liquidity_by_range2 is simpler."
+     },
+     {
+      "signature": "claim_fee2",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the swap fees a position has earned between min_bin_id and max_bin_id (signed 32-bit). Fees go to the owner's token accounts."
+     },
+     {
+      "signature": "claim_reward2",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim one reward's emissions for a position. Arguments: reward_index (u64), min_bin_id, max_bin_id, remaining accounts info. Only for pools that have rewards funded."
+     },
+     {
+      "signature": "close_position2",
+      "kind": "write",
+      "payable": false,
+      "description": "Close an empty position and return the rent to rent_receiver. Remove all liquidity and claim fees and rewards first."
+     },
+     {
+      "signature": "update_fees_and_reward2",
+      "kind": "write",
+      "payable": false,
+      "description": "Refresh a position's fee and reward accounting before reading or claiming, without moving tokens."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "DLMM TypeScript SDK (@meteora-ag/dlmm)",
+    "url": "https://github.com/MeteoraAg/dlmm-sdk",
+    "auth": "none",
+    "use": "Official SDK that builds the swap, liquidity and claim transactions, picks bin arrays, and quotes swaps. Use it rather than building remaining accounts by hand.",
+    "source": "https://docs.meteora.ag/developer-guides/dlmm/typescript-sdk/reference"
+   }
+  ],
+  "actions": [
+   {
+    "name": "swap",
+    "description": "Swap through a DLMM pool",
+    "how": "Quote with the DLMM SDK, then send swap2(amount_in, min_amount_out) with the bin arrays for the price path. Use min_amount_out from the quote minus slippage."
+   },
+   {
+    "name": "open-position",
+    "description": "Open a position and add liquidity in a bin range",
+    "how": "initialize_position2(lower_bin_id, width) to create the position, then add_liquidity_by_strategy2 with a strategy and the amounts for X and Y."
+   },
+   {
+    "name": "close-position",
+    "description": "Remove liquidity and close a DLMM position",
+    "how": "remove_liquidity_by_range2 (bps_to_remove 10000) over the position's bin range, claim_fee2 and claim_reward2 if needed, then close_position2."
+   },
+   {
+    "name": "claim-fees",
+    "description": "Claim swap fees from a position",
+    "how": "claim_fee2(min_bin_id, max_bin_id) for the position's bin range."
+   }
+  ],
+  "risks": [
+   "Liquidity sits in bins. A position only earns fees on bins the price has crossed, and an out-of-range position holds one token.",
+   "Dynamic fees rise when volatility rises, so the fee paid on a swap can be higher than the base fee.",
+   "Pools can be created permissionlessly for any token pair. Check mints and pool liquidity before providing liquidity.",
+   "Program upgrades and the operator roles can change pool parameters, fee settings and reward funding.",
+   "Swap and liquidity instructions need many accounts, including bin arrays that must exist. Use the SDK to avoid wrong account lists."
+  ],
+  "notes": "Program ID LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo comes from the program's own IDL in the official MeteoraAg/dlmm-sdk repository (the address field), and the same ID is listed in Meteora's developer guide. It was confirmed as an executable program with getAccountInfo on Solana mainnet. The on-chain program source is not published, so instruction names and arguments come from the public IDL. The IDL also has older instruction versions without the 2 suffix (swap, add_liquidity, remove_liquidity, claim_fee and others); this entry lists the newer 2 variants. Meteora's program IDs page was not reachable during research, so the docs link points to the DLMM developer guide. Other Meteora products have their own programs: DAMM v1 (amm) and DAMM v2 (cp_amm) are separate registry entries.",
+  "sources": [
+   "https://raw.githubusercontent.com/MeteoraAg/dlmm-sdk/main/idls/dlmm.json",
+   "https://docs.meteora.ag/developer-guides/dlmm",
+   "https://docs.meteora.ag/developer-guides/dlmm/typescript-sdk/reference",
+   "https://github.com/MeteoraAg/dlmm-sdk",
+   "https://api.llama.fi/protocol/meteora-dlmm"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "meth-protocol",
@@ -37414,6 +49612,88 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "onre",
+  "name": "OnRe",
+  "category": "RWA",
+  "description": "OnRe tokenizes reinsurance risk on Solana. ONyc is its yield token, backed by reinsurance-linked assets, and the OnRe program mints and redeems it. An agent can hold, transfer and read the supply of ONyc, and read the OnRe program for minting and redemption.",
+  "website": "https://app.onre.finance",
+  "docs": "https://docs.onre.finance",
+  "defillama": "https://defillama.com/protocol/onre",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe",
+    "name": "OnRe Program",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5",
+    "name": "ONyc token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of ONyc between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total ONyc supply and decimals from the mint account."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "hold-onyc",
+    "description": "Hold and transfer ONyc",
+    "how": "SPL Token transfer or transferChecked of mint 5Y8NV33Vv7WbnLfq3zBcKSdYPrk7g2KoiQoe7M2tcxp5 between token accounts"
+   },
+   {
+    "name": "mint-and-redeem-onyc",
+    "description": "Subscribe to or redeem ONyc through the OnRe program",
+    "how": "Not verified. The instruction names of program onreuGhHHgVzMWSkj2oQDLDtvvGvoepBPkqyaubFcwe were not read. The docs describe a minting contract for deposits and an offer contract for repurchases at NAV."
+   }
+  ],
+  "risks": [
+   "ONyc is backed by reinsurance-linked assets. Redemption and repurchase depend on the protocol's liquidity and terms, not on an open market.",
+   "The ONyc mint authority is a PDA owned by the OnRe program, so the program controls supply. Its upgrade authority can change the program.",
+   "Reinsurance losses or delayed claim payments can reduce the value of ONyc. Check the protocol's reports before large positions.",
+   "Some Solana addresses on the OnRe docs page are labelled inconsistently. Use the program and mint addresses here and check the rest on-chain."
+  ],
+  "notes": "Program ID, ONyc mint and mint authority come from the OnRe token configuration page. The program and mint were confirmed on-chain: the program is an executable upgradeable program and the mint is an SPL Token mint whose mint authority is owned by the program. The docs page lists one address (FvmhydbpHGQzMUp51GmhB1fwsrkyfmnRsTg7oPwDe25f) for both the program upgrade authority and an ONyc SA Tech Vault, so it is left out. Instruction names were not read, so keyFunctions for the program are empty. The mint authority PDA AbpE5YLpdpxj2jRczG9P341Jicf67NvZsaZYrATbMnNX is not listed as a contract. Only Solana is covered.",
+  "sources": [
+   "https://docs.onre.finance/technical-resources/token-configuration-and-reference",
+   "https://immunefi.com/bug-bounty/onre/information/",
+   "https://api.mainnet-beta.solana.com",
+   "https://api.llama.fi/protocol/onre"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "optimism-bridge",
   "name": "Optimism Bridge",
   "category": "Canonical Bridge",
@@ -37571,6 +49851,140 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://raw.githubusercontent.com/ethereum-optimism/optimism/develop/packages/contracts-bedrock/src/L2/L2ToL1MessagePasser.sol",
    "https://raw.githubusercontent.com/ethereum-optimism/optimism/develop/packages/contracts-bedrock/src/libraries/Types.sol",
    "https://defillama.com/protocol/optimism-bridge"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "orca",
+  "name": "Orca Whirlpools",
+  "category": "Dexs",
+  "description": "Orca Whirlpools is Orca's concentrated liquidity AMM on Solana. An agent can swap between two tokens across one or two pools, and open, change, harvest and close liquidity positions in a chosen price range.",
+  "website": "https://www.orca.so",
+  "docs": "https://github.com/orca-so/whirlpools/tree/main/docs",
+  "defillama": "https://defillama.com/protocol/orca-dex",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc",
+    "name": "Whirlpool program",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "swap",
+      "kind": "write",
+      "payable": false,
+      "description": "Exact-in or exact-out swap through one whirlpool. Takes the amount, a threshold (minimum out for exact in, maximum in for exact out), a price limit, and direction flags. Pass the pool's vault, tick array and oracle accounts; the SDK fills these in."
+     },
+     {
+      "signature": "two_hop_swap",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap through two whirlpools in one instruction, for token A to token C through token B. Takes the same kind of amount and threshold arguments as swap, per leg."
+     },
+     {
+      "signature": "open_position",
+      "kind": "write",
+      "payable": false,
+      "description": "Create an empty position NFT in a tick range. Takes the tick lower and upper bounds. Add liquidity with increase_liquidity afterwards."
+     },
+     {
+      "signature": "open_position_with_metadata",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as open_position but also creates the position's metadata account, so wallets show it with a name."
+     },
+     {
+      "signature": "increase_liquidity",
+      "kind": "write",
+      "payable": false,
+      "description": "Add liquidity to a position. Arguments: liquidity amount, token A maximum, and token B maximum. Needs the token accounts for both sides, and the tick arrays covering the position range."
+     },
+     {
+      "signature": "decrease_liquidity",
+      "kind": "write",
+      "payable": false,
+      "description": "Remove liquidity from a position. Arguments: liquidity amount, token A minimum and token B minimum (slippage guards). Removed tokens go to the owner's token accounts."
+     },
+     {
+      "signature": "collect_fees",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the trading fees a position has earned, sent to the owner's token accounts."
+     },
+     {
+      "signature": "collect_reward",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim one reward token's emissions for a position. Takes the reward index (Whirlpools pools have up to three reward slots)."
+     },
+     {
+      "signature": "update_fees_and_rewards",
+      "kind": "write",
+      "payable": false,
+      "description": "Refresh a position's accrued fees and rewards without claiming. Call before reading owed amounts if you need them up to date."
+     },
+     {
+      "signature": "close_position",
+      "kind": "write",
+      "payable": false,
+      "description": "Delete an empty position and return its rent. Remove all liquidity and collect fees and rewards first."
+     },
+     {
+      "signature": "initialize_pool",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a new whirlpool for a token pair, tick spacing and starting price. Most agents only need existing pools."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Orca Whirlpools TypeScript SDK",
+    "url": "https://github.com/orca-so/whirlpools",
+    "auth": "none",
+    "use": "Use the @orca-so/whirlpools package to build swaps and position transactions with the right tick arrays and accounts. The legacy @orca-so/whirlpools-sdk works with Solana web3.js. Use the SDK instead of hand-building accounts.",
+    "source": "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md"
+   }
+  ],
+  "actions": [
+   {
+    "name": "swap",
+    "description": "Swap tokens on a whirlpool",
+    "how": "Build the swap with the Orca SDK (quote, slippage, tick arrays) or the swap instruction, then sign and send. Route through Jupiter if the best path crosses several pools."
+   },
+   {
+    "name": "open-position",
+    "description": "Open a liquidity position in a price range",
+    "how": "open_position_with_metadata (or open_position), then increase_liquidity with the chosen liquidity amount and maximum amounts for both tokens."
+   },
+   {
+    "name": "close-position",
+    "description": "Remove liquidity and close a position",
+    "how": "decrease_liquidity with the full liquidity, then collect_fees and collect_reward for each reward index, then close_position."
+   }
+  ],
+  "risks": [
+   "Concentrated positions earn fees only while the pool price is inside their range. Out-of-range positions hold one token and earn nothing until the price returns.",
+   "Pools can be created permissionlessly for any token pair, including copycat or scam tokens. Check the mint and the pool's liquidity before providing liquidity.",
+   "Use slippage thresholds on every swap and on liquidity changes, since the price can move between quoting and sending.",
+   "Orca's program is upgradeable by its program authority and fee authorities, which can change fee rates and reward settings."
+  ],
+  "notes": "Program ID whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc comes from Orca's official repository README, which lists it as the deployment on Solana mainnet, and it was confirmed as an executable program with getAccountInfo. The README also points to a verifiable build on the Osec API. Instruction names were taken from the program source folder in the official repository (programs/whirlpool/src/instructions), and the v2 folder has newer versions of several instructions (including swap, two_hop_swap, increase_liquidity, decrease_liquidity, collect_fees, collect_reward and reposition_liquidity_v2) Use the SDK to pick the right version for each pool. Orca's older orca.so docs site was not checked directly, so the docs field points to the official GitHub docs folder. Eclipse, the other chain DefiLlama lists for Orca, is not included. Instruction arguments are described in plain language and not as exact Anchor types, since the IDL was not published in the repository path that was checked.",
+  "sources": [
+   "https://raw.githubusercontent.com/orca-so/whirlpools/main/README.md",
+   "https://github.com/orca-so/whirlpools",
+   "https://api.github.com/repos/orca-so/whirlpools/contents/programs/whirlpool/src/instructions",
+   "https://api.github.com/repos/orca-so/whirlpools/contents/programs/whirlpool/src/instructions/v2",
+   "https://api.llama.fi/protocol/orca-dex"
   ],
   "researchedAt": "2026-11-28"
  },
@@ -41514,6 +53928,166 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "name": "Phantom Staked SOL",
+  "category": "Liquid Staking",
+  "description": "Liquid staking token for SOL offered by Phantom (PSOL). PSOL is a standard SPL token that gains value against SOL as rewards accrue. An agent can hold and transfer PSOL, read its supply, and read or act on the SPL stake pool that issues it.",
+  "website": "https://phantom.com",
+  "docs": "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+  "defillama": "https://defillama.com/protocol/phantom-sol",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy",
+    "name": "SPL Stake Pool program (Solana Labs)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://github.com/solana-program/stake-pool/blob/main/program/src/lib.rs",
+    "keyFunctions": [
+     {
+      "signature": "DepositSol(lamports: u64)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit SOL into the stake pool and mint PSOL to the depositor. Needs the pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ and the PSOL mint as accounts."
+     },
+     {
+      "signature": "DepositSolWithSlippage(lamports_in: u64, minimum_pool_tokens_out: u64)",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as DepositSol, but fails if fewer PSOL than the minimum are minted. Use this to cap slippage."
+     },
+     {
+      "signature": "WithdrawSol(pool_tokens: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn PSOL and receive SOL from the pool's reserve. Argument: PSOL amount to burn. Reverts if the reserve cannot cover it."
+     },
+     {
+      "signature": "WithdrawSolWithSlippage(pool_tokens_in: u64, minimum_lamports_out: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as WithdrawSol, but fails if less SOL than the minimum would be returned."
+     },
+     {
+      "signature": "DepositStake()",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an active stake account into the pool and receive PSOL."
+     },
+     {
+      "signature": "WithdrawStake(pool_tokens: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn PSOL and receive a stake account instead of SOL. Use this when the SOL reserve is short. The stake takes about two to three days to deactivate and withdraw."
+     },
+     {
+      "signature": "UpdateStakePoolBalance()",
+      "kind": "write",
+      "payable": false,
+      "description": "Permissionless crank that updates the pool's total SOL and PSOL price after each epoch."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ",
+    "name": "PSOL stake pool account",
+    "role": "pool",
+    "proxy": null,
+    "source": "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL",
+    "name": "PSOL token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of PSOL between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "approve(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Delegate an amount of PSOL to a spender token account."
+     },
+     {
+      "signature": "burn(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn PSOL from a token account owned by the signer."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total PSOL supply and decimals from the mint account."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Deposit SOL to get PSOL",
+    "how": "call DepositSol(lamports) or DepositSolWithSlippage on program SPoo1Ku8WFXoNDMHPsrGSTSG1Y47rzgn41SLUNakuHy with SOL attached; PSOL is minted to the depositor"
+   },
+   {
+    "name": "unstake",
+    "description": "Burn PSOL for SOL",
+    "how": "call WithdrawSol or WithdrawSolWithSlippage; if the reserve is short, use WithdrawStake to get a stake account instead"
+   },
+   {
+    "name": "hold-psol",
+    "description": "Hold and transfer PSOL",
+    "how": "SPL Token transfer or transferChecked of mint pSo1f9nQXWgXibFtKf7NWYxb5enAM4qfP6UJSiXRQfL between token accounts"
+   },
+   {
+    "name": "check-pool",
+    "description": "Read pool balance and PSOL supply",
+    "how": "read pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ and getTokenSupply on the PSOL mint"
+   }
+  ],
+  "risks": [
+   "Phantom's fee table applies: a protocol fee on rewards, and an exit fee when unstaking or swapping PSOL. Check the current table before acting.",
+   "If the SOL reserve is short, WithdrawSol cannot pay out, and the PSOL converts to a native stake that takes about two to three days to withdraw.",
+   "Rewards update at the start of each epoch, so the PSOL price moves once per epoch.",
+   "Staking rewards and APY are variable, and principal can be lost."
+  ],
+  "notes": "The pool account pSPcvR8GmG9aKDUbn9nbKYjkxt9hxMS7kF1qqKJaPqJ is owned by the SPL Stake Pool program and its pool-mint field decodes to the PSOL mint, both checked on mainnet. The PSOL mint comes from Phantom's own PSOL page. The pool account and the program address are from Sanctum's LST registry. Program keyFunctions are the SPL stake pool instruction enum variants, read from the official solana-program/stake-pool repository, and the SPL Stake Pool program is the official Solana Labs program. Phantom's pool manager and fee account addresses are not listed.",
+  "sources": [
+   "https://phantom.com/learn/blog/phantom-staked-sol-psol",
+   "https://raw.githubusercontent.com/igneous-labs/sanctum-lst-list/master/sanctum-lst-list.toml",
+   "https://github.com/solana-program/stake-pool/blob/main/program/src/instruction.rs",
+   "https://github.com/solana-program/stake-pool/blob/main/program/src/lib.rs",
+   "https://spl.solana.com/stake-pool",
+   "https://api.llama.fi/protocol/phantom-sol",
+   "https://api.mainnet-beta.solana.com"
+  ],
+  "researchedAt": "2026-11-28",
+  "slug": "phantom-sol"
+ },
+ {
   "slug": "polygon-bridge",
   "name": "Polygon Bridge",
   "category": "Canonical Bridge",
@@ -43110,6 +55684,345 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "re-protocol",
+  "name": "Re",
+  "category": "RWA",
+  "description": "Re is a reinsurance protocol that issues reUSD and reUSDe, tokens backed by insurance capital. An agent can read the NAV, redeem reUSD instantly through the redemption gateway when it is open, or queue a window redemption.",
+  "website": "https://re.xyz",
+  "docs": "https://docs.re.xyz",
+  "defillama": "https://defillama.com/protocol/re",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5086bf358635B81D8C47C66d1C8b9E567Db70c72",
+    "name": "reUSD token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "reUSD balance of an address (ERC-20)."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the redemption gateway to pull reUSD before a redemption (ERC-20)."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer reUSD (ERC-20)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xdDC0f880ff6e4e22E4B74632fBb43Ce4DF6cCC5a",
+    "name": "reUSDe token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "reUSDe balance of an address (ERC-20)."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard ERC-20 approval for reUSDe."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x8aEb9453EF22Cb38abC7a3Af9c208F65C1BfE31e",
+    "name": "RedemptionGateway",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "previewInstantRedemption(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Preview an instant redemption for a user and a number of reUSD shares. Returns four values, including a flag; check the docs for the field meanings."
+     },
+     {
+      "signature": "redeemInstant(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem reUSD for the payout token right away. Arguments: shares (reUSD amount) and minPayout (the call reverts if the payout would be lower). The gateway runs a KYC check (kyc()), so the caller must pass it."
+     },
+     {
+      "signature": "submitWindowRequest(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Queue a window redemption for a number of reUSD shares. Argument: shares. The payout is claimed later with claimWindowPayout."
+     },
+     {
+      "signature": "getWindowRequest(uint256,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's request in a window. Arguments: windowId, user. Returns two values."
+     },
+     {
+      "signature": "claimWindowPayout(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the payout of a finished window request. Argument: windowId."
+     },
+     {
+      "signature": "cancelWindowRequest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Cancel the caller's pending window request."
+     },
+     {
+      "signature": "currentWindowId()",
+      "kind": "read",
+      "payable": false,
+      "description": "The id of the current redemption window."
+     },
+     {
+      "signature": "isWindowOpen()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a redemption window is open."
+     },
+     {
+      "signature": "currentMode()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current redemption mode of the gateway."
+     },
+     {
+      "signature": "getUserDailySpending(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "How much a user has redeemed today, for limit checks."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when the gateway is paused."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xb45AC37Cc7fF7ec317e7D8C308781ECe431639f6",
+    "name": "reUSD NAV oracle",
+    "role": "other",
+    "proxy": true,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "getCurrentNAV()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current reUSD NAV. Read the scale with navDecimals() (18 at the time of checking)."
+     },
+     {
+      "signature": "navDecimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Decimals of the NAV value returned by getCurrentNAV."
+     },
+     {
+      "signature": "latestRound()",
+      "kind": "read",
+      "payable": false,
+      "description": "Latest round id of the oracle feed."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x7844441f13C61CBD3d297F5d2D7fcaBf17f0b843",
+    "name": "reUSDe NAV feed",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "latestRoundData()",
+      "kind": "read",
+      "payable": false,
+      "description": "Latest reUSDe NAV as a Chainlink-style round (answer, timestamps). The answer is scaled by decimals()."
+     },
+     {
+      "signature": "decimals()",
+      "kind": "read",
+      "payable": false,
+      "description": "Decimals of the answer from latestRoundData."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x7D214438D0F27AfCcC23B3d1e1a53906aCE5CFEa",
+    "name": "reUSD token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "reUSD balance on Base (ERC-20)."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the Base gateway to pull reUSD before a redemption (ERC-20)."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x380b62FB2a436bC304B02950A73c6970Bb9F15e7",
+    "name": "RedemptionGateway",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "previewInstantRedemption(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Preview an instant redemption on Base for a user and a number of reUSD shares."
+     },
+     {
+      "signature": "redeemInstant(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem reUSD on Base for the payout token right away. Arguments: shares and minPayout (revert protection). The gateway runs a KYC check (kyc()), so the caller must pass it."
+     },
+     {
+      "signature": "submitWindowRequest(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Queue a window redemption on Base. Argument: shares."
+     },
+     {
+      "signature": "claimWindowPayout(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the payout of a finished window request on Base. Argument: windowId."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x76cE01F0Ef25AA66cC5F1E546a005e4A63B25609",
+    "name": "reUSD token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "reUSD balance on Arbitrum (ERC-20)."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard ERC-20 approval for reUSD on Arbitrum."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x180aF87b47Bf272B2df59dccf2D76a6eaFa625Bf",
+    "name": "reUSD token",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "reUSD balance on Avalanche (ERC-20)."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard ERC-20 approval for reUSD on Avalanche."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "redeem-instant",
+    "description": "Redeem reUSD for the payout token immediately when the gateway allows it",
+    "how": "check previewInstantRedemption(user, shares), approve the gateway for reUSD if needed, then RedemptionGateway.redeemInstant(shares, minPayout)"
+   },
+   {
+    "name": "window-redeem",
+    "description": "Queue a redemption for a later window",
+    "how": "RedemptionGateway.submitWindowRequest(shares) when isWindowOpen() is true, then claimWindowPayout(windowId) after the window is finished"
+   },
+   {
+    "name": "check-nav",
+    "description": "Read the current reUSD NAV",
+    "how": "reUSD NAV oracle getCurrentNAV(), scaled by navDecimals()"
+   }
+  ],
+  "risks": [
+   "Redemptions are gated by KYC, daily limits and redemption windows. Instant redemption is not always open.",
+   "The NAV is set by an oracle with controller wallets, and the NAV oracle has protection and markdown modes. Read the current NAV and do not assume it equals the peg.",
+   "reUSD is backed by insurance capital and reserves, which carry reinsurance and custody risk.",
+   "Contracts are paused or governed through a timelock and access manager, so behavior can change."
+  ],
+  "notes": "Addresses come from Re's smart contract address page. Ethereum reUSD, reUSDe, the NAV oracles and the RedemptionGateway were confirmed with code, and the gateway and NAV ABIs were checked on Sourcify. shareToken() on the Ethereum gateway returns the reUSD token above, so the redeem arguments are reUSD amounts. The Base gateway ABI matches Ethereum. The reUSD token contracts on Ethereum, Base, Arbitrum and Avalanche have no verified ABI on Sourcify, so only standard ERC-20 functions are listed for them. The Ethereum reUSD NAV oracle at 0x72b5...1b46 is deprecated per the docs and is left out. Other chains on the docs page (MegaETH, Katana, Ink, BNB, Plasma, Berachain, Monad, Tempo, Sei, Solana) are not included. The minPayout unit and the exact getCurrentNAV output order were not documented and were not verified beyond reading them on-chain.",
+  "sources": [
+   "https://docs.re.xyz/protocol/smart-contract-addresses",
+   "https://docs.re.xyz/products/smart-contracts",
+   "https://docs.re.xyz/llms.txt",
+   "https://docs.re.xyz",
+   "https://api.llama.fi/protocol/re",
+   "https://defillama.com/protocol/re",
+   "https://sourcify.dev/server/v2/contract/1/0x8aEb9453EF22Cb38abC7a3Af9c208F65C1BfE31e"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "renzo",
   "name": "Renzo",
   "category": "Liquid Restaking",
@@ -43908,6 +56821,417 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://sourcify.dev/server/v2/contract/56/0xfde1366f26cc3621d944afbc96177a90f2849d26"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "reservoir-protocol",
+  "name": "Reservoir Protocol",
+  "category": "Stablecoin Issuer",
+  "description": "Reservoir issues rUSD, a dollar stablecoin minted 1:1 from USDC through the Peg Stability Module, and srUSD, a savings token that accrues interest in rUSD terms. wsrUSD is a wrapped version that accrues interest each block. An agent can mint rUSD from USDC, stake rUSD into srUSD or wsrUSD, and redeem back to rUSD or USDC on Ethereum.",
+  "website": "https://app.reservoir.xyz",
+  "docs": "https://docs.reservoir.xyz",
+  "defillama": "https://defillama.com/protocol/reservoir-protocol",
+  "chains": [
+   "ethereum",
+   "arbitrum",
+   "base",
+   "bsc",
+   "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+    "name": "rUSD",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender to burn rUSD on your behalf. Needed for redemptions through the PSM (the PSM burns rUSD from you) and for srUSD or wsrUSD staking flows that burn rUSD from the caller."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "rUSD balance of an address, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x738d1115B90efa71AE468F1287fc864775e23a31",
+    "name": "srUSD (Savings rUSD)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the Savings Module to burn srUSD from you. Needed before redeem on the Savings Module."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "srUSD balance of an address, 18 decimals. Value in rUSD = balance x currentPrice on the Savings Module, scaled by 1e8."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xd3fD63209FA2D55B07A0f6db36C2f43900be3094",
+    "name": "wsrUSD (Wrapped Savings rUSD)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 deposit. Arguments: assets (rUSD amount, 18 decimals, as reported by asset() on chain), receiver. Approve this contract for rUSD first. Mints wsrUSD shares with no fees, per the docs."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 withdraw by asset amount. Arguments: assets to withdraw, receiver, owner. Burns wsrUSD shares of the owner."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "ERC-4626 redeem by share amount. Arguments: wsrUSD shares, receiver, owner. Returns rUSD to the receiver."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Converts a wsrUSD share amount into rUSD at the current rate. Use it to value a wsrUSD position."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that a deposit of the given rUSD amount would mint."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x04716DB62C085D9e08050fcF6F7D775A03d07720",
+    "name": "Credit Enforcer",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "mintStablecoin(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint rUSD from USDC through the USDC PSM. Argument: USDC amount in 6 decimals. Approve the USDC PSM (0x4809010926aec940b550D34a46A52739f996D75D) for USDC first, not this contract. Output is 1:1 in rUSD (18 decimals). Reverts if the debt cap or solvency ratio checks fail."
+     },
+     {
+      "signature": "mintSavingcoin(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Convert rUSD into srUSD through the Savings Module. Argument: rUSD amount in 18 decimals. Approve the Savings Module (0x5475611Dffb8ef4d697Ae39df9395513b6E947d7) for rUSD first. srUSD minted = rUSD x 1e8 / currentPrice."
+     },
+     {
+      "signature": "psm()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the PSM this enforcer uses (the USDC PSM on Ethereum)."
+     },
+     {
+      "signature": "sm()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the Savings Module this enforcer uses."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+    "name": "Peg Stability Module (USDC)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem rUSD for USDC 1:1. Argument: USDC amount in 6 decimals (the PSM burns amount x 1e12 rUSD from the caller). Approve the PSM for rUSD first. Paused during emergencies, and limited by the PSM's USDC liquidity."
+     },
+     {
+      "signature": "redeem(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as redeem(uint256) but sends the USDC to a recipient. Arguments: recipient, USDC amount in 6 decimals."
+     },
+     {
+      "signature": "underlying()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns the underlying stablecoin of this PSM (USDC on Ethereum)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5475611Dffb8ef4d697Ae39df9395513b6E947d7",
+    "name": "Savings Module",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn srUSD and receive rUSD. Argument: the rUSD amount you want (18 decimals). The contract burns the matching srUSD plus any redeem fee (a micro fee of about one day of interest). Approve the Savings Module for srUSD first. Per the docs, redemptions are fulfilled immediately when the PSM has liquidity."
+     },
+     {
+      "signature": "redeem(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Same as redeem(uint256) but mints the rUSD to a recipient. Arguments: recipient, rUSD amount."
+     },
+     {
+      "signature": "previewMint(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "srUSD that a given rUSD amount would mint, at the current price."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "srUSD that would be burned to receive a given rUSD amount, including the redeem fee."
+     },
+     {
+      "signature": "currentPrice()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current srUSD price in rUSD, scaled by 1e8. It rises as interest accrues."
+     },
+     {
+      "signature": "currentRate()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current savings interest rate set by governance."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+    "name": "rUSD (non-Ethereum copy)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "rUSD balance on Arbitrum, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+    "name": "wsrUSD (non-Ethereum copy)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Converts wsrUSD shares into rUSD at the current rate on Arbitrum."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+    "name": "rUSD (non-Ethereum copy)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "rUSD balance on Base, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x62344be8CA1c339B46274a4017dd87AF436900B1",
+    "name": "wsrUSD (non-Ethereum copy)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Converts wsrUSD shares into rUSD at the current rate on Base."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x09D4214C03D01F49544C0448DBE3A27f768F2b34",
+    "name": "rUSD (non-Ethereum copy)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "rUSD balance on BNB Chain, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x4809010926aec940b550D34a46A52739f996D75D",
+    "name": "wsrUSD (non-Ethereum copy)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Converts wsrUSD shares into rUSD at the current rate on BNB Chain."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0x866d66F64FB81461903E1e38d998E747EcF35E78",
+    "name": "rUSD (non-Ethereum copy)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "rUSD balance on HyperEVM, 18 decimals."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0x04716DB62C085D9e08050fcF6F7D775A03d07720",
+    "name": "wsrUSD (non-Ethereum copy)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Converts wsrUSD shares into rUSD at the current rate on HyperEVM."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "mint-rusd",
+    "description": "Mint rUSD from USDC at 1:1",
+    "how": "approve the USDC PSM for USDC, then call CreditEnforcer.mintStablecoin(amount) with USDC in 6 decimals. Receive rUSD 1:1 (rUSD has 18 decimals)."
+   },
+   {
+    "name": "save-srusd",
+    "description": "Convert rUSD into srUSD (interest accrues daily)",
+    "how": "approve the Savings Module for rUSD, then call CreditEnforcer.mintSavingcoin(amount) with rUSD in 18 decimals. Check previewMint first."
+   },
+   {
+    "name": "save-wsrusd",
+    "description": "Deposit rUSD into wsrUSD (interest accrues each block, no fees)",
+    "how": "approve wsrUSD for rUSD, then call deposit(assets, receiver) on the wsrUSD contract on the chain you want."
+   },
+   {
+    "name": "redeem-srusd",
+    "description": "Turn srUSD back into rUSD",
+    "how": "approve the Savings Module for srUSD, then call Savings Module redeem(amount) with the rUSD amount you want. The fee is deducted from srUSD burned."
+   },
+   {
+    "name": "redeem-rusd-to-usdc",
+    "description": "Redeem rUSD for USDC 1:1",
+    "how": "approve the USDC PSM for rUSD, then call PSM.redeem(usdcAmount) with USDC in 6 decimals. Fails while the PSM is paused or short of USDC liquidity. Check the PSM's USDC balance first."
+   },
+   {
+    "name": "check-position",
+    "description": "Read rUSD, srUSD and wsrUSD values",
+    "how": "balanceOf on rUSD and srUSD, convertToAssets on wsrUSD, and currentPrice on the Savings Module (srUSD value in rUSD = balance x currentPrice / 1e8)."
+   }
+  ],
+  "risks": [
+   "rUSD and srUSD are offered to non-U.S. users and users in non-sanctioned countries only, according to the docs. Agents should check the user's eligibility before using them.",
+   "Redemptions to USDC depend on the PSM's liquidity. The PSM is automatically topped up, but large redemptions can wait. The Savings Module redeems instantly only when rUSD liquidity is available.",
+   "Savings rates are set by governance and can change. srUSD carries a micro fee on redemption. wsrUSD has no fees, per the docs.",
+   "Stablecoin backing includes real-world and digital assets, not only USDC. The Credit Enforcer blocks mints when debt caps or solvency ratios fail, and the docs describe proof of reserves as the peg check.",
+   "Pause and emergency roles exist on the PSM and other contracts (SUPERVISOR and MANAGER roles). Governance can pause redemptions or change parameters.",
+   "The docs say the core contracts are all on Ethereum. Balances of rUSD and wsrUSD on other chains need to be moved to Ethereum (or swapped) before they can be redeemed through the PSM or Savings Module."
+  ],
+  "notes": "Ethereum addresses come from Reservoir's Smart Contract Addresses page and were confirmed on-chain: each has bytecode on Ethereum, names and symbols match (rUSD, srUSD, wsrUSD), and the Credit Enforcer's psm() returns the USDC PSM 0x4809... (its underlying is USDC 0xA0b8...). The Credit Enforcer's sm() returns the Savings Module 0x5475.... ABIs were verified on Sourcify (exact match). The PSM and Savings Module mint(from, to, amount) functions are CONTROLLER-only, so users go through the Credit Enforcer. The rUSD and wsrUSD addresses on Arbitrum, Base, BNB Chain and HyperEVM come from the docs table, and each was checked on-chain by name and symbol through a public RPC. The docs say the core contracts (including all redemption paths) are on Ethereum. Other chains in DefiLlama (Berachain, Plasma, Sonic, Solana and more) are not covered. The term product trUSD (RollingBond contracts) and the DAM token are not covered. Reservoir's wsrUSD asset() on Ethereum returns rUSD on-chain. Token decimals are 18 for rUSD, srUSD and wsrUSD. The PSM uses 6-decimal USDC.",
+  "sources": [
+   "https://docs.reservoir.xyz/security-and-compliance/smart-contract-addresses.md",
+   "https://docs.reservoir.xyz/products/stablecoin-rusd.md",
+   "https://docs.reservoir.xyz/products/savings-srusd-and-wsrusd.md",
+   "https://docs.reservoir.xyz/protocol-architecture/peg-stability-module.md",
+   "https://docs.reservoir.xyz/protocol-architecture/savings-module.md",
+   "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/CreditEnforcer.sol",
+   "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/PegStabilityModule.sol",
+   "https://github.com/reservoir-protocol/reservoir/blob/HEAD/src/SavingModule.sol",
+   "https://sourcify.dev/server/v2/contract/1/0x04716DB62C085D9e08050fcF6F7D775A03d07720?fields=abi",
+   "https://sourcify.dev/server/v2/contract/1/0x4809010926aec940b550D34a46A52739f996D75D?fields=abi",
+   "https://app.reservoir.xyz",
+   "https://api.llama.fi/protocol/reservoir-protocol"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "robinhood-chain-bridge",
@@ -44829,6 +58153,83 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://polygon-rpc.com"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "sanctum-infinity",
+  "name": "Sanctum Infinity",
+  "category": "Dexs",
+  "description": "Sanctum Infinity (INF) is a multi-LST liquidity pool on Solana. An agent can add liquidity with any supported liquid staking token (or SOL) to receive INF, remove liquidity to receive any supported LST, or swap one LST for another inside the pool.",
+  "website": "https://www.sanctum.so",
+  "docs": "https://learn.sanctum.so/docs/technical-documentation/infinity",
+  "defillama": "https://defillama.com/protocol/sanctum-infinity",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "5ocnV1qiCgaQR8Jb8xWnVbApfaygJ8tNoZfgPwsgx9kx",
+    "name": "Infinity program (S Controller)",
+    "role": "pool",
+    "proxy": null,
+    "source": "https://learn.sanctum.so/docs/technical-documentation/infinity",
+    "keyFunctions": [
+     {
+      "signature": "AddLiquidity",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit a whitelisted LST (or SOL) and receive INF LP tokens at the pool's current value. Pass the depositor's token account for the input mint, the INF account to receive into, the LST state entry for the input mint, and the pool and fee accounts. The depositor's token account must already hold the amount."
+     },
+     {
+      "signature": "RemoveLiquidity",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn INF to withdraw a share of the pool as a chosen LST or SOL. A withdrawal fee of 20 bps applies. Pass the INF amount and the LST state entry for the output mint."
+     },
+     {
+      "signature": "SwapExactIn",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap an exact amount of one LST for another LST in the pool. Pass the input and output mints, the amount in, and a minimum amount out (slippage guard). The fee depends on each LST, and an LST with the input-disabled flag set cannot be used as input."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "deposit-lst",
+    "description": "Deposit an LST or SOL into Infinity for INF",
+    "how": "send AddLiquidity for the chosen mint and amount. Check the pool and the LST entry are not paused or input-disabled first. INF is minted to the depositor."
+   },
+   {
+    "name": "withdraw-to-lst",
+    "description": "Burn INF for a chosen LST or SOL",
+    "how": "send RemoveLiquidity with the INF amount and the output mint. The 20 bps fee applies to the output."
+   },
+   {
+    "name": "swap-lst",
+    "description": "Swap one LST for another inside Infinity",
+    "how": "send SwapExactIn with the input mint, output mint, amount in, and minimum out. Quote the minimum from the pool state first."
+   }
+  ],
+  "risks": [
+   "The S Controller can pause all pool operations during an incident, and each LST entry has an input-disabled flag. A transaction can fail or a route can stop working without warning.",
+   "INF value depends on the reserve value of each LST, which is computed by the LST's SOL value calculator. A bad calculator or a depeg of one LST moves the price of INF for everyone.",
+   "Large deposits or withdrawals change the pool's balances, which changes the swap fees and INF value for other holders.",
+   "Withdrawals cost a 20 bps fee. Swaps pay per-LST input and output fees that adjust with pool balances.",
+   "Program and fee authorities can change pool parameters, so fee rates may move over time."
+  ],
+  "notes": "Program ID 5ocnV1qiCgaQR8Jb8xWnVbApfaygJ8tNoZfgPwsgx9kx is from Sanctum's technical documentation for Infinity, and it was confirmed as an executable program with getAccountInfo on Solana mainnet. Infinity's instruction names (AddLiquidity, RemoveLiquidity, SwapExactIn) and the PDA seeds are from the same page; the page names only these three instructions, so SOL deposit, SOL withdrawal and stake deposit variants were not listed. Solana Compass and other sites show other addresses for INF (for example 5oc4nmbNTda9fx8Tw57ShLD132aqDK65vuHH4RU1K4LZ and 5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm); those are not the program ID and were not used. The INF mint address was not verified against an official source, so it is not listed as a contract. The Sanctum validator LST entries are covered by the separate sanctum-validator-lsts entry. The program has been audited by Neodyme, OtterSec and Sec3 according to the Infinity documentation.",
+  "sources": [
+   "https://learn.sanctum.so/docs/technical-documentation/infinity",
+   "https://learn.sanctum.so/guides/user-guides/infinity",
+   "https://api.llama.fi/protocol/sanctum-infinity"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "sanctum-validator-lsts",
@@ -47779,6 +61180,132 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "solstice",
+  "name": "Solstice",
+  "category": "Stablecoin",
+  "description": "Solstice is a Solana-native synthetic stablecoin protocol. USX is its stablecoin, and eUSX is the yield-bearing receipt from the YieldVault. An agent can hold and transfer USX or eUSX, read their supply, and read or call the USX and YieldVault programs for minting, redeeming and staking. Only the mints and program IDs are listed here.",
+  "website": "https://solstice.finance/",
+  "docs": "https://docs.solstice.finance",
+  "defillama": "https://defillama.com/protocol/solstice",
+  "chains": [
+   "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG",
+    "name": "USX token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of USX between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "transferChecked(amount: u64, decimals: u8)",
+      "kind": "write",
+      "payable": false,
+      "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total USX supply and decimals from the mint account."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "USXyiSTsPEWz55pSK7sZoUL79ntoVGQbaTDT57tH6bx",
+    "name": "USX Program",
+    "role": "exchange",
+    "proxy": null,
+    "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+    "keyFunctions": []
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "3ThdFZQKM6kRyVGLG48kaPg5TRMhYMKY1iCRa9xop1WC",
+    "name": "eUSX token mint",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+    "keyFunctions": [
+     {
+      "signature": "transfer(amount: u64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard SPL Token transfer of eUSX between two token accounts (Tokenkeg program)."
+     },
+     {
+      "signature": "getTokenSupply(mint)",
+      "kind": "read",
+      "payable": false,
+      "description": "Total eUSX supply and decimals from the mint account."
+     }
+    ]
+   },
+   {
+    "chain": "solana",
+    "chainId": null,
+    "address": "eUSXyKoZ6aGejYVbnp3wtWQ1E8zuokLAJPecPxxtgG3",
+    "name": "YieldVault Program (eUSX)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "hold-usx",
+    "description": "Hold and transfer USX",
+    "how": "SPL Token transfer or transferChecked of mint 6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG between token accounts"
+   },
+   {
+    "name": "hold-eusx",
+    "description": "Hold and transfer eUSX, the YieldVault receipt",
+    "how": "SPL Token transfer of mint 3ThdFZQKM6kRyVGLG48kaPg5TRMhYMKY1iCRa9xop1WC between token accounts"
+   },
+   {
+    "name": "mint-and-redeem-usx",
+    "description": "Mint or redeem USX through the USX program",
+    "how": "Not verified. The instruction names and arguments of program USXyiSTsPEWz55pSK7sZoUL79ntoVGQbaTDT57tH6bx were not read, so use the Solstice docs or IDL before calling it. Minting is documented for KYC'd institutional partners."
+   },
+   {
+    "name": "yield-vault",
+    "description": "Lock USX into the YieldVault for eUSX",
+    "how": "Not verified. The instruction names of program eUSXyKoZ6aGejYVbnp3wtWQ1E8zuokLAJPecPxxtgG3 were not read. The vault receipt is eUSX."
+   }
+  ],
+  "risks": [
+   "USX minting and redeeming is documented for KYC'd institutional partners. Public users may only be able to trade USX on the market.",
+   "Synthetic stablecoin: the peg depends on the protocol's collateral and hedging. Check the current peg and reserve reports before large positions.",
+   "Programs are upgradeable BPF programs. Their upgrade authority can change them, so re-check the IDL after upgrades.",
+   "The yield on eUSX depends on the protocol's strategy and can change."
+  ],
+  "notes": "Mints and program IDs come from Solstice's official smart contracts page (docs.solstice.finance). The mints were confirmed on-chain as SPL Token mints and the programs as executable upgradeable programs on Solana mainnet. keyFunctions for the programs are left empty because the instruction names were not read. Only Solana is covered.",
+  "sources": [
+   "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+   "https://api.mainnet-beta.solana.com",
+   "https://api.llama.fi/protocol/solstice",
+   "https://docs.solstice.finance/solstice-for-users/usx",
+   "https://docs.solstice.finance/solstice-for-users/yieldvault/eusx"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "solvbtc",
   "name": "SolvBTC",
   "category": "Bridge",
@@ -49066,6 +62593,437 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.hiro.so/extended/v1/contract/SP4SZE494VC2YC5JYG7AYFQ44F5Q4PYV7DVMDPBG.stacking-dao-core-stx-v2"
   ],
   "researchedAt": "2026-11-24"
+ },
+ {
+  "slug": "stader",
+  "name": "Stader",
+  "category": "Liquid Staking",
+  "description": "Liquid staking for ETH. Deposit ETH to mint ETHx, a yield-bearing token whose value grows against ETH over time. Redeem ETHx by opening a withdrawal request and claiming the ETH once it is finalized.",
+  "website": "https://staderlabs.com",
+  "docs": "https://staderlabs.gitbook.io/ethereum",
+  "defillama": "https://defillama.com/protocol/stader",
+  "chains": [
+   "ethereum",
+   "arbitrum",
+   "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xcf5EA1b38380f6aF39068375516Daf40Ed70D299",
+    "name": "StaderStakePoolsManager (stake pool manager)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake ETH and mint ETHx. Argument: receiver, the address that gets the ETHx. Send the ETH as msg.value. Returns the ETHx minted. No approval needed."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "How much ETHx a given ETH amount (in wei) would mint right now."
+     },
+     {
+      "signature": "previewWithdraw(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "How much ETH a given ETHx amount (in wei) is worth right now, before any withdrawal fee or finalization delay."
+     },
+     {
+      "signature": "getExchangeRate()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current ETHx to ETH exchange rate, scaled to 18 decimals. It rises over time as staking rewards accrue."
+     },
+     {
+      "signature": "minDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "Smallest ETH amount (in wei) accepted by deposit."
+     },
+     {
+      "signature": "maxDeposit()",
+      "kind": "read",
+      "payable": false,
+      "description": "Largest ETH amount (in wei) the pool accepts in one deposit right now."
+     },
+     {
+      "signature": "isVaultHealthy()",
+      "kind": "read",
+      "payable": false,
+      "description": "Whether the vault is in a healthy state. Check it before large deposits."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when the stake pool manager is paused and deposits will revert."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x9F0491B32DBce587c50c4C43AB303b06478193A7",
+    "name": "UserWithdrawalManager",
+    "role": "exchange",
+    "proxy": true,
+    "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "requestWithdraw(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start an ETHx to ETH withdrawal. Arguments: ethXAmount (ETHx in wei) and owner (the address that can claim the ETH later). Approve this contract for the ETHx amount first. Returns a request id."
+     },
+     {
+      "signature": "claim(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the ETH for a finalized withdrawal request. Argument: the request id. Only works after the request is finalized, and the ETH goes to the request owner."
+     },
+     {
+      "signature": "getRequestIdsByUser(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "All withdrawal request ids opened by a user. Use it to find claimable requests."
+     },
+     {
+      "signature": "userWithdrawRequests(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns owner, ethXAmount, ethExpected, ethFinalized, requestBlock for a request id. A request is ready to claim when ethFinalized is above zero."
+     },
+     {
+      "signature": "nextRequestIdToFinalize()",
+      "kind": "read",
+      "payable": false,
+      "description": "The next request id waiting to be finalized. Requests below this id are finalized."
+     },
+     {
+      "signature": "nextRequestId()",
+      "kind": "read",
+      "payable": false,
+      "description": "The id the next withdrawal request will receive."
+     },
+     {
+      "signature": "paused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when withdrawals are paused."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xA35b1B31Ce002FBF2058D22F30f95D405200A15b",
+    "name": "ETHx token",
+    "role": "token",
+    "proxy": true,
+    "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for an ETHx amount. Approve the UserWithdrawalManager before requestWithdraw."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "ETHx balance of an address, 18 decimals."
+     },
+     {
+      "signature": "allowance(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Remaining ETHx a spender may pull from an owner."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send ETHx to another address. Amount in wei (18 decimals)."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xED65C5085a18Fa160Af0313E60dcc7905E944Dc7",
+    "name": "ETHx token (Arbitrum)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "ETHx balance on Arbitrum, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send ETHx on Arbitrum. Amount in wei. This is the bridged token; minting and redeeming happen on Ethereum."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0xc54B43eaF921A5194c7973A4d65E055E5a1453c2",
+    "name": "ETHx token (Optimism)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://github.com/stader-labs/ethx/blob/main/README.md",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "ETHx balance on Optimism, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send ETHx on Optimism. Amount in wei. This is the bridged token; minting and redeeming happen on Ethereum."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake ETH for ETHx",
+    "how": "StaderStakePoolsManager.deposit(receiver) with ETH as msg.value (on Ethereum mainnet). Check minDeposit and paused first."
+   },
+   {
+    "name": "unstake",
+    "description": "Redeem ETHx for ETH through a withdrawal request",
+    "how": "approve the UserWithdrawalManager for the ETHx amount, then requestWithdraw(ethXAmount, owner). Note the request id from the return value or getRequestIdsByUser."
+   },
+   {
+    "name": "claim",
+    "description": "Claim ETH from a finalized withdrawal request",
+    "how": "check userWithdrawRequests(requestId) until ethFinalized is above zero, then UserWithdrawalManager.claim(requestId)."
+   },
+   {
+    "name": "check-rate",
+    "description": "Read the current ETHx to ETH rate",
+    "how": "StaderStakePoolsManager.getExchangeRate(), or previewWithdraw(1e18) for the value of one ETHx"
+   }
+  ],
+  "risks": [
+   "Redeeming ETHx is not instant. A withdrawal request must be finalized by the protocol before the ETH can be claimed, and finalization depends on validator exits and vault liquidity.",
+   "The ETHx to ETH rate is set by the protocol's accounting and can fall as well as rise, for example after slashing or penalties.",
+   "The Ethereum contracts are upgradeable proxies. Stader can change their implementations, and admin roles can pause deposits and withdrawals.",
+   "Arbitrum and Optimism hold bridged ETHx. Minting and redeeming happen only on Ethereum, so moving ETHx to L2 means bridging it back before redeeming.",
+   "Stader is also running wind-down and migration on some older tokens (such as MaticX). Check the current status on the Stader docs before using a token other than ETHx."
+  ],
+  "notes": "Ethereum mainnet, Arbitrum and Optimism ETHx addresses come from the ETH Mainnet, Arbitrum and Optimism sections of the stader-labs/ethx README. The mainnet pool manager, withdrawal manager and ETHx token were checked on-chain (eth_getCode) and against Sourcify (exact match, EIP-1967 proxies). Function signatures come from the verified implementation ABIs; the Sourcify entry at the proxy address only shows the proxy ABI. The L2 token addresses did not return a Sourcify match, so they rest on the README and on eth_getCode. The README also lists Holesky testnet, Polygon, and legacy BSC and other chains that DefiLlama tags for Stader; they are not included here. The stake pool manager's deposit also has a (address,string) overload that takes a referral id; the (address) form is listed.",
+  "sources": [
+   "https://github.com/stader-labs/ethx/blob/main/README.md",
+   "https://github.com/stader-labs/ethx/blob/main/INTEGRATION.md",
+   "https://staderlabs.gitbook.io/ethereum/smart-contracts",
+   "https://staderlabs.gitbook.io/ethereum/ethx-integration",
+   "https://sourcify.dev/server/v2/contract/1/0xcf5EA1b38380f6aF39068375516Daf40Ed70D299?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/1/0x9F0491B32DBce587c50c4C43AB303b06478193A7?fields=abi,proxyResolution",
+   "https://sourcify.dev/server/v2/contract/1/0xA35b1B31Ce002FBF2058D22F30f95D405200A15b?fields=abi,proxyResolution",
+   "https://api.llama.fi/protocol/stader"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "stake-dao",
+  "name": "Stake DAO",
+  "category": "Yield Aggregator",
+  "description": "Stake DAO runs yield vaults that compound rewards for depositors. An agent can deposit USDC into the USDC V2 vault on Ethereum as an ERC-4626 vault, and can run batched router calls on Base and Arbitrum.",
+  "website": "https://stakedao.org",
+  "docs": "https://docs.stakedao.org",
+  "defillama": "https://defillama.com/protocol/stake-dao-yield",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x4b7D98a652C4ca87B3EAE4A64F7FF852de2Ef9B7",
+    "name": "STAKEDAO_VAULT_USDC_V2 (USDC yield vault)",
+    "role": "vault",
+    "proxy": null,
+    "source": "https://docs.stakedao.org/addresses",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit the underlying asset (USDC for this vault) and mint vault shares. Arguments: assets (smallest unit), onBehalf (address that receives the shares). Approve the vault for the asset first."
+     },
+     {
+      "signature": "mint(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint an exact number of vault shares by depositing the needed assets. Arguments: shares, onBehalf (receiver of the shares). Approve the vault for enough of the asset first."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of the underlying asset by burning shares. Arguments: assets, receiver, onBehalf (owner of the shares)."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem an exact number of shares for the underlying asset. Arguments: shares, receiver, onBehalf (owner of the shares)."
+     },
+     {
+      "signature": "asset()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the underlying asset token."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total assets the vault reports under management."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of this many assets would mint. Argument: assets."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets that redeeming this many shares would return. Argument: shares."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Assets worth a given number of shares. Argument: shares."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most assets an address can withdraw right now. Argument: owner address."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+    "name": "STAKEDAO_ROUTER",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.stakedao.org/addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+    "name": "STAKEDAO_ROUTER",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.stakedao.org/addresses",
+    "keyFunctions": [
+     {
+      "signature": "execute(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run a batch of encoded module calls through the router. Argument: array of encoded calls. The encoding is defined by the Stake DAO router modules, so build calls from the Stake DAO docs."
+     },
+     {
+      "signature": "getModule(uint8)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the module registered under a module id. Argument: module id."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+    "name": "STAKEDAO_ROUTER",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.stakedao.org/addresses",
+    "keyFunctions": [
+     {
+      "signature": "execute(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Run a batch of encoded module calls through the router. Argument: array of encoded calls. The encoding is defined by the Stake DAO router modules, so build calls from the Stake DAO docs."
+     },
+     {
+      "signature": "getModule(uint8)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the module registered under a module id. Argument: module id."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "deposit",
+    "description": "Deposit USDC into the USDC V2 vault",
+    "how": "approve the vault for USDC, then vault.deposit(assets, onBehalf) on Ethereum"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw USDC from the USDC V2 vault",
+    "how": "vault.redeem(shares, receiver, owner) or vault.withdraw(assets, receiver, owner); check maxWithdraw(owner) first"
+   },
+   {
+    "name": "check-position",
+    "description": "Read a position",
+    "how": "vault.balanceOf(owner) for shares, vault.convertToAssets(shares) for the USDC value"
+   }
+  ],
+  "risks": [
+   "Vaults invest in strategies, so the value can fall. Not guaranteed.",
+   "Stake DAO has had security incidents, including one reported in May 2026 on DefiLlama. Check the latest audits and incident reports before depositing.",
+   "The vault is curated and uses allocators and adapters. Its caps, adapters and fees can change.",
+   "Some vault functions are restricted to allocators or the owner."
+  ],
+  "notes": "Addresses come from the Stake DAO address page. The USDC V2 vault ABI is from Sourcify (verified). The Ethereum router has no verified ABI on Sourcify, so no key functions are listed for it; the same address has a verified ABI on Base and Arbitrum. Other Stake DAO vaults (USDC core, frxUSD vaults, and the Balancer and Curve reward vaults) are listed on the address page but were not checked on-chain, so they are omitted. Locker, depositor and gauge contracts are not included. DefiLlama lists 10 chains; only Ethereum, Base and Arbitrum are covered here.",
+  "sources": [
+   "https://docs.stakedao.org/addresses",
+   "https://api.llama.fi/protocol/stake-dao-yield",
+   "https://sourcify.dev/server/v2/contract/1/0x4b7D98a652C4ca87B3EAE4A64F7FF852de2Ef9B7",
+   "https://sourcify.dev/server/v2/contract/8453/0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+   "https://sourcify.dev/server/v2/contract/42161/0x0f542fA75c871EB1b93Ef881b73e46acF733392f"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "stakestone",
@@ -52144,6 +66102,150 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "sthype",
+  "name": "stHYPE",
+  "category": "Liquid Staking",
+  "description": "Liquid staking for HYPE on HyperEVM, run by Valantis. Deposit HYPE to mint stHYPE, a token that represents your stake and grows against HYPE as rewards accrue. Redeem stHYPE for HYPE instantly up to the available liquidity, or in a queued burn that is claimed later.",
+  "website": "https://app.valantis.xyz",
+  "docs": "https://docs.valantis.xyz/stakedhype",
+  "defillama": "https://defillama.com/protocol/sthype",
+  "chains": [
+   "hyperevm"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0xB96f07367e69e86d6e9C3F29215885104813eeAE",
+    "name": "OverseerV1 (stake and unstake entry point)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "mint(address,string)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake HYPE and mint stHYPE. Arguments: to (the address that receives stHYPE) and communityCode (a validator or frontend code string, or an empty string for none). Send the HYPE as msg.value. Returns the stHYPE minted, which is the same amount as the HYPE sent."
+     },
+     {
+      "signature": "mint(address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Stake HYPE with no community code. Argument: to (the address that receives stHYPE). Send the HYPE as msg.value."
+     },
+     {
+      "signature": "burnAndRedeemIfPossible(address,uint256,string)",
+      "kind": "write",
+      "payable": false,
+      "description": "Unstake stHYPE. Arguments: to (receives the HYPE), amount of stHYPE in wei, and communityCode (empty string for none). Approve the Overseer for the stHYPE amount first. Pays out up to maxRedeemable() instantly. The rest goes into a queued burn, and the returned burnID is used later with redeem. Reverts while redemptions are paused or a slash is pending."
+     },
+     {
+      "signature": "redeem(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the HYPE for a queued burn once it is redeemable. Argument: burnID. Sends the HYPE to the address set when the burn was created."
+     },
+     {
+      "signature": "redeemable(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a queued burn with the given burnID can be claimed with redeem."
+     },
+     {
+      "signature": "maxRedeemable()",
+      "kind": "read",
+      "payable": false,
+      "description": "HYPE that can be paid out instantly right now. A burn larger than this is only partly instant."
+     },
+     {
+      "signature": "pendingSlashExists()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when a slashing event is still being accounted for. Mint and redeem can be blocked while it is true."
+     }
+    ]
+   },
+   {
+    "chain": "hyperevm",
+    "chainId": 999,
+    "address": "0xfFaa4a3D97fE9107Cef8a3F48c069F577Ff76cC1",
+    "name": "stHYPE token",
+    "role": "token",
+    "proxy": true,
+    "source": "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve the OverseerV1 for an stHYPE amount in wei before calling burnAndRedeemIfPossible."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "stHYPE balance of an address, 18 decimals."
+     },
+     {
+      "signature": "allowance(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Remaining stHYPE a spender may pull from an owner."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send stHYPE. Amount in wei. The docs note that the token has a per-address transfer disable switch that the protocol can set."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stake",
+    "description": "Stake HYPE for stHYPE",
+    "how": "call OverseerV1.mint(receiver, communityCode) with HYPE as msg.value. Use an empty string as communityCode if you have no code. Check pendingSlashExists() first."
+   },
+   {
+    "name": "unstake-instant",
+    "description": "Unstake stHYPE and take the instant part of the HYPE now",
+    "how": "read maxRedeemable(); approve OverseerV1 for the stHYPE amount; call burnAndRedeemIfPossible(receiver, amount, \"\"). The instant part is paid at once. Save the returned burnID for any remainder."
+   },
+   {
+    "name": "claim-queued-unstake",
+    "description": "Claim the rest of an unstake once it is ready",
+    "how": "poll redeemable(burnID) until it returns true, then call OverseerV1.redeem(burnID)."
+   },
+   {
+    "name": "check-liquidity",
+    "description": "See how much HYPE can be unstaked instantly",
+    "how": "OverseerV1.maxRedeemable() returns the instant HYPE capacity in wei."
+   }
+  ],
+  "risks": [
+   "Unstaking is not always instant. Anything above maxRedeemable() waits in a queued burn that can take days to become redeemable, and the default pause window is 7 days.",
+   "Slashing: when a slash is pending, mint and redeem can be blocked until accounting catches up.",
+   "Redemptions and mints can be paused by roles on the Overseer. Pauses can last up to 14 days.",
+   "The stHYPE and Overseer contracts are upgradeable proxies. Valantis governance and roles can change them.",
+   "Community codes route stake to chosen validators. Pick a code only if you understand which validators it sends stake to."
+  ],
+  "notes": "Mainnet addresses (HyperEVM, chain id 999) come from the Valantis stHYPE docs page Contract Addresses. The stHYPE proxy and the OverseerV1 proxy were confirmed with eth_getCode on rpc.hyperliquid.xyz/evm. The stHYPE ABI comes from its verified Sourcify entry. The Overseer has no verified Sourcify entry, so its function list was checked by reading the EIP-1967 implementation slot and confirming each selector appears in the implementation bytecode. Selectors confirmed present: mint(address,string), mint(address), mint(address,uint256), burnAndRedeemIfPossible(address,uint256,string), redeem(uint256), redeemable(uint256), maxRedeemable(), pendingSlashExists(). The integration page is inconsistent on the community code type: its signature line shows uint256, while its burn call and example use string. Both mint variants exist in the bytecode, so confirm the intended one before calling mint with a code. The wstHYPE proxy (0x94e8396e0869c9F2200760aF0621aFd240E1CF38) is also on HyperEVM and is not listed here because its ABI was not verified. wstHYPE is a wrapped form of stHYPE that the docs say is the basis for the HyperCore token. Testnet addresses are not included.",
+  "sources": [
+   "https://docs.valantis.xyz/stakedhype/integrate/contract-addresses.md",
+   "https://docs.valantis.xyz/stakedhype/integrate.md",
+   "https://docs.valantis.xyz/stakedhype.md",
+   "https://docs.valantis.xyz/llms.txt",
+   "https://sourcify.dev/server/v2/contract/999/0xfFaa4a3D97fE9107Cef8a3F48c069F577Ff76cC1?fields=abi,proxyResolution",
+   "https://api.llama.fi/protocol/sthype"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "stkesol-by-sol-strategies",
   "name": "STKESOL by SOL Strategies",
   "category": "Liquid Staking",
@@ -52610,6 +66712,376 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.trongrid.io/wallet/triggerconstantcontract"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "symbiotic",
+  "name": "Symbiotic",
+  "category": "Restaking",
+  "description": "Symbiotic is a shared-security and collateral protocol. Vaults hold a collateral token, accept deposits, and let depositors withdraw or claim after the epoch passes. The VaultFactory creates vaults. Networks and operators use the registry and middleware contracts to opt in.",
+  "website": "https://symbiotic.fi",
+  "docs": "https://docs.symbiotic.fi",
+  "defillama": "https://defillama.com/protocol/symbiotic",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xAEb6bdd95c502390db8f52c8909F703E9Af6a346",
+    "name": "VaultFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": [
+     {
+      "signature": "create(uint64,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create a new vault. Arguments: version (vault version number from lastVersion), owner (address that owns the vault), data (ABI-encoded initialization parameters for that version, including the collateral token). Returns the new vault address."
+     },
+     {
+      "signature": "lastVersion()",
+      "kind": "read",
+      "payable": false,
+      "description": "Latest vault version that can be created."
+     },
+     {
+      "signature": "implementation(uint64)",
+      "kind": "read",
+      "payable": false,
+      "description": "Implementation address for a vault version. Argument: version."
+     },
+     {
+      "signature": "isEntity(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when an address is a vault created by this factory."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xC773b1011461e7314CF05f97d95aa8e92C1Fd8aA",
+    "name": "NetworkRegistry",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": [
+     {
+      "signature": "registerNetwork()",
+      "kind": "write",
+      "payable": false,
+      "description": "Register the calling address as a network. Takes no arguments."
+     },
+     {
+      "signature": "isEntity(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when an address is a registered network."
+     },
+     {
+      "signature": "totalEntities()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of registered networks."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xD7dC9B366c027743D90761F71858BCa83C6899Ad",
+    "name": "NetworkMiddlewareService",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": [
+     {
+      "signature": "setMiddleware(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Set the middleware contract for the calling network. Argument: middleware address."
+     },
+     {
+      "signature": "middleware(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Middleware contract of a network. Argument: network address."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x788823C9579A049D986eB76718bC758C0998594a",
+    "name": "AdapterRegistry",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x9983edCD02f57b8b94bD8dE9D18E614dFB964d6D",
+    "name": "ProtocolFeeRegistry",
+    "role": "registry",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x6f80fd397120164e44d23B9334910C8dE41Ce4ce",
+    "name": "WithdrawalQueueFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xB5eFf01403C0dD3aDa1010919791d6EB82F6a84C",
+    "name": "UniversalDelegatorFactory",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.symbiotic.fi/deployments",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "deposit-to-vault",
+    "description": "Deposit the collateral token into a vault",
+    "how": "approve the vault to spend the collateral token, then Vault.deposit(onBehalfOf, amount); returns the deposited amount and minted active shares"
+   },
+   {
+    "name": "withdraw-from-vault",
+    "description": "Start a withdrawal",
+    "how": "Vault.withdraw(claimer, amount) or Vault.redeem(claimer, shares); the collateral becomes claimable after the next epoch"
+   },
+   {
+    "name": "claim-withdrawal",
+    "description": "Claim collateral after an epoch ends",
+    "how": "Vault.claim(recipient, epoch) for one epoch, or Vault.claimBatch(recipient, epochs[]) for several. Check the withdrawal shares and epoch first"
+   },
+   {
+    "name": "find-vaults",
+    "description": "Find vaults and their collateral",
+    "how": "vault addresses are not in this registry; use VaultFactory.isEntity(address) to check an address, and the Symbiotic app or subgraph to list vaults"
+   }
+  ],
+  "risks": [
+   "Withdrawals are not instant. They become claimable only after the epoch passes, so funds are locked for at least one epoch.",
+   "Collateral can be slashed by networks and operators that the vault delegates to. Read the vault's delegator and slasher settings before depositing.",
+   "Each vault is a separate contract with its own collateral token, owner and fee settings. Check the vault owner and the collateral token address for every vault you use.",
+   "The vault interface is in the symbioticfi/core repo at commit 83a3a9ab8febe868896780a68345dbf820d843ff. The deployed vault implementations change with versions, so use lastVersion and implementation to pick the right one."
+  ],
+  "notes": "All seven core contracts were taken from the Symbiotic deployments page, which links each one to a pinned GitHub source file in symbioticfi/core. All seven have code on Ethereum and VaultFactory, NetworkRegistry and NetworkMiddlewareService were checked against their verified ABIs on Sourcify. Individual vault addresses are not in this entry because each vault is a separate contract; the action list covers the vault interface from IVault.sol. OperatorRegistry, MetadataService, OptInService and the staker reward contracts were not on the deployments page, so they are not listed.",
+  "sources": [
+   "https://docs.symbiotic.fi/deployments",
+   "https://github.com/symbioticfi/core/blob/83a3a9ab8febe868896780a68345dbf820d843ff/src/contracts/VaultFactory.sol",
+   "https://raw.githubusercontent.com/symbioticfi/core/83a3a9ab8febe868896780a68345dbf820d843ff/src/interfaces/vault/IVault.sol",
+   "https://docs.symbiotic.fi",
+   "https://api.llama.fi/protocol/symbiotic",
+   "https://defillama.com/protocol/symbiotic",
+   "https://sourcify.dev/server/v2/contract/1/0xAEb6bdd95c502390db8f52c8909F703E9Af6a346"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "tbtc",
+  "name": "tBTC",
+  "category": "Bitcoin Bridge",
+  "description": "tBTC v2 is an ERC-20 token on Ethereum, fully backed by Bitcoin held by threshold-controlled wallets. An agent can hold and transfer tBTC on Ethereum, mint tBTC from a Bitcoin deposit that has been revealed to the Bridge, and unmint or redeem tBTC back to Bitcoin.",
+  "website": "https://threshold.network",
+  "docs": "https://docs.threshold.network",
+  "defillama": "https://defillama.com/protocol/tbtc",
+  "chains": [
+   "ethereum",
+   "bitcoin"
+  ],
+  "vm": "mixed",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x18084fbA666a33d37592fA2633fD49a74DD93a88",
+    "name": "TBTC v2 token",
+    "role": "token",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTC.json",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender for a tBTC amount in its smallest unit (18 decimals). Approve TBTCVault before unmint or unmintAndRedeem."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "tBTC balance of an address, 18 decimals."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Send tBTC. Amount in wei (18 decimals)."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn tBTC held by the caller. This does not release Bitcoin. To get BTC back, use TBTCVault.unmintAndRedeem."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x9C070027cdC9dc8F82416B2e5314E11DFb4FE3CD",
+    "name": "TBTCVault",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTCVault.json",
+    "keyFunctions": [
+     {
+      "signature": "mint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint tBTC from your Bank balance. Argument: amount in tBTC wei, a multiple of the satoshi multiplier (10^10) to avoid dust. The vault takes amount divided by 10^10 satoshis from your Bank balance and mints the same amount of tBTC to you. Requires the vault allowance on the Bank balance."
+     },
+     {
+      "signature": "unmint(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn tBTC and return the value to your Bank balance (no Bitcoin is sent). Argument: amount in tBTC wei. Approve TBTCVault for the amount first."
+     },
+     {
+      "signature": "unmintAndRedeem(uint256,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn tBTC and request a redemption to Bitcoin. Arguments: amount in tBTC wei and redemptionData (the encoded wallet, Bitcoin output script and other data the Bridge expects). Approve TBTCVault for the amount first. The Bitcoin payout is made later by the wallet."
+     },
+     {
+      "signature": "isOptimisticMintingPaused()",
+      "kind": "read",
+      "payable": false,
+      "description": "True when optimistic minting is paused by a guardian. Check it before expecting a fast mint."
+     },
+     {
+      "signature": "optimisticMintingDebt(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Outstanding optimistic minting debt for an address. Argument: the depositor address."
+     },
+     {
+      "signature": "optimisticMintingDelay()",
+      "kind": "read",
+      "payable": false,
+      "description": "Seconds a requested optimistic mint waits before it can be finalized."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x5e4861a80B55f035D899f66772117F00FA0E8e7B",
+    "name": "Bridge (proxy)",
+    "role": "bridge",
+    "proxy": true,
+    "source": "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/Bridge.json",
+    "keyFunctions": [
+     {
+      "signature": "revealDeposit((bytes4,bytes,bytes,bytes4),(uint32,bytes8,bytes20,bytes20,bytes4,address))",
+      "kind": "write",
+      "payable": false,
+      "description": "Reveal a Bitcoin deposit to the Bridge so the wallet can sweep it into tBTC. Arguments: fundingTx (version, inputVector, outputVector, locktime, as taken from the Bitcoin transaction) and reveal (fundingOutputIndex, blindingFactor, walletPubKeyHash, refundPubKeyHash, refundLocktime, and vault, which is the TBTCVault address to mint into). The Bitcoin transaction must already be confirmed, and the reveal must happen before the refund locktime."
+     },
+     {
+      "signature": "requestRedemption(bytes20,(bytes32,uint32,uint64),bytes,uint64)",
+      "kind": "write",
+      "payable": false,
+      "description": "Request a redemption of tBTC to a Bitcoin output script. Arguments: wallet pubkey hash, the wallet main UTXO (tx hash, output index, value), redeemerOutputScript, and amount in satoshis. Usually called through TBTCVault.unmintAndRedeem instead."
+     },
+     {
+      "signature": "redemptionParameters()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current redemption settings such as the request timeout and minimum amount. Read it before sizing a redemption."
+     },
+     {
+      "signature": "activeWalletPubKeyHash()",
+      "kind": "read",
+      "payable": false,
+      "description": "The pubkey hash of the wallet currently taking new deposits."
+     },
+     {
+      "signature": "liveWalletsCount()",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of live wallets holding BTC for the system."
+     },
+     {
+      "signature": "isVaultTrusted(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True when the Bridge trusts a vault contract to receive minted balance. Check it for the TBTCVault address before using a custom vault."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "hold-transfer-tbtc",
+    "description": "Hold and transfer tBTC on Ethereum",
+    "how": "ERC-20 calls on 0x18084fbA666a33d37592fA2633fD49a74DD93a88: balanceOf, transfer, approve. Amounts are 18 decimals."
+   },
+   {
+    "name": "mint-tbtc-from-bitcoin",
+    "description": "Mint tBTC from a Bitcoin deposit",
+    "how": "send BTC to the deposit address the tBTC app or the tBTC docs give for your Ethereum address (a deposit with a refund locktime). Once the deposit is confirmed and revealed to the Bridge (revealDeposit), the wallet sweeps it and the Bank balance is credited. Then call TBTCVault.mint(amount) with amount a multiple of 10^10 wei. Check isOptimisticMintingPaused() first."
+   },
+   {
+    "name": "redeem-tbtc-to-bitcoin",
+    "description": "Redeem tBTC back to BTC",
+    "how": "approve TBTCVault for the tBTC amount, then call unmintAndRedeem(amount, redemptionData) with redemptionData encoding the Bitcoin output script. The wallet pays the BTC out later; the payout is not instant."
+   },
+   {
+    "name": "unmint-to-bank",
+    "description": "Move tBTC back to the Bank balance without a Bitcoin payout",
+    "how": "approve TBTCVault, then unmint(amount)."
+   }
+  ],
+  "risks": [
+   "Minting and redeeming depend on Bitcoin confirmations and on the threshold wallets. Bitcoin deposits can take hours before tBTC is minted, and BTC payouts take hours too.",
+   "Bitcoin deposits must be revealed before their refund locktime or they become refundable to the depositor. Reveal them in time.",
+   "tBTC is backed by BTC held in threshold-controlled wallets. A wallet failure, a fraud challenge, or a slashing event can pause or delay redemptions.",
+   "Optimistic minting can be paused by guardians. While paused, a deposit may wait for the full sweep before tBTC is minted.",
+   "The Bridge and related contracts are upgradeable proxies controlled by Threshold governance, and the Bridge has a governance delay for parameter changes."
+  ],
+  "notes": "Mainnet addresses come from the official tbtc-v2 deployment files on GitHub (solidity/deployments/mainnet). The TBTC token, TBTCVault and Bridge were confirmed with eth_getCode on Ethereum. The Bridge is an EIP-1967 proxy; its current implementation (0xFf889B9C66c41ec7943AcD362177c381995A95A7) was read from the proxy storage slot and matches Sourcify, so the ABI for the listed functions comes from that implementation. The TBTC token and TBTCVault have verified Sourcify entries. The Bitcoin side (wallets, deposit addresses, and the redemption payout) is not an EVM contract, so it is described in the actions only. The Bank contract (0x65Fbae61ad2C8836fFbFB502A0dA41b0789D9Fc6) holds the Bank balances used by TBTCVault.mint and was not added as a contract entry. VendingMachineV3 (0x7570a2350183b4BdF7CA74faD3Fc19048E6437e6) converts legacy tBTC v1 into tBTC v2 and is not listed here because it is for v1 holders only. The DefiLlama chain list includes Bitcoin, which is covered in the actions and risks, not in the contract list. Deposit flow details are approximate; check the tBTC docs for the exact reveal fields before building a mint flow.",
+  "sources": [
+   "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTC.json",
+   "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/TBTCVault.json",
+   "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/Bridge.json",
+   "https://raw.githubusercontent.com/keep-network/tbtc-v2/main/solidity/deployments/mainnet/VendingMachineV3.json",
+   "https://github.com/keep-network/tbtc-v2/tree/main/solidity/deployments/mainnet",
+   "https://sourcify.dev/server/v2/contract/1/0x5e4861a80B55f035D899f66772117F00FA0E8e7B?fields=abi,proxyResolution",
+   "https://api.llama.fi/protocol/tbtc"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "tether",
@@ -53213,6 +67685,70 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-24"
  },
  {
+  "slug": "theo",
+  "name": "Theo Network (thUSD and thBILL)",
+  "category": "RWA",
+  "description": "Yield-bearing stablecoin thUSD, backed by thBILL (tokenized U.S. Treasury exposure) and a hedged physical-gold carry strategy. Holders can stake thUSD into sthUSD to receive the yield. An agent can hold thUSD, or stake and unstake it through sthUSD.",
+  "website": "https://app.theo.xyz",
+  "docs": "https://docs.theo.xyz",
+  "defillama": "https://defillama.com/protocol/theo-network-thusd",
+  "chains": [
+   "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xa3fE5c7596024E6811E14F029937D5bd8Ae485b3",
+    "name": "thUSD",
+    "role": "token",
+    "proxy": true,
+    "source": "https://docs.theo.xyz/resources/addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xA808Bc9775cb41c52C7842f8b50427fE7A770326",
+    "name": "sthUSD (staked thUSD)",
+    "role": "staking",
+    "proxy": true,
+    "source": "https://docs.theo.xyz/developers/deployed-addresses.md",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "hold",
+    "description": "Hold thUSD",
+    "how": "read thUSD balances with balanceOf on 0xa3fE5c7596024E6811E14F029937D5bd8Ae485b3 on Ethereum"
+   },
+   {
+    "name": "stake",
+    "description": "Stake thUSD into sthUSD to earn yield",
+    "how": "approve sthUSD (0xA808Bc9775cb41c52C7842f8b50427fE7A770326) for the thUSD amount, then call its deposit function. The sthUSD ABI could not be verified, so confirm the function and its arguments on Etherscan before sending."
+   }
+  ],
+  "risks": [
+   "Both contracts are ERC-1967 proxies, so the implementation can be upgraded. Theo can change the code behind these addresses.",
+   "The backing includes a physical-gold carry strategy and Treasury exposure through thBILL. Yield and peg depend on those strategies and on custody and redemption.",
+   "A different project called Tharwa uses thUSD and sthUSD names with different contracts. Do not use Tharwa addresses for Theo.",
+   "Neither contract's ABI was verified on Sourcify, so no function signatures are listed."
+  ],
+  "notes": "thUSD and sthUSD addresses come from Theo's official deployed addresses pages (docs.theo.xyz/resources/addresses and docs.theo.xyz/developers/deployed-addresses.md). The docs site returned HTTP 403 to my fetch tool, so the addresses were taken from search excerpts of those pages and cross-checked against the Theo Trust Center (trust.theo.xyz), which shows the same sthUSD address. Both addresses have code on Ethereum (eth_getCode returns a short proxy). thBILL's Ethereum address was not found in the sources and is left out. The DefiLlama entry is theo-network-thusd, which covers thUSD. Check the docs for the thBILL address and the sthUSD function list.",
+  "sources": [
+   "https://docs.theo.xyz/resources/addresses",
+   "https://docs.theo.xyz/developers/deployed-addresses.md",
+   "https://docs.theo.xyz/products/thusd.md",
+   "https://trust.theo.xyz",
+   "https://api.llama.fi/protocol/theo-network-thusd"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "turbos",
   "name": "Turbos Finance",
   "category": "Dexs",
@@ -53470,6 +68006,694 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://blog.verichains.io/p/multiple-sui-projects-previously"
   ],
   "researchedAt": "2026-11-24"
+ },
+ {
+  "slug": "tydro",
+  "name": "Tydro on Ink",
+  "category": "Lending",
+  "description": "Aave V3 based lending market on Ink. Supply assets to earn interest, borrow against collateral at variable rate, repay, and withdraw. A health factor below 1 makes a position liquidatable.",
+  "website": "https://tydro.com",
+  "docs": "https://docs.tydro.com",
+  "defillama": "https://defillama.com/protocol/tydro",
+  "chains": [
+   "ink"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ink",
+    "chainId": 57073,
+    "address": "0x2816cf15F6d2A220E789aA011D5EE4eB6c47FEbA",
+    "name": "Pool (main market)",
+    "role": "pool",
+    "proxy": true,
+    "source": "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "supply(address,uint256,address,uint16)",
+      "kind": "write",
+      "payable": false,
+      "description": "Supply an asset and receive aTokens. Arguments: asset, amount in the token's smallest unit, onBehalfOf, referralCode (use 0). Approve the Pool for the amount first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a supplied asset. Arguments: asset, amount (type(uint256).max for the full balance), to. Reverts if the health factor would drop below 1 while there is debt."
+     },
+     {
+      "signature": "borrow(address,uint256,uint256,uint16,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow an asset against collateral. Arguments: asset, amount, interestRateMode (must be 2, variable rate, the only option), referralCode (use 0), onBehalfOf. Check getUserAccountData first."
+     },
+     {
+      "signature": "repay(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay variable debt. Arguments: asset, amount (type(uint256).max to repay the full debt), interestRateMode (2), onBehalfOf. Approve the Pool for the amount first."
+     },
+     {
+      "signature": "setUserUseReserveAsCollateral(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Enable or disable a supplied asset as collateral. Disabling reverts if it would push the health factor below the liquidation threshold."
+     },
+     {
+      "signature": "setUserEMode(uint8)",
+      "kind": "write",
+      "payable": false,
+      "description": "Switch to an efficiency mode category (higher borrowing power for correlated assets). Argument: category id, 0 for none."
+     },
+     {
+      "signature": "getUserAccountData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns totalCollateralBase, totalDebtBase, availableBorrowsBase, currentLiquidationThreshold, ltv, healthFactor. Base values use the oracle base currency, usually USD with 8 decimals. healthFactor has 18 decimals."
+     },
+     {
+      "signature": "getReserveData(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Full reserve data for an asset, including the aToken and debt token addresses and the current rates."
+     },
+     {
+      "signature": "getReservesList()",
+      "kind": "read",
+      "payable": false,
+      "description": "List of assets that have reserves in the Pool."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "supply",
+    "description": "Deposit an asset to earn interest",
+    "how": "approve the Pool for the amount, then Pool.supply(asset, amount, onBehalfOf, 0)"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw a supplied asset",
+    "how": "Pool.withdraw(asset, amount, to); pass type(uint256).max to withdraw everything"
+   },
+   {
+    "name": "borrow",
+    "description": "Borrow against collateral",
+    "how": "check getUserAccountData(user).healthFactor, then Pool.borrow(asset, amount, 2, 0, onBehalfOf)"
+   },
+   {
+    "name": "repay",
+    "description": "Repay variable debt",
+    "how": "approve the Pool for the amount, then Pool.repay(asset, amount, 2, onBehalfOf)"
+   },
+   {
+    "name": "toggle-collateral",
+    "description": "Enable or disable a supplied asset as collateral",
+    "how": "Pool.setUserUseReserveAsCollateral(asset, true or false)"
+   },
+   {
+    "name": "check-position",
+    "description": "Read collateral, debt and health factor",
+    "how": "Pool.getUserAccountData(user); a healthFactor below 1e18 means liquidatable"
+   }
+  ],
+  "risks": [
+   "Positions can be liquidated when the health factor falls below 1. Keep a margin and check it after each borrow or price move.",
+   "Only variable rate borrowing (mode 2) is available through the Pool.",
+   "Tydro markets are governed. Governance and its roles can change reserve settings, freeze reserves, or pause the Pool.",
+   "The Pool is an upgradeable proxy, so its logic can change.",
+   "Prices come from TydroOracle. Oracle problems affect borrowing limits and liquidations."
+  ],
+  "notes": "Ink only (chain id 57073). Addresses come from the official contract-addresses page in Tydro's docs. The Pool address answered eth_getCode on Ink, and its EIP-1967 implementation slot is set, so it is a proxy. No verified ABI was found on Sourcify, so the signatures come from the Pool docs page (the Aave V3 interface). The docs also list an L2Pool at 0x2aB3580a805fB10CbAd567212C70e26C1B6769eC with calldata-compressed versions of supply, withdraw, borrow and repay (bytes32 arguments) and an L2Encoder at 0x988B5d3863bdEE83339Be41cD31344Dfd9FD197c for packing them. These are not listed as callable contracts here because the way L2Pool is addressed was not confirmed. Other Tydro contracts (data provider, PoolAddressesProvider, ACL manager) are on the same official page.",
+  "sources": [
+   "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/contract-addresses.md",
+   "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/pool.md",
+   "https://docs.tydro.com/vii.-developers/developer-overview/smart-contracts/l2-pool.md",
+   "https://docs.tydro.com/llms.txt",
+   "https://rpc-gel.inkonchain.com",
+   "https://api.llama.fi/protocol/tydro"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "uncx",
+  "name": "UNCX Network V2",
+  "category": "Token Locker",
+  "description": "UNCX Network locks tokens and LP tokens for a set time so the team or the holder cannot withdraw early. An agent can lock LP tokens with lockLPToken, read a user's locks, extend or split a lock, and withdraw after the unlock date.",
+  "website": "https://uncx.network",
+  "docs": "https://docs.uncx.network",
+  "defillama": "https://defillama.com/protocol/uncx-network-v2",
+  "chains": [
+   "ethereum",
+   "base",
+   "bsc",
+   "arbitrum",
+   "polygon",
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x59d7D55DdC58494FbBbca29904f108ece82Ac7FB",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xc4E637D37113192F4F1F060DaEbD7758De7F4131",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x7229247bD5cf29FA9B0764Aa1568732be024084b",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x63F4B2C082B1E0bbA38874567E053800379bF8D7",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   },
+   {
+    "chain": "polygon",
+    "chainId": 137,
+    "address": "0x939d71ADe0Bf94d3F8cf578413bF2a2f248BF58b",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x07DD74C2dF2bC4eB04cf8eDb2F695AA79Ba590Eb",
+    "name": "LockerV2 (LP locker)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "lockLPToken(address,uint256,uint256,address,bool,address,uint16)",
+      "kind": "write",
+      "payable": true,
+      "description": "Lock tokens (LP tokens for Uniswap V2 style pairs) until an unlock date. Arguments: token address, amount in its smallest unit, unlock date (unix seconds), referral address (zero for none), feeInEth (true to pay the fee in the chain's native coin sent as value, false to pay in the UNCX fee token), withdrawer (the address allowed to withdraw), countryCode (uint16, 0 for none). Approve the locker for the amount first. Fee amounts are in gFees()."
+     },
+     {
+      "signature": "withdraw(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw tokens from a lock after its unlock date. Arguments: lockId, amount to withdraw. "
+     },
+     {
+      "signature": "incrementLock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Add more tokens to an existing lock. Arguments: lockId, amount. Approve the locker for the amount first."
+     },
+     {
+      "signature": "relock(uint256,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Extend a lock to a new unlock date. Arguments: lockId, new unlock date (unix seconds)."
+     },
+     {
+      "signature": "splitLock(uint256,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Split part of a lock into a new lock. Arguments: lockId, amount to move. Fee rules apply; see gFees()."
+     },
+     {
+      "signature": "transferLockOwnership(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer a lock to a new owner. Arguments: lockId, new owner address."
+     },
+     {
+      "signature": "getNumLocksForToken(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of locks for a token (LP token) address."
+     },
+     {
+      "signature": "getUserNumLocksForToken(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of a user's locks for a given token. Arguments: user, token."
+     },
+     {
+      "signature": "getUserLockForTokenAtIndex(address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "A user's lock for a token by index. Arguments: user, token, index. Returns the lock record."
+     },
+     {
+      "signature": "getUserNumLockedTokens(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of different tokens a user has locked."
+     },
+     {
+      "signature": "getUserLockedTokenAtIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Token address of a user's locked token by index. Arguments: user, index."
+     },
+     {
+      "signature": "gFees()",
+      "kind": "read",
+      "payable": false,
+      "description": "Current fee settings of the locker (fee amounts and fee token data). Read before locking."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "lock-lp",
+    "description": "Lock LP tokens until a date",
+    "how": "approve the locker for the LP amount, read gFees(), then lockLPToken(lpToken, amount, unlockDate, referral, feeInEth, withdrawer, countryCode) with the native fee as value when feeInEth is true"
+   },
+   {
+    "name": "withdraw-lock",
+    "description": "Withdraw a lock after its unlock date",
+    "how": "withdraw(lockId, amount) from the withdrawer address; find lockIds with getUserLockForTokenAtIndex"
+   },
+   {
+    "name": "extend-lock",
+    "description": "Extend a lock",
+    "how": "relock(lockId, newUnlockDate) with the new unlock date in unix seconds"
+   },
+   {
+    "name": "check-locks",
+    "description": "List a user's locks",
+    "how": "getUserNumLockedTokens(user), then getUserLockedTokenAtIndex and getUserNumLocksForToken per token"
+   }
+  ],
+  "risks": [
+   "Locked tokens cannot be withdrawn before the unlock date, and relocking is one way for the owner to lengthen it. Confirm the unlock date and withdrawer before paying the fee.",
+   "The locker contracts have owner-only functions (setFees, setMigrator, setDev, transferOwnership) that can change fees or where migrations go. The owner is an admin key, so check the owner before trusting the lock.",
+   "The lockers are built for Uniswap V2 style LP tokens. Locking an arbitrary token may not match the locker's assumptions."
+  ],
+  "notes": "LockerV2 addresses come from the latest deployments list in the official uncx-network/liquidity-locker-univ2-contracts repo README. All six listed have code on their chains, and the ABI for each is verified on Sourcify with the same function set. Optimism (0x5923c3911d9424F7725CAd33Ed176A6b885484D6) and Telos and IOTA EVM lockers in the same README are not listed. The README covers liquidity (LP) lockers only. The UNCX Network V2 token lockers and the vesting contracts that DefiLlama tracks were not found in an official source with a usable address, so they are not included. The README was dated April and June 2024, so a current check on each chain's explorer is advised before use.",
+  "sources": [
+   "https://github.com/uncx-network/liquidity-locker-univ2-contracts/blob/master/README.md",
+   "https://raw.githubusercontent.com/uncx-network/liquidity-locker-univ2-contracts/master/README.md",
+   "https://docs.uncx.network",
+   "https://api.llama.fi/protocol/uncx-network-v2",
+   "https://defillama.com/protocol/uncx-network-v2",
+   "https://sourcify.dev/server/v2/contract/1/0x59d7D55DdC58494FbBbca29904f108ece82Ac7FB"
+  ],
+  "researchedAt": "2026-11-28"
  },
  {
   "slug": "uniswap",
@@ -58596,6 +73820,163 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "usd-ai",
+  "name": "USD.AI",
+  "category": "RWA",
+  "description": "USD.AI issues USDai, a stablecoin backed by PYUSD, and sUSDai, its yield token backed by GPU-collateralized loans. An agent can mint or redeem USDai, stake USDai into sUSDai, and request and claim sUSDai redemptions on Arbitrum.",
+  "website": "https://usd.ai",
+  "docs": "https://docs.usd.ai",
+  "defillama": "https://defillama.com/protocol/usd-ai",
+  "chains": [
+   "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF",
+    "name": "USDai",
+    "role": "token",
+    "proxy": true,
+    "source": "https://docs.usd.ai/technical-overview/contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Mint USDai by depositing a supported stablecoin (PYUSD per the docs). Arguments: depositToken (the token address), depositAmount in its smallest unit, usdaiAmountMinimum (the call reverts below this USDai amount), recipient. Approve USDai to spend depositAmount of the deposit token first."
+     },
+     {
+      "signature": "withdraw(address,uint256,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Burn USDai and receive a supported stablecoin. Arguments: withdrawToken, usdaiAmount to burn, withdrawAmountMinimum (revert protection), recipient."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "USDai balance of an address, in 18 decimals."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Standard ERC-20 approval. Approve the spender before deposit or stake calls that pull USDai."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x0B2b2B2076d95dda7817e785989fE353fe955ef9",
+    "name": "sUSDai (staked USDai)",
+    "role": "vault",
+    "proxy": true,
+    "source": "https://docs.usd.ai/technical-overview/contract-addresses.md",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Stake USDai and receive sUSDai shares. Arguments: amount of USDai in its smallest unit, receiver of the shares. Approve sUSDai to spend the USDai first. Use previewDeposit first to see the shares."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares that a deposit of this many USDai would mint."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "USDai value of a number of sUSDai shares."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total USDai assets backing sUSDai."
+     },
+     {
+      "signature": "maxRedeem(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Maximum shares the controller can redeem right now."
+     },
+     {
+      "signature": "requestRedeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Start an asynchronous redemption. Arguments: shares to redeem, controller (the address that can claim the redemption), owner (the address whose shares are used). The shares are queued, not paid out immediately."
+     },
+     {
+      "signature": "pendingRedeemRequest(uint256,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares still waiting in a redemption request, by redemption id and controller."
+     },
+     {
+      "signature": "claimableRedeemRequest(uint256,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares in a redemption request that are ready to claim now, by redemption id and controller."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim a serviced redemption. Arguments: shares to claim, receiver of the USDai, controller. Check claimableRedeemRequest first; this reverts if nothing is ready."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "mint-usdai",
+    "description": "Deposit a supported stablecoin to mint USDai",
+    "how": "approve the deposit token to USDai, then USDai.deposit(depositToken, amount, minUsdai, recipient)"
+   },
+   {
+    "name": "redeem-usdai",
+    "description": "Burn USDai for a supported stablecoin",
+    "how": "USDai.withdraw(withdrawToken, usdaiAmount, minOut, recipient)"
+   },
+   {
+    "name": "stake-susdai",
+    "description": "Stake USDai to earn sUSDai yield",
+    "how": "approve USDai to sUSDai, then sUSDai.deposit(usdaiAmount, receiver)"
+   },
+   {
+    "name": "unstake-susdai",
+    "description": "Withdraw staked USDai (asynchronous)",
+    "how": "sUSDai.requestRedeem(shares, controller, owner), wait until claimableRedeemRequest shows shares, then sUSDai.redeem(shares, receiver, controller)"
+   }
+  ],
+  "risks": [
+   "sUSDai redemption is asynchronous. A request is queued and can only be claimed after it is serviced, so funds are not available right away.",
+   "USDai and sUSDai are upgradeable ERC-1967 proxies. Implementations can change, and the contracts have pause and role-based admin functions.",
+   "Yield comes from GPU-backed loans. Borrower default, collateral loss and liquidation can reduce returns.",
+   "The docs describe USDai as backed by PYUSD. Peg and reserve risk apply to the stablecoin."
+  ],
+  "notes": "Arbitrum addresses come from USD.AI's official contract addresses page. Both token contracts were confirmed on Arbitrum with code, and their implementation ABIs were read from the ERC-1967 proxy slot and verified on Sourcify. The same addresses are used as OFT tokens on Ethereum, Base and Plasma, and Solana uses NTT and OFT mints; those are not listed here. The Arbitrum Loan Router (0x0C2ED170F2bB1DF1a44292Ad621B577b3C9597D1) and the Price Oracle are also on the page and have code, but they are borrower-side contracts and are not included. The deposit token address for PYUSD is not listed here; read it from the docs before minting.",
+  "sources": [
+   "https://docs.usd.ai/technical-overview/contract-addresses.md",
+   "https://docs.usd.ai",
+   "https://docs.usd.ai/llms.txt",
+   "https://docs.usd.ai/usdai/usd.ai-docs.md",
+   "https://api.llama.fi/protocol/usd-ai",
+   "https://defillama.com/protocol/usd-ai",
+   "https://sourcify.dev/server/v2/contract/42161/0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF",
+   "https://sourcify.dev/server/v2/contract/42161/0x0B2b2B2076d95dda7817e785989fE353fe955ef9"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "usdd",
   "name": "USDD",
   "category": "CDP",
@@ -61743,6 +77124,761 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "vfat",
+  "name": "vfat.io Sickle",
+  "category": "Yield Aggregator",
+  "description": "Smart-wallet farm manager. Each user gets a Sickle wallet (one per address) that holds LP tokens and farm positions, and strategy contracts deposit, harvest, compound and withdraw for them across DEX farms (MasterChef style staking and position NFTs). An agent deposits by approving its predicted Sickle address and calling a strategy.",
+  "website": "https://vfat.io",
+  "docs": "https://github.com/vfat-io/sickle-public",
+  "defillama": "https://defillama.com/protocol/vfat",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "bsc",
+   "avalanche",
+   "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95",
+    "name": "SickleFactory (ethereum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/pancakev3.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xa6002cE302caDF7f6658b35eaCdb1Ab408636430",
+    "name": "FarmStrategy, LP tokens (ethereum)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0xa6002cE302caDF7f6658b35eaCdb1Ab408636430?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+     },
+     {
+      "signature": "withdraw((address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+     },
+     {
+      "signature": "harvest((address[],address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+     },
+     {
+      "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+     },
+     {
+      "signature": "connectorRegistry()",
+      "kind": "read",
+      "payable": false,
+      "description": "ConnectorRegistry that maps farms to protocol connectors."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xd6B71D2DBdafD0F87E6E91bcC5DbF023424f5A5b",
+    "name": "NftFarmStrategy, position NFTs (ethereum)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/1/0xd6B71D2DBdafD0F87E6E91bcC5DbF023424f5A5b?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+     },
+     {
+      "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x71D234A3e1dfC161cc1d081E6496e76627baAc31",
+    "name": "SickleFactory (base)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/base_pancakev3.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x9b381108Ef12A138a5b7cF231Fbbef4f20e72306",
+    "name": "FarmStrategy, LP tokens (base)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/8453/0x9b381108Ef12A138a5b7cF231Fbbef4f20e72306?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+     },
+     {
+      "signature": "withdraw((address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+     },
+     {
+      "signature": "harvest((address[],address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+     },
+     {
+      "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+     },
+     {
+      "signature": "connectorRegistry()",
+      "kind": "read",
+      "payable": false,
+      "description": "ConnectorRegistry that maps farms to protocol connectors."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x9774E26f467f1aC603B63444bcdeb4B519a4F3ea",
+    "name": "NftFarmStrategy, position NFTs (base)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/8453/0x9774e26f467f1ac603b63444bcdeb4b519a4f3ea?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+     },
+     {
+      "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+    "name": "SickleFactory (arbitrum)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/arbitrum_pancakev3.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x32ddFf55910c80b188239fE670F8432094a64B72",
+    "name": "FarmStrategy, LP tokens (arbitrum)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/42161/0x32ddFf55910c80b188239fE670F8432094a64B72?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "deposit((address,uint256,address,bytes),address,bytes32)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit LP tokens into a farm. First argument (params): lpToken, amountIn (token smallest unit), stakingContractAddress (the farm or MasterChef-style contract), extraData (protocol-specific bytes). Second: approved address for automation (zero for none). Third: referralCode (zero for none). Approve the caller's predicted Sickle for lpToken first, because tokens are pulled from the owner into the Sickle. Payable for native-token deposits."
+     },
+     {
+      "signature": "withdraw((address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw LP tokens from a farm the caller has a position in. Argument (params): lpToken, amountOut (LP amount to withdraw), stakingContractAddress, extraData. Acts on the caller's own Sickle."
+     },
+     {
+      "signature": "harvest((address[],address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim farm rewards to the caller. Argument (params): tokensOut (reward tokens to send back to the owner), stakingContractAddress, extraData. No approval needed."
+     },
+     {
+      "signature": "exit((address[],address,bytes),(address,uint256,address,bytes))",
+      "kind": "write",
+      "payable": false,
+      "description": "Harvest and withdraw in one call. First argument: harvest params (tokensOut, stakingContractAddress, extraData). Second argument: withdraw params (lpToken, amountOut, stakingContractAddress, extraData)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses. Check it matches the factory for the chain before trusting the strategy."
+     },
+     {
+      "signature": "connectorRegistry()",
+      "kind": "read",
+      "payable": false,
+      "description": "ConnectorRegistry that maps farms to protocol connectors."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95",
+    "name": "NftFarmStrategy, position NFTs (arbitrum)",
+    "role": "strategy",
+    "proxy": false,
+    "source": "https://sourcify.dev/server/v2/contract/42161/0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95?fields=abi",
+    "keyFunctions": [
+     {
+      "signature": "depositErc721(address,uint256,address,bytes,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit an ERC721 liquidity position NFT into a farm. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, approved (automation address, zero for none), referralCode (zero for none). Approve the caller's predicted Sickle for the NFT first (approve or setApprovalForAll), because the NFT is moved from the owner into the Sickle."
+     },
+     {
+      "signature": "withdrawErc721(address,uint256,address,bytes,address[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw a farmed position NFT back to the owner. Arguments: nftContractAddress, tokenId, stakingContractAddress, extraData, rewardTokens (reward tokens to sweep back to the owner)."
+     },
+     {
+      "signature": "getSickle(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet for an owner. Reverts if the owner has none."
+     },
+     {
+      "signature": "factory()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleFactory this strategy uses."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+    "name": "SickleFactory (bsc)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/bsc_pancakev3.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0x53d9780DbD3831E3A797Fd215be4131636cD5FDf",
+    "name": "SickleFactory (avalanche)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/avax_blackhole.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   },
+   {
+    "chain": "monad",
+    "chainId": 143,
+    "address": "0x233D9067677dCf1a161954D45B4C965B9d567168",
+    "name": "SickleFactory (monad)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/monad_uniswap_v4.js",
+    "keyFunctions": [
+     {
+      "signature": "deploy(address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Create your own Sickle wallet (create2, salt = your address). Arguments: approved (address allowed to run automation, zero address for none) and referralCode (bytes32, zero for none). Reverts if you already have a Sickle or isActive() is false. The strategies also deploy one for you on your first deposit."
+     },
+     {
+      "signature": "getOrDeploy(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Returns the owner's Sickle or deploys it. Only whitelisted callers (the strategy contracts) can call it, so users do not call this directly."
+     },
+     {
+      "signature": "predict(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address the Sickle of an owner will have, before it is deployed. Approve this address for LP tokens or position NFTs before the first deposit."
+     },
+     {
+      "signature": "sickles(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Sickle wallet of an owner. Zero address if the owner has none yet."
+     },
+     {
+      "signature": "admins(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of a Sickle wallet, given the Sickle address."
+     },
+     {
+      "signature": "referralCodes(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Referral code stored for a Sickle wallet (zero if none)."
+     },
+     {
+      "signature": "isActive()",
+      "kind": "read",
+      "payable": false,
+      "description": "False when the factory has been paused, so deploy and getOrDeploy revert."
+     },
+     {
+      "signature": "implementation()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Sickle implementation that every wallet is a clone of."
+     },
+     {
+      "signature": "registry()",
+      "kind": "read",
+      "payable": false,
+      "description": "SickleRegistry with the caller whitelist, target whitelist, referral codes and fee settings."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "vfat farms list",
+    "url": "https://api.vfat.io/v4/farms?chainId=8453",
+    "auth": "none",
+    "use": "Farms and vaults that vfat supports on a chain (replace chainId). Each entry has pool address and tokens, protocol id, type, depositOptionKind, isDepositSupported, positionStandard, routerAddress, nftManagerAddress, rewards and extraAprs. Filter isDepositSupported true and isKilled false before routing a deposit.",
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/vfio_etherex_pools.js"
+   },
+   {
+    "name": "vfat chain tokens",
+    "url": "https://api.vfat.io/v4/chain-tokens?chainId=8453&pageSize=999",
+    "auth": "none",
+    "use": "Token list per chain with addresses and decimals, used to resolve token addresses for deposits.",
+    "source": "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/vfio_etherex_pools.js"
+   }
+  ],
+  "actions": [
+   {
+    "name": "find-farm",
+    "description": "Pick a farm for a token pair or LP",
+    "how": "GET https://api.vfat.io/v4/farms?chainId=<id>, keep isDepositSupported true and isKilled false, then match pool.underlying tokens and extraAprs."
+   },
+   {
+    "name": "deposit-lp",
+    "description": "Deposit LP tokens into a farm",
+    "how": "approve factory.predict(you) for the LP token, then the chain's FarmStrategy.deposit((lpToken, amountIn, stakingContractAddress, extraData), approved, referralCode). Your Sickle is deployed on the first call."
+   },
+   {
+    "name": "deposit-nft",
+    "description": "Deposit a liquidity position NFT into a farm",
+    "how": "approve factory.predict(you) for the NFT (or setApprovalForAll), then NftFarmStrategy.depositErc721(nftContract, tokenId, stakingContract, extraData, approved, referralCode)."
+   },
+   {
+    "name": "harvest",
+    "description": "Claim farm rewards",
+    "how": "FarmStrategy.harvest((tokensOut, stakingContractAddress, extraData)). Rewards are sent back to the caller."
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw LP from a farm",
+    "how": "FarmStrategy.withdraw((lpToken, amountOut, stakingContractAddress, extraData)), or exit(...) to harvest and withdraw in one call."
+   },
+   {
+    "name": "check-position",
+    "description": "Find your Sickle and read its position",
+    "how": "factory.sickles(you) returns your Sickle (zero if none). Positions are then read from the farm contract that holds the LP for that Sickle (protocol specific)."
+   }
+  ],
+  "risks": [
+   "Each Sickle is a smart wallet that holds your LP tokens and NFTs. The owner can act through it, and the approved address can run automation on it. Set approved to zero or to an address you trust.",
+   "Strategies call the Sickle through delegatecall into whitelisted modules, and vfat admins can change the whitelist (SickleRegistry.setWhitelistedTargets and setWhitelistedCallers). The set of contracts a Sickle can call can change over time.",
+   "Fees are set per action in SickleRegistry (capped at 5 percent, MAX_FEE 500 bp) and charged through FeesLib when a zap or swap is used.",
+   "Farm and LP risks apply: impermanent loss on LP positions, reward token price moves, and the risks of the underlying DEX or lending protocol. The farm list flags depositable and killed farms, but it does not vouch for their safety.",
+   "The factory can be deactivated by its admin (isActive false), which stops new Sickle deployments until it is reactivated. Existing Sickles keep working."
+  ],
+  "notes": "vfat.io's Sickle system is a per-user wallet (a clone of the Sickle implementation, one per owner address, created with create2 using the owner address as salt) plus strategy contracts that move funds into farms. Users do not hold farm positions directly. Tokens and NFTs are pulled from the owner into the owner's Sickle, and the Sickle holds the farm position. Sickle.multicall and the factory's getOrDeploy only accept whitelisted callers (SickleRegistry.isWhitelistedCaller), so an agent should call the strategy contracts, not the Sickle, unless it is whitelisted. Factory addresses are from vfat-tools per-chain files and each was checked on chain (code present, registry(), implementation() and isActive() readable). The same factory address 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf is used on Arbitrum, BSC, Avalanche and Fraxtal. Strategy addresses are only listed for Ethereum, Base and Arbitrum. Each one was checked on chain (factory() equals the factory above) and its ABI comes from Sourcify. BSC, Avalanche and Monad have factories but no strategy addresses in the sources used, so they are not listed. Fraxtal is also a Sickle chain (factory 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf in vfat-tools) and is not covered here. Registry and implementation per chain: Ethereum registry 0x991Ce3079450F466Ba3b6e6beCCD1880E2a88581, implementation 0x5290487Bb9A8610c844539D4b46F6c6A324D665f. Base registry 0x2Ef5EAFA8711E2441Bd519EED5d09F8DFEf2Ecf3, implementation 0xFfF75D099baeE29F447866bC5299Cd67C04761C8. Arbitrum and BSC registry 0x2eAF44EdB2bA47D21f5CBD1b6a8746d866940Dab, implementation 0x7f4b6f10C34470ebDdF5E7ab049d8DFFb01F8A6f. Avalanche registry 0x08F0F10ef017Cc57D2af1E1C2365807BdFF99E9C, same implementation. Monad registry 0x53d9780DbD3831E3A797Fd215be4131636cD5FDf, implementation 0x3575Aa02Ae85D8Cd2AaE6DCaA5D8750cFc9622e6. Fee collector (registry.collector) on Ethereum, Base, Arbitrum and BSC is 0x19eD284C58cA6077A4a243755BbeD90DC35942D4. The largest vfat chain by TVL is Base (about $12.8M in DefiLlama), and Ethereum is second (about $2.5M). vfat does not create one vault per pool, so there are no per-vault examples: each farm is a staking contract used through the strategies. Function signatures are from the deployed contracts on Sourcify. The current FarmStrategy in sickle-public has a different deposit signature (DepositParams and PositionSettings), so call the deployed addresses above with the signatures listed here.",
+  "sources": [
+   "https://github.com/vfat-io/sickle-public",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/SickleFactory.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/Sickle.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/SickleRegistry.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/base/Multicall.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/base/SickleStorage.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/strategies/FarmStrategy.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/structs/FarmStrategyStructs.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/libraries/TransferLib.sol",
+   "https://github.com/vfat-io/sickle-public/blob/main/contracts/libraries/NftTransferLib.sol",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/pancakev3.js",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/base_pancakev3.js",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/arbitrum_pancakev3.js",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/bsc_pancakev3.js",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/avax_blackhole.js",
+   "https://github.com/vfat-io/vfat-tools/blob/main/src/static/js/monad_uniswap_v4.js",
+   "https://sourcify.dev/server/v2/contract/42161/0x32ddFf55910c80b188239fE670F8432094a64B72?fields=abi",
+   "https://sourcify.dev/server/v2/contract/42161/0x9D70B9E5ac2862C405D64A0193b4A4757Aab7F95?fields=abi",
+   "https://api.vfat.io/v4/farms?chainId=8453",
+   "https://vfat.io",
+   "https://api.llama.fi/protocol/vfat"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
   "slug": "wbtc",
   "name": "WBTC (Wrapped Bitcoin)",
   "category": "Bridge",
@@ -61886,6 +78022,409 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://wbtc.network/transparency",
    "https://defillama.com/protocol/wbtc",
    "https://api.llama.fi/protocol/wbtc"
+  ],
+  "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "yearn",
+  "name": "Yearn Finance V3",
+  "category": "Yield Aggregator",
+  "description": "Yearn V3 vaults are ERC-4626 vaults that put deposits to work in strategies. An agent can find endorsed vaults in the registry, deposit an asset through the 4626 Router, and redeem shares or withdraw the asset.",
+  "website": "https://yearn.fi",
+  "docs": "https://docs.yearn.fi",
+  "defillama": "https://defillama.com/protocol/yearn-finance",
+  "chains": [
+   "ethereum",
+   "base",
+   "arbitrum",
+   "optimism"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+    "name": "V3 Registry (current, stable address on all EVM chains)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "getEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+     },
+     {
+      "signature": "numEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+     },
+     {
+      "signature": "isEndorsed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+     },
+     {
+      "signature": "vaultInfo(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+     },
+     {
+      "signature": "getAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "List the underlying assets that have endorsed vaults in this registry."
+     },
+     {
+      "signature": "numAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many underlying assets the registry tracks."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+    "name": "V3 Registry (current)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "getEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+     },
+     {
+      "signature": "numEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+     },
+     {
+      "signature": "isEndorsed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+     },
+     {
+      "signature": "vaultInfo(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+     },
+     {
+      "signature": "getAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "List the underlying assets that have endorsed vaults in this registry."
+     },
+     {
+      "signature": "numAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many underlying assets the registry tracks."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+    "name": "V3 Registry (current)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "getEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+     },
+     {
+      "signature": "numEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+     },
+     {
+      "signature": "isEndorsed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+     },
+     {
+      "signature": "vaultInfo(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+     },
+     {
+      "signature": "getAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "List the underlying assets that have endorsed vaults in this registry."
+     },
+     {
+      "signature": "numAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many underlying assets the registry tracks."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+    "name": "V3 Registry (current)",
+    "role": "other",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "getEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "List the endorsed vault addresses for an asset. Argument: the underlying asset token address. Use this to find vaults to deposit into."
+     },
+     {
+      "signature": "numEndorsedVaults(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "How many endorsed vaults exist for an asset. Argument: the underlying asset token address."
+     },
+     {
+      "signature": "isEndorsed(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Check whether a vault is endorsed in this registry. Argument: the vault address."
+     },
+     {
+      "signature": "vaultInfo(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Registry record for a vault. Returns a tuple with the vault asset, a timestamp, and a tag string; check the registry source for the field order."
+     },
+     {
+      "signature": "getAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "List the underlying assets that have endorsed vaults in this registry."
+     },
+     {
+      "signature": "numAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many underlying assets the registry tracks."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x311de24e48C360B9A7765E7aB7eCDBABCd27B134",
+    "name": "VaultFactory 3.1.1",
+    "role": "factory",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "deploy_new_vault(address,string,string,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new Yearn V3 vault. Arguments: asset, name, symbol, role_manager (address that manages the vault roles), profit_max_unlock_time (seconds over which profits unlock)."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+    "name": "4626 Router",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+     },
+     {
+      "signature": "redeem(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "WETH9()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+    "name": "4626 Router",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+     },
+     {
+      "signature": "redeem(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "WETH9()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+    "name": "4626 Router",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+     },
+     {
+      "signature": "redeem(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "WETH9()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+    "name": "4626 Router",
+    "role": "router",
+    "proxy": null,
+    "source": "https://docs.yearn.fi/developers/addresses/v3-contracts",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Deposit an asset into a Yearn V3 vault and receive vault shares. Arguments: vault address, amount of the asset in its smallest unit, to (who receives the shares), minSharesOut (the call reverts if fewer shares would be minted). Approve the router for the asset first. Native ETH can be sent as value only for a wrapped-native asset."
+     },
+     {
+      "signature": "redeem(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem vault shares for the underlying asset. Arguments: vault address, shares to redeem, to (receiver of the assets), maxLoss (loss allowed, in basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of the underlying asset from a vault. Arguments: vault address, amount of the asset, to (receiver), maxLoss (basis points). Approve the router for the vault shares first."
+     },
+     {
+      "signature": "WETH9()",
+      "kind": "read",
+      "payable": false,
+      "description": "Address of the wrapped ETH token the router uses for native ETH deposits."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "find-vault",
+    "description": "Find endorsed vaults for an asset",
+    "how": "Registry.getEndorsedVaults(asset) on the chain you want; check isEndorsed(vault) before depositing"
+   },
+   {
+    "name": "deposit",
+    "description": "Deposit an asset into a vault",
+    "how": "approve the 4626 Router for the asset, then Router.deposit(vault, amount, to, minSharesOut)"
+   },
+   {
+    "name": "redeem",
+    "description": "Redeem vault shares",
+    "how": "approve the Router for the vault shares, then Router.redeem(vault, shares, to, maxLoss)"
+   },
+   {
+    "name": "withdraw",
+    "description": "Withdraw an exact amount of the asset",
+    "how": "approve the Router for the vault shares, then Router.withdraw(vault, amount, to, maxLoss)"
+   }
+  ],
+  "risks": [
+   "Vault strategies can lose money. Yearn vaults do not guarantee the deposited amount.",
+   "Vaults have their own fees, role managers and strategies. Governance and role managers can change them.",
+   "Retired or shut down vaults may not allow new deposits. Check isEndorsed and read the vault before depositing.",
+   "Withdrawals can be limited by liquidity in the strategies. Set maxLoss with care."
+  ],
+  "notes": "Core contracts use the same address on every EVM chain (Yearn deploys with CREATE2). Addresses are listed only on the chains where eth_getCode returned bytecode and the ABI was read from Sourcify: Ethereum, Base, Arbitrum and Optimism. VaultFactory 3.1.1 has a verified ABI on Ethereum only. Individual vault addresses are not listed; find them with the registry. Older factory versions (3.0.x, 3.1.0) and the Role Manager and Accountant contracts are not included. Polygon, Fantom and Katana appear on DefiLlama but are not covered here.",
+  "sources": [
+   "https://docs.yearn.fi/developers/addresses/v3-contracts",
+   "https://docs.yearn.fi/ai/raw/developers/addresses/v3-contracts.md",
+   "https://api.llama.fi/protocol/yearn-finance",
+   "https://sourcify.dev/server/v2/contract/1/0xd40ecF29e001c76Dcc4cC0D9cd50520CE845B038",
+   "https://sourcify.dev/server/v2/contract/1/0x1112dbCF805682e828606f74AB717abf4b4FD8DE",
+   "https://sourcify.dev/server/v2/contract/1/0x311de24e48C360B9A7765E7aB7eCDBABCd27B134"
   ],
   "researchedAt": "2026-11-28"
  },
@@ -62704,5 +79243,367 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://defillama.com/protocol/yield-basis"
   ],
   "researchedAt": "2026-11-25"
+ },
+ {
+  "slug": "yield-yak",
+  "name": "Yield Yak",
+  "category": "Yield Aggregator",
+  "description": "Autocompounding strategies on Avalanche. Deposit a token into a strategy, get receipt shares, and rewards are reinvested automatically. Withdraw shares for the underlying token. Also runs YakRouter, a DEX aggregator that finds the best route across Avalanche DEXes.",
+  "website": "https://yieldyak.com",
+  "docs": "https://docs.yieldyak.com",
+  "defillama": "https://defillama.com/protocol/yield-yak",
+  "chains": [
+   "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xC4729E56b831d74bBc18797e0e17A295fA77488c",
+    "name": "YakRouter (aggregator)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://github.com/yieldyak/yak-aggregator/blob/master/README.md",
+    "keyFunctions": [
+     {
+      "signature": "swapNoSplit((uint256,uint256,address[],address[]),address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap through a single route of adapters with no split. Arguments: Trade (amountIn, amountOut = minimum output required, path = token addresses, adapters = one adapter per hop), recipient, fee (integrator fee in basis points, zero for none). Approve the router for path[0] for amountIn first. Reverts with Insufficient output amount below amountOut."
+     },
+     {
+      "signature": "swapNoSplitFromAVAX((uint256,uint256,address[],address[]),address,uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Swap native AVAX for a token. Send AVAX as msg.value equal to amountIn. path[0] must be WAVAX."
+     },
+     {
+      "signature": "swapNoSplitToAVAX((uint256,uint256,address[],address[]),address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap a token for native AVAX. path must end in WAVAX. Approve the router for path[0] first."
+     },
+     {
+      "signature": "swapNoSplitWithPermit((uint256,uint256,address[],address[]),address,uint256,uint256,uint8,bytes32,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Swap a token with an EIP-2612 permit, so no separate approve. Arguments: Trade, recipient, fee, deadline, v, r, s."
+     },
+     {
+      "signature": "findBestPath(uint256,address,address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Best route for a swap. Arguments: amountIn, tokenIn, tokenOut, maxSteps (1 to 4). Returns amounts, adapters, path and gasEstimate. Use the adapters and path from the result in swapNoSplit."
+     },
+     {
+      "signature": "findBestPathWithGas(uint256,address,address,uint256,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Same as findBestPath but also weighs gas. The last argument is the gas price in wei."
+     },
+     {
+      "signature": "NAME()",
+      "kind": "read",
+      "payable": false,
+      "description": "Returns YakRouter. Use it to confirm the contract."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xFB692D03BBEA21D8665035779dd3082c2B1622d0",
+    "name": "Yield Yak: Benqi USDC strategy (BENQI-USDC-2)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDC-2.json",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit depositToken. Argument: amount in the token's smallest unit. Approve the strategy for the amount first. Mints receipt shares to the caller. Reverts when DEPOSITS_ENABLED is false. Before depositing, the strategy reinvests pending rewards."
+     },
+     {
+      "signature": "depositWithPermit(uint256,uint256,uint8,bytes32,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit using an EIP-2612 permit signature instead of a separate approve. Arguments: amount, deadline, v, r, s. Reverts for tokens without permit."
+     },
+     {
+      "signature": "depositFor(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit on behalf of another account. The receipt shares go to the account argument. Caller still pays the deposit token."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem receipt shares for depositToken. Argument: share amount (the strategy's own 18 decimal token, not depositToken). Returns depositToken minus any withdraw fee. Use getDepositTokensForShares to preview."
+     },
+     {
+      "signature": "reinvest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim pending rewards, swap them and add to the position. Callable only by externally owned accounts (not contracts). Pays the caller a reward of reinvestRewardBips of the rewards."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Receipt share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total receipt shares issued."
+     },
+     {
+      "signature": "totalDeposits()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total depositToken held by the strategy, including what is deployed to the lending or staking contract."
+     },
+     {
+      "signature": "getDepositTokensForShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Depositwise value of a share amount: shares * totalDeposits / totalSupply. Use it to value a position."
+     },
+     {
+      "signature": "getSharesForDepositTokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares minted for a deposit amount, at the current price."
+     },
+     {
+      "signature": "estimateReinvestReward()",
+      "kind": "read",
+      "payable": false,
+      "description": "Reward a caller would earn for calling reinvest now (zero if pending rewards are below minTokensToReinvest)."
+     },
+     {
+      "signature": "checkReward()",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending reward tokens not yet reinvested."
+     },
+     {
+      "signature": "depositToken()",
+      "kind": "read",
+      "payable": false,
+      "description": "Token the strategy accepts for deposit (LP token or single asset)."
+     },
+     {
+      "signature": "rewardToken()",
+      "kind": "read",
+      "payable": false,
+      "description": "Reward token the strategy harvests (WAVAX for these strategies)."
+     },
+     {
+      "signature": "DEPOSITS_ENABLED()",
+      "kind": "read",
+      "payable": false,
+      "description": "False means no new deposits (withdrawals still work). Check this before depositing."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the strategy (Yield Yak multisig or admin)."
+     }
+    ]
+   },
+   {
+    "chain": "avalanche",
+    "chainId": 43114,
+    "address": "0xa45B0A446B91eBDBbB041f491e7244AAeB7f557A",
+    "name": "Yield Yak: Benqi USDT strategy (BENQI-USDT-2)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDT-2.json",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit depositToken. Argument: amount in the token's smallest unit. Approve the strategy for the amount first. Mints receipt shares to the caller. Reverts when DEPOSITS_ENABLED is false. Before depositing, the strategy reinvests pending rewards."
+     },
+     {
+      "signature": "depositWithPermit(uint256,uint256,uint8,bytes32,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit using an EIP-2612 permit signature instead of a separate approve. Arguments: amount, deadline, v, r, s. Reverts for tokens without permit."
+     },
+     {
+      "signature": "depositFor(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit on behalf of another account. The receipt shares go to the account argument. Caller still pays the deposit token."
+     },
+     {
+      "signature": "withdraw(uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem receipt shares for depositToken. Argument: share amount (the strategy's own 18 decimal token, not depositToken). Returns depositToken minus any withdraw fee. Use getDepositTokensForShares to preview."
+     },
+     {
+      "signature": "reinvest()",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim pending rewards, swap them and add to the position. Callable only by externally owned accounts (not contracts). Pays the caller a reward of reinvestRewardBips of the rewards."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Receipt share balance of an account."
+     },
+     {
+      "signature": "totalSupply()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total receipt shares issued."
+     },
+     {
+      "signature": "totalDeposits()",
+      "kind": "read",
+      "payable": false,
+      "description": "Total depositToken held by the strategy, including what is deployed to the lending or staking contract."
+     },
+     {
+      "signature": "getDepositTokensForShares(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Depositwise value of a share amount: shares * totalDeposits / totalSupply. Use it to value a position."
+     },
+     {
+      "signature": "getSharesForDepositTokens(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares minted for a deposit amount, at the current price."
+     },
+     {
+      "signature": "estimateReinvestReward()",
+      "kind": "read",
+      "payable": false,
+      "description": "Reward a caller would earn for calling reinvest now (zero if pending rewards are below minTokensToReinvest)."
+     },
+     {
+      "signature": "checkReward()",
+      "kind": "read",
+      "payable": false,
+      "description": "Pending reward tokens not yet reinvested."
+     },
+     {
+      "signature": "depositToken()",
+      "kind": "read",
+      "payable": false,
+      "description": "Token the strategy accepts for deposit (LP token or single asset)."
+     },
+     {
+      "signature": "rewardToken()",
+      "kind": "read",
+      "payable": false,
+      "description": "Reward token the strategy harvests (WAVAX for these strategies)."
+     },
+     {
+      "signature": "DEPOSITS_ENABLED()",
+      "kind": "read",
+      "payable": false,
+      "description": "False means no new deposits (withdrawals still work). Check this before depositing."
+     },
+     {
+      "signature": "owner()",
+      "kind": "read",
+      "payable": false,
+      "description": "Owner of the strategy (Yield Yak multisig or admin)."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Yield Yak farms list (Avalanche)",
+    "url": "https://staging-api.yieldyak.com/43114/farms",
+    "auth": "none",
+    "use": "All strategies on Avalanche with address, name, platform, tags, depositToken (address, symbol, decimals, underlying), rewardToken, totalDeposits and totalSupply (raw units), pendingRewards, reinvestRewardBips and a deprecated flag. Filter deprecated false. Replace 43114 with 42161 for Arbitrum.",
+    "source": "https://github.com/DefiLlama/DefiLlama-Adapters/blob/master/projects/yieldyak/index.js"
+   },
+   {
+    "name": "Yield Yak APY list (Avalanche)",
+    "url": "https://staging-api.yieldyak.com/43114/apys",
+    "auth": "none",
+    "use": "APR and APY per strategy address, with lastReinvest timestamp. Join to /farms on address.",
+    "source": "https://github.com/DefiLlama/yield-server/blob/master/src/adaptors/yield-yak-aggregator/index.js"
+   },
+   {
+    "name": "Yield Yak docs",
+    "url": "https://docs.yieldyak.com",
+    "auth": "none",
+    "use": "Human-readable docs for strategies, vaults and the aggregator.",
+    "source": "https://github.com/yieldyak/docs"
+   }
+  ],
+  "actions": [
+   {
+    "name": "find-strategy",
+    "description": "Pick a strategy by token and APY",
+    "how": "GET https://staging-api.yieldyak.com/43114/farms and /apys; keep deprecated false and check DEPOSITS_ENABLED() on the strategy before depositing."
+   },
+   {
+    "name": "deposit",
+    "description": "Deposit depositToken into a strategy",
+    "how": "approve the strategy for the amount, then deposit(amount). Or depositWithPermit(...) to skip the approve. Receive receipt shares (balanceOf)."
+   },
+   {
+    "name": "withdraw",
+    "description": "Redeem receipt shares",
+    "how": "withdraw(shares). Preview the amount with getDepositTokensForShares(shares). Works even when deposits are disabled."
+   },
+   {
+    "name": "check-position",
+    "description": "Value a position",
+    "how": "depositToken amount = balanceOf(user) * totalDeposits() / totalSupply(), or getDepositTokensForShares(balanceOf(user))."
+   },
+   {
+    "name": "swap",
+    "description": "Swap tokens through the aggregator",
+    "how": "findBestPath(amountIn, tokenIn, tokenOut, maxSteps) on the router, approve the router for tokenIn, then swapNoSplit(trade, recipient, 0) with trade.amountOut set to the minimum acceptable output."
+   }
+  ],
+  "risks": [
+   "The two largest Yield Yak strategies on Avalanche (Benqi USDC and USDT) have DEPOSITS_ENABLED false at the time of research, so they accept withdrawals only. Check the flag before depositing.",
+   "Yield Yak strategies lend or stake through the platform (Benqi here). Platform risk, reward token price moves and withdraw fees apply.",
+   "Strategies are owner-controlled. The owner can change fees, pause deposits and rescue funds through the owner and dev functions, so read the owner address and the fee settings before large deposits.",
+   "reinvest() is open to externally owned accounts and pays the caller a reward, so keepers may call it at any time. Harvest timing is not guaranteed.",
+   "The router takes an integrator fee argument, and MIN_FEE is set by Yield Yak maintainers. A swap reverts if the fee is below the minimum."
+  ],
+  "notes": "Yield Yak has no factory or registry for strategies. Each strategy is deployed separately and listed in deployments/mainnet/<NAME>.json in the yieldyak/smart-contracts repo (about 730 mainnet deployment files, all on Avalanche in that folder). Every strategy follows the YakStrategy base (BaseStrategy in the repo): deposit, depositFor, depositWithPermit, withdraw, reinvest and the share math. The ABI for each strategy is in its deployment file, so check the ABI there when a strategy has a different implementation (Benqi, Pharaoh, Blackhole and others differ). Largest strategies on Avalanche by deposited amount (from the farms API, raw units): Benqi USDC-2 (about 217,000 USDC) and Benqi USDT-2 (about 48,700 USDT). Both are listed as examples and both have DEPOSITS_ENABLED false. Several larger totalDeposits values in the API are in non-stable token units and are not comparable. Older Benqi USDC strategy at 0x918dE58A4C0D98A3a7c34AF539eB3Ca4e6fAA146 is in the deployments folder but is not listed here. Addresses were checked on chain (Avalanche RPC): the router returns NAME() = YakRouter, the two strategies have code and return depositToken, rewardToken, totalDeposits and owner. The Yield Yak API host is staging-api.yieldyak.com; it is the host DefiLlama uses, and no separate production host was found in the sources used. Arbitrum has its own Yak deployments and the repo also contains strategies for other chains, which are not covered here.",
+  "sources": [
+   "https://github.com/yieldyak/smart-contracts",
+   "https://github.com/yieldyak/smart-contracts/blob/master/contracts/YakStrategy.sol",
+   "https://github.com/yieldyak/smart-contracts/blob/master/contracts/strategies/BaseStrategy.sol",
+   "https://github.com/yieldyak/smart-contracts/blob/master/contracts/interfaces/IYakStrategy.sol",
+   "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDC-2.json",
+   "https://github.com/yieldyak/smart-contracts/blob/master/deployments/mainnet/BENQI-USDT-2.json",
+   "https://github.com/yieldyak/yak-aggregator",
+   "https://github.com/yieldyak/yak-aggregator/blob/master/README.md",
+   "https://github.com/yieldyak/yak-aggregator/blob/master/src/YakRouter.sol",
+   "https://github.com/yieldyak/yak-aggregator/blob/master/deployments/AvalancheDeployments.sol",
+   "https://github.com/yieldyak/smart-contracts/blob/master/contracts/interfaces/IYakRouter.sol",
+   "https://staging-api.yieldyak.com/43114/farms",
+   "https://staging-api.yieldyak.com/43114/apys",
+   "https://github.com/DefiLlama/DefiLlama-Adapters/blob/master/projects/yieldyak/index.js",
+   "https://github.com/DefiLlama/yield-server/blob/master/src/adaptors/yield-yak-aggregator/index.js",
+   "https://docs.yieldyak.com",
+   "https://yieldyak.com",
+   "https://api.llama.fi/protocol/yield-yak"
+  ],
+  "researchedAt": "2026-11-28"
  }
 ];

@@ -1,0 +1,121 @@
+{
+  "slug": "dfdv-staked-sol",
+  "name": "DFDV Staked SOL",
+  "category": "Liquid Staking",
+  "description": "DeFi Development Corp's liquid staking token for SOL on Solana, dfdvSOL, issued through a SanctumSpl stake pool. dfdvSOL is a standard SPL token that rises against SOL as staking rewards accrue. An agent can hold, transfer and read the supply of dfdvSOL, and can deposit SOL into the pool or withdraw it.",
+  "website": "https://defidevcorp.com",
+  "docs": "https://defidevcorp.com",
+  "defillama": "https://defillama.com/protocol/dfdv-staked-sol",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP",
+      "name": "dfdvSOL stake pool account",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://api.mainnet-beta.solana.com",
+      "keyFunctions": [
+        {
+          "signature": "DepositSol(u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: deposit SOL into the pool reserve and mint dfdvSOL at the current pool ratio. Argument: lamports to deposit."
+        },
+        {
+          "signature": "DepositSolWithSlippage",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: same as DepositSol but fails if fewer than the minimum dfdvSOL is minted."
+        },
+        {
+          "signature": "WithdrawSol(u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: burn dfdvSOL and withdraw SOL from the reserve. Argument: dfdvSOL amount to burn."
+        },
+        {
+          "signature": "WithdrawSolWithSlippage",
+          "kind": "write",
+          "payable": false,
+          "description": "Solana instruction: same as WithdrawSol but fails if less than the minimum lamports are returned."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "sctmB7GPi5L2Q5G9tUSzXvhZ4YiDMEGcRov9KfArQpx",
+      "name": "dfdvSOL token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://api.mainnet-beta.solana.com",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of dfdvSOL between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total dfdvSOL supply and decimals from the mint account."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY",
+      "name": "SanctumSpl stake pool program",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stake",
+      "description": "Stake SOL for dfdvSOL",
+      "how": "call DepositSol(lamports) on pool account pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP, or DepositSolWithSlippage to set a minimum output"
+    },
+    {
+      "name": "unstake",
+      "description": "Redeem dfdvSOL for SOL",
+      "how": "call WithdrawSol(amount) on pool account pyZMBjpWsVjKANAYK5mpNbKiws2krjRPZ2N2UYCSnbP, or WithdrawSolWithSlippage; the withdrawal depends on the reserve holding enough SOL"
+    },
+    {
+      "name": "hold-token",
+      "description": "Hold and transfer dfdvSOL",
+      "how": "SPL Token transfer or transferChecked of mint sctmB7GPi5L2Q5G9tUSzXvhZ4YiDMEGcRov9KfArQpx between token accounts"
+    }
+  ],
+  "risks": [
+    "dfdvSOL's price in SOL rises slowly over time. Use the pool ratio for accounting, not the DEX price.",
+    "Instant exits through DEX swaps can cost price impact. Direct withdrawals depend on the pool reserve.",
+    "Pool management and fees are set by the pool manager. Check current fee terms before large deposits."
+  ],
+  "notes": "Pool account and mint were read on-chain. The pool account is owned by the SanctumSpl program (SP12tWFxD9oJsVWNavTTBZvMbA6gkAmxtVgxdqvyvhY), and its pool_mint field equals the dfdvSOL mint. The DFDV page fetched during research did not list Solana addresses, so the pool and mint are confirmed on-chain but not yet against an official page. Third-party explorers list the same mint. Re-check against DFDV's official materials when possible. Instruction names follow the SanctumSpl program interface.",
+  "sources": [
+    "https://api.mainnet-beta.solana.com",
+    "https://learn.sanctum.so/docs/for-developers/deployed-programs",
+    "https://defidevcorp.com/?tab=dfdvSOLcom",
+    "https://api.llama.fi/protocol/dfdv-staked-sol"
+  ],
+  "researchedAt": "2026-11-28"
+}

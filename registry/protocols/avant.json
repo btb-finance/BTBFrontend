@@ -1,0 +1,82 @@
+{
+  "slug": "avant",
+  "name": "Avant",
+  "category": "Stable Value",
+  "description": "DeFi platform on Avalanche issuing avUSD, a stable-value token, and savUSD, its staked yield-bearing version. An agent can hold, transfer and stake avUSD into savUSD. Minting avUSD goes through the AvantMintingV2 contract.",
+  "website": "https://app.avantprotocol.com",
+  "docs": "https://docs.avantprotocol.com",
+  "defillama": "https://defillama.com/protocol/avant-avusd",
+  "chains": [
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x24dE8771bC5DdB3362Db529Fc3358F2df3A0E346",
+      "name": "avUSD",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xcb43139E90f019624e3B76C56FB05394B162A49c",
+      "name": "avUSD AvantMintingV2",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x06d47F3fb376649c3A9Dafe069B3D6E35572219E",
+      "name": "savUSD (Staked avUSD)",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xf2af724f421B072D5C07C68A472EF391ef47bCbD",
+      "name": "Staked avUSD Cooldown Silo",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.avantprotocol.com/security/contract-addresses.md",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "hold",
+      "description": "Hold avUSD or savUSD",
+      "how": "read balances of avUSD (0x24dE8771bC5DdB3362Db529Fc3358F2df3A0E346) and savUSD (0x06d47F3fb376649c3A9Dafe069B3D6E35572219E) on Avalanche with balanceOf"
+    },
+    {
+      "name": "transfer",
+      "description": "Send avUSD or savUSD",
+      "how": "ERC-20 transfer on the token contract, if the token follows the standard interface (not verified here)"
+    }
+  ],
+  "risks": [
+    "The Avant contract ABIs are not on Sourcify, so no function signatures are listed except as noted. Read the ABI from the explorer before writing to any of these contracts.",
+    "The contract list includes a Cooldown Silo for savUSD, which suggests unstaking is delayed. Confirm the exact unstake flow in the docs before relying on instant exits.",
+    "Stable-value tokens depend on the strategies behind them (the docs describe market-neutral strategies). A depeg or strategy loss would affect the value of avUSD."
+  ],
+  "notes": "Addresses come from Avant's official Contract Addresses page (docs.avantprotocol.com/security/contract-addresses.md), which lists Avalanche contracts under the avUSD and savUSD sections. Each address was checked with eth_getCode on Avalanche to confirm code is present. The avUSD token, AvantMintingV2 and savUSD have code but no Sourcify ABI, so keyFunctions are empty. Other avUSD contracts on Avalanche (a CCIP lock and release pool, the savUSD LayerZero OFT adapter and CCIP pool) are on the same page and are not listed here. The avBTC and avETH token families appear on the same page for Avalanche and are not included in this entry. Avant's savUSD/avUSD liquidity pools on DEXes are not listed because they are not Avant contracts.",
+  "sources": [
+    "https://docs.avantprotocol.com/security/contract-addresses.md",
+    "https://docs.avantprotocol.com/overview/core-tokens.md",
+    "https://docs.avantprotocol.com",
+    "https://api.llama.fi/protocol/avant-avusd"
+  ],
+  "researchedAt": "2026-11-28"
+}

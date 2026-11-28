@@ -1,0 +1,150 @@
+{
+  "slug": "lighter",
+  "name": "Lighter",
+  "category": "Derivatives",
+  "description": "Perpetuals exchange on a zk rollup. Covers the zkLighter mainnet (settles to Ethereum, USDC collateral) and the Lighter exchange on Robinhood Chain (USDG collateral). An agent deposits collateral, trades perps with a signed API key, withdraws, and can also mint or burn shares of the protocol-run LLP pool.",
+  "website": "https://app.lighter.xyz",
+  "docs": "https://docs.lighter.xyz",
+  "defillama": "https://defillama.com/protocol/lighter-robinhood-perps",
+  "chains": [
+    "ethereum",
+    "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3B4D794a66304F130a4Db8F2551B0070dfCf5ca7",
+      "name": "ZkLighter (proxy, zkLighter mainnet)",
+      "role": "exchange",
+      "proxy": true,
+      "source": "https://docs.lighter.xyz/developers/getting-started/environments.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint16,uint8,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit collateral to Lighter. Arguments: _to (the L1 address to credit), _assetIndex (from the assetDetails endpoint), _routeType (0 for perps, 1 for spot; only USDC goes to perps), _amount in the token's decimals (minimum 1 USDC equivalent). For an ERC20, approve this contract for the amount first and send msg.value 0. For ETH, send the ETH amount as msg.value."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x183ef7195d443a3dA7EC1d7003BaCa1ff490757D",
+      "name": "L1CoreMessaging",
+      "role": "bridge",
+      "proxy": null,
+      "source": "https://docs.lighter.xyz/developers/getting-started/environments.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x94bAB9693Ba2f6358507eFfcbd372b0660AFfF9d",
+      "name": "Lighter contract (Robinhood Chain)",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://docs.lighter.xyz/developers/robinhood-chain/overview.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint16,uint8,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit USDG (or ETH or a listed tokenized asset) to Lighter on Robinhood Chain. Arguments: _to (L1 address), _assetIndex (from assetDetails on api.rh.lighter.xyz), _routeType (0 perps, 1 spot; only USDG goes to perps), _amount in token decimals (minimum 1 USDG). Approve this contract for USDG first. Signature is taken from the docs and the contract is not verified on Sourcify."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Lighter REST and WebSocket (zkLighter mainnet)",
+      "url": "https://mainnet.zklighter.elliot.ai/api/v1",
+      "auth": "signature",
+      "use": "Market data, account, positions, orders and history (read endpoints are public or need an auth token). Write actions are signed transactions sent with sendTx or sendTxBatch, signed by the official Python or TypeScript WASM signer with a registered API key. WebSocket: wss://mainnet.zklighter.elliot.ai/stream.",
+      "source": "https://docs.lighter.xyz/developers/getting-started/environments.md"
+    },
+    {
+      "name": "Lighter REST and WebSocket (Robinhood Chain)",
+      "url": "https://api.rh.lighter.xyz/api/v1",
+      "auth": "signature",
+      "use": "Same API as mainnet for the Robinhood Chain exchange. Use chain ID 466324 when signing transactions. Keep base URL and chain ID together. WebSocket: wss://api.rh.lighter.xyz/stream.",
+      "source": "https://docs.lighter.xyz/developers/robinhood-chain/overview.md"
+    },
+    {
+      "name": "Lighter deposit bridge (builders)",
+      "url": "https://bridge.lighter.xyz",
+      "auth": "api-key",
+      "use": "Generate a universal deposit address and quote deposits from other chains. Needs an x-api-key that Lighter issues to builders. Robinhood Chain uses createIntentAddress on api.rh.lighter.xyz instead.",
+      "source": "https://docs.lighter.xyz/developers/integration-guides/deposits-transfers-and-withdrawals.md"
+    }
+  ],
+  "actions": [
+    {
+      "name": "deposit",
+      "description": "Deposit collateral from Ethereum or Robinhood Chain",
+      "how": "approve the Lighter contract for the token, then call deposit(_to, _assetIndex, _routeType, _amount). On Robinhood Chain, a persistent intent address credits USDG on plain transfers without a contract call. The first credited deposit creates the account."
+    },
+    {
+      "name": "trade-perp",
+      "description": "Place, change or cancel a perp order",
+      "how": "create an API key, sign the order with the WASM signer (SignCreateOrder), and send it with sendTx. Read market IDs and decimals from orderBookDetails on each exchange. Market IDs are not shared between mainnet and Robinhood Chain."
+    },
+    {
+      "name": "withdraw-secure",
+      "description": "Withdraw to the account owner's own L1 address",
+      "how": "sign SignWithdraw with the API key (no L1 signature needed) and send it with sendTx. Settles through Ethereum. If the withdrawal is not claimed, call withdrawPendingBalance on ZkLighter."
+    },
+    {
+      "name": "withdraw-fast",
+      "description": "Fast withdrawal to any Ethereum address (USDC on mainnet, USDG on Robinhood Chain)",
+      "how": "API key plus an L1 signature, through the fastwithdraw request. Minimum 4 USDC on mainnet and 1 USDG on Robinhood Chain. Robinhood Chain allows 20 fast withdrawals per hour."
+    },
+    {
+      "name": "transfer",
+      "description": "Move funds between Lighter accounts or subaccounts",
+      "how": "get the fee from transferFeeInfo, then sign and send the transfer. The fee is added on top of the amount."
+    },
+    {
+      "name": "lp-llp-mint-shares",
+      "description": "Deposit USDC into the LLP pool for pool shares",
+      "how": "sign TxTypeL2MintShares (type 18) with the LLP pool account index 281474976710654 as the pool, and send it with sendTx. Minted shares show up in the account endpoint. Check the price per share with publicPoolsMetadata (total asset value divided by total shares)."
+    },
+    {
+      "name": "lp-llp-burn-shares",
+      "description": "Redeem LLP pool shares for USDC",
+      "how": "sign TxTypeL2BurnShares (type 19) for the LLP pool account index 281474976710654 and send it with sendTx. Redemption depends on the pool's available liquidity and strategy allocation."
+    },
+    {
+      "name": "check-account",
+      "description": "Read balances, positions, orders and pool shares",
+      "how": "GET account (by index or by L1 address through accountsByL1Address), accountActiveOrders and publicPoolsMetadata on the exchange's REST base. Use the WebSocket for live updates."
+    }
+  ],
+  "risks": [
+    "Lighter on Robinhood Chain is a separate exchange. Accounts, balances, API keys, nonces and market IDs do not carry over from mainnet.",
+    "Standard-tier maker orders wait 200 ms on Robinhood Chain (no delay on mainnet post-only). Premium tiers depend on 14-day trading volume.",
+    "Liquidations and bankrupt positions are backstopped by LLP, so LLP holders absorb losses. ADL can hit winning traders when LLP cannot cover losses.",
+    "Secure withdrawals settle on Ethereum and can take time. Fast withdrawals use a liquidity pool and have their own limits.",
+    "ZkLighter is an EIP-1967 proxy, so its logic can be upgraded. The protocol governor (a multi-sig) controls upgrades, markets and settings, and an agent has no say in them.",
+    "Public pool creation is restricted to whitelisted addresses, and pool shares are priced from total asset value over total shares."
+  ],
+  "notes": "Mainnet addresses and chain IDs come from the Lighter environments page. ZkLighter's proxy was checked on Sourcify (EIP-1967, implementation 0x94E1f6d3e0c6fC3966747879299A089baF76A80F), but the implementation source is not verified on Sourcify. The deposit signature deposit(address,uint16,uint8,uint256) matches the documented selector 0x8a857083 on that proxy. withdrawPendingBalance (claim a pending secure withdrawal on ZkLighter) and depositBatch are documented by name only; their signatures were not confirmed, so they are not listed as keyFunctions. The withdraw function (selector 0xd20191bd) on L1CoreMessaging is documented, but no signature matching that selector was found, so it is left out. Since 2026-11-08, createOrder, cancelAllOrders, withdraw, changePubKey and burnShares go through L1CoreMessaging, not ZkLighter; that is why L1CoreMessaging is listed. The Robinhood Chain contract was not confirmed by eth_getCode (no public Robinhood mainnet RPC was reachable), and its ABI is not verified. The LLP is a public pool with account index 281474976710654. Other Lighter markets, RWA and binary option products are not covered.",
+  "sources": [
+    "https://docs.lighter.xyz/developers/getting-started/environments.md",
+    "https://docs.lighter.xyz/developers/robinhood-chain/overview.md",
+    "https://docs.lighter.xyz/developers/integration-guides/deposits-transfers-and-withdrawals.md",
+    "https://docs.lighter.xyz/developers/reference/priority-transactions.md",
+    "https://docs.lighter.xyz/developers/integration-guides/manage-public-pools.md",
+    "https://docs.lighter.xyz/trading/liquidations-and-llp-insurance-fund.md",
+    "https://docs.lighter.xyz/trading/liquidations-and-llp-insurance-fund/llp-strategies.md",
+    "https://docs.lighter.xyz/llms.txt",
+    "https://sourcify.dev/server/v2/contract/1/0x3B4D794a66304F130a4Db8F2551B0070dfCf5ca7?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x94E1f6d3e0c6fC3966747879299A089baF76A80F?fields=abi",
+    "https://api.llama.fi/protocol/lighter-robinhood-perps",
+    "https://api.llama.fi/protocol/lighter-llp"
+  ],
+  "researchedAt": "2026-11-28"
+}

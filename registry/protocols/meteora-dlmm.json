@@ -1,0 +1,134 @@
+{
+  "slug": "meteora-dlmm",
+  "name": "Meteora DLMM",
+  "category": "Dexs",
+  "description": "Meteora DLMM (lb_clmm) is a bin-based concentrated liquidity AMM on Solana with dynamic fees. An agent can swap through a pool, and open, change, claim from and close positions made of price bins.",
+  "website": "https://app.meteora.ag",
+  "docs": "https://docs.meteora.ag/developer-guides/dlmm",
+  "defillama": "https://defillama.com/protocol/meteora-dlmm",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo",
+      "name": "lb_clmm program (DLMM)",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/MeteoraAg/dlmm-sdk/main/idls/dlmm.json",
+      "keyFunctions": [
+        {
+          "signature": "swap2",
+          "kind": "write",
+          "payable": false,
+          "description": "Exact-in swap through a DLMM pool. Arguments: amount_in (base units of the input token), min_amount_out (slippage guard), and remaining accounts info for bin arrays. Pass user input and output token accounts, the reserves, the oracle and the host fee account. Pass the bin arrays for the price path."
+        },
+        {
+          "signature": "swap_exact_out2",
+          "kind": "write",
+          "payable": false,
+          "description": "Exact-out swap: specify the output amount and the most input you accept, with remaining accounts info. Build the accounts with the SDK."
+        },
+        {
+          "signature": "initialize_position2",
+          "kind": "write",
+          "payable": false,
+          "description": "Create an empty position on a pool. Arguments: lower_bin_id (signed 32-bit) and width (number of bins, up to the program limit). Add liquidity afterwards."
+        },
+        {
+          "signature": "add_liquidity_by_strategy2",
+          "kind": "write",
+          "payable": false,
+          "description": "Add liquidity across bins with a strategy (spot, curve or bid-ask shapes) on an existing position. Arguments: a liquidity parameter struct (amounts for X and Y, active bin id, and the strategy) and remaining accounts info for bin arrays."
+        },
+        {
+          "signature": "remove_liquidity_by_range2",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove a share of liquidity between two bin ids. Arguments: from_bin_id, to_bin_id (signed 32-bit), bps_to_remove (basis points of the liquidity in that range, 10000 for all), remaining accounts info."
+        },
+        {
+          "signature": "remove_liquidity2",
+          "kind": "write",
+          "payable": false,
+          "description": "Remove liquidity from chosen bins with a per-bin removal struct and remaining accounts info. Use it when you need exact bin control. remove_liquidity_by_range2 is simpler."
+        },
+        {
+          "signature": "claim_fee2",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the swap fees a position has earned between min_bin_id and max_bin_id (signed 32-bit). Fees go to the owner's token accounts."
+        },
+        {
+          "signature": "claim_reward2",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim one reward's emissions for a position. Arguments: reward_index (u64), min_bin_id, max_bin_id, remaining accounts info. Only for pools that have rewards funded."
+        },
+        {
+          "signature": "close_position2",
+          "kind": "write",
+          "payable": false,
+          "description": "Close an empty position and return the rent to rent_receiver. Remove all liquidity and claim fees and rewards first."
+        },
+        {
+          "signature": "update_fees_and_reward2",
+          "kind": "write",
+          "payable": false,
+          "description": "Refresh a position's fee and reward accounting before reading or claiming, without moving tokens."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "DLMM TypeScript SDK (@meteora-ag/dlmm)",
+      "url": "https://github.com/MeteoraAg/dlmm-sdk",
+      "auth": "none",
+      "use": "Official SDK that builds the swap, liquidity and claim transactions, picks bin arrays, and quotes swaps. Use it rather than building remaining accounts by hand.",
+      "source": "https://docs.meteora.ag/developer-guides/dlmm/typescript-sdk/reference"
+    }
+  ],
+  "actions": [
+    {
+      "name": "swap",
+      "description": "Swap through a DLMM pool",
+      "how": "Quote with the DLMM SDK, then send swap2(amount_in, min_amount_out) with the bin arrays for the price path. Use min_amount_out from the quote minus slippage."
+    },
+    {
+      "name": "open-position",
+      "description": "Open a position and add liquidity in a bin range",
+      "how": "initialize_position2(lower_bin_id, width) to create the position, then add_liquidity_by_strategy2 with a strategy and the amounts for X and Y."
+    },
+    {
+      "name": "close-position",
+      "description": "Remove liquidity and close a DLMM position",
+      "how": "remove_liquidity_by_range2 (bps_to_remove 10000) over the position's bin range, claim_fee2 and claim_reward2 if needed, then close_position2."
+    },
+    {
+      "name": "claim-fees",
+      "description": "Claim swap fees from a position",
+      "how": "claim_fee2(min_bin_id, max_bin_id) for the position's bin range."
+    }
+  ],
+  "risks": [
+    "Liquidity sits in bins. A position only earns fees on bins the price has crossed, and an out-of-range position holds one token.",
+    "Dynamic fees rise when volatility rises, so the fee paid on a swap can be higher than the base fee.",
+    "Pools can be created permissionlessly for any token pair. Check mints and pool liquidity before providing liquidity.",
+    "Program upgrades and the operator roles can change pool parameters, fee settings and reward funding.",
+    "Swap and liquidity instructions need many accounts, including bin arrays that must exist. Use the SDK to avoid wrong account lists."
+  ],
+  "notes": "Program ID LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo comes from the program's own IDL in the official MeteoraAg/dlmm-sdk repository (the address field), and the same ID is listed in Meteora's developer guide. It was confirmed as an executable program with getAccountInfo on Solana mainnet. The on-chain program source is not published, so instruction names and arguments come from the public IDL. The IDL also has older instruction versions without the 2 suffix (swap, add_liquidity, remove_liquidity, claim_fee and others); this entry lists the newer 2 variants. Meteora's program IDs page was not reachable during research, so the docs link points to the DLMM developer guide. Other Meteora products have their own programs: DAMM v1 (amm) and DAMM v2 (cp_amm) are separate registry entries.",
+  "sources": [
+    "https://raw.githubusercontent.com/MeteoraAg/dlmm-sdk/main/idls/dlmm.json",
+    "https://docs.meteora.ag/developer-guides/dlmm",
+    "https://docs.meteora.ag/developer-guides/dlmm/typescript-sdk/reference",
+    "https://github.com/MeteoraAg/dlmm-sdk",
+    "https://api.llama.fi/protocol/meteora-dlmm"
+  ],
+  "researchedAt": "2026-11-28"
+}

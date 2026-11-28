@@ -1,0 +1,223 @@
+{
+  "slug": "grove",
+  "name": "Grove Finance",
+  "category": "Onchain Capital Allocator",
+  "description": "Capital allocator inside the Sky ecosystem. It deploys capital into tokenized RWA funds, Aave, Morpho vaults and Curve LP positions across Ethereum, Base, Avalanche, Plume and Robinhood Chain. An agent can deposit into and swap through the Grove Basin contracts on Ethereum; the allocation controllers are run by Grove's relayer role.",
+  "website": "https://data.grove.finance",
+  "docs": "https://docs.grove.finance",
+  "defillama": "https://defillama.com/protocol/grove-finance",
+  "chains": [
+    "ethereum",
+    "base",
+    "avalanche",
+    "robinhood",
+    "plume"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xfd9dEA9a8D5B955649579Af482DB7198A392A9F5",
+      "name": "MainnetController (ALM controller)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "depositERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an amount of the underlying asset into an ERC-4626 vault. Arguments: vault token address, amount in the asset's smallest unit. Grove runs this controller through its relayer role, so public callers are not expected to use it directly."
+        },
+        {
+          "signature": "redeemERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares of an ERC-4626 vault. Arguments: vault token address, number of shares. Same relayer-role restriction as depositERC4626."
+        },
+        {
+          "signature": "mintUSDS(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint USDS through the controller. Argument: usdsAmount in 18 decimals. Relayer-role call."
+        },
+        {
+          "signature": "burnUSDS(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn USDS held by the controller. Argument: usdsAmount in 18 decimals. Relayer-role call."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xf08943f817e1F902dEbC884c7B19Ea5764594Ac9",
+      "name": "JTRSY Grove Basin",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an asset into the Basin for a receiver. Arguments: asset address, receiver address, assetsToDeposit in the asset's smallest unit. Approve the Basin for the amount first. Role or whitelist access was not confirmed, so check before relying on it."
+        },
+        {
+          "signature": "swapExactIn(address,address,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap an exact amount of one Basin token for another. Arguments: assetIn, assetOut, amountIn, minAmountOut (slippage floor), receiver, referralCode (0 for none). Approve the Basin for assetIn first."
+        },
+        {
+          "signature": "withdraw(address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an asset from the Basin. Arguments: asset address, receiver address, maxAssetsToWithdraw."
+        },
+        {
+          "signature": "previewDeposit(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Preview a deposit before sending it. Arguments: asset address, assetsToDeposit. Use it to check the output before calling deposit."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets held by the Basin."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xCBa428fB052B365557DAf52b744DFfF20d5FbEdD",
+      "name": "BUIDL Grove Basin",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xB30FE1Cf884B48a22a50D22a9282004F2c5E9406",
+      "name": "GROVE token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xF3Ddcaa3BD5D04ba08beC69cf34D9d9C9c112d14",
+      "name": "stGROVE (staked GROVE)",
+      "role": "staking",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x7f8408eBbBC3504F83eeDa52910dd75Eba92C955",
+      "name": "ForeignController (ALM controller, Base)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Base.sol",
+      "keyFunctions": [
+        {
+          "signature": "depositERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an amount of the underlying asset into an ERC-4626 vault on Base. Arguments: vault token address, amount in the asset's smallest unit. Relayer-role call."
+        },
+        {
+          "signature": "redeemERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares of an ERC-4626 vault on Base. Arguments: vault token address, number of shares. Relayer-role call."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x4236B772BEeEAFF57550Aa392A0f227C0b908Ce7",
+      "name": "ForeignController (ALM controller, Avalanche)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Avalanche.sol",
+      "keyFunctions": [
+        {
+          "signature": "depositERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit an amount of the underlying asset into an ERC-4626 vault on Avalanche. Arguments: vault token address, amount in the asset's smallest unit. Relayer-role call."
+        },
+        {
+          "signature": "redeemERC4626(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares of an ERC-4626 vault on Avalanche. Arguments: vault token address, number of shares. Relayer-role call."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x2c10885ddec8d52ecF3Ad2B3833765bf36eD80cf",
+      "name": "ForeignController (ALM controller, Robinhood Chain)",
+      "role": "other",
+      "proxy": null,
+      "source": "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Robinhood.sol",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "basin-deposit",
+      "description": "Deposit into a Grove Basin on Ethereum",
+      "how": "check previewDeposit(asset, amount) on the JTRSY or BUIDL Basin, approve the Basin for the amount, then call deposit(asset, receiver, amount)"
+    },
+    {
+      "name": "basin-swap",
+      "description": "Swap between Basin tokens on Ethereum",
+      "how": "check previewSwapExactIn first if available, approve the Basin for amountIn, then call swapExactIn(assetIn, assetOut, amountIn, minAmountOut, receiver, 0) with a slippage floor in minAmountOut"
+    },
+    {
+      "name": "basin-withdraw",
+      "description": "Withdraw from a Grove Basin",
+      "how": "call withdraw(asset, receiver, maxAssetsToWithdraw) on the Basin. The Basin also has initiateRedeem(redeemer, creditTokenAmount) and completeRedeem(redeemRequestId) for a two-step redemption; check the docs for which path applies before using either"
+    }
+  ],
+  "risks": [
+    "Most controller functions run through Grove's relayer role. Public callers should not expect to use them.",
+    "The Basin functions may be restricted by role or allowlist. Access was not confirmed for public callers.",
+    "Grove allocates into RWA funds, Morpho and Aave vaults and Curve LPs. Yield depends on those underlying protocols and on their redemption terms.",
+    "Sky governance controls the protocol and its freezers. Grove contracts can be frozen or have limits changed by governance.",
+    "Plume and Robinhood Chain controllers are listed without verified function signatures. Check the ABI before writing to them."
+  ],
+  "notes": "Addresses for Ethereum, Base, Avalanche and Robinhood Chain come from Grove's official address registry (github.com/grove-labs/grove-address-registry, src/Ethereum.sol, Base.sol, Avalanche.sol, Robinhood.sol), which the docs deployed-contracts page links to. Function signatures for the Ethereum controller, the Ethereum JTRSY Basin, and the Base and Avalanche controllers were confirmed against their Sourcify-verified ABIs. Contract code was checked with eth_getCode on Ethereum and Base. The Plume controller (0x0C462Fff7Cc975bC9F2B0aEB8270febA5FD71e1B) is left out because its ABI is not verified and the Plume RPC could not be reached. Grove's ALM proxies, PSM and Uniswap helpers, the Maker-style allocator vaults (ALLOCATOR_GROVE_A_VAULT is an allocator vault with draw and wipe functions) and the Morpho vault wrappers are in the registry but not listed here. The BUIDL Basin and GROVE token have addresses but no keyFunctions.",
+  "sources": [
+    "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Ethereum.sol",
+    "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Base.sol",
+    "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Avalanche.sol",
+    "https://raw.githubusercontent.com/grove-labs/grove-address-registry/master/src/Robinhood.sol",
+    "https://github.com/grove-labs/grove-address-registry",
+    "https://docs.grove.finance/deployed-contracts",
+    "https://docs.grove.finance",
+    "https://sourcify.dev/server/v2/contract/1/0xfd9dEA9a8D5B955649579Af482DB7198A392A9F5?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xf08943f817e1F902dEbC884c7B19Ea5764594Ac9?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0x7f8408eBbBC3504F83eeDa52910dd75Eba92C955?fields=abi",
+    "https://sourcify.dev/server/v2/contract/43114/0x4236B772BEeEAFF57550Aa392A0f227C0b908Ce7?fields=abi",
+    "https://api.llama.fi/protocol/grove-finance"
+  ],
+  "researchedAt": "2026-11-28"
+}

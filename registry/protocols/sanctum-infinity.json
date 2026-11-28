@@ -1,0 +1,77 @@
+{
+  "slug": "sanctum-infinity",
+  "name": "Sanctum Infinity",
+  "category": "Dexs",
+  "description": "Sanctum Infinity (INF) is a multi-LST liquidity pool on Solana. An agent can add liquidity with any supported liquid staking token (or SOL) to receive INF, remove liquidity to receive any supported LST, or swap one LST for another inside the pool.",
+  "website": "https://www.sanctum.so",
+  "docs": "https://learn.sanctum.so/docs/technical-documentation/infinity",
+  "defillama": "https://defillama.com/protocol/sanctum-infinity",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "5ocnV1qiCgaQR8Jb8xWnVbApfaygJ8tNoZfgPwsgx9kx",
+      "name": "Infinity program (S Controller)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://learn.sanctum.so/docs/technical-documentation/infinity",
+      "keyFunctions": [
+        {
+          "signature": "AddLiquidity",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit a whitelisted LST (or SOL) and receive INF LP tokens at the pool's current value. Pass the depositor's token account for the input mint, the INF account to receive into, the LST state entry for the input mint, and the pool and fee accounts. The depositor's token account must already hold the amount."
+        },
+        {
+          "signature": "RemoveLiquidity",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn INF to withdraw a share of the pool as a chosen LST or SOL. A withdrawal fee of 20 bps applies. Pass the INF amount and the LST state entry for the output mint."
+        },
+        {
+          "signature": "SwapExactIn",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap an exact amount of one LST for another LST in the pool. Pass the input and output mints, the amount in, and a minimum amount out (slippage guard). The fee depends on each LST, and an LST with the input-disabled flag set cannot be used as input."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "deposit-lst",
+      "description": "Deposit an LST or SOL into Infinity for INF",
+      "how": "send AddLiquidity for the chosen mint and amount. Check the pool and the LST entry are not paused or input-disabled first. INF is minted to the depositor."
+    },
+    {
+      "name": "withdraw-to-lst",
+      "description": "Burn INF for a chosen LST or SOL",
+      "how": "send RemoveLiquidity with the INF amount and the output mint. The 20 bps fee applies to the output."
+    },
+    {
+      "name": "swap-lst",
+      "description": "Swap one LST for another inside Infinity",
+      "how": "send SwapExactIn with the input mint, output mint, amount in, and minimum out. Quote the minimum from the pool state first."
+    }
+  ],
+  "risks": [
+    "The S Controller can pause all pool operations during an incident, and each LST entry has an input-disabled flag. A transaction can fail or a route can stop working without warning.",
+    "INF value depends on the reserve value of each LST, which is computed by the LST's SOL value calculator. A bad calculator or a depeg of one LST moves the price of INF for everyone.",
+    "Large deposits or withdrawals change the pool's balances, which changes the swap fees and INF value for other holders.",
+    "Withdrawals cost a 20 bps fee. Swaps pay per-LST input and output fees that adjust with pool balances.",
+    "Program and fee authorities can change pool parameters, so fee rates may move over time."
+  ],
+  "notes": "Program ID 5ocnV1qiCgaQR8Jb8xWnVbApfaygJ8tNoZfgPwsgx9kx is from Sanctum's technical documentation for Infinity, and it was confirmed as an executable program with getAccountInfo on Solana mainnet. Infinity's instruction names (AddLiquidity, RemoveLiquidity, SwapExactIn) and the PDA seeds are from the same page; the page names only these three instructions, so SOL deposit, SOL withdrawal and stake deposit variants were not listed. Solana Compass and other sites show other addresses for INF (for example 5oc4nmbNTda9fx8Tw57ShLD132aqDK65vuHH4RU1K4LZ and 5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm); those are not the program ID and were not used. The INF mint address was not verified against an official source, so it is not listed as a contract. The Sanctum validator LST entries are covered by the separate sanctum-validator-lsts entry. The program has been audited by Neodyme, OtterSec and Sec3 according to the Infinity documentation.",
+  "sources": [
+    "https://learn.sanctum.so/docs/technical-documentation/infinity",
+    "https://learn.sanctum.so/guides/user-guides/infinity",
+    "https://api.llama.fi/protocol/sanctum-infinity"
+  ],
+  "researchedAt": "2026-11-28"
+}

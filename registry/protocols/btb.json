@@ -1,0 +1,349 @@
+{
+  "slug": "btb",
+  "name": "BTB",
+  "category": "Yield",
+  "description": "BTB Finance's token and its weekly payouts. BTB is paired with about 50 tokens in Uniswap V2 pools on Ethereum through a 1:1,000,000 wrapper that takes a 1% fee on every trade. 100% of those fees go into a pot, and every Friday the pot is paid out in BTB to the people who earned XP that week on btb.finance (daily check in, simulations, posts, invites). No new tokens are printed for rewards; the pot is whatever trading paid that week. BTB Bears are NFTs (0.01 ETH each) that earn BTBB: every BTBB transfer pays 1% to staked Bears. FLIP is a USDC-backed coin with flip up and flip down.",
+  "website": "https://btb.finance",
+  "docs": "https://btb.finance/agents/docs",
+  "defillama": "",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x88888888c90CD71B35830daBFD24743DbC135B51",
+      "name": "BTB token",
+      "role": "token",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x88888888c90CD71B35830daBFD24743DbC135B51",
+      "keyFunctions": [
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Send BTB (18 decimals). No fee on plain BTB transfers."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "BTB balance."
+        },
+        {
+          "signature": "transferAndCall(address,uint256,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "ERC-1363: send BTB and call the receiver in one step."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total BTB supply."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+      "name": "BTB trading wrapper (pairs token, 1% fee to the Friday pot)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+      "keyFunctions": [
+        {
+          "signature": "mint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Wrap BTB: deposit btbAmount (at least 1 BTB; approve BTB to this contract first) and receive btbAmount x 1,000,000 wrapper tokens. Untaxed."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unwrap: burn wrapper tokens (at least 1,000,000 and a multiple of 1,000,000) and receive BTB at 1,000,000 to 1. Untaxed."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Every transfer except mint, burn and treasury payouts pays 1% to the treasury, which funds the Friday payouts. Swapping through a pool counts as a transfer."
+        },
+        {
+          "signature": "TAX_BPS()",
+          "kind": "read",
+          "payable": false,
+          "description": "The transfer fee in basis points: 100 (1%)."
+        },
+        {
+          "signature": "MINT_RATIO()",
+          "kind": "read",
+          "payable": false,
+          "description": "1,000,000 wrapper tokens per BTB."
+        },
+        {
+          "signature": "treasury()",
+          "kind": "read",
+          "payable": false,
+          "description": "Where the 1% fee goes."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x7a250d5630B4cF539739dF2C5dAcb4c659F2488D",
+      "name": "Uniswap V2 Router02 (trades in the BTB pools)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments",
+      "keyFunctions": [
+        {
+          "signature": "swapExactTokensForTokensSupportingFeeOnTransferTokens(uint256,uint256,address[],address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Swap into or out of a BTB pool. Use the SupportingFeeOnTransfer variants because the wrapper takes 1% on transfer. Path [tokenIn, wrapper] or [wrapper, tokenOut]."
+        },
+        {
+          "signature": "addLiquidity(address,address,uint256,uint256,uint256,uint256,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Add liquidity to a BTB pool (wrapper plus the paired token)."
+        },
+        {
+          "signature": "getAmountsOut(uint256,address[])",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote before the 1% transfer fee."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5C69bEe701ef814a2B6a3EDD4B1652CB9cc5aA6f",
+      "name": "Uniswap V2 Factory (find a BTB pool)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments",
+      "keyFunctions": [
+        {
+          "signature": "getPair(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The BTB pool for a token: getPair(wrapper, token). About 50 pools exist (UNI, ENA, AAVE, LINK, ONDO and more); the first 21 have their liquidity locked forever (LP sent to 0xdead)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x1Ee9d27A62427a4a1c88518E34d04AAdD52a2C7a",
+      "name": "BTB treasury (receives the 1% fee, pays Fridays)",
+      "role": "treasury",
+      "proxy": false,
+      "source": "https://etherscan.io/address/0x88888805E7e3d5c7FB002AD98f08250E79c298dC#readContract",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x88888888aBa934ceA0b4f0000FeA62F1397D02A0",
+      "name": "BTB Bear NFT",
+      "role": "nft",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x88888888aBa934ceA0b4f0000FeA62F1397D02A0",
+      "keyFunctions": [
+        {
+          "signature": "buyNFT(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Mint Bears: amount (up to 200 per call). Send getPrice(amount) in ETH as value (0.01 ETH each on 2026-11-28). 1,000 XP per Bear on btb.finance."
+        },
+        {
+          "signature": "getPrice(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "ETH needed to mint that many Bears."
+        },
+        {
+          "signature": "remainingSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Bears left to mint (of 100,000)."
+        },
+        {
+          "signature": "setApprovalForAll(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the Bear staking contract once before staking."
+        },
+        {
+          "signature": "tokenOfOwnerByIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List a wallet's Bear ids."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8888888Faf81E6a98deb2B90A05B46b6E903e927",
+      "name": "Bear NFT staking (earns BTBB)",
+      "role": "staking",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x8888888Faf81E6a98deb2B90A05B46b6E903e927",
+      "keyFunctions": [
+        {
+          "signature": "stake(uint256[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake Bears by id (approve with setApprovalForAll on the Bear NFT first)."
+        },
+        {
+          "signature": "unstake(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Unstake a count of Bears and claim rewards; you get back that many Bears from the pool, not necessarily the same ids."
+        },
+        {
+          "signature": "claim()",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim BTBB rewards."
+        },
+        {
+          "signature": "pendingRewardsNet(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "BTBB the wallet would receive now, after BTBB's 1% transfer fee."
+        },
+        {
+          "signature": "stakedCountOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Bears the wallet has staked."
+        },
+        {
+          "signature": "getStats()",
+          "kind": "read",
+          "payable": false,
+          "description": "(totalStaked, totalRewardsDistributed, pendingToCollect, rewardsLast24h, estimatedAPR) where estimatedAPR / 1e22 is BTBB per Bear per year."
+        },
+        {
+          "signature": "collectFees()",
+          "kind": "write",
+          "payable": false,
+          "description": "Anyone can call: pull the BTBB fees waiting in BTBB into the staking pool."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x88888880d5Ca13018D2dC11e2e4744BD91a5656f",
+      "name": "BTBB (BTB Bear token)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x88888880d5Ca13018D2dC11e2e4744BD91a5656f",
+      "keyFunctions": [
+        {
+          "signature": "mint(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Turn BTB into BTBB 1:1 (approve BTB first)."
+        },
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Turn BTBB back into BTB 1:1."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Every BTBB transfer pays 1%, all of it to staked Bears."
+        },
+        {
+          "signature": "previewTransfer(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What the receiver gets after the 1% fee."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8888889C878a0aE26033799517461af33a8E50a0",
+      "name": "FLIP (USDC-backed)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://sourcify.dev/server/v2/contract/1/0x8888889C878a0aE26033799517461af33a8E50a0",
+      "keyFunctions": [
+        {
+          "signature": "flipUp(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit USDC (6 decimals, at least $1; approve USDC first) to mint FLIP, for when FLIP trades above $1."
+        },
+        {
+          "signature": "flipDown(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn FLIP (at least $1 worth) to get USDC back, for when FLIP trades below $1."
+        },
+        {
+          "signature": "calculateFlipUp(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "FLIP received for a USDC amount."
+        },
+        {
+          "signature": "calculateFlipDown(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "USDC received for a FLIP amount."
+        },
+        {
+          "signature": "isFullyBacked()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when the USDC held covers all FLIP."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "BTB connector (MCP) and REST API",
+      "url": "https://btb.finance/api/mcp",
+      "description": "Pools, yields, wallet portfolio, swaps, lending, launches and sign links for 150+ protocols."
+    }
+  ],
+  "actions": [
+    "Buy or sell BTB: swap through a BTB pool with a fee-on-transfer swap function, or use build_swap",
+    "Wrap or unwrap: mint (BTB to wrapper) and burn (wrapper to BTB)",
+    "Earn the Friday payout: check in daily on btb.finance and earn XP; no deposit or holding needed",
+    "Mint, stake, unstake and claim BTB Bears; wrap BTB into BTBB and back; flip USDC and FLIP: all through the build_btb tool"
+  ],
+  "risks": [
+    "Each trade through a BTB pool pays 1% to the pot.",
+    "Payouts vary week to week with trading volume; nothing is guaranteed.",
+    "Pools are small (about $11K in total as of October 2026), so large trades move the price."
+  ],
+  "notes": "Payouts are pro rata over XP earned that Friday-to-Friday week, delivered from the treasury as BTB (the treasury burns the wrapper it collects to get BTB). The weekly record is shown on btb.finance. Public wording is BTB; the wrapper's onchain name is OPOSSUM (OPOS).",
+  "sources": [
+    "https://sourcify.dev/server/v2/contract/1/0x88888805E7e3d5c7FB002AD98f08250E79c298dC",
+    "https://sourcify.dev/server/v2/contract/1/0x88888888c90CD71B35830daBFD24743DbC135B51",
+    "https://docs.uniswap.org/contracts/v2/reference/smart-contracts/v2-deployments"
+  ],
+  "researchedAt": "2026-11-28"
+}

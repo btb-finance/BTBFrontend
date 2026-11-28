@@ -1,0 +1,629 @@
+{
+  "slug": "gamma",
+  "name": "Gamma Strategies",
+  "category": "Liquidity Manager",
+  "description": "Actively managed Uniswap V3 liquidity. Each hypervisor is a single-pool ERC-20 share token that holds a base and a limit position. Deposit two tokens through the UniProxy, and withdraw shares for both tokens directly from the hypervisor.",
+  "website": "https://www.gamma.xyz",
+  "docs": "https://docs.gamma.xyz",
+  "defillama": "https://defillama.com/protocol/gamma",
+  "chains": [
+    "ethereum",
+    "base",
+    "optimism",
+    "arbitrum",
+    "polygon"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xd5f4877263b736625ba363385983c2d02b41f35b",
+      "name": "Hypervisor xLQTY-WETH3 (ethereum, Uniswap V3)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=mainnet&protocol=uniswapv3",
+      "keyFunctions": [
+        {
+          "signature": "withdraw(uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+        },
+        {
+          "signature": "getBasePosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+        },
+        {
+          "signature": "getLimitPosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hypervisor LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total hypervisor LP shares."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (lower address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "whitelistedAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+        },
+        {
+          "signature": "directDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x911BfbAca43f117E52197AE62D439d6A645C8886",
+      "name": "UniProxy, whitelisted for xLQTY-WETH3 (ethereum)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://etherscan.io/address/0x911BfbAca43f117E52197AE62D439d6A645C8886",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+        },
+        {
+          "signature": "getDepositAmount(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+        },
+        {
+          "signature": "clearance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Clearing contract that approves each deposit and share mint."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the proxy (Gamma)."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x2060cb6359f03a0864064561d86911bb6f1ca103",
+      "name": "Hypervisor xWETH-UP3 (base, Uniswap V3)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=base&protocol=uniswapv3",
+      "keyFunctions": [
+        {
+          "signature": "withdraw(uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+        },
+        {
+          "signature": "getBasePosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+        },
+        {
+          "signature": "getLimitPosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hypervisor LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total hypervisor LP shares."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (lower address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "whitelistedAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+        },
+        {
+          "signature": "directDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xbd8fD52BE2EC689dac9155FAd51774F63a965D99",
+      "name": "UniProxy, whitelisted for xWETH-UP3 (base)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://basescan.org/address/0xbd8fD52BE2EC689dac9155FAd51774F63a965D99",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+        },
+        {
+          "signature": "getDepositAmount(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+        },
+        {
+          "signature": "clearance()",
+          "kind": "read",
+          "payable": false,
+          "description": "Clearing contract that approves each deposit and share mint."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the proxy (Gamma)."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0xaed05fdd471a4eecee48b34d38c59cc76681a6c8",
+      "name": "Hypervisor xUSDC-DAI01 (optimism, Uniswap V3)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=optimism&protocol=uniswapv3",
+      "keyFunctions": [
+        {
+          "signature": "withdraw(uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+        },
+        {
+          "signature": "getBasePosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+        },
+        {
+          "signature": "getLimitPosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hypervisor LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total hypervisor LP shares."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (lower address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "whitelistedAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+        },
+        {
+          "signature": "directDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0x40a3E5778f66835265602f92D507AeC708c2C0AD",
+      "name": "UniProxy, whitelisted for xUSDC-DAI01 (optimism)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://optimistic.etherscan.io/address/0x40a3E5778f66835265602f92D507AeC708c2C0AD",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit both tokens into a hypervisor. Arguments: deposit0 and deposit1 (smallest units, either can be 0 for one-sided), to (receives the shares), pos (the hypervisor address), minIn [base token0, base token1, limit token0, limit token1] minimum amounts for direct deposits (zero if not used). Reverts unless the clearance contract approves the deposit. The hypervisor pulls tokens from the caller, so approve the HYPERVISOR address (pos) for each token, not this proxy."
+        },
+        {
+          "signature": "getDepositAmount(address,address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Given an amount of one token, returns the minimum and maximum amount of the other token the position will accept. Arguments: pos (hypervisor), token (the token you are depositing), amount. Use it to size a two-sided deposit."
+        },
+        {
+          "signature": "owner()",
+          "kind": "read",
+          "payable": false,
+          "description": "Owner of the proxy (Gamma)."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x4949d359f24ba4882cfc1fc750f99a51863c9ccb",
+      "name": "Hypervisor xXY-USDT5 (arbitrum, Uniswap V3)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+      "keyFunctions": [
+        {
+          "signature": "withdraw(uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+        },
+        {
+          "signature": "getBasePosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+        },
+        {
+          "signature": "getLimitPosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hypervisor LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total hypervisor LP shares."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (lower address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "whitelistedAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+        },
+        {
+          "signature": "directDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b",
+      "name": "UniProxy, whitelisted for xXY-USDT5 (arbitrum)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://arbiscan.io/address/0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Only the ABI is verified here (Sourcify). This proxy does not have the UniProxy deposit signature, so check its source or Gamma's docs before using it. Listed for reference."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x1a246d546f52d8145a55dda01908fc413111305e",
+      "name": "Hypervisor xUSDC-NCT10 (polygon, Uniswap V3)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=polygon&protocol=uniswapv3",
+      "keyFunctions": [
+        {
+          "signature": "withdraw(uint256,address,address,uint256[4])",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn hypervisor LP shares and receive both tokens. Arguments: shares, to (receives tokens), from (must be the caller), minAmounts [base token0, base token1, limit token0, limit token1] as slippage floors. Callable directly, no proxy needed. Use balanceOf(you) for shares."
+        },
+        {
+          "signature": "getTotalAmounts()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total token0 and token1 held across the base and limit positions and idle balance. Divide by totalSupply() to get the value per share."
+        },
+        {
+          "signature": "getBasePosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Base position liquidity and token amounts (the main Uniswap V3 range)."
+        },
+        {
+          "signature": "getLimitPosition()",
+          "kind": "read",
+          "payable": false,
+          "description": "Limit position liquidity and token amounts (the narrow range used for the limit order part of the strategy)."
+        },
+        {
+          "signature": "currentTick()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current tick of the underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Hypervisor LP share balance of an account."
+        },
+        {
+          "signature": "totalSupply()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total hypervisor LP shares."
+        },
+        {
+          "signature": "token0()",
+          "kind": "read",
+          "payable": false,
+          "description": "First token of the pair (lower address)."
+        },
+        {
+          "signature": "token1()",
+          "kind": "read",
+          "payable": false,
+          "description": "Second token of the pair."
+        },
+        {
+          "signature": "pool()",
+          "kind": "read",
+          "payable": false,
+          "description": "Underlying Uniswap V3 pool."
+        },
+        {
+          "signature": "whitelistedAddress()",
+          "kind": "read",
+          "payable": false,
+          "description": "The only address allowed to call deposit. It is the UniProxy for this hypervisor, so use it as the deposit entry point."
+        },
+        {
+          "signature": "directDeposit()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when deposits add liquidity to Uniswap immediately (directDeposit mode), false when they sit idle until the next rebalance."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x48975Ea6aA25914927241C3A9F493BfEEb8CA591",
+      "name": "UniProxy, whitelisted for xUSDC-NCT10 (polygon)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://polygonscan.com/address/0x48975Ea6aA25914927241C3A9F493BfEEb8CA591",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Gamma hypervisors summary",
+      "url": "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+      "auth": "none",
+      "use": "All hypervisors on a chain with address, chainId, tvlUSD, feeApr, rewardApr, lastUpdated, token TVL and totalSupply. Change chain to mainnet, base, arbitrum, polygon or optimism. Use it to rank by TVL and APR.",
+      "source": "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py"
+    },
+    {
+      "name": "Gamma API wrapper base URL",
+      "url": "https://wire3.gamma.xyz",
+      "auth": "none",
+      "use": "Gamma's own API wrapper points at this host, which redirects to api.gamma.xyz. Use api.gamma.xyz directly.",
+      "source": "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py"
+    }
+  ],
+  "actions": [
+    {
+      "name": "find-hypervisor",
+      "description": "Pick a hypervisor by chain and TVL or APR",
+      "how": "GET https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=<chain>&protocol=uniswapv3 and sort by tvlUSD or feeApr."
+    },
+    {
+      "name": "deposit",
+      "description": "Deposit two tokens into a hypervisor (Ethereum, Base, Optimism)",
+      "how": "approve the hypervisor for token0 and token1, use getDepositAmount on the UniProxy to size the second token, then UniProxy.deposit(deposit0, deposit1, you, hypervisor, [0,0,0,0] or minimums). Shares arrive at 'to'."
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw shares for both tokens",
+      "how": "hypervisor.withdraw(shares, you, you, [minBase0, minBase1, minLimit0, minLimit1]). No approval needed. Shares = balanceOf(you)."
+    },
+    {
+      "name": "check-position",
+      "description": "Value a position in both tokens",
+      "how": "amount0, amount1 = getTotalAmounts(); your amounts = balanceOf(you) / totalSupply() * (amount0, amount1)."
+    }
+  ],
+  "risks": [
+    "Hypervisors hold a Uniswap V3 position and rebalance it. Price moves outside the range, impermanent loss and fee changes all affect the value.",
+    "Rebalancing and fee changes are controlled by the hypervisor owner (Gamma), and withdrawals depend on the pool's liquidity. Check owner() and the recent rebalance history before large positions.",
+    "Deposits go through the UniProxy and clearance checks. If clearance reverts, the deposit fails and no shares are minted.",
+    "Each hypervisor has its own UniProxy. The proxy whitelisted for a hypervisor is the only address that can call its deposit, so use whitelistedAddress() rather than a fixed address.",
+    "Arbitrum's top hypervisor uses a proxy whose verified ABI differs from the UniProxy deposit signature. Read its source before depositing there."
+  ],
+  "notes": "Gamma's hypervisors are one contract per Uniswap V3 pool and fee, deployed by the HypervisorFactory (createHypervisor, owner-only; getHypervisor mapping) and listed in the API. The factory address for each chain was not found in the official sources used here, so it is not listed. The factory is documented in the GammaStrategies/hypervisor repo (contracts/HypervisorFactory.sol). Each hypervisor was checked on chain (code present, token0, token1, pool, totalSupply and whitelistedAddress readable). For Ethereum, Base and Optimism the whitelisted UniProxy has the UniProxy deposit signature in Sourcify. On Polygon the whitelisted proxy has no verified ABI on Sourcify, so no deposit function is listed for it. Largest hypervisors on each chain from the Gamma API (tvlUSD at research time): Ethereum 0xd5f4877263b736625ba363385983c2d02b41f35b (about $281k), Arbitrum 0x4949d359f24ba4882cfc1fc750f99a51863c9ccb (about $146k), Optimism 0xaed05fdd471a4eecee48b34d38c59cc76681a6c8 (about $36k), Polygon 0x1a246d546f52d8145a55dda01908fc413111305e (about $19k), Base 0x2060cb6359f03a0864064561d86911bb6f1ca103 (about $3.8k). The UniProxy on Ethereum and Base has clearance(); the Optimism proxy has the same deposit signature but no clearance() function. Proxy addresses come from whitelistedAddress() on each hypervisor (read on chain), and the proxy links point to explorer pages. Gamma's API covers 38 chains in DefiLlama's listing. This entry covers five; the summary endpoint works for each chain name in the API's enum. Gamma's docs site (docs.gamma.xyz) was reachable but its contract address pages were not read, so the source for each hypervisor is the API response plus the on-chain checks.",
+  "sources": [
+    "https://github.com/GammaStrategies/hypervisor",
+    "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/Hypervisor.sol",
+    "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/UniProxy.sol",
+    "https://github.com/GammaStrategies/hypervisor/blob/master/contracts/HypervisorFactory.sol",
+    "https://github.com/GammaStrategies/hypervisor/blob/master/README.md",
+    "https://github.com/GammaStrategies/gamma_api_wrapper",
+    "https://github.com/GammaStrategies/gamma_api_wrapper/blob/master/config/cfg.py",
+    "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=arbitrum&protocol=uniswapv3",
+    "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=mainnet&protocol=uniswapv3",
+    "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=base&protocol=uniswapv3",
+    "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=polygon&protocol=uniswapv3",
+    "https://api.gamma.xyz/frontend/hypervisors/allDataSummary?chain=optimism&protocol=uniswapv3",
+    "https://sourcify.dev/server/v2/contract/1/0x911BfbAca43f117E52197AE62D439d6A645C8886?fields=abi",
+    "https://sourcify.dev/server/v2/contract/8453/0xbd8fD52BE2EC689dac9155FAd51774F63a965D99?fields=abi",
+    "https://sourcify.dev/server/v2/contract/10/0x40a3E5778f66835265602f92D507AeC708c2C0AD?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0xDC4a311f0D852934d9b51C0eAc7c7e13EA1DF11b?fields=abi",
+    "https://www.gamma.xyz",
+    "https://docs.gamma.xyz",
+    "https://api.llama.fi/protocol/gamma"
+  ],
+  "researchedAt": "2026-11-28"
+}

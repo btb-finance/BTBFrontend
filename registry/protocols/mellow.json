@@ -1,0 +1,179 @@
+{
+  "slug": "mellow",
+  "name": "Mellow Core Vaults",
+  "category": "Onchain Capital Allocator",
+  "description": "Mellow Core Vaults are onchain vaults run under a mandate, with deposits and redemptions handled by queues. An agent can request a deposit through a deposit queue, request a redemption through a redeem queue, and read the vault liquid assets and claimable shares.",
+  "website": "https://mellow.finance",
+  "docs": "https://docs.mellow.finance",
+  "defillama": "https://defillama.com/protocol/mellow-core",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x7207595E4c18a9A829B9dc868F11F3ADd8FCF626",
+      "name": "msvUSD Vault",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "getLiquidAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Value of assets the vault holds liquid, ready for redemptions."
+        },
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many assets the vault accepts."
+        },
+        {
+          "signature": "assetAt(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Asset address at an index. Argument: index (0 up to getAssetCount)."
+        },
+        {
+          "signature": "claimableSharesOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault shares an account can claim after its deposit was processed. Argument: account."
+        },
+        {
+          "signature": "claimShares(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim shares for an account after a deposit request was processed. Argument: account."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xA9e5120dD134E42BE7EBA828C5eA857dc9c75D83",
+      "name": "msvUSD DepositQueue (USDC)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint224,address,bytes32[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Request a deposit into the vault. Arguments: assets (amount in the token smallest unit), referral address (zero address if none), merkleProof (proof of eligibility; empty array if the queue has no allowlist). Approve the queue for the asset first. Native ETH can be sent as value for ETH deposits."
+        },
+        {
+          "signature": "claim(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the shares for an account once its deposit request has been processed. Argument: account. Returns true on success."
+        },
+        {
+          "signature": "claimableOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets an account can still claim from processed deposit requests. Argument: account."
+        },
+        {
+          "signature": "requestOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending deposit request for an account. Returns two values; see the queue source for their meaning. Argument: account."
+        },
+        {
+          "signature": "cancelDepositRequest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller pending deposit request if it has not been processed."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the asset this queue accepts."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xE1fC4025c4C62d0e3876296E1cE86EBB1b6dceC2",
+      "name": "msvUSD RedeemQueue (USDC)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.mellow.finance/core-vaults/core-deployments.md",
+      "keyFunctions": [
+        {
+          "signature": "redeem(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Request a redemption of vault shares. Argument: shares. Approve the queue for the shares first. Redemptions are processed in batches, not instantly."
+        },
+        {
+          "signature": "claim(address,uint32[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim processed redemptions for a receiver. Arguments: receiver, timestamps (the request timestamps to claim)."
+        },
+        {
+          "signature": "requestsOf(address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List redemption requests for an account, paged. Arguments: account, offset, limit."
+        },
+        {
+          "signature": "getState()",
+          "kind": "read",
+          "payable": false,
+          "description": "Queue state values (four numbers); see the queue source for their meaning."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the asset redemptions are paid in."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "deposit",
+      "description": "Deposit USDC into msvUSD",
+      "how": "approve DepositQueue (USDC) for USDC, then DepositQueue.deposit(assets, referral, merkleProof); claim shares later with claim(account) once processed"
+    },
+    {
+      "name": "redeem",
+      "description": "Request a redemption of msvUSD",
+      "how": "approve RedeemQueue (USDC) for the shares, then RedeemQueue.redeem(shares); claim with claim(receiver, timestamps) after processing"
+    },
+    {
+      "name": "check-vault",
+      "description": "Read vault liquidity and claimable shares",
+      "how": "Vault.getLiquidAssets(), Vault.claimableSharesOf(account)"
+    }
+  ],
+  "risks": [
+    "Deposits and redemptions are processed in batches by the curator. They are not instant.",
+    "The vault mandate sets who can deposit, which assets are accepted and where funds can be allocated. Mandates can change.",
+    "Deposits can be refused if the account is not on an allowlist (merkle proof) or a hook rejects it.",
+    "Curators and admins can pause queues, change limits and move funds between subvaults."
+  ],
+  "notes": "Addresses come from the Mellow Core Deployments page under the msvUSD Ethereum entry. Proxy ABIs have no verified source on Sourcify, so the queue and vault key functions are taken from the verified implementation contracts (Ethereum DepositQueue implementation 0x00000006dA9f179BFE250Dd1c51cD2d3581930c8, RedeemQueue implementation 0x000000000c139266BA06170Ed1DeacA6d11903c1, Vault implementation 0x0000000615B2771511dAa693aC07BE5622869E01). Confirm the proxy behaves the same before sending transactions. Only Ethereum is covered. Core Vaults also run on Robinhood Chain, Monad, Rootstock (RSK) and Mezo; the msvUSD Mezo vault and the strETH, tqETH and earnUSD vaults on the same page are omitted because their ABIs were not checked. The shared Core factory addresses are not included.",
+  "sources": [
+    "https://docs.mellow.finance/core-vaults/core-deployments.md",
+    "https://docs.mellow.finance/core-vaults/architecture/factory.md",
+    "https://api.llama.fi/protocol/mellow-core",
+    "https://sourcify.dev/server/v2/contract/1/0x00000006dA9f179BFE250Dd1c51cD2d3581930c8",
+    "https://sourcify.dev/server/v2/contract/1/0x000000000c139266BA06170Ed1DeacA6d11903c1",
+    "https://sourcify.dev/server/v2/contract/1/0x0000000615B2771511dAa693aC07BE5622869E01"
+  ],
+  "researchedAt": "2026-11-28"
+}

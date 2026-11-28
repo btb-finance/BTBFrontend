@@ -1,0 +1,178 @@
+{
+  "slug": "stake-dao",
+  "name": "Stake DAO",
+  "category": "Yield Aggregator",
+  "description": "Stake DAO runs yield vaults that compound rewards for depositors. An agent can deposit USDC into the USDC V2 vault on Ethereum as an ERC-4626 vault, and can run batched router calls on Base and Arbitrum.",
+  "website": "https://stakedao.org",
+  "docs": "https://docs.stakedao.org",
+  "defillama": "https://defillama.com/protocol/stake-dao-yield",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x4b7D98a652C4ca87B3EAE4A64F7FF852de2Ef9B7",
+      "name": "STAKEDAO_VAULT_USDC_V2 (USDC yield vault)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.stakedao.org/addresses",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the underlying asset (USDC for this vault) and mint vault shares. Arguments: assets (smallest unit), onBehalf (address that receives the shares). Approve the vault for the asset first."
+        },
+        {
+          "signature": "mint(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint an exact number of vault shares by depositing the needed assets. Arguments: shares, onBehalf (receiver of the shares). Approve the vault for enough of the asset first."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of the underlying asset by burning shares. Arguments: assets, receiver, onBehalf (owner of the shares)."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem an exact number of shares for the underlying asset. Arguments: shares, receiver, onBehalf (owner of the shares)."
+        },
+        {
+          "signature": "asset()",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the underlying asset token."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total assets the vault reports under management."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of this many assets would mint. Argument: assets."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets that redeeming this many shares would return. Argument: shares."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Assets worth a given number of shares. Argument: shares."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most assets an address can withdraw right now. Argument: owner address."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+      "name": "STAKEDAO_ROUTER",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.stakedao.org/addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+      "name": "STAKEDAO_ROUTER",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.stakedao.org/addresses",
+      "keyFunctions": [
+        {
+          "signature": "execute(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Run a batch of encoded module calls through the router. Argument: array of encoded calls. The encoding is defined by the Stake DAO router modules, so build calls from the Stake DAO docs."
+        },
+        {
+          "signature": "getModule(uint8)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the module registered under a module id. Argument: module id."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+      "name": "STAKEDAO_ROUTER",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.stakedao.org/addresses",
+      "keyFunctions": [
+        {
+          "signature": "execute(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Run a batch of encoded module calls through the router. Argument: array of encoded calls. The encoding is defined by the Stake DAO router modules, so build calls from the Stake DAO docs."
+        },
+        {
+          "signature": "getModule(uint8)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address of the module registered under a module id. Argument: module id."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "deposit",
+      "description": "Deposit USDC into the USDC V2 vault",
+      "how": "approve the vault for USDC, then vault.deposit(assets, onBehalf) on Ethereum"
+    },
+    {
+      "name": "withdraw",
+      "description": "Withdraw USDC from the USDC V2 vault",
+      "how": "vault.redeem(shares, receiver, owner) or vault.withdraw(assets, receiver, owner); check maxWithdraw(owner) first"
+    },
+    {
+      "name": "check-position",
+      "description": "Read a position",
+      "how": "vault.balanceOf(owner) for shares, vault.convertToAssets(shares) for the USDC value"
+    }
+  ],
+  "risks": [
+    "Vaults invest in strategies, so the value can fall. Not guaranteed.",
+    "Stake DAO has had security incidents, including one reported in May 2026 on DefiLlama. Check the latest audits and incident reports before depositing.",
+    "The vault is curated and uses allocators and adapters. Its caps, adapters and fees can change.",
+    "Some vault functions are restricted to allocators or the owner."
+  ],
+  "notes": "Addresses come from the Stake DAO address page. The USDC V2 vault ABI is from Sourcify (verified). The Ethereum router has no verified ABI on Sourcify, so no key functions are listed for it; the same address has a verified ABI on Base and Arbitrum. Other Stake DAO vaults (USDC core, frxUSD vaults, and the Balancer and Curve reward vaults) are listed on the address page but were not checked on-chain, so they are omitted. Locker, depositor and gauge contracts are not included. DefiLlama lists 10 chains; only Ethereum, Base and Arbitrum are covered here.",
+  "sources": [
+    "https://docs.stakedao.org/addresses",
+    "https://api.llama.fi/protocol/stake-dao-yield",
+    "https://sourcify.dev/server/v2/contract/1/0x4b7D98a652C4ca87B3EAE4A64F7FF852de2Ef9B7",
+    "https://sourcify.dev/server/v2/contract/8453/0x0f542fA75c871EB1b93Ef881b73e46acF733392f",
+    "https://sourcify.dev/server/v2/contract/42161/0x0f542fA75c871EB1b93Ef881b73e46acF733392f"
+  ],
+  "researchedAt": "2026-11-28"
+}

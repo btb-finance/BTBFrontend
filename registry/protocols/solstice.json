@@ -1,0 +1,126 @@
+{
+  "slug": "solstice",
+  "name": "Solstice",
+  "category": "Stablecoin",
+  "description": "Solstice is a Solana-native synthetic stablecoin protocol. USX is its stablecoin, and eUSX is the yield-bearing receipt from the YieldVault. An agent can hold and transfer USX or eUSX, read their supply, and read or call the USX and YieldVault programs for minting, redeeming and staking. Only the mints and program IDs are listed here.",
+  "website": "https://solstice.finance/",
+  "docs": "https://docs.solstice.finance",
+  "defillama": "https://defillama.com/protocol/solstice",
+  "chains": [
+    "solana"
+  ],
+  "vm": "solana",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG",
+      "name": "USX token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of USX between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "transferChecked(amount: u64, decimals: u8)",
+          "kind": "write",
+          "payable": false,
+          "description": "SPL Token transfer that checks the decimals against the mint. Read the decimals from the mint account first."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total USX supply and decimals from the mint account."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "USXyiSTsPEWz55pSK7sZoUL79ntoVGQbaTDT57tH6bx",
+      "name": "USX Program",
+      "role": "exchange",
+      "proxy": null,
+      "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+      "keyFunctions": []
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "3ThdFZQKM6kRyVGLG48kaPg5TRMhYMKY1iCRa9xop1WC",
+      "name": "eUSX token mint",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+      "keyFunctions": [
+        {
+          "signature": "transfer(amount: u64)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard SPL Token transfer of eUSX between two token accounts (Tokenkeg program)."
+        },
+        {
+          "signature": "getTokenSupply(mint)",
+          "kind": "read",
+          "payable": false,
+          "description": "Total eUSX supply and decimals from the mint account."
+        }
+      ]
+    },
+    {
+      "chain": "solana",
+      "chainId": null,
+      "address": "eUSXyKoZ6aGejYVbnp3wtWQ1E8zuokLAJPecPxxtgG3",
+      "name": "YieldVault Program (eUSX)",
+      "role": "vault",
+      "proxy": null,
+      "source": "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "hold-usx",
+      "description": "Hold and transfer USX",
+      "how": "SPL Token transfer or transferChecked of mint 6FrrzDk5mQARGc1TDYoyVnSyRdds1t4PbtohCD6p3tgG between token accounts"
+    },
+    {
+      "name": "hold-eusx",
+      "description": "Hold and transfer eUSX, the YieldVault receipt",
+      "how": "SPL Token transfer of mint 3ThdFZQKM6kRyVGLG48kaPg5TRMhYMKY1iCRa9xop1WC between token accounts"
+    },
+    {
+      "name": "mint-and-redeem-usx",
+      "description": "Mint or redeem USX through the USX program",
+      "how": "Not verified. The instruction names and arguments of program USXyiSTsPEWz55pSK7sZoUL79ntoVGQbaTDT57tH6bx were not read, so use the Solstice docs or IDL before calling it. Minting is documented for KYC'd institutional partners."
+    },
+    {
+      "name": "yield-vault",
+      "description": "Lock USX into the YieldVault for eUSX",
+      "how": "Not verified. The instruction names of program eUSXyKoZ6aGejYVbnp3wtWQ1E8zuokLAJPecPxxtgG3 were not read. The vault receipt is eUSX."
+    }
+  ],
+  "risks": [
+    "USX minting and redeeming is documented for KYC'd institutional partners. Public users may only be able to trade USX on the market.",
+    "Synthetic stablecoin: the peg depends on the protocol's collateral and hedging. Check the current peg and reserve reports before large positions.",
+    "Programs are upgradeable BPF programs. Their upgrade authority can change them, so re-check the IDL after upgrades.",
+    "The yield on eUSX depends on the protocol's strategy and can change."
+  ],
+  "notes": "Mints and program IDs come from Solstice's official smart contracts page (docs.solstice.finance). The mints were confirmed on-chain as SPL Token mints and the programs as executable upgradeable programs on Solana mainnet. keyFunctions for the programs are left empty because the instruction names were not read. Only Solana is covered.",
+  "sources": [
+    "https://docs.solstice.finance/solstice-for-builders/smart-contracts",
+    "https://api.mainnet-beta.solana.com",
+    "https://api.llama.fi/protocol/solstice",
+    "https://docs.solstice.finance/solstice-for-users/usx",
+    "https://docs.solstice.finance/solstice-for-users/yieldvault/eusx"
+  ],
+  "researchedAt": "2026-11-28"
+}

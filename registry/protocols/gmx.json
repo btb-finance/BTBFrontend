@@ -1,0 +1,452 @@
+{
+  "slug": "gmx",
+  "name": "GMX",
+  "category": "Derivatives",
+  "description": "Decentralized perpetuals and spot-style swaps on GMX V2. An agent can supply liquidity to GM and GLV pools, withdraw them, and open, change or close leveraged positions through the ExchangeRouter. Orders are executed later by keepers, not in the same transaction.",
+  "website": "https://gmx.io",
+  "docs": "https://docs.gmx.io",
+  "defillama": "https://defillama.com/protocol/gmx-evm",
+  "chains": [
+    "arbitrum",
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x1C3fa76e6E1088bCE750f23a5BFcffa1efEF6A41",
+      "name": "ExchangeRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/ExchangeRouter.json",
+      "keyFunctions": [
+        {
+          "signature": "multicall(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Run several ExchangeRouter calls in one transaction, for example sendWnt (execution fee), sendTokens (collateral into the vault) and createDeposit or createOrder. Pass the execution fee as msg.value. Each element is ABI-encoded calldata for one of the calls."
+        },
+        {
+          "signature": "sendTokens(address,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Move an ERC20 from the caller to a receiver (usually a DepositVault, WithdrawalVault or OrderVault) through the Router. Arguments: token, receiver, amount. Approve the Router contract (not ExchangeRouter) for the token first. Used inside multicall."
+        },
+        {
+          "signature": "sendWnt(address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Send the native token (ETH on Arbitrum, AVAX on Avalanche) as WETH or WAVAX to a receiver, normally the DepositVault or OrderVault, to pay the keeper execution fee. Arguments: receiver, amount. Used inside multicall with msg.value."
+        },
+        {
+          "signature": "createDeposit(((address,address,address,address,address,address,address[],address[]),uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit into a GM market pool. Struct fields in order: receiver, callbackContract, uiFeeReceiver, market, initialLongToken, initialShortToken, longTokenSwapPath, shortTokenSwapPath; then minMarketTokens, shouldUnwrapNativeToken, executionFee, callbackGasLimit, dataList. The tokens must already be in the DepositVault (sendTokens) and the execution fee in WNT (sendWnt) in the same multicall. A keeper mints GM tokens to receiver later."
+        },
+        {
+          "signature": "createWithdrawal(((address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Redeem GM tokens for the pool's underlying tokens. Struct holds receiver, callback contract, UI fee receiver, market, and the long and short swap paths, then min long and short amounts, shouldUnwrapNativeToken, executionFee, callbackGasLimit and dataList. GM tokens must first be sent to the WithdrawalVault with sendTokens in the same multicall."
+        },
+        {
+          "signature": "createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open, increase, decrease or swap through a market, limit, stop-loss or take-profit order. The struct holds addresses (receiver, callback contract, UI fee receiver, market, initial collateral token, swap path), then eight numbers (size delta in USD with 30 decimals, collateral delta, trigger price, acceptable price, execution fee, callback gas limit, min output, valid-from time), then orderType, decreasePositionSwapType, three bool flags (including isLong), a referral code and dataList. Collateral goes to the OrderVault first with sendTokens, and the execution fee as WNT with sendWnt, in the same multicall."
+        },
+        {
+          "signature": "updateOrder(bytes32,uint256,uint256,uint256,uint256,uint256,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Change a pending order's size, trigger price, acceptable price or min output. Arguments: order key, size delta, acceptable price, trigger price, min output, validFrom, autoCancel."
+        },
+        {
+          "signature": "cancelOrder(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel a pending order by its key. The execution fee and collateral are refunded after a short delay."
+        },
+        {
+          "signature": "cancelDeposit(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel a GM deposit that has not been executed yet by its key. Tokens return to the caller after the cancellation delay."
+        },
+        {
+          "signature": "cancelWithdrawal(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel a GM withdrawal that has not been executed yet by its key."
+        },
+        {
+          "signature": "claimFundingFees(address[],address[],address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Claim accrued funding fees for a list of markets and tokens. Arguments: markets, tokens, receiver."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x7452c558d45f8afC8c83dAe62C3f8A5BE19c71f6",
+      "name": "Router (token approval target)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Router.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x7EAdEE2ca1b4D06a0d82fDF03D715550c26AA12F",
+      "name": "GlvRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvRouter.json",
+      "keyFunctions": [
+        {
+          "signature": "createGlvDeposit(((address,address,address,address,address,address,address,address[],address[]),uint256,uint256,uint256,bool,bool,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit a GM token into a GLV vault. Tokens and the execution fee go to the GlvVault in the same multicall. The struct holds the receiver, callback and UI fee addresses, the market and GLV addresses, the token addresses and swap paths, then minGlvTokens, executionFee, callbackGasLimit, two bool flags and dataList. Check the ABI field order before encoding."
+        },
+        {
+          "signature": "createGlvWithdrawal(((address,address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Redeem GLV tokens for underlying GM tokens or tokens. GLV tokens must first be sent to the GlvVault with sendTokens in the same multicall, along with the WNT execution fee. Struct holds the receiver, callback and UI fee addresses, GLV and market addresses, the swap paths, then min amounts, executionFee, callbackGasLimit and dataList."
+        },
+        {
+          "signature": "multicall(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Batch GlvRouter calls (sendWnt, sendTokens, createGlvDeposit, createGlvWithdrawal) in one transaction. Each element is ABI-encoded calldata."
+        },
+        {
+          "signature": "cancelGlvDeposit(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel an unexecuted GLV deposit by its key."
+        },
+        {
+          "signature": "cancelGlvWithdrawal(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel an unexecuted GLV withdrawal by its key."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x470fbC46bcC0f16532691Df360A07d8Bf5ee0789",
+      "name": "Reader",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Reader.json",
+      "keyFunctions": [
+        {
+          "signature": "getMarkets(address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List GM markets. Arguments: DataStore address (0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8 on Arbitrum), start index, end index."
+        },
+        {
+          "signature": "getAccountPositions(address,address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Open positions for an account. Arguments: DataStore, account, start index, end index."
+        },
+        {
+          "signature": "getPositionInfo(address,address,bytes32,((uint256,uint256),(uint256,uint256),(uint256,uint256)),uint256,address,bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "Detailed data for one position key: PnL, fees, collateral and liquidation state. The second argument is the price struct (min and max oracle price for the index, long and short tokens). Read it from the Reader's own helpers or the REST API rather than guessing prices."
+        },
+        {
+          "signature": "getPosition(address,bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Raw position struct for a position key (size, collateral, borrowing and funding state)."
+        },
+        {
+          "signature": "getDeposit(address,bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending or executed GM deposit by key. Use it to follow a deposit after createDeposit."
+        },
+        {
+          "signature": "getWithdrawal(address,bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pending or executed GM withdrawal by key."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x2C670A23f1E798184647288072e84054938B5497",
+      "name": "GlvReader",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvReader.json",
+      "keyFunctions": [
+        {
+          "signature": "getGlvs(address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List GLV vaults. Arguments: DataStore, start index, end index."
+        },
+        {
+          "signature": "getGlvInfo(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Info for one GLV: its markets, balances and token value. Arguments: DataStore, GLV token address."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0xFD70de6b91282D8017aA4E741e9Ae325CAb992d8",
+      "name": "DataStore",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/DataStore.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x8f550E53DFe96C055D5Bdb267c21F268fCAF63B2",
+      "name": "ExchangeRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/ExchangeRouter.json",
+      "keyFunctions": [
+        {
+          "signature": "multicall(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Run several ExchangeRouter calls in one transaction (sendWnt, sendTokens, createDeposit, createWithdrawal, createOrder). Pass the execution fee in AVAX as msg.value. Each element is ABI-encoded calldata."
+        },
+        {
+          "signature": "sendTokens(address,address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Move an ERC20 from the caller to a receiver vault through the Router. Arguments: token, receiver, amount. Approve the Router contract (0x820F5FfC5b525cD4d88Cd91aCf2c28F16530Cc68) for the token first. Used inside multicall."
+        },
+        {
+          "signature": "sendWnt(address,uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Send AVAX, wrapped as WAVAX, to a receiver vault to pay the keeper execution fee. Arguments: receiver, amount. Used inside multicall."
+        },
+        {
+          "signature": "createDeposit(((address,address,address,address,address,address,address[],address[]),uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit into a GM market pool on Avalanche. Same struct as Arbitrum: receiver, callbackContract, uiFeeReceiver, market, initialLongToken, initialShortToken, swap paths, then minMarketTokens, shouldUnwrapNativeToken, executionFee, callbackGasLimit, dataList. Tokens and execution fee must be sent to the DepositVault in the same multicall."
+        },
+        {
+          "signature": "createWithdrawal(((address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Redeem GM tokens on Avalanche. GM tokens must first be sent to the WithdrawalVault with sendTokens in the same multicall."
+        },
+        {
+          "signature": "createOrder(((address,address,address,address,address,address,address[]),(uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256),uint8,uint8,bool,bool,bool,bytes32,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open, increase, decrease or swap through a market, limit, stop-loss or take-profit order. The struct holds addresses (receiver, callback contract, UI fee receiver, market, initial collateral token, swap path), then eight numbers (size delta in USD with 30 decimals, collateral delta, trigger price, acceptable price, execution fee, callback gas limit, min output, valid-from time), then orderType, decreasePositionSwapType, three bool flags (including isLong), a referral code and dataList. Collateral goes to the OrderVault first with sendTokens, and the execution fee as WNT with sendWnt, in the same multicall."
+        },
+        {
+          "signature": "cancelOrder(bytes32)",
+          "kind": "write",
+          "payable": true,
+          "description": "Cancel a pending order by its key."
+        },
+        {
+          "signature": "updateOrder(bytes32,uint256,uint256,uint256,uint256,uint256,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Change a pending order's size, prices or min output by key."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x820F5FfC5b525cD4d88Cd91aCf2c28F16530Cc68",
+      "name": "Router (token approval target)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Router.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x7E425c47b2Ff0bE67228c842B9C792D0BCe58ae6",
+      "name": "GlvRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvRouter.json",
+      "keyFunctions": [
+        {
+          "signature": "createGlvDeposit(((address,address,address,address,address,address,address,address[],address[]),uint256,uint256,uint256,bool,bool,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Deposit a GM token into a GLV vault on Avalanche. Tokens and the AVAX execution fee go to the GlvVault in the same multicall. Struct layout as on Arbitrum."
+        },
+        {
+          "signature": "createGlvWithdrawal(((address,address,address,address,address,address[],address[]),uint256,uint256,bool,uint256,uint256,bytes32[]))",
+          "kind": "write",
+          "payable": true,
+          "description": "Redeem GLV tokens on Avalanche. GLV tokens go to the GlvVault first, in the same multicall."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x62Cb8740E6986B29dC671B2EB596676f60590A5B",
+      "name": "Reader",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Reader.json",
+      "keyFunctions": [
+        {
+          "signature": "getMarkets(address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List GM markets on Avalanche. Arguments: DataStore (0x2F0b22339414ADeD7D5F06f9D604c7fF5b2fe3f6), start index, end index."
+        },
+        {
+          "signature": "getAccountPositions(address,address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Open positions for an account on Avalanche. Arguments: DataStore, account, start index, end index."
+        },
+        {
+          "signature": "getPosition(address,bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "Raw position struct for a position key on Avalanche."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x5C6905A3002f989E1625910ba1793d40a031f947",
+      "name": "GlvReader",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvReader.json",
+      "keyFunctions": [
+        {
+          "signature": "getGlvs(address,uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "List GLV vaults on Avalanche. Arguments: DataStore, start index, end index."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x2F0b22339414ADeD7D5F06f9D604c7fF5b2fe3f6",
+      "name": "DataStore",
+      "role": "other",
+      "proxy": false,
+      "source": "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/DataStore.json",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "GMX REST API (Arbitrum)",
+      "url": "https://arbitrum-api.gmxinfra.io",
+      "auth": "none",
+      "use": "Read prices and tickers for quoting. Public GET endpoints; see the REST docs for the full list and the Avalanche base URL.",
+      "source": "https://docs.gmx.io/docs/api/rest/"
+    }
+  ],
+  "actions": [
+    {
+      "name": "add-liquidity-gm",
+      "description": "Deposit tokens into a GM market pool and receive GM tokens",
+      "how": "approve the Router for the long or short token, then ExchangeRouter.multicall([sendWnt(DepositVault, executionFee), sendTokens(token, DepositVault, amount), createDeposit(params)]) with msg.value = executionFee. A keeper executes the deposit and mints GM to receiver. Check getDeposit or the order status later. minMarketTokens protects against slippage."
+    },
+    {
+      "name": "remove-liquidity-gm",
+      "description": "Redeem GM tokens for the pool's underlying tokens",
+      "how": "approve the Router for GM, then ExchangeRouter.multicall([sendWnt(WithdrawalVault, executionFee), sendTokens(gmToken, WithdrawalVault, amount), createWithdrawal(params)]). A keeper pays out the underlying tokens to receiver."
+    },
+    {
+      "name": "add-liquidity-glv",
+      "description": "Deposit GM or market tokens into a GLV vault",
+      "how": "approve the Router for the token, then GlvRouter.multicall([sendWnt(GlvVault, executionFee), sendTokens(token, GlvVault, amount), createGlvDeposit(params)]) with msg.value = executionFee."
+    },
+    {
+      "name": "remove-liquidity-glv",
+      "description": "Redeem GLV tokens",
+      "how": "approve the Router for the GLV token, then GlvRouter.multicall([sendWnt(GlvVault, executionFee), sendTokens(glv, GlvVault, amount), createGlvWithdrawal(params)])."
+    },
+    {
+      "name": "open-or-change-position",
+      "description": "Open, increase, decrease or close a leveraged position, or make a limit or stop order",
+      "how": "transfer collateral to the OrderVault with sendTokens and the execution fee with sendWnt, then createOrder(params) in the same multicall. Use orderType and isLong to set the direction. Size is in USD with 30 decimals. Read the market and prices from the REST API or Reader before sizing."
+    },
+    {
+      "name": "cancel-order",
+      "description": "Cancel a pending order or deposit",
+      "how": "ExchangeRouter.cancelOrder(key), cancelDeposit(key) or cancelWithdrawal(key) with the bytes32 key from the creation event"
+    },
+    {
+      "name": "check-positions",
+      "description": "Read open positions and pool markets",
+      "how": "Reader.getAccountPositions(DataStore, account, 0, n) and Reader.getMarkets(DataStore, 0, n) on the chain's Reader address"
+    }
+  ],
+  "risks": [
+    "Orders and deposits are not final when the user transaction is sent. Keepers execute them shortly after. Prices can move in between, so set minimum output and acceptable price fields.",
+    "Pool liquidity providers take the opposite side of traders, so GM and GLV value can fall when traders win.",
+    "Leveraged positions can be liquidated. Keep collateral well above the maintenance margin.",
+    "Execution fees are paid in the native token and are refunded only if an order is cancelled or fails.",
+    "Upgrades and parameter changes are governed through the GMX timelock and role store.",
+    "GLV and GM tokens are shares of pool value. Their price depends on pool PnL, so check the token price before depositing."
+  ],
+  "notes": "Addresses come from the official gmx-synthetics deployments folder (deployments/arbitrum and deployments/avalanche on the main branch). Function signatures were checked against the verified ExchangeRouter, GlvRouter and Reader ABIs on Sourcify; Arbitrum and Avalanche ExchangeRouter ABIs have the same function list. Struct layouts are written from the ABI tuples, so read the exact field names from the ABI before encoding. Vault contracts (DepositVault, WithdrawalVault, OrderVault, GlvVault) are not listed as contracts; their addresses are in the same deployment folder. Botanix and MegaETH, which DefiLlama also lists for GMX, are not covered.  GM and GLV market token addresses are not in this file; get them from the Reader or the REST API.",
+  "sources": [
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/ExchangeRouter.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Router.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvRouter.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/Reader.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/GlvReader.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/arbitrum/DataStore.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/ExchangeRouter.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Router.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvRouter.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/Reader.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/GlvReader.json",
+    "https://raw.githubusercontent.com/gmx-io/gmx-synthetics/main/deployments/avalanche/DataStore.json",
+    "https://sourcify.dev/server/v2/contract/42161/0x1C3fa76e6E1088bCE750f23a5BFcffa1efEF6A41?fields=abi",
+    "https://sourcify.dev/server/v2/contract/43114/0x8f550E53DFe96C055D5Bdb267c21F268fCAF63B2?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0x7EAdEE2ca1b4D06a0d82fDF03D715550c26AA12F?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0x470fbC46bcC0f16532691Df360A07d8Bf5ee0789?fields=abi",
+    "https://sourcify.dev/server/v2/contract/42161/0x2C670A23f1E798184647288072e84054938B5497?fields=abi",
+    "https://docs.gmx.io/docs/api/contracts/",
+    "https://github.com/gmx-io/gmx-synthetics/tree/main/audits",
+    "https://gmx.io",
+    "https://api.llama.fi/protocol/gmx-evm"
+  ],
+  "researchedAt": "2026-11-28"
+}

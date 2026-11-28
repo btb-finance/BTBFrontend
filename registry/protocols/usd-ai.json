@@ -1,0 +1,157 @@
+{
+  "slug": "usd-ai",
+  "name": "USD.AI",
+  "category": "RWA",
+  "description": "USD.AI issues USDai, a stablecoin backed by PYUSD, and sUSDai, its yield token backed by GPU-collateralized loans. An agent can mint or redeem USDai, stake USDai into sUSDai, and request and claim sUSDai redemptions on Arbitrum.",
+  "website": "https://usd.ai",
+  "docs": "https://docs.usd.ai",
+  "defillama": "https://defillama.com/protocol/usd-ai",
+  "chains": [
+    "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF",
+      "name": "USDai",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.usd.ai/technical-overview/contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Mint USDai by depositing a supported stablecoin (PYUSD per the docs). Arguments: depositToken (the token address), depositAmount in its smallest unit, usdaiAmountMinimum (the call reverts below this USDai amount), recipient. Approve USDai to spend depositAmount of the deposit token first."
+        },
+        {
+          "signature": "withdraw(address,uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Burn USDai and receive a supported stablecoin. Arguments: withdrawToken, usdaiAmount to burn, withdrawAmountMinimum (revert protection), recipient."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "USDai balance of an address, in 18 decimals."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard ERC-20 approval. Approve the spender before deposit or stake calls that pull USDai."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x0B2b2B2076d95dda7817e785989fE353fe955ef9",
+      "name": "sUSDai (staked USDai)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.usd.ai/technical-overview/contract-addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake USDai and receive sUSDai shares. Arguments: amount of USDai in its smallest unit, receiver of the shares. Approve sUSDai to spend the USDai first. Use previewDeposit first to see the shares."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares that a deposit of this many USDai would mint."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "USDai value of a number of sUSDai shares."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "Total USDai assets backing sUSDai."
+        },
+        {
+          "signature": "maxRedeem(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Maximum shares the controller can redeem right now."
+        },
+        {
+          "signature": "requestRedeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start an asynchronous redemption. Arguments: shares to redeem, controller (the address that can claim the redemption), owner (the address whose shares are used). The shares are queued, not paid out immediately."
+        },
+        {
+          "signature": "pendingRedeemRequest(uint256,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares still waiting in a redemption request, by redemption id and controller."
+        },
+        {
+          "signature": "claimableRedeemRequest(uint256,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares in a redemption request that are ready to claim now, by redemption id and controller."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim a serviced redemption. Arguments: shares to claim, receiver of the USDai, controller. Check claimableRedeemRequest first; this reverts if nothing is ready."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "mint-usdai",
+      "description": "Deposit a supported stablecoin to mint USDai",
+      "how": "approve the deposit token to USDai, then USDai.deposit(depositToken, amount, minUsdai, recipient)"
+    },
+    {
+      "name": "redeem-usdai",
+      "description": "Burn USDai for a supported stablecoin",
+      "how": "USDai.withdraw(withdrawToken, usdaiAmount, minOut, recipient)"
+    },
+    {
+      "name": "stake-susdai",
+      "description": "Stake USDai to earn sUSDai yield",
+      "how": "approve USDai to sUSDai, then sUSDai.deposit(usdaiAmount, receiver)"
+    },
+    {
+      "name": "unstake-susdai",
+      "description": "Withdraw staked USDai (asynchronous)",
+      "how": "sUSDai.requestRedeem(shares, controller, owner), wait until claimableRedeemRequest shows shares, then sUSDai.redeem(shares, receiver, controller)"
+    }
+  ],
+  "risks": [
+    "sUSDai redemption is asynchronous. A request is queued and can only be claimed after it is serviced, so funds are not available right away.",
+    "USDai and sUSDai are upgradeable ERC-1967 proxies. Implementations can change, and the contracts have pause and role-based admin functions.",
+    "Yield comes from GPU-backed loans. Borrower default, collateral loss and liquidation can reduce returns.",
+    "The docs describe USDai as backed by PYUSD. Peg and reserve risk apply to the stablecoin."
+  ],
+  "notes": "Arbitrum addresses come from USD.AI's official contract addresses page. Both token contracts were confirmed on Arbitrum with code, and their implementation ABIs were read from the ERC-1967 proxy slot and verified on Sourcify. The same addresses are used as OFT tokens on Ethereum, Base and Plasma, and Solana uses NTT and OFT mints; those are not listed here. The Arbitrum Loan Router (0x0C2ED170F2bB1DF1a44292Ad621B577b3C9597D1) and the Price Oracle are also on the page and have code, but they are borrower-side contracts and are not included. The deposit token address for PYUSD is not listed here; read it from the docs before minting.",
+  "sources": [
+    "https://docs.usd.ai/technical-overview/contract-addresses.md",
+    "https://docs.usd.ai",
+    "https://docs.usd.ai/llms.txt",
+    "https://docs.usd.ai/usdai/usd.ai-docs.md",
+    "https://api.llama.fi/protocol/usd-ai",
+    "https://defillama.com/protocol/usd-ai",
+    "https://sourcify.dev/server/v2/contract/42161/0x0A1a1A107E45b7Ced86833863f482BC5f4ed82EF",
+    "https://sourcify.dev/server/v2/contract/42161/0x0B2b2B2076d95dda7817e785989fE353fe955ef9"
+  ],
+  "researchedAt": "2026-11-28"
+}

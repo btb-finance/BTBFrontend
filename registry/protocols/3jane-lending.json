@@ -1,0 +1,217 @@
+{
+  "slug": "3jane-lending",
+  "name": "3Jane Lending",
+  "category": "Uncollateralized Lending",
+  "description": "Credit based money market on Ethereum. Supply USDC to earn yield through the senior tranche (USD3) and junior tranche (sUSD3), or borrow USDC on a credit line set by underwriting. The Helper contract takes USDC directly.",
+  "website": "https://www.3jane.xyz",
+  "docs": "https://docs.3jane.xyz",
+  "defillama": "https://defillama.com/protocol/3jane-lending",
+  "chains": [
+    "ethereum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x82736F81A56935c8429ADdbDa4aEBec737444505",
+      "name": "Helper (USDC in and out, USD3 and sUSD3 deposits, credit line draws)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit USDC into USD3. Arguments: assets (USDC amount, 6 decimals), receiver, hop (true also stakes the USD3 into sUSD3 for the receiver, and the receiver must be whitelisted). Approve the Helper to spend the USDC first."
+        },
+        {
+          "signature": "redeem(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem USD3 shares for USDC. Arguments: shares, receiver. Approve the Helper for your USD3 shares first, because it redeems them on your behalf."
+        },
+        {
+          "signature": "borrow((address,address,address,address,uint256),uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Draw USDC on your credit line. Arguments: MarketParams tuple (loanToken, collateralToken, oracle, irm, lltv) and assets. Returns the USDC received and the borrow shares. Only accounts with a credit line can borrow."
+        },
+        {
+          "signature": "repay((address,address,address,address,uint256),uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay credit line debt in USDC. Arguments: MarketParams tuple, assets, onBehalf, data (empty bytes). Approve the Helper to spend the USDC first."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x056B269Eb1f75477a8666ae8C7fE01b64dD55eCc",
+      "name": "USD3 (senior tranche, ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit waEthUSDC (the wrapped USDC the strategy uses) and receive USD3 shares. Arguments: assets, receiver. Most users deposit USDC through the Helper instead."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem USD3 shares for waEthUSDC. Arguments: shares, receiver, owner. Redemption conditions vary, so check the FAQ first."
+        },
+        {
+          "signature": "redeem(uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Same as the three argument redeem, with maxLoss, the largest loss in basis points you accept."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact waEthUSDC amount. Arguments: assets, receiver, owner."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xf689555121e529Ff0463e191F9Bd9d1E496164a7",
+      "name": "sUSD3 (junior tranche, ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Stake USD3 shares into the junior tranche. Arguments: assets (USD3 amount), receiver. Approve sUSD3 to spend your USD3 first."
+        },
+        {
+          "signature": "startCooldown(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Start the cooldown on sUSD3 shares before they can be withdrawn. Argument: shares. Check cooldownDuration and getCooldownStatus."
+        },
+        {
+          "signature": "cancelCooldown()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel an active cooldown."
+        },
+        {
+          "signature": "getCooldownStatus(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Cooldown state for an address: three values. See the source for their meaning."
+        },
+        {
+          "signature": "redeem(uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem sUSD3 shares for USD3. Arguments: shares, receiver, owner, maxLoss (basis points). Check the cooldown first."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xDe6e08ac208088cc62812Ba30608D852c6B0EcBc",
+      "name": "MorphoCredit (core money market)",
+      "role": "pool",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": [
+        {
+          "signature": "supply((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply waEthUSDC to a market. Arguments: MarketParams tuple (loanToken, collateralToken, oracle, irm, lltv), assets, shares (use 0 when passing assets), onBehalf, data (empty bytes)."
+        },
+        {
+          "signature": "withdraw((address,address,address,address,uint256),uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw a supplied position. Arguments: MarketParams tuple, assets, shares, onBehalf, receiver."
+        },
+        {
+          "signature": "borrow((address,address,address,address,uint256),uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow against your credit line. Arguments: MarketParams tuple, assets, shares, onBehalf, receiver. Only accounts with a credit line can borrow."
+        },
+        {
+          "signature": "repay((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay borrowed waEthUSDC. Arguments: MarketParams tuple, assets, shares, onBehalf, data. Approve the contract for the amount first."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "supply-usdc",
+      "description": "Deposit USDC into USD3",
+      "how": "approve the Helper for the USDC, then Helper.deposit(amount, receiver, false); minimum deposit is 1,000 USDC"
+    },
+    {
+      "name": "stake-usd3",
+      "description": "Stake USD3 into the junior tranche",
+      "how": "approve sUSD3 for your USD3, then sUSD3.deposit(shares, receiver)"
+    },
+    {
+      "name": "redeem-usd3",
+      "description": "Redeem USD3 for USDC",
+      "how": "approve the Helper for your USD3 shares, then Helper.redeem(shares, receiver)"
+    },
+    {
+      "name": "unstake-susd3",
+      "description": "Withdraw from sUSD3",
+      "how": "sUSD3.startCooldown(shares), wait for the cooldown, then sUSD3.redeem(shares, receiver, owner, maxLoss)"
+    },
+    {
+      "name": "borrow-usdc",
+      "description": "Draw USDC on a credit line",
+      "how": "only with a credit line: Helper.borrow(marketParams, assets)"
+    },
+    {
+      "name": "repay-usdc",
+      "description": "Repay credit line debt",
+      "how": "approve the Helper for USDC, then Helper.repay(marketParams, assets, onBehalf, 0x)"
+    }
+  ],
+  "risks": [
+    "Loans are underwritten off chain and drawn on credit lines. Defaults reduce the value backing the tranches.",
+    "Redemptions are not always instant. USD3 and sUSD3 have their own conditions, and sUSD3 uses a cooldown and a withdrawal window.",
+    "sUSD3 is the junior tranche. Read the loss distribution docs to see how losses are split between the tranches before choosing one.",
+    "USD3 and sUSD3 are Yearn-style strategies that hold waEthUSDC (Aave-wrapped USDC), so the Aave wrapper is part of the risk.",
+    "Contracts are upgradeable proxies. Upgrades go through timelocks (24 hour for parameters, 7 day for upgrades) and a multisig.",
+    "Some paths are allowlisted. The Helper requires a whitelisted receiver for the hop path into sUSD3."
+  ],
+  "notes": "Ethereum mainnet only. Core addresses come from the 3Jane addresses page. USD3, sUSD3 and MorphoCredit are proxies, so their ABIs were read from the implementation contracts on Sourcify. The Helper is verified on Sourcify. sUSD3 itself is not verified, so its functions come from the implementation ABI. The Helper's wrap step uses waEthUSDC, which is not listed as a contract here. The Liquity-style LCC facility vaults, the LCC helpers and oracles, CreditLine, ProtocolConfig, and the Rewards Distributor are on the same page but not listed.",
+  "sources": [
+    "https://docs.3jane.xyz/developers/addresses.md",
+    "https://docs.3jane.xyz/llms.txt",
+    "https://docs.3jane.xyz/usd3-susd3/supply-usdc.md",
+    "https://sourcify.dev/server/v2/contract/1/0x82736F81A56935c8429ADdbDa4aEBec737444505?fields=sources",
+    "https://sourcify.dev/server/v2/contract/1/0x82736F81A56935c8429ADdbDa4aEBec737444505?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0xd1f1c3f485063712873285bf4ef25ab068f13893?fields=sources",
+    "https://sourcify.dev/server/v2/contract/1/0xb326c390a607b4317a1d205dff4afb1a42ca7157?fields=abi",
+    "https://sourcify.dev/server/v2/contract/1/0x6093d95f6c102163d19f5681e7d84997060bbaed?fields=abi",
+    "https://ethereum-rpc.publicnode.com",
+    "https://api.llama.fi/protocol/3jane-lending"
+  ],
+  "researchedAt": "2026-11-28"
+}

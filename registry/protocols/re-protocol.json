@@ -1,0 +1,339 @@
+{
+  "slug": "re-protocol",
+  "name": "Re",
+  "category": "RWA",
+  "description": "Re is a reinsurance protocol that issues reUSD and reUSDe, tokens backed by insurance capital. An agent can read the NAV, redeem reUSD instantly through the redemption gateway when it is open, or queue a window redemption.",
+  "website": "https://re.xyz",
+  "docs": "https://docs.re.xyz",
+  "defillama": "https://defillama.com/protocol/re",
+  "chains": [
+    "ethereum",
+    "base",
+    "arbitrum",
+    "avalanche"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5086bf358635B81D8C47C66d1C8b9E567Db70c72",
+      "name": "reUSD token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "reUSD balance of an address (ERC-20)."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the redemption gateway to pull reUSD before a redemption (ERC-20)."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer reUSD (ERC-20)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xdDC0f880ff6e4e22E4B74632fBb43Ce4DF6cCC5a",
+      "name": "reUSDe token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "reUSDe balance of an address (ERC-20)."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard ERC-20 approval for reUSDe."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8aEb9453EF22Cb38abC7a3Af9c208F65C1BfE31e",
+      "name": "RedemptionGateway",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "previewInstantRedemption(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Preview an instant redemption for a user and a number of reUSD shares. Returns four values, including a flag; check the docs for the field meanings."
+        },
+        {
+          "signature": "redeemInstant(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem reUSD for the payout token right away. Arguments: shares (reUSD amount) and minPayout (the call reverts if the payout would be lower). The gateway runs a KYC check (kyc()), so the caller must pass it."
+        },
+        {
+          "signature": "submitWindowRequest(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Queue a window redemption for a number of reUSD shares. Argument: shares. The payout is claimed later with claimWindowPayout."
+        },
+        {
+          "signature": "getWindowRequest(uint256,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "A user's request in a window. Arguments: windowId, user. Returns two values."
+        },
+        {
+          "signature": "claimWindowPayout(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the payout of a finished window request. Argument: windowId."
+        },
+        {
+          "signature": "cancelWindowRequest()",
+          "kind": "write",
+          "payable": false,
+          "description": "Cancel the caller's pending window request."
+        },
+        {
+          "signature": "currentWindowId()",
+          "kind": "read",
+          "payable": false,
+          "description": "The id of the current redemption window."
+        },
+        {
+          "signature": "isWindowOpen()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when a redemption window is open."
+        },
+        {
+          "signature": "currentMode()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current redemption mode of the gateway."
+        },
+        {
+          "signature": "getUserDailySpending(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "How much a user has redeemed today, for limit checks."
+        },
+        {
+          "signature": "paused()",
+          "kind": "read",
+          "payable": false,
+          "description": "True when the gateway is paused."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xb45AC37Cc7fF7ec317e7D8C308781ECe431639f6",
+      "name": "reUSD NAV oracle",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "getCurrentNAV()",
+          "kind": "read",
+          "payable": false,
+          "description": "Current reUSD NAV. Read the scale with navDecimals() (18 at the time of checking)."
+        },
+        {
+          "signature": "navDecimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Decimals of the NAV value returned by getCurrentNAV."
+        },
+        {
+          "signature": "latestRound()",
+          "kind": "read",
+          "payable": false,
+          "description": "Latest round id of the oracle feed."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x7844441f13C61CBD3d297F5d2D7fcaBf17f0b843",
+      "name": "reUSDe NAV feed",
+      "role": "other",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "latestRoundData()",
+          "kind": "read",
+          "payable": false,
+          "description": "Latest reUSDe NAV as a Chainlink-style round (answer, timestamps). The answer is scaled by decimals()."
+        },
+        {
+          "signature": "decimals()",
+          "kind": "read",
+          "payable": false,
+          "description": "Decimals of the answer from latestRoundData."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x7D214438D0F27AfCcC23B3d1e1a53906aCE5CFEa",
+      "name": "reUSD token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "reUSD balance on Base (ERC-20)."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve the Base gateway to pull reUSD before a redemption (ERC-20)."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x380b62FB2a436bC304B02950A73c6970Bb9F15e7",
+      "name": "RedemptionGateway",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "previewInstantRedemption(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Preview an instant redemption on Base for a user and a number of reUSD shares."
+        },
+        {
+          "signature": "redeemInstant(uint256,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem reUSD on Base for the payout token right away. Arguments: shares and minPayout (revert protection). The gateway runs a KYC check (kyc()), so the caller must pass it."
+        },
+        {
+          "signature": "submitWindowRequest(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Queue a window redemption on Base. Argument: shares."
+        },
+        {
+          "signature": "claimWindowPayout(uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the payout of a finished window request on Base. Argument: windowId."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x76cE01F0Ef25AA66cC5F1E546a005e4A63B25609",
+      "name": "reUSD token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "reUSD balance on Arbitrum (ERC-20)."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard ERC-20 approval for reUSD on Arbitrum."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x180aF87b47Bf272B2df59dccf2D76a6eaFa625Bf",
+      "name": "reUSD token",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.re.xyz/protocol/smart-contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "reUSD balance on Avalanche (ERC-20)."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Standard ERC-20 approval for reUSD on Avalanche."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "redeem-instant",
+      "description": "Redeem reUSD for the payout token immediately when the gateway allows it",
+      "how": "check previewInstantRedemption(user, shares), approve the gateway for reUSD if needed, then RedemptionGateway.redeemInstant(shares, minPayout)"
+    },
+    {
+      "name": "window-redeem",
+      "description": "Queue a redemption for a later window",
+      "how": "RedemptionGateway.submitWindowRequest(shares) when isWindowOpen() is true, then claimWindowPayout(windowId) after the window is finished"
+    },
+    {
+      "name": "check-nav",
+      "description": "Read the current reUSD NAV",
+      "how": "reUSD NAV oracle getCurrentNAV(), scaled by navDecimals()"
+    }
+  ],
+  "risks": [
+    "Redemptions are gated by KYC, daily limits and redemption windows. Instant redemption is not always open.",
+    "The NAV is set by an oracle with controller wallets, and the NAV oracle has protection and markdown modes. Read the current NAV and do not assume it equals the peg.",
+    "reUSD is backed by insurance capital and reserves, which carry reinsurance and custody risk.",
+    "Contracts are paused or governed through a timelock and access manager, so behavior can change."
+  ],
+  "notes": "Addresses come from Re's smart contract address page. Ethereum reUSD, reUSDe, the NAV oracles and the RedemptionGateway were confirmed with code, and the gateway and NAV ABIs were checked on Sourcify. shareToken() on the Ethereum gateway returns the reUSD token above, so the redeem arguments are reUSD amounts. The Base gateway ABI matches Ethereum. The reUSD token contracts on Ethereum, Base, Arbitrum and Avalanche have no verified ABI on Sourcify, so only standard ERC-20 functions are listed for them. The Ethereum reUSD NAV oracle at 0x72b5...1b46 is deprecated per the docs and is left out. Other chains on the docs page (MegaETH, Katana, Ink, BNB, Plasma, Berachain, Monad, Tempo, Sei, Solana) are not included. The minPayout unit and the exact getCurrentNAV output order were not documented and were not verified beyond reading them on-chain.",
+  "sources": [
+    "https://docs.re.xyz/protocol/smart-contract-addresses",
+    "https://docs.re.xyz/products/smart-contracts",
+    "https://docs.re.xyz/llms.txt",
+    "https://docs.re.xyz",
+    "https://api.llama.fi/protocol/re",
+    "https://defillama.com/protocol/re",
+    "https://sourcify.dev/server/v2/contract/1/0x8aEb9453EF22Cb38abC7a3Af9c208F65C1BfE31e"
+  ],
+  "researchedAt": "2026-11-28"
+}
