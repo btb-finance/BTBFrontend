@@ -47,24 +47,102 @@ pub fn ata(owner: &str, mint: &str, token_program: &str) -> String {
     pda(&[&key(owner), &key(token_program), &key(mint)], ATA_PROGRAM)
 }
 
-fn rpc_url() -> String {
-    std::env::var("SOLANA_RPC_URL").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://api.mainnet-beta.solana.com".into())
+// ---- Solana RPC pool ----
+// Public mainnet nodes checked 2026-11-28 for every method this file uses. The Solana Foundation's two answer all of
+// them; publicnode and Pocket refuse getTokenAccountsByOwner and filtered getProgramAccounts, so those two methods
+// go to the full nodes only. SOLANA_RPC_URL (a paid node, e.g. Helius) is tried first when set. Calls rotate over
+// the nodes that fit the method, move on after an error or a rate limit, and rest a failing node for a minute;
+// sol_rank() re-orders them by speed and freshness every 15 minutes.
+const SOL_FULL: &[&str] = &["https://api.mainnet-beta.solana.com", "https://api.mainnet.solana.com"];
+const SOL_LIGHT: &[&str] = &["https://solana-rpc.publicnode.com", "https://solana.publicnode.com", "https://solana.api.pocket.network"];
+
+fn sol_state() -> &'static std::sync::Mutex<std::collections::HashMap<&'static str, (u32, Option<std::time::Instant>)>> {
+    static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, (u32, Option<std::time::Instant>)>>> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::sync::Mutex::new(SOL_FULL.iter().chain(SOL_LIGHT).map(|u| (*u, (0, None))).collect()))
 }
-async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
-    let v: Value = http
-        .post(rpc_url())
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(e) = v.get("error") {
-        return Err(e["message"].as_str().unwrap_or("RPC error").to_string());
+
+fn sol_nodes(method: &str) -> Vec<String> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static TURN: AtomicUsize = AtomicUsize::new(0);
+    let heavy = matches!(method, "getTokenAccountsByOwner" | "getProgramAccounts");
+    let now = std::time::Instant::now();
+    let st = sol_state().lock().unwrap();
+    let mut pick: Vec<&'static str> = SOL_FULL.iter().chain(if heavy { [].iter() } else { SOL_LIGHT.iter() }).copied().collect();
+    let resting = |u: &&str| st.get(u).and_then(|x| x.1).is_some_and(|t| t > now);
+    pick.sort_by_key(|u| (resting(u), st.get(u).map(|x| if x.0 == 0 { u32::MAX } else { x.0 }).unwrap_or(u32::MAX)));
+    let awake = pick.iter().filter(|u| !resting(u)).count().max(1);
+    let k = awake.min(3);
+    let start = TURN.fetch_add(1, Ordering::Relaxed) % k;
+    let mut out: Vec<String> = std::env::var("SOLANA_RPC_URL").ok().filter(|s| !s.trim().is_empty()).into_iter().collect();
+    for i in 0..pick.len() {
+        out.push(pick[if i < k { (start + i) % k } else { i }].to_string());
     }
-    Ok(v["result"].clone())
+    out
+}
+
+fn sol_rest(url: &str) {
+    if let Some(x) = sol_state().lock().unwrap().iter_mut().find(|(u, _)| **u == url) {
+        x.1 .1 = Some(std::time::Instant::now() + Duration::from_secs(60));
+    }
+}
+
+/// Re-ranks the public Solana nodes by getSlot speed; a node more than 50 slots behind, or silent, goes last.
+pub async fn sol_rank(http: &reqwest::Client) {
+    let all: Vec<&'static str> = SOL_FULL.iter().chain(SOL_LIGHT).copied().collect();
+    let res = futures::future::join_all(all.iter().map(|u| async move {
+        let t = std::time::Instant::now();
+        let slot = async { http.post(*u).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "getSlot", "params": [] })).timeout(Duration::from_secs(6)).send().await.ok()?.json::<Value>().await.ok()?["result"].as_u64() }.await;
+        (*u, slot, t.elapsed().as_millis() as u32)
+    }))
+    .await;
+    let top = res.iter().filter_map(|r| r.1).max().unwrap_or(0);
+    let mut st = sol_state().lock().unwrap();
+    for (u, slot, ms) in res {
+        if let Some(x) = st.get_mut(u) {
+            x.0 = match slot { Some(s) if top.saturating_sub(s) <= 50 => ms.max(1), _ => u32::MAX - 1 };
+        }
+    }
+}
+
+async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let mut last = String::from("no Solana RPC answered");
+    for url in sol_nodes(method).into_iter().take(3) {
+        let v: Value = match http.post(&url).json(&body).timeout(Duration::from_secs(12)).send().await {
+            Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() || r.status().as_u16() == 403 => {
+                last = format!("Solana RPC answered {}", r.status());
+                sol_rest(&url);
+                continue;
+            }
+            Ok(r) => match r.json().await {
+                Ok(v) => v,
+                Err(e) => {
+                    last = e.to_string();
+                    sol_rest(&url);
+                    continue;
+                }
+            },
+            Err(e) => {
+                last = e.to_string();
+                sol_rest(&url);
+                continue;
+            }
+        };
+        if let Some(e) = v.get("error") {
+            let msg = e["message"].as_str().unwrap_or("RPC error").to_string();
+            let m = msg.to_lowercase();
+            // Rate limits and "method not available here" move on; a real answer about the call (a failed
+            // simulation, a bad account) is returned.
+            if m.contains("rate") || m.contains("too many") || m.contains("not found") && m.contains("method") || m.contains("disabled") || m.contains("not supported") {
+                last = msg;
+                sol_rest(&url);
+                continue;
+            }
+            return Err(msg);
+        }
+        return Ok(v["result"].clone());
+    }
+    Err(last)
 }
 async fn get_json(http: &reqwest::Client, url: String) -> Result<Value, String> {
     let r = http.get(&url).header("user-agent", "btb-api").timeout(Duration::from_secs(12)).send().await.map_err(|e| e.to_string())?;
@@ -970,5 +1048,26 @@ mod distribute_live {
                 println!("{} complete {} bucket {} amm {}: {}", c.mint, c.complete, c.curve_bucket, c.amm_sol, super::simulate(&http, &tx).await);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod pool_test {
+    #[tokio::test]
+    #[ignore]
+    async fn sol_pool_live() {
+        let http = reqwest::Client::new();
+        super::sol_rank(&http).await;
+        println!("light order: {:?}", super::sol_nodes("getBalance"));
+        println!("heavy order: {:?}", super::sol_nodes("getProgramAccounts"));
+        let t = std::time::Instant::now();
+        let mut ok = 0;
+        for _ in 0..30 {
+            if super::rpc(&http, "getBalance", serde_json::json!(["6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv"])).await.is_ok() { ok += 1; }
+        }
+        println!("30 getBalance: {ok} ok in {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let c = super::shared_coins(&http, "6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv").await;
+        println!("shared_coins (getProgramAccounts): {:?} in {:?}", c.map(|v| v.len()), t.elapsed());
     }
 }
