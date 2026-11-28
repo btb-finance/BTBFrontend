@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 
 const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const BATCH: usize = 500;
-/// Chains read when none is named: the ones people hold tokens on most.
-const DEFAULT_CHAINS: &[i64] = &[1, 8453, 56, 42161, 10, 137, 130, 4663, 43114];
 
 #[derive(Clone)]
 pub struct Tok {
@@ -155,7 +153,7 @@ fn units(raw: u128, dec: u32) -> String {
 }
 
 fn chain_name(id: i64) -> String {
-    crate::swap::kyber_slug(id).map(String::from).unwrap_or_else(|| id.to_string())
+    crate::swap::kyber_slug(id).map(String::from).unwrap_or_else(|| crate::portfolio::chain_label(id).to_lowercase().replace(' ', ""))
 }
 
 fn matches(t: &Tok, q: &str) -> bool {
@@ -171,7 +169,10 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
     }
     let list = token_list(http, chain).await;
     let mut held = Vec::new();
-    let native_tok = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned();
+    // The gas coin, even where LI.FI does not list the chain.
+    let native_tok = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned().or_else(|| {
+        crate::txstatus::native_symbol(chain).map(|sym| Tok { address: "0x0000000000000000000000000000000000000000".into(), symbol: sym.into(), name: sym.into(), decimals: 18, price: None })
+    });
     if native > 0 {
         if let Some(t) = native_tok.filter(|t| search.map_or(true, |q| matches(t, q))) {
             held.push((t, native));
@@ -211,7 +212,8 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
 }
 
 pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
-    let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(|| DEFAULT_CHAINS.to_vec());
+    // Every chain BTB has nodes for; the ones the wallet never used are skipped after one quick check each.
+    let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(crate::rpcpool::chains);
     let per = futures::future::join_all(chains.iter().map(|c| read_chain(http, *c, wallet, search, fresh || chain.is_some()))).await;
     let mut tokens: Vec<Value> = per.iter().flat_map(|c| c["tokens"].as_array().cloned().unwrap_or_default()).filter(|t| t["usd"].as_f64().map_or(min_usd <= 0.0, |u| u >= min_usd)).collect();
     tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(-1.0).total_cmp(&a["usd"].as_f64().unwrap_or(-1.0)));

@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
 const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042];
+const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130];
 
 fn chain_name(id: i64) -> &'static str {
     match id {
@@ -26,6 +26,7 @@ fn chain_name(id: i64) -> &'static str {
         56 => "BNB Chain",
         4663 => "Robinhood Chain",
         5042 => "Arc",
+        130 => "Unichain",
         _ => "?",
     }
 }
@@ -53,6 +54,8 @@ struct Dex {
 
 /// The same deployments src/protocols/lpChains.ts reads, generated from it on 2026-11-28 (full addresses, not typed).
 const DEXES: &[Dex] = &[
+    // Unichain: Uniswap V3, checked on chain 2026-11-28 (name and factory()).
+    Dex { chain: 130, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x943e6e07a7E8E791dAFC44083e54041D743C46E9", factory: "0x1f98400000000000000000000000000000000003", layout: Layout::V3 },
     Dex { chain: 1, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
     Dex { chain: 1, label: "PancakeSwap V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
     Dex { chain: 1, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0x2214A42d8e2A1d20635c2cb0664422c528B6A432", factory: "0xbACEB8eC6b9355Dfc0269C18bac9d6E2Bdc29C4F", layout: Layout::V3 },
@@ -83,6 +86,8 @@ struct V4 {
     deploy_block: u64,
 }
 const V4S: &[V4] = &[
+    // Unichain: PositionManager and StateView, both pointing at PoolManager 0x1f98...0004 (checked 2026-11-28).
+    V4 { chain: 130, posm: "0x4529A01c7A0410167c5740C487A8DE60232617bf", state_view: "0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2", deploy_block: 0 },
     V4 { chain: 1, posm: "0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e", state_view: "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227", deploy_block: 21680000 },
     V4 { chain: 56, posm: "0x7A4a5c919aE2541AeD11041A1AEeE68f1287f95b", state_view: "0xd13Dd3D6E93f276FAfc9Db9E6BB47C1180aeE0c4", deploy_block: 45970000 },
     V4 { chain: 4663, posm: "0x58daec3116aae6d93017baaea7749052e8a04fa7", state_view: "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b", deploy_block: 0 },
@@ -656,6 +661,7 @@ async fn alchemy_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option
     let net = match chain {
         8453 => "base-mainnet",
         56 => "bnb-mainnet",
+        130 => "unichain-mainnet",
         _ => return None,
     };
     let mut contracts: Vec<&str> = DEXES.iter().filter(|d| d.chain == chain).map(|d| d.npm).collect();
@@ -669,7 +675,9 @@ async fn alchemy_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option
         let url = format!("https://{net}.g.alchemy.com/nft/v3/{}/getNFTsForOwner?owner={owner}&withMetadata=false&pageSize=100{filter}{page}", key.trim());
         let v: Value = http.get(url).timeout(Duration::from_secs(8)).send().await.ok().filter(|r| r.status().is_success())?.json().await.ok()?;
         for n in v["ownedNfts"].as_array().into_iter().flatten() {
-            if let (Some(c), Some(id)) = (n["contract"]["address"].as_str(), n["tokenId"].as_str().and_then(|x| x.parse::<u128>().ok())) {
+            // withMetadata=false answers {contractAddress, tokenId}; with metadata it is {contract: {address}, tokenId}.
+            let c = n["contractAddress"].as_str().or(n["contract"]["address"].as_str());
+            if let (Some(c), Some(id)) = (c, n["tokenId"].as_str().and_then(|x| x.parse::<u128>().ok())) {
                 out.push((c.to_lowercase(), id));
             }
         }
@@ -867,7 +875,7 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         return Err(bad("address must be a 0x wallet address"));
     }
     let only = match opt_str(a, "chain")? {
-        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood or arc"))?),
+        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc or unichain"))?),
         None => None,
     };
     let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.map_or(true, |o| o == *c)).collect();
@@ -979,6 +987,7 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             8453 => "0x4200000000000000000000000000000000000006".into(),
             56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
             1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
+            130 => "0x4200000000000000000000000000000000000006".into(),
             _ => t.to_string(),
         }
     };

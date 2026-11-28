@@ -236,6 +236,13 @@ pub fn start(http: reqwest::Client) {
     });
 }
 
+/// Every chain the pool has nodes for.
+pub fn chains() -> Vec<i64> {
+    let mut v: Vec<i64> = candidates().keys().copied().collect();
+    v.sort();
+    v
+}
+
 /// The pool's current view, for /health and debugging: per chain, the nodes in ranked order with speed and lag.
 pub fn status() -> Value {
     let map = pool().chains.lock().unwrap();
