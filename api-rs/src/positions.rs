@@ -1,8 +1,10 @@
 //! wallet_positions in Rust: every concentrated-liquidity position a wallet (and its BTB smart wallets) holds on
 //! Ethereum, Base, BNB Chain, Robinhood Chain and Arc: Uniswap V3 and V4, PancakeSwap, SushiSwap, Aerodrome, Aero,
 //! Giga, Ramses, UP and Alandale, including positions staked in gauges and farms. Pair, amounts, USD value, range,
-//! live uncollected fees and staking rewards. Reads go through the RPC pool as Multicall3 batches; chains the wallet
-//! never used are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
+//! live uncollected fees and staking rewards. Where Blockscout indexes the chain (BLOCKSCOUT_API_KEY: Ethereum,
+//! Robinhood Chain, Arc) the wallet's position NFTs are listed first and only those are decoded, which also replaces
+//! the Uniswap V4 log scan; elsewhere each DEX is asked directly. Reads go through the RPC pool as Multicall3 batches;
+//! chains the wallet never used are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
 //! Port of src/lib/mcp/positions.ts and the readers it calls.
 
 use crate::launchpads::{calldata, keccak, selector, unhex, T};
@@ -563,6 +565,37 @@ impl PipeUnhex for String {
     }
 }
 
+// ---- NFT index first ----
+
+/// Chains Blockscout PRO (BLOCKSCOUT_API_KEY) indexes: Ethereum, Robinhood Chain, Arc. Base needs a paid plan, BNB
+/// Chain has no Blockscout.
+const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
+
+/// Every ERC-721 the owner holds on the chain, as (contract, token id), from Blockscout's index in about a second;
+/// None when there is no key, no index for the chain, or it does not answer (then the chain is read the slow way).
+async fn indexed_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option<Vec<(String, u128)>> {
+    let key = std::env::var("BLOCKSCOUT_API_KEY").ok().filter(|k| !k.trim().is_empty())?;
+    if !BLOCKSCOUT_CHAINS.contains(&chain) {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut next = String::new();
+    for _ in 0..10 {
+        let url = format!("https://api.blockscout.com/{chain}/api/v2/addresses/{owner}/nft?type=ERC-721&apikey={}{next}", key.trim());
+        let v: Value = http.get(url).timeout(Duration::from_secs(8)).send().await.ok().filter(|r| r.status().is_success())?.json().await.ok()?;
+        for i in v["items"].as_array().into_iter().flatten() {
+            if let (Some(c), Some(id)) = (i["token"]["address_hash"].as_str(), i["id"].as_str().and_then(|x| x.parse::<u128>().ok())) {
+                out.push((c.to_lowercase(), id));
+            }
+        }
+        match v["next_page_params"].as_object() {
+            Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
+            _ => break,
+        }
+    }
+    Some(out)
+}
+
 // ---- Uniswap V4 ----
 
 async fn krystal(http: &reqwest::Client, wallet: &str) -> Option<Vec<Value>> {
@@ -780,10 +813,18 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             let mut found: Vec<Pos> = Vec::new();
             let mut missed: Vec<String> = Vec::new();
             // V3-style managers and staking for every owner, and Uniswap V4 for the wallet, all at the same time.
+            // NFT index first: which position NFTs each owner holds, in one call, so only those are decoded.
+            let indexed: HashMap<String, Option<Vec<(String, u128)>>> = join_all(owners.iter().map(|o| async move { (o.clone(), indexed_nfts(http, c, o).await) })).await.into_iter().collect();
             let v3_and_staked = async {
-                let reads = join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| async move {
-                    let ids = owned_ids(http, c, d.npm, &o).await;
-                    read_positions(http, d, &o, &ids).await
+                let reads = join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| {
+                    let idx = indexed.get(&o).cloned().flatten();
+                    async move {
+                        let ids = match idx {
+                            Some(list) => list.iter().filter(|(k, _)| k.eq_ignore_ascii_case(d.npm)).map(|(_, id)| *id).collect(),
+                            None => owned_ids(http, c, d.npm, &o).await,
+                        };
+                        read_positions(http, d, &o, &ids).await
+                    }
                 }))
                 .await;
                 let st = join_all(owners.iter().map(|o| staked(http, c, o))).await;
@@ -792,7 +833,10 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             // Uniswap V4: the wallet only (BTB smart wallets cannot hold V4).
             let v4 = async {
                 let Some(v) = V4S.iter().find(|v| v.chain == c).filter(|_| used_here) else { return Ok(vec![]) };
-                let known: Option<Vec<u128>> = if KRYSTAL_CHAINS.contains(&c) {
+                let from_index: Option<Vec<u128>> = indexed.get(&wallet).cloned().flatten().map(|l| l.iter().filter(|(k, _)| k.eq_ignore_ascii_case(v.posm)).map(|(_, id)| *id).collect());
+                let known: Option<Vec<u128>> = if from_index.is_some() {
+                    from_index
+                } else if KRYSTAL_CHAINS.contains(&c) {
                     kr.as_ref().map(|rows| rows.iter().filter(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(c) && r["tokenAddress"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(v.posm))).filter_map(|r| r["tokenId"].as_str().and_then(|s| s.parse().ok())).collect())
                 } else {
                     None
