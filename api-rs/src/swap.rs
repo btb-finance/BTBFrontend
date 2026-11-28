@@ -129,21 +129,11 @@ pub fn rpc_url(chain_id: i64) -> Option<&'static str> {
 }
 
 pub async fn eth_call(http: &reqwest::Client, chain_id: i64, to: &str, data: &str, from: Option<&str>) -> Result<String, String> {
-    let url = rpc_url(chain_id).ok_or("no RPC for this chain")?;
     let mut call = json!({ "to": to, "data": data });
     if let Some(f) = from {
         call["from"] = json!(f);
     }
-    let r: Value = http
-        .post(url)
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let r = crate::rpcpool::post(http, chain_id, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] }), Duration::from_secs(12)).await?;
     if let Some(e) = r.get("error") {
         return Err(e["message"].as_str().unwrap_or("call reverted").to_string());
     }
