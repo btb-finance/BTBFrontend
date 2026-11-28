@@ -325,14 +325,26 @@
     {
       "name": "BTB connector (MCP) and REST API",
       "url": "https://btb.finance/api/mcp",
-      "description": "Pools, yields, wallet portfolio, swaps, lending, launches and sign links for 150+ protocols."
+      "use": "Pools, yields, wallet portfolio, swaps, lending, launches and sign links for 150+ protocols."
     }
   ],
   "actions": [
-    "Buy or sell BTB: swap through a BTB pool with a fee-on-transfer swap function, or use build_swap",
-    "Wrap or unwrap: mint (BTB to wrapper) and burn (wrapper to BTB)",
-    "Earn the Friday payout: check in daily on btb.finance and earn XP; no deposit or holding needed",
-    "Mint, stake, unstake and claim BTB Bears; wrap BTB into BTBB and back; flip USDC and FLIP: all through the build_btb tool"
+    {
+      "name": "Buy or sell BTB",
+      "description": "Buy or sell BTB: swap through a BTB pool with a fee-on-transfer swap function, or use build_swap"
+    },
+    {
+      "name": "Wrap or unwrap",
+      "description": "Wrap or unwrap: mint (BTB to wrapper) and burn (wrapper to BTB)"
+    },
+    {
+      "name": "Earn the Friday payout",
+      "description": "Earn the Friday payout: check in daily on btb.finance and earn XP; no deposit or holding needed"
+    },
+    {
+      "name": "Mint, stake, unstake and claim BTB Bears; wrap BTB into BTBB",
+      "description": "Mint, stake, unstake and claim BTB Bears; wrap BTB into BTBB and back; flip USDC and FLIP: all through the build_btb tool"
+    }
   ],
   "risks": [
     "Each trade through a BTB pool pays 1% to the pot.",

@@ -504,9 +504,18 @@
   ],
   "offchainApis": [],
   "actions": [
-    "Create a wallet: factory.createAccount(setup), or the Auto LP flow on btb.finance",
-    "Hand a position to automation: move the position NFT into the wallet and set an agent",
-    "Withdraw: owner calls withdraw, withdrawNft or withdrawAll; the agent can only sweepToOwner"
+    {
+      "name": "Create a wallet",
+      "description": "Create a wallet: factory.createAccount(setup), or the Auto LP flow on btb.finance"
+    },
+    {
+      "name": "Hand a position to automation",
+      "description": "Hand a position to automation: move the position NFT into the wallet and set an agent"
+    },
+    {
+      "name": "Withdraw",
+      "description": "Withdraw: owner calls withdraw, withdrawNft or withdrawAll; the agent can only sweepToOwner"
+    }
   ],
   "risks": [
     "Not audited (the repo's SECURITY.md and SOLIDITY_RELEASE_REVIEW.md describe the internal review).",

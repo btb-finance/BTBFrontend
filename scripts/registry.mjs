@@ -35,6 +35,15 @@ function check() {
       }
       for (const fn of c.keyFunctions ?? []) if (!fn.signature || !['read', 'write'].includes(fn.kind)) err(`${at}: keyFunction needs signature and kind read|write`);
     }
+    // Same shapes as the TypeScript types in src/lib/mcp/registry.ts, so a file that passes here also compiles there.
+    for (const [i, a] of (p.actions ?? []).entries()) {
+      if (typeof a !== 'object' || a === null || typeof a.name !== 'string') err(`actions[${i}]: must be { name, description?, how? }`);
+      else for (const k of Object.keys(a)) if (!['name', 'description', 'how'].includes(k)) err(`actions[${i}]: unknown key "${k}"`);
+    }
+    for (const [i, o] of (p.offchainApis ?? []).entries()) {
+      if (typeof o !== 'object' || o === null || typeof o.name !== 'string' || typeof o.url !== 'string') err(`offchainApis[${i}]: needs name and url`);
+      else for (const k of Object.keys(o)) if (!['name', 'url', 'auth', 'use', 'source'].includes(k)) err(`offchainApis[${i}]: unknown key "${k}"`);
+    }
     entries.push(p);
   }
   return { files, errors, entries };
