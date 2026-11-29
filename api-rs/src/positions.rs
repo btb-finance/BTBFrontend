@@ -592,7 +592,7 @@ const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
 /// None when there is no key, no index for the chain, or it does not answer (then the chain is read the slow way).
 /// One Blockscout PRO request: at most four in flight across the whole server (it refuses more than five at once with
 /// 429), retried twice after a short wait on a 429 or a failure.
-async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<Value> {
+pub(crate) async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<Value> {
     static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     let gate = GATE.get_or_init(|| tokio::sync::Semaphore::new(4));
     for attempt in 0..3 {
@@ -1031,6 +1031,13 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             let (f0, f1) = (p.fees0 / 10f64.powi(m0.1 as i32), p.fees1 / 10f64.powi(m1.1 as i32));
             let p0 = prices.get(&(p.chain, wrapped(p.chain, &p.token0))).copied();
             let p1 = prices.get(&(p.chain, wrapped(p.chain, &p.token1))).copied();
+            // One side with no market price (a token DefiLlama does not list) counts as nothing, so the position is
+            // still valued at what its priced side is worth instead of showing no value at all.
+            let (p0, p1) = match (p0, p1) {
+                (Some(x), None) => (Some(x), Some(0.0)),
+                (None, Some(y)) => (Some(0.0), Some(y)),
+                other => other,
+            };
             let (vu, fu) = match (p0, p1) {
                 (Some(x), Some(y)) => (Some(a0 * x + a1 * y), Some(f0 * x + f1 * y)),
                 _ => (None, None),
