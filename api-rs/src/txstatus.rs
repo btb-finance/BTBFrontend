@@ -76,10 +76,8 @@ pub struct Catalog(Arc<Mutex<HashMap<i64, (Instant, Arc<HashMap<String, (String,
 
 impl Catalog {
     async fn get(&self, http: &reqwest::Client, chain_id: i64) -> Arc<HashMap<String, (String, usize)>> {
-        if let Some((at, m)) = self.0.lock().await.get(&chain_id) {
-            if at.elapsed() < Duration::from_secs(3600) {
-                return m.clone();
-            }
+        if let Some((at, m)) = self.0.lock().await.get(&chain_id) && at.elapsed() < Duration::from_hours(1) {
+            return m.clone();
         }
         let mut map = HashMap::new();
         if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain_id}")).timeout(Duration::from_secs(10)).send().await {
@@ -116,7 +114,7 @@ async fn rpc(http: &reqwest::Client, url: &str, method: &str, params: Value) -> 
 }
 
 fn hex_u128(v: &Value) -> u128 {
-    v.as_str().and_then(|s| u128::from_str_radix(s.trim_start_matches("0x"), 16).ok()).unwrap_or(0)
+    v.as_str().and_then(|s| u128::from_str_radix(s.trim_prefix("0x"), 16).ok()).unwrap_or(0)
 }
 
 /// Symbol and decimals: the catalog first, then the contract itself (src/lib/mcp/tokens.ts tokenMeta).
@@ -130,7 +128,7 @@ async fn token_meta(http: &reqwest::Client, url: &str, cat: &HashMap<String, (St
     let symbol = sym
         .and_then(|v| v.as_str().map(String::from))
         .map(|h| {
-            let h = h.trim_start_matches("0x");
+            let h = h.trim_prefix("0x");
             let bytes: Vec<u8> = (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect();
             if bytes.len() >= 96 {
                 let len = u128::from_str_radix(&h[64..128], 16).unwrap_or(0) as usize;
@@ -166,7 +164,7 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
         catalog.get(http, chain_id),
     );
     let from = receipt["from"].as_str().unwrap_or("").to_lowercase();
-    let pad = format!("0x{:0>64}", from.trim_start_matches("0x"));
+    let pad = format!("0x{:0>64}", from.trim_prefix("0x"));
     let logs: Vec<&Value> = receipt["logs"]
         .as_array()
         .into_iter()
@@ -219,7 +217,7 @@ fn hex_big(v: &Value) -> u128 {
 
 /// A 32-byte hex word as a decimal string (amounts can exceed u128).
 fn u256_decimal(hex: &str) -> String {
-    let h = hex.trim_start_matches("0x");
+    let h = hex.trim_prefix("0x");
     let mut digits: Vec<u8> = vec![0];
     for c in h.chars() {
         let mut carry = c.to_digit(16).unwrap_or(0);

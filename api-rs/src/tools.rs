@@ -541,7 +541,7 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let mut rows: Vec<(&Pool, Risk)> = snap
         .pools
         .iter()
-        .filter(|p| chain.as_ref().map_or(true, |c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
+        .filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
         .map(|p| (p, pool_risk(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
@@ -554,7 +554,7 @@ fn search_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolEr
     let query = opt_str(a, "query")?.filter(|q| !q.is_empty()).ok_or_else(|| bad("query is required"))?;
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
     let n = limit(a, 50.0, 10)?;
-    let mut hits: Vec<&Pool> = search(&snap.pools, &query).into_iter().filter(|p| chain.as_ref().map_or(true, |c| &chain_key(&p.chain) == c)).collect();
+    let mut hits: Vec<&Pool> = search(&snap.pools, &query).into_iter().filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c)).collect();
     hits.sort_by(|x, y| by_desc(x.tvl(), y.tvl()));
     let matches = hits.len();
     Ok(json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, &pool_risk(p))).collect::<Vec<_>>() }))
@@ -565,7 +565,7 @@ fn chain_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolE
     let c = want.as_ref().map(|c| chain_key(c));
     let mut groups: indexmap::IndexMap<&str, Vec<&Pool>> = indexmap::IndexMap::new();
     for p in &snap.pools {
-        if c.as_ref().map_or(true, |c| &chain_key(&p.chain) == c) {
+        if c.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) {
             groups.entry(p.chain.as_str()).or_default().push(p);
         }
     }
@@ -757,7 +757,7 @@ fn filtered<'a>(snap: &'a Snapshot, chain: Option<&str>, worst: usize, min_tvl: 
     let c = chain.map(chain_key);
     snap.pools
         .iter()
-        .filter(|p| c.as_ref().map_or(true, |c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
+        .filter(|p| c.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
         .map(|p| (p, pool_risk(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect()

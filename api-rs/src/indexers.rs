@@ -167,10 +167,8 @@ async fn eth_calls(http: &reqwest::Client, rpc: &str, calls: &[(String, String)]
             .collect();
         let r: Value = http.post(rpc).json(&body).timeout(Duration::from_secs(20)).send().await?.json().await?;
         for item in r.as_array().cloned().unwrap_or_default() {
-            if let (Some(id), Some(res)) = (item["id"].as_u64(), item["result"].as_str()) {
-                if let Some(slot) = out.get_mut(id as usize) {
-                    *slot = Some(res.to_string());
-                }
+            if let (Some(id), Some(res)) = (item["id"].as_u64(), item["result"].as_str()) && let Some(slot) = out.get_mut(id as usize) {
+                *slot = Some(res.to_string());
             }
         }
     }
@@ -178,7 +176,7 @@ async fn eth_calls(http: &reqwest::Client, rpc: &str, calls: &[(String, String)]
 }
 
 fn words(hex: &str) -> Vec<&str> {
-    let h = hex.trim_start_matches("0x");
+    let h = hex.trim_prefix("0x");
     (0..h.len() / 64).map(|i| &h[i * 64..(i + 1) * 64]).collect()
 }
 fn word_u128(w: &str) -> f64 {
@@ -204,7 +202,7 @@ fn decode_symbol(hex: &str) -> String {
     "?".into()
 }
 fn pad_addr(a: &str) -> String {
-    format!("{:0>64}", a.trim_start_matches("0x").to_lowercase())
+    format!("{:0>64}", a.trim_prefix("0x").to_lowercase())
 }
 const SECONDS_PER_YEAR: f64 = 31_536_000.0;
 fn ray_apy_pct(rate: f64) -> f64 {
@@ -331,7 +329,7 @@ fn llama_chain_id(c: &str) -> i64 {
 }
 
 pub async fn llama(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    let r = http.get("https://yields.llama.fi/pools").timeout(Duration::from_secs(60)).send().await?;
+    let r = http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)).send().await?;
     let body: Value = r.json().await?;
     let mut fresh = Vec::new();
     for p in body["data"].as_array().cloned().unwrap_or_default() {

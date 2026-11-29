@@ -3,8 +3,13 @@
 # Run:                 docker run -p 8080:8080 btb-api
 # No secrets needed. Optional env: PORT, CONVEX_URL, UPSTREAM_URL (where tools not yet in Rust are forwarded).
 
-FROM rust:1.89-slim-bookworm AS build
+FROM rust:1.100-slim-bookworm AS build
 WORKDIR /src
+# Pins the exact release (1.100.1); rustup installs it if the base image is still on an older 1.100.
+COPY rust-toolchain.toml ./
+RUN rustup toolchain install --profile minimal "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)"
+# Any compiler warning fails the image build, so the code stays warning-free.
+ENV CARGO_BUILD_WARNINGS=deny
 COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
 # The protocol registry, compiled into the binary (written by scripts/registry.mjs index).

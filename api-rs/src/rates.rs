@@ -60,10 +60,8 @@ pub struct Feed(Arc<Mutex<Option<(Instant, Arc<Vec<Value>>)>>>);
 impl Feed {
     async fn rows(&self, http: &reqwest::Client) -> Result<Arc<Vec<Value>>, ToolError> {
         let mut g = self.0.lock().await;
-        if let Some((at, rows)) = g.as_ref() {
-            if at.elapsed() < Duration::from_secs(1800) {
-                return Ok(rows.clone());
-            }
+        if let Some((at, rows)) = g.as_ref() && at.elapsed() < Duration::from_mins(30) {
+            return Ok(rows.clone());
         }
         let body: Value = http
             .get("https://yields.llama.fi/pools")
@@ -101,9 +99,9 @@ pub async fn lending(a: &Map<String, Value>, feed: &Feed, http: &reqwest::Client
     let mut hits: Vec<&Value> = rows
         .iter()
         .filter(|p| project_name(p["project"].as_str().unwrap_or("")).is_some())
-        .filter(|p| chain.as_ref().map_or(true, |c| &chain_norm(p["chain"].as_str().unwrap_or("")) == c))
+        .filter(|p| chain.as_ref().is_none_or(|c| &chain_norm(p["chain"].as_str().unwrap_or("")) == c))
         .filter(|p| {
-            proto.as_ref().map_or(true, |pr| {
+            proto.as_ref().is_none_or(|pr| {
                 let project = p["project"].as_str().unwrap_or("");
                 norm(project).starts_with(pr.as_str()) || norm(project_name(project).unwrap_or("")).starts_with(pr.as_str())
             })
@@ -179,7 +177,7 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
     let mut list: Vec<(&'static (&str, &str, &str, &[&str]), &Value)> = best
         .into_iter()
         .filter_map(|(project, p)| staking(project).map(|s| (s, p)))
-        .filter(|(s, _)| want.as_ref().map_or(true, |w| s.3.contains(&w.as_str()) || s.2.to_lowercase() == *w || norm(s.1).starts_with(&norm(w))))
+        .filter(|(s, _)| want.as_ref().is_none_or(|w| s.3.contains(&w.as_str()) || s.2.to_lowercase() == *w || norm(s.1).starts_with(&norm(w))))
         .collect();
     list.sort_by(|x, y| y.1["apy"].as_f64().unwrap_or(0.0).partial_cmp(&x.1["apy"].as_f64().unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
     let staking_rows: Vec<Value> = list

@@ -28,10 +28,8 @@ fn lists() -> &'static Mutex<HashMap<i64, (Instant, List)>> {
 
 /// LI.FI's token list for a chain (flagged tokens dropped), cached an hour.
 pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
-    if let Some((at, l)) = lists().lock().unwrap().get(&chain) {
-        if at.elapsed() < Duration::from_secs(3600) {
-            return l.clone();
-        }
+    if let Some((at, l)) = lists().lock().unwrap().get(&chain) && at.elapsed() < Duration::from_hours(1) {
+        return l.clone();
     }
     let mut out = Vec::new();
     if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain}")).timeout(Duration::from_secs(10)).send().await {
@@ -81,7 +79,7 @@ async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) ->
 }
 
 fn hex_u128(v: &Value) -> u128 {
-    let s = v.as_str().unwrap_or("0x0").trim_start_matches("0x");
+    let s = v.as_str().unwrap_or("0x0").trim_prefix("0x");
     let s = s.trim_start_matches('0');
     if s.len() > 32 { u128::MAX } else { u128::from_str_radix(if s.is_empty() { "0" } else { s }, 16).unwrap_or(0) }
 }
@@ -174,12 +172,10 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
     let native_tok = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned().or_else(|| {
         crate::txstatus::native_symbol(chain).map(|sym| Tok { address: "0x0000000000000000000000000000000000000000".into(), symbol: sym.into(), name: sym.into(), decimals: 18, price: None })
     });
-    if native > 0 {
-        if let Some(t) = native_tok.filter(|t| search.map_or(true, |q| matches(t, q))) {
-            held.push((t, native));
-        }
+    if native > 0 && let Some(t) = native_tok.filter(|t| search.is_none_or(|q| matches(t, q))) {
+        held.push((t, native));
     }
-    let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.map_or(true, |q| matches(t, q))).cloned().collect();
+    let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
     let chunks: Vec<&[Tok]> = erc.chunks(BATCH).collect();
     let mut partial = false;
     for group in chunks.chunks(4) {

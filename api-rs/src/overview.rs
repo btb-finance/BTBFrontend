@@ -6,7 +6,6 @@
 use crate::tools::{bad, opt_str, Ctx, ToolError};
 use serde_json::{json, Map, Value};
 use std::collections::HashSet;
-use std::time::Duration;
 
 const STABLES: &[&str] = &["USDC", "USDT", "USDG", "DAI", "USDS", "USDE", "PYUSD", "USDC.E", "USDBC", "FDUSD", "RLUSD", "USDT0"];
 const HF_WARN: f64 = 1.5;
@@ -35,33 +34,6 @@ fn money(x: f64) -> String {
     } else {
         format!("{}${:.2}", if x < 0.0 { "-" } else { "" }, x.abs())
     }
-}
-
-/// A tool on the upstream connector (btb.finance) for the parts not in Rust yet; its JSON answer.
-async fn upstream(http: &reqwest::Client, tool: &str, args: Value) -> Result<Value, String> {
-    let base = std::env::var("UPSTREAM_URL").unwrap_or_else(|_| "https://btb.finance".into());
-    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } });
-    let r = http
-        .post(format!("{base}/api/mcp"))
-        .header("accept", "application/json, text/event-stream")
-        .json(&msg)
-        .timeout(Duration::from_secs(28))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let text = r.text().await.map_err(|e| e.to_string())?;
-    let body = if text.trim_start().starts_with('{') {
-        text
-    } else {
-        text.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").to_string()
-    };
-    let v: Value = serde_json::from_str(&body).map_err(|e| format!("bad answer: {e}"))?;
-    let res = &v["result"];
-    let inner = res["content"][0]["text"].as_str().unwrap_or("");
-    if res["isError"].as_bool() == Some(true) {
-        return Err(inner.chars().take(200).collect());
-    }
-    serde_json::from_str(inner).map_err(|_| inner.chars().take(200).collect())
 }
 
 /// Markets a build tool can deposit into: Morpho vaults (build_vault_deposit) and Aave V3 (build_lend).

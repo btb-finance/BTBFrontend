@@ -93,10 +93,8 @@ pub struct Catalog(Arc<Mutex<HashMap<i64, (Instant, Arc<Vec<CatToken>>)>>>);
 
 impl Catalog {
     pub async fn list(&self, http: &reqwest::Client, chain_id: i64) -> Arc<Vec<CatToken>> {
-        if let Some((at, l)) = self.0.lock().await.get(&chain_id) {
-            if at.elapsed() < Duration::from_secs(3600) {
-                return l.clone();
-            }
+        if let Some((at, l)) = self.0.lock().await.get(&chain_id) && at.elapsed() < Duration::from_hours(1) {
+            return l.clone();
         }
         let mut out = Vec::new();
         if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain_id}")).timeout(Duration::from_secs(10)).send().await {
@@ -140,28 +138,8 @@ pub async fn eth_call(http: &reqwest::Client, chain_id: i64, to: &str, data: &st
     r["result"].as_str().map(String::from).ok_or_else(|| "no result".into())
 }
 
-pub fn word_hex_to_dec(hex: &str) -> String {
-    let h = hex.trim_start_matches("0x");
-    let mut digits: Vec<u8> = vec![0];
-    for c in h.chars() {
-        let mut carry = c.to_digit(16).unwrap_or(0);
-        for d in digits.iter_mut() {
-            let v = *d as u32 * 16 + carry;
-            *d = (v % 10) as u8;
-            carry = v / 10;
-        }
-        while carry > 0 {
-            digits.push((carry % 10) as u8);
-            carry /= 10;
-        }
-    }
-    let s: String = digits.iter().rev().map(|d| char::from(b'0' + d)).collect();
-    let t = s.trim_start_matches('0');
-    if t.is_empty() { "0".into() } else { t.into() }
-}
-
 pub fn decode_string(hex: &str) -> Option<String> {
-    let h = hex.trim_start_matches("0x");
+    let h = hex.trim_prefix("0x");
     let bytes: Vec<u8> = (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect();
     if bytes.len() >= 96 {
         let len = u128::from_str_radix(&h[64..128], 16).ok()? as usize;
@@ -184,7 +162,7 @@ pub async fn token_meta(http: &reqwest::Client, cat: &Catalog, chain_id: i64, to
         return Ok((t.symbol.clone(), t.decimals, t.price_usd));
     }
     let (sym, dec) = futures::join!(eth_call(http, chain_id, token, "0x95d89b41", None), eth_call(http, chain_id, token, "0x313ce567", None));
-    let dec = dec.map(|h| u32::from_str_radix(h.trim_start_matches("0x").trim_start_matches('0'), 16).unwrap_or(0))?;
+    let dec = dec.map(|h| u32::from_str_radix(h.trim_prefix("0x").trim_start_matches('0'), 16).unwrap_or(0))?;
     let symbol = sym.ok().and_then(|h| decode_string(&h)).unwrap_or_else(|| token[..8].to_string());
     Ok((symbol, dec, None))
 }
@@ -257,10 +235,8 @@ pub async fn kyber_quote(http: &reqwest::Client, chain_id: i64, token_in: &str, 
     let mut paths: Vec<String> = Vec::new();
     for route in rs["route"].as_array().into_iter().flatten() {
         for pool in route.as_array().into_iter().flatten() {
-            if let Some(ex) = pool["exchange"].as_str() {
-                if !paths.iter().any(|p| p == ex) {
-                    paths.push(ex.to_string());
-                }
+            if let Some(ex) = pool["exchange"].as_str() && !paths.iter().any(|p| p == ex) {
+                paths.push(ex.to_string());
             }
         }
     }
@@ -348,24 +324,22 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
     }
     // 2. LI.FI's single lookup.
     if let Ok(r) = http.get(format!("https://li.quest/v1/token?chain={chain_id}&token={}", urlencode(&q))).timeout(Duration::from_secs(5)).send().await {
-        if r.status().is_success() {
-            if let Ok(t) = r.json::<Value>().await {
-                let a = t["address"].as_str().unwrap_or("");
-                if !a.is_empty() && t["verificationStatus"].as_str() != Some("flagged") && a.trim_start_matches("0x").chars().any(|c| c != '0') {
-                    let mut m = Map::new();
-                    m.insert("address".into(), json!(a.to_lowercase()));
-                    for k in ["symbol", "name", "decimals"] {
-                        if !t[k].is_null() {
-                            m.insert(k.into(), t[k].clone());
-                        }
+        if r.status().is_success() && let Ok(t) = r.json::<Value>().await {
+            let a = t["address"].as_str().unwrap_or("");
+            if !a.is_empty() && t["verificationStatus"].as_str() != Some("flagged") && a.trim_prefix("0x").chars().any(|c| c != '0') {
+                let mut m = Map::new();
+                m.insert("address".into(), json!(a.to_lowercase()));
+                for k in ["symbol", "name", "decimals"] {
+                    if !t[k].is_null() {
+                        m.insert(k.into(), t[k].clone());
                     }
-                    let p: f64 = t["priceUSD"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0.0);
-                    if p != 0.0 && p.is_finite() {
-                        m.insert("priceUsd".into(), json!(p));
-                    }
-                    m.insert("source".into(), json!("lifi"));
-                    return Ok(json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, vec![Value::Object(m)]).await }));
                 }
+                let p: f64 = t["priceUSD"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+                if p != 0.0 && p.is_finite() {
+                    m.insert("priceUsd".into(), json!(p));
+                }
+                m.insert("source".into(), json!("lifi"));
+                return Ok(json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, vec![Value::Object(m)]).await }));
             }
         }
     }

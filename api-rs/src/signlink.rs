@@ -4,7 +4,7 @@
 
 use base64::Engine;
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
@@ -30,7 +30,7 @@ pub fn seal(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>) -> Opti
         return None;
     }
     let mut idb = [0u8; 12];
-    getrandom::getrandom(&mut idb).ok()?;
+    getrandom::fill(&mut idb).ok()?;
     let id: String = idb.iter().map(|b| format!("{b:02x}")).collect();
     let exp = chrono::Utc::now().timestamp_millis() + TTL_MS;
     // Same field order as the TypeScript plan: v, title, chainId, wallet, steps, exp, id.
@@ -47,7 +47,7 @@ pub fn seal(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>) -> Opti
 pub fn seal_solana(title: &str, wallet: &str, steps: Vec<Value>) -> Option<(String, String)> {
     let k = key()?;
     let mut idb = [0u8; 12];
-    getrandom::getrandom(&mut idb).ok()?;
+    getrandom::fill(&mut idb).ok()?;
     let id: String = idb.iter().map(|b| format!("{b:02x}")).collect();
     let exp = chrono::Utc::now().timestamp_millis() + TTL_MS;
     let plan = json!({ "v": 1, "title": title, "chainId": 0, "vm": "solana", "wallet": wallet, "steps": steps, "exp": exp, "id": id });

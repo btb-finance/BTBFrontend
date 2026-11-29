@@ -29,7 +29,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let stable_only = opt_bool(a, "stableOnly")?.unwrap_or(false);
     let n = limit(a, 50.0, 15)?;
     let kinds: Option<Vec<String>> = a.get("kinds").and_then(|k| k.as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect());
-    let want_kind = |k: &str| kinds.as_ref().map_or(true, |ks| ks.iter().any(|x| x == k));
+    let want_kind = |k: &str| kinds.as_ref().is_none_or(|ks| ks.iter().any(|x| x == k));
     let by_address = token.starts_with("0x") && token.len() == 42;
 
     let mut rows: Vec<(f64, Value)> = Vec::new();

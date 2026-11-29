@@ -174,7 +174,7 @@ fn uw(x: u128) -> [u8; 32] {
 
 /// Many reads on one chain: Multicall3 aggregate3 in batches of 300, each answer the raw return bytes (None when
 /// that call failed). Goes through the RPC pool.
-async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
+pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
     let mut out = vec![None; calls.len()];
     let chunks: Vec<(usize, &[(String, Vec<u8>)])> = calls.chunks(300).enumerate().map(|(i, c)| (i * 300, c)).collect();
     let res = join_all(chunks.iter().map(|(_, c)| async move {
@@ -183,10 +183,8 @@ async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> 
         // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
         // twice, through the pool, which also moves to another node.
         for attempt in 0..3u64 {
-            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await {
-                if let Some(r) = v["result"].as_str() {
-                    return Some(unhex(r));
-                }
+            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await && let Some(r) = v["result"].as_str() {
+                return Some(unhex(r));
             }
             tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
         }
@@ -486,7 +484,7 @@ async fn gauges(http: &reqwest::Client, chain: i64, source: &str, aero: bool) ->
     let (known, have) = {
         let g = gauge_lists().lock().unwrap();
         match g.get(&k) {
-            Some((at, list, n)) if at.elapsed() < Duration::from_secs(600) => return list.clone(),
+            Some((at, list, n)) if at.elapsed() < Duration::from_mins(10) => return list.clone(),
             Some((_, list, n)) => (list.clone(), *n),
             None => (vec![], 0),
         }
@@ -555,7 +553,7 @@ async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
                 if d.protocol == "giga-v3" {
                     (c.clone(), call_data("pendingReward(uint256)", &[uw(*id)]))
                 } else if *aero {
-                    (c.clone(), calldata("earned(address,uint256[])", &[T::Addr(owner.into()), T::Arr(vec![T::U(*id)])]).trim_start_matches("0x").to_string().pipe_unhex())
+                    (c.clone(), calldata("earned(address,uint256[])", &[T::Addr(owner.into()), T::Arr(vec![T::U(*id)])]).trim_prefix("0x").to_string().pipe_unhex())
                 } else {
                     (c.clone(), call_data("earned(address,uint256)", &[aw(owner), uw(*id)]))
                 }
@@ -724,7 +722,7 @@ async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) ->
 async fn v4_log_ids(http: &reqwest::Client, v: &V4, owner: &str) -> Result<Vec<u128>, String> {
     let topic = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
     let to = format!("0x{}", hex(&aw(owner)));
-    let head = u64::from_str_radix(rpc(http, v.chain, "eth_blockNumber", json!([])).await?.as_str().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0);
+    let head = u64::from_str_radix(rpc(http, v.chain, "eth_blockNumber", json!([])).await?.as_str().unwrap_or("0x0").trim_prefix("0x"), 16).unwrap_or(0);
     let q = |from: u64, toblk: u64| rpc(http, v.chain, "eth_getLogs", json!([{ "address": v.posm, "topics": [topic, null, to], "fromBlock": format!("0x{from:x}"), "toBlock": format!("0x{toblk:x}") }]));
     // A work list of block ranges, two in flight: a node that caps the span (Robinhood Chain: 10M, others less)
     // gets that range split by its own cap; the pool may route chunks to different nodes, so each answer decides.
@@ -892,7 +890,7 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc, unichain or elysium"))?),
         None => None,
     };
-    let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.map_or(true, |o| o == *c)).collect();
+    let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.is_none_or(|o| o == *c)).collect();
     let (jobs, kr, used) = futures::join!(
         convex_jobs(http, ctx.convex, &wallet),
         krystal(http, &wallet),
