@@ -17,6 +17,7 @@ mod portfolio;
 mod btb;
 mod keys;
 mod rpcpool;
+mod poolsync;
 mod positions;
 mod tokens;
 mod launchpads;
@@ -134,12 +135,16 @@ async fn run() {
         indexers::every("aave", Duration::from_secs(1800), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::aave(&i, &h).await } });
         let (i, h) = (app.index.clone(), http.clone());
         indexers::every("morpho", Duration::from_secs(1800), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::morpho(&i, &h).await } });
-        let (i, h) = (app.index.clone(), http);
+        let (i, h) = (app.index.clone(), http.clone());
         indexers::every("llama", Duration::from_secs(3600), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
+        // The Discover pool pipeline moving off Convex, in shadow (src/poolsync.rs): built hourly, compared, not served.
+        let h = http.clone();
+        indexers::every("poolsync", Duration::from_secs(3600), move || { let h = h.clone(); async move { poolsync::refresh(&h).await } });
     }
 
     let router = rest_routes(Router::new())
         .route("/health", get(health))
+        .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/mcp", post(mcp).get(mcp_get))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
@@ -175,6 +180,13 @@ fn rest_error(status: StatusCode, code: &str, message: &str) -> Response {
 
 async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
     app.snap.read().await.clone()
+}
+
+/// The Rust pool pipeline (shadow) against the live Convex snapshot.
+async fn pools_shadow(State(app): State<App>) -> Response {
+    let snap = app.snap.read().await.clone();
+    let live = snap.as_ref().map(|s| s.pools.as_slice()).unwrap_or(&[]);
+    json_response(StatusCode::OK, &poolsync::compare(live))
 }
 
 async fn health(State(app): State<App>) -> Response {
