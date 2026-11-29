@@ -29,6 +29,7 @@ mod registry;
 mod snapshot;
 mod store;
 mod signlink;
+mod slips;
 mod swap;
 mod tools;
 mod txstatus;
@@ -145,6 +146,8 @@ async fn run() {
         .route("/health", get(health))
         .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/v1/pools/built", get(pools_built))
+        .route("/w", get(wallet_home))
+        .route("/w/{wallet}", get(wallet_slip))
         .route("/api/mcp", post(mcp).get(mcp_get))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
@@ -188,6 +191,53 @@ async fn pools_shadow(State(app): State<App>) -> Response {
     let live = snap.as_ref().map(|s| s.pools.as_slice()).unwrap_or(&[]);
     let sources: HashMap<String, String> = live.iter().map(|p| (p.id.to_lowercase(), p.source.clone().unwrap_or_else(|| "?".into()))).collect();
     json_response(StatusCode::OK, &poolsync::compare(live, &sources))
+}
+
+fn html(status: StatusCode, body: String, cache: &'static str) -> Response {
+    (status, [("content-type", "text/html; charset=utf-8"), ("cache-control", cache)], body).into_response()
+}
+
+/// `/w`, and `/w?wallet=...` from its form: on to that wallet's slip.
+async fn wallet_home(Query(q): Query<HashMap<String, String>>) -> Response {
+    match q.get("wallet").map(|w| w.trim()).filter(|w| !w.is_empty()) {
+        None => html(StatusCode::OK, slips::home(None), "public, max-age=300"),
+        Some(w) => match slips::wallet_key(w) {
+            Some(_) => (StatusCode::SEE_OTHER, [("location", format!("/w/{w}"))]).into_response(),
+            None => html(StatusCode::BAD_REQUEST, slips::home(Some("That is not a wallet address. Paste a 0x address or a Solana address.")), "no-store"),
+        },
+    }
+}
+
+/// `/w/{wallet}`: the wallet slip, read in the background on first visit (the page refreshes itself meanwhile).
+async fn wallet_slip(State(app): State<App>, Path(wallet): Path<String>, h: HeaderMap) -> Response {
+    let wallet = wallet.trim().to_string();
+    let Some(key) = slips::wallet_key(&wallet) else {
+        return html(StatusCode::BAD_REQUEST, slips::home(Some("That is not a wallet address. Paste a 0x address or a Solana address.")), "no-store");
+    };
+    let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("btbmcp.app.runonflux.io");
+    let base = format!("https://{host}");
+    match slips::lookup(&key) {
+        slips::Lookup::Ready(Ok(o), at) => html(StatusCode::OK, slips::wallet(&wallet, &o, at, &base), "public, max-age=60"),
+        slips::Lookup::Ready(Err(e), _) => html(StatusCode::BAD_GATEWAY, slips::failed(&wallet, &e), "no-store"),
+        slips::Lookup::Reading => html(StatusCode::OK, slips::reading(&wallet), "no-store"),
+        slips::Lookup::Start => {
+            let (app, k, w) = (app.clone(), key.clone(), wallet.clone());
+            tokio::spawn(async move {
+                let _permit = slips::READS.acquire().await;
+                let result = match snapshot_now(&app).await {
+                    None => Err("the server is still starting".to_string()),
+                    Some(snap) => {
+                        let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+                        let mut args = Map::new();
+                        args.insert("wallet".into(), json!(w));
+                        tools::call("wallet_overview", &args, &ctx).await.map_err(|e| e.0)
+                    }
+                };
+                slips::store(&k, result);
+            });
+            html(StatusCode::OK, slips::reading(&wallet), "no-store")
+        }
+    }
 }
 
 /// The Rust-built Discover rows (full EarnPool shape), optionally one chain: `?chain=Base`. Not read by the site yet.
