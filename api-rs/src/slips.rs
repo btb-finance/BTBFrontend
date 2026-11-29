@@ -535,6 +535,33 @@ pub fn front(pools: &[Value]) -> String {
         }
         body.push_str("</div></section>");
     }
-    body.push_str(r#"<p class="note">Read only until you sign. Not financial advice. For AI agents: the same answers are at /api/mcp and /api/v1.</p></main>"#);
+    body.push_str(r#"<p class="note"><a href="/launch">Launch a coin</a>, free.</p><p class="note">Read only until you sign. Not financial advice. For AI agents: the same answers are at /api/mcp and /api/v1.</p></main>"#);
     page("BTB", None, &body)
+}
+
+/// `/launch`: make a coin. The form builds the launch with build_token_launch (or build_pump_launch) and goes to its
+/// action slip, where the creator signs.
+pub fn launch(error: Option<&str>, form: &std::collections::HashMap<String, String>) -> String {
+    let v = |k: &str| esc(form.get(k).map(String::as_str).unwrap_or(""));
+    let cur = form.get("launchpad").cloned().unwrap_or_else(|| "clanker".into());
+    let opt = |val: &str, label: &str| format!(r#"<option value="{val}"{}>{}</option>"#, if val == cur { " selected" } else { "" }, esc(label));
+    let err = error.map(|e| format!(r#"<div class="box warn"><b>{}</b></div>"#, esc(e))).unwrap_or_default();
+    let field = |id: &str, label: &str, extra: &str| format!(r#"<label class="label" for="{id}" style="flex-basis:100%">{label}</label><input id="{id}" name="{id}" value="{}" {extra}>"#, v(id));
+    page(
+        "Launch a coin",
+        None,
+        &format!(
+            r#"<main class="slip"><div class="head"><span class="label">Launch slip</span><span class="label">BTB</span></div><div><div class="big">Make a coin. Free.</div><p class="note">BTB charges nothing to launch or to claim your fees. It keeps a share of the creator fees the launchpad pays.</p></div>{err}<form action="/launch/build" method="get"><label class="label" for="launchpad" style="flex-basis:100%">Where</label><select id="launchpad" name="launchpad" style="flex:1 1 100%;min-height:44px;border:1px solid var(--ink);background:#fff;font:inherit;padding:0 10px">{}{}{}{}{}</select>{}{}{}{}{}<button type="submit" style="flex-basis:100%">Write the slip</button></form><p class="note">You review the launch on the next slip and sign it in your wallet. The picture is optional.</p></main>"#,
+            opt("clanker", "Clanker, on Base"),
+            opt("zora", "Zora, on Base"),
+            opt("pons", "Pons, on Robinhood Chain"),
+            opt("flap", "Flap, on BNB Chain"),
+            opt("pump", "Pump, on Solana"),
+            field("wallet", "Your wallet (0x..., or Solana for Pump)", r#"autocomplete="off" spellcheck="false" required"#),
+            field("name", "Coin name", r#"maxlength="32" required"#),
+            field("symbol", "Ticker", r#"maxlength="10" required style="flex:1 1 140px""#),
+            field("description", "One line about it", r#"maxlength="500""#),
+            field("imageUrl", "Picture link (https or ipfs, optional)", r#"autocomplete="off""#),
+        ),
+    )
 }
