@@ -668,6 +668,7 @@ pub async fn chain_extras(http: &reqwest::Client, chain_id: i64, network: &str, 
     let mut uncovered: Vec<(String, String, f64, u8)> = registry.into_iter().filter(|(id, _)| !covered.contains(&gecko_brand(id)) && !not_cl.is_match(id)).map(|(id, name)| { let v = volume_of(&id); let cl = cl_hint.is_match(&id) as u8; (id, name, v, cl) }).collect();
     uncovered.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.3.cmp(&a.3)));
     uncovered.truncate(25);
+    eprintln!("extras debug: covered {} uncovered {:?}", covered.len(), uncovered.iter().map(|u| &u.0).collect::<Vec<_>>());
     let seen: HashSet<String> = existing.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
     let deadline = std::time::Instant::now() + Duration::from_mins(5);
     let mut rows = Vec::new();
@@ -682,6 +683,7 @@ pub async fn chain_extras(http: &reqwest::Client, chain_id: i64, network: &str, 
             rows.push(r);
         }
     }
+    eprintln!("extras debug: raw rows {}", rows.len());
     finish_rows(http, chain_id, chain, rows, &HashMap::new()).await
 }
 
@@ -1181,15 +1183,31 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     notes.insert("aero".into(), json!(aero.len()));
     if !aero.is_empty() {
         let answered: HashSet<i64> = aero.iter().filter_map(|p| p["chainId"].as_i64()).collect();
-        pools.retain(|p| p["project"] != "aero" || !p["chainId"].as_i64().is_some_and(|c| answered.contains(&c)));
+        // Aero rows replace earlier Aero rows on chains that answered, and any row for the same pool from another pass.
+        let fresh: HashSet<(i64, String)> = aero.iter().filter_map(|p| Some((p["chainId"].as_i64()?, p["id"].as_str()?.to_lowercase()))).collect();
+        pools.retain(|p| {
+            let same = chain_of(p).zip(p["id"].as_str()).is_some_and(|(c, id)| fresh.contains(&(c, id.to_lowercase())));
+            !same && (p["project"] != "aero" || !p["chainId"].as_i64().is_some_and(|c| answered.contains(&c)))
+        });
         pools.extend(aero);
     }
     // Metric: replaces all Metric rows.
     match metric_pools(http).await {
-        Ok(m) if !m.is_empty() => { notes.insert("metric".into(), json!(m.len())); pools.retain(|p| p["project"] != "metric"); pools.extend(m); }
+        Ok(m) if !m.is_empty() => {
+            notes.insert("metric".into(), json!(m.len()));
+            let fresh: HashSet<String> = m.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
+            pools.retain(|p| p["project"] != "metric" && !fresh.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
+            pools.extend(m);
+        }
         Ok(_) => { notes.insert("metric".into(), json!(0)); }
         Err(e) => { notes.insert("metric".into(), json!(format!("failed: {e}"))); }
     }
+    // One row per pool: a later pass is fresher, so the last row for a (chain, id) wins.
+    let mut seen = HashSet::new();
+    let n0 = pools.len();
+    let mut pools: Vec<Value> = pools.into_iter().rev().filter(|p| seen.insert((p["chain"].as_str().unwrap_or("").to_string(), p["id"].as_str().unwrap_or("").to_lowercase()))).collect();
+    pools.reverse();
+    notes.insert("duplicatesRemoved".into(), json!(n0 - pools.len()));
     let before = pools.len();
     let mut pools = drop_unbacked(http, pools).await;
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
@@ -1269,4 +1287,16 @@ pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
 /// The Rust-built rows, for serving once the switch happens.
 pub fn rows() -> Option<(i64, Vec<Value>)> {
     shadow().lock().unwrap().as_ref().map(|(a, r, _)| (*a, r.clone()))
+}
+
+#[cfg(test)]
+mod extras_test {
+    /// Live: what the extra-DEX pass finds on Base with nothing covered yet. cargo test extras_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn extras_live() {
+        let http = reqwest::Client::new();
+        let rows = super::chain_extras(&http, 8453, "base", "Base", &[]).await;
+        println!("extras: {}", rows.len());
+    }
 }
