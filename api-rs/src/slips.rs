@@ -452,3 +452,89 @@ pub fn action(token: &str, plan: &Value, status: Option<&Value>) -> String {
     ));
     page(&format!("{kind}: {}", plan["title"].as_str().unwrap_or("BTB")), if !done && !failed && st_steps.iter().any(|s| s["status"] == "pending") { Some(6) } else { None }, &body)
 }
+
+// ---- pool slips: /p/{chain}/{pool} ----
+
+fn pct(v: &Value) -> String {
+    v.as_f64().map(|x| if x >= 100.0 { format!("{x:.0}%") } else { format!("{x:.2}%") }).unwrap_or_else(|| "n/a".into())
+}
+
+/// A pool from pool_details, and the form that builds an Add LP slip for a wallet.
+pub fn pool(chain: &str, id: &str, d: &Value, error: Option<&str>, form: &std::collections::HashMap<String, String>) -> String {
+    let pair = d["pair"].as_str().unwrap_or("Pool");
+    let tokens: Vec<String> = d["tokens"].as_array().into_iter().flatten().filter_map(|t| t["symbol"].as_str().map(String::from)).collect();
+    let mut body = format!(
+        r#"<main class="slip"><div class="head"><span class="label">Pool slip</span><span class="label">BTB</span></div><div><div class="big" style="font-size:34px">{}</div><p class="note">{} on {}. Fee {}.</p></div>"#,
+        esc(pair),
+        esc(d["dex"].as_str().unwrap_or("")),
+        esc(d["chain"].as_str().unwrap_or(chain)),
+        d["feePct"].as_f64().map(|f| format!("{f}%")).unwrap_or_else(|| "n/a".into())
+    );
+    let mut facts = vec![
+        ("APR".to_string(), d["aprKind"].as_str().unwrap_or("").to_string(), pct(&d["aprPct"])),
+        ("Liquidity".to_string(), String::new(), usd(num(&d["tvlUsd"]))),
+        ("Traded today".to_string(), String::new(), usd(num(&d["volume24hUsd"]))),
+        ("Fees today".to_string(), String::new(), usd(num(&d["fees24hUsd"]))),
+    ];
+    if let Some(v) = d["vsHoldPct"].as_f64() {
+        facts.push(("Against just holding".into(), format!("last {} days", d["measuredDays"].as_f64().unwrap_or(0.0)), format!("{v:+.2}%")));
+    }
+    facts.push(("Risk grade".into(), d["riskScore"].as_f64().map(|s| format!("score {s}")).unwrap_or_default(), d["risk"].as_str().unwrap_or("?").to_string()));
+    body.push_str(&rows(facts));
+    if let Some(n) = d["aprNote"].as_str() {
+        // The note is written for agents; people read the row above, not a field name.
+        let n = n.replace("Check vsHoldPct (the result against just holding)", "Check the result against just holding (above)");
+        body.push_str(&format!(r#"<div class="box">{}</div>"#, esc(&n)));
+    }
+    let reasons: Vec<&str> = d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
+    if !reasons.is_empty() {
+        body.push_str(r#"<section><div class="label">Why this grade</div><div class="rows">"#);
+        for r in reasons {
+            // "−5: TVL under $10M" reads as points off, then the reason.
+            let (pts, why) = r.split_once(": ").unwrap_or(("", r));
+            body.push_str(&format!(r#"<div class="row"><span>{}</span><span>{}</span></div>"#, esc(why), esc(&pts.replace('\u{2212}', "minus "))));
+        }
+        body.push_str("</div></section>");
+    }
+    if let Some(e) = error {
+        body.push_str(&format!(r#"<div class="box warn"><b>{}</b></div>"#, esc(e)));
+    }
+    if d["canAddOnBtb"] == true && tokens.len() == 2 {
+        let v = |k: &str| esc(form.get(k).map(String::as_str).unwrap_or(""));
+        let picked = form.get("token").cloned().unwrap_or_else(|| tokens[1].clone());
+        let range = form.get("range").cloned().unwrap_or_else(|| "5".into());
+        let opt = |val: &str, label: &str, cur: &str| format!(r#"<option value="{}"{}>{}</option>"#, esc(val), if val == cur { " selected" } else { "" }, esc(label));
+        body.push_str(&format!(
+            r#"<section><div class="label">Add liquidity</div><form action="/p/{}/{}/add" method="get" style="margin-top:8px"><label class="label" for="wallet" style="flex-basis:100%">Your wallet</label><input id="wallet" name="wallet" value="{}" placeholder="0x..." autocomplete="off" spellcheck="false" required><label class="label" for="amount" style="flex-basis:100%">Amount</label><input id="amount" name="amount" value="{}" inputmode="decimal" placeholder="100" required style="flex:1 1 120px"><select name="token" aria-label="Token" style="min-height:44px;border:1px solid var(--ink);background:#fff;font:inherit;padding:0 10px">{}{}</select><label class="label" for="range" style="flex-basis:100%">Price range</label><select id="range" name="range" style="flex:1 1 100%;min-height:44px;border:1px solid var(--ink);background:#fff;font:inherit;padding:0 10px">{}{}{}{}</select><button type="submit" style="flex-basis:100%">Write the slip</button></form><p class="note">BTB works out the other token's amount, any approvals, and a dry run. You review it on the next slip, then sign.</p></section>"#,
+            esc(chain), esc(id), v("wallet"), v("amount"),
+            opt(&tokens[0], &tokens[0], &picked), opt(&tokens[1], &tokens[1], &picked),
+            opt("2", "Narrow, about 2% each way", &range), opt("5", "Normal, about 5% each way", &range), opt("10", "Wide, about 10% each way", &range), opt("full", "Full range", &range),
+        ));
+    } else if let Some(l) = d["link"].as_str().filter(|l| l.starts_with("https://")) {
+        body.push_str(&format!(r#"<div class="box">BTB cannot add to this pool from a slip yet. <a href="{}">Open it on btb.finance</a>.</div>"#, esc(l)));
+    }
+    body.push_str(r#"<p class="note">Figures from BTB's pool data. Not financial advice.</p></main>"#);
+    page(&format!("{pair} pool slip"), None, &body)
+}
+
+/// `/`: paste a wallet, or open one of the busiest pools.
+pub fn front(pools: &[Value]) -> String {
+    let mut body = String::from(r#"<main class="slip"><div class="head"><span class="label">BTB</span><span class="label">Slips</span></div><div><div class="big">Your money, one slip at a time.</div><p class="note">Every page here is one answer from BTB: a wallet, a pool, or an action to sign. Share any of them as a link.</p></div><form action="/w" method="get"><label class="label" for="wallet" style="flex-basis:100%">Read a wallet</label><input id="wallet" name="wallet" placeholder="0x... or a Solana address" autocomplete="off" spellcheck="false" required><button type="submit">Read</button></form>"#);
+    if !pools.is_empty() {
+        body.push_str(r#"<section><div class="label">Busiest pools today</div><p class="note">Most fees earned in the last day, risk grade C or better, at least $1M of liquidity.</p><div class="rows">"#);
+        for p in pools {
+            let key = p["key"].as_str().unwrap_or("");
+            let Some((chain, id)) = key.split_once(':') else { continue };
+            body.push_str(&format!(
+                r#"<div class="row"><span><a href="/p/{}/{}">{}</a> <span class="sub">{} on {}, grade {}</span></span><span>{}</span></div>"#,
+                esc(chain), esc(id),
+                esc(p["pair"].as_str().unwrap_or("?")),
+                esc(p["dex"].as_str().unwrap_or("")), esc(p["chain"].as_str().unwrap_or("")), esc(p["risk"].as_str().unwrap_or("?")),
+                pct(&p["aprPct"])
+            ));
+        }
+        body.push_str("</div></section>");
+    }
+    body.push_str(r#"<p class="note">Read only until you sign. Not financial advice. For AI agents: the same answers are at /api/mcp and /api/v1.</p></main>"#);
+    page("BTB", None, &body)
+}

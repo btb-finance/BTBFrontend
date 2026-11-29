@@ -147,10 +147,13 @@ async fn run() {
         .route("/health", get(health))
         .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/v1/pools/built", get(pools_built))
+        .route("/", get(front_page))
         .route("/w", get(wallet_home))
         .route("/w/{wallet}", get(wallet_slip))
         .route("/s", get(|| async { html(StatusCode::OK, slips::action_redirect(), "public, max-age=3600") }))
         .route("/s/{token}", get(action_slip))
+        .route("/p/{chain}/{pool}", get(pool_slip))
+        .route("/p/{chain}/{pool}/add", get(pool_add))
         .route("/api/mcp", post(mcp).get(mcp_get))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
@@ -198,6 +201,77 @@ async fn pools_shadow(State(app): State<App>) -> Response {
 
 fn html(status: StatusCode, body: String, cache: &'static str) -> Response {
     (status, [("content-type", "text/html; charset=utf-8"), ("cache-control", cache)], body).into_response()
+}
+
+async fn pool_page(app: &App, chain: &str, pool: &str, error: Option<&str>, form: &HashMap<String, String>) -> Response {
+    let Some(snap) = snapshot_now(app).await else {
+        return html(StatusCode::SERVICE_UNAVAILABLE, slips::action_error("Starting up.", "Pool data is still loading. Try again in a few seconds."), "no-store");
+    };
+    let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+    let mut a = Map::new();
+    a.insert("chain".into(), json!(chain));
+    a.insert("pool".into(), json!(pool));
+    match tools::call("pool_details", &a, &ctx).await {
+        Ok(d) => html(if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK }, slips::pool(chain, pool, &d, error, form), if error.is_some() { "no-store" } else { "public, max-age=120" }),
+        Err(e) => html(StatusCode::NOT_FOUND, slips::action_error("Pool not found.", &e.0), "no-store"),
+    }
+}
+
+/// `/`: the home slip.
+async fn front_page(State(app): State<App>) -> Response {
+    let pools = match snapshot_now(&app).await {
+        Some(snap) => {
+            let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+            let mut a = Map::new();
+            a.insert("sortBy".into(), json!("fees"));
+            a.insert("maxRisk".into(), json!("C"));
+            a.insert("minTvlUsd".into(), json!(1_000_000));
+            a.insert("limit".into(), json!(8));
+            tools::call("top_pools", &a, &ctx).await.ok().and_then(|v| v["pools"].as_array().cloned()).unwrap_or_default()
+        }
+        None => vec![],
+    };
+    html(StatusCode::OK, slips::front(&pools), "public, max-age=300")
+}
+
+/// `/p/{chain}/{pool}`: a pool slip.
+async fn pool_slip(State(app): State<App>, Path((chain, pool)): Path<(String, String)>) -> Response {
+    pool_page(&app, &chain, &pool, None, &HashMap::new()).await
+}
+
+/// `/p/{chain}/{pool}/add?wallet&token&amount&range`: builds the deposit (build_add_liquidity) and goes to its slip.
+async fn pool_add(State(app): State<App>, Path((chain, pool)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let wallet = q.get("wallet").map(|w| w.trim().to_string()).unwrap_or_default();
+    let amount = q.get("amount").map(|a| a.trim().replace(',', "")).unwrap_or_default();
+    let token = q.get("token").cloned().unwrap_or_default();
+    if !(wallet.len() == 42 && wallet.starts_with("0x") && wallet[2..].chars().all(|c| c.is_ascii_hexdigit())) {
+        return pool_page(&app, &chain, &pool, Some("Enter the 0x wallet that will sign and own the position."), &q).await;
+    }
+    if amount.parse::<f64>().map(|x| !(x > 0.0)).unwrap_or(true) {
+        return pool_page(&app, &chain, &pool, Some("Enter an amount above zero, like 100 or 0.5."), &q).await;
+    }
+    let range = match q.get("range").map(String::as_str) { Some("full") => Value::Null, Some(r) => r.parse::<f64>().ok().filter(|x| *x > 0.0 && *x <= 500.0).map(|x| json!(x)).unwrap_or(json!(5)), None => json!(5) };
+    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "build_add_liquidity", "arguments": { "chain": chain, "pool": pool, "wallet": wallet, "token": token, "amount": amount, "rangePct": range } } });
+    let answer = match upstream_rpc(&app, &msg).await {
+        Ok(v) => v,
+        Err(e) => return pool_page(&app, &chain, &pool, Some(&format!("Could not build the deposit right now ({e}). Try again in a moment.")), &q).await,
+    };
+    let res = &answer["result"];
+    let text = res["content"][0]["text"].as_str().unwrap_or("");
+    if res["isError"] == true || answer.get("error").is_some() {
+        let why = if text.is_empty() { answer["error"]["message"].as_str().unwrap_or("the builder refused").to_string() } else { text.trim_matches('"').to_string() };
+        return pool_page(&app, &chain, &pool, Some(&why), &q).await;
+    }
+    let built: Value = serde_json::from_str(text).unwrap_or(Value::Null);
+    let Some(link) = built["signLink"].as_str() else {
+        return pool_page(&app, &chain, &pool, Some("The deposit was built but no slip came back. Try again in a moment."), &q).await;
+    };
+    // Links this server can open become its slip; otherwise the btb.finance sign page that made them.
+    let to = match (signlink::open(link), link.split_once('#')) {
+        (signlink::Opened::Ok(_), Some((_, token))) => format!("/s/{token}"),
+        _ => link.to_string(),
+    };
+    (StatusCode::SEE_OTHER, [("location", to)]).into_response()
 }
 
 /// `/s/{plan}.{sig}`: an action slip, read straight from the sealed link (no storage), with what was signed so far.
