@@ -10,6 +10,7 @@
 //!   GET  /health
 
 mod builders;
+mod extra;
 mod indexers;
 mod overview;
 mod solana;
@@ -215,7 +216,8 @@ async fn wallet_slip(State(app): State<App>, Path(wallet): Path<String>, h: Head
         return html(StatusCode::BAD_REQUEST, slips::home(Some("That is not a wallet address. Paste a 0x address or a Solana address.")), "no-store");
     };
     let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("btbmcp.app.runonflux.io");
-    let base = format!("https://{host}");
+    let local = host.starts_with("localhost") || host.starts_with("127.0.0.1");
+    let base = format!("{}://{host}", if local { "http" } else { "https" });
     match slips::lookup(&key) {
         slips::Lookup::Ready(Ok(o), at) => html(StatusCode::OK, slips::wallet(&wallet, &o, at, &base), "public, max-age=60"),
         slips::Lookup::Ready(Err(e), _) => html(StatusCode::BAD_GATEWAY, slips::failed(&wallet, &e), "no-store"),

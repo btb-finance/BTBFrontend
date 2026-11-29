@@ -101,6 +101,25 @@ fn usd(x: f64) -> String {
     }
 }
 
+/// A token amount for people: about six significant digits, thousands separated, no float noise.
+fn amount(raw: &str) -> String {
+    let Ok(x) = raw.trim().parse::<f64>() else { return raw.to_string() };
+    if x == 0.0 {
+        return "0".into();
+    }
+    let a = x.abs();
+    let s = if a >= 1e15 {
+        format!("{:.3e}", x)
+    } else if a >= 1000.0 {
+        usd(x).trim_start_matches(['-', '$']).to_string().split('.').next().unwrap_or("").to_string()
+    } else {
+        let digits = (6 - (a.log10().floor() as i32) - 1).clamp(0, 10) as usize;
+        let t = format!("{x:.digits$}");
+        if t.contains('.') { t.trim_end_matches('0').trim_end_matches('.').to_string() } else { t }
+    };
+    s
+}
+
 fn short(w: &str) -> String {
     if w.len() > 12 { format!("{}...{}", &w[..6], &w[w.len() - 4..]) } else { w.to_string() }
 }
@@ -244,7 +263,33 @@ pub fn wallet(wallet: &str, o: &Value, read_at: Instant, base_url: &str) -> Stri
     protocols.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
     if !protocols.is_empty() {
         body.push_str(r#"<section><div class="label">Protocols</div>"#);
-        body.push_str(&rows(protocols.iter().map(|g| (g["protocol"].as_str().unwrap_or("?").to_string(), g["category"].as_str().unwrap_or("").to_string(), usd(num(&g["usd"]))))));
+        for g in protocols {
+            body.push_str(&format!(
+                r#"<div class="row" style="font-weight:600;font-family:inherit;border-bottom:1px solid var(--ink);margin-top:10px"><span>{} <span class="sub" style="font-weight:400">{}</span></span><span class="mono">{}</span></div>"#,
+                esc(g["protocol"].as_str().unwrap_or("?")),
+                esc(g["category"].as_str().unwrap_or("")),
+                usd(num(&g["usd"]))
+            ));
+            let mut ps: Vec<&Value> = g["positions"].as_array().into_iter().flatten().filter(|p| num(&p["usd"]) >= 0.01).collect();
+            ps.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
+            let more = ps.len().saturating_sub(8);
+            body.push_str(&rows(ps.iter().take(8).map(|p| {
+                let what = match p["kind"].as_str() { Some("locked") => "locked", Some("lp") => "pool", Some("vault") => "vault", Some("lent") => "supplied", Some("staked") => "staked", _ => "" };
+                let held = match p["underlying"]["symbol"].as_str() {
+                    Some(u) => format!("{} {u}", amount(p["underlying"]["amount"].as_str().unwrap_or(""))),
+                    None => match p["tokens"].as_array() {
+                        Some(t) => t.iter().map(|x| format!("{} {}", amount(x["amount"].as_str().unwrap_or("")), x["symbol"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(" + "),
+                        None => format!("{} {}", amount(p["amount"].as_str().unwrap_or("")), p["symbol"].as_str().unwrap_or("")).trim().to_string(),
+                    },
+                };
+                let sub = [what.to_string(), held, format!("on {}", p["chain"].as_str().unwrap_or(""))].into_iter().filter(|x| !x.trim().is_empty()).collect::<Vec<_>>().join(", ");
+                let value = p["usd"].as_f64().or(p["valueUsd"].as_f64()).unwrap_or(0.0);
+                (p["name"].as_str().unwrap_or("?").to_string(), sub, usd(value))
+            })));
+            if more > 0 {
+                body.push_str(&format!(r#"<p class="note">and {more} more</p>"#));
+            }
+        }
         body.push_str("</section>");
     }
 
@@ -255,7 +300,7 @@ pub fn wallet(wallet: &str, o: &Value, read_at: Instant, base_url: &str) -> Stri
         body.push_str(&rows(tokens.iter().take(15).map(|t| {
             let chain = t["chain"].as_str().unwrap_or("");
             let chain = chain.chars().next().map(|c| c.to_uppercase().collect::<String>() + &chain[c.len_utf8()..]).unwrap_or_default();
-            (t["symbol"].as_str().unwrap_or("?").to_string(), format!("{} on {chain}", t["amount"].as_str().unwrap_or("")), usd(num(&t["usd"])))
+            (t["symbol"].as_str().unwrap_or("?").to_string(), format!("{} on {chain}", amount(t["amount"].as_str().unwrap_or(""))), usd(num(&t["usd"])))
         })));
         body.push_str("</section>");
     }

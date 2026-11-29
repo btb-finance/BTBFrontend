@@ -478,6 +478,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     }
     let unavailable: Vec<i64> = by_chain.keys().copied().filter(|c| crate::txstatus::rpc_for(*c).is_none()).collect();
     let checked_protocols: HashSet<String> = by_chain.values().flatten().filter(|c| !c.from_index).map(|c| c.slug.clone()).collect();
+    let known: HashSet<(i64, String)> = by_chain.values().flatten().map(|c| (c.chain, c.address.clone())).collect();
+    let extra_chains: Vec<i64> = [1, 8453, 56, 10, 42161, 130, 4663, 5042, 57073].into_iter().filter(|c| only.as_ref().map(|o| o.contains(c)).unwrap_or(true)).collect();
     let aave_pools: Vec<(i64, String)> = crate::registry::protocols()
         .iter()
         .filter(|p| p["slug"].as_str() == Some("aave-v3"))
@@ -551,7 +553,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             }),
     );
     // EigenLayer is one cheap read on Ethereum (getDeposits), so it always runs.
-    let (scans, aave, late, eigen) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet));
+    // Locked positions, every Yield Basis market, and tokens no registry entry names (pairs, vaults): src/extra.rs.
+    let (scans, aave, late, eigen, extra) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known));
     nonces.extend(late);
     let aave_on: HashSet<i64> = aave.iter().filter(|(_, x)| x.is_some()).map(|(c, _)| *c).collect();
 
@@ -578,6 +581,7 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         }
     }
     save_memory(ctx, &wallet, updates).await;
+    holdings.retain(|h| !extra.counted.contains(&(h.c.chain, h.c.address.clone())));
     let mode = if full_chains.is_empty() { "quick" } else if quick.is_empty() && skipped.is_empty() { "full" } else { "mixed" };
     // Aave aTokens are counted through the account totals, not as loose tokens.
     let mut keys: Vec<(i64, String)> = Vec::new();
@@ -646,6 +650,16 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         g.2 += usd;
         g.3.extend(eigen);
     }
+    for g in extra.groups {
+        for p in &g.positions {
+            let u = p["usd"].as_f64().unwrap_or(0.0);
+            total += u;
+            *by_kind.entry(match p["kind"].as_str() { Some("locked") => "locked", Some("lp") => "lp", _ => "vault" }).or_default() += u;
+        }
+        let e = groups.entry(g.protocol.clone()).or_insert_with(|| (g.slug.clone(), g.category.clone(), 0.0, vec![]));
+        e.2 += g.usd;
+        e.3.extend(g.positions);
+    }
     let mut protocols: Vec<Value> = groups
         .into_iter()
         .map(|(name, (slug, category, usd, mut positions))| {
@@ -681,7 +695,7 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             "otherBlockchains": non_evm,
             "notReadHereYet": pending,
         },
-        "kinds": { "lent": "supplied to a lending market (Aave: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "the protocol's own token" },
+        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "the protocol's own token" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
