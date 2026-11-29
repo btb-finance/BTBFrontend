@@ -149,6 +149,8 @@ async fn run() {
         .route("/api/v1/pools/built", get(pools_built))
         .route("/w", get(wallet_home))
         .route("/w/{wallet}", get(wallet_slip))
+        .route("/s", get(|| async { html(StatusCode::OK, slips::action_redirect(), "public, max-age=3600") }))
+        .route("/s/{token}", get(action_slip))
         .route("/api/mcp", post(mcp).get(mcp_get))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
@@ -196,6 +198,19 @@ async fn pools_shadow(State(app): State<App>) -> Response {
 
 fn html(status: StatusCode, body: String, cache: &'static str) -> Response {
     (status, [("content-type", "text/html; charset=utf-8"), ("cache-control", cache)], body).into_response()
+}
+
+/// `/s/{plan}.{sig}`: an action slip, read straight from the sealed link (no storage), with what was signed so far.
+async fn action_slip(State(app): State<App>, Path(token): Path<String>) -> Response {
+    let plan = match signlink::open(&token) {
+        signlink::Opened::Ok(p) => p,
+        signlink::Opened::Invalid => return html(StatusCode::NOT_FOUND, slips::action_error("Not a BTB slip.", "This link was changed or cut short. Ask whoever sent it for a new one."), "no-store"),
+        signlink::Opened::Unavailable => return html(StatusCode::SERVICE_UNAVAILABLE, slips::action_error("Slips are not set up here.", "This server has no signing secret."), "no-store"),
+    };
+    let mut a = Map::new();
+    a.insert("signLink".into(), json!(token));
+    let status = signlink::sign_status(&a, &app.http, &app.catalog, &app.signed).await.ok();
+    html(StatusCode::OK, slips::action(&token, &plan, status.as_ref()), "no-store")
 }
 
 /// `/w`, and `/w?wallet=...` from its form: on to that wallet's slip.

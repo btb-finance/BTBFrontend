@@ -153,7 +153,7 @@ button{min-height:44px;padding:0 18px;border:0;background:var(--ink);color:var(-
 fn page(title: &str, refresh: Option<u32>, body: &str) -> String {
     let refresh = refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
     format!(
-        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{}</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600;700&display=swap"><style>{STYLE}</style></head><body><div class="top"><a href="/w">BTB</a><span>Wallet slip</span></div>{body}</body></html>"#,
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{}</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600;700&display=swap"><style>{STYLE}</style></head><body><div class="top"><a href="/w">BTB</a><span>Slips</span></div>{body}</body></html>"#,
         esc(title)
     )
 }
@@ -316,4 +316,139 @@ pub fn wallet(wallet: &str, o: &Value, read_at: Instant, base_url: &str) -> Stri
         esc(wallet)
     ));
     page(&format!("{} wallet slip", short(wallet)), None, &body)
+}
+
+// ---- action slips: /s/{plan}.{sig} ----
+
+/// `/s` with the plan after `#` (how btb.finance sign links carry it): one line of script moves it into the path.
+pub fn action_redirect() -> String {
+    page(
+        "BTB slip",
+        None,
+        r#"<main class="slip"><div class="head"><span class="label">Slip</span><span class="label">BTB</span></div><div class="big">Opening slip...</div><p class="note">If nothing happens, this link has no slip in it. Ask whoever sent it for a new one.</p><script>if(location.hash.length>1)location.replace('/s/'+location.hash.slice(1))</script></main>"#,
+    )
+}
+
+pub fn action_error(title: &str, message: &str) -> String {
+    page(
+        title,
+        None,
+        &format!(r#"<main class="slip"><div class="head"><span class="label">Slip</span><span class="label">BTB</span></div><div class="box warn"><b>{}</b> {}</div><p class="note"><a href="/w">Read a wallet</a></p></main>"#, esc(title), esc(message)),
+    )
+}
+
+fn hex_u128(v: &Value) -> u128 {
+    let s = v.as_str().unwrap_or("0");
+    match s.strip_prefix("0x") {
+        Some(h) => u128::from_str_radix(if h.is_empty() { "0" } else { h }, 16).unwrap_or(0),
+        None => s.parse().unwrap_or(0),
+    }
+}
+
+/// The wallet script: connect, check it is the slip's wallet and chain, then send each step not yet signed, in order,
+/// reporting each hash (sign_status checks it on chain). The only JavaScript on any slip.
+const SIGN_JS: &str = r#"(()=>{const P=JSON.parse(document.getElementById('plan').textContent),b=document.getElementById('sign'),m=document.getElementById('msg');if(!b)return;
+const say=t=>{m.textContent=t};const hx=v=>{v=String(v||'0');return v.startsWith('0x')?v:'0x'+BigInt(v).toString(16)};const sleep=t=>new Promise(r=>setTimeout(r,t));
+const report=(step,hash)=>fetch('/api/v1/sign-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:P.id,step,hash})}).catch(()=>{});
+b.addEventListener('click',async()=>{const eth=window.ethereum;if(!eth){say('No wallet in this browser. Open this link inside your wallet app, or in a browser with a wallet extension.');return}
+b.disabled=true;try{const [a]=await eth.request({method:'eth_requestAccounts'});
+if(!a||a.toLowerCase()!==P.wallet.toLowerCase()){say('This slip is for '+P.wallet+'. Switch to that account in your wallet and press Sign again.');b.disabled=false;return}
+const cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){say('Switching network in your wallet...');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
+for(const s of P.steps){if(s.done)continue;say('Step '+s.n+' of '+P.steps.length+': confirm it in your wallet.');
+const h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:s.to,data:s.data||'0x',value:hx(s.value)}]});await report(s.n,h);say('Step '+s.n+' sent. Waiting for it to confirm...');
+for(let i=0;i<150;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(()=>null);if(r){if(r.status==='0x0'){say('Step '+s.n+' failed on chain. Nothing after it was sent.');setTimeout(()=>location.reload(),2500);return}break}await sleep(2000)}}
+say('All signed. Checking on chain...');setTimeout(()=>location.reload(),1500)}catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':'Stopped: '+((e&&(e.shortMessage||e.message))||e));b.disabled=false}})})();"#;
+
+/// The action slip: what the link will do, each step's dry run and, once signed, the stamped receipt.
+pub fn action(token: &str, plan: &Value, status: Option<&Value>) -> String {
+    let chain_id = plan["chainId"].as_i64().unwrap_or(0);
+    let solana = plan["vm"] == "solana";
+    let chain = if solana { "Solana".to_string() } else { crate::portfolio::chain_label(chain_id) };
+    let native = crate::txstatus::native_symbol(chain_id).unwrap_or("ETH");
+    let wallet = plan["wallet"].as_str().unwrap_or("");
+    let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default();
+    let st_steps: Vec<Value> = status.and_then(|s| s["steps"].as_array().cloned()).unwrap_or_default();
+    let done = status.is_some_and(|s| s["done"] == true);
+    let failed = st_steps.iter().any(|s| s["status"] == "failed");
+    let expired = chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0);
+    let has_swap = steps.iter().any(|s| !s["swap"].is_null());
+
+    let stamp = if done {
+        r#"<div style="align-self:flex-start;border:3px solid var(--stamp);color:var(--stamp);font-family:'IBM Plex Mono',monospace;font-weight:500;font-size:22px;letter-spacing:.12em;padding:6px 14px;transform:rotate(-4deg)">SIGNED</div>"#
+    } else if failed {
+        r#"<div style="align-self:flex-start;border:3px solid var(--stamp);color:var(--stamp);font-family:'IBM Plex Mono',monospace;font-weight:500;font-size:22px;letter-spacing:.12em;padding:6px 14px;transform:rotate(-4deg)">FAILED</div>"#
+    } else if expired {
+        r#"<div style="align-self:flex-start;border:3px solid var(--muted);color:var(--muted);font-family:'IBM Plex Mono',monospace;font-weight:500;font-size:22px;letter-spacing:.12em;padding:6px 14px;transform:rotate(-4deg)">EXPIRED</div>"#
+    } else {
+        ""
+    };
+    let kind = if done || failed { "Receipt" } else { "Action slip" };
+    let mut body = format!(
+        r#"<main class="slip"><div class="head"><span class="label">{kind}</span><span class="label">BTB</span></div>{stamp}<div><div class="big" style="font-size:30px">{}</div><p class="note">For wallet <span class="mono">{}</span> on {}.</p></div>"#,
+        esc(plan["title"].as_str().unwrap_or("Transaction")),
+        esc(&short(wallet)),
+        esc(&chain)
+    );
+
+    body.push_str(r#"<section><div class="label">Steps</div><div class="rows">"#);
+    let mut js_steps = Vec::new();
+    for (i, s) in steps.iter().enumerate() {
+        let n = i + 1;
+        let st = st_steps.iter().find(|x| x["step"].as_u64() == Some(n as u64));
+        let state = st.and_then(|x| x["status"].as_str()).unwrap_or("not_signed_yet");
+        let value = hex_u128(&s["value"]);
+        let mut sub = Vec::new();
+        if !solana {
+            sub.push(format!("to {}", short(s["to"].as_str().unwrap_or(""))));
+        }
+        if value > 0 {
+            sub.push(format!("sends {} {native}", amount(&format!("{}", value as f64 / 1e18))));
+        }
+        match s["dryRun"].as_str() {
+            Some("passed") => sub.push("checked: it will go through".into()),
+            Some("after-previous") => sub.push("runs after the step before".into()),
+            Some("reverted") => sub.push(format!("check failed: {}", s["dryRunNote"].as_str().unwrap_or("it would revert"))),
+            _ => {}
+        }
+        let right = match state {
+            "confirmed" => match st.and_then(|x| x["link"].as_str()) {
+                Some(l) if l.starts_with("https://") => format!(r#"<a href="{}">Done</a>"#, esc(l)),
+                _ => "Done".into(),
+            },
+            "failed" => "Failed".into(),
+            "pending" | "unknown" => "Sent".into(),
+            _ => "To sign".into(),
+        };
+        body.push_str(&format!(
+            r#"<div class="row"><span>{n}. {} <span class="sub">{}</span></span><span>{right}</span></div>"#,
+            esc(s["label"].as_str().unwrap_or("Transaction")),
+            esc(&sub.join(", "))
+        ));
+        js_steps.push(serde_json::json!({ "n": n, "to": s["to"], "data": s["data"], "value": s["value"], "done": matches!(state, "confirmed" | "pending" | "unknown") }));
+    }
+    body.push_str("</div></section>");
+
+    if done {
+        body.push_str(r#"<p class="note">Every step confirmed on chain. This link now stays as the receipt.</p>"#);
+    } else if expired {
+        body.push_str(r#"<div class="box">This slip expired (slips last 15 minutes, so prices and amounts stay fresh). Ask for a new one.</div>"#);
+    } else if solana || has_swap {
+        // Solana steps are rebuilt at signing time and swap quotes refreshed: the full sign page does both.
+        body.push_str(&format!(
+            r#"<a class="box" style="display:block;text-align:center;background:var(--ink);color:var(--paper);text-decoration:none;font-weight:600" href="https://btb.finance/sign#{}">Sign on btb.finance</a><p class="note">{}</p>"#,
+            esc(token),
+            if solana { "Solana steps are built fresh when you sign there." } else { "The swap price is refreshed when you sign there." }
+        ));
+    } else {
+        let plan_js = serde_json::json!({ "id": plan["id"], "wallet": wallet, "chainId": chain_id, "steps": js_steps }).to_string().replace('<', "\\u003c");
+        body.push_str(&format!(
+            r#"<button id="sign" type="button" style="background:var(--stamp)">Sign in wallet</button><p id="msg" class="note" role="status" aria-live="polite">Your wallet shows each step before anything is sent. Only {} can sign this slip.</p><script type="application/json" id="plan">{plan_js}</script><script>{SIGN_JS}</script>"#,
+            esc(&short(wallet))
+        ));
+    }
+    body.push_str(&format!(
+        r#"<p class="note">Anyone with this link sees the same slip. Nothing moves until the wallet owner signs. Not financial advice.</p><p class="note"><a href="/w/{}">See this wallet</a></p></main>"#,
+        esc(wallet)
+    ));
+    page(&format!("{kind}: {}", plan["title"].as_str().unwrap_or("BTB")), if !done && !failed && st_steps.iter().any(|s| s["status"] == "pending") { Some(6) } else { None }, &body)
 }
