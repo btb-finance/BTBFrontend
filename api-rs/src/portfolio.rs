@@ -366,15 +366,63 @@ async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
 }
 
 /// Aave V3 on one chain: (supplied USD, borrowed USD, health factor).
-async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>)> {
-    let h = crate::swap::eth_call(http, chain, pool, &format!("0xbf92857c{}", pad_addr(wallet)), None).await.ok()?;
+/// Aave V3 on one chain: (supplied USD, borrowed USD, health factor, one row per aToken held). Supplies are read from
+/// the aToken balances themselves: getUserAccountData counts only deposits enabled as collateral, so a deposit with
+/// collateral off would otherwise read as nothing (and its aToken as a plain wallet token).
+async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>, Vec<Value>)> {
+    let q = format!("0xbf92857c{}", pad_addr(wallet));
+    let (acct, list) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None));
+    let h = acct.ok()?;
     let usd = |i: usize| word(&h, i).map(word_dec).map(|d| as_f64(&d, 8)).unwrap_or(0.0);
-    let (supplied, borrowed) = (usd(0), usd(1));
+    let (collateral, borrowed) = (usd(0), usd(1));
+    let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
+    // Reserves -> aTokens -> the wallet's aToken balances (all in batches).
+    let reserves: Vec<String> = list.ok().map(|l| {
+        let b = crate::launchpads::unhex(&l);
+        let n = b.get(32..64).map(|x| u128::from_be_bytes(x[16..].try_into().unwrap()) as usize).unwrap_or(0);
+        (0..n.min(80)).filter_map(|i| b.get(64 + i * 32 + 12..64 + i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))).collect()
+    }).unwrap_or_default();
+    let data_calls: Vec<(String, String)> = reserves.iter().map(|r| (pool.to_string(), format!("0x35ea6a75{}", pad_addr(r)))).collect();
+    let rd = calls(http, chain, &data_calls).await.unwrap_or_default();
+    let atokens: Vec<(String, String)> = reserves.iter().zip(rd).filter_map(|(r, d)| d.and_then(|d| word(&d, 8).map(|w| (r.clone(), format!("0x{}", &w[24..64]))))).collect();
+    let bal_calls: Vec<(String, String)> = atokens.iter().flat_map(|(_, a)| [(a.clone(), format!("0x70a08231{}", pad_addr(wallet))), (a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string())]).collect();
+    let bals = calls(http, chain, &bal_calls).await.unwrap_or_default();
+    let mut held: Vec<(String, String, String, f64)> = Vec::new(); // (underlying, aToken, symbol, amount)
+    for (i, (u, a)) in atokens.iter().enumerate() {
+        let raw = bals.get(i * 3).cloned().flatten().map(|h| hex_u128(&h)).unwrap_or(0);
+        if raw == 0 {
+            continue;
+        }
+        let dec = bals.get(i * 3 + 1).cloned().flatten().map(|h| hex_u128(&h) as i32).unwrap_or(18);
+        let sym = bals.get(i * 3 + 2).cloned().flatten().and_then(|h| crate::swap::decode_string(&h)).unwrap_or_else(|| "?".into());
+        held.push((u.to_lowercase(), a.to_lowercase(), sym, raw as f64 / 10f64.powi(dec)));
+    }
+    let px = prices(http, &held.iter().map(|h| (chain, h.0.clone())).collect::<Vec<_>>()).await;
+    let mut supplied = 0.0;
+    let rows: Vec<Value> = held
+        .iter()
+        .map(|(u, a, sym, amt)| {
+            let v = px.get(&(chain, u.clone())).map(|p| amt * p);
+            supplied += v.unwrap_or(0.0);
+            // usd null: the account row carries the total; this row names the aToken so it is not counted again as
+            // a wallet token.
+            json!({ "chainId": chain, "chain": chain_label(chain), "kind": "aToken", "name": format!("{sym} (supplied)"), "address": a, "amount": round_amount(*amt), "valueUsd": v.map(r2), "usd": Value::Null })
+        })
+        .collect();
+    let supplied = supplied.max(collateral);
     if supplied == 0.0 && borrowed == 0.0 {
         return None;
     }
-    let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
-    Some((supplied, borrowed, hf))
+    Some((supplied, borrowed, hf, rows))
+}
+
+fn round_amount(x: f64) -> Value {
+    if x == 0.0 {
+        return json!(0);
+    }
+    let d = (6 - x.abs().log10().floor() as i32).clamp(0, 18);
+    let m = 10f64.powi(d);
+    json!((x * m).round() / m)
 }
 
 fn r2(x: f64) -> Value {
@@ -581,8 +629,10 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     }
     let mut debt = 0.0;
     let mut aave_rows = Vec::new();
+    let mut atoken_rows: Vec<Value> = Vec::new();
     for (chain, acct) in aave {
-        if let Some((sup, bor, hf)) = acct {
+        if let Some((sup, bor, hf, assets)) = acct {
+            atoken_rows.extend(assets);
             total += sup;
             debt += bor;
             *by_kind.entry("lent").or_default() += sup;
@@ -596,6 +646,7 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         let g = groups.entry("Aave V3".into()).or_insert_with(|| ("aave-v3".into(), "Lending".into(), 0.0, vec![]));
         g.2 += aave_rows.iter().filter_map(|r| r["usd"].as_f64()).sum::<f64>();
         g.3.extend(aave_rows);
+        g.3.extend(atoken_rows);
     }
     if !eigen.is_empty() {
         let usd: f64 = eigen.iter().filter_map(|r| r["usd"].as_f64()).sum();
