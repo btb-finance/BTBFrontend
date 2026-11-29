@@ -1,0 +1,4 @@
+# The exact compiler for local builds and the Docker image (Dockerfile installs it from this file).
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"

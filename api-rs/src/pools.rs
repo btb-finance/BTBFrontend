@@ -5,7 +5,7 @@
 use regex::Regex;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 
 pub const SITE: &str = "https://btb.finance";
 
@@ -51,6 +51,8 @@ pub struct Pool {
     pub merkl: Option<Merkl>,
     pub apy_change_1d: Option<f64>,
     pub liquidity_model: Option<String>,
+    /// Where the row came from: defillama, dexscreener (per-chain discovery), metric, ...
+    pub source: Option<String>,
 }
 
 impl Pool {
@@ -95,9 +97,6 @@ pub fn opt_num(x: Option<f64>) -> Value {
     x.map(num).unwrap_or(Value::Null)
 }
 
-fn re(cell: &'static OnceLock<Regex>, pattern: &str) -> &'static Regex {
-    cell.get_or_init(|| Regex::new(pattern).expect("valid regex"))
-}
 
 // ---- chains ----
 
@@ -237,7 +236,7 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
         take(10, format!("APR of {} % is unlikely to last", js_round(apr)));
     }
     let symbols: Vec<&str> = p.pair.split('-').collect();
-    static BAD_FLAG: OnceLock<Regex> = OnceLock::new();
+    static BAD_FLAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)mint|blacklist|tax can be changed|change balances").unwrap());
     for (i, t) in p.tokens().iter().take(2).enumerate() {
         let g = grades.get(i).and_then(|g| g.as_ref());
         let sym = g.map(|g| g.symbol.clone()).filter(|s| !s.is_empty())
@@ -257,7 +256,7 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
             take(40, format!("{sym} cannot be sold (honeypot)"));
         }
         for f in &g.flags {
-            if re(&BAD_FLAG, r"(?i)mint|blacklist|tax can be changed|change balances").is_match(f) {
+            if BAD_FLAG.is_match(f) {
                 take(10, format!("{sym}: {}", f.to_lowercase()));
             }
         }
@@ -308,11 +307,11 @@ pub fn addable(p: &Pool) -> bool {
 
 /// The DEX btb.finance would add liquidity with (src/lib/pools.ts mintTarget), or None.
 pub fn mint_dex(p: &Pool) -> Option<&'static str> {
-    static V3_CL_SLIP: OnceLock<Regex> = OnceLock::new();
-    static V3_CL: OnceLock<Regex> = OnceLock::new();
-    static V3: OnceLock<Regex> = OnceLock::new();
-    static V4_ID: OnceLock<Regex> = OnceLock::new();
-    static ZERO: OnceLock<Regex> = OnceLock::new();
+    static V3_CL_SLIP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)v3|slipstream|cl").unwrap());
+    static V3_CL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)v3|cl").unwrap());
+    static V3: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)v3").unwrap());
+    static V4_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^0x[0-9a-f]{64}$").unwrap());
+    static ZERO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^0x0+$").unwrap());
     let chain = p.chain.to_lowercase();
     let tokens = p.tokens().len();
     let chain_id = match chain.as_str() {
@@ -332,13 +331,13 @@ pub fn mint_dex(p: &Pool) -> Option<&'static str> {
     }
     if chain_id == 8453 || chain_id == 5042 {
         let slip = project == "aerodrome-slipstream"
-            || (lower.starts_with("aerodrome") && (clmm || re(&V3_CL_SLIP, r"(?i)v3|slipstream|cl").is_match(&version)));
+            || (lower.starts_with("aerodrome") && (clmm || V3_CL_SLIP.is_match(&version)));
         if slip && tokens >= 2 {
             return Some("aerodrome");
         }
     }
     if chain_id == 4663 && tokens >= 2 {
-        let cl = clmm || re(&V3_CL, r"(?i)v3|cl").is_match(&version);
+        let cl = clmm || V3_CL.is_match(&version);
         let up = lower == "up" || lower.starts_with("up-") || lower.starts_with("up_");
         if cl {
             if lower.starts_with("giga") { return Some("giga"); }
@@ -348,7 +347,7 @@ pub fn mint_dex(p: &Pool) -> Option<&'static str> {
             if lower.starts_with("alandale-cl") || lower.starts_with("alandale_cl") { return Some("alandale"); }
         }
     }
-    let v3 = re(&V3, r"(?i)v3");
+    let v3 = &*V3;
     if chain_id == 1 && tokens >= 2 && lower.starts_with("sushi") && (v3.is_match(project) || v3.is_match(&version)) {
         return Some("sushiswap");
     }
@@ -364,8 +363,8 @@ pub fn mint_dex(p: &Pool) -> Option<&'static str> {
         return Some("pancakeswap");
     }
     let uni_v4 = (project == "uniswap-v4" || (lower.starts_with("uniswap") && version == "V4"))
-        && re(&V4_ID, r"(?i)^0x[0-9a-f]{64}$").is_match(&p.id);
-    (uni_v4 && p.hooks.as_deref().map_or(true, |h| h.is_empty() || re(&ZERO, r"^0x0+$").is_match(h))).then_some("uniswap")
+        && V4_ID.is_match(&p.id);
+    (uni_v4 && p.hooks.as_deref().is_none_or(|h| h.is_empty() || ZERO.is_match(h))).then_some("uniswap")
 }
 
 // ---- finding pools ----
@@ -405,7 +404,7 @@ pub fn find_pool<'a>(pools: &'a [Pool], chain: Option<&str>, id: &str) -> Option
         c = Some(chain_key(a));
         want = b.split(':').next().unwrap_or(b).to_string();
     }
-    let mut hits: Vec<&Pool> = pools.iter().filter(|p| p.id.to_lowercase() == want && c.as_ref().map_or(true, |c| &chain_key(&p.chain) == c)).collect();
+    let mut hits: Vec<&Pool> = pools.iter().filter(|p| p.id.to_lowercase() == want && c.as_ref().is_none_or(|c| &chain_key(&p.chain) == c)).collect();
     hits.sort_by(|a, b| b.tvl().partial_cmp(&a.tvl()).unwrap_or(std::cmp::Ordering::Equal));
     hits.first().copied()
 }

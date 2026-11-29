@@ -79,17 +79,15 @@ fn sol_nodes(method: &str) -> Vec<String> {
         out.push(pick[if i < k { (start + i) % k } else { i }].to_string());
     }
     // Alchemy (ALCHEMY_KEY, limited free tier): last resort for the heavy methods only, after the free full nodes.
-    if heavy {
-        if let Some(k) = crate::keys::get("ALCHEMY_KEY") {
-            out.push(format!("https://solana-mainnet.g.alchemy.com/v2/{}", k.trim()));
-        }
+    if heavy && let Some(k) = crate::keys::get("ALCHEMY_KEY") {
+        out.push(format!("https://solana-mainnet.g.alchemy.com/v2/{}", k.trim()));
     }
     out
 }
 
 fn sol_rest(url: &str) {
     if let Some(x) = sol_state().lock().unwrap().iter_mut().find(|(u, _)| **u == url) {
-        x.1 .1 = Some(std::time::Instant::now() + Duration::from_secs(60));
+        x.1 .1 = Some(std::time::Instant::now() + Duration::from_mins(1));
     }
 }
 
@@ -196,7 +194,7 @@ async fn llama(http: &reqwest::Client, mints: &[String]) -> (HashMap<String, f64
     .await;
     for p in pages.into_iter().flatten() {
         for (k, v) in p["coins"].as_object().into_iter().flatten() {
-            let mint = k.trim_start_matches("solana:").to_string();
+            let mint = k.trim_prefix("solana:").to_string();
             if let Some(price) = v["price"].as_f64() {
                 px.insert(mint.clone(), price);
                 if let Some(sym) = v["symbol"].as_str() {
@@ -721,7 +719,7 @@ pub async fn build_pump_launch(http: &reqwest::Client, l: Launch) -> Result<Valu
 
     // The coin's mint key: random, used once to sign this transaction, never stored.
     let mut seed = [0u8; 32];
-    getrandom::getrandom(&mut seed).map_err(|e| e.to_string())?;
+    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
     let mint_key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let mint = bs58::encode(mint_key.verifying_key().to_bytes()).into_string();
 

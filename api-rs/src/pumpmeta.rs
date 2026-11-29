@@ -111,7 +111,7 @@ async fn pinata(http: &reqwest::Client, auth: &PinataAuth, m: &Meta) -> Result<(
         url.to_string()
     } else {
         let (bytes, ct) = image_bytes(http, m).await?;
-        let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("{}.{}", m.symbol, ct.trim_start_matches("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
+        let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("{}.{}", m.symbol, ct.trim_prefix("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
         let form = reqwest::multipart::Form::new().part("file", part).text("pinataMetadata", json!({ "name": format!("{} image", m.symbol) }).to_string());
         let r = authed(http.post("https://api.pinata.cloud/pinning/pinFileToIPFS"), auth).multipart(form).timeout(std::time::Duration::from_secs(45)).send().await.map_err(|e| format!("Pinata is not reachable: {e}"))?;
         let status = r.status();

@@ -93,11 +93,10 @@ fn unpack_env_bundle() {
     };
     let mut n = 0;
     for (k, v) in vars {
-        if std::env::var_os(&k).is_none() {
-            if let Some(s) = v.as_str() {
-                std::env::set_var(&k, s);
-                n += 1;
-            }
+        if std::env::var_os(&k).is_none() && let Some(s) = v.as_str() {
+            // Safe: main() calls this before the async runtime starts any threads.
+            unsafe { std::env::set_var(&k, s) };
+            n += 1;
         }
     }
     eprintln!("BTB_ENV bundle: {n} variables loaded");
@@ -122,36 +121,37 @@ async fn run() {
         let limits = app.limits.clone();
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(Duration::from_secs(300)).await;
+                tokio::time::sleep(Duration::from_mins(5)).await;
                 let now = minute_now();
                 limits.lock().map(|mut m| m.retain(|_, (w, _)| *w + 1 >= now)).ok();
             }
         });
     }
-    snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_secs(300));
+    snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
-        indexers::every("aave", Duration::from_secs(1800), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::aave(&i, &h).await } });
+        indexers::every("aave", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::aave(&i, &h).await } });
         let (i, h) = (app.index.clone(), http.clone());
-        indexers::every("morpho", Duration::from_secs(1800), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::morpho(&i, &h).await } });
+        indexers::every("morpho", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::morpho(&i, &h).await } });
         let (i, h) = (app.index.clone(), http.clone());
-        indexers::every("llama", Duration::from_secs(3600), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
+        indexers::every("llama", Duration::from_hours(1), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
         // The Discover pool pipeline moving off Convex, in shadow (src/poolsync.rs): built hourly, compared, not served.
-        let h = http.clone();
-        indexers::every("poolsync", Duration::from_secs(3600), move || { let h = h.clone(); async move { poolsync::refresh(&h).await } });
+        let (h, cv) = (http.clone(), app.convex.clone());
+        indexers::every("poolsync", Duration::from_hours(6), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
     }
 
     let router = rest_routes(Router::new())
         .route("/health", get(health))
         .route("/api/v1/pools/shadow", get(pools_shadow))
+        .route("/api/v1/pools/built", get(pools_built))
         .route("/api/mcp", post(mcp).get(mcp_get))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
-        .route("/api/v1/sign-status/:id", get(sign_read))
-        .route("/api/v1/solana/pump/meta/:id", get(pump_meta))
-        .route("/api/v1/solana/pump/img/:id", get(pump_img))
+        .route("/api/v1/sign-status/{id}", get(sign_read))
+        .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
+        .route("/api/v1/solana/pump/img/{id}", get(pump_img))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
         .with_state(app);
@@ -186,7 +186,20 @@ async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
 async fn pools_shadow(State(app): State<App>) -> Response {
     let snap = app.snap.read().await.clone();
     let live = snap.as_ref().map(|s| s.pools.as_slice()).unwrap_or(&[]);
-    json_response(StatusCode::OK, &poolsync::compare(live))
+    let sources: HashMap<String, String> = live.iter().map(|p| (p.id.to_lowercase(), p.source.clone().unwrap_or_else(|| "?".into()))).collect();
+    json_response(StatusCode::OK, &poolsync::compare(live, &sources))
+}
+
+/// The Rust-built Discover rows (full EarnPool shape), optionally one chain: `?chain=Base`. Not read by the site yet.
+async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some((at, rows)) = poolsync::rows() else {
+        return json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "error": "pool list still building" }));
+    };
+    let rows: Vec<&serde_json::Value> = match q.get("chain") {
+        Some(c) => rows.iter().filter(|p| p["chain"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(c))).collect(),
+        None => rows.iter().collect(),
+    };
+    json_response(StatusCode::OK, &json!({ "updatedAt": at * 1000, "total": rows.len(), "pools": rows }))
 }
 
 async fn health(State(app): State<App>) -> Response {
@@ -198,7 +211,7 @@ async fn health(State(app): State<App>) -> Response {
 
 /// Hosted coin metadata and images for Pump launches (pumpmeta.rs). Content-addressed, so cached for good.
 async fn pump_meta(State(app): State<App>, Path(id): Path<String>) -> Response {
-    match pumpmeta::meta(app.index.db.as_ref(), id.trim_end_matches(".json")).await {
+    match pumpmeta::meta(app.index.db.as_ref(), id.trim_suffix(".json")).await {
         Some(v) => {
             let mut r = json_response(StatusCode::OK, &v);
             r.headers_mut().insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("public, max-age=31536000, immutable"));
@@ -362,7 +375,7 @@ async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static st
 }
 
 macro_rules! route_tool {
-    ($router:expr, $path:literal, $tool:literal, $rename:expr) => {
+    ($router:expr_2021, $path:literal, $tool:literal, $rename:expr_2021) => {
         $router.route(
             $path,
             get(|State(app): State<App>, Path(p): Path<HashMap<String, String>>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri| async move {
@@ -380,40 +393,40 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools/search", "search_pools", &[("q", "query")]);
     let r = route_tool!(r, "/api/v1/pools/best", "best_pools_for", &[]);
     let r = route_tool!(r, "/api/v1/pools/compare", "compare_pools", &[]);
-    let r = route_tool!(r, "/api/v1/pools/:chain/:pool", "pool_details", &[]);
-    let r = route_tool!(r, "/api/v1/pools/:chain/:pool/earnings", "estimate_lp_earnings", &[]);
-    let r = route_tool!(r, "/api/v1/pools/:chain/:pool/link", "add_liquidity_link", &[]);
+    let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}", "pool_details", &[]);
+    let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/earnings", "estimate_lp_earnings", &[]);
+    let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/link", "add_liquidity_link", &[]);
     let r = route_tool!(r, "/api/v1/plan", "lp_plan", &[]);
     let r = route_tool!(r, "/api/v1/chains", "chain_summary", &[]);
-    let r = route_tool!(r, "/api/v1/chains/:chain", "chain_summary", &[]);
+    let r = route_tool!(r, "/api/v1/chains/{chain}", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/yield", "compare_yield", &[]);
     let r = route_tool!(r, "/api/v1/protocols", "list_protocols", &[]);
-    let r = route_tool!(r, "/api/v1/protocols/:protocol", "get_protocol", &[]);
-    let r = route_tool!(r, "/api/v1/tokens/:chain/:token/quick-check", "quick_token_check", &[]);
-    let r = route_tool!(r, "/api/v1/bridge/status/:hash", "bridge_status", &[]);
+    let r = route_tool!(r, "/api/v1/protocols/{protocol}", "get_protocol", &[]);
+    let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/quick-check", "quick_token_check", &[]);
+    let r = route_tool!(r, "/api/v1/bridge/status/{hash}", "bridge_status", &[]);
     let r = route_tool!(r, "/api/v1/lending", "lending_rates", &[]);
     let r = route_tool!(r, "/api/v1/staking", "staking_rates", &[]);
-    let r = route_tool!(r, "/api/v1/tx/:chain/:hash", "tx_status", &[]);
+    let r = route_tool!(r, "/api/v1/tx/{chain}/{hash}", "tx_status", &[]);
     let r = route_tool!(r, "/api/v1/tokens/find", "find_token", &[("q", "query")]);
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
-    let r = route_tool!(r, "/api/v1/wallets/:address/portfolio", "wallet_portfolio", &[("address", "wallet")]);
-    let r = route_tool!(r, "/api/v1/wallets/:address/overview", "wallet_overview", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/overview", "wallet_overview", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/solana/pump/claim", "build_pump_claim", &[]);
     let r = route_tool!(r, "/api/v1/solana/pump/launch", "build_pump_launch", &[]);
     let r = route_tool!(r, "/api/v1/launch", "build_token_launch", &[]);
     let r = route_tool!(r, "/api/v1/launch/claim", "build_launch_claim", &[]);
     let r = route_tool!(r, "/api/v1/btb", "build_btb", &[]);
-    let r = route_tool!(r, "/api/v1/wallets/:address/tokens", "wallet_tokens", &[("address", "wallet")]);
-    let r = route_tool!(r, "/api/v1/wallets/:address/balance", "token_balance", &[("address", "wallet")]);
-    let r = route_tool!(r, "/api/v1/wallets/:address/positions", "wallet_positions", &[]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/tokens", "wallet_tokens", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/balance", "token_balance", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/positions", "wallet_positions", &[]);
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-deposit", "build_vault_deposit", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-withdraw", "build_vault_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/bridge", "build_bridge", &[]);
-    route_tool!(r, "/api/v1/tokens/:chain/:token/safety", "token_safety", &[])
+    route_tool!(r, "/api/v1/tokens/{chain}/{token}/safety", "token_safety", &[])
 }
 
 /// Anything not moved yet: the same request to the TypeScript server, answer passed through.
@@ -486,10 +499,8 @@ async fn upstream_rpc(app: &App, msg: &Value) -> Result<Value, String> {
 }
 
 async fn upstream_tools(app: &App) -> Vec<Value> {
-    if let Some((at, tools)) = app.upstream_tools.read().await.as_ref() {
-        if at.elapsed() < Duration::from_secs(600) {
-            return tools.clone();
-        }
+    if let Some((at, tools)) = app.upstream_tools.read().await.as_ref() && at.elapsed() < Duration::from_mins(10) {
+        return tools.clone();
     }
     let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
     match upstream_rpc(app, &msg).await {

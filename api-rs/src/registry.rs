@@ -59,14 +59,14 @@ pub fn list(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let search = opt_str(a, "search")?.map(|q| q.to_lowercase());
     let rows: Vec<Value> = protocols()
         .iter()
-        .filter(|p| category.as_ref().map_or(true, |c| s(p, "category").to_lowercase().contains(&c.to_lowercase())))
+        .filter(|p| category.as_ref().is_none_or(|c| s(p, "category").to_lowercase().contains(&c.to_lowercase())))
         .filter(|p| {
-            chain.as_ref().map_or(true, |c| {
+            chain.as_ref().is_none_or(|c| {
                 p["chains"].as_array().into_iter().flatten().any(|x| same_chain(x.as_str().unwrap_or(""), c))
                     || p["contracts"].as_array().into_iter().flatten().any(|x| same_chain(&s(x, "chain"), c))
             })
         })
-        .filter(|p| search.as_ref().map_or(true, |q| format!("{} {} {} {}", s(p, "name"), s(p, "slug"), s(p, "description"), s(p, "category")).to_lowercase().contains(q)))
+        .filter(|p| search.as_ref().is_none_or(|q| format!("{} {} {} {}", s(p, "name"), s(p, "slug"), s(p, "description"), s(p, "category")).to_lowercase().contains(q)))
         .map(|p| {
             json!({
                 "slug": p["slug"], "name": p["name"], "category": p["category"], "description": p["description"],
@@ -91,7 +91,7 @@ pub fn detail(a: &Map<String, Value>) -> Result<Value, ToolError> {
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|c| chain.as_ref().map_or(true, |ch| same_chain(&s(c, "chain"), ch)))
+        .filter(|c| chain.as_ref().is_none_or(|ch| same_chain(&s(c, "chain"), ch)))
         .cloned()
         .collect();
     let empty = contracts.is_empty();

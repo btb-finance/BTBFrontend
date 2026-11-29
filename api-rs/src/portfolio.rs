@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 
 const CACHE_SECS: u64 = 60;
 
-fn llama_chain(id: i64) -> Option<&'static str> {
+pub(crate) fn llama_chain(id: i64) -> Option<&'static str> {
     Some(match id {
         1 => "ethereum", 10 => "optimism", 25 => "cronos", 50 => "xdc", 56 => "bsc", 130 => "unichain", 137 => "polygon",
         143 => "monad", 146 => "sonic", 196 => "xlayer", 252 => "fraxtal", 324 => "era", 480 => "wc", 999 => "hyperliquid",
@@ -131,10 +131,10 @@ fn candidates(ctx: &Ctx<'_>, markets: &[crate::store::Market]) -> Vec<Candidate>
 }
 
 fn pad_addr(a: &str) -> String {
-    format!("{:0>64}", a.trim_start_matches("0x").to_lowercase())
+    format!("{:0>64}", a.trim_prefix("0x").to_lowercase())
 }
 fn word(h: &str, i: usize) -> Option<&str> {
-    let h = h.trim_start_matches("0x");
+    let h = h.trim_prefix("0x");
     h.get(i * 64..(i + 1) * 64)
 }
 /// A 256-bit word as a decimal string (balances can exceed u128 only in theory; this keeps every digit).
@@ -173,10 +173,8 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
         let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(15)).await?;
         if let Some(arr) = v.as_array() {
             for x in arr {
-                if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) {
-                    if res.len() > 2 {
-                        out[ci * 40 + i as usize] = Some(res.to_string());
-                    }
+                if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) && res.len() > 2 {
+                    out[ci * 40 + i as usize] = Some(res.to_string());
                 }
             }
         } else {
@@ -212,7 +210,7 @@ async fn scan_chain(http: &reqwest::Client, chain: i64, wallet: &str, cands: Vec
         .zip(bals)
         .filter_map(|(c, b)| {
             let b = b?;
-            if b.trim_start_matches("0x").len() != 64 {
+            if b.trim_prefix("0x").len() != 64 {
                 return None; // not an ERC-20 balance answer
             }
             let d = word_dec(word(&b, 0)?);
@@ -258,11 +256,9 @@ async fn scan_chain(http: &reqwest::Client, chain: i64, wallet: &str, cands: Vec
             info.insert(a.clone(), (d, s));
         }
         for h in out.iter_mut() {
-            if let Some(u) = h.underlying.as_mut() {
-                if let Some((d, s)) = info.get(&u.1) {
-                    u.2 = *d;
-                    u.3 = s.clone();
-                }
+            if let Some(u) = h.underlying.as_mut() && let Some((d, s)) = info.get(&u.1) {
+                u.2 = *d;
+                u.3 = s.clone();
             }
         }
     }
@@ -299,10 +295,8 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
     let rev: HashMap<&str, i64> = keys.iter().filter_map(|(c, _)| llama_chain(*c).map(|s| (s, *c))).collect();
     for p in pages.into_iter().flatten() {
         for (k, v) in p["coins"].as_object().into_iter().flatten() {
-            if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) {
-                if let Some(c) = rev.get(slug) {
-                    out.insert((*c, addr.to_lowercase()), price);
-                }
+            if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) && let Some(c) = rev.get(slug) {
+                out.insert((*c, addr.to_lowercase()), price);
             }
         }
     }
@@ -310,7 +304,7 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
 }
 
 fn hex_u128(h: &str) -> u128 {
-    let t = h.trim_start_matches("0x").trim_start_matches('0');
+    let t = h.trim_prefix("0x").trim_start_matches('0');
     if t.len() > 32 { u128::MAX } else { u128::from_str_radix(if t.is_empty() { "0" } else { t }, 16).unwrap_or(0) }
 }
 
@@ -346,7 +340,7 @@ async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
             }
         };
         let (u, amt) = futures::join!(read("0x2495a599".into()), read(q));
-        let token = format!("0x{}", &u.ok()?.trim_start_matches("0x")[24..64]);
+        let token = format!("0x{}", &u.ok()?.trim_prefix("0x")[24..64]);
         let amount = hex_u128(&amt.ok()?);
         let (sym, dec) = futures::join!(crate::swap::eth_call(http, 1, &token, "0x95d89b41", None), crate::swap::eth_call(http, 1, &token, "0x313ce567", None));
         Some((st.clone(), token, sym.ok().and_then(|x| crate::swap::decode_string(&x)).unwrap_or_else(|| "?".into()), dec.map(|d| hex_u128(&d) as u32).unwrap_or(18), amount))
@@ -471,10 +465,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     let key = format!("{wallet}|{:?}", only.as_ref().map(|s| { let mut v: Vec<_> = s.iter().collect(); v.sort(); v }));
     let cache = CACHE.get_or_init(Default::default);
     let skip_cache = flag(a, "fresh");
-    if let Some((t, v)) = cache.lock().ok().and_then(|m| m.get(&key).cloned()).filter(|_| !skip_cache) {
-        if t.elapsed() < Duration::from_secs(CACHE_SECS) {
-            return Ok(v);
-        }
+    if let Some((t, v)) = cache.lock().ok().and_then(|m| m.get(&key).cloned()).filter(|_| !skip_cache) && t.elapsed() < Duration::from_secs(CACHE_SECS) {
+        return Ok(v);
     }
     let http = ctx.http;
     let markets: Vec<crate::store::Market> = ctx.index.markets.read().await.values().cloned().collect();
@@ -618,10 +610,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             "chainId": h.c.chain, "chain": chain_label(h.c.chain), "kind": kind, "name": h.c.name, "symbol": h.symbol,
             "address": h.c.address, "amount": amount_text(amount), "usd": usd.map(r2),
         });
-        if let Some((amt, u)) = under {
-            if !u.3.is_empty() && !u.3.eq_ignore_ascii_case(&h.symbol) {
-                pos["underlying"] = json!({ "symbol": u.3, "amount": amount_text(amt), "address": u.1 });
-            }
+        if let Some((amt, u)) = under && !u.3.is_empty() && !u.3.eq_ignore_ascii_case(&h.symbol) {
+            pos["underlying"] = json!({ "symbol": u.3, "amount": amount_text(amt), "address": u.1 });
         }
         let g = groups.entry(h.c.protocol.clone()).or_insert_with(|| (h.c.slug.clone(), h.c.category.clone(), 0.0, vec![]));
         g.2 += usd.unwrap_or(0.0);
@@ -818,5 +808,5 @@ async fn nonce(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<u64> 
         .json()
         .await
         .ok()?;
-    u64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()
+    u64::from_str_radix(v["result"].as_str()?.trim_prefix("0x"), 16).ok()
 }

@@ -36,7 +36,7 @@ fn hex(b: &[u8]) -> String {
 }
 
 pub(crate) fn unhex(s: &str) -> Vec<u8> {
-    let s = s.trim_start_matches("0x");
+    let s = s.trim_prefix("0x");
     (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).ok()).collect()
 }
 
@@ -234,7 +234,7 @@ fn clanker_params(l: &Launch, salt: [u8; 32], version: u128, deadline: u128, tax
 /// Finds a creatorSalt whose token address ends in cccc: CREATE2(deployer, keccak(abi.encode(creator, salt)), initCodeHash).
 fn mine_salt(creator: &str, deployer: &str, init_hash: &[u8]) -> Option<([u8; 32], String)> {
     let mut seed = [0u8; 16];
-    getrandom::getrandom(&mut seed).ok()?;
+    getrandom::fill(&mut seed).ok()?;
     let dep = unhex(deployer);
     let mut pre = vec![0xffu8];
     pre.extend_from_slice(&dep);
@@ -373,7 +373,7 @@ pub struct Socials {
 
 fn random32() -> [u8; 32] {
     let mut s = [0u8; 32];
-    let _ = getrandom::getrandom(&mut s);
+    let _ = getrandom::fill(&mut s);
     s
 }
 
@@ -453,7 +453,7 @@ async fn flap_upload(http: &reqwest::Client, m: &crate::pumpmeta::Meta, wallet: 
         "query": "mutation Create($file: Upload!, $meta: MetadataInput!) { create(file: $file, meta: $meta) }",
         "variables": { "file": null, "meta": { "description": m.description, "website": m.website.clone().unwrap_or_default(), "twitter": m.twitter.clone().unwrap_or_default(), "telegram": m.telegram.clone().unwrap_or_default(), "creator": wallet } },
     });
-    let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("image.{}", ct.trim_start_matches("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
+    let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("image.{}", ct.trim_prefix("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
     let form = reqwest::multipart::Form::new().text("operations", ops.to_string()).text("map", r#"{"0":["variables.file"]}"#).part("0", part);
     let r = http.post("https://funcs.flap.sh/api/upload").multipart(form).timeout(Duration::from_secs(45)).send().await.map_err(|e| format!("Flap upload is not reachable: {e}"))?;
     let status = r.status();

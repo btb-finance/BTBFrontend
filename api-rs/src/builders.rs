@@ -13,7 +13,7 @@ use std::time::Duration;
 // ---- encoding and chain reads ----
 
 fn pad_addr(a: &str) -> String {
-    format!("{:0>64}", a.trim_start_matches("0x").to_lowercase())
+    format!("{:0>64}", a.trim_prefix("0x").to_lowercase())
 }
 fn pad_u(x: u128) -> String {
     format!("{x:064x}")
@@ -22,7 +22,7 @@ fn is_addr(s: &str) -> bool {
     s.len() == 42 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 fn hex_u128(h: &str) -> u128 {
-    let t = h.trim_start_matches("0x").trim_start_matches('0');
+    let t = h.trim_prefix("0x").trim_start_matches('0');
     if t.len() > 32 { u128::MAX } else { u128::from_str_radix(if t.is_empty() { "0" } else { t }, 16).unwrap_or(0) }
 }
 fn units(raw: u128, dec: u32) -> String {
@@ -41,7 +41,7 @@ async fn read_u(http: &reqwest::Client, chain: i64, to: &str, data: String) -> R
 }
 async fn read_addr(http: &reqwest::Client, chain: i64, to: &str, data: &str) -> Result<String, ToolError> {
     let h = swap::eth_call(http, chain, to, data, None).await.map_err(ToolError)?;
-    let h = h.trim_start_matches("0x");
+    let h = h.trim_prefix("0x");
     if h.len() < 64 {
         return Err(ToolError("unexpected answer from the contract".into()));
     }
@@ -309,13 +309,13 @@ struct Reserve {
 }
 async fn reserve(http: &reqwest::Client, chain: i64, pool: &str, asset: &str) -> Result<Reserve, ToolError> {
     let h = swap::eth_call(http, chain, pool, &format!("0x35ea6a75{}", pad_addr(asset)), None).await.map_err(ToolError)?;
-    let h = h.trim_start_matches("0x");
+    let h = h.trim_prefix("0x");
     let w = |i: usize| &h[i * 64..(i + 1) * 64];
     if h.len() < 64 * 9 {
         return Err(ToolError("unexpected answer from Aave".into()));
     }
     let a_token = format!("0x{}", &w(8)[24..]);
-    if a_token.trim_start_matches("0x").chars().all(|c| c == '0') {
+    if a_token.trim_prefix("0x").chars().all(|c| c == '0') {
         return Err(ToolError("This token is not listed on Aave V3 on this chain. lending_rates shows what is.".into()));
     }
     let cfg = u128::from_str_radix(&w(0)[32..], 16).unwrap_or(0);
@@ -325,7 +325,7 @@ async fn reserve(http: &reqwest::Client, chain: i64, pool: &str, asset: &str) ->
 }
 async fn account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Result<(bool, Option<f64>), ToolError> {
     let h = swap::eth_call(http, chain, pool, &format!("0xbf92857c{}", pad_addr(wallet)), None).await.map_err(ToolError)?;
-    let h = h.trim_start_matches("0x");
+    let h = h.trim_prefix("0x");
     if h.len() < 64 * 6 {
         return Err(ToolError("unexpected answer from Aave".into()));
     }
@@ -404,7 +404,7 @@ async fn build_lend_v4(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let asset_id = swap::eth_call(http, chain, hub, &format!("0x{}{}", crate::launchpads::selector("getAssetId(address)"), pad_addr(&asset)), None)
         .await
         .map_err(|_| ToolError(format!("Aave V4 does not list {sym} on this chain's Core market.")))?;
-    let reserve_id = read_u(http, chain, spoke, format!("0x{}{}{}", crate::launchpads::selector("getReserveId(address,uint256)"), pad_addr(hub), asset_id.trim_start_matches("0x"))).await
+    let reserve_id = read_u(http, chain, spoke, format!("0x{}{}{}", crate::launchpads::selector("getReserveId(address,uint256)"), pad_addr(hub), asset_id.trim_prefix("0x"))).await
         .map_err(|_| ToolError(format!("Aave V4's main market does not take {sym} on this chain.")))?;
     let (bal, allow) = futures::join!(balance_of(http, chain, &asset, &wallet), allowance(http, chain, &asset, &wallet, spoke));
     let (bal, allow) = (bal?, allow?);
@@ -493,12 +493,8 @@ pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
 async fn morpho_vault(http: &reqwest::Client, chain: i64, vault: &str) -> Option<(String, String)> {
     for version in ["v2", "v1"] {
         let r = http.get(format!("https://api.morpho.org/v0/vaults-{version}/{chain}:{vault}")).timeout(Duration::from_secs(8)).send().await.ok()?;
-        if r.status().is_success() {
-            if let Ok(b) = r.json::<Value>().await {
-                if b["data"].is_object() {
-                    return Some((b["data"]["name"].as_str().unwrap_or("Morpho vault").to_string(), version.to_string()));
-                }
-            }
+        if r.status().is_success() && let Ok(b) = r.json::<Value>().await && b["data"].is_object() {
+            return Some((b["data"]["name"].as_str().unwrap_or("Morpho vault").to_string(), version.to_string()));
         }
     }
     None
@@ -707,15 +703,11 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let sum = |k: &str| q["estimate"][k].as_array().into_iter().flatten().map(|f| f["amountUSD"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)).sum::<f64>();
     let (fees, gas) = (sum("feeCosts"), sum("gasCosts"));
     let mut warnings = Vec::new();
-    if let (Some(i), Some(o)) = (in_usd, out_usd) {
-        if i != 0.0 && o != 0.0 && o < i * 0.95 {
-            warnings.push(format!("You receive about ${} for ${} sent ({}% less, after fees and price impact). A bigger amount or another route may lose less.", crate::pools::num_text(o), crate::pools::num_text(i), js_round((1.0 - o / i) * 100.0)));
-        }
+    if let (Some(i), Some(o)) = (in_usd, out_usd) && i != 0.0 && o != 0.0 && o < i * 0.95 {
+        warnings.push(format!("You receive about ${} for ${} sent ({}% less, after fees and price impact). A bigger amount or another route may lose less.", crate::pools::num_text(o), crate::pools::num_text(i), js_round((1.0 - o / i) * 100.0)));
     }
-    if let Some(i) = in_usd.filter(|i| *i != 0.0) {
-        if gas + fees > i * 0.1 {
-            warnings.push(format!("Fees and gas (about ${}) are more than 10% of what you send.", crate::pools::num_text(js_round((gas + fees) * 100.0) / 100.0)));
-        }
+    if let Some(i) = in_usd.filter(|i| *i != 0.0) && gas + fees > i * 0.1 {
+        warnings.push(format!("Fees and gas (about ${}) are more than 10% of what you send.", crate::pools::num_text(js_round((gas + fees) * 100.0) / 100.0)));
     }
     let n = calls.len();
     let r = json!({

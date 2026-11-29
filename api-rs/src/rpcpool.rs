@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 const SPREAD: usize = 3;
 /// Most nodes kept per chain; new ones from chainlist replace those that stopped answering.
 const MAX_PER_CHAIN: usize = 8;
-const REST: Duration = Duration::from_secs(60);
+const REST: Duration = Duration::from_mins(1);
 
 struct Node {
     url: &'static str,
@@ -32,7 +32,7 @@ struct Pool {
 }
 
 /// How long after a rate limit a chain keeps spreading its calls.
-const STRAIN: Duration = Duration::from_secs(300);
+const STRAIN: Duration = Duration::from_mins(5);
 
 fn candidates() -> &'static HashMap<i64, Vec<&'static str>> {
     static C: OnceLock<HashMap<i64, Vec<&'static str>>> = OnceLock::new();
@@ -59,7 +59,7 @@ fn order(chain: i64) -> Vec<&'static str> {
     let p = pool();
     let map = p.chains.lock().unwrap();
     let Some(nodes) = map.get(&chain) else { return crate::txstatus::rpc_for(chain).into_iter().collect() };
-    let (awake, resting): (Vec<&Node>, Vec<&Node>) = nodes.iter().partition(|n| n.rest_until.map_or(true, |t| t <= now));
+    let (awake, resting): (Vec<&Node>, Vec<&Node>) = nodes.iter().partition(|n| n.rest_until.is_none_or(|t| t <= now));
     let mut ranked: Vec<&Node> = awake;
     ranked.sort_by_key(|n| (n.lag > 20, if n.ms == 0 { u32::MAX } else { n.ms }));
     // Normally every call goes to the fastest node: its connection stays warm and a batch never waits on a slower
@@ -78,10 +78,8 @@ fn order(chain: i64) -> Vec<&'static str> {
 
 fn rest(chain: i64, url: &str) {
     pool().strained.lock().unwrap().insert(chain, Instant::now());
-    if let Some(nodes) = pool().chains.lock().unwrap().get_mut(&chain) {
-        if let Some(n) = nodes.iter_mut().find(|n| n.url == url) {
-            n.rest_until = Some(Instant::now() + REST);
-        }
+    if let Some(nodes) = pool().chains.lock().unwrap().get_mut(&chain) && let Some(n) = nodes.iter_mut().find(|n| n.url == url) {
+        n.rest_until = Some(Instant::now() + REST);
     }
 }
 
@@ -139,7 +137,7 @@ pub async fn rank(http: &reqwest::Client) {
             Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| {
                 let arr = v.as_array().filter(|a| a.len() == 3 && a.iter().all(|x| x.get("result").is_some()))?;
                 let b = arr.iter().find(|x| x["id"] == 1)?;
-                u64::from_str_radix(b["result"].as_str()?.trim_start_matches("0x"), 16).ok()
+                u64::from_str_radix(b["result"].as_str()?.trim_prefix("0x"), 16).ok()
             }),
             _ => None,
         };
@@ -192,7 +190,7 @@ pub async fn refresh(http: &reqwest::Client) -> usize {
     }
     let checked = futures::future::join_all(fresh.into_iter().map(|(id, url)| async move {
         let ok = match http.post(&url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": [] })).timeout(Duration::from_secs(6)).send().await {
-            Ok(r) => r.json::<Value>().await.ok().and_then(|v| i64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()) == Some(id),
+            Ok(r) => r.json::<Value>().await.ok().and_then(|v| i64::from_str_radix(v["result"].as_str()?.trim_prefix("0x"), 16).ok()) == Some(id),
             Err(_) => false,
         };
         (id, url, ok)
@@ -222,7 +220,7 @@ pub fn start(http: reqwest::Client) {
     tokio::spawn(async move {
         let mut last_refresh: Option<Instant> = None;
         loop {
-            if last_refresh.map_or(true, |t| t.elapsed() >= Duration::from_secs(86_400)) {
+            if last_refresh.is_none_or(|t| t.elapsed() >= Duration::from_hours(24)) {
                 // First rank the seed list so known-dead nodes are marked before chainlist adds replacements.
                 rank(&http).await;
                 let n = refresh(&http).await;
@@ -231,7 +229,7 @@ pub fn start(http: reqwest::Client) {
             }
             rank(&http).await;
             crate::solana::sol_rank(&http).await;
-            tokio::time::sleep(Duration::from_secs(900)).await;
+            tokio::time::sleep(Duration::from_mins(15)).await;
         }
     });
 }
@@ -243,14 +241,15 @@ pub fn chains() -> Vec<i64> {
     v
 }
 
-/// The pool's current view, for /health and debugging: per chain, the nodes in ranked order with speed and lag.
+/// The pool's current view for debugging (the live ranking test prints it): per chain, nodes in ranked order.
+#[cfg(test)]
 pub fn status() -> Value {
     let map = pool().chains.lock().unwrap();
     let mut out = serde_json::Map::new();
     for (id, nodes) in map.iter() {
         let mut v: Vec<&Node> = nodes.iter().collect();
         v.sort_by_key(|n| (n.lag > 20, if n.ms == 0 { u32::MAX } else { n.ms }));
-        out.insert(id.to_string(), json!(v.iter().map(|n| json!({ "url": n.url, "ms": n.ms, "lag": n.lag, "resting": n.rest_until.map_or(false, |t| t > Instant::now()) })).collect::<Vec<_>>()));
+        out.insert(id.to_string(), json!(v.iter().map(|n| json!({ "url": n.url, "ms": n.ms, "lag": n.lag, "resting": n.rest_until.is_some_and(|t| t > Instant::now()) })).collect::<Vec<_>>()));
     }
     Value::Object(out)
 }
