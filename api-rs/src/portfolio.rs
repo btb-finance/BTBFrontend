@@ -28,7 +28,7 @@ fn llama_chain(id: i64) -> Option<&'static str> {
 pub fn chain_label(id: i64) -> String {
     match id {
         1 => "Ethereum", 10 => "Optimism", 25 => "Cronos", 50 => "XDC", 56 => "BNB Chain", 130 => "Unichain", 137 => "Polygon",
-        143 => "Monad", 146 => "Sonic", 250 => "Fantom", 81457 => "Blast", 196 => "X Layer", 252 => "Fraxtal", 324 => "zkSync Era", 480 => "World Chain",
+        143 => "Monad", 146 => "Sonic", 250 => "Fantom", 81457 => "Blast", 99901 => "Elysium", 196 => "X Layer", 252 => "Fraxtal", 324 => "zkSync Era", 480 => "World Chain",
         999 => "HyperEVM", 1135 => "Lisk", 1329 => "Sei", 1776 => "Injective", 1868 => "Soneium", 1923 => "Swellchain",
         2222 => "Kava", 2818 => "Morph", 4663 => "Robinhood Chain", 5000 => "Mantle", 5042 => "Arc", 8217 => "Kaia",
         8453 => "Base", 9745 => "Plasma", 34443 => "Mode", 42161 => "Arbitrum", 42220 => "Celo", 43114 => "Avalanche",

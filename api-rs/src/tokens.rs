@@ -143,6 +143,7 @@ fn wrapped_for_price(chain: i64, addr: &str) -> String {
         56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
         137 => "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
         43114 => "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
+        99901 => "0xba876237b0f021a6c6d852d6c26e107997cc5e81",
         _ => addr,
     }
     .to_string()

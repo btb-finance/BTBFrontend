@@ -14,6 +14,7 @@ fn chain(id: i64) -> Option<(&'static str, Option<&'static str>, &'static str)> 
     Some(match id {
         1 => ("https://ethereum-rpc.publicnode.com", Some("https://etherscan.io"), "ETH"),
         8453 => ("https://base-rpc.publicnode.com", Some("https://basescan.org"), "ETH"),
+        99901 => ("https://rpc.elysium.kinetiq.xyz", None, "HYPE"),
         56 => ("https://bsc-rpc.publicnode.com", Some("https://bscscan.com"), "BNB"),
         42161 => ("https://arbitrum-one-rpc.publicnode.com", Some("https://arbiscan.io"), "ETH"),
         10 => ("https://optimism-rpc.publicnode.com", Some("https://optimistic.etherscan.io"), "ETH"),
