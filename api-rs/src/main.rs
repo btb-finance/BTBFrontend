@@ -152,6 +152,8 @@ async fn run() {
         .route("/w/{wallet}", get(wallet_slip))
         .route("/s", get(|| async { html(StatusCode::OK, slips::action_redirect(), "public, max-age=3600") }))
         .route("/s/{token}", get(action_slip))
+        .route("/launch", get(|Query(q): Query<HashMap<String, String>>| async move { html(StatusCode::OK, slips::launch(None, &q), "public, max-age=300") }))
+        .route("/launch/build", get(launch_build))
         .route("/p/{chain}/{pool}", get(pool_slip))
         .route("/p/{chain}/{pool}/add", get(pool_add))
         .route("/api/mcp", post(mcp).get(mcp_get))
@@ -214,6 +216,33 @@ async fn pool_page(app: &App, chain: &str, pool: &str, error: Option<&str>, form
     match tools::call("pool_details", &a, &ctx).await {
         Ok(d) => html(if error.is_some() { StatusCode::BAD_REQUEST } else { StatusCode::OK }, slips::pool(chain, pool, &d, error, form), if error.is_some() { "no-store" } else { "public, max-age=120" }),
         Err(e) => html(StatusCode::NOT_FOUND, slips::action_error("Pool not found.", &e.0), "no-store"),
+    }
+}
+
+/// `/launch/build?...`: builds the launch and goes to its action slip.
+async fn launch_build(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let again = |e: &str| html(StatusCode::BAD_REQUEST, slips::launch(Some(e), &q), "no-store");
+    let Some(snap) = snapshot_now(&app).await else { return again("Starting up. Try again in a few seconds.") };
+    let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+    let pad = q.get("launchpad").map(String::as_str).unwrap_or("clanker");
+    let mut a = Map::new();
+    for k in ["wallet", "name", "symbol", "description", "imageUrl"] {
+        if let Some(v) = q.get(k).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+            a.insert(k.into(), json!(if k == "symbol" { v.trim_start_matches('$').to_string() } else { v.to_string() }));
+        }
+    }
+    let tool = if pad == "pump" { "build_pump_launch" } else {
+        a.insert("launchpad".into(), json!(pad));
+        "build_token_launch"
+    };
+    match tools::call(tool, &a, &ctx).await {
+        Ok(r) => match r["slipLink"].as_str().and_then(|l| l.split_once("/s/")).map(|(_, t)| format!("/s/{t}")).or_else(|| r["signLink"].as_str().map(String::from)) {
+            Some(to) => (StatusCode::SEE_OTHER, [("location", to)]).into_response(),
+            None => again("The launch was built but no slip came back (this server has no signing secret)."),
+        },
+        // Agent wording (field names) is rewritten for the person at the form.
+        Err(e) if e.0.contains("cannot host coin metadata") => again("Coin details cannot be stored right now, so the launch cannot be written. Try again later."),
+        Err(e) => again(e.0.trim_start_matches("Input validation error: ")),
     }
 }
 
