@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
 const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130];
+const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901];
 
 fn chain_name(id: i64) -> &'static str {
     match id {
@@ -27,6 +27,7 @@ fn chain_name(id: i64) -> &'static str {
         4663 => "Robinhood Chain",
         5042 => "Arc",
         130 => "Unichain",
+        99901 => "Elysium",
         _ => "?",
     }
 }
@@ -54,6 +55,9 @@ struct Dex {
 
 /// The same deployments src/protocols/lpChains.ts reads, generated from it on 2026-11-28 (full addresses, not typed).
 const DEXES: &[Dex] = &[
+    // Elysium (Kinetiq, chain 99901): Aero's position manager at its usual address, "Slipstream V3 Deposit", factory
+    // read from it on chain 2026-11-28 (not in Aero's public deployment files).
+    Dex { chain: 99901, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xefd7a089d3057f05189b05f74ffcf30610c42891", layout: Layout::Slip },
     // Unichain: Uniswap V3, checked on chain 2026-11-28 (name and factory()).
     Dex { chain: 130, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x943e6e07a7E8E791dAFC44083e54041D743C46E9", factory: "0x1f98400000000000000000000000000000000003", layout: Layout::V3 },
     Dex { chain: 1, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
@@ -175,8 +179,18 @@ async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> 
     let chunks: Vec<(usize, &[(String, Vec<u8>)])> = calls.chunks(300).enumerate().map(|(i, c)| (i * 300, c)).collect();
     let res = join_all(chunks.iter().map(|(_, c)| async move {
         let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(c.iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
-        let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, "latest"] }), Duration::from_secs(20)).await.ok()?;
-        Some(unhex(v["result"].as_str()?))
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, "latest"] });
+        // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
+        // twice, through the pool, which also moves to another node.
+        for attempt in 0..3u64 {
+            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await {
+                if let Some(r) = v["result"].as_str() {
+                    return Some(unhex(r));
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
+        }
+        None
     }))
     .await;
     for ((start, c), r) in chunks.iter().zip(res) {
@@ -875,7 +889,7 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         return Err(bad("address must be a 0x wallet address"));
     }
     let only = match opt_str(a, "chain")? {
-        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc or unichain"))?),
+        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc, unichain or elysium"))?),
         None => None,
     };
     let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.map_or(true, |o| o == *c)).collect();
@@ -988,11 +1002,26 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
             1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
             130 => "0x4200000000000000000000000000000000000006".into(),
+            99901 => "0xba876237b0f021a6c6d852d6c26e107997cc5e81".into(),
             _ => t.to_string(),
         }
     };
     let keys: Vec<(i64, String)> = all.iter().flat_map(|p| [(p.chain, wrapped(p.chain, &p.token0)), (p.chain, wrapped(p.chain, &p.token1))]).collect();
-    let prices = crate::portfolio::prices(http, &keys).await;
+    let mut prices = crate::portfolio::prices(http, &keys).await;
+    // Chains DefiLlama does not price (Elysium, ...): LI.FI's list price, for what is missing.
+    for c in chains.iter() {
+        let missing: Vec<&(i64, String)> = keys.iter().filter(|k| k.0 == *c && !prices.contains_key(*k)).collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let list = crate::tokens::token_list(http, *c).await;
+        for k in missing {
+            let want = if k.1 == ZERO { ZERO.to_string() } else { k.1.clone() };
+            if let Some(p) = list.iter().find(|t| t.address == want).and_then(|t| t.price) {
+                prices.insert((*c, k.1.clone()), p);
+            }
+        }
+    }
 
     let (mut value, mut fees, mut unpriced) = (0.0, 0.0, 0usize);
     let mut rows: Vec<Value> = all

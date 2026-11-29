@@ -259,5 +259,8 @@
  "98866": [
   "https://rpc.plume.org",
   "https://plume.drpc.org"
+ ],
+ "99901": [
+  "https://rpc.elysium.kinetiq.xyz"
  ]
 }

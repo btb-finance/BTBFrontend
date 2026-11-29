@@ -16,7 +16,7 @@ pub fn token_chain_id(input: &str) -> Option<i64> {
         Some(match chain_key(input).as_str() {
             "ethereum" => 1, "base" => 8453, "bnbchain" => 56, "robinhoodchain" => 4663, "arc" => 5042, "arbitrum" => 42161,
             "optimism" => 10, "polygon" => 137, "unichain" => 130, "avalanche" => 43114, "linea" => 59144, "berachain" => 80094,
-            "ronin" => 2020, "hyperevm" => 999, "plasma" => 9745, "etherlink" => 42793, "monad" => 143, "megaeth" => 4326,
+            "ronin" => 2020, "hyperevm" => 999, "plasma" => 9745, "etherlink" => 42793, "monad" => 143, "megaeth" => 4326, "elysium" => 99901,
             _ => return None,
         })
     })?;
