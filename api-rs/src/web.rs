@@ -35,6 +35,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/lend", get(lend))
         .route("/launch", get(launch))
         .route("/btb", get(btb))
+        .route("/docs", get(docs))
         .route("/sign", get(|| async { page_only(sign_redirect()) }))
         .route("/sign/{token}", get(sign))
         // Old addresses from the first version keep working.
@@ -233,7 +234,7 @@ footer{border-top:1px solid #232A33;padding:6px 16px;display:flex;flex-wrap:wrap
 /// Wallet connect (sets the btb_wallet cookie the server reads) and keyboard shortcuts: / search, g then a key to go,
 /// j and k to move through rows, Enter to open one.
 const SITE_JS: &str = r#"(()=>{const b=document.getElementById('connect');if(b)b.addEventListener('click',async()=>{if(b.dataset.w){document.cookie='btb_wallet=;path=/;max-age=0';location.reload();return}const e=window.ethereum;if(!e){location.href='/portfolio';return}try{const[a]=await e.request({method:'eth_requestAccounts'});if(a){document.cookie='btb_wallet='+a.toLowerCase()+';path=/;max-age=2592000;samesite=lax';location.reload()}}catch(_){}});
-const go={h:'/',p:'/portfolio',l:'/pools',o:'/protocols',s:'/swap',d:'/lend',n:'/launch',b:'/btb'};let g=0,i=-1;const rows=()=>[...document.querySelectorAll('tr[data-href]')];
+const go={h:'/',p:'/portfolio',l:'/pools',o:'/protocols',s:'/swap',d:'/lend',n:'/launch',b:'/btb',a:'/docs'};let g=0,i=-1;const rows=()=>[...document.querySelectorAll('tr[data-href]')];
 document.addEventListener('keydown',ev=>{const t=ev.target;if(ev.metaKey||ev.ctrlKey||ev.altKey||(t&&/INPUT|TEXTAREA|SELECT/.test(t.tagName)))return;const k=ev.key;
 if(g){g=0;if(go[k]){location.href=go[k];ev.preventDefault()}return}
 if(k==='g'){g=1;setTimeout(()=>g=0,1200);return}
@@ -269,6 +270,7 @@ impl<'a> Page<'a> {
             link("/lend", "Lend", "d", "lend"),
             link("/launch", "Launch", "n", "launch"),
             link("/btb", "BTB", "b", "btb"),
+            link("/docs", "Docs", "a", "docs"),
         ]
         .join("");
         let connect = match self.wallet {
@@ -1078,4 +1080,73 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         pg.refresh = Some(6);
     }
     ok(pg.render(&body), "no-store")
+}
+
+// ---- docs: built from the API's own catalog (GET /api/v1) and MCP tools/list ----
+
+async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let wallet = cookie_wallet(&h);
+    let mut pg = Page::new("Docs", "docs", wallet.as_deref());
+    pg.tools.extend(["GET /api/v1", "tools/list"]);
+    let base = crate::base_url(&h);
+    let cat = crate::rest_catalog(&base);
+    let list = crate::handle_rpc(&app, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })).await;
+    let mut tools_list: Vec<Value> = list.and_then(|v| v["result"]["tools"].as_array().cloned()).unwrap_or_default();
+    tools_list.sort_by(|a, b| s(a, "name").cmp(s(b, "name")));
+    let mcp = s(&cat, "mcp").to_string();
+    let rest = s(&cat, "base").to_string();
+    let filter = q(&qm, "q").to_lowercase();
+    let route_of: HashMap<String, Vec<String>> = cat["routes"].as_array().into_iter().flatten().fold(HashMap::new(), |mut m, r| {
+        m.entry(s(r, "tool").to_string()).or_default().push(s(r, "path").to_string());
+        m
+    });
+    let writes = tools_list.iter().filter(|t| t["annotations"]["readOnlyHint"] != true).count();
+
+    let snippet = |title: &str, how: &str, code: &str| format!(r#"<tr><td style="font-weight:600;vertical-align:top">{}</td><td class="wrap muted" style="vertical-align:top;max-width:360px">{}</td><td class="wrap"><pre class="mono" style="margin:0;white-space:pre-wrap;word-break:break-all;font-size:12px">{}</pre></td></tr>"#, esc(title), esc(how), esc(code));
+    let mut body = format!(
+        r#"<section class="bar"><h1>Docs</h1><span class="muted">Everything the app does is one of these tools. Connect your AI to the same tools over MCP, or call them over REST. This page is generated from the API itself.</span></section><div class="strip"><div><div class="k">MCP</div><div class="mono" style="font-size:14px;word-break:break-all">{}</div></div><div><div class="k">REST base</div><div class="mono" style="font-size:14px;word-break:break-all">{}</div></div><div><div class="k">Tools</div><div class="v">{}</div><div class="muted" style="font-size:12px">{} build transactions, the rest read</div></div><div><div class="k">Limits</div><div class="v">{} / min</div><div class="muted" style="font-size:12px">{} / min with a free key (POST /api/v1/keys)</div></div></div>"#,
+        esc(&mcp), esc(&rest), tools_list.len(), writes,
+        cat["limits"]["anonymousPerMinute"].as_u64().unwrap_or(0), cat["limits"]["withFreeKeyPerMinute"].as_u64().unwrap_or(0),
+    );
+    body.push_str(r#"<div class="ph"><h2>Connect your AI</h2><span class="muted" style="font-size:12px">No sign up. Read tools are open; build tools return transactions for the person to sign, BTB never holds keys.</span></div><div class="scroll"><table><tbody>"#);
+    body.push_str(&snippet("Claude", "claude.ai, desktop and mobile: Settings, Connectors, Add custom connector, paste the address.", &mcp));
+    body.push_str(&snippet("ChatGPT", "Settings, Apps and Connectors: add a custom connector (developer mode) with this address.", &mcp));
+    body.push_str(&snippet("Claude Code", "In a terminal:", &format!("claude mcp add --transport http btb {mcp}")));
+    body.push_str(&snippet("Gemini CLI", "In ~/.gemini/settings.json:", &format!(r#"{{ "mcpServers": {{ "btb": {{ "httpUrl": "{mcp}" }} }} }}"#)));
+    body.push_str(&snippet("Cursor", "In ~/.cursor/mcp.json:", &format!(r#"{{ "mcpServers": {{ "btb": {{ "url": "{mcp}" }} }} }}"#)));
+    body.push_str(&snippet("VS Code", "In .vscode/mcp.json:", &format!(r#"{{ "servers": {{ "btb": {{ "type": "http", "url": "{mcp}" }} }} }}"#)));
+    body.push_str(&snippet("Any agent", "JSON-RPC over HTTP: tools/list, then tools/call.", &format!(r#"curl -s {mcp} -H 'content-type: application/json' -d '{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"top_pools","arguments":{{"chain":"base","limit":5}}}}}}'"#)));
+    body.push_str(&snippet("REST", s(&cat, "howToCall"), &format!("curl -s '{rest}/pools?chain=base&sortBy=apr&limit=5'")));
+    body.push_str("</tbody></table></div>");
+
+    body.push_str(&format!(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>REST routes</h2><span class="muted" style="font-size:12px">{} routes. Machine readable: <a href="/api/v1">GET /api/v1</a></span></div><div class="scroll"><table><thead><tr><th>Path</th><th>Methods</th><th>Tool</th></tr></thead><tbody>"#, cat["routes"].as_array().map(|r| r.len()).unwrap_or(0)));
+    for r in cat["routes"].as_array().into_iter().flatten() {
+        body.push_str(&format!(r##"<tr><td class="mono">/api/v1{}</td><td class="muted">GET, POST</td><td><a href="#tool-{}" class="mono">{}</a></td></tr>"##, esc(s(r, "path").trim_start_matches("/api/v1")), esc(s(r, "tool")), esc(s(r, "tool"))));
+    }
+    body.push_str("</tbody></table></div>");
+
+    body.push_str(&format!(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Tools</h2><form class="row" action="/docs" method="get"><label for="f-q" class="vh">Filter tools</label><input id="f-q" name="q" value="{}" placeholder="filter: swap, pool, wallet"><button>Filter</button></form></div>"#, esc(&filter)));
+    for t in &tools_list {
+        let name = s(t, "name");
+        let desc = s(t, "description");
+        if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !desc.to_lowercase().contains(&filter) {
+            continue;
+        }
+        let read = t["annotations"]["readOnlyHint"] == true;
+        let schema = &t["inputSchema"];
+        let required: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        let mut params = String::new();
+        for (p, d) in schema["properties"].as_object().into_iter().flatten() {
+            let ty = d["type"].as_str().map(String::from).or_else(|| d["enum"].as_array().map(|_| "enum".into())).unwrap_or_else(|| "any".into());
+            let choices = d["enum"].as_array().map(|e| format!(" ({})", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "))).unwrap_or_default();
+            params.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="muted">{}{}</td><td>{}</td><td class="wrap muted">{}</td></tr>"#, esc(p), esc(&ty), esc(&choices), if required.contains(&p.as_str()) { "required" } else { "" }, esc(s(d, "description"))));
+        }
+        let routes = route_of.get(name).map(|r| r.iter().map(|p| format!(r#"<span class="mono">{}</span>"#, esc(p))).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "MCP tools/call".into());
+        body.push_str(&format!(
+            r#"<details class="fn" id="tool-{}"><summary><span class="{}">{}</span> {} <span class="muted" style="font-family:inherit">{}</span></summary><p class="muted" style="margin:8px 0;white-space:pre-wrap">{}</p><div class="muted" style="font-size:12px;margin-bottom:6px">REST: {routes}</div>{}</details>"#,
+            esc(name), if read { "ok" } else { "up" }, if read { "read" } else { "build" }, esc(name), esc(s(t, "title")), esc(desc),
+            if params.is_empty() { String::new() } else { format!(r#"<div class="scroll"><table><thead><tr><th>Argument</th><th>Type</th><th></th><th>What it is</th></tr></thead><tbody>{params}</tbody></table></div>"#) },
+        ));
+    }
+    ok(pg.render(&body), "public, max-age=300")
 }

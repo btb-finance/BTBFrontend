@@ -148,6 +148,7 @@ async fn run() {
         .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/v1/pools/built", get(pools_built))
         .route("/api/mcp", post(mcp).get(mcp_get))
+        .route("/api/v1", get(api_index))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
@@ -376,8 +377,12 @@ async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static st
     run_rest(&app, tool, a).await
 }
 
+/// Every REST route and the tool behind it, recorded as the routes are registered (GET /api/v1 lists them).
+static REST_ROUTES: std::sync::LazyLock<std::sync::Mutex<Vec<(&'static str, &'static str, Vec<(&'static str, &'static str)>)>>> = std::sync::LazyLock::new(Default::default);
+
 macro_rules! route_tool {
-    ($router:expr_2021, $path:literal, $tool:literal, $rename:expr_2021) => {
+    ($router:expr_2021, $path:literal, $tool:literal, $rename:expr_2021) => {{
+        REST_ROUTES.lock().unwrap().push(($path, $tool, $rename.iter().map(|(a, b): &(&'static str, &'static str)| (*a, *b)).collect()));
         $router.route(
             $path,
             get(|State(app): State<App>, Path(p): Path<HashMap<String, String>>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri| async move {
@@ -387,7 +392,34 @@ macro_rules! route_tool {
                 rest(app, $tool, $rename, p, q, Some(body), h, m, u).await
             }),
         )
-    };
+    }};
+}
+
+/// The REST catalog (each route, its tool, renamed parameters), the MCP address and the limits, for `base`.
+fn rest_catalog(base: &str) -> Value {
+    let routes: Vec<Value> = REST_ROUTES.lock().unwrap().iter().map(|(path, tool, rename)| json!({
+        "path": path, "methods": ["GET", "POST"], "tool": tool,
+        "pathParams": path.split('/').filter_map(|seg| seg.strip_prefix('{').and_then(|x| x.strip_suffix('}'))).map(|p| rename.iter().find(|(a, _)| *a == p).map(|(_, b)| *b).unwrap_or(p)).collect::<Vec<_>>(),
+        "renamed": rename.iter().map(|(a, b)| json!({ "param": a, "toolArgument": b })).collect::<Vec<_>>(),
+    })).collect();
+    json!({
+        "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": format!("{base}/api/mcp"),
+        "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Tools without a route here are called over MCP (tools/call) at the mcp address.",
+        "limits": { "anonymousPerMinute": ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
+        "routes": routes,
+        "tools": "MCP tools/list at the mcp address describes every tool and its arguments.",
+    })
+}
+
+/// This server's public address as the request names it (http only for localhost).
+fn base_url(h: &HeaderMap) -> String {
+    let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("btbmcp.app.runonflux.io");
+    if host.starts_with("localhost") || host.starts_with("127.") { format!("http://{host}") } else { format!("https://{host}") }
+}
+
+/// GET /api/v1: the REST catalog.
+async fn api_index(h: HeaderMap) -> Response {
+    json_response(StatusCode::OK, &rest_catalog(&base_url(&h)))
 }
 
 fn rest_routes(r: Router<App>) -> Router<App> {
