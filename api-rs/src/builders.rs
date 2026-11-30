@@ -150,6 +150,9 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let token_in = opt_str(a, "tokenIn")?.ok_or_else(|| bad("tokenIn is required"))?;
     let token_out = opt_str(a, "tokenOut")?.ok_or_else(|| bad("tokenOut is required"))?;
+    // Symbols ("USDC") are looked up on the chain, so people and agents need not find addresses first.
+    let (token_in, token_out) = futures::join!(crate::swap::resolve_token(http, ctx.tokens, &token_in, &chain_in), crate::swap::resolve_token(http, ctx.tokens, &token_out, &chain_in));
+    let (token_in, token_out) = (token_in?, token_out?);
     let mut amount = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
     let wallet = wallet_arg(a)?;
     let recipient = opt_str(a, "recipient")?.unwrap_or_else(|| wallet.clone());
@@ -739,8 +742,8 @@ pub fn definitions() -> Vec<Value> {
             "description": "A swap ready to sign: the best KyberSwap price on that chain, an exact-amount approval if needed, then the swap, with the quote, price impact, BTB fee, a safety grade for the token bought and a dry run. For a person, give them the signLink (opens btb.finance with the steps to sign in their wallet); an agent with its own wallet can sign the transactions itself. Use this, not just quote_swap, whenever someone wants to swap.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"arbitrum\", 8453." },
-                "tokenIn": { "type": "string", "description": "Token to sell: its address, or \"ETH\" for the chain's native coin." },
-                "tokenOut": { "type": "string", "description": "Token to buy: its address, or \"ETH\" for the native coin." },
+                "tokenIn": { "type": "string", "description": "Token to sell: its address, its symbol on that chain (\"USDC\"), or \"ETH\" for the chain's native coin." },
+                "tokenOut": { "type": "string", "description": "Token to buy: its address, its symbol on that chain (\"WETH\"), or \"ETH\" for the native coin." },
                 "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Amount of tokenIn in whole units, e.g. \"250\" or \"0.5\", or \"max\" for the wallet's whole balance of a token (not the native coin, which also pays gas)." },
                 "wallet": wallet.clone(), "recipient": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Who receives tokenOut. Default: wallet." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (0.5%)." }

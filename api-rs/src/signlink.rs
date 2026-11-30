@@ -17,11 +17,11 @@ fn key() -> Option<[u8; 32]> {
     Some(Sha256::digest(format!("btb-sign-link:{secret}").as_bytes()).into())
 }
 
-/// The slip page for a sign link: this server's /s/{plan}.{sig} (PUBLIC_URL, default the Flux address).
-pub fn slip_link(sign_link: &str) -> Option<String> {
+/// The sign page for a sign link on this server's web app: /sign/{plan}.{sig} (PUBLIC_URL, default the Flux address).
+pub fn web_link(sign_link: &str) -> Option<String> {
     let token = sign_link.split_once('#')?.1;
     let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://btbmcp.app.runonflux.io".into());
-    Some(format!("{}/s/{token}", base.trim_end_matches('/')))
+    Some(format!("{}/sign/{token}", base.trim_end_matches('/')))
 }
 
 fn mac(k: &[u8; 32], body: &str) -> String {
@@ -69,7 +69,7 @@ pub fn seal_solana(title: &str, wallet: &str, steps: Vec<Value>) -> Option<(Stri
 pub fn with_solana_sign_link(mut r: Value, title: &str, wallet: &str, label: &str, tool: &str, args: Value) -> Value {
     let step = json!({ "label": label, "to": "", "data": "", "value": "0", "solana": { "tool": tool, "args": args } });
     if let Some((url, _)) = seal_solana(title, wallet, vec![step]) {
-        r["slipLink"] = json!(slip_link(&url));
+        r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
         r["signLinkNote"] = json!("For a person: give them this link. It opens btb.finance, where they connect a Solana wallet (Phantom, Solflare, Backpack), and it builds a fresh transaction when they sign. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you whether it confirmed.");
     }
@@ -144,7 +144,7 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
         })
         .collect();
     if let Some((url, _id)) = seal(title, chain_id, wallet, steps) {
-        r["slipLink"] = json!(slip_link(&url));
+        r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
         r["signLinkNote"] = json!("For a person: give them this link. It opens btb.finance with these steps to sign in their own wallet, in order. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you what they signed; no need to ask them for hashes.");
     }
