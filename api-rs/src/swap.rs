@@ -430,12 +430,31 @@ pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Ca
     Ok(Value::Object(out))
 }
 
+/// A token as the swap tools take it: "ETH" (native) and 0x addresses as given, a symbol looked up on the chain
+/// (find_token) when exactly that symbol is listed there.
+pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain: &str) -> Result<String, ToolError> {
+    let t = t.trim();
+    if is_addr(t) || matches!(t.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
+        return Ok(t.to_string());
+    }
+    let found = find_one(http, cat, t, chain).await?;
+    found["tokens"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|x| x["symbol"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(t.trim_start_matches('$'))))
+        .and_then(|x| x["address"].as_str().map(String::from))
+        .ok_or_else(|| ToolError(format!("No token \"{t}\" on {chain}. Use find_token, or pass the token address.")))
+}
+
 // ---- quote_swap ----
 
 pub async fn quote_swap(a: &Map<String, Value>, http: &reqwest::Client, cat: &Catalog) -> Result<Value, ToolError> {
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let token_in = opt_str(a, "tokenIn")?.ok_or_else(|| bad("tokenIn is required"))?;
     let token_out = opt_str(a, "tokenOut")?.ok_or_else(|| bad("tokenOut is required"))?;
+    let (token_in, token_out) = futures::join!(resolve_token(http, cat, &token_in, &chain_in), resolve_token(http, cat, &token_out, &chain_in));
+    let (token_in, token_out) = (token_in?, token_out?);
     let amount = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
     let chain_id = token_chain_id(&chain_in).filter(|c| kyber_slug(*c).is_some()).ok_or_else(|| ToolError(format!("Swaps are not available on \"{chain_in}\". Chains: {KYBER_LIST}.")))?;
     let ok_token = |t: &str| t.eq_ignore_ascii_case("ETH") || is_addr(t);
@@ -509,8 +528,8 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "description": "A live quote at the best KyberSwap route, after the 1% BTB fee: what an amount of one token gets of another, both sides in USD, rate, price impact, gas, and a warning when the pool is thin for the size. Read-only; use build_swap to get the transactions, or give the swapLink to a person.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id." },
-                "tokenIn": { "type": "string", "description": "Token sold: address from find_token, or \"ETH\" for the native coin." },
-                "tokenOut": { "type": "string", "description": "Token bought: address, or \"ETH\"." },
+                "tokenIn": { "type": "string", "description": "Token sold: its address, its symbol on that chain (\"USDC\"), or \"ETH\" for the native coin." },
+                "tokenOut": { "type": "string", "description": "Token bought: address, symbol on that chain, or \"ETH\"." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of tokenIn in whole units, e.g. \"1\" or \"0.25\"." }
             }, "required": ["chain", "tokenIn", "tokenOut", "amount"] },
             "annotations": read,
