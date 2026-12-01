@@ -129,6 +129,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let lps: Vec<Value> = positions["positions"].as_array().cloned().unwrap_or_default().into_iter().filter(|p| p["closed"].as_bool() != Some(true)).collect();
     let lp_usd: f64 = lps.iter().map(|p| f(&p["valueUsd"])).sum();
     let fees: f64 = lps.iter().map(|p| f(&p["uncollectedFeesUsd"])).sum();
+    let rewards: f64 = lps.iter().map(|p| f(&p["staked"]["earnedUsd"])).sum();
     let manage = positions["manageLink"].clone();
 
     // ---- warnings ----
@@ -220,9 +221,10 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let danger = warnings.iter().filter(|w| w["severity"] == "danger").count();
     let extra: f64 = opportunities.iter().map(|o| f(&o["extraPerYearUsd"])).sum();
     let headline = format!(
-        "Net worth {} ({} in protocols, {} in pools, {} in the wallet{}). {}{}",
+        "Net worth {} ({} in protocols, {} in pools, {} in the wallet{}). {}{}{}",
         money(net), money(protocols_usd - debt), money(lp_usd), money(wallet_usd),
         if debt > 0.0 { format!(", after {} borrowed", money(debt)) } else { String::new() },
+        if fees + rewards >= 1.0 { format!("{} to collect ({} in LP fees, {} in staking rewards). ", money(fees + rewards), money(fees), money(rewards)) } else { String::new() },
         if danger > 0 { format!("{danger} urgent warning{}. ", if danger == 1 { "" } else { "s" }) } else if !warnings.is_empty() { format!("{} thing{} to look at. ", warnings.len(), if warnings.len() == 1 { "" } else { "s" }) } else { "Nothing needs attention. ".into() },
         if extra >= 1.0 { format!("Moving idle or low-earning stablecoins could add about {} a year.", money(extra)) } else { String::new() },
     );
@@ -237,7 +239,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         "wallet": wallet,
         "headline": headline,
         "netWorthUsd": r2(net),
-        "breakdown": { "protocolsUsd": r2(protocols_usd), "debtUsd": r2(debt), "liquidityPoolsUsd": r2(lp_usd), "walletUsd": r2(wallet_usd), "uncollectedFeesUsd": r2(fees) },
+        "breakdown": { "protocolsUsd": r2(protocols_usd), "debtUsd": r2(debt), "liquidityPoolsUsd": r2(lp_usd), "walletUsd": r2(wallet_usd), "uncollectedFeesUsd": r2(fees), "stakingRewardsUsd": r2(rewards) },
         "warnings": warnings,
         "opportunities": opportunities,
         "holdings": {
@@ -275,8 +277,8 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
         opportunities.push(json!({
             "type": "pump_creator_fees",
             "message": format!("{} SOL ({}) of Pump creator fees is waiting to be claimed.", fees["sol"], money(f(&fees["usd"]))),
-            "usd": fees["usd"], "detail": fees, "act": [],
-            "howToAct": "Claim on pump.fun for now; a BTB build tool for this is coming.",
+            "usd": fees["usd"], "detail": fees, "act": [{ "tool": "build_pump_claim", "args": { "wallet": wallet } }],
+            "howToAct": "build_pump_claim builds the claim (free). One transaction covers the wallet's own vaults and up to four shared coins; it says what is left for the next one.",
         }));
     }
     for t in p["walletTokens"].as_array().into_iter().flatten() {

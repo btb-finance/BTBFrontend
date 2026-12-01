@@ -68,34 +68,10 @@ fn approve_data(spender: &str, amount: u128) -> String {
 }
 
 /// A dry run of the final step from the wallet (build.ts simulate), worded like viem's messages.
-async fn simulate(http: &reqwest::Client, chain: i64, from: &str, to: &str, data: &str, value: u128, blocked_by: Option<&str>) -> Value {
-    if let Some(b) = blocked_by {
-        return json!({ "status": "skipped", "reason": b });
-    }
-    let mut call = json!({ "from": from, "to": to, "data": data });
-    if value > 0 {
-        call["value"] = json!(format!("0x{value:x}"));
-    }
-    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [call, "latest"] }), Duration::from_secs(15)).await;
-    let reason = match r {
-        Ok(v) if v.get("error").is_none() => return json!({ "status": "passed" }),
-        Ok(v) => {
-            let e = &v["error"];
-            let msg = e["message"].as_str().unwrap_or("");
-            let data = e["data"].as_str().unwrap_or("");
-            if let Some(text) = data.strip_prefix("0x08c379a0").and_then(|d| swap::decode_string(&format!("0x{d}"))) {
-                format!("Execution reverted with reason: {text}.")
-            } else if msg.contains("insufficient funds") {
-                "The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.".to_string()
-            } else if let Some(text) = msg.strip_prefix("execution reverted: ") {
-                format!("Execution reverted with reason: {text}.")
-            } else {
-                "Execution reverted for an unknown reason.".to_string()
-            }
-        }
-        Err(e) => e,
-    };
-    json!({ "status": "reverted", "reason": reason.chars().take(300).collect::<String>() })
+/// Dry run of every step in order (sim::steps); the result goes on the last step.
+async fn flow(http: &reqwest::Client, chain: i64, wallet: &str, calls: &[Call]) -> Value {
+    let steps: Vec<crate::sim::Step> = calls.iter().map(|c| crate::sim::Step { to: &c.to, data: &c.data, value: c.value }).collect();
+    crate::sim::summary(&crate::sim::steps(http, chain, wallet, &steps).await)
 }
 
 struct Call {
@@ -186,6 +162,34 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     if raw == 0 {
         return Err(ToolError("amount must be above zero.".into()));
     }
+    let rl = recipient.to_lowercase();
+    if !is_addr(&recipient) {
+        return Err(bad("recipient must be a 0x address."));
+    }
+    if rl == "0x0000000000000000000000000000000000000000" || rl.ends_with("dead") && rl.trim_start_matches("0x").trim_end_matches("dead").chars().all(|c| c == '0') {
+        return Err(ToolError("recipient is a burn address: anything sent there is gone for good. BTB does not build that.".into()));
+    }
+    // ETH <-> its wrapped token is 1:1 on the token contract itself: no route, no fee.
+    let weth = crate::tokens::wrapped_native(chain);
+    if let Some(w) = weth.filter(|w| (in_native && token_out.eq_ignore_ascii_case(w)) || (out_native && token_in.eq_ignore_ascii_case(w))) {
+        let wrap = in_native;
+        let data = if wrap { "0xd0e30db0".to_string() } else { format!("0x2e1a7d4d{}", pad_u(raw)) };
+        let label = if wrap { format!("Wrap {amount} ETH into WETH (1:1, no fee)") } else { format!("Unwrap {amount} WETH into ETH (1:1, no fee)") };
+        let calls = vec![Call { to: w.to_string(), data, value: if wrap { raw } else { 0 }, gas: None, label: label.clone() }];
+        let have = if wrap { native_balance(http, chain, &wallet).await } else { balance_of(http, chain, w, &wallet).await? };
+        let sim = if have >= raw { flow(http, chain, &wallet, &calls).await } else { json!({ "status": "skipped", "reason": format!("The wallet holds {}, less than {amount}.", units(have, 18)) }) };
+        if recipient.to_lowercase() != wallet.to_lowercase() {
+            return Err(ToolError("Wrapping and unwrapping pay the sender's own wallet; leave recipient out.".into()));
+        }
+        let r = json!({
+            "chainId": chain, "wallet": wallet, "recipient": recipient,
+            "quote": { "amountIn": amount, "symbolIn": if wrap { "ETH" } else { "WETH" }, "amountOut": amount, "symbolOut": if wrap { "WETH" } else { "ETH" }, "minReceived": amount, "priceImpactPct": 0, "btbFeePct": 0, "route": "WETH contract (wrap and unwrap 1:1)" },
+            "balanceOk": have >= raw, "simulation": sim, "transactions": tx_out(&calls, chain, &wallet), "warnings": [],
+            "notes": ["Wrapping is not a trade: the WETH contract holds ETH 1:1. No BTB fee.", "Nothing was signed or sent."],
+        });
+        let sims = last_sim(1, &r["simulation"]);
+        return Ok(with_sign_link(r, &label, &wallet, &sims, None));
+    }
     let tin = if in_native { "ETH" } else { token_in.as_str() };
     let tout = if out_native { "ETH" } else { token_out.as_str() };
     let q = swap::kyber_quote(http, chain, tin, tout, &raw.to_string(), dec_out, dec_in, Some(swap::BTB_SWAP_FEE_BPS)).await.map_err(ToolError)?;
@@ -199,7 +203,6 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let value: u128 = d["transactionValue"].as_str().or(d["value"].as_str()).and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut calls = Vec::new();
     let mut balance_ok;
-    let mut blocked: Option<&str> = None;
     let mut symbol_in = "ETH".to_string();
     if in_native {
         balance_ok = native_balance(http, chain, &wallet).await >= raw;
@@ -209,12 +212,11 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         balance_ok = bal? >= raw;
         if allow? < raw {
             calls.push(Call { to: token_in.clone(), data: approve_data(&router, raw), value: 0, gas: None, label: format!("Approve exactly {amount} {symbol_in} for the KyberSwap router") });
-            blocked = Some("The approval in step 1 must be confirmed first; the swap is checked again when it is sent.");
         }
     }
     let swap_data = d["data"].as_str().unwrap_or("0x").to_string();
     calls.push(Call { to: router.clone(), data: swap_data.clone(), value, gas: d["gas"].as_str().map(String::from).or_else(|| d["gas"].as_u64().map(|g| g.to_string())), label: format!("Swap {amount} {symbol_in} on KyberSwap ({})", q.route) });
-    let sim = if balance_ok { simulate(http, chain, &wallet, &router, &swap_data, value, blocked).await } else { json!({ "status": "skipped", "reason": "The wallet does not hold enough of tokenIn." }) };
+    let sim = if balance_ok { flow(http, chain, &wallet, &calls).await } else { json!({ "status": "skipped", "reason": "The wallet does not hold enough of tokenIn." }) };
     if !balance_ok {
         balance_ok = false;
     }
@@ -223,20 +225,49 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         async { if out_native { None } else { crate::tools::token_grade(ctx, Some(chain), &token_out).await } }
     );
     let fee = swap::BTB_SWAP_FEE_BPS as f64 / 100.0;
-    let warnings = if q.amount_out_usd > 0.0 && q.gas_usd / q.amount_out_usd > 0.05 {
-        json!([format!("Gas (about ${}) is {}% of what this swap returns (about ${}). A bigger amount, or a cheaper chain, wastes less.", crate::pools::num_text(js_round(q.gas_usd * 100.0) / 100.0), js_round(q.gas_usd / q.amount_out_usd * 100.0), crate::pools::num_text(js_round(q.amount_out_usd * 100.0) / 100.0))])
-    } else {
-        json!([])
+    let mut warnings: Vec<String> = Vec::new();
+    if q.amount_out_usd > 0.0 && q.gas_usd / q.amount_out_usd > 0.05 {
+        warnings.push(format!("Gas (about ${}) is {}% of what this swap returns (about ${}). A bigger amount, or a cheaper chain, wastes less.", crate::pools::num_text(js_round(q.gas_usd * 100.0) / 100.0), js_round(q.gas_usd / q.amount_out_usd * 100.0), crate::pools::num_text(js_round(q.amount_out_usd * 100.0) / 100.0)));
+    }
+    if rl != wallet.to_lowercase() {
+        warnings.push(format!("The output goes to {recipient}, not to the signing wallet. Check that address with the person before they sign."));
+    }
+    // Price impact against market prices, leaving out the 1% fee (KyberSwap's own figure is often 0).
+    let (pin, pout) = futures::join!(swap::token_meta(http, ctx.tokens, chain, tin), swap::token_meta(http, ctx.tokens, chain, tout));
+    let (pin, pout) = (pin.ok().and_then(|m| m.2), pout.ok().and_then(|m| m.2));
+    let in_usd = pin.map(|p| amount.parse::<f64>().unwrap_or(0.0) * p);
+    let out_human = q.amount_out.parse::<f64>().unwrap_or(0.0) / 10f64.powi(dec_out as i32);
+    let out_usd = pout.map(|p| out_human * p).or(Some(q.amount_out_usd).filter(|x| *x > 0.0));
+    let impact = match (in_usd, out_usd) {
+        (Some(i), Some(o)) if i > 0.0 && o > 0.0 => (js_round((1.0 - o / (1.0 - fee / 100.0) / i) * 1000.0) / 10.0).max(0.0),
+        _ => q.price_impact,
     };
+    if impact > 4.0 {
+        warnings.push(format!("Price impact {}%: the pools are thin for this size and the person gets that much less than market value. Suggest a smaller amount.", crate::pools::num_text(impact)));
+    }
+    let min_raw = q.amount_out.parse::<u128>().unwrap_or(0) * (10_000 - slippage as u128) / 10_000;
+    // No paid scan: the free GoPlus check stands in.
+    let grade = match grade {
+        Some(g) => Some(json!({ "score": g.score.map(num), "honeypot": g.honeypot, "flags": g.flags, "source": "btb.finance scan" })),
+        None if !out_native => {
+            let mut qa = Map::new();
+            qa.insert("chain".into(), json!(chain.to_string()));
+            qa.insert("token".into(), json!(token_out));
+            crate::lite::quick_token_check(&qa, http).await.ok().map(|c| json!({ "honeypot": c["honeypot"], "flags": c["flags"], "verdict": c["verdict"], "source": "GoPlus (free check)" }))
+        }
+        None => None,
+    };
+    let warnings = json!(warnings);
     let n = calls.len();
     let r = json!({
         "chainId": chain, "wallet": wallet, "recipient": recipient,
         "quote": {
             "amountIn": amount, "symbolIn": symbol_in, "amountOut": q.amount_out_formatted, "symbolOut": symbol_out, "amountOutRaw": q.amount_out,
-            "amountOutUsd": round2(q.amount_out_usd), "priceImpactPct": round2(q.price_impact), "gasUsd": round2(q.gas_usd), "route": q.route, "slippageBps": slippage,
+            "amountOutExact": units(q.amount_out.parse::<u128>().unwrap_or(0), dec_out), "minReceived": units(min_raw, dec_out),
+            "amountInUsd": round2(in_usd.unwrap_or(0.0)), "amountOutUsd": round2(out_usd.unwrap_or(q.amount_out_usd)), "priceImpactPct": num(impact), "gasUsd": round2(q.gas_usd), "route": q.route, "slippageBps": slippage,
             "btbFeePct": num(fee), "btbFeeNote": format!("{}% of the output goes to BTB and is shared with BTB users every Friday. Already deducted from amountOut.", crate::pools::num_text(fee)),
         },
-        "tokenOutSafety": grade.map(|g| json!({ "score": g.score.map(num), "honeypot": g.honeypot, "flags": g.flags })),
+        "tokenOutSafety": grade,
         "warnings": warnings,
         "balanceOk": balance_ok,
         "simulation": sim,
@@ -368,7 +399,7 @@ pub async fn build_lend(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let sim = if bal < amount {
         json!({ "status": "skipped", "reason": format!("The wallet holds {} {sym}, less than {human}.", units(bal, dec)) })
     } else {
-        simulate(http, chain, &wallet, &pool, &data, 0, (calls.len() > 1).then_some("Runs once the approval in step 1 is confirmed.")).await
+        flow(http, chain, &wallet, &calls).await
     };
     let yearly = human.parse::<f64>().unwrap_or(0.0) * res.supply_apy / 100.0;
     let n = calls.len();
@@ -425,7 +456,7 @@ async fn build_lend_v4(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let sim = if bal < amount {
         json!({ "status": "skipped", "reason": format!("The wallet holds {} {sym}, less than {human}.", units(bal, dec)) })
     } else {
-        simulate(http, chain, &wallet, spoke, &data, 0, (calls.len() > 1).then_some("Runs once the approval in step 1 is confirmed.")).await
+        flow(http, chain, &wallet, &calls).await
     };
     // Today's rate for this market, from the same feed as lending_rates.
     let mut q = Map::new();
@@ -472,7 +503,7 @@ pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     let data = format!("0x69328dec{}{}{}", pad_addr(&asset), if all { "f".repeat(64) } else { pad_u(amount) }, pad_addr(&wallet));
     let label = if all { format!("Withdraw all {sym} from Aave (about {human})") } else { format!("Withdraw {human} {sym} from Aave") };
     let calls = vec![Call { to: pool.clone(), data: data.clone(), value: 0, gas: None, label }];
-    let sim = simulate(http, chain, &wallet, &pool, &data, 0, None).await;
+    let sim = flow(http, chain, &wallet, &calls).await;
     let mut warnings = Vec::new();
     if amount > liquidity {
         warnings.push(format!("Aave holds only {} {sym} right now (the rest is lent out); withdraw less, or wait for repayments.", units(liquidity, dec)));
@@ -559,12 +590,15 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let sim = if bal < amount {
         json!({ "status": "skipped", "reason": format!("The wallet holds {} {}, less than {human}.", units(bal, v.dec), v.sym) })
     } else {
-        simulate(http, v.chain, &wallet, &v.vault, &data, 0, (calls.len() > 1).then_some("Runs once the approval in step 1 is confirmed.")).await
+        flow(http, v.chain, &wallet, &calls).await
     };
     let n = calls.len();
+    // What the vault pays on top (Merkl campaigns), so the person knows what they sign up for.
+    let incentives: Vec<Value> = crate::merkl::for_address(http, v.chain, &v.vault).await.iter().map(|o| json!({ "rewardAprPct": num(js_round(o.apr * 100.0) / 100.0), "rewards": o.rewards, "what": o.name, "onlySomeUsers": o.restricted })).collect();
     let r = json!({
         "chainId": v.chain, "wallet": wallet, "vault": v.vault, "vaultName": v.name, "morphoVersion": v.version, "token": { "address": v.asset, "symbol": v.sym },
         "deposit": human, "sharesAbout": units(shares, v.share_dec),
+        "rewardsOnTop": incentives,
         "simulation": sim, "transactions": tx_out(&calls, v.chain, &wallet),
         "warnings": if bal < amount { json!([format!("Not enough {}: the wallet holds {}.", v.sym, units(bal, v.dec))]) } else { json!([]) },
         "notes": ["The shares grow in value as the vault earns; withdraw any time with build_vault_withdraw (subject to the vault having liquidity).", "Vaults carry smart-contract and curator risk. Not financial advice."],
@@ -593,7 +627,7 @@ pub async fn build_vault_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resu
         (format!("0xb460af94{}{}{}", pad_u(amount), pad_addr(&wallet), pad_addr(&wallet)), format!("Withdraw {human} {} from {}", v.sym, v.name))
     };
     let calls = vec![Call { to: v.vault.clone(), data: data.clone(), value: 0, gas: None, label }];
-    let sim = simulate(http, v.chain, &wallet, &v.vault, &data, 0, None).await;
+    let sim = flow(http, v.chain, &wallet, &calls).await;
     // Morpho V2 vaults always report maxWithdraw 0 (liquidity is checked inside withdraw): the dry run decides there.
     let withdrawable = if v.version == "v1" { max_w.ok() } else { None };
     let r = json!({
@@ -634,10 +668,15 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         return Err(ToolError("Same chain: use build_swap instead.".into()));
     }
     const ZERO: &str = "0x0000000000000000000000000000000000000000";
-    let tok = |t: &str| if t.eq_ignore_ascii_case("eth") { Some(ZERO.to_string()) } else if is_addr(t) { Some(t.to_lowercase()) } else { None };
-    let (Some(token_in), Some(token_out)) = (tok(&tin), tok(&tout)) else {
-        return Err(ToolError("tokenIn and tokenOut must be \"ETH\" (the native coin) or token addresses from find_token on their own chains.".into()));
+    // Symbols are looked up on each side's own chain ("USDC" on Base, "USDG" on Robinhood Chain).
+    let (fs, ts) = (from.to_string(), to.to_string());
+    let (rin, rout) = futures::join!(swap::resolve_token(http, ctx.tokens, &tin, &fs), swap::resolve_token(http, ctx.tokens, &tout, &ts));
+    let (rin, rout) = (rin.map_err(|e| ToolError(format!("tokenIn: {}", e.0)))?, rout.map_err(|e| ToolError(format!("tokenOut on {}: {}", chain_name(to), e.0)))?);
+    let tok = |t: &str| if matches!(t.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") { Some(ZERO.to_string()) } else if is_addr(t) { Some(t.to_lowercase()) } else { None };
+    let (Some(token_in), Some(token_out)) = (tok(&rin), tok(&rout)) else {
+        return Err(ToolError("tokenIn and tokenOut must be \"ETH\" (the native coin), a symbol, or a token address on their own chains.".into()));
     };
+    let slippage = a.get("slippageBps").and_then(|v| v.as_f64()).unwrap_or(100.0).clamp(10.0, 3000.0);
     let dec = if token_in == ZERO { 18 } else { decimals(http, from, &token_in).await? };
     let raw = if amount_in == "max" {
         if token_in == ZERO {
@@ -655,8 +694,9 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         parse_units(&amount_in, dec)?
     };
     let integrator = std::env::var("LIFI_INTEGRATOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "btb-finance".into());
-    let mut url = format!("https://li.quest/v1/quote?fromChain={from}&toChain={to}&fromToken={token_in}&toToken={token_out}&fromAmount={raw}&fromAddress={wallet}&toAddress={wallet}&slippage=0.03&order=FASTEST&integrator={}", integrator.trim());
-    if let Some(fee) = std::env::var("LIFI_FEE").ok().and_then(|f| f.parse::<f64>().ok()).filter(|f| *f > 0.0 && *f < 1.0) {
+    let mut url = format!("https://li.quest/v1/quote?fromChain={from}&toChain={to}&fromToken={token_in}&toToken={token_out}&fromAmount={raw}&fromAddress={wallet}&toAddress={wallet}&slippage={}&order=FASTEST&integrator={}", slippage / 10_000.0, integrator.trim());
+    let btb_fee = std::env::var("LIFI_FEE").ok().and_then(|f| f.parse::<f64>().ok()).filter(|f| *f > 0.0 && *f < 1.0);
+    if let Some(fee) = btb_fee {
         url.push_str(&format!("&fee={fee}"));
     }
     let r = http.get(&url).timeout(Duration::from_secs(20)).send().await.map_err(|e| ToolError(e.to_string()))?;
@@ -664,7 +704,9 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let status = r.status().as_u16();
     let q: Value = r.json().await.unwrap_or(Value::Null);
     if !ok || !q["transactionRequest"].is_object() {
-        return Err(ToolError(format!("No bridge route: {}. Try another token or a bigger amount.", q["message"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {status}")))));
+        let msg = q["message"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {status}"));
+        let hint = if msg.to_lowercase().contains("amount") || msg.to_lowercase().contains("too low") { " A bigger amount may find one." } else { "" };
+        return Err(ToolError(format!("No bridge route from LI.FI: {msg}.{hint}")));
     }
     let from_sym = q["action"]["fromToken"]["symbol"].as_str().unwrap_or("").to_string();
     let to_sym = q["action"]["toToken"]["symbol"].as_str().unwrap_or("").to_string();
@@ -698,7 +740,7 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let sim = if !balance_ok {
         json!({ "status": "skipped", "reason": format!("The wallet holds less than {human} {from_sym}.") })
     } else {
-        simulate(http, from, &wallet, &tx_to, &tx_data, tx_value, (calls.len() > 1).then_some("Runs once the approval in step 1 is confirmed.")).await
+        flow(http, from, &wallet, &calls).await
     };
     let usd = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).map(|x| js_round(x * 100.0) / 100.0);
     let in_usd = usd(&q["estimate"]["fromAmountUSD"]);
@@ -720,6 +762,10 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             "onChain": chain_name(to), "route": q["tool"], "sendUsd": in_usd.map(num), "receiveUsd": out_usd.map(num),
             "feesUsd": num(js_round(fees * 100.0) / 100.0), "gasUsd": num(js_round(gas * 100.0) / 100.0),
             "estimatedSeconds": q["estimate"]["executionDuration"].clone(),
+            "eta": match q["estimate"]["executionDuration"].as_f64().unwrap_or(0.0) { d if d < 60.0 => "under a minute once the source transaction confirms".to_string(), d if d < 3600.0 => format!("about {} minutes", (d / 60.0).round()), d => format!("about {} hours", (d / 3600.0).round()) },
+            "slippageBps": slippage as u32,
+            "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
+            "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
         },
         "balanceOk": balance_ok, "simulation": sim, "warnings": warnings,
         "transactions": tx_out(&calls, from, &wallet),
@@ -751,13 +797,13 @@ pub fn definitions() -> Vec<Value> {
             }, "required": ["pool", "wallet", "token", "amount"] },
             "annotations": w.clone() }),
         json!({ "name": "build_swap", "title": "Build a swap (unsigned)",
-            "description": "A swap ready to sign: the best KyberSwap price on that chain, an exact-amount approval if needed, then the swap, with the quote, price impact, BTB fee, a safety grade for the token bought and a dry run. For a person, give them the signLink (opens btb.finance with the steps to sign in their wallet); an agent with its own wallet can sign the transactions itself. Use this, not just quote_swap, whenever someone wants to swap.",
+            "description": "On Solana (chain \"solana\", a Solana wallet) the route is Jupiter and one transaction comes back. A swap ready to sign: the best KyberSwap price on that chain, an exact-amount approval if needed, then the swap, with the quote, price impact, BTB fee, a safety grade for the token bought and a dry run. For a person, give them the signLink (opens btb.finance with the steps to sign in their wallet); an agent with its own wallet can sign the transactions itself. Use this, not just quote_swap, whenever someone wants to swap.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"arbitrum\", 8453." },
                 "tokenIn": { "type": "string", "description": "Token to sell: its address, its symbol on that chain (\"USDC\"), or \"ETH\" for the chain's native coin." },
                 "tokenOut": { "type": "string", "description": "Token to buy: its address, its symbol on that chain (\"WETH\"), or \"ETH\" for the native coin." },
                 "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Amount of tokenIn in whole units, e.g. \"250\" or \"0.5\", or \"max\" for the wallet's whole balance of a token (not the native coin, which also pays gas)." },
-                "wallet": wallet.clone(), "recipient": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Who receives tokenOut. Default: wallet." },
+                "wallet": { "type": "string", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\" (swaps through Jupiter)." }, "recipient": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Who receives tokenOut. Default: wallet." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (0.5%)." }
             }, "required": ["chain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
         json!({ "name": "build_lend", "title": "Lend on Aave (ready to sign)",
@@ -791,9 +837,10 @@ pub fn definitions() -> Vec<Value> {
             "description": "Sell a token on one chain and receive any token on another chain (e.g. USDC on Base to ETH on Ethereum), through LI.FI's best bridge and DEX route: an exact approval if needed, then the bridge transaction, as ONE signLink, with what arrives (and the minimum), fees, gas, the estimated time and a dry run. Tokens arrive in the same wallet. Use find_token for each token on its own chain first.",
             "inputSchema": { "type": "object", "properties": {
                 "fromChain": { "type": "string", "description": "Chain the tokens leave, e.g. \"base\"." }, "toChain": { "type": "string", "description": "Chain they arrive on, e.g. \"ethereum\"." },
-                "tokenIn": { "type": "string", "description": "\"ETH\" for the native coin, or the token address on fromChain." },
-                "tokenOut": { "type": "string", "description": "\"ETH\" for the native coin, or the token address on toChain." },
+                "tokenIn": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on fromChain (\"USDC\"), or the token address there." },
+                "tokenOut": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on toChain (\"USDC\", \"USDG\" on Robinhood Chain), or the token address there." },
                 "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of tokenIn, or \"max\" for the whole balance of a token." },
+                "slippageBps": { "type": "integer", "minimum": 10, "maximum": 3000, "description": "Slippage tolerance in bps. Default 100 (1%)." },
                 "wallet": wallet
             }, "required": ["fromChain", "toChain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
     ]
@@ -1132,7 +1179,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let sim = if !short.is_empty() {
         json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap).", short.join(" and ")) })
     } else {
-        simulate(http, chain, &wallet, &dep.npm, &mint, 0, (calls.len() > 1).then_some("The approvals must be confirmed first; the deposit is checked again when it is sent.")).await
+        flow(http, chain, &wallet, &calls).await
     };
     let n = calls.len();
     let mut deposit = Map::new();

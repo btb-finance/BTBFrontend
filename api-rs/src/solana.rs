@@ -10,7 +10,7 @@ use std::time::Duration;
 pub const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
 const PUMP_PROGRAM: &str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const PUMP_AMM_PROGRAM: &str = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
-const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+pub(crate) const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const ATA_PROGRAM: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 /// Rent-exempt minimum of an account with no data: the part of a creator vault that is not fees.
 const RENT_EMPTY: u64 = 890_880;
@@ -109,7 +109,7 @@ pub async fn sol_rank(http: &reqwest::Client) {
     }
 }
 
-async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
+pub(crate) async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let mut last = String::from("no Solana RPC answered");
     for url in sol_nodes(method).into_iter().take(4) {
@@ -310,12 +310,20 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
         add_kind("wallet", sol * sol_px);
     }
     let mut hidden = 0usize;
+    let held: Vec<(String, f64)> = balances.iter().filter_map(|(m, a)| px.get(m).map(|p| (m.clone(), a * p))).collect();
+    let thin = crate::liquidity::thin(http, "solana", &held).await;
+    let mut unpriced: Vec<Value> = Vec::new();
     for (mint, amount) in &balances {
         let Some(price) = px.get(mint).copied() else {
             hidden += 1;
             continue;
         };
         let usd = amount * price;
+        if let Some(l) = thin.get(&mint.to_lowercase()) {
+            let t = info.get(mint);
+            unpriced.push(json!({ "symbol": t.and_then(|t| t["symbol"].as_str()).unwrap_or("?"), "name": t.and_then(|t| t["name"].as_str()), "address": mint, "amount": format!("{amount}"), "usd": null, "unpriced": crate::liquidity::reason(*l, usd) }));
+            continue;
+        }
         if usd < 0.01 {
             hidden += 1;
             continue;
@@ -367,7 +375,8 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
         "byKind": by_kind,
         "protocols": protocols,
         "walletTokens": wallet_tokens,
-        "pumpCreatorFees": { "sol": r2(fees_sol), "usd": r2(fees_sol * sol_px), "bondingCurveSol": r2(curve_fees), "pumpSwapSol": r2(amm_fees), "claim": "Claiming through BTB is coming; for now claim on pump.fun." },
+        "notCounted": unpriced,
+        "pumpCreatorFees": { "sol": r2(fees_sol), "usd": r2(fees_sol * sol_px), "bondingCurveSol": r2(curve_fees), "pumpSwapSol": r2(amm_fees), "claim": "Claim with build_pump_claim (free). One transaction covers your own vaults and up to four shared coins; it says what is left for the next one." },
         "coverage": { "chain": "Solana", "protocols": ["Jupiter (JUP)", "Meteora (MET)", "Pump (coins and creator fees)", "STKESOL"], "hiddenTokens": hidden, "notReadHereYet": ["Meteora liquidity positions"] },
         "notes": ["Public on-chain data, read-only. Balances from Jupiter's holdings API, prices from Jupiter; tokens without a price or worth under a cent are hidden (often spam)."],
     }))
@@ -507,7 +516,11 @@ const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
 pub async fn build_pump_claim(http: &reqwest::Client, wallet: &str) -> Result<Value, String> {
     let (own, shared) = futures::join!(own_fees(http, wallet), shared_coins(http, wallet));
     let (curve, amm) = own?;
-    let shared: Vec<SharedCoin> = shared.unwrap_or_default().into_iter().filter(|c| c.curve_sol + c.amm_sol > 0.000_001).take(4).collect();
+    // One transaction fits four shared coins: the biggest first, and the rest is reported so it can be claimed next.
+    let mut shared: Vec<SharedCoin> = shared.unwrap_or_default().into_iter().filter(|c| c.curve_sol + c.amm_sol > 0.000_001).collect();
+    shared.sort_by(|a, b| ((b.curve_sol + b.amm_sol) * b.share).total_cmp(&((a.curve_sol + a.amm_sol) * a.share)));
+    let later: Vec<SharedCoin> = shared.split_off(shared.len().min(4));
+    let later_sol: f64 = later.iter().map(|c| (c.curve_sol + c.amm_sol) * c.share).sum();
     let shared_mine: f64 = shared.iter().map(|c| (c.curve_sol + c.amm_sol) * c.share).sum();
     let (px, _) = llama(http, &[SOL_MINT.to_string()]).await;
     let sol_px = px.get(SOL_MINT).copied().unwrap_or(0.0);
@@ -574,6 +587,7 @@ pub async fn build_pump_claim(http: &reqwest::Client, wallet: &str) -> Result<Va
     let out: Result<Value, String> = Ok(json!({
         "chain": "Solana", "wallet": wallet,
         "claim": { "sol": crate::pools::num((total * 1e6).round() / 1e6), "usd": r2(total * sol_px), "bondingCurveSol": crate::pools::num((curve * 1e6).round() / 1e6), "pumpSwapSol": crate::pools::num((amm * 1e6).round() / 1e6), "sharedCoins": shared_out },
+        "leftForNextClaim": if later.is_empty() { Value::Null } else { json!({ "sol": crate::pools::num((later_sol * 1e6).round() / 1e6), "coins": later.len(), "note": "One transaction fits four shared coins. After this one confirms, call build_pump_claim again for the rest. wallet_portfolio's total counts all of them." }) },
         "btbFee": "None: claiming through BTB is free.",
         "steps": labels,
         "simulation": sim,
@@ -688,7 +702,7 @@ const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const MAYHEM_PROGRAM: &str = "MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e";
 const PUMP_FEES_PROGRAM: &str = "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ";
 /// BTB's Solana wallet: receives BTB's share of creator fees on coins launched through BTB.
-const BTB_SOLANA_TREASURY: &str = "6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv";
+pub(crate) const BTB_SOLANA_TREASURY: &str = "6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv";
 /// A public lookup table holding Pump's programs, global accounts and fee recipients.
 const PUMP_LUT: &str = "Hyif6eWb8x88RVrvjPfabsgRYnwkVnyByEXTVTXbUcyP";
 

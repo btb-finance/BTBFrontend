@@ -1,0 +1,399 @@
+{
+  "slug": "ripe",
+  "name": "Ripe Protocol",
+  "category": "CDP",
+  "description": "Borrow the GREEN stablecoin against WETH, tokenized stocks and other collateral, earn on GREEN in the stability pool or in sGREEN savings, and collect RIPE rewards. Everything goes through the Teller contract.",
+  "website": "https://ripe.finance",
+  "docs": "https://ripe-finance.gitbook.io/ripe-developers",
+  "defillama": "https://defillama.com/protocol/ripe",
+  "chains": [
+    "robinhood",
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xD4e82AE1De673bba3B53386A2D2C630AE6630940",
+      "name": "RipeHq (registry of every Ripe contract)",
+      "role": "governance",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "getAddr(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address registered under an id (1 GREEN, 2 Savings Green, 3 RIPE, ...)."
+        },
+        {
+          "signature": "getAddrDescription(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Name of the contract registered under an id."
+        },
+        {
+          "signature": "getNumAddrs()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many contracts are registered."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x355bB7F0f6c730e4460d620420a300fa08FF82F3",
+      "name": "GREEN (Ripe's stablecoin)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x290a52380A88f743813B8C3e9F6B0e61DB5FDF73",
+      "name": "sGREEN (Savings Green, auto-compounding)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit GREEN for sGREEN (auto-compounding savings). Arguments: assets, receiver. Approve sGREEN for GREEN first."
+        },
+        {
+          "signature": "redeem(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem sGREEN for GREEN. Arguments: shares, receiver."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "GREEN a number of sGREEN shares is worth."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "sGREEN an account holds."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "GREEN held by the savings vault."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x4D3f37a965b21aB4122e92Dd41D2693E742c883b",
+      "name": "RIPE (governance token)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x2D3Cb2B39289f402187D7DC9B609ead6646f2506",
+      "name": "Teller (deposits, borrowing, repayment, rewards: the user entry point)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into a Ripe vault. Arguments: asset, amount, user, vaultAddr (zero address to use vaultId), vaultId. The GREEN stability pool and collateral vaults are vault ids in VaultBook. Approve Teller for the asset first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw from a vault. Arguments: asset, amount, user, vaultAddr, vaultId."
+        },
+        {
+          "signature": "borrow(uint256,address,bool,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow GREEN against deposited collateral. Arguments: greenAmount, user, wantsSavingsGreen (receive sGREEN instead), shouldEnterStabPool (put it straight into the stability pool)."
+        },
+        {
+          "signature": "repay(uint256,address,bool,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay GREEN debt. Arguments: paymentAmount, user, isPaymentSavingsGreen, shouldRefundSavingsGreen."
+        },
+        {
+          "signature": "claimLoot(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim RIPE rewards. Arguments: user, shouldStake (stake the RIPE instead of taking it)."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x559E53F42b68b4995732Dba4aF300796761DBC19",
+      "name": "VaultBook (vault ids, including the stability pool)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x4dEDC3f79E14c79DD61544c02572690b17B10779",
+      "name": "Lootbox (RIPE rewards)",
+      "role": "staking",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "claimLootForUser(address,address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim RIPE rewards for a user. Arguments: user, caller, shouldStake."
+        },
+        {
+          "signature": "claimBorrowLoot(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the rewards earned by borrowing. Argument: user."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xbd8eE850965473a2E90c2C7096850f207D8Df986",
+      "name": "Endaoment PSM (GREEN peg stability module)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x6162df1b329E157479F8f1407E888260E0EC3d2b",
+      "name": "RipeHq (registry of every Ripe contract)",
+      "role": "governance",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "getAddr(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Address registered under an id (1 GREEN, 2 Savings Green, 3 RIPE, ...)."
+        },
+        {
+          "signature": "getAddrDescription(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Name of the contract registered under an id."
+        },
+        {
+          "signature": "getNumAddrs()",
+          "kind": "read",
+          "payable": false,
+          "description": "How many contracts are registered."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xd1Eac76497D06Cf15475A5e3984D5bC03de7C707",
+      "name": "GREEN (Ripe's stablecoin)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xaa0f13488CE069A7B5a099457c753A7CFBE04d36",
+      "name": "sGREEN (Savings Green, auto-compounding)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit GREEN for sGREEN (auto-compounding savings). Arguments: assets, receiver. Approve sGREEN for GREEN first."
+        },
+        {
+          "signature": "redeem(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem sGREEN for GREEN. Arguments: shares, receiver."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "GREEN a number of sGREEN shares is worth."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "sGREEN an account holds."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "GREEN held by the savings vault."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x2A0a59d6B975828e781EcaC125dBA40d7ee5dDC0",
+      "name": "RIPE (governance token)",
+      "role": "token",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xae87deB25Bc5030991Aa5E27Cbab38f37a112C13",
+      "name": "Teller (deposits, borrowing, repayment, rewards: the user entry point)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "deposit(address,uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into a Ripe vault. Arguments: asset, amount, user, vaultAddr (zero address to use vaultId), vaultId. The GREEN stability pool and collateral vaults are vault ids in VaultBook. Approve Teller for the asset first."
+        },
+        {
+          "signature": "withdraw(address,uint256,address,address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw from a vault. Arguments: asset, amount, user, vaultAddr, vaultId."
+        },
+        {
+          "signature": "borrow(uint256,address,bool,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow GREEN against deposited collateral. Arguments: greenAmount, user, wantsSavingsGreen (receive sGREEN instead), shouldEnterStabPool (put it straight into the stability pool)."
+        },
+        {
+          "signature": "repay(uint256,address,bool,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay GREEN debt. Arguments: paymentAmount, user, isPaymentSavingsGreen, shouldRefundSavingsGreen."
+        },
+        {
+          "signature": "claimLoot(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim RIPE rewards. Arguments: user, shouldStake (stake the RIPE instead of taking it)."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xB758e30C14825519b895Fd9928d5d8748A71a944",
+      "name": "VaultBook (vault ids, including the stability pool)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x1f90ef42Da9B41502d2311300E13FAcf70c64be7",
+      "name": "Lootbox (RIPE rewards)",
+      "role": "staking",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": [
+        {
+          "signature": "claimLootForUser(address,address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim RIPE rewards for a user. Arguments: user, caller, shouldStake."
+        },
+        {
+          "signature": "claimBorrowLoot(address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim the rewards earned by borrowing. Argument: user."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x58Eed464070BF2249DF6273157367041394527D4",
+      "name": "Endaoment PSM (GREEN peg stability module)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://params.ripe.finance/?tab=deployments",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "stability pool",
+      "description": "Deposit GREEN (or GREEN LP) into the stability pool to earn RIPE and discounted liquidated collateral.",
+      "how": "Approve Teller, then Teller.deposit(GREEN, amount, user, 0x0, stabilityPoolVaultId); vault ids come from VaultBook."
+    },
+    {
+      "name": "save",
+      "description": "Earn on GREEN with sGREEN.",
+      "how": "Approve sGREEN for GREEN, then sGREEN.deposit(amount, receiver)."
+    },
+    {
+      "name": "borrow",
+      "description": "Deposit collateral and borrow GREEN.",
+      "how": "Teller.deposit(asset, amount, user, 0x0, vaultId), then Teller.borrow(greenAmount, user, false, false)."
+    },
+    {
+      "name": "claim rewards",
+      "description": "Claim RIPE rewards.",
+      "how": "Teller.claimLoot(user, false)."
+    }
+  ],
+  "risks": [
+    "Borrowing can be liquidated if collateral falls; tokenized stock collateral follows US market hours.",
+    "Stability pool and farming APRs on Robinhood are mostly paid in RIPE and swing as deposits change (for example 15.9% to 31.5% within weeks in November 2026)."
+  ],
+  "notes": "Every Ripe contract is registered in RipeHq on each chain; the RipeHq addresses come from Ripe's official params site and the rest were read from RipeHq on chain on 2026-12-01 (27 contracts on Robinhood Chain, 24 on Base). Contracts other than RipeHq cite the params site because their addresses were read from the RipeHq registry that site points to.",
+  "sources": [
+    "https://params.ripe.finance/?tab=deployments",
+    "https://ripe-finance.gitbook.io/ripe-developers",
+    "https://github.com/Ripe-Foundation/ripe-technical-docs"
+  ],
+  "researchedAt": "2026-12-01"
+}

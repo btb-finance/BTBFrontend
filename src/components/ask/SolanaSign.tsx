@@ -5,7 +5,7 @@ import { Icon } from './AskFrame';
 
 /** BTB's API on Flux: builds the Solana transactions and records what was signed (sign_status). */
 const API = process.env.NEXT_PUBLIC_BTB_API ?? 'https://btbmcp.app.runonflux.io';
-const ROUTES: Record<string, string> = { build_pump_claim: '/api/v1/solana/pump/claim', build_pump_launch: '/api/v1/solana/pump/launch' };
+const ROUTES: Record<string, string> = { build_pump_claim: '/api/v1/solana/pump/claim', build_pump_launch: '/api/v1/solana/pump/launch', build_swap: '/api/v1/solana/swap' };
 
 /** The small part of the Wallet Standard this page uses (Phantom, Solflare, Backpack and others implement it). */
 interface StdAccount { address: string; publicKey: Uint8Array }

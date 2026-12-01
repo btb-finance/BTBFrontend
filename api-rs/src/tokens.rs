@@ -51,16 +51,16 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
     }
     // BTB's own tokens are not on LI.FI's list; always read them on Ethereum.
     if chain == 1 {
-        for (a, sym, name) in [
-            (crate::btb::BTB, "BTB", "BTB"),
-            (crate::btb::BTBB, "BTBB", "BTB Bear"),
-            (crate::btb::WRAPPER, "OPOS", "BTB pool token"),
-            (crate::btb::FLIP, "FLIP", "FLIP"),
+        // Public names: the pool token's on-chain symbol is never shown.
+        for (a, sym, name, dec) in [
+            (crate::btb::BTB, "BTB", "BTB", 18),
+            (crate::btb::BTBB, "BTBB", "BTB Bear", 18),
+            (crate::btb::WRAPPER, "BTB-POOL", "BTB pool token (1 BTB = 1,000,000 BTB-POOL, for trading in BTB pools)", 18),
+            (crate::btb::FLIP, "FLIP", "FLIP", 6),
         ] {
             let a = a.to_lowercase();
-            if !out.iter().any(|t| t.address == a) {
-                out.push(Tok { address: a, symbol: sym.into(), name: name.into(), decimals: 18, price: None });
-            }
+            out.retain(|t| t.address != a);
+            out.push(Tok { address: a, symbol: sym.into(), name: name.into(), decimals: dec, price: None });
         }
     }
     let l = Arc::new(out);
@@ -130,6 +130,19 @@ fn decode_aggregate3(b: &[u8], n: usize) -> Vec<u128> {
 }
 
 /// The address to price a token by: the gas coin is priced as its wrapped token.
+/// The chain's wrapped gas coin (WETH, WBNB, WPOL...), where ETH can be wrapped and unwrapped 1:1.
+pub fn wrapped_native(chain: i64) -> Option<&'static str> {
+    Some(match chain {
+        1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2",
+        8453 | 10 | 130 => "0x4200000000000000000000000000000000000006",
+        42161 => "0x82af49447d8a07e3bd95bd0d56f35241523fbab1",
+        56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c",
+        137 => "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270",
+        43114 => "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7",
+        _ => return None,
+    })
+}
+
 fn wrapped_for_price(chain: i64, addr: &str) -> String {
     if addr != "0x0000000000000000000000000000000000000000" {
         return addr.to_string();
@@ -151,7 +164,7 @@ fn units(raw: u128, dec: u32) -> String {
     crate::lite::format_units(&raw.to_string(), dec as usize)
 }
 
-fn chain_name(id: i64) -> String {
+pub fn chain_name(id: i64) -> String {
     crate::swap::kyber_slug(id).map(String::from).unwrap_or_else(|| crate::portfolio::chain_label(id).to_lowercase().replace(' ', ""))
 }
 
@@ -178,7 +191,7 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
     let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
     let chunks: Vec<&[Tok]> = erc.chunks(BATCH).collect();
     let mut partial = false;
-    for group in chunks.chunks(4) {
+    for group in chunks.chunks(16) {
         let res = futures::future::join_all(group.iter().map(|c| balances(http, chain, wallet, c))).await;
         for (c, r) in group.iter().zip(res) {
             match r {
@@ -201,6 +214,20 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
             json!({ "chain": chain_name(chain), "chainId": chain, "address": t.address, "symbol": t.symbol, "name": t.name, "decimals": t.decimals, "balance": bal, "priceUsd": t.price, "usd": usd.map(|u| (u * 100.0).round() / 100.0) })
         })
         .collect();
+    // Big holdings of tokens with almost no market are shown without a USD value.
+    let mut tokens = tokens;
+    if let Some(ds) = crate::swap::ds_chain(chain) {
+        let held: Vec<(String, f64)> = tokens.iter().filter_map(|t| Some((t["address"].as_str()?.to_string(), t["usd"].as_f64()?))).collect();
+        let thin = crate::liquidity::thin(http, ds, &held).await;
+        for t in tokens.iter_mut() {
+            let a = t["address"].as_str().unwrap_or("").to_lowercase();
+            if let Some(l) = thin.get(&a) {
+                let quoted = t["usd"].as_f64().unwrap_or(0.0);
+                t["usd"] = Value::Null;
+                t["unpriced"] = json!(crate::liquidity::reason(*l, quoted));
+            }
+        }
+    }
     let mut r = json!({ "chainId": chain, "chain": chain_name(chain), "tokens": tokens, "listed": erc.len() });
     if partial {
         r["partial"] = json!("some token batches did not answer; read again or pass chain");
@@ -208,10 +235,17 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
     r
 }
 
+/// The chains most wallets use: read first, so a new wallet's balances come back in seconds.
+pub const MAIN_CHAINS: &[i64] = &[1, 8453, 42161, 10, 56, 137, 4663, 130];
+
 pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
     // Every chain BTB has nodes for; the ones the wallet never used are skipped after one quick check each.
     let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(crate::rpcpool::chains);
-    let per = futures::future::join_all(chains.iter().map(|c| read_chain(http, *c, wallet, search, fresh || chain.is_some()))).await;
+    wallet_tokens_on(http, wallet, chains, search, min_usd, fresh).await
+}
+
+pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
+    let per = futures::future::join_all(chains.iter().map(|c| read_chain(http, *c, wallet, search, fresh || chains.len() == 1))).await;
     let mut tokens: Vec<Value> = per.iter().flat_map(|c| c["tokens"].as_array().cloned().unwrap_or_default()).filter(|t| t["usd"].as_f64().map_or(min_usd <= 0.0, |u| u >= min_usd)).collect();
     tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(-1.0).total_cmp(&a["usd"].as_f64().unwrap_or(-1.0)));
     let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();
@@ -230,7 +264,10 @@ pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, tok
     let t = if is_native {
         list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned()
     } else {
-        list.iter().find(|t| matches(t, q)).cloned()
+        // Address or exact symbol first, a name match only after: "WETH" must not land on an Aave aToken named "WETH".
+        let ql = q.to_lowercase();
+        let ql = ql.trim_start_matches('$');
+        list.iter().find(|t| t.address == ql || t.symbol.to_lowercase() == ql).or_else(|| list.iter().find(|t| matches(t, q))).cloned()
     };
     let t = match t {
         Some(t) => t,

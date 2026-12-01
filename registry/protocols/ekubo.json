@@ -1,0 +1,309 @@
+{
+  "slug": "ekubo",
+  "name": "Ekubo",
+  "category": "Dexs",
+  "description": "A concentrated liquidity AMM with one singleton Core contract holding every pool. Agents can open, add to and close LP positions through the Positions contract, and read pools and positions.",
+  "website": "https://ekubo.org",
+  "docs": "https://docs.ekubo.org",
+  "defillama": "https://defillama.com/protocol/ekubo",
+  "chains": [
+    "robinhood",
+    "ethereum",
+    "base",
+    "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+      "name": "Core (singleton AMM: all pools, positions and balances)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+      "name": "Positions (LP positions as NFTs)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": [
+        {
+          "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+        },
+        {
+          "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+        },
+        {
+          "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+        },
+        {
+          "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+        },
+        {
+          "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Burn an empty position NFT. Argument: id."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+      "name": "Orders (TWAMM long-running orders)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+      "name": "Core (singleton AMM: all pools, positions and balances)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+      "name": "Positions (LP positions as NFTs)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": [
+        {
+          "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+        },
+        {
+          "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+        },
+        {
+          "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+        },
+        {
+          "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+        },
+        {
+          "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Burn an empty position NFT. Argument: id."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+      "name": "Orders (TWAMM long-running orders)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+      "name": "Core (singleton AMM: all pools, positions and balances)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+      "name": "Positions (LP positions as NFTs)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": [
+        {
+          "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+        },
+        {
+          "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+        },
+        {
+          "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+        },
+        {
+          "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+        },
+        {
+          "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Burn an empty position NFT. Argument: id."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+      "name": "Orders (TWAMM long-running orders)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+      "name": "Core (singleton AMM: all pools, positions and balances)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+      "name": "Positions (LP positions as NFTs)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": [
+        {
+          "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+        },
+        {
+          "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+        },
+        {
+          "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+        },
+        {
+          "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+        },
+        {
+          "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+          "kind": "read",
+          "payable": false,
+          "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Burn an empty position NFT. Argument: id."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+      "name": "Orders (TWAMM long-running orders)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [
+    {
+      "name": "add liquidity",
+      "description": "Open a concentrated position in a pool.",
+      "how": "Approve both tokens to Positions, then Positions.mintAndDeposit(poolKey, tickLower, tickUpper, max0, max1, minLiquidity)."
+    },
+    {
+      "name": "remove liquidity",
+      "description": "Close or reduce a position and take its fees.",
+      "how": "Positions.withdraw(id, poolKey, tickLower, tickUpper, liquidity, recipient, true)."
+    }
+  ],
+  "risks": [
+    "Concentrated positions stop earning when the price leaves the range; impermanent loss applies.",
+    "Small new pools (for example stock pairs on Robinhood Chain) can show very high fee APRs on little liquidity."
+  ],
+  "notes": "Core and the shared periphery sit at the same address on every chain Ekubo lists; the Positions and Orders addresses here are the Original generation, canonical on Ethereum, Base, Arbitrum and Robinhood Chain (other chains use the 192-bit ID generation listed on the same page). The Router has a per-deployment address not given for Robinhood Chain.",
+  "sources": [
+    "https://docs.ekubo.org/reference/contracts/evm-v3"
+  ],
+  "researchedAt": "2026-12-01"
+}

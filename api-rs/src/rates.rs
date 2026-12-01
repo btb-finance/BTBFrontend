@@ -11,7 +11,7 @@ use tokio::sync::Mutex;
 const PROJECTS: &[(&str, &str)] = &[
     ("aave-v3", "Aave V3"), ("aave-v4", "Aave V4"), ("compound-v3", "Compound V3"), ("compound-v2", "Compound V2"), ("morpho-blue", "Morpho"),
     ("sparklend", "SparkLend"), ("spark-savings", "Spark Savings"), ("euler-v2", "Euler"), ("fluid-lending", "Fluid"), ("moonwell-lending", "Moonwell"),
-    ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"),
+    ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"), ("jupiter-lend", "Jupiter Lend"),
 ];
 /// project → (name, token, aliases), in the TypeScript file's order.
 const STAKING: &[(&str, &str, &str, &[&str])] = &[
@@ -28,6 +28,19 @@ const STAKING: &[(&str, &str, &str, &[&str])] = &[
     ("frax-ether", "Frax", "sfrxETH", &["sfrxeth", "frxeth"]),
     ("swell-liquid-staking", "Swell", "swETH", &["sweth"]),
     ("stader", "Stader", "ETHx", &["ethx"]),
+    // Solana
+    ("jito-liquid-staking", "Jito", "JitoSOL", &["jitosol", "sol"]),
+    ("binance-staked-sol", "Binance", "BNSOL", &["bnsol", "sol"]),
+    ("jupiter-staked-sol", "Jupiter", "JupSOL", &["jupsol", "sol"]),
+    ("drift-staked-sol", "Drift", "dSOL", &["dsol", "sol"]),
+    ("marinade-liquid-staking", "Marinade", "mSOL", &["msol", "sol"]),
+    ("sanctum-infinity", "Sanctum", "INF", &["inf", "sol"]),
+    ("phantom-sol", "Phantom", "PSOL", &["psol", "sol"]),
+    ("the-vault-liquid-staking", "The Vault", "vSOL", &["vsol", "sol"]),
+    ("jpool", "JPool", "JSOL", &["jsol", "sol"]),
+    ("bybit-staked-sol", "Bybit", "bbSOL", &["bbsol", "sol"]),
+    ("blazestake", "BlazeStake", "bSOL", &["bsol", "sol"]),
+    ("helius-staked-sol", "Helius", "hSOL", &["hsol", "sol"]),
 ];
 const REGISTRY: &[(&str, &str)] = &[("aave-v3", "aave-v3"), ("morpho-blue", "morpho")];
 
@@ -57,7 +70,14 @@ fn r2(v: &Value) -> Value {
 #[derive(Clone, Default)]
 pub struct Feed(Arc<Mutex<Option<(Instant, Arc<Vec<Value>>)>>>);
 
+pub fn project_label(p: &str) -> String {
+    project_name(p).map(String::from).unwrap_or_else(|| p.to_string())
+}
+
 impl Feed {
+    pub async fn rows_pub(&self, http: &reqwest::Client) -> Result<Arc<Vec<Value>>, ToolError> {
+        self.rows(http).await
+    }
     async fn rows(&self, http: &reqwest::Client) -> Result<Arc<Vec<Value>>, ToolError> {
         let mut g = self.0.lock().await;
         if let Some((at, rows)) = g.as_ref() && at.elapsed() < Duration::from_mins(30) {
@@ -186,13 +206,15 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
             "protocol": s.1, "token": s.2,
             "alsoTradesAs": s.3.iter().filter(|x| **x != s.2.to_lowercase()).collect::<Vec<_>>(),
             "stakingApyPct": r2(&p["apy"]), "avg30dApyPct": r2(&p["apyMean30d"]), "tvlUsd": num(js_round(p["tvlUsd"].as_f64().unwrap_or(0.0))),
+            "chain": p["chain"],
+            "howTo": if p["chain"].as_str() == Some("Solana") { format!("build_swap with chain solana from SOL to {} (1% BTB fee; the stake pool's own deposit has none)", s.2) } else { format!("build_swap from ETH to {} (1% BTB fee: about {} months of staking yield; the protocol's own staking page has no fee)", s.2, if p["apy"].as_f64().unwrap_or(0.0) > 0.0 { format!("{:.0}", 12.0 / p["apy"].as_f64().unwrap_or(1.0)) } else { "several".into() }) },
         }))
         .collect();
     Ok(json!({
         "count": staking_rows.len(), "staking": staking_rows,
         "notes": [
             "A pool with one of these tokens (wstETH-WETH, weETH-ETH...) earns the token's staking APY on that half, on top of the pool APR the pool tools show.",
-            "Restaking tokens (ezETH, rsETH, weETH) add restaking risk on top of staking. Source: DefiLlama yields. Not financial advice.",
+            "Restaking tokens (ezETH, rsETH, weETH) add restaking risk on top of staking. Solana liquid staking (JitoSOL, mSOL, INF...) earns SOL staking yield plus MEV tips. Source: DefiLlama yields. Not financial advice.",
         ],
     }))
 }
@@ -214,8 +236,8 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "staking_rates",
-            "title": "ETH staking rates",
-            "description": "What ETH earns staked through each liquid-staking token (Lido stETH/wstETH, ether.fi weETH, Rocket Pool rETH, Coinbase cbETH, Binance wBETH, Kelp, Renzo...), best first, with TVL and the 30-day average. Use it for \"where do I get the best staking APR\" and to add the staking yield to pools that hold these tokens.",
+            "title": "ETH and SOL staking rates",
+            "description": "What ETH and SOL earn staked through each liquid-staking token (ETH: Lido stETH/wstETH, ether.fi weETH, Rocket Pool rETH, Coinbase cbETH, Binance wBETH, Kelp, Renzo...; SOL: Jito JitoSOL, Marinade mSOL, Sanctum INF, Jupiter JupSOL, Binance BNSOL, Drift, Phantom...), best first, token \"sol\" for Solana only, with TVL and the 30-day average. Use it for \"where do I get the best staking APR\" and to add the staking yield to pools that hold these tokens.",
             "inputSchema": { "type": "object", "properties": { "token": { "type": "string", "description": "Only this token or protocol, e.g. \"wstETH\", \"rETH\", \"lido\"." } } },
             "annotations": read,
         }),

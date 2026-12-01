@@ -1,0 +1,262 @@
+{
+  "slug": "merkl",
+  "name": "Merkl",
+  "category": "Incentives",
+  "description": "The rewards layer many protocols use to pay incentives (for example USDG rewards on Uniswap V4 stock pools and Morpho vaults on Robinhood Chain). Agents read live reward campaigns and a wallet's claimable rewards from the Merkl API, then claim through the Distributor.",
+  "website": "https://merkl.xyz",
+  "docs": "https://developers.merkl.xyz",
+  "defillama": "https://defillama.com/protocol/merkl",
+  "chains": [
+    "ethereum",
+    "base",
+    "bsc",
+    "arbitrum",
+    "optimism",
+    "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    },
+    {
+      "chain": "bsc",
+      "chainId": 56,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    },
+    {
+      "chain": "arbitrum",
+      "chainId": 42161,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    },
+    {
+      "chain": "optimism",
+      "chainId": 10,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+      "name": "Distributor (claim rewards)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+      "keyFunctions": [
+        {
+          "signature": "claim(address[],address[],uint256[],bytes32[][])",
+          "kind": "write",
+          "payable": false,
+          "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+        },
+        {
+          "signature": "claimed(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Amount already claimed. Arguments: user, token."
+        },
+        {
+          "signature": "toggleOperator(address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+        },
+        {
+          "signature": "getMerkleRoot()",
+          "kind": "read",
+          "payable": false,
+          "description": "The current rewards Merkle root."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Merkl API v4",
+      "url": "https://api.merkl.xyz/v4",
+      "auth": "none",
+      "use": "GET /opportunities?chainId=&status=LIVE for live campaigns and APRs; GET /users/{address}/rewards?chainId= for claimable amounts and Merkle proofs.",
+      "source": "https://developers.merkl.xyz/integrate-merkl/user-rewards"
+    }
+  ],
+  "actions": [
+    {
+      "name": "claim rewards",
+      "description": "Claim every Merkl reward a wallet has earned on a chain.",
+      "how": "GET api.merkl.xyz/v4/users/{wallet}/rewards?chainId=..., then Distributor.claim([wallet...], tokens, amounts, proofs)."
+    },
+    {
+      "name": "find incentives",
+      "description": "Live reward campaigns and their APR by pool or vault.",
+      "how": "GET api.merkl.xyz/v4/opportunities?chainId=...&status=LIVE."
+    }
+  ],
+  "risks": [
+    "Campaigns end and their budgets change between rounds, so a reward APR can halve overnight (for example the SPY-NVDA pool on Robinhood Chain in November 2026).",
+    "Rewards are paid in the campaign's token, which may differ from the deposit."
+  ],
+  "notes": "The Distributor is at the same address on the vast majority of EVM chains (Merkl's own page); presence on each chain listed here was checked on chain on 2026-12-01.",
+  "sources": [
+    "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "https://developers.merkl.xyz/integrate-merkl/user-rewards"
+  ],
+  "researchedAt": "2026-12-01"
+}

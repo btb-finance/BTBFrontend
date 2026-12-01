@@ -295,9 +295,20 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
     let rev: HashMap<&str, i64> = keys.iter().filter_map(|(c, _)| llama_chain(*c).map(|s| (s, *c))).collect();
     for p in pages.into_iter().flatten() {
         for (k, v) in p["coins"].as_object().into_iter().flatten() {
+            // DefiLlama's own confidence: below 0.5 the price is a guess from a thin pool, so it is left out.
+            if v["confidence"].as_f64().is_some_and(|c| c < 0.5) {
+                continue;
+            }
             if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) && let Some(c) = rev.get(slug) {
                 out.insert((*c, addr.to_lowercase()), price);
             }
+        }
+    }
+    // BTB is in no price feed: priced from a live quote, and its 1:1 tokens with it.
+    let btb: Vec<&(i64, String)> = keys.iter().filter(|(c, a)| *c == 1 && crate::btb::is_btb_family(a)).collect();
+    if !btb.is_empty() && let Some(p) = crate::btb::btb_price(http).await {
+        for k in btb {
+            out.insert((1, k.1.to_lowercase()), p / crate::btb::units_per_btb(&k.1));
         }
     }
     out

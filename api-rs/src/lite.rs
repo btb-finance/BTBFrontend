@@ -133,6 +133,13 @@ pub async fn bridge_status(a: &Map<String, Value>, http: &reqwest::Client) -> Re
         let note = s["message"].as_str().unwrap_or("Not known to the bridge yet: if it was just sent, check again in a minute.");
         return Ok(json!({ "hash": hash, "status": "NOT_FOUND", "note": note }));
     }
+    // LI.FI can answer with a different transfer (e.g. for a made-up hash): only trust it when the hashes match.
+    let src = s["sending"]["txHash"].as_str().unwrap_or("").to_lowercase();
+    let dst = s["receiving"]["txHash"].as_str().unwrap_or("").to_lowercase();
+    let want = hash.to_lowercase();
+    if src != want && dst != want {
+        return Ok(json!({ "hash": hash, "status": "NOT_FOUND", "note": "No cross-chain transfer with this source hash is known to the bridge. If it was just sent, check again in a minute; check it is the source chain hash." }));
+    }
     let amt = |x: &Value| -> Value {
         match (x["amount"].as_str(), x["token"]["symbol"].as_str(), x["token"]["decimals"].as_u64()) {
             (Some(a), Some(sym), Some(d)) => json!(format!("{} {sym}", format_units(a, d as usize))),
@@ -161,10 +168,10 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         json!({
             "name": "quick_token_check",
             "title": "Free token check",
-            "description": "A free basic safety check of any token (GoPlus): honeypot, buy and sell tax, owner can mint or change balances, blacklist, pausable transfers, proxy, verified source, holders. Use it when token_safety has no recent scan; it is not as deep as a btb.finance scan.",
+            "description": "A free basic safety check of any token. EVM (GoPlus): honeypot, buy and sell tax, owner can mint or change balances, blacklist, pausable transfers, proxy, verified source, holders. Solana (chain \"solana\", Jupiter data): mint and freeze authority, top holder share, creator balance, liquidity, organic trading. Use it when token_safety has no recent scan; it is not as deep as a btb.finance scan.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id." },
-                "token": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Token address." }
+                "token": { "type": "string", "description": "Token address (0x...), or on Solana its mint address or symbol." }
             }, "required": ["chain", "token"] },
             "annotations": read,
         }),

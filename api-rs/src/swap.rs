@@ -32,7 +32,7 @@ pub fn native_symbol(chain_id: i64) -> &'static str {
     }
 }
 
-fn ds_chain(chain_id: i64) -> Option<&'static str> {
+pub(crate) fn ds_chain(chain_id: i64) -> Option<&'static str> {
     Some(match chain_id {
         1 => "ethereum", 8453 => "base", 56 => "bsc", 42161 => "arbitrum", 10 => "optimism", 137 => "polygon", 130 => "unichain",
         4663 => "robinhood", 43114 => "avalanche", 59144 => "linea",
@@ -301,7 +301,8 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
     // 1. The swap catalog, by exact symbol, name or address; verified first.
     let list = cat.list(http, chain_id).await;
     let mut exact: Vec<&CatToken> = list.iter().filter(|t| t.address == lower || t.symbol.to_lowercase() == lower || t.name.to_lowercase() == lower).collect();
-    exact.sort_by_key(|t| !t.verified);
+    // Address or exact symbol before a name match, verified before not.
+    exact.sort_by_key(|t| (!(t.address == lower || t.symbol.to_lowercase() == lower), !t.verified));
     if !exact.is_empty() {
         let tokens: Vec<Value> = exact
             .iter()
@@ -479,20 +480,27 @@ pub async fn quote_swap(a: &Map<String, Value>, http: &reqwest::Client, cat: &Ca
         (Some(s), Some(g)) if s != 0.0 && g != 0.0 => Some(crate::pools::js_round((1.0 - g / s) * 1000.0) / 10.0),
         _ => None,
     };
+    // Price impact: what the trade loses against market prices, leaving out the 1% BTB fee. KyberSwap's own
+    // figure is often 0, so it is the fallback only.
+    let impact = match (sell_usd, get_usd) {
+        (Some(s), Some(g)) if s != 0.0 && g != 0.0 => (crate::pools::js_round((1.0 - g / (1.0 - BTB_SWAP_FEE_BPS as f64 / 10_000.0) / s) * 1000.0) / 10.0).max(0.0),
+        _ => q.price_impact,
+    };
     let mut price = Map::new();
     price.insert(in_sym.clone(), in_price.map(|x| json!(x)).unwrap_or(Value::Null));
     price.insert(out_sym.clone(), out_price.map(|x| json!(x)).unwrap_or(Value::Null));
     let mut out = Map::new();
     out.insert("chainId".into(), json!(chain_id));
     out.insert("sell".into(), json!({ "amount": amount, "symbol": in_sym, "usd": r2(sell_usd) }));
-    out.insert("get".into(), json!({ "amount": q.amount_out_formatted, "symbol": out_sym, "usd": r2(get_usd) }));
+    out.insert("get".into(), json!({ "amount": q.amount_out_formatted, "amountExact": crate::lite::format_units(&q.amount_out, out_dec as usize), "symbol": out_sym, "usd": r2(get_usd) }));
     out.insert("rate".into(), json!(format!("1 {in_sym} = {} {out_sym}", locale_sig(q.rate, 6))));
     out.insert("priceUsd".into(), Value::Object(price));
-    out.insert("priceImpactPct".into(), crate::pools::num(q.price_impact));
+    out.insert("priceImpactPct".into(), crate::pools::num(impact));
+    out.insert("btbFeePct".into(), json!(BTB_SWAP_FEE_BPS as f64 / 100.0));
     out.insert("gasUsd".into(), r2(Some(q.gas_usd)));
     out.insert("route".into(), json!(q.route));
-    if let Some(l) = loss.filter(|l| *l > 5.0) {
-        out.insert("warning".into(), json!(format!("About {}% less than the market value of what is sold: the pool is thin for this size. Suggest a smaller amount.", crate::pools::num_text(l))));
+    if impact > 4.0 {
+        out.insert("warning".into(), json!(format!("Price impact {}% (about {}% less than the market value of what is sold, with the 1% fee): the pool is thin for this size. Suggest a smaller amount.", crate::pools::num_text(impact), crate::pools::num_text(loss.unwrap_or(impact)))));
     }
     out.insert("note".into(), json!("After the 1% BTB fee (shared with BTB users every Friday). Quotes move with the market. This is only a price: to swap for a person, call build_swap with their wallet and give them its signLink."));
     out.insert("swapLink".into(), json!(format!("https://btb.finance/swap?chain={chain_id}&from={token_in}&to={token_out}&amount={amount}")));
@@ -515,7 +523,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         json!({
             "name": "find_token",
             "title": "Find a token address",
-            "description": "A token's contract address on one chain, by symbol, name or address, with decimals and USD price: first the swap catalog btb.finance uses (verified tokens first), then any token trading on a DEX (most liquid first). Use it before quoting, swapping or reading a balance; never write a token address from memory. \"ETH\" is the native coin.",
+            "description": "A token's contract address on one chain, by symbol, name or address, with decimals and USD price: first the swap catalog btb.finance uses (verified tokens first), then any token trading on a DEX (most liquid first). Use it before quoting, swapping or reading a balance; never write a token address from memory. \"ETH\" is the native coin. With chain \"solana\" it searches Jupiter's token list (mint addresses, verified first).",
             "inputSchema": { "type": "object", "properties": {
                 "query": { "type": "string", "description": "Symbol, name or address, e.g. \"USDC\", \"ezETH\", \"PONS\"." },
                 "chain": { "type": "string", "description": "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"robinhood\", 8453. Omit to search every main chain at once." }
@@ -525,7 +533,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         json!({
             "name": "quote_swap",
             "title": "Swap quote",
-            "description": "A live quote at the best KyberSwap route, after the 1% BTB fee: what an amount of one token gets of another, both sides in USD, rate, price impact, gas, and a warning when the pool is thin for the size. Read-only; use build_swap to get the transactions, or give the swapLink to a person.",
+            "description": "A live quote at the best KyberSwap route (on Solana, chain \"solana\": Jupiter), after the 1% BTB fee: what an amount of one token gets of another, both sides in USD, rate, price impact, gas, and a warning when the pool is thin for the size. Read-only; use build_swap to get the transactions, or give the swapLink to a person.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id." },
                 "tokenIn": { "type": "string", "description": "Token sold: its address, its symbol on that chain (\"USDC\"), or \"ETH\" for the native coin." },

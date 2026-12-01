@@ -126,7 +126,7 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
                 Some(sim) => {
                     let status = sim["status"].as_str().unwrap_or("");
                     // A later step that reverts only because an earlier approval is not on chain yet is expected.
-                    let waits = status == "skipped" || (status == "reverted" && i > 0);
+                    let waits = status == "skipped";
                     s.insert("dryRun".into(), json!(if status == "passed" { "passed" } else if waits { "after-previous" } else { status }));
                     if let Some(reason) = sim.get("reason").filter(|x| !x.is_null()) {
                         s.insert("dryRunNote".into(), reason.clone());
@@ -143,6 +143,13 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
             Value::Object(s)
         })
         .collect();
+    // Never hand out a link for a transaction that the dry run says will fail.
+    if let Some(bad) = steps.iter().find(|s| s["dryRun"] == "reverted") {
+        let why = bad["dryRunNote"].as_str().unwrap_or("no reason given");
+        r["signLink"] = Value::Null;
+        r["signLinkWithheld"] = json!(format!("No sign link: the dry run of \"{}\" fails ({why}). Fix that first (balance, collateral, debt, amount) and build again.", bad["label"].as_str().unwrap_or("this step")));
+        return r;
+    }
     if let Some((url, _id)) = seal(title, chain_id, wallet, steps) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);

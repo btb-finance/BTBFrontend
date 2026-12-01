@@ -95,7 +95,8 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
             }
         }
     }
-    let pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
+    let mut pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
+    merkl_overlay(http, &mut pools).await;
     let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
     chains.sort();
     chains.dedup();
@@ -117,4 +118,47 @@ pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, ever
             tokio::time::sleep(every).await;
         }
     });
+}
+
+/// Live Merkl incentives (reward APR, reward tokens, daily rewards) on the pools they pay, by pool address or V4 id.
+/// The snapshot does not always carry them, and on chains like Robinhood they are most of the yield.
+async fn merkl_overlay(http: &reqwest::Client, pools: &mut [Pool]) {
+    use std::collections::HashMap;
+    const CHAINS: &[i64] = &[1, 8453, 56, 4663, 42161, 10, 130, 137, 5042];
+    let pages = futures::future::join_all(CHAINS.iter().flat_map(|c| (0..3).map(move |page| (*c, page))).map(|(c, page)| async move {
+        let url = format!("https://api.merkl.xyz/v4/opportunities?chainId={c}&action=POOL&status=LIVE&items=100&page={page}");
+        let rows: Vec<serde_json::Value> = http.get(url).timeout(Duration::from_secs(12)).send().await.ok()?.json().await.ok()?;
+        Some((c, rows))
+    }))
+    .await;
+    let mut by: HashMap<(i64, String), (f64, f64, Vec<String>)> = HashMap::new();
+    for (c, rows) in pages.into_iter().flatten() {
+        for o in rows {
+            let apr = o["apr"].as_f64().unwrap_or(0.0);
+            let Some(id) = o["identifier"].as_str() else { continue };
+            if !(apr > 0.0 && apr.is_finite()) {
+                continue;
+            }
+            let e = by.entry((c, id.to_lowercase())).or_default();
+            e.0 += apr;
+            e.1 += o["dailyRewards"].as_f64().unwrap_or(0.0);
+            for b in o["rewardsRecord"]["breakdowns"].as_array().into_iter().flatten() {
+                if let Some(sym) = b["token"]["symbol"].as_str() && !e.2.iter().any(|x| x == sym) {
+                    e.2.push(sym.to_string());
+                }
+            }
+        }
+    }
+    if by.is_empty() {
+        return;
+    }
+    for p in pools.iter_mut() {
+        let Some(c) = p.chain_id.map(|c| c as i64) else { continue };
+        if let Some((apr, daily, syms)) = by.get(&(c, p.id.to_lowercase())) {
+            p.merkl = Some(crate::pools::Merkl { apr: Some(*apr), reward_symbols: syms.clone(), daily_rewards_usd: Some(*daily) });
+            if p.apy_reward.unwrap_or(0.0) == 0.0 {
+                p.apy_reward = Some(*apr);
+            }
+        }
+    }
 }

@@ -29,10 +29,28 @@ pub fn definitions() -> Vec<Value> {
     more.extend(crate::builders::definitions());
     more.extend(crate::portfolio::definitions(&read));
     more.extend(crate::overview::definitions(&read));
+    more.extend(crate::rwa::definitions(&read));
+    let write = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
+    more.extend(crate::contracts::definitions(&read, &write));
+    more.extend(crate::merkl::definitions(&read, &write));
+    more.extend(crate::lend::definitions(&read, &write));
+    more.push(crate::pendle::definition(&read));
+    more.push(crate::aero::definition(&read));
+    more.push(crate::activity::definition(&read));
+    more.push(json!({ "name": "btb_rewards", "title": "BTB Friday rewards",
+        "description": "BTB's weekly payout: this week's pot (BTB and USD), when it pays (Friday 00:00 UTC), how it works, and past weeks; with a wallet, its XP this week, live share, estimated BTB, and shares waiting to be claimed.",
+        "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } } }, "annotations": read.clone() }));
+    more.push(json!({ "name": "lp_range_sim", "title": "Compare LP range widths",
+        "description": "For one pool, what different range widths would do over a period: fee APR, time in range, expected rebalances, impermanent loss at a typical move and at -50% to +50%, and the net against holding. Answers \"should I use ±2% or ±20%\" and \"how much impermanent loss would I take\". An estimate from the pool's measured data.",
+        "inputSchema": { "type": "object", "properties": {
+            "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\")." }, "chain": { "type": "string" },
+            "amountUsd": { "type": "number", "description": "Default 1000." }, "days": { "type": "number", "description": "Default 30." },
+            "rangesPct": { "type": "array", "items": { "type": "number" }, "description": "Half widths in %, e.g. [2, 5, 20]; 1000 for full range. Default [2, 5, 10, 20, 50, full]." }
+        }, "required": ["pool"] }, "annotations": read.clone() }));
     more.push(json!({
         "name": "build_pump_claim",
         "title": "Claim Pump creator fees (ready to sign)",
-        "description": "For a Pump coin creator's Solana wallet: one unsigned transaction that claims every creator fee waiting for it, from the bonding curve and from PumpSwap (unwrapped to SOL), with the amount, a dry run on Solana, and the transaction to sign. Free: BTB takes no fee on claims. The transaction expires about a minute after it is built. wallet_portfolio shows the fees before claiming.",
+        "description": "For a Pump coin creator's Solana wallet: one unsigned transaction that claims every creator fee waiting for it, from the bonding curve and from PumpSwap (as SOL; kept as wrapped SOL only when the wallet already has a wrapped SOL account), plus its share of coins with a fee split (four per transaction, the biggest first, with what is left reported), with the amount, a dry run on Solana, and the transaction to sign. Free: BTB takes no fee on claims. The transaction expires about a minute after it is built. wallet_portfolio shows the fees before claiming.",
         "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$", "description": "The creator's Solana address." } }, "required": ["wallet"] },
         "annotations": read,
     }));
@@ -110,7 +128,7 @@ pub fn definitions() -> Vec<Value> {
         "title": "One token balance",
         "description": "One wallet's balance of one token on one chain, in a single read (well under a second): token is \"native\" for the gas coin, a symbol (USDC, WETH, BTB) or a contract address. With the USD value when the price is known.",
         "inputSchema": { "type": "object", "properties": {
-            "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+            "wallet": { "type": "string", "description": "0x address, or a Solana address with chain \"solana\"." },
             "chain": { "type": "string", "description": "Chain name or id, e.g. base, ethereum, 42161." },
             "token": { "type": "string", "description": "\"native\", a symbol or a contract address." }
         }, "required": ["wallet", "chain", "token"] },
@@ -257,7 +275,7 @@ pub fn has(name: &str) -> bool {
         "top_pools" | "search_pools" | "chain_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
             | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
-            | "lending_rates" | "staking_rates" | "tx_status"
+            | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "wallet_activity" | "btb_rewards"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
             | "build_swap" | "build_add_liquidity" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
@@ -334,6 +352,19 @@ fn by_desc(a: f64, b: f64) -> std::cmp::Ordering {
 
 pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let snap = ctx.snap;
+    // Solana in the core trading tools, through Jupiter.
+    if opt_str(args, "chain")?.is_some_and(|c| crate::jup::is_solana(&c)) {
+        let s = |k: &str| opt_str(args, k).ok().flatten().unwrap_or_default();
+        match name {
+            "find_token" => return crate::jup::find_token(&s("query"), ctx.http).await,
+            "quote_swap" => return crate::jup::quote(args, ctx.http).await,
+            "build_swap" => return crate::jup::build_swap(args, ctx.http).await,
+            "quick_token_check" => return crate::jup::token_check(&s("token"), ctx.http).await,
+            "token_balance" => return crate::jup::balance(ctx.http, s("wallet").trim(), &s("token")).await,
+            "tx_status" => return crate::jup::tx_status(ctx.http, s("hash").trim()).await,
+            _ => {}
+        }
+    }
     match name {
         "top_pools" => top_pools(args, snap),
         "search_pools" => search_pools(args, snap),
@@ -354,6 +385,16 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             };
             Ok(estimate(p, amount, days))
         }
+        "lp_range_sim" => {
+            let p = pool_arg(args, snap)?;
+            let amount = positive(args, "amountUsd")?.unwrap_or(1000.0);
+            let days = opt_num(args, "days")?.unwrap_or(30.0).clamp(1.0, 365.0);
+            let ranges: Vec<f64> = match args.get("rangesPct").and_then(|v| v.as_array()) {
+                Some(a) => a.iter().filter_map(|x| x.as_f64()).filter(|x| *x > 0.0).take(8).map(|x| if x >= 999.0 { 10.0 } else { x / 100.0 }).collect(),
+                None => vec![0.02, 0.05, 0.1, 0.2, 0.5, 10.0],
+            };
+            Ok(crate::rangesim::simulate(p, amount, days, &ranges))
+        }
         "token_safety" => token_safety(args, ctx).await,
         "lp_plan" => lp_plan(args, snap),
         "add_liquidity_link" => add_liquidity_link(args, snap),
@@ -363,6 +404,21 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "quick_token_check" => crate::lite::quick_token_check(args, ctx.http).await,
         "bridge_status" => crate::lite::bridge_status(args, ctx.http).await,
         "lending_rates" => crate::rates::lending(args, ctx.rates, ctx.http).await,
+        "rwa_tokens" => crate::rwa::rwa_tokens(args),
+        "get_abi" => crate::contracts::get_abi(args, ctx.http).await,
+        "read_contract" => crate::contracts::read_contract(args, ctx.http).await,
+        "build_tx" => crate::contracts::build_tx(args, ctx.http).await,
+        "explain_tx" => crate::contracts::explain_tx(args, ctx.http).await,
+        "merkl_incentives" => crate::merkl::incentives(args, ctx.http).await,
+        "borrow_options" => crate::lend::borrow_options(args, ctx).await,
+        "pendle_markets" => crate::pendle::pendle_markets(args, ctx.http).await,
+        "aero_allocate" => crate::aero::aero_allocate(args, ctx.http).await,
+        "wallet_activity" => crate::activity::wallet_activity(args, ctx.http).await,
+        "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
+        "loan_health" => crate::lend::loan_health(args, ctx).await,
+        "build_borrow" => crate::lend::build_borrow(args, ctx).await,
+        "build_repay" => crate::lend::build_repay(args, ctx).await,
+        "build_merkl_claim" => crate::merkl::build_claim(args, ctx.http).await,
         "staking_rates" => crate::rates::staking_rates(args, ctx.rates, ctx.http).await,
         "tx_status" => crate::txstatus::tx_status(args, ctx.http, ctx.catalog).await,
         "find_token" => crate::swap::find_token(args, ctx.http, ctx.tokens).await,
@@ -493,6 +549,12 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
                 return crate::tokens::token_balance(ctx.http, &w, chain, &token).await.map_err(ToolError);
             }
             let search = opt_str(args, "search")?;
+            // Internal: the quick first read of a new wallet (main chains only), from the wallet cache.
+            if args.get("_mainChains").and_then(|v| v.as_bool()) == Some(true) {
+                let mut v = crate::tokens::wallet_tokens_on(ctx.http, &w, crate::tokens::MAIN_CHAINS.to_vec(), None, 0.01, false).await;
+                v["note"] = json!("Balances on the main chains (Ethereum, Base, Arbitrum, Optimism, BNB Chain, Polygon, Robinhood Chain, Unichain), read first so the answer is quick.");
+                return Ok(v);
+            }
             Ok(crate::tokens::wallet_tokens(ctx.http, &w, chain, search.as_deref(), opt_num(args, "minUsd")?.unwrap_or(0.0), false).await)
         }
         "build_btb" => {
@@ -546,9 +608,19 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
         .map(|p| (p, pool_risk(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
+    // Ranking by volume leaves out likely wash trading: it is the volume that is fake.
+    let before = rows.len();
+    if sort == "volume" {
+        rows.retain(|(_, r)| !r.reasons.iter().any(|x| x.contains("wash")));
+    }
+    let washed = before - rows.len();
     rows.sort_by(|x, y| by_desc(key(x.0), key(y.0)));
     rows.truncate(n);
-    Ok(json!({ "updatedAt": updated(snap), "count": rows.len(), "pools": rows.iter().map(|(p, r)| brief(p, r)).collect::<Vec<_>>() }))
+    let mut out = json!({ "updatedAt": updated(snap), "count": rows.len(), "pools": rows.iter().map(|(p, r)| brief(p, r)).collect::<Vec<_>>() });
+    if washed > 0 {
+        out["note"] = json!(format!("{washed} pool(s) with likely wash or bot volume (many times their TVL a day, often at a near-zero fee) are left out of this volume ranking."));
+    }
+    Ok(out)
 }
 
 fn search_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
@@ -853,7 +925,16 @@ fn lp_plan(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> 
     };
     let per = amount / n;
     let mut rows = filtered(snap, chain.as_deref(), worst, f64::max(250_000.0, per * 50.0), stable_only);
-    rows.sort_by(|x, y| by_desc(headline_apr(x.0) * x.1.score as f64, headline_apr(y.0) * y.1.score as f64));
+    // A plan is for money meant to stay: APRs that cannot last, pools that lost to holding, and pools whose fees could
+    // not pay the APR are left out; the rest rank by APR (counted at most at what the fees can pay) times safety.
+    rows.retain(|(p, _)| {
+        let apr = headline_apr(p);
+        let fee_apr = p.fees_24h_usd.map(|f| f * 365.0 / p.tvl().max(1.0) * 100.0);
+        apr > 0.0 && apr <= 150.0 && p.range_yield.as_ref().and_then(|r| r.net_pct).is_none_or(|n| n >= 0.0) && fee_apr.is_none_or(|f| f >= 1.0)
+    });
+    // Ranked on the full-range fee APR: what the money earns without anyone resetting a range.
+    let key = |p: &Pool, r: &Risk| crate::rangesim::passive_apr(p) * r.score as f64;
+    rows.sort_by(|x, y| by_desc(key(x.0, &x.1), key(y.0, &y.1)));
     let mut seen = std::collections::HashSet::new();
     let picks: Vec<(&Pool, Risk)> = rows
         .into_iter()
@@ -873,7 +954,17 @@ fn lp_plan(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> 
         .map(|(p, r)| {
             let mut b = brief(p, r);
             b["allocateUsd"] = num(round2(each));
-            b["yearlyEarnUsdAtApr"] = num(round2(each * headline_apr(p) / 100.0));
+            // Never more than about half of all the fees the pool earns: a deposit cannot take the whole pool's income.
+            let passive = crate::rangesim::passive_apr(p);
+            b["passiveAprPct"] = num(round2(passive));
+            b["activeAprNote"] = json!(format!("aprPct ({}%) is what a ±5% range earned while kept in range: it needs resetting whenever the price leaves it. passiveAprPct is a ±20% range left alone for a year (lp_range_sim compares widths).", crate::pools::num_text(round2(headline_apr(p)))));
+            let at_apr = each * passive / 100.0;
+            let cap = p.fees_24h_usd.map(|f| f * 365.0 * 0.5);
+            let yearly = cap.map_or(at_apr, |c| at_apr.min(c));
+            b["yearlyEarnUsdAtApr"] = num(round2(yearly));
+            if yearly < at_apr {
+                b["earnNote"] = json!(format!("Capped: the APR would mean ${} a year, more than half of all the fees this pool earns (${} a year).", crate::pools::num_text(round2(at_apr)), crate::pools::num_text(round2(p.fees_24h_usd.unwrap_or(0.0) * 365.0))));
+            }
             b["autoManage"] = match rebalance_usd(chain_id_of(p)) {
                 Some(usd) => json!({ "available": true, "checkBtbPerDayHourly": 24, "rebalanceUsd": num(usd) }),
                 None => json!({ "available": false }),
@@ -882,13 +973,16 @@ fn lp_plan(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> 
         })
         .collect();
     let yearly: f64 = rows.iter().map(|r| r["yearlyEarnUsdAtApr"].as_f64().unwrap_or(0.0)).sum();
+    let managed = rows.iter().filter(|r| r["autoManage"]["available"] == true).count();
+    let ethereum = rows.iter().any(|r| r["chain"].as_str() == Some("Ethereum"));
     Ok(json!({
         "amountUsd": num(amount), "pools": rows,
         "blendedAprPct": num(round2((yearly / amount) * 100.0)), "yearlyEarnUsdAtApr": num(round2(yearly)),
         "nextSteps": [
-            "Open each pool link and add liquidity with your own wallet (btb.finance shows the range and the transactions before you sign).",
-            "Then turn on auto-management for each position (auto_manage_setup explains costs) so the range is reset when price leaves it.",
+            "Build each deposit with build_zap_liquidity (from one token) or build_add_liquidity, and sign the link.",
+            if managed == rows.len() { "Then turn on auto-management for each position (auto_manage_setup gives the cost) so the range is reset when the price leaves it.".to_string() } else if managed > 0 { format!("Auto-management is available for {managed} of these pools (see autoManage); the others need resetting by hand when the price leaves the range.") } else { "Auto-management is not available for these pools: the range has to be reset by hand when the price leaves it, or use a wide range (lp_range_sim compares widths).".to_string() },
         ],
+        "costs": if ethereum { "Ethereum gas: each deposit, rebalance and withdrawal costs a few dollars or more, which matters below a few thousand dollars per pool." } else { "Gas on these chains is usually cents." },
         "disclaimer": "Estimates from current APRs, which change. Not financial advice.",
     }))
 }

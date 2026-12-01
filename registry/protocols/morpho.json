@@ -14,7 +14,8 @@
     "polygon",
     "unichain",
     "avalanche",
-    "bnb"
+    "bnb",
+    "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "both",
@@ -868,6 +869,245 @@
       "proxy": null,
       "source": "https://docs.morpho.org/developers/contracts/addresses",
       "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x9D53d5E3bd5E8d4Cbfa6DB1ca238AEA02E651010",
+      "name": "Morpho (Morpho Blue singleton, variable-rate markets)",
+      "role": "pool",
+      "proxy": false,
+      "source": "https://docs.morpho.org/get-started/resources/addresses",
+      "keyFunctions": [
+        {
+          "signature": "supply((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Lend the loan token to one market: (marketParams, assets, shares, onBehalf, data). Set exactly one of assets/shares (other 0); data = empty bytes (non-empty triggers an onMorphoSupply callback). approve(Morpho, assets) on the loan token first. MarketParams = (loanToken, collateralToken, oracle, irm, lltv); lltv scaled by 1e18 (e.g. 860000000000000000 = 86%). Get it from idToMarketParams(marketId) or the Read API."
+        },
+        {
+          "signature": "withdraw((address,address,address,address,uint256),uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw lent assets: (marketParams, assets, shares, onBehalf, receiver). One of assets/shares non-zero; to exit fully pass shares = position(id,user).supplyShares. Reverts if the market lacks liquidity (utilisation 100%). Caller must be onBehalf or authorized by it."
+        },
+        {
+          "signature": "supplyCollateral((address,address,address,address,uint256),uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit collateral (not lent out, earns no interest): (marketParams, assets, onBehalf, data=empty). approve(Morpho) on the collateral token first."
+        },
+        {
+          "signature": "borrow((address,address,address,address,uint256),uint256,uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow the loan token: (marketParams, assets, shares, onBehalf, receiver). Position LTV must stay below the market's LLTV (collateral valued with the market oracle). Caller must be onBehalf or authorized (setAuthorization)."
+        },
+        {
+          "signature": "repay((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay debt: (marketParams, assets, shares, onBehalf, data=empty). To repay fully pass shares = position(id,user).borrowShares (assets would leave dust as interest accrues). approve(Morpho) on the loan token first; anyone can repay for anyone."
+        },
+        {
+          "signature": "withdrawCollateral((address,address,address,address,uint256),uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw collateral: (marketParams, assets, onBehalf, receiver). Reverts if the position would become unhealthy."
+        },
+        {
+          "signature": "position(bytes32,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "(marketId, user) -> (supplyShares, borrowShares, collateral). Collateral in token units; convert shares to assets with market(): assets = shares * (totalAssets + 1) / (totalShares + 1e6) (round up for borrow)."
+        },
+        {
+          "signature": "market(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "marketId -> (totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee). Values exclude interest accrued since lastUpdate; call accrueInterest or use the Read API for live numbers."
+        },
+        {
+          "signature": "idToMarketParams(bytes32)",
+          "kind": "read",
+          "payable": false,
+          "description": "marketId -> (loanToken, collateralToken, oracle, irm, lltv). marketId = keccak256(abi.encode(marketParams))."
+        },
+        {
+          "signature": "setAuthorization(address,bool)",
+          "kind": "write",
+          "payable": false,
+          "description": "Let another address (e.g. a bundler or manager contract) manage your positions: borrow / withdraw / withdrawCollateral on your behalf. Revoke with false."
+        },
+        {
+          "signature": "isAuthorized(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "(authorizer, authorized) -> bool."
+        },
+        {
+          "signature": "accrueInterest((address,address,address,address,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Accrue interest on a market so market()/position() reads are up to date."
+        },
+        {
+          "signature": "liquidate((address,address,address,address,uint256),address,uint256,uint256,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Liquidate an unhealthy borrower (LTV > LLTV): (marketParams, borrower, seizedAssets, repaidShares, data). Set one of seizedAssets/repaidShares. Liquidation incentive depends on LLTV (max 15%)."
+        },
+        {
+          "signature": "flashLoan(address,uint256,bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Free flash loan of any token Morpho holds: (token, assets, data); caller must implement onMorphoFlashLoan and approve repayment."
+        },
+        {
+          "signature": "createMarket((address,address,address,address,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Permissionless market creation with a governance-enabled IRM and LLTV. Markets are immutable once created."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x2BD3d5965B26B51814AC95127B2b80dD6CcC0fa1",
+      "name": "AdaptiveCurveIrm (governance-approved interest rate model)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.morpho.org/get-started/resources/addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x0FBad98595b0186dA120E41f77C102beb49f803c",
+      "name": "VaultV2Factory (Morpho Vault V2)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.morpho.org/get-started/resources/addresses",
+      "keyFunctions": [
+        {
+          "signature": "createVaultV2(address,address,bytes32)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a Morpho Vault V2: (owner, asset, salt). For curators."
+        },
+        {
+          "signature": "isVaultV2(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "True if the address is a Vault V2 deployed by this factory. Verify a vault with this before depositing."
+        },
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "[Called on a Vault V2, not on the factory] ERC-4626 deposit: (assets, onBehalf). approve(vault) first. Reverts if a gate blocks the caller."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "[On a Vault V2] Withdraw an exact asset amount: (assets, receiver, onBehalf). Served from idle assets and the liquidity adapter; reverts if not enough liquidity (use forceDeallocate or VaultExitBundlesV1)."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "[On a Vault V2] Burn shares: (shares, receiver, onBehalf)."
+        },
+        {
+          "signature": "previewRedeem(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "[On a Vault V2] Assets returned for shares now. Note: Vault V2 maxDeposit/maxMint/maxWithdraw/maxRedeem always return 0 by design (gates make them unpredictable), so do not use them to size withdrawals; use previewRedeem and the Read API's withdrawable_assets."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "[On a Vault V2] Total assets under management."
+        },
+        {
+          "signature": "forceDeallocate(address,bytes,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "[On a Vault V2] Non-custodial exit: (adapter, data, assets, onBehalf) pulls assets out of an adapter into idle so they can be withdrawn, paying the adapter's forceDeallocatePenalty in shares."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xCe5c1aFa115fF8b1D6913509bfc79D9AE08CC857",
+      "name": "Blue Public Allocator (moves vault liquidity between markets on demand)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.morpho.org/get-started/resources/addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xBeEff033F34C046626B8D0A041844C5d1A5409dd",
+      "name": "Steakhouse USDG vault (Vault V2, curated by Steakhouse Financial)",
+      "role": "vault",
+      "proxy": false,
+      "source": "https://api.morpho.org/graphql",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit USDG and receive vault shares. Arguments: assets (USDG, 6 decimals), onBehalf (who receives the shares). Approve the vault for USDG first."
+        },
+        {
+          "signature": "withdraw(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw an exact amount of USDG. Arguments: assets, receiver, onBehalf (share owner)."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Redeem shares for USDG. Arguments: shares, receiver, onBehalf (share owner)."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Vault shares an account holds."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "USDG a number of shares is worth now."
+        },
+        {
+          "signature": "previewDeposit(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Shares a deposit of this many USDG would mint."
+        },
+        {
+          "signature": "maxWithdraw(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Most USDG an account can withdraw right now (limited by liquidity)."
+        },
+        {
+          "signature": "totalAssets()",
+          "kind": "read",
+          "payable": false,
+          "description": "USDG managed by the vault."
+        }
+      ]
     }
   ],
   "offchainApis": [
@@ -940,38 +1180,40 @@
     "Counterparty risk on assets: centralised loan or collateral tokens can be frozen or blacklisted by their issuer.",
     "Smart-contract risk: Morpho Blue and the vault contracts are immutable (no admin upgrade); governance (MORPHO holders) can only enable new IRMs/LLTVs and set a fee switch (capped at 25% of interest). Bundler3 and its adapters are deprecated in favour of Bundles; existing deployments stay live but the Morpho app no longer uses them."
   ],
-  "notes": "Slug: DefiLlama lists Morpho as a parent protocol (api.llama.fi/protocol/morpho) whose main child is 'Morpho Blue' (slug morpho-blue), plus Morpho Midnight and the retired Morpho Optimizers; this file covers the Morpho family. All addresses are from the official docs page https://docs.morpho.org/developers/contracts/addresses (raw markdown at https://docs.morpho.org/developers/contracts/addresses.md) and every one was checked to have contract code (eth_getCode). The Morpho Blue singleton is 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb only on Ethereum and Base; on other chains it has a different address (listed). keyFunctions are given once on the Ethereum entries; same-named contracts elsewhere share the interface. Vault ERC-4626 functions are shown on the factory entries, marked '[On a Vault ...]', because individual vaults are not listed: find them with the Read API (/v0/vaults-v1, /v0/vaults-v2) and verify with isMetaMorpho / isVaultV2. Morpho is on about 40 chains (HyperEVM, Katana, Monad, Sonic, World Chain, Plasma, Sei, Stable, Tempo, Robinhood Chain, etc.); those, plus ChainlinkOracleV2 factories, MorphoRegistry, Vault V2 adapter factories, Universal Rewards Distributors, Bundler3 migration/Paraswap adapters, MidnightBundles, Midnight ratifiers/periphery and the legacy Morpho Optimizers, are on the addresses page but not listed here. The Vault V1 PublicAllocator is intentionally omitted: the docs say retired Vault V1 allocator addresses are left out and integrators should use the Vault V2 Blue Public Allocator. Midnight (fixed-rate, fixed-term order-book markets) is listed on Ethereum and Base without keyFunctions because its interface (offers, ratifiers, callbacks) is complex; use MidnightBundlesV2 and the Midnight docs (https://docs.morpho.org/developers/midnight/resources/all). Legacy MORPHO 0x9994E35Db50125E0DF82e4c2dde62496CE330999 is not transferable; only wrapped MORPHO is. Signatures come from Sourcify full/partial matches (Morpho, factories, Public Allocator, Bundles, MORPHO implementation) and morpho-org GitHub sources (vault-v2 IVaultV2/IERC4626, VaultV2.sol, metamorpho IMetaMorpho). No dated security incidents are included because none were found on an official Morpho page during research.",
+  "notes": "Slug: DefiLlama lists Morpho as a parent protocol (api.llama.fi/protocol/morpho) whose main child is 'Morpho Blue' (slug morpho-blue), plus Morpho Midnight and the retired Morpho Optimizers; this file covers the Morpho family. All addresses are from the official docs page https://docs.morpho.org/developers/contracts/addresses (raw markdown at https://docs.morpho.org/developers/contracts/addresses.md) and every one was checked to have contract code (eth_getCode). The Morpho Blue singleton is 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb only on Ethereum and Base; on other chains it has a different address (listed). keyFunctions are given once on the Ethereum entries; same-named contracts elsewhere share the interface. Vault ERC-4626 functions are shown on the factory entries, marked '[On a Vault ...]', because individual vaults are not listed: find them with the Read API (/v0/vaults-v1, /v0/vaults-v2) and verify with isMetaMorpho / isVaultV2. Morpho is on about 40 chains (HyperEVM, Katana, Monad, Sonic, World Chain, Plasma, Sei, Stable, Tempo, Robinhood Chain, etc.); those, plus ChainlinkOracleV2 factories, MorphoRegistry, Vault V2 adapter factories, Universal Rewards Distributors, Bundler3 migration/Paraswap adapters, MidnightBundles, Midnight ratifiers/periphery and the legacy Morpho Optimizers, are on the addresses page but not listed here. The Vault V1 PublicAllocator is intentionally omitted: the docs say retired Vault V1 allocator addresses are left out and integrators should use the Vault V2 Blue Public Allocator. Midnight (fixed-rate, fixed-term order-book markets) is listed on Ethereum and Base without keyFunctions because its interface (offers, ratifiers, callbacks) is complex; use MidnightBundlesV2 and the Midnight docs (https://docs.morpho.org/developers/midnight/resources/all). Legacy MORPHO 0x9994E35Db50125E0DF82e4c2dde62496CE330999 is not transferable; only wrapped MORPHO is. Signatures come from Sourcify full/partial matches (Morpho, factories, Public Allocator, Bundles, MORPHO implementation) and morpho-org GitHub sources (vault-v2 IVaultV2/IERC4626, VaultV2.sol, metamorpho IMetaMorpho). No dated security incidents are included because none were found on an official Morpho page during research. Robinhood Chain: Morpho Blue and Vault V2 are live there; the largest vault is Steakhouse USDG (about $575M on 2026-12-01). Its advertised rate adds Merkl USDG rewards for Robinhood users on top of the vault rate; the vault itself pays the base rate.",
   "sources": [
-    "https://defillama.com/protocol/morpho",
     "https://api.llama.fi/protocol/morpho",
     "https://api.llama.fi/protocol/morpho-blue",
-    "https://docs.morpho.org/llms.txt",
-    "https://docs.morpho.org/developers/contracts/addresses",
-    "https://docs.morpho.org/developers/contracts/addresses.md",
-    "https://docs.morpho.org/developers/contracts/bundles",
-    "https://docs.morpho.org/learn/concepts/bundles",
-    "https://docs.morpho.org/developers/contracts/blue-public-allocator",
+    "https://api.morpho.org/graphql",
+    "https://defillama.com/protocol/morpho",
     "https://docs.morpho.org/api",
     "https://docs.morpho.org/developers/api/migrate-from-graphql",
-    "https://docs.morpho.org/learn/resources/risks",
+    "https://docs.morpho.org/developers/contracts/addresses",
+    "https://docs.morpho.org/developers/contracts/addresses.md",
+    "https://docs.morpho.org/developers/contracts/blue-public-allocator",
+    "https://docs.morpho.org/developers/contracts/bundles",
+    "https://docs.morpho.org/get-started/resources/addresses",
     "https://docs.morpho.org/learn/concepts/blue",
-    "https://docs.morpho.org/learn/governance/organization",
-    "https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/ConstantsLib.sol",
+    "https://docs.morpho.org/learn/concepts/bundles",
     "https://docs.morpho.org/learn/concepts/vault-v2",
     "https://docs.morpho.org/learn/governance/morpho-token",
-    "https://sourcify.dev/server/v2/contract/1/0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
-    "https://sourcify.dev/server/v2/contract/1/0x1897A8997241C1cD4bD0698647e4EB7213535c24",
-    "https://sourcify.dev/server/v2/contract/1/0xA1D94F746dEfa1928926b84fB2596c06926C0405",
-    "https://sourcify.dev/server/v2/contract/1/0x00b8e1509398ED692C3F326CbAf1694F9A881e27",
-    "https://sourcify.dev/server/v2/contract/1/0x38B0C12AB81976e9417D4ebfe2A34DB6DF22e6AD",
-    "https://sourcify.dev/server/v2/contract/1/0x02912516d49dE997db75B9D7858faAE59209650B",
-    "https://sourcify.dev/server/v2/contract/1/0xaf85aF286637A033BE7d59ED8cC566afa3309B02",
-    "https://sourcify.dev/server/v2/contract/1/0x9D03bb2092270648d7480049d0E58d2FcF0E5123",
-    "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IVaultV2.sol",
-    "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IERC4626.sol",
+    "https://docs.morpho.org/learn/governance/organization",
+    "https://docs.morpho.org/learn/resources/risks",
+    "https://docs.morpho.org/llms.txt",
+    "https://github.com/morpho-org/metamorpho/blob/main/src/interfaces/IMetaMorpho.sol",
+    "https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/ConstantsLib.sol",
     "https://github.com/morpho-org/vault-v2/blob/main/src/VaultV2.sol",
     "https://github.com/morpho-org/vault-v2/blob/main/src/VaultV2Factory.sol",
-    "https://github.com/morpho-org/metamorpho/blob/main/src/interfaces/IMetaMorpho.sol"
+    "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IERC4626.sol",
+    "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IVaultV2.sol",
+    "https://sourcify.dev/server/v2/contract/1/0x00b8e1509398ED692C3F326CbAf1694F9A881e27",
+    "https://sourcify.dev/server/v2/contract/1/0x02912516d49dE997db75B9D7858faAE59209650B",
+    "https://sourcify.dev/server/v2/contract/1/0x1897A8997241C1cD4bD0698647e4EB7213535c24",
+    "https://sourcify.dev/server/v2/contract/1/0x38B0C12AB81976e9417D4ebfe2A34DB6DF22e6AD",
+    "https://sourcify.dev/server/v2/contract/1/0x9D03bb2092270648d7480049d0E58d2FcF0E5123",
+    "https://sourcify.dev/server/v2/contract/1/0xA1D94F746dEfa1928926b84fB2596c06926C0405",
+    "https://sourcify.dev/server/v2/contract/1/0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
+    "https://sourcify.dev/server/v2/contract/1/0xaf85aF286637A033BE7d59ED8cC566afa3309B02"
   ],
-  "researchedAt": "2026-11-25"
+  "researchedAt": "2026-12-01"
 }

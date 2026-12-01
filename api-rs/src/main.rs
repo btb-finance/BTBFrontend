@@ -9,7 +9,10 @@
 //!   GET  /api/v1/...         REST, same paths and answers as https://btb.finance/api/v1
 //!   GET  /health
 
+mod activity;
+mod aero;
 mod builders;
+mod contracts;
 mod extra;
 mod indexers;
 mod overview;
@@ -23,14 +26,26 @@ mod positions;
 mod tokens;
 mod launchpads;
 mod pumpmeta;
+mod lend;
+mod jup;
 mod lite;
+mod merkl;
+mod liquidity;
+mod pendle;
 mod pools;
+mod rangesim;
 mod rates;
 mod registry;
 mod snapshot;
 mod store;
+mod rwa;
 mod signlink;
+mod sim;
 mod stats;
+mod walletcache;
+mod x402;
+mod accounts;
+mod backup;
 mod web;
 mod swap;
 mod tools;
@@ -49,7 +64,7 @@ use serde_json::{json, Map, Value};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 
-const INSTRUCTIONS: &str = "BTB Finance: live liquidity pools across Base, Ethereum, BNB Chain, Robinhood Chain and more, with a risk grade (A best .. E worst) per pool, token tools, wallet reads, a registry of DeFi protocols and unsigned transaction builders. This server never signs. Not financial advice.";
+const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. This server never signs. Not financial advice.";
 
 #[derive(Clone)]
 struct App {
@@ -113,6 +128,12 @@ fn main() {
 
 async fn run() {
     tracing_subscriber::fmt().with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into())).init();
+    // The same image runs as the backup receiver (a second Flux app) with BTB_MODE=backup.
+    if std::env::var("BTB_MODE").is_ok_and(|m| m == "backup") {
+        let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+        backup::serve_receiver(port).await;
+        return;
+    }
     let convex = std::env::var("CONVEX_URL").unwrap_or_else(|_| "https://grateful-oyster-780.convex.cloud".into());
     let upstream = std::env::var("UPSTREAM_URL").unwrap_or_else(|_| "https://btb.finance".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
@@ -131,6 +152,10 @@ async fn run() {
         });
     }
     snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
+    walletcache::keep_warm(app.clone());
+    accounts::init(&app.index.db).await;
+    backup::start(http.clone(), app.index.db.clone());
+    rwa::load_saved();
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
@@ -141,6 +166,7 @@ async fn run() {
         indexers::every("llama", Duration::from_hours(1), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
         // The Discover pool pipeline moving off Convex, in shadow (src/poolsync.rs): built hourly, compared, not served.
         let (h, cv) = (http.clone(), app.convex.clone());
+        indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
         indexers::every("poolsync", Duration::from_hours(6), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
     }
 
@@ -151,6 +177,13 @@ async fn run() {
         .route("/api/mcp", post(mcp).get(mcp_get))
         .route("/api/v1", get(api_index))
         .route("/api/v1/stats", get(|| async { json_response(StatusCode::OK, &stats::report()) }))
+        .route("/api/v1/auth/message", get(accounts::http_message))
+        .route("/api/v1/auth/verify", axum::routing::post(accounts::http_verify))
+        .route("/api/v1/auth/logout", axum::routing::post(accounts::http_logout))
+        .route("/api/v1/account", get(accounts::http_account))
+        .route("/api/v1/account/key", axum::routing::post(accounts::http_new_key))
+        .route("/api/v1/account/topup", axum::routing::post(accounts::http_topup))
+        .route("/api/v1/pricing", get(|State(app): State<App>| async move { json_response(StatusCode::OK, &x402::pricing_json(&app.http).await) }))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
@@ -185,6 +218,20 @@ fn rest_error(status: StatusCode, code: &str, message: &str) -> Response {
 
 async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
     app.snap.read().await.clone()
+}
+
+/// Every Rust tool call goes through here (MCP, REST, the web app): wallet reads come from the hourly cache.
+pub(crate) async fn run_tool(app: &App, name: &str, args: &Map<String, Value>) -> Result<Value, tools::ToolError> {
+    if walletcache::TOOLS.contains(&name) {
+        return walletcache::get(app, name, args).await;
+    }
+    run_tool_now(app, name, args).await
+}
+
+/// A tool call without the wallet cache.
+pub(crate) async fn run_tool_now(app: &App, name: &str, args: &Map<String, Value>) -> Result<Value, tools::ToolError> {
+    let snap = snapshot_now(app).await.ok_or_else(|| tools::ToolError("The pool snapshot is still loading. Retry in a few seconds.".into()))?;
+    tools::call(name, args, &tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed }).await
 }
 
 /// The Rust pool pipeline (shadow) against the live Convex snapshot.
@@ -288,12 +335,11 @@ fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -
 }
 
 async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, ua: &str) -> Response {
-    let Some(snap) = snapshot_now(app).await else {
+    if snapshot_now(app).await.is_none() {
         return rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool snapshot is still loading. Retry in a few seconds.");
-    };
-    let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+    }
     let started = std::time::Instant::now();
-    let result = tools::call(tool, &args, &ctx).await;
+    let result = run_tool(app, tool, &args).await;
     stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, result.is_ok(), started);
     match result {
         Ok(v) => json_response(StatusCode::OK, &v),
@@ -328,6 +374,57 @@ fn has_api_key(h: &HeaderMap, q: &HashMap<String, String>) -> bool {
     h.contains_key("authorization") || h.contains_key("x-api-key") || q.contains_key("api_key")
 }
 
+const KEY_PER_MINUTE: u32 = 120;
+
+/// The API key a request carries: x-api-key, Authorization: Bearer, or ?api_key=.
+fn api_key_of(h: &HeaderMap, q: &HashMap<String, String>) -> Option<String> {
+    h.get("x-api-key").and_then(|v| v.to_str().ok()).map(String::from)
+        .or_else(|| h.get("authorization").and_then(|v| v.to_str().ok()).and_then(|a| a.strip_prefix("Bearer ").map(String::from)))
+        .or_else(|| q.get("api_key").cloned())
+        .map(|k| k.trim().to_string())
+}
+
+/// Counts one call against a per minute limit for `id`; Err(seconds to wait) when over it.
+fn take_limited(app: &App, id: &str, limit: u32) -> Result<(u32, u64), u64> {
+    let now = minute_now();
+    let mut m = app.limits.lock().map_err(|_| 1u64)?;
+    let e = m.entry(id.to_string()).or_insert((now, 0));
+    if e.0 != now {
+        *e = (now, 0);
+    }
+    if e.1 >= limit {
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        return Err(60 - secs % 60);
+    }
+    e.1 += 1;
+    Ok((limit - e.1, (now + 1) * 60))
+}
+
+/// A call with a BTB Data key (btb_...): paid from the balance when it covers the price (no rate limit), else free at
+/// the key's rate limit, then 402 with the ways to pay.
+async fn rest_keyed(app: App, key: &str, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, ua: &str) -> Response {
+    q.remove("api_key");
+    let Some(acct) = accounts::get_by_key(&app, key).await else {
+        return rest_error(StatusCode::UNAUTHORIZED, "bad_key", "Unknown API key. Sign in at /account to see or make yours.");
+    };
+    let cost = (x402::price(tool) * 1_000_000.0).round() as i64;
+    let paid = cost > 0 && acct.balance >= cost;
+    if !paid && let Err(wait) = take_limited(&app, &format!("key:{}", acct.wallet), KEY_PER_MINUTE) {
+        let mut r = x402::payment_required(&app.http, tool, url, &format!("Your key's free limit of {KEY_PER_MINUTE} calls a minute is reached and its balance is empty: top up at /account, retry in {wait}s, or pay for this call with x402.")).await;
+        r.headers_mut().insert("retry-after", wait.into());
+        return r;
+    }
+    let mut r = rest_inner(app.clone(), tool, rename, path, q, body, ua).await;
+    if r.status().is_success() {
+        let charged = accounts::charge(&app.index.db, &acct.wallet, tool, if paid { cost } else { 0 }).await;
+        let left = acct.balance - if charged { cost } else { 0 };
+        if let Ok(v) = format!("{:.6}", left as f64 / 1e6).parse() {
+            r.headers_mut().insert("x-btb-balance-usd", v);
+        }
+    }
+    r
+}
+
 /// Counts one anonymous call; Err(seconds to wait) once the IP is over its minute's limit.
 fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
     let now = minute_now();
@@ -348,11 +445,36 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 /// Calls with an API key go to btb.finance, where keys live (Convex), so this server holds no secrets.
 async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, method: axum::http::Method, uri: axum::http::Uri) -> Response {
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_")) {
+        let url = format!("{}{}", base_url(&headers), uri.path().to_string());
+        return rest_keyed(app, &key, tool, rename, path, q, body, &url, &ua).await;
+    }
     if has_api_key(&headers, &q) {
         return forward_rest(State(app), method, uri, headers, body.unwrap_or_default()).await;
     }
+    let url = format!("{}{}", base_url(&headers), uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
+    // Paid with x402: no rate limit; charged only when the tool answered.
+    if let Some(payment) = x402::payment_of(&headers) && x402::price(tool) > 0.0 {
+        let verified = match x402::verify(&app.http, tool, &url, &payment).await {
+            Ok(v) => v,
+            Err(e) => return x402::payment_required(&app.http, tool, &url, &e).await,
+        };
+        let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &ua).await;
+        if r.status().is_success() {
+            match x402::settle(&app.http, &verified).await {
+                Ok(s) => x402::attach_settlement(&mut r, &s),
+                Err(e) => return x402::payment_required(&app.http, tool, &url, &e).await,
+            }
+        }
+        return r;
+    }
     let (remaining, reset) = match take_anon(&app, &client_ip(&headers)) {
         Ok(x) => x,
+        Err(wait) if x402::price(tool) > 0.0 => {
+            let mut r = x402::payment_required(&app.http, tool, &url, &format!("Free limit of {ANON_PER_MINUTE} calls a minute reached: retry in {wait}s for free, pay for this call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use a key (POST /api/v1/keys).")).await;
+            r.headers_mut().insert("retry-after", wait.into());
+            return r;
+        }
         Err(wait) => {
             let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Limit of {ANON_PER_MINUTE} calls a minute reached. Retry in {wait}s, or get a free key (POST /api/v1/keys) for 120 a minute."));
             r.headers_mut().insert("retry-after", wait.into());
@@ -419,7 +541,7 @@ fn rest_catalog(base: &str) -> Value {
 }
 
 /// This server's public address as the request names it (http only for localhost).
-fn base_url(h: &HeaderMap) -> String {
+pub(crate) fn base_url(h: &HeaderMap) -> String {
     let host = h.get("host").and_then(|v| v.to_str().ok()).unwrap_or("btbmcp.app.runonflux.io");
     if host.starts_with("localhost") || host.starts_with("127.") { format!("http://{host}") } else { format!("https://{host}") }
 }
@@ -430,6 +552,7 @@ async fn api_index(h: HeaderMap) -> Response {
 }
 
 fn rest_routes(r: Router<App>) -> Router<App> {
+    let r = route_tool!(r, "/api/v1/solana/swap", "build_swap", &[]);
     let r = route_tool!(r, "/api/v1/pools", "top_pools", &[]);
     let r = route_tool!(r, "/api/v1/pools/search", "search_pools", &[("q", "query")]);
     let r = route_tool!(r, "/api/v1/pools/best", "best_pools_for", &[]);
@@ -446,6 +569,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/quick-check", "quick_token_check", &[]);
     let r = route_tool!(r, "/api/v1/bridge/status/{hash}", "bridge_status", &[]);
     let r = route_tool!(r, "/api/v1/lending", "lending_rates", &[]);
+    let r = route_tool!(r, "/api/v1/rwa", "rwa_tokens", &[]);
     let r = route_tool!(r, "/api/v1/staking", "staking_rates", &[]);
     let r = route_tool!(r, "/api/v1/tx/{chain}/{hash}", "tx_status", &[]);
     let r = route_tool!(r, "/api/v1/tokens/find", "find_token", &[("q", "query")]);
@@ -579,12 +703,9 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
             let name = msg["params"]["name"].as_str().unwrap_or("").to_string();
             if tools::has(&name) {
                 let args = msg["params"]["arguments"].as_object().cloned().unwrap_or_default();
-                match snapshot_now(app).await {
-                    None => rpc_result(&id, text_content(&json!("The pool snapshot is still loading. Retry in a few seconds."), true)),
-                    Some(snap) => match tools::call(&name, &args, &tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed }).await {
-                        Ok(v) => rpc_result(&id, text_content(&v, false)),
-                        Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(m), true)),
-                    },
+                match run_tool(app, &name, &args).await {
+                    Ok(v) => rpc_result(&id, text_content(&v, false)),
+                    Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(m), true)),
                 }
             } else {
                 match upstream_rpc(app, &msg).await {
@@ -615,22 +736,69 @@ async fn counted_rpc(app: &App, msg: Value, client: &str) -> Option<Value> {
     }
 }
 
-async fn mcp(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+const MCP_ANON_PER_MINUTE: u32 = 60;
+
+/// Who pays for an MCP call: an account by its key (?key= in the connector URL, x-api-key or Bearer), else the IP.
+enum Caller {
+    Account(accounts::Account),
+    Anonymous(String),
+}
+
+/// One MCP message with paying: tools/call is charged to the key's balance when it covers the price, else free at the
+/// key's (or the IP's) rate limit; over the limit the call answers with how to continue instead of running.
+async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller) -> Option<Value> {
+    if m["method"].as_str() != Some("tools/call") {
+        return counted_rpc(app, m, client).await;
+    }
+    let tool = m["params"]["name"].as_str().unwrap_or("").to_string();
+    let id = m.get("id").cloned().unwrap_or(Value::Null);
+    let cost = (x402::price(&tool) * 1_000_000.0).round() as i64;
+    let (wallet, paid) = match caller {
+        Caller::Account(a) => {
+            let paid = cost > 0 && a.balance >= cost;
+            if !paid && let Err(wait) = take_limited(app, &format!("key:{}", a.wallet), KEY_PER_MINUTE) {
+                return Some(rpc_result(&id, text_content(&json!(format!("This key's free limit of {KEY_PER_MINUTE} calls a minute is reached and its balance is empty. Top up at https://mcp.btb.finance/account, or wait {wait}s.")), true)));
+            }
+            (Some(a.wallet.clone()), paid)
+        }
+        Caller::Anonymous(ip) => {
+            if let Err(wait) = take_limited(app, &format!("mcp:{ip}"), MCP_ANON_PER_MINUTE) {
+                return Some(rpc_result(&id, text_content(&json!(format!("Free limit of {MCP_ANON_PER_MINUTE} calls a minute reached: wait {wait}s, or add your BTB key to the connector address (https://mcp.btb.finance/?key=btb_...; get one at https://mcp.btb.finance/account).")), true)));
+            }
+            (None, false)
+        }
+    };
+    let r = counted_rpc(app, m, client).await;
+    if let Some(w) = wallet && stats::ok_of(&r) {
+        accounts::charge(&app.index.db, &w, &tool, if paid { cost } else { 0 }).await;
+    }
+    r
+}
+
+async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<String, String>>, body: Bytes) -> Response {
     let client = stats::client_of(h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or(""));
     let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
         return json_response(StatusCode::BAD_REQUEST, &rpc_error(&Value::Null, -32700, "Parse error"));
+    };
+    let key = q.get("key").cloned().or_else(|| api_key_of(&h, &q)).filter(|k| k.starts_with("btb_"));
+    let caller = match key {
+        Some(k) => match accounts::get_by_key(&app, &k).await {
+            Some(a) => Caller::Account(a),
+            None => return json_response(StatusCode::UNAUTHORIZED, &rpc_error(&parsed.get("id").cloned().unwrap_or(Value::Null), -32001, "Unknown BTB key in the connector address. See or make yours at https://mcp.btb.finance/account.")),
+        },
+        None => Caller::Anonymous(client_ip(&h)),
     };
     match parsed {
         Value::Array(batch) => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = counted_rpc(&app, m, client).await {
+                if let Some(r) = paid_rpc(&app, m, client, &caller).await {
                     out.push(r);
                 }
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match counted_rpc(&app, m, client).await {
+        m => match paid_rpc(&app, m, client, &caller).await {
             Some(r) => json_response(StatusCode::OK, &r),
             None => StatusCode::ACCEPTED.into_response(),
         },

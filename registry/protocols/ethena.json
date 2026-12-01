@@ -19,7 +19,8 @@
     "fraxtal",
     "mode",
     "berachain",
-    "zksync"
+    "zksync",
+    "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "onchain",
@@ -120,7 +121,7 @@
           "signature": "cooldownDuration()",
           "kind": "read",
           "payable": false,
-          "description": "Unstake cooldown in seconds (86400 = 1 day on 2026-11-25; admin can set up to 90 days). If it is 0, redeem/withdraw work directly and the cooldown functions revert."
+          "description": "Unstake cooldown in seconds (it changes: 0 on 2026-12-01, 1 day on 2026-11-25; admin can set up to 90 days, so always read it live). If it is 0, redeem/withdraw work directly and the cooldown functions revert."
         },
         {
           "signature": "redeem(uint256,address,address)",
@@ -1752,6 +1753,129 @@
           "description": "Approve a spender."
         }
       ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34",
+      "name": "USDe (OFT)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.ethena.fi/technical-design/key-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Balance (18 decimals)."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender."
+        },
+        {
+          "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+        },
+        {
+          "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x211Cc4DD073734dA055fbF44a2b4667d5E5fE5d2",
+      "name": "sUSDe (OFT)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.ethena.fi/technical-design/key-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Balance (18 decimals)."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender."
+        },
+        {
+          "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+        },
+        {
+          "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x58538e6A46E07434d7E7375Bc268D3cb839C0133",
+      "name": "ENA (OFT)",
+      "role": "token",
+      "proxy": null,
+      "source": "https://docs.ethena.fi/technical-design/key-addresses",
+      "keyFunctions": [
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Balance (18 decimals)."
+        },
+        {
+          "signature": "transfer(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Transfer."
+        },
+        {
+          "signature": "approve(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Approve a spender."
+        },
+        {
+          "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+          "kind": "read",
+          "payable": false,
+          "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+        },
+        {
+          "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+        }
+      ]
     }
   ],
   "offchainApis": [
@@ -1784,7 +1908,7 @@
     {
       "name": "unstake sUSDe",
       "description": "Two-step, with cooldown.",
-      "how": "Read cooldownDuration(). If > 0 (1 day on 2026-11-25): sUSDe.cooldownShares(shares) (or cooldownAssets(usdeAmount)); wait until cooldowns(you).cooldownEnd; then sUSDe.unstake(receiver). If 0: sUSDe.redeem(shares, receiver, owner). Alternative without waiting: sell sUSDe on a DEX (price may be below its USDe value)."
+      "how": "Read cooldownDuration(). If > 0 (it was 0 on 2026-12-01 and 1 day on 2026-11-25, so read it first): sUSDe.cooldownShares(shares) (or cooldownAssets(usdeAmount)); wait until cooldowns(you).cooldownEnd; then sUSDe.unstake(receiver). If 0: sUSDe.redeem(shares, receiver, owner). Alternative without waiting: sell sUSDe on a DEX (price may be below its USDe value)."
     },
     {
       "name": "stake ENA for sENA",
@@ -1801,13 +1925,13 @@
     "Funding-rate risk: backing is hedged with short perps/futures; when funding is negative Ethena pays it. The Reserve Fund is meant to absorb negative-revenue periods (revenue share to it is 0% currently per docs), and backing is shifted toward liquid stablecoins when funding is low. sUSDe rewards can drop to zero but are never negative by design.",
     "Custodial / exchange risk: backing assets sit with off-exchange settlement custodians (e.g. Copper Clearloop) and positions on centralized exchanges; custodian or exchange failure can disrupt mint/redeem and may impair backing.",
     "USDe is not a fiat-backed stablecoin. Only whitelisted, KYB'd entities can mint/redeem directly (RFQ, per-block limits, a stable delta limit); everyone else relies on secondary-market liquidity, which can trade below $1 in stress.",
-    "sUSDe unstaking needs a cooldown (1 day on 2026-11-25; admin can raise it to 90 days). During the cooldown the USDe sits in the USDeSilo 0x7FC7c91D556B400AFa565013E3F32055a0713425 and earns nothing.",
+    "sUSDe unstaking can need a cooldown set by the admin (none on 2026-12-01, 1 day on 2026-11-25, up to 90 days possible): read cooldownDuration() before promising instant exits. During the cooldown the USDe sits in the USDeSilo 0x7FC7c91D556B400AFa565013E3F32055a0713425 and earns nothing.",
     "sUSDe has a blacklist: Ethena can fully restrict sanctioned/high-risk addresses and redistribute their sUSDe (limited to sUSDe). L2 OFTs also have blacklist functions.",
     "Restricted users: Ethena's Terms bar Prohibited Persons, including US persons and residents of listed sanctioned jurisdictions (e.g. Russia, Iran, North Korea, Cuba, Syria), and sUSDe is not offered to EU/EEA residents.",
     "Admin control: contracts are owned by a 5/11 Ethena dev multisig that sets parameters (cooldown, limits, roles); sENA is an upgradeable proxy.",
     "L2 sUSDe is a bridged OFT, not a vault: staking/unstaking only happens on Ethereum. Bridging adds LayerZero risk."
   ],
-  "notes": "Addresses are from Ethena's Key Addresses page (https://docs.ethena.fi/technical-design/key-addresses) and the Minting API page (EthenaMinting V2 0xe3490297...; V1 0x2cc440b721d2cafd6d64908d6d8c4acc57f8afc3 was replaced on 2024-07-08 and is left out). The staking contract and the sUSDe token are the same address. The key-addresses page says ENA, USDe and sUSDe use the same addresses on 'most L2s' except Solana, zkSync and Zircuit; I checked bytecode on each included chain on 2026-11-25. ENA has no code at 0x58538e6A46E07434d7E7375Bc268D3cb839C0133 on Berachain, so Berachain lists only USDe and sUSDe. Blast was left out because no public RPC answered; Manta, Metis, Kava, Morph, Swell, Zircuit and Tempo (USDe 0x20c0000000000000000000002F52D5CC21A3207B, sUSDe 0x20C000000000000000000000Bd95bFB69fBE6Ce3 with separate OFT contracts) were not checked and are left out; Solana, TON and Aptos addresses are on the same page but are non-EVM. The Ethereum-side LayerZero OFT adapters are not listed on any official page I found, so they are left out. rsENA 0xc65433845ecd16688eda196497fa9130d6c47bd8 (a Mellow restaking vault) is listed on the key-addresses page but not included since it is a Mellow/Symbiotic product. USDtb is now issued by Anchorage Digital Bank (docs.usdtb.money, which did not load); only the USDtb PSM appears on Ethena's address list, so the USDtb token itself is not listed (PSM.asset() returns it). The PSM swap is permissioned (benefactors added by Ethena). No USDe depeg event with dates is documented on the official docs pages read, so none is cited. DefiLlama tracks Ethena as a parent with sub-listings (Ethena USDe, USDtb, tsUSDe); slug 'ethena' is the parent page.",
+  "notes": "Addresses are from Ethena's Key Addresses page (https://docs.ethena.fi/technical-design/key-addresses) and the Minting API page (EthenaMinting V2 0xe3490297...; V1 0x2cc440b721d2cafd6d64908d6d8c4acc57f8afc3 was replaced on 2024-07-08 and is left out). The staking contract and the sUSDe token are the same address. The key-addresses page says ENA, USDe and sUSDe use the same addresses on 'most L2s' except Solana, zkSync and Zircuit; I checked bytecode on each included chain on 2026-11-25. ENA has no code at 0x58538e6A46E07434d7E7375Bc268D3cb839C0133 on Berachain, so Berachain lists only USDe and sUSDe. Blast was left out because no public RPC answered; Manta, Metis, Kava, Morph, Swell, Zircuit and Tempo (USDe 0x20c0000000000000000000002F52D5CC21A3207B, sUSDe 0x20C000000000000000000000Bd95bFB69fBE6Ce3 with separate OFT contracts) were not checked and are left out; Solana, TON and Aptos addresses are on the same page but are non-EVM. The Ethereum-side LayerZero OFT adapters are not listed on any official page I found, so they are left out. rsENA 0xc65433845ecd16688eda196497fa9130d6c47bd8 (a Mellow restaking vault) is listed on the key-addresses page but not included since it is a Mellow/Symbiotic product. USDtb is now issued by Anchorage Digital Bank (docs.usdtb.money, which did not load); only the USDtb PSM appears on Ethena's address list, so the USDtb token itself is not listed (PSM.asset() returns it). The PSM swap is permissioned (benefactors added by Ethena). No USDe depeg event with dates is documented on the official docs pages read, so none is cited. DefiLlama tracks Ethena as a parent with sub-listings (Ethena USDe, USDtb, tsUSDe); slug 'ethena' is the parent page. Robinhood Chain: USDe, sUSDe and ENA use Ethena's shared L2 addresses (the 'Most L2s' row of the key addresses page), confirmed on Robinhood's explorer on 2026-12-01. USDe is also used as collateral on Morpho there with Ethena rewards.",
   "sources": [
     "https://defillama.com/protocol/ethena",
     "https://api.llama.fi/protocol/ethena",
@@ -1855,5 +1979,5 @@
     "https://rpc.berachain.com",
     "https://mainnet.era.zksync.io"
   ],
-  "researchedAt": "2026-11-25"
+  "researchedAt": "2026-12-01"
 }

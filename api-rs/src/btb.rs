@@ -2,7 +2,7 @@
 //! BTB to the trading wrapper and back; FLIP up and down. Nothing signs or sends; each build has a dry run and a
 //! sign link.
 
-use crate::launchpads::{call, calldata, eth, selector, simulate, tx, word, T};
+use crate::launchpads::{call, calldata, eth, selector, tx, word, T};
 use crate::signlink::with_sign_link;
 use serde_json::{json, Value};
 
@@ -42,20 +42,21 @@ pub async fn bear_status(http: &reqwest::Client, wallet: &str) -> Value {
         call(http, CHAIN, STAKING, &stats_q),
     );
     let stats = stats.unwrap_or_default();
-    let per_nft_year = word(&stats, 4) as f64 / 1e22;
+    // The pool's own estimate (word 4) counts rewards not yet collected; the last 24 hours is what Bears really earned.
+    let staked_total = word(&stats, 0).max(1) as f64;
+    let per_nft_year = word(&stats, 3) as f64 / 1e18 * 365.0 / staked_total;
     json!({
         "wallet": wallet, "bearsInWallet": held, "bearsStaked": staked, "claimableBtbb": units(pending, 18),
-        "pool": { "totalStaked": word(&stats, 0), "btbbPerBearPerYear": (per_nft_year * 100.0).round() / 100.0, "btbbLast24h": units(word(&stats, 3), 18) },
+        "pool": { "totalStaked": word(&stats, 0), "btbbPerBearPerYear": per_nft_year.round(), "btbbPerBearPerYearBasis": "the last 24 hours of rewards times 365, split over the Bears staked now", "btbbLast24h": units(word(&stats, 3), 18) },
         "mint": { "priceEth": eth(price), "remaining": left },
         "how": "Every BTBB transfer pays 1%, and all of it goes to staked Bears. Claims pay BTBB less its 1% fee; redeem BTBB 1:1 for BTB.",
     })
 }
 
 async fn finish(http: &reqwest::Client, wallet: &str, title: &str, steps: Vec<(String, String, u128, String)>, extra: Value) -> Value {
-    // Dry run only the first step when later steps wait on an approval.
-    let (to, data, value, _) = &steps[0];
-    let sim = simulate(http, CHAIN, wallet, to, data, *value).await;
-    let sim = if steps.len() > 1 { json!({ "status": "skipped", "reason": "Runs once the approval in step 1 is confirmed.", "step1": sim["status"] }) } else { json!({ "status": sim["status"], "reason": sim.get("reason") }) };
+    // Every step dry run in order, each on the state the one before leaves.
+    let plan: Vec<crate::sim::Step> = steps.iter().map(|(to, data, value, _)| crate::sim::Step { to, data, value: *value }).collect();
+    let sim = crate::sim::summary(&crate::sim::steps(http, CHAIN, wallet, &plan).await);
     let txs: Vec<Value> = steps.iter().enumerate().map(|(i, (to, data, value, label))| { let mut t = tx(CHAIN, wallet, to, data, *value, label); t["step"] = json!(i + 1); t }).collect();
     let mut r = json!({ "chainId": CHAIN, "simulation": sim, "transactions": txs });
     if let (Some(m), Some(e)) = (r.as_object_mut(), extra.as_object()) {
@@ -77,12 +78,13 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
     match action {
         "bear_status" => Ok(bear_status(http, wallet).await),
         "bear_mint" => {
-            let n = count.unwrap_or(1).clamp(1, MAX_IDS as u64) as u128;
+            let asked = count.unwrap_or(1).max(1);
+            let n = asked.min(MAX_IDS as u64) as u128;
             let price = u(http, BEAR, "getPrice(uint256)", vec![T::U(n)]).await;
             let price = if price == 0 { u(http, BEAR, "pricePerNFT()", vec![]).await * n } else { price };
             let data = q("buyNFT(uint256)", &[T::U(n)]);
             let label = format!("Mint {n} BTB Bear{} for {} ETH", if n > 1 { "s" } else { "" }, eth(price));
-            Ok(finish(http, wallet, &label, vec![(BEAR.into(), data, price, label.clone())], json!({ "action": "bear_mint", "bears": n as u64, "costEth": eth(price), "xp": "1,000 XP per Bear on btb.finance", "next": "Stake them with action bear_stake to earn BTBB." })).await)
+            Ok(finish(http, wallet, &label, vec![(BEAR.into(), data, price, label.clone())], json!({ "action": "bear_mint", "bears": n as u64, "costEth": eth(price), "xp": "1,000 XP per Bear on btb.finance", "next": "Stake them with action bear_stake to earn BTBB.", "capped": (asked > MAX_IDS as u64).then(|| format!("You asked for {asked}; one transaction mints at most {MAX_IDS}, so this builds {MAX_IDS}.")) })).await)
         }
         "bear_stake" => {
             let held = u(http, BEAR, "balanceOf(address)", vec![w()]).await as usize;
@@ -122,12 +124,13 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
             let (token_in, contract, sig, label) = match action {
                 "btbb_wrap" => (BTB, BTBB, "mint(uint256)", format!("Turn {} BTB into BTBB", units(amt, 18))),
                 "btbb_unwrap" => (BTBB, BTBB, "redeem(uint256)", format!("Redeem {} BTBB for BTB", units(amt, 18))),
-                "wrap" => (BTB, WRAPPER, "mint(uint256)", format!("Wrap {} BTB for trading in BTB pools", units(amt, 18))),
-                _ => (WRAPPER, WRAPPER, "burn(uint256)", format!("Unwrap {} pool tokens back to BTB", units(amt, 18))),
+                "wrap" => (BTB, WRAPPER, "mint(uint256)", format!("Wrap {} BTB into {} BTB-POOL for trading in BTB pools", units(amt, 18), units(amt.saturating_mul(1_000_000), 18))),
+                _ => (WRAPPER, WRAPPER, "burn(uint256)", format!("Unwrap {} BTB-POOL back to {} BTB", units(amt, 18), units(amt / 1_000_000, 18))),
             };
             let bal = u(http, token_in, "balanceOf(address)", vec![w()]).await;
             if bal < amt {
-                return Err(format!("Not enough: the wallet holds {}.", units(bal, 18)));
+                let name = match token_in { BTB => "BTB", BTBB => "BTBB", _ => "BTB pool tokens" };
+                return Err(format!("Not enough {name}: this needs {} and the wallet holds {} on Ethereum.", units(amt, 18), units(bal, 18)));
             }
             let mut steps = Vec::new();
             if token_in != contract {
@@ -140,8 +143,17 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
         }
         "flip_up" | "flip_down" => {
             let up = action == "flip_up";
-            let amt = parse(&amount.ok_or("amount is required (USDC for flip_up, FLIP for flip_down)")?, if up { 6 } else { 18 })?;
-            let label = if up { format!("Flip up: {} USDC into FLIP", units(amt, 6)) } else { format!("Flip down: {} FLIP into USDC", units(amt, 18)) };
+            let (din, dout) = (6, 6); // FLIP has 6 decimals, like USDC.
+            let (sym_in, sym_out) = if up { ("USDC", "FLIP") } else { ("FLIP", "USDC") };
+            let amt = parse(&amount.ok_or("amount is required (USDC for flip_up, FLIP for flip_down)")?, din as u32)?;
+            let bal = u(http, if up { USDC } else { FLIP }, "balanceOf(address)", vec![w()]).await;
+            let short = (bal < amt).then(|| format!("The wallet holds {} {sym_in} on Ethereum, less than {}: this cannot be signed until it holds enough.", units(bal, din), units(amt, din)));
+            // The contract's own quote: what comes out and the tax kept.
+            let quote = call(http, CHAIN, FLIP, &q(if up { "calculateFlipUp(uint256)" } else { "calculateFlipDown(uint256)" }, &[T::U(amt)])).await.unwrap_or_default();
+            let (out, tax) = (word(&quote, 0), word(&quote, 1));
+            let gross = out + tax;
+            let fee_pct = if gross > 0 { (tax as f64 / gross as f64 * 10000.0).round() / 100.0 } else { 0.0 };
+            let label = format!("Flip {}: {} {sym_in} into {} {sym_out} ({fee_pct}% fee)", if up { "up" } else { "down" }, units(amt, din), units(out, dout));
             let mut steps = Vec::new();
             if up {
                 if let Some(a) = approve_if(http, USDC, wallet, FLIP, amt, &format!("Approve exactly {} USDC", units(amt, 6))).await {
@@ -149,8 +161,96 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
                 }
             }
             steps.push((FLIP.into(), q(if up { "flipUp(uint256)" } else { "flipDown(uint256)" }, &[T::U(amt)]), 0, label.clone()));
-            Ok(finish(http, wallet, &label, steps, json!({ "action": action, "note": "FLIP is backed by USDC: flip up when FLIP trades above $1, flip down when below." })).await)
+            Ok(finish(http, wallet, &label, steps, json!({
+                "action": action,
+                "pay": format!("{} {sym_in}", units(amt, din)),
+                "receive": format!("{} {sym_out}", units(out, dout)),
+                "fee": format!("{} {sym_out} ({fee_pct}%)", units(tax, dout)),
+                "warning": short,
+                "note": format!("FLIP is backed 1:1 by USDC, and each flip keeps a {fee_pct}% fee. Flipping up and straight back down loses about {:.0}% in total, so flip only when FLIP trades far enough from $1 to cover it.", 100.0 - (100.0 - fee_pct).powi(2) / 100.0),
+            })).await)
         }
         _ => Err("action must be bear_status, bear_mint, bear_stake, bear_unstake, bear_claim, btbb_wrap, btbb_unwrap, wrap, unwrap, flip_up or flip_down".into()),
     }
+}
+
+/// BTB's USD price: what 1,000,000 BTB sells for in USDC on Ethereum at the best route right now, kept 10 minutes.
+/// No price feed lists BTB, and its pool token, BTBB and the pool token are 1:1 with it.
+pub async fn btb_price(http: &reqwest::Client) -> Option<f64> {
+    static C: std::sync::LazyLock<std::sync::Mutex<Option<(std::time::Instant, f64)>>> = std::sync::LazyLock::new(Default::default);
+    if let Some((at, p)) = *C.lock().unwrap() && at.elapsed() < std::time::Duration::from_mins(10) {
+        return Some(p);
+    }
+    let amount = format!("1000000{}", "0".repeat(18));
+    let q = crate::swap::kyber_quote(http, CHAIN, BTB, USDC, &amount, 6, 18, None).await.ok()?;
+    let p = q.amount_out.parse::<f64>().ok()? / 1e6 / 1e6;
+    (p > 0.0).then(|| {
+        *C.lock().unwrap() = Some((std::time::Instant::now(), p));
+        p
+    })
+}
+
+/// How many of a BTB-family token make one BTB: BTBB redeems 1:1; the pool token mints 1,000,000 per BTB
+/// (MINT_RATIO on its contract).
+pub fn units_per_btb(addr: &str) -> f64 {
+    if addr.eq_ignore_ascii_case(WRAPPER) { 1_000_000.0 } else { 1.0 }
+}
+
+/// BTB and the tokens priced from it (BTBB, the pool token).
+pub fn is_btb_family(addr: &str) -> bool {
+    [BTB, BTBB, WRAPPER].iter().any(|a| a.eq_ignore_ascii_case(addr))
+}
+
+const TREASURY: &str = "0x1Ee9d27A62427a4a1c88518E34d04AAdD52a2C7a";
+
+async fn convex_query(http: &reqwest::Client, convex: &str, path: &str, args: Value) -> Option<Value> {
+    let v: Value = http.post(format!("{convex}/api/query")).json(&json!({ "path": path, "args": args, "format": "json" })).timeout(std::time::Duration::from_secs(10)).send().await.ok()?.json().await.ok()?;
+    (v["status"] == "success").then(|| v["value"].clone())
+}
+
+/// btb_rewards: this week's Friday pot, when it pays, past weeks, and (with a wallet) its points, live share and
+/// anything waiting to be claimed.
+pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>) -> Value {
+    let t = [T::Addr(TREASURY.into())];
+    let (btb, pool, owed, epochs, status, price) = futures::join!(
+        u(http, BTB, "balanceOf(address)", t.to_vec()),
+        u(http, WRAPPER, "balanceOf(address)", t.to_vec()),
+        convex_query(http, convex, "rewards:owedRaw", json!({})),
+        convex_query(http, convex, "rewards:listEpochs", json!({ "limit": 4.0 })),
+        async { match wallet { Some(w) => convex_query(http, convex, "rewards:getStatus", json!({ "walletAddress": w })).await, None => None } },
+        btb_price(http),
+    );
+    let owed = owed.and_then(|o| o.as_str().and_then(|s| s.parse::<u128>().ok())).unwrap_or(0);
+    // The pool-token tax the treasury holds becomes BTB at 1,000,000:1 on Friday.
+    let pot_raw = (btb + pool / 1_000_000).saturating_sub(owed);
+    let pot = pot_raw as f64 / 1e18;
+    let now = chrono::Utc::now().timestamp_millis();
+    let week = 604_800_000i64;
+    let ends = ((now - 86_400_000) / week + 1) * week + 86_400_000;
+    let hours = (ends - now) as f64 / 3_600_000.0;
+    let mut out = json!({
+        "potBtb": units(pot_raw, 18), "potUsd": price.map(|p| crate::pools::num((pot * p * 100.0).round() / 100.0)),
+        "paysAt": chrono::DateTime::from_timestamp_millis(ends).map(|d| d.to_rfc3339()), "hoursLeft": crate::pools::num((hours * 10.0).round() / 10.0),
+        "how": "Every trade in the BTB pools pays a 1% fee in the pool token to the BTB treasury. Each Friday 00:00 UTC the week's fees are turned into BTB and shared pro rata to the XP (points) each wallet earned that week. No new BTB is minted; the pot is whatever the fees were.",
+        "earnXp": "Earn XP on btb.finance: quests, trading in BTB pools, minting Bears (1,000 XP each).",
+        "pastWeeks": epochs.and_then(|e| e.as_array().cloned()).unwrap_or_default().iter().map(|e| json!({
+            "weekEnded": e["endsAt"].as_f64().and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64)).map(|d| d.format("%Y-%m-%d").to_string()),
+            "potBtb": e["btbPotRaw"].as_str().map(|r| units(r.parse().unwrap_or(0), 18)),
+            "wallets": e["requesterCount"], "totalXp": e["totalPoints"], "state": e["state"],
+        })).collect::<Vec<_>>(),
+    });
+    if let (Some(w), Some(s)) = (wallet, status) {
+        let mine = s["myPoints"].as_f64().unwrap_or(0.0);
+        let total = s["requestedPointsTotal"].as_f64().unwrap_or(0.0);
+        let share = if total > 0.0 { mine / total } else { 0.0 };
+        out["wallet"] = json!({
+            "address": w, "xpThisWeek": mine, "allXpThisWeek": total, "earners": s["requesterCount"],
+            "sharePct": crate::pools::num((share * 10000.0).round() / 100.0),
+            "estimatedBtb": crate::pools::num((pot * share).round()),
+            "estimatedUsd": price.map(|p| crate::pools::num((pot * share * p * 100.0).round() / 100.0)),
+            "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
+            "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share. Claimable shares are sent by BTB on btb.finance, no signature needed.",
+        });
+    }
+    out
 }

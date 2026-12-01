@@ -72,10 +72,12 @@ fn amount_text(x: f64) -> String {
     if x >= 1000.0 { format!("{x:.2}") } else if x >= 1.0 { format!("{x:.4}") } else { format!("{x:.6}") }
 }
 
-/// BTB's token and its trading wrapper show as BTB, whatever their contract calls them.
+/// BTB's token shows as BTB and its pool token as BTB-POOL (1 BTB = 1,000,000 BTB-POOL), whatever their contracts
+/// call themselves.
 fn display_symbol(addr: &str, sym: &str) -> String {
     match addr {
-        "0x88888888c90cd71b35830dabfd24743dbc135b51" | "0x88888805e7e3d5c7fb002ad98f08250e79c298dc" => "BTB".into(),
+        "0x88888888c90cd71b35830dabfd24743dbc135b51" => "BTB".into(),
+        "0x88888805e7e3d5c7fb002ad98f08250e79c298dc" => "BTB-POOL".into(),
         _ => sym.to_string(),
     }
 }
@@ -111,6 +113,10 @@ const YB: &str = "0x01791f726b4103694969820be083196cc7c045ff";
 const YB_FACTORY: &str = "0x370a449febb9411c95bf897021377fe0b7d100c0";
 
 /// sAERO: each NFT the wallet holds and the AERO locked in it.
+pub(crate) async fn saero_of(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
+    saero(http, &wallet.to_lowercase()).await
+}
+
 async fn saero(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
     let n = crate::positions::mc(http, 8453, &[call(SAERO, "balanceOf(address)", &[addr_arg(wallet)])]).await;
     let count = n.first().cloned().flatten().and_then(|b| word_u128(&b, 0)).unwrap_or(0).min(25);

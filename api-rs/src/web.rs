@@ -1,9 +1,6 @@
-//! The BTB web app: plain HTML pages served by this server, in the "BTB Terminal" style (dense tables, keyboard first).
-//!
-//! Every page is built only from BTB API tools, the same ones agents call over /api/mcp and /api/v1: tools written in
-//! Rust run here, the rest are asked of the TypeScript connector, exactly as /api/mcp does. Pages hold no logic of
-//! their own; anything a page needs is a tool first. The footer of each page names the tools it used.
-//! JavaScript: one small script for wallet connect and keyboard shortcuts, and the signing script on /sign.
+//! BTB Data: the website for BTB's DeFi data API, served by this server as plain HTML. It sells the data: what is
+//! covered (Home, Data), a live playground (Try it), plans (Pricing), health (Status) and the reference (Docs).
+//! Pages are built only from the API's own tools. /sign stays: the API's build tools hand out links to it.
 
 use crate::{signlink, tools, App};
 use axum::{
@@ -15,36 +12,29 @@ use axum::{
 };
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 type Q = Query<HashMap<String, String>>;
 
 pub fn routes(r: Router<App>) -> Router<App> {
     // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
     r.route("/", get(root_get).post(crate::mcp))
-        .route("/go", get(go))
-        .route("/portfolio", get(portfolio_form))
-        .route("/portfolio/{wallet}", get(portfolio))
-        .route("/pools", get(pools))
-        .route("/pool/{chain}/{pool}", get(pool))
-        .route("/pool/{chain}/{pool}/add", get(pool_add))
-        .route("/protocols", get(protocols))
-        .route("/protocol/{slug}", get(protocol))
-        .route("/call", get(call))
-        .route("/swap", get(swap))
-        .route("/lend", get(lend))
-        .route("/launch", get(launch))
-        .route("/btb", get(btb))
+        .route("/data", get(data))
+        .route("/try", get(try_it))
+        .route("/pricing", get(pricing))
+        .route("/status", get(status))
+        .route("/account", get(account))
         .route("/docs", get(docs))
         .route("/sign", get(|| async { page_only(sign_redirect()) }))
         .route("/sign/{token}", get(sign))
-        // Old addresses from the first version keep working.
-        .route("/w", get(|| async { redirect("/portfolio") }))
-        .route("/w/{wallet}", get(|Path(w): Path<String>| async move { redirect(&format!("/portfolio/{w}")) }))
+        // Links from the first version: sign links keep working, the old app pages go to the data pages.
         .route("/s", get(|| async { page_only(sign_redirect()) }))
         .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect(&format!("/sign/{t}")) }))
-        .route("/p/{chain}/{pool}", get(|Path((c, p)): Path<(String, String)>| async move { redirect(&format!("/pool/{c}/{p}")) }))
+        .route("/portfolio", get(|| async { redirect("/data#wallets") }))
+        .route("/portfolio/{w}", get(|| async { redirect("/data#wallets") }))
+        .route("/pools", get(|| async { redirect("/data#pools") }))
+        .route("/protocols", get(|| async { redirect("/data#protocols") }))
+        .route("/call", get(|| async { redirect("/try") }))
 }
 
 // ---- calling the API ----
@@ -59,9 +49,7 @@ async fn api(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, S
 
 async fn api_uncounted(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, String> {
     if tools::has(tool) {
-        let Some(snap) = crate::snapshot_now(app).await else { return Err("BTB is starting up. Try again in a few seconds.".into()) };
-        let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
-        return tools::call(tool, &args, &ctx).await.map_err(|e| e.0.trim_start_matches("Input validation error: ").to_string());
+        return crate::run_tool(app, tool, &args).await.map_err(|e| e.0.trim_start_matches("Input validation error: ").to_string());
     }
     let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } });
     let v = crate::upstream_rpc(app, &msg).await.map_err(|e| format!("could not reach the API ({e})"))?;
@@ -81,11 +69,6 @@ fn args(pairs: &[(&str, Value)]) -> Map<String, Value> {
 fn q<'a>(q: &'a HashMap<String, String>, k: &str) -> &'a str {
     q.get(k).map(|s| s.trim()).unwrap_or("")
 }
-fn qv(qm: &HashMap<String, String>, k: &str) -> Value {
-    let s = q(qm, k);
-    if s.is_empty() { Value::Null } else { json!(s) }
-}
-
 /// The wallet this browser connected (a cookie the connect script sets), if any.
 fn cookie_wallet(h: &HeaderMap) -> Option<String> {
     let c = h.get("cookie")?.to_str().ok()?;
@@ -97,15 +80,6 @@ fn is_evm(w: &str) -> bool {
 }
 fn is_wallet(w: &str) -> bool {
     is_evm(w) || crate::solana::is_address(w)
-}
-
-/// A built transaction's sign page here when this server can open its link, else the link itself.
-fn sign_target(built: &Value) -> Option<String> {
-    let link = built["signLink"].as_str()?;
-    Some(match (signlink::open(link), link.split_once('#')) {
-        (signlink::Opened::Ok(_), Some((_, t))) => format!("/sign/{t}"),
-        _ => link.to_string(),
-    })
 }
 
 fn redirect(to: &str) -> Response {
@@ -236,20 +210,24 @@ form.row label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:#
 .fn summary{cursor:pointer;font-family:"JetBrains Mono",monospace;font-size:12px}
 footer{border-top:1px solid #232A33;padding:6px 16px;display:flex;flex-wrap:wrap;gap:4px 20px;font-family:"JetBrains Mono",monospace;font-size:11px;color:#98A2AF}
 .vh{position:absolute;left:-9999px}
-@media (max-width:900px){.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
+.hero{padding:48px 16px 36px;border-bottom:1px solid #232A33;background:radial-gradient(1200px 300px at 20% 0,#1B2230 0,#0D1014 70%)}
+.hero h1{font-size:34px;line-height:1.15;max-width:860px;letter-spacing:-.01em}
+.hero p{font-size:15px;color:#B8C1CC;max-width:760px;margin:14px 0 22px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px;background:#232A33}
+.cards>div{background:#0D1014;padding:16px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.cards h3{margin:0;font-size:14px}
+.tag{display:inline-block;font-family:"JetBrains Mono",monospace;font-size:11px;color:#98A2AF;border:1px solid #2E3742;border-radius:3px;padding:1px 6px;margin:0 4px 4px 0}
+pre.code{margin:0;background:#0A0D11;border:1px solid #232A33;border-radius:4px;padding:12px;overflow-x:auto;font-family:"JetBrains Mono",monospace;font-size:12px;color:#C9D1DA;white-space:pre}
+.plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;background:#232A33}
+.plans>div{background:#0D1014;padding:18px 16px;display:flex;flex-direction:column;gap:10px}
+.plans .price{font-family:"JetBrains Mono",monospace;font-size:20px}
+.plans ul{margin:0;padding-left:18px;color:#C9D1DA}.plans li{margin:3px 0}
+.plans .best{box-shadow:inset 0 2px 0 #F5B841}
+@media (max-width:900px){.cards,.plans{grid-template-columns:minmax(0,1fr)}.hero h1{font-size:26px}.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 "#;
 
-/// Wallet connect (sets the btb_wallet cookie the server reads) and keyboard shortcuts: / search, g then a key to go,
-/// j and k to move through rows, Enter to open one.
-const SITE_JS: &str = r#"(()=>{const b=document.getElementById('connect');if(b)b.addEventListener('click',async()=>{if(b.dataset.w){document.cookie='btb_wallet=;path=/;max-age=0';location.reload();return}const e=window.ethereum;if(!e){location.href='/portfolio';return}try{const[a]=await e.request({method:'eth_requestAccounts'});if(a){document.cookie='btb_wallet='+a.toLowerCase()+';path=/;max-age=2592000;samesite=lax';location.reload()}}catch(_){}});
-const go={h:'/',p:'/portfolio',l:'/pools',o:'/protocols',s:'/swap',d:'/lend',n:'/launch',b:'/btb',a:'/docs'};let g=0,i=-1;const rows=()=>[...document.querySelectorAll('tr[data-href]')];
-document.addEventListener('keydown',ev=>{const t=ev.target;if(ev.metaKey||ev.ctrlKey||ev.altKey||(t&&/INPUT|TEXTAREA|SELECT/.test(t.tagName)))return;const k=ev.key;
-if(g){g=0;if(go[k]){location.href=go[k];ev.preventDefault()}return}
-if(k==='g'){g=1;setTimeout(()=>g=0,1200);return}
-if(k==='/'){const c=document.getElementById('cmd');if(c){c.focus();ev.preventDefault()}return}
-if(k==='j'||k==='k'){const r=rows();if(!r.length)return;if(i>=0&&r[i])r[i].classList.remove('sel');i=Math.max(0,Math.min(r.length-1,i+(k==='j'?1:-1)));r[i].classList.add('sel');r[i].scrollIntoView({block:'nearest'});ev.preventDefault();return}
-if(k==='Enter'){const r=rows();if(i>=0&&r[i])location.href=r[i].dataset.href}});
-document.querySelectorAll('tr[data-href]').forEach(r=>r.addEventListener('click',e=>{if(!e.target.closest('a,button,input'))location.href=r.dataset.href}))})();"#;
+/// Copy buttons on code blocks.
+const SITE_JS: &str = r#"document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}}));"#;
 
 struct Page<'a> {
     title: &'a str,
@@ -266,34 +244,18 @@ impl<'a> Page<'a> {
         Page { title, nav, wallet, tools: vec![], started: Instant::now(), refresh: None, extra_js: None }
     }
     fn render(&self, body: &str) -> String {
-        let link = |href: &str, label: &str, key: &str, id: &str| {
-            format!(r#"<a href="{href}"{}>{label} <kbd>g {key}</kbd></a>"#, if self.nav == id { r#" class="on""# } else { "" })
-        };
-        let nav = [
-            link("/", "Home", "h", "home"),
-            link("/portfolio", "Portfolio", "p", "portfolio"),
-            link("/pools", "Pools", "l", "pools"),
-            link("/protocols", "Protocols", "o", "protocols"),
-            link("/swap", "Swap", "s", "swap"),
-            link("/lend", "Lend", "d", "lend"),
-            link("/launch", "Launch", "n", "launch"),
-            link("/btb", "BTB", "b", "btb"),
-            link("/docs", "Docs", "a", "docs"),
-        ]
-        .join("");
-        let connect = match self.wallet {
-            Some(w) => format!(r#"<button id="connect" data-w="1" title="Disconnect">{}</button>"#, esc(&short(w))),
-            None => r#"<button id="connect" class="go">Connect wallet</button>"#.to_string(),
-        };
+        let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if self.nav == id { r#" class="on""# } else { "" });
+        let nav = [link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/status", "Status", "status"), link("/account", "Account", "account")].join("");
+        let _ = self.wallet;
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let tools = if self.tools.is_empty() { "none".to_string() } else { self.tools.join(", ") };
         let extra = self.extra_js.map(|j| format!("<script>{j}</script>")).unwrap_or_default();
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{} | BTB</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap"><style>{CSS}</style></head><body><div style="min-height:100vh;display:flex;flex-direction:column"><header><a class="brand" href="/">BTB</a><nav aria-label="Main">{nav}</nav><form class="cmd" action="/go" method="get"><label for="cmd" class="vh">Address, token, pool or command</label><input id="cmd" name="q" placeholder="Address, token, pool or command" style="flex:1"><span style="margin-left:-30px;align-self:center"><kbd>/</kbd></span></form>{connect}</header><main>{body}</main><footer><span>API tools: {}</span><span>served in {} ms</span><span class="hide">same tools at /api/mcp and /api/v1</span><span style="margin-left:auto">{}</span></footer></div><script>{SITE_JS}</script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{} | BTB Data</title><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;700&display=swap"><style>{CSS}</style></head><body><div style="min-height:100vh;display:flex;flex-direction:column"><header><a class="brand" href="/">BTB <span style="color:#E7EBF0;font-weight:500">Data</span></a><nav aria-label="Main">{nav}</nav><span style="flex:1"></span><a class="btn go" href="/account">Get an API key</a></header><main>{body}</main><footer><span>Built from API tools: {}</span><span>served in {} ms</span><span style="margin-left:auto">{}</span></footer></div><script>{SITE_JS}</script>{extra}</body></html>"#,
             esc(self.title),
             esc(&tools),
             self.started.elapsed().as_millis(),
-            self.wallet.map(|w| format!("Wallet {}", esc(&short(w)))).unwrap_or_else(|| "No wallet connected".into()),
+            "MCP and REST: same data, one key",
         )
     }
 }
@@ -307,70 +269,6 @@ fn bad(body: String) -> Response {
 fn note(text: &str, warn: bool) -> String {
     format!(r#"<div class="note{}">{}</div>"#, if warn { " bad" } else { "" }, esc(text))
 }
-fn input(name: &str, label: &str, value: &str, attrs: &str) -> String {
-    format!(r#"<label for="f-{name}">{label}<input id="f-{name}" name="{name}" value="{}" {attrs}></label>"#, esc(value))
-}
-fn select(name: &str, label: &str, value: &str, options: &[(&str, &str)]) -> String {
-    let opts: String = options.iter().map(|(v, l)| format!(r#"<option value="{}"{}>{}</option>"#, esc(v), if *v == value { " selected" } else { "" }, esc(l))).collect();
-    format!(r#"<label for="f-{name}">{label}<select id="f-{name}" name="{name}">{opts}</select></label>"#)
-}
-const CHAINS: &[(&str, &str)] = &[("", "All chains"), ("ethereum", "Ethereum"), ("base", "Base"), ("bsc", "BNB Chain"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("polygon", "Polygon"), ("robinhood", "Robinhood Chain"), ("arc", "Arc"), ("unichain", "Unichain"), ("avalanche", "Avalanche"), ("hyperevm", "HyperEVM"), ("solana", "Solana")];
-
-fn pool_rows(pools: &[Value], with_add: bool) -> String {
-    let mut t = String::from(r#"<div class="scroll"><table><thead><tr><th>Pool</th><th>DEX</th><th>Chain</th><th class="n">TVL</th><th class="n">Volume 24h</th><th class="n">APR</th><th>Risk</th>"#);
-    if with_add {
-        t.push_str("<th></th>");
-    }
-    t.push_str("</tr></thead><tbody>");
-    for p in pools {
-        let Some((chain, id)) = s(p, "key").split_once(':') else { continue };
-        let href = format!("/pool/{}/{}", esc(chain), esc(id));
-        t.push_str(&format!(
-            r#"<tr data-href="{href}"><td><a href="{href}" style="color:#E7EBF0;font-weight:500">{}</a></td><td>{}</td><td>{}</td><td class="n">{}</td><td class="n">{}</td><td class="n up">{}</td><td>{}</td>"#,
-            esc(s(p, "pair")), esc(s(p, "dex")), esc(s(p, "chain")), usd(num(&p["tvlUsd"])), usd(num(&p["volume24hUsd"])), pct(&p["aprPct"]), esc(s(p, "risk"))
-        ));
-        if with_add {
-            t.push_str(&if p["canAddOnBtb"] == true { format!(r##"<td><a href="{href}#add">Add LP</a></td>"##) } else { "<td></td>".into() });
-        }
-        t.push_str("</tr>");
-    }
-    t.push_str("</tbody></table></div>");
-    t
-}
-
-// ---- wallet reads (5 to 25 seconds): read in the background, the page refreshes itself meanwhile ----
-
-enum Read {
-    Pending(Instant),
-    Done(Instant, Result<Value, String>),
-}
-static READS: LazyLock<Mutex<HashMap<String, Read>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static READ_SLOTS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(8));
-
-/// wallet_overview for `wallet`: the answer when one is fresh (2 minutes), else None after starting a read.
-fn overview(app: &App, wallet: &str) -> Option<(Result<Value, String>, Instant)> {
-    let key = if is_evm(wallet) { wallet.to_lowercase() } else { wallet.to_string() };
-    {
-        let mut m = READS.lock().unwrap();
-        match m.get(&key) {
-            Some(Read::Done(at, Ok(v))) if at.elapsed() < Duration::from_mins(2) => return Some((Ok(v.clone()), *at)),
-            Some(Read::Done(at, Err(e))) if at.elapsed() < Duration::from_secs(30) => return Some((Err(e.clone()), *at)),
-            Some(Read::Pending(at)) if at.elapsed() < Duration::from_mins(2) => return None,
-            _ => {}
-        }
-        if m.len() > 5_000 {
-            m.retain(|_, r| match r { Read::Pending(at) | Read::Done(at, _) => at.elapsed() < Duration::from_mins(2) });
-        }
-        m.insert(key.clone(), Read::Pending(Instant::now()));
-    }
-    let (app, w) = (app.clone(), wallet.to_string());
-    tokio::spawn(async move {
-        let _slot = READ_SLOTS.acquire().await;
-        let r = api(&app, "wallet_overview", args(&[("wallet", json!(w))])).await;
-        READS.lock().unwrap().insert(key, Read::Done(Instant::now(), r));
-    });
-    None
-}
 
 // ---- pages ----
 
@@ -380,725 +278,7 @@ async fn root_get(State(app): State<App>, h: HeaderMap) -> Response {
     if accept.contains("text/event-stream") && !accept.contains("text/html") {
         return crate::mcp_get().await;
     }
-    home(State(app), h).await
-}
-
-async fn home(State(app): State<App>, h: HeaderMap) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Home", "home", wallet.as_deref());
-    let (top, protos) = futures::join!(
-        api(&app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("C")), ("minTvlUsd", json!(1_000_000)), ("limit", json!(10))])),
-        api(&app, "list_protocols", Map::new()),
-    );
-    pg.tools.extend(["top_pools", "list_protocols"]);
-    let count = protos.as_ref().ok().and_then(|p| p["count"].as_u64()).unwrap_or(0);
-    let ov = wallet.as_deref().map(|w| overview(&app, w));
-    if wallet.is_some() {
-        pg.tools.push("wallet_overview");
-    }
-    let (net, fees, positions) = match &ov {
-        Some(Some((Ok(o), _))) => {
-            let lps: Vec<Value> = o["holdings"]["liquidityPools"].as_array().cloned().unwrap_or_default();
-            let mut rows: Vec<(String, String, f64, String)> = lps.iter().map(|p| (format!("{} {}", s(p, "pair"), s(p, "dex")), "LP".into(), num(&p["valueUsd"]), match p["inRange"].as_bool() { Some(true) => "In range".into(), Some(false) => "Out".into(), None => "n/a".into() })).collect();
-            for g in o["holdings"]["protocols"].as_array().into_iter().flatten() {
-                rows.push((s(g, "protocol").to_string(), s(g, "category").to_string(), num(&g["usd"]), "n/a".into()));
-            }
-            rows.sort_by(|a, b| (a.3 != "Out").cmp(&(b.3 != "Out")).then(b.2.total_cmp(&a.2)));
-            (usd(num(&o["netWorthUsd"])), usd(num(&o["breakdown"]["uncollectedFeesUsd"])), Some(rows))
-        }
-        Some(_) => ("reading...".into(), "reading...".into(), None),
-        None => ("connect".into(), "connect".into(), None),
-    };
-    if matches!(ov, Some(None)) {
-        pg.refresh = Some(4);
-    }
-    let w_link = wallet.as_deref().map(|w| format!("/portfolio/{w}")).unwrap_or_else(|| "/portfolio".into());
-    let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 16px"><h1>Everything BTB does, one keystroke away</h1><span class="muted">Every number on this page comes from the public BTB API. Your agent can call the same tools.</span></div><form class="row" action="/go" method="get"><label for="ask" class="vh">Ask or command</label><input id="ask" name="q" placeholder="swap 100 USDC to WETH on base" style="flex:1 1 420px;height:40px;border-color:#F5B841;font-size:13px"><button style="height:40px">Go <kbd>Enter</kbd></button></form><div class="muted" style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px"><span>Try</span><a class="mono" href="/go?q=swap+100+USDC+to+WETH+on+base">swap 100 USDC to WETH on base</a><a class="mono" href="/go?q=pools+weth+usdc">pools weth usdc</a><a class="mono" href="/go?q=lend+usdc">lend usdc</a><a class="mono" href="/launch">launch a coin</a></div></section>
-<div class="strip"><div><div class="k">Net worth</div><div class="v">{net}</div><div class="muted mono" style="font-size:12px"><a href="{w_link}">{}</a></div></div><div><div class="k">Pool fees to collect</div><div class="v">{fees}</div><div class="muted" style="font-size:12px">From your open LP positions</div></div><div><div class="k">Friday BTB payout</div><div class="v">Fridays</div><div class="muted" style="font-size:12px"><a href="/btb">BTB holders and pairs</a></div></div><div><div class="k">Coverage</div><div class="v">{count} protocols</div><div class="muted" style="font-size:12px"><a href="/protocols">50+ chains, Solana included</a></div></div></div>"#,
-        wallet.as_deref().map(short).unwrap_or_else(|| "Connect or paste a wallet".into()),
-    );
-    body.push_str(r#"<div class="cols">"#);
-    body.push_str(r#"<section><div class="ph"><h2>Busiest pools today</h2><a href="/pools" style="font-size:12px">Open screener <kbd>g l</kbd></a></div>"#);
-    match &top {
-        Ok(t) => body.push_str(&pool_rows(t["pools"].as_array().map(|v| v.as_slice()).unwrap_or(&[]), true)),
-        Err(e) => body.push_str(&note(e, true)),
-    }
-    body.push_str(r#"<div class="pad muted" style="font-size:12px">Most fees in the last day, risk grade C or better, 1M USD or more liquidity.</div></section>"#);
-    body.push_str(&format!(r#"<section><div class="ph"><h2>Your positions</h2><a href="{w_link}" style="font-size:12px">Full portfolio <kbd>g p</kbd></a></div>"#));
-    match positions {
-        Some(rows) if !rows.is_empty() => {
-            body.push_str(r#"<div class="scroll"><table><thead><tr><th>Position</th><th>Type</th><th class="n">Value</th><th class="n">Range</th></tr></thead><tbody>"#);
-            for (name, kind, v, range) in rows.iter().take(10) {
-                let cls = match range.as_str() { "In range" => "ok", "Out" => "warn", _ => "muted" };
-                body.push_str(&format!(r#"<tr data-href="{w_link}"><td>{}</td><td>{}</td><td class="n">{}</td><td class="n {cls}">{}</td></tr>"#, esc(name), esc(kind), usd(*v), esc(range)));
-            }
-            body.push_str("</tbody></table></div>");
-        }
-        Some(_) => body.push_str(r#"<div class="pad muted">No positions found for this wallet.</div>"#),
-        None if wallet.is_some() => body.push_str(r#"<div class="pad muted">Reading your wallet across every chain...</div>"#),
-        None => body.push_str(r#"<div class="pad muted">Connect a wallet, or paste any address in the command bar.</div>"#),
-    }
-    body.push_str(r#"<div class="pad muted" style="font-size:12px">Out of range rows sort first. Press <kbd>j</kbd> <kbd>k</kbd> to move, <kbd>Enter</kbd> to open.</div></section>"#);
-    body.push_str(r#"<aside><div class="ph"><h2>Shortcuts</h2></div><dl style="margin:0;padding:10px 16px;display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:12px"><dt><kbd>/</kbd></dt><dd style="margin:0" class="muted">Search or command</dd><dt><kbd>g</kbd> then key</dt><dd style="margin:0" class="muted">Go to a section</dd><dt><kbd>j</kbd> <kbd>k</kbd></dt><dd style="margin:0" class="muted">Next or previous row</dd><dt><kbd>Enter</kbd></dt><dd style="margin:0" class="muted">Open the row</dd></dl><div class="ph" style="border-top:1px solid #232A33"><h2>Launch a coin for free</h2></div><div class="pad" style="display:flex;flex-wrap:wrap;gap:6px"><a class="btn" href="/launch?launchpad=pump">Pump</a><a class="btn" href="/launch?launchpad=clanker">Clanker</a><a class="btn" href="/launch?launchpad=zora">Zora</a><a class="btn" href="/launch?launchpad=pons">Pons</a><a class="btn" href="/launch?launchpad=flap">Flap</a></div><div class="pad muted" style="font-size:12px">BTB keeps a share of creator fees. Claims are free.</div></aside></div>"#);
-    ok(pg.render(&body), "private, max-age=30")
-}
-
-/// The command bar: an address opens its portfolio, "swap ..." the swap form, "lend ..." lending, else a pool search.
-async fn go(Query(qm): Q) -> Response {
-    let text = q(&qm, "q");
-    if text.is_empty() {
-        return redirect("/");
-    }
-    if is_wallet(text) {
-        return redirect(&format!("/portfolio/{text}"));
-    }
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-    match words.first().map(|w| w.to_lowercase()).as_deref() {
-        // swap 100 USDC to WETH on base
-        Some("swap") => {
-            let (mut amount, mut tin, mut tout, mut chain) = ("", "", "", "");
-            let mut i = 1;
-            while i < words.len() {
-                match words[i].to_lowercase().as_str() {
-                    "to" | "for" | "into" => { tout = words.get(i + 1).copied().unwrap_or(""); i += 2; }
-                    "on" => { chain = words.get(i + 1).copied().unwrap_or(""); i += 2; }
-                    w if amount.is_empty() && w.parse::<f64>().is_ok() => { amount = words[i]; i += 1; }
-                    _ if tin.is_empty() => { tin = words[i]; i += 1; }
-                    _ => i += 1,
-                }
-            }
-            redirect(&format!("/swap?amount={}&tokenIn={}&tokenOut={}&chain={}", enc(amount), enc(tin), enc(tout), enc(chain)))
-        }
-        Some("lend") | Some("supply") => redirect(&format!("/lend?token={}", enc(words.iter().skip(1).find(|w| w.parse::<f64>().is_err()).copied().unwrap_or("")))),
-        Some("launch") => redirect("/launch"),
-        Some("protocol") | Some("protocols") => redirect(&format!("/protocols?q={}", enc(&words[1..].join(" ")))),
-        Some("pools") | Some("pool") => redirect(&format!("/pools?q={}", enc(&words[1..].join(" ")))),
-        _ => redirect(&format!("/pools?q={}", enc(text))),
-    }
-}
-
-async fn portfolio_form(h: HeaderMap, Query(qm): Q) -> Response {
-    let w = q(&qm, "wallet");
-    if is_wallet(w) {
-        return redirect(&format!("/portfolio/{w}"));
-    }
-    if let Some(c) = cookie_wallet(&h) && w.is_empty() {
-        return redirect(&format!("/portfolio/{c}"));
-    }
-    let wallet = cookie_wallet(&h);
-    let pg = Page::new("Portfolio", "portfolio", wallet.as_deref());
-    let err = if w.is_empty() { String::new() } else { note("That is not a wallet address. Paste a 0x address or a Solana address.", true) };
-    ok(pg.render(&format!(r#"<section class="bar"><h1>Any wallet, every chain</h1><span class="muted">Tokens, pools, lending, staking and locks across the protocols BTB reads. Public data, nothing to sign.</span><form class="row" action="/portfolio" method="get">{}<button class="go">Read</button></form></section>{err}"#, input("wallet", "Wallet", w, r#"placeholder="0x... or a Solana address" required style="width:440px;max-width:100%""#))), "no-store")
-}
-
-async fn portfolio(State(app): State<App>, h: HeaderMap, Path(w): Path<String>) -> Response {
-    let me = cookie_wallet(&h);
-    let w = w.trim().to_string();
-    if !is_wallet(&w) {
-        return redirect(&format!("/portfolio?wallet={w}"));
-    }
-    let title = format!("Portfolio {}", short(&w));
-    let mut pg = Page::new(&title, "portfolio", me.as_deref());
-    pg.tools.push("wallet_overview");
-    let Some((r, at)) = overview(&app, &w) else {
-        pg.refresh = Some(3);
-        return ok(pg.render(&format!(r#"<section class="bar"><h1 class="mono">{}</h1><span class="muted">Reading tokens, pools and protocols on every chain this wallet uses. 5 to 25 seconds; the page updates by itself.</span></section>"#, esc(&w))), "no-store");
-    };
-    let o = match r {
-        Ok(o) => o,
-        Err(e) => return bad(pg.render(&note(&format!("Could not read this wallet: {e}"), true))),
-    };
-    let b = &o["breakdown"];
-    let age = at.elapsed().as_secs();
-    let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1 class="mono">{}</h1><span class="muted">read {} ago. <a href="">Refresh</a></span></div><span class="muted">{}</span></section><div class="strip"><div><div class="k">Net worth</div><div class="v">{}</div></div><div><div class="k">In the wallet</div><div class="v">{}</div></div><div><div class="k">In liquidity pools</div><div class="v">{}</div><div class="muted" style="font-size:12px">fees to collect {}</div></div><div><div class="k">In protocols</div><div class="v">{}</div><div class="muted" style="font-size:12px">borrowed {}</div></div></div>"#,
-        esc(&w),
-        if age < 60 { format!("{age}s") } else { format!("{} min", age / 60) },
-        esc(s(&o, "headline")),
-        usd(num(&o["netWorthUsd"])), usd(num(&b["walletUsd"])), usd(num(&b["liquidityPoolsUsd"])), usd(num(&b["uncollectedFeesUsd"])), usd(num(&b["protocolsUsd"])), usd(num(&b["debtUsd"])),
-    );
-    for wv in o["warnings"].as_array().into_iter().flatten() {
-        body.push_str(&note(s(wv, "message"), true));
-    }
-    for op in o["opportunities"].as_array().into_iter().flatten().take(5) {
-        body.push_str(&note(s(op, "message"), false));
-    }
-    body.push_str(r#"<div class="cols2"><section>"#);
-    // Protocol positions, grouped.
-    body.push_str(r#"<div class="ph"><h2>By protocol</h2></div><div class="scroll"><table><thead><tr><th>Protocol</th><th>Position</th><th>Holding</th><th>Chain</th><th class="n">Value</th></tr></thead><tbody>"#);
-    let mut groups: Vec<&Value> = o["holdings"]["protocols"].as_array().into_iter().flatten().filter(|g| num(&g["usd"]) >= 0.01).collect();
-    groups.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
-    let mut by_chain: HashMap<String, f64> = HashMap::new();
-    for g in &groups {
-        let slug = s(g, "slug");
-        let proto = if slug.is_empty() { esc(s(g, "protocol")) } else { format!(r#"<a href="/protocol/{}">{}</a>"#, esc(slug), esc(s(g, "protocol"))) };
-        body.push_str(&format!(r#"<tr><td style="font-weight:600">{proto}</td><td class="muted">{}</td><td></td><td></td><td class="n" style="font-weight:600">{}</td></tr>"#, esc(s(g, "category")), usd(num(&g["usd"]))));
-        let mut ps: Vec<&Value> = g["positions"].as_array().into_iter().flatten().filter(|p| num(&p["usd"]) >= 0.01).collect();
-        ps.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
-        for p in ps {
-            let held = if let Some(u) = p["underlying"]["symbol"].as_str() {
-                format!("{} {u}", amount(s(&p["underlying"], "amount")))
-            } else if let Some(t) = p["tokens"].as_array() {
-                t.iter().map(|x| format!("{} {}", amount(s(x, "amount")), s(x, "symbol"))).collect::<Vec<_>>().join(" + ")
-            } else {
-                format!("{} {}", amount(s(p, "amount")), s(p, "symbol"))
-            };
-            *by_chain.entry(s(p, "chain").to_string()).or_default() += num(&p["usd"]);
-            body.push_str(&format!(r#"<tr><td></td><td>{} <span class="muted">{}</span></td><td class="mono">{}</td><td>{}</td><td class="n">{}</td></tr>"#, esc(s(p, "name")), esc(s(p, "kind")), esc(&held), esc(s(p, "chain")), usd(num(&p["usd"]))));
-        }
-    }
-    body.push_str("</tbody></table></div>");
-    // Liquidity pools.
-    let lps: Vec<&Value> = o["holdings"]["liquidityPools"].as_array().into_iter().flatten().collect();
-    if !lps.is_empty() {
-        body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Liquidity pools</h2></div><div class="scroll"><table><thead><tr><th>Pair</th><th>DEX</th><th>Chain</th><th>Range</th><th class="n">Fees to collect</th><th class="n">Value</th></tr></thead><tbody>"#);
-        for p in lps {
-            *by_chain.entry(s(p, "chain").to_string()).or_default() += num(&p["valueUsd"]);
-            let (cls, r) = match p["inRange"].as_bool() { Some(true) => ("ok", "In range"), Some(false) => ("warn", "Out of range"), None => ("muted", "n/a") };
-            body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td>{}</td><td>{}</td><td class="{cls}">{r}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(p, "pair")), esc(s(p, "dex")), esc(s(p, "chain")), usd(num(&p["uncollectedFeesUsd"])), usd(num(&p["valueUsd"]))));
-        }
-        body.push_str("</tbody></table></div>");
-    }
-    body.push_str("</section><aside>");
-    // Wallet tokens and by chain.
-    let mut toks: Vec<&Value> = o["holdings"]["walletTokens"].as_array().into_iter().flatten().filter(|t| num(&t["usd"]) >= 0.01).collect();
-    toks.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
-    for t in &toks {
-        let c = s(t, "chain");
-        let c = c.chars().next().map(|f| f.to_uppercase().collect::<String>() + &c[f.len_utf8()..]).unwrap_or_default();
-        *by_chain.entry(c).or_default() += num(&t["usd"]);
-    }
-    let mut chains: Vec<(String, f64)> = by_chain.into_iter().filter(|(c, v)| !c.is_empty() && *v >= 0.01).collect();
-    chains.sort_by(|a, b| b.1.total_cmp(&a.1));
-    body.push_str(r#"<div class="ph"><h2>By chain</h2></div><div class="scroll"><table><tbody>"#);
-    for (c, v) in &chains {
-        body.push_str(&format!(r#"<tr><td>{}</td><td class="n">{}</td></tr>"#, esc(c), usd(*v)));
-    }
-    body.push_str(r#"</tbody></table></div><div class="ph" style="border-top:1px solid #232A33"><h2>In the wallet</h2></div><div class="scroll"><table><thead><tr><th>Token</th><th class="n">Amount</th><th>Chain</th><th class="n">Value</th></tr></thead><tbody>"#);
-    for t in toks.iter().take(25) {
-        body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="n">{}</td><td>{}</td><td class="n">{}</td></tr>"#, esc(s(t, "symbol")), amount(s(t, "amount")), esc(s(t, "chain")), usd(num(&t["usd"]))));
-    }
-    body.push_str("</tbody></table></div></aside></div>");
-    let missing: Vec<&String> = o["sources"].as_object().into_iter().flatten().filter(|(_, v)| v.as_str().is_some_and(|x| x.starts_with("failed"))).map(|(k, _)| k).collect();
-    if !missing.is_empty() {
-        body.push_str(&note(&format!("Part of this wallet could not be read just now ({}), so the total may be low. Refresh to try again.", missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")), true));
-    }
-    ok(pg.render(&body), "private, max-age=30")
-}
-
-async fn pools(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Pools", "pools", wallet.as_deref());
-    let text = q(&qm, "q");
-    let sort = if q(&qm, "sort").is_empty() { "fees" } else { q(&qm, "sort") };
-    let risk = if q(&qm, "risk").is_empty() { "C" } else { q(&qm, "risk") };
-    let tvl: f64 = q(&qm, "tvl").parse().unwrap_or(100_000.0);
-    let stable = q(&qm, "stable") == "1";
-    let r = if text.is_empty() {
-        pg.tools.push("top_pools");
-        api(&app, "top_pools", args(&[("chain", qv(&qm, "chain")), ("sortBy", json!(sort)), ("maxRisk", if risk == "any" { Value::Null } else { json!(risk) }), ("minTvlUsd", json!(tvl)), ("stableOnly", if stable { json!(true) } else { Value::Null }), ("limit", json!(50))])).await
-    } else {
-        pg.tools.push("search_pools");
-        api(&app, "search_pools", args(&[("query", json!(text)), ("chain", qv(&qm, "chain")), ("limit", json!(50))])).await
-    };
-    let mut body = format!(
-        r#"<section class="bar"><h1>Pools screener</h1><form class="row" action="/pools" method="get">{}{}{}{}{}<label for="f-stable">Stable pairs<select id="f-stable" name="stable"><option value="">Any</option><option value="1"{}>Only stable</option></select></label><button class="go">Filter</button></form><span class="muted" style="font-size:12px">Filters live in the link, so every view is shareable.</span></section>"#,
-        input("q", "Search", text, r#"placeholder="weth usdc, aero, pepe""#),
-        select("chain", "Chain", q(&qm, "chain"), CHAINS),
-        select("sort", "Sort", sort, &[("fees", "Fees 24h"), ("apr", "APR"), ("volume", "Volume"), ("tvl", "TVL")]),
-        select("risk", "Max risk", risk, &[("A", "A"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better"), ("any", "Any")]),
-        select("tvl", "Min TVL", &format!("{tvl:.0}"), &[("0", "Any"), ("100000", "100K"), ("1000000", "1M"), ("10000000", "10M")]),
-        if stable { " selected" } else { "" },
-    );
-    match r {
-        Ok(v) => {
-            let list = v["pools"].as_array().cloned().unwrap_or_default();
-            if list.is_empty() {
-                body.push_str(&note("No pools match. Loosen the filters.", false));
-            } else {
-                body.push_str(&pool_rows(&list, true));
-            }
-        }
-        Err(e) => body.push_str(&note(&e, true)),
-    }
-    ok(pg.render(&body), "private, max-age=60")
-}
-
-async fn pool_page(app: &App, wallet: Option<&str>, chain: &str, id: &str, error: Option<&str>, form: &HashMap<String, String>) -> Response {
-    let mut pg = Page::new("Pool", "pools", wallet);
-    pg.tools.push("pool_details");
-    let d = match api(app, "pool_details", args(&[("chain", json!(chain)), ("pool", json!(id))])).await {
-        Ok(d) => d,
-        Err(e) => return bad(pg.render(&note(&format!("Pool not found: {e}"), true))),
-    };
-    let pair = s(&d, "pair").to_string();
-    let key = s(&d, "key").to_string();
-    let chain_id = d["chainId"].as_i64().unwrap_or(0);
-    let toks: Vec<(String, String)> = d["tokens"].as_array().into_iter().flatten().map(|t| (s(t, "symbol").to_string(), s(t, "address").to_string())).collect();
-    let est_amount: f64 = form.get("est").and_then(|x| x.replace(',', "").parse().ok()).filter(|x: &f64| *x > 0.0).unwrap_or(1000.0);
-    let est_days: u32 = form.get("days").and_then(|x| x.parse().ok()).filter(|x| (1..=3650).contains(x)).unwrap_or(30);
-
-    // Everything else about the pool, asked of the API at once.
-    let checks = futures::future::join_all(toks.iter().map(|(_, a)| api(app, "quick_token_check", args(&[("chain", json!(chain)), ("token", json!(a))]))));
-    let balances = futures::future::join_all(toks.iter().map(|(_, a)| async move {
-        match wallet.filter(|w| is_evm(w)) {
-            Some(w) => api(app, "token_balance", args(&[("wallet", json!(w)), ("chain", json!(chain)), ("token", json!(a))])).await.ok(),
-            None => None,
-        }
-    }));
-    let (checks, balances, est, same) = futures::join!(
-        checks,
-        balances,
-        api(app, "estimate_lp_earnings", args(&[("pool", json!(key)), ("amountUsd", json!(est_amount)), ("days", json!(est_days))])),
-        api(app, "search_pools", args(&[("query", json!(pair.replace('-', " "))), ("limit", json!(12))])),
-    );
-    pg.tools.extend(["quick_token_check", "estimate_lp_earnings", "search_pools"]);
-    if wallet.is_some_and(is_evm) {
-        pg.tools.push("token_balance");
-    }
-
-    let base = num(&d["baseAprPct"]);
-    let reward = num(&d["rewardAprPct"]);
-    let hold = match d["vsHoldPct"].as_f64() {
-        Some(v) => (format!("{v:+.2}%"), d["measuredDays"].as_f64().map(|x| format!("over the last {x} days")).unwrap_or_default()),
-        None => ("not measured".into(), "BTB has not tracked this pool over time yet".into()),
-    };
-    let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="muted">{} on {}, fee {}, risk grade <b>{}</b> ({}/100)</span><span class="mono muted" style="font-size:11px">{}</span></div></section><div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{} fees + {} rewards, {} confidence</div></div><div><div class="k">TVL</div><div class="v">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">Volume 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">fees paid {}</div></div><div><div class="k">Against just holding</div><div class="v">{}</div><div class="muted" style="font-size:12px">{}</div></div></div>"#,
-        esc(&pair), esc(s(&d, "dex")), esc(s(&d, "chain")), d["feePct"].as_f64().map(|f| format!("{f}%")).unwrap_or_else(|| "n/a".into()), esc(s(&d, "risk")), d["riskScore"].as_f64().unwrap_or(0.0),
-        esc(&key),
-        pct(&d["aprPct"]), pct(&json!(base)), pct(&json!(reward)), esc(s(&d, "aprConfidence")),
-        usd(num(&d["tvlUsd"])), if d["stablePair"] == true { "stable pair" } else { "not a stable pair" },
-        usd(num(&d["volume24hUsd"])), usd(num(&d["fees24hUsd"])),
-        esc(&hold.0), esc(&hold.1),
-    );
-    if let Some(n) = d["aprNote"].as_str() {
-        body.push_str(&note(&n.replace("Check vsHoldPct (the result against just holding)", "Check the result against just holding (above)"), true));
-    }
-    body.push_str(r#"<div class="cols2"><section>"#);
-
-    // Earnings estimate.
-    body.push_str(&format!(
-        r#"<div class="ph"><h2>What it could earn</h2><form class="row" action="/pool/{}/{}" method="get"><label for="f-est" class="vh">Amount in USD</label><input id="f-est" name="est" value="{est_amount}" inputmode="decimal" style="width:110px"><label for="f-days" class="vh">Days</label><select id="f-days" name="days">{}</select><button>Estimate</button></form></div>"#,
-        esc(chain), esc(id),
-        [7u32, 30, 90, 365].iter().map(|x| format!(r#"<option value="{x}"{}>{x} days</option>"#, if *x == est_days { " selected" } else { "" })).collect::<String>(),
-    ));
-    match est {
-        Ok(e) => {
-            body.push_str(r#"<div class="scroll"><table><tbody>"#);
-            body.push_str(&format!(r#"<tr><td>If the APR holds</td><td class="n up">{}</td></tr>"#, usd(num(&e["earnUsdAtApr"]))));
-            body.push_str(&format!(r#"<tr><td>From the last day's fees, full range</td><td class="n">{}</td></tr>"#, usd(num(&e["earnUsdFromLast24hFeesFullRange"]))));
-            body.push_str(&format!(r#"<tr><td>Your share of the pool</td><td class="n">{}</td></tr>"#, pct(&e["yourShareOfPoolPct"])));
-            if let Some(v) = e["vsHoldPctOverMeasuredWindow"].as_f64() {
-                body.push_str(&format!(r#"<tr><td>Against holding, measured</td><td class="n">{v:+.2}%</td></tr>"#));
-            }
-            body.push_str("</tbody></table></div>");
-            let notes: Vec<&str> = e["notes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
-            if !notes.is_empty() {
-                body.push_str(r#"<ul class="muted" style="margin:6px 16px 10px;padding-left:16px;font-size:12px">"#);
-                for n in notes {
-                    body.push_str(&format!("<li>{}</li>", esc(n)));
-                }
-                body.push_str("</ul>");
-            }
-        }
-        Err(e) => body.push_str(&note(&e, true)),
-    }
-
-    // Risk grade, then the tokens with their safety check.
-    body.push_str(&format!(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Risk grade {}</h2><span class="muted" style="font-size:12px">starts at 100, points off for each finding</span></div><div class="scroll"><table><tbody>"#, esc(s(&d, "risk"))));
-    for r in d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()) {
-        let (pts, why) = r.split_once(": ").unwrap_or(("", r));
-        body.push_str(&format!(r#"<tr><td class="wrap">{}</td><td class="n warn">{}</td></tr>"#, esc(why), esc(&pts.replace('\u{2212}', "-"))));
-    }
-    body.push_str(&format!(r#"<tr><td style="font-weight:600">Score</td><td class="n" style="font-weight:600">{}</td></tr></tbody></table></div>"#, d["riskScore"].as_f64().unwrap_or(0.0)));
-    body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Tokens</h2><span class="muted" style="font-size:12px">basic check: honeypot, taxes, holders, contract powers</span></div><div class="scroll"><table><thead><tr><th>Token</th><th>Verdict</th><th class="n">Buy / sell tax</th><th class="n">Holders</th><th>Flags</th><th>Contract</th></tr></thead><tbody>"#);
-    let explorer = crate::txstatus::explorer(chain_id);
-    for ((sym, addr), c) in toks.iter().zip(checks) {
-        let contract = match explorer { Some(x) => format!(r#"<a class="mono" href="{x}/token/{}">{}</a>"#, esc(addr), esc(&short(addr))), None => format!(r#"<span class="mono">{}</span>"#, esc(&short(addr))) };
-        match c {
-            Ok(c) if c["checked"] == true => {
-                let flags: Vec<&str> = c["flags"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
-                let verdict_cls = if c["honeypot"] == true { "warn" } else if flags.is_empty() { "ok" } else { "up" };
-                let verdict = if c["honeypot"] == true { "honeypot".to_string() } else { s(&c, "verdict").to_string() };
-                body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="{verdict_cls}">{}</td><td class="n">{} / {}</td><td class="n">{}</td><td class="wrap">{}</td><td>{contract}</td></tr>"#, esc(sym), esc(&verdict), pct(&c["buyTaxPct"]), pct(&c["sellTaxPct"]), c["holders"].as_u64().map(|h| amount(&h.to_string())).unwrap_or_else(|| "n/a".into()), esc(&if flags.is_empty() { "none".to_string() } else { flags.join(", ") })));
-            }
-            Ok(c) => body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="muted" colspan="4">{}</td><td>{contract}</td></tr>"#, esc(sym), esc(s(&c, "note")))),
-            Err(e) => body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="muted" colspan="4">check unavailable: {}</td><td>{contract}</td></tr>"#, esc(sym), esc(&e))),
-        }
-    }
-    body.push_str("</tbody></table></div></section>");
-
-    // Right: add liquidity, your balances, the same pair elsewhere.
-    body.push_str(r#"<aside id="add"><div class="ph"><h2>Add liquidity</h2></div>"#);
-    if let Some(e) = error {
-        body.push_str(&note(e, true));
-    }
-    let syms: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
-    if d["canAddOnBtb"] == true && syms.len() == 2 {
-        let f = |k: &str| form.get(k).map(String::as_str).unwrap_or("");
-        let w = if f("wallet").is_empty() { wallet.unwrap_or("") } else { f("wallet") };
-        body.push_str(&format!(
-            r#"<form class="row pad" action="/pool/{}/{}/add" method="get" style="flex-direction:column;align-items:stretch">{}{}{}{}<button class="go">Build deposit <kbd>Enter</kbd></button></form><div class="pad muted" style="font-size:12px">The API works out the other token's amount, approvals and a dry run. You review and sign next.</div>"#,
-            esc(chain), esc(id),
-            input("wallet", "Wallet", w, r#"placeholder="0x..." required"#),
-            input("amount", "Amount", f("amount"), r#"inputmode="decimal" placeholder="100" required"#),
-            select("token", "Token", if f("token").is_empty() { syms[1] } else { f("token") }, &[(syms[0], syms[0]), (syms[1], syms[1])]),
-            select("range", "Range", if f("range").is_empty() { "5" } else { f("range") }, &[("2", "Narrow, 2% each way"), ("5", "Normal, 5% each way"), ("10", "Wide, 10% each way"), ("full", "Full range")]),
-        ));
-    } else {
-        body.push_str(&format!(r#"<div class="pad muted">BTB cannot build a deposit into this pool yet ({} on {}). You can still get the tokens here and add on the DEX:</div><div class="pad" style="display:flex;flex-wrap:wrap;gap:6px">"#, esc(s(&d, "dex")), esc(s(&d, "chain"))));
-        for (sym, addr) in &toks {
-            body.push_str(&format!(r#"<a class="btn" href="/swap?chain={}&tokenOut={}">Get {}</a>"#, esc(&chain.to_lowercase()), esc(addr), esc(sym)));
-        }
-        if let Some(l) = d["link"].as_str().filter(|l| l.starts_with("https://")) {
-            body.push_str(&format!(r#"<a class="btn" href="{}">Pool on btb.finance</a>"#, esc(l)));
-        }
-        body.push_str("</div>");
-    }
-    if wallet.is_some_and(is_evm) {
-        body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Your balances</h2></div><div class="scroll"><table><tbody>"#);
-        for ((sym, _), b) in toks.iter().zip(balances) {
-            let (amt, v) = b.map(|b| (amount(s(&b, "balance")), b["usd"].as_f64().map(usd).unwrap_or_default())).unwrap_or(("n/a".into(), String::new()));
-            body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="n">{amt}</td><td class="n muted">{v}</td></tr>"#, esc(sym)));
-        }
-        body.push_str("</tbody></table></div>");
-    }
-    let others: Vec<Value> = same.ok().and_then(|v| v["pools"].as_array().cloned()).unwrap_or_default().into_iter().filter(|p| s(p, "key") != key).take(8).collect();
-    if !others.is_empty() {
-        body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Same pair elsewhere</h2></div><div class="scroll"><table><thead><tr><th>DEX</th><th>Chain</th><th class="n">TVL</th><th class="n">APR</th><th>Risk</th></tr></thead><tbody>"#);
-        for p in &others {
-            let Some((c, i)) = s(p, "key").split_once(':') else { continue };
-            let href = format!("/pool/{}/{}", esc(c), esc(i));
-            body.push_str(&format!(r#"<tr data-href="{href}"><td><a href="{href}">{}</a></td><td>{}</td><td class="n">{}</td><td class="n up">{}</td><td>{}</td></tr>"#, esc(s(p, "dex")), esc(s(p, "chain")), usd(num(&p["tvlUsd"])), pct(&p["aprPct"]), esc(s(p, "risk"))));
-        }
-        body.push_str("</tbody></table></div>");
-    }
-    body.push_str("</aside></div>");
-    ok(pg.render(&body), if error.is_some() { "no-store" } else { "private, max-age=60" })
-}
-
-async fn pool(State(app): State<App>, h: HeaderMap, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
-    pool_page(&app, cookie_wallet(&h).as_deref(), &chain, &id, None, &qm).await
-}
-
-async fn pool_add(State(app): State<App>, h: HeaderMap, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
-    let w = cookie_wallet(&h);
-    let range = match q(&qm, "range") { "full" => Value::Null, r => json!(r.parse::<f64>().ok().filter(|x| *x > 0.0 && *x <= 500.0).unwrap_or(5.0)) };
-    let mut a = args(&[("chain", json!(chain)), ("pool", json!(id)), ("wallet", qv(&qm, "wallet")), ("token", qv(&qm, "token")), ("amount", json!(q(&qm, "amount").replace(',', "")))]);
-    a.insert("rangePct".into(), range);
-    match api(&app, "build_add_liquidity", a).await {
-        Ok(b) => match sign_target(&b) {
-            Some(to) => redirect(&to),
-            None => pool_page(&app, w.as_deref(), &chain, &id, Some("Built, but no sign link came back."), &qm).await,
-        },
-        Err(e) => pool_page(&app, w.as_deref(), &chain, &id, Some(&e), &qm).await,
-    }
-}
-
-async fn protocols(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Protocols", "protocols", wallet.as_deref());
-    pg.tools.push("list_protocols");
-    let r = api(&app, "list_protocols", args(&[("search", qv(&qm, "q")), ("category", qv(&qm, "category")), ("chain", qv(&qm, "chain"))])).await;
-    let mut body = format!(
-        r#"<section class="bar"><h1>Protocols</h1><span class="muted">Every protocol BTB knows, with its contracts and what you can do. Open one to read it or act on it.</span><form class="row" action="/protocols" method="get">{}{}{}<button class="go">Filter</button></form></section>"#,
-        input("q", "Search", q(&qm, "q"), r#"placeholder="aave, staking, pendle""#),
-        input("category", "Category", q(&qm, "category"), r#"placeholder="Lending""#),
-        select("chain", "Chain", q(&qm, "chain"), CHAINS),
-    );
-    match r {
-        Ok(v) => {
-            body.push_str(&format!(r#"<div class="pad muted">{} protocols</div><div class="scroll"><table><thead><tr><th>Protocol</th><th>Category</th><th>Chains</th><th class="n">Contracts</th><th>What it is</th></tr></thead><tbody>"#, v["count"].as_u64().unwrap_or(0)));
-            for p in v["protocols"].as_array().into_iter().flatten() {
-                let href = format!("/protocol/{}", esc(s(p, "slug")));
-                let chains: Vec<&str> = p["chains"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect();
-                let desc = s(p, "description");
-                let desc: String = if desc.chars().count() > 110 { format!("{}...", desc.chars().take(110).collect::<String>()) } else { desc.to_string() };
-                body.push_str(&format!(r#"<tr data-href="{href}"><td><a href="{href}" style="color:#E7EBF0;font-weight:500">{}</a></td><td>{}</td><td class="muted">{}</td><td class="n">{}</td><td class="muted">{}</td></tr>"#, esc(s(p, "name")), esc(s(p, "category")), esc(&if chains.len() > 4 { format!("{} +{}", chains[..4].join(", "), chains.len() - 4) } else { chains.join(", ") }), p["contracts"].as_u64().unwrap_or(0), esc(&desc)));
-            }
-            body.push_str("</tbody></table></div>");
-        }
-        Err(e) => body.push_str(&note(&e, true)),
-    }
-    ok(pg.render(&body), "private, max-age=300")
-}
-
-/// Solidity types in a signature, top level only ("supply(address,uint256,(uint8,bytes))" -> 3 types).
-fn param_types(sig: &str) -> Vec<String> {
-    let inner = sig.split_once('(').map(|x| x.1).and_then(|x| x.strip_suffix(')')).unwrap_or("");
-    let (mut out, mut depth, mut cur) = (vec![], 0, String::new());
-    for c in inner.chars() {
-        match c {
-            '(' => { depth += 1; cur.push(c); }
-            ')' => { depth -= 1; cur.push(c); }
-            ',' if depth == 0 => { out.push(std::mem::take(&mut cur)); }
-            _ => cur.push(c),
-        }
-    }
-    if !cur.is_empty() {
-        out.push(cur);
-    }
-    out
-}
-
-async fn protocol(State(app): State<App>, h: HeaderMap, Path(slug): Path<String>, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Protocol", "protocols", wallet.as_deref());
-    pg.tools.push("get_protocol");
-    let p = match api(&app, "get_protocol", args(&[("protocol", json!(slug)), ("chain", qv(&qm, "chain"))])).await {
-        Ok(p) => p,
-        Err(e) => return bad(pg.render(&note(&e, true))),
-    };
-    let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="muted">{}</span>{}</div><span class="muted">{}</span></section>"#,
-        esc(s(&p, "name")), esc(s(&p, "category")),
-        p["website"].as_str().filter(|u| u.starts_with("https://")).map(|u| format!(r#"<a href="{}">website</a>"#, esc(u))).unwrap_or_default(),
-        esc(s(&p, "description")),
-    );
-    let actions: Vec<&Value> = p["actions"].as_array().into_iter().flatten().collect();
-    if !actions.is_empty() {
-        body.push_str(r#"<div class="ph"><h2>What you can do</h2></div><div class="scroll"><table><tbody>"#);
-        for a in actions {
-            body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="wrap muted">{}</td><td class="wrap mono" style="font-size:11px">{}</td></tr>"#, esc(s(a, "name")), esc(s(a, "description")), esc(s(a, "how"))));
-        }
-        body.push_str("</tbody></table></div>");
-    }
-    for r in p["risks"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).take(4) {
-        body.push_str(&note(r, true));
-    }
-    // Contracts and their functions: reads answer on the page (read_contract), writes build a transaction (build_tx).
-    body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Contracts</h2><span class="muted" style="font-size:12px">Read any function, or build a write and sign it. Amounts are in base units (1 USDC = 1000000).</span></div>"#);
-    let w = wallet.as_deref().unwrap_or("");
-    for c in p["contracts"].as_array().into_iter().flatten() {
-        let fns: Vec<&Value> = c["keyFunctions"].as_array().into_iter().flatten().collect();
-        body.push_str(&format!(r#"<div class="fn"><div style="display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline"><span style="font-weight:600">{}</span><span class="muted">{} on {}</span><span class="mono muted" style="font-size:11px">{}</span></div>"#, esc(s(c, "name")), esc(s(c, "role")), esc(s(c, "chain")), esc(s(c, "address"))));
-        for f in fns {
-            let sig = s(f, "signature");
-            let write = s(f, "kind") == "write";
-            let types = param_types(sig);
-            let mut fields = String::new();
-            for (i, t) in types.iter().enumerate() {
-                let pre = if t == "address" && !w.is_empty() && i == types.len() - 1 { w } else { "" };
-                fields.push_str(&input(&format!("a{i}"), &format!("arg {} ({t})", i + 1), pre, r#"style="width:220px""#));
-            }
-            if write && f["payable"] == true {
-                fields.push_str(&input("valueEth", "native coin to send", "", r#"inputmode="decimal" style="width:140px""#));
-            }
-            if write {
-                fields.push_str(&input("wallet", "wallet", w, r#"placeholder="0x..." required style="width:220px""#));
-            }
-            body.push_str(&format!(
-                r#"<details style="margin-top:6px"><summary>{} {}</summary><div class="muted" style="margin:6px 0">{}</div><form class="row" action="/call" method="get"><input type="hidden" name="protocol" value="{}"><input type="hidden" name="chain" value="{}"><input type="hidden" name="address" value="{}"><input type="hidden" name="function" value="{}"><input type="hidden" name="n" value="{}"><input type="hidden" name="mode" value="{}">{fields}<button class="{}">{}</button></form></details>"#,
-                if write { r#"<span class="up">write</span>"# } else { r#"<span class="ok">read</span>"# },
-                esc(sig), esc(s(f, "description")),
-                esc(&slug), esc(s(c, "chain")), esc(s(c, "address")), esc(sig), types.len(), if write { "build" } else { "read" },
-                if write { "go" } else { "" }, if write { "Build transaction" } else { "Read" },
-            ));
-        }
-        body.push_str("</div>");
-    }
-    ok(pg.render(&body), "private, max-age=300")
-}
-
-/// A protocol function form: reads answer here (read_contract), writes build a transaction (build_tx) to sign.
-async fn call(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let n: usize = q(&qm, "n").parse().unwrap_or(0).min(12);
-    let list: Vec<Value> = (0..n).map(|i| {
-        let v = q(&qm, &format!("a{i}"));
-        // Arrays and tuples may be typed as JSON; everything else goes as text.
-        if v.starts_with('[') || v.starts_with('{') { serde_json::from_str(v).unwrap_or(json!(v)) } else { json!(v) }
-    }).collect();
-    let back = format!("/protocol/{}", q(&qm, "protocol"));
-    let mut pg = Page::new("Contract call", "protocols", wallet.as_deref());
-    if q(&qm, "mode") == "build" {
-        pg.tools.push("build_tx");
-        let title = format!("{} on {}", q(&qm, "function").split('(').next().unwrap_or("call"), q(&qm, "protocol"));
-        let a = args(&[("chain", qv(&qm, "chain")), ("address", qv(&qm, "address")), ("function", qv(&qm, "function")), ("args", json!(list)), ("wallet", qv(&qm, "wallet")), ("valueEth", qv(&qm, "valueEth")), ("title", json!(title))]);
-        return match api(&app, "build_tx", a).await {
-            Ok(b) => match sign_target(&b) {
-                Some(to) => redirect(&to),
-                None => bad(pg.render(&format!("{}<div class=\"pad\"><a href=\"{back}\">Back</a></div>", note("Built, but no sign link came back.", true)))),
-            },
-            Err(e) => bad(pg.render(&format!("{}<div class=\"pad\"><a href=\"{}\">Back to the protocol</a></div>", note(&e, true), esc(&back)))),
-        };
-    }
-    pg.tools.push("read_contract");
-    let a = args(&[("chain", qv(&qm, "chain")), ("address", qv(&qm, "address")), ("function", qv(&qm, "function")), ("args", json!(list))]);
-    let body = match api(&app, "read_contract", a).await {
-        Ok(v) => format!(r#"<section class="bar"><h1 class="mono">{}</h1><span class="muted mono">{} on {}</span></section><pre class="pad mono" style="white-space:pre-wrap;word-break:break-all;margin:0">{}</pre><div class="pad"><a href="{}">Back to the protocol</a></div>"#, esc(q(&qm, "function")), esc(q(&qm, "address")), esc(q(&qm, "chain")), esc(&serde_json::to_string_pretty(&v).unwrap_or_default()), esc(&back)),
-        Err(e) => format!("{}<div class=\"pad\"><a href=\"{}\">Back to the protocol</a></div>", note(&e, true), esc(&back)),
-    };
-    ok(pg.render(&body), "no-store")
-}
-
-async fn swap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Swap", "swap", wallet.as_deref());
-    let w = if q(&qm, "wallet").is_empty() { wallet.clone().unwrap_or_default() } else { q(&qm, "wallet").to_string() };
-    let chain = if q(&qm, "chain").is_empty() { "base" } else { q(&qm, "chain") };
-    let filled = !q(&qm, "tokenIn").is_empty() && !q(&qm, "tokenOut").is_empty() && !q(&qm, "amount").is_empty();
-    let mut out = String::new();
-    if filled && q(&qm, "do") == "build" {
-        pg.tools.push("build_swap");
-        match api(&app, "build_swap", args(&[("chain", json!(chain)), ("tokenIn", qv(&qm, "tokenIn")), ("tokenOut", qv(&qm, "tokenOut")), ("amount", qv(&qm, "amount")), ("wallet", json!(w))])).await {
-            Ok(b) => if let Some(to) = sign_target(&b) { return redirect(&to) } else { out = note("Built, but no sign link came back.", true) },
-            Err(e) => out = note(&e, true),
-        }
-    } else if filled {
-        pg.tools.push("quote_swap");
-        match api(&app, "quote_swap", args(&[("chain", json!(chain)), ("tokenIn", qv(&qm, "tokenIn")), ("tokenOut", qv(&qm, "tokenOut")), ("amount", qv(&qm, "amount"))])).await {
-            Ok(v) => {
-                out.push_str(r#"<div class="ph"><h2>Quote</h2></div><div class="scroll"><table><tbody>"#);
-                // Every figure the API returned, as it returned it (its note is written for agents).
-                for (k, x) in v.as_object().into_iter().flatten() {
-                    if k == "note" || x.is_null() || x.is_array() {
-                        continue;
-                    }
-                    // A token object ({symbol, amount, ...}) reads as "amount symbol".
-                    let t = if x.is_object() {
-                        match (x["amount"].as_str().or(x["amount"].as_f64().map(|_| "")), x["symbol"].as_str()) {
-                            (Some(_), Some(sym)) => format!("{} {sym}{}", x["amount"].as_str().map(String::from).unwrap_or_else(|| x["amount"].to_string()), x["usd"].as_f64().map(|u| format!(" ({})", usd(u))).unwrap_or_default()),
-                            _ => continue,
-                        }
-                    } else {
-                        x.as_str().map(String::from).unwrap_or_else(|| x.to_string())
-                    };
-                    out.push_str(&format!(r#"<tr><td class="muted">{}</td><td class="mono wrap">{}</td></tr>"#, esc(k), esc(&t)));
-                }
-                out.push_str("</tbody></table></div>");
-            }
-            Err(e) => out = note(&e, true),
-        }
-    }
-    let body = format!(
-        r#"<section class="bar"><h1>Swap</h1><span class="muted">Best route across DEXes and aggregators. 1% BTB fee, shown before you sign.</span><form class="row" action="/swap" method="get">{}{}{}{}{}<button name="do" value="quote">Quote</button><button class="go" name="do" value="build">Build swap</button></form></section>{out}"#,
-        select("chain", "Chain", chain, &CHAINS[1..]),
-        input("amount", "Amount", q(&qm, "amount"), r#"inputmode="decimal" placeholder="100" style="width:120px""#),
-        input("tokenIn", "From", q(&qm, "tokenIn"), r#"placeholder="USDC" style="width:140px""#),
-        input("tokenOut", "To", q(&qm, "tokenOut"), r#"placeholder="WETH" style="width:140px""#),
-        input("wallet", "Wallet", &w, r#"placeholder="0x..." style="width:300px""#),
-    );
-    ok(pg.render(&body), "no-store")
-}
-
-async fn lend(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Lend", "lend", wallet.as_deref());
-    let token = if q(&qm, "token").is_empty() { "USDC" } else { q(&qm, "token") };
-    let mut out = String::new();
-    if q(&qm, "do") == "build" {
-        pg.tools.push("build_lend");
-        match api(&app, "build_lend", args(&[("chain", qv(&qm, "chain")), ("protocol", qv(&qm, "protocol")), ("token", json!(token)), ("amount", qv(&qm, "amount")), ("wallet", qv(&qm, "wallet"))])).await {
-            Ok(b) => if let Some(to) = sign_target(&b) { return redirect(&to) } else { out = note("Built, but no sign link came back.", true) },
-            Err(e) => out = note(&e, true),
-        }
-    }
-    pg.tools.push("lending_rates");
-    let rates = api(&app, "lending_rates", args(&[("token", json!(token)), ("chain", qv(&qm, "chain")), ("limit", json!(30))])).await;
-    let w = if q(&qm, "wallet").is_empty() { wallet.clone().unwrap_or_default() } else { q(&qm, "wallet").to_string() };
-    let mut body = format!(
-        r#"<section class="bar"><h1>Lend</h1><span class="muted">Supply rates for a token across lending markets. Pick a row to fill the form.</span><form class="row" action="/lend" method="get">{}{}{}{}{}<button>Rates</button><button class="go" name="do" value="build">Build deposit</button></form></section>{out}"#,
-        input("token", "Token", token, r#"style="width:110px""#),
-        select("chain", "Chain", q(&qm, "chain"), CHAINS),
-        select("protocol", "Market", q(&qm, "protocol"), &[("", "Best (Aave V3)"), ("aave-v3", "Aave V3"), ("aave-v4", "Aave V4")]),
-        input("amount", "Amount", q(&qm, "amount"), r#"inputmode="decimal" placeholder="100" style="width:120px""#),
-        input("wallet", "Wallet", &w, r#"placeholder="0x..." style="width:300px""#),
-    );
-    match rates {
-        Ok(v) => {
-            let list = v["markets"].as_array().or(v["rates"].as_array()).cloned().unwrap_or_default();
-            body.push_str(r#"<div class="scroll"><table><thead><tr><th>Market</th><th>Protocol</th><th>Chain</th><th class="n">Supply APY</th><th class="n">Base APY</th><th class="n">30 day avg</th><th class="n">TVL</th></tr></thead><tbody>"#);
-            for m in &list {
-                let chain = s(m, "chain");
-                let reg = s(m, "registry");
-                // Aave deposits build here (build_lend); other markets open their protocol page to act on.
-                let href = if reg.starts_with("aave-v") { format!("/lend?token={}&chain={}&protocol={}", esc(token), esc(&chain.to_lowercase()), esc(reg)) } else if !reg.is_empty() { format!("/protocol/{}", esc(reg)) } else { String::new() };
-                let attr = if href.is_empty() { String::new() } else { format!(r#" data-href="{href}""#) };
-                body.push_str(&format!(r#"<tr{attr}><td style="font-weight:500">{}</td><td>{}</td><td>{}</td><td class="n up">{}</td><td class="n">{}</td><td class="n muted">{}</td><td class="n">{}</td></tr>"#, esc(s(m, "market")), esc(s(m, "protocol")), esc(chain), pct(&m["supplyApyPct"]), pct(&m["baseApyPct"]), pct(&m["avg30dApyPct"]), usd(num(&m["tvlUsd"]))));
-            }
-            body.push_str("</tbody></table></div>");
-        }
-        Err(e) => body.push_str(&note(&e, true)),
-    }
-    ok(pg.render(&body), "no-store")
-}
-
-async fn launch(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Launch", "launch", wallet.as_deref());
-    let pad = if q(&qm, "launchpad").is_empty() { "clanker" } else { q(&qm, "launchpad") };
-    let mut out = String::new();
-    if q(&qm, "do") == "build" {
-        let tool = if pad == "pump" { "build_pump_launch" } else { "build_token_launch" };
-        pg.tools.push(tool);
-        let mut a = args(&[("wallet", qv(&qm, "wallet")), ("name", qv(&qm, "name")), ("symbol", json!(q(&qm, "symbol").trim_start_matches('$'))), ("description", qv(&qm, "description")), ("imageUrl", qv(&qm, "imageUrl"))]);
-        if pad != "pump" {
-            a.insert("launchpad".into(), json!(pad));
-        }
-        match api(&app, tool, a).await {
-            Ok(b) => if let Some(to) = sign_target(&b) { return redirect(&to) } else { out = note("Built, but no sign link came back.", true) },
-            Err(e) if e.contains("cannot host coin metadata") => out = note("Coin details cannot be stored right now, so the launch cannot be built. Try again later.", true),
-            Err(e) => out = note(&e, true),
-        }
-    }
-    let w = if q(&qm, "wallet").is_empty() { wallet.clone().unwrap_or_default() } else { q(&qm, "wallet").to_string() };
-    let body = format!(
-        r#"<section class="bar"><h1>Launch a coin for free</h1><span class="muted">BTB charges nothing to launch or to claim. It keeps a share of the creator fees the launchpad pays.</span></section>{out}<form class="row pad" action="/launch" method="get" style="flex-direction:column;align-items:stretch;max-width:640px">{}{}{}{}{}{}<button class="go" name="do" value="build">Build launch</button></form>"#,
-        select("launchpad", "Where", pad, &[("clanker", "Clanker, on Base"), ("zora", "Zora, on Base"), ("pons", "Pons, on Robinhood Chain"), ("flap", "Flap, on BNB Chain"), ("pump", "Pump, on Solana")]),
-        input("wallet", "Wallet (Solana for Pump)", &w, r#"required"#),
-        input("name", "Coin name", q(&qm, "name"), r#"maxlength="32" required"#),
-        input("symbol", "Ticker", q(&qm, "symbol"), r#"maxlength="10" required"#),
-        input("description", "One line about it", q(&qm, "description"), r#"maxlength="500""#),
-        input("imageUrl", "Picture link, https or ipfs (optional)", q(&qm, "imageUrl"), ""),
-    );
-    ok(pg.render(&body), "no-store")
-}
-
-async fn btb(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("BTB", "btb", wallet.as_deref());
-    let w = if q(&qm, "wallet").is_empty() { wallet.clone().unwrap_or_default() } else { q(&qm, "wallet").to_string() };
-    let action = q(&qm, "action");
-    let mut out = String::new();
-    if !action.is_empty() && !w.is_empty() {
-        pg.tools.push("build_btb");
-        let r = api(&app, "build_btb", args(&[("wallet", json!(w)), ("action", json!(action)), ("count", q(&qm, "count").parse::<u64>().ok().map(|c| json!(c)).unwrap_or(Value::Null)), ("amount", qv(&qm, "amount"))])).await;
-        match r {
-            Ok(b) if b["signLink"].is_string() => return redirect(&sign_target(&b).unwrap_or_default()),
-            Ok(b) => {
-                out.push_str(r#"<div class="ph"><h2>Status</h2></div><div class="scroll"><table><tbody>"#);
-                for (k, v) in b.as_object().into_iter().flatten() {
-                    if v.is_object() || v.is_array() { continue; }
-                    out.push_str(&format!(r#"<tr><td class="muted">{}</td><td class="mono wrap">{}</td></tr>"#, esc(k), esc(&v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))));
-                }
-                out.push_str("</tbody></table></div>");
-            }
-            Err(e) => out = note(&e, true),
-        }
-    }
-    let row = |act: &str, label: &str, what: &str, extra: &str| format!(r#"<tr><td style="font-weight:500">{label}</td><td class="wrap muted">{what}</td><td><form class="row" action="/btb" method="get"><input type="hidden" name="action" value="{act}"><input type="hidden" name="wallet" value="{}">{extra}<button class="go">Go</button></form></td></tr>"#, esc(&w));
-    let count = r#"<input name="count" value="1" inputmode="numeric" aria-label="How many" style="width:70px">"#;
-    let amt = r#"<input name="amount" placeholder="amount" inputmode="decimal" aria-label="Amount" style="width:110px">"#;
-    let body = format!(
-        r#"<section class="bar"><h1>BTB</h1><span class="muted">BTB token, Bear NFTs, BTBB and FLIP. Every action is built by the API (build_btb) and signed in your wallet.</span><form class="row" action="/btb" method="get">{}<input type="hidden" name="action" value="bear_status"><button>My status</button></form></section>{out}<div class="scroll"><table><thead><tr><th>Action</th><th>What it does</th><th></th></tr></thead><tbody>{}{}{}{}{}{}{}{}{}{}</tbody></table></div>{}"#,
-        input("wallet", "Wallet", &w, r#"placeholder="0x..." style="width:320px""#),
-        row("bear_mint", "Mint Bears", "Mint Bear NFTs.", count),
-        row("bear_stake", "Stake Bears", "Stake your Bears to earn BTBB.", ""),
-        row("bear_unstake", "Unstake Bears", "Take Bears back out of staking, with rewards.", count),
-        row("bear_claim", "Claim BTBB", "Claim the BTBB your staked Bears earned.", ""),
-        row("btbb_unwrap", "BTBB to BTB", "Redeem BTBB for BTB 1:1.", amt),
-        row("btbb_wrap", "BTB to BTBB", "Wrap BTB into BTBB.", amt),
-        row("wrap", "Wrap BTB for pairs", "Wrap BTB into the token BTB's pools trade.", amt),
-        row("unwrap", "Unwrap pairs token", "Turn the pairs token back into BTB.", amt),
-        row("flip_up", "FLIP up", "FLIP, backed by USDC.", amt),
-        row("flip_down", "FLIP down", "Back out of FLIP.", amt),
-        if w.is_empty() { note("Connect a wallet or enter one above to build actions.", false) } else { String::new() },
-    );
-    ok(pg.render(&body), "no-store")
+    home(app, h).await
 }
 
 // ---- sign ----
@@ -1152,7 +332,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let expired = chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0);
     let state = if done { ("Signed", "ok") } else if failed { ("Failed", "warn") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
     let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">For <a class="mono" href="/portfolio/{}">{}</a> on {}. Valid 15 minutes from when it was built.</span></section><div class="ph"><h2>Steps</h2><span class="muted" style="font-size:12px">Each one was dry run by the API before this page opened.</span></div><div class="scroll"><table><thead><tr><th>#</th><th>Step</th><th>Contract</th><th class="n">Sends</th><th>Dry run</th><th>Status</th></tr></thead><tbody>"#,
+        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">For <span class="mono" title="{}">{}</span> on {}. Valid 15 minutes from when it was built.</span></section><div class="ph"><h2>Steps</h2><span class="muted" style="font-size:12px">Each one was dry run by the API before this page opened.</span></div><div class="scroll"><table><thead><tr><th>#</th><th>Step</th><th>Contract</th><th class="n">Sends</th><th>Dry run</th><th>Status</th></tr></thead><tbody>"#,
         esc(s(&plan, "title")), state.1, state.0, esc(&w), esc(&short(&w)), esc(&chain),
     );
     let mut js_steps = vec![];
@@ -1237,7 +417,7 @@ async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
         let cursor = format!("cursor://anysphere.cursor-deeplink/mcp/install?name=btb-finance&config={}", enc(&base64::engine::general_purpose::STANDARD.encode(json!({ "url": mcp }).to_string())));
         let vscode = format!("vscode:mcp/install?{}", enc(&json!({ "name": "btb-finance", "type": "http", "url": mcp }).to_string()));
         body.push_str(&format!(
-            r#"<div class="pad" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid #232A33"><span class="k" style="margin-right:6px">One click</span><a class="btn go" href="{}">Add to Claude</a><a class="btn" href="{}">Add to Cursor</a><a class="btn" href="{}">Add to VS Code</a><span class="muted" style="font-size:12px">Opens the app with BTB filled in; you confirm there.</span></div>"#,
+            r#"<div class="pad" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid #232A33"><span class="k" style="margin-right:6px">One click</span><a class="btn go" href="{}">Add to Claude</a><a class="btn" href="{}">Add to Grok Build (Cursor)</a><a class="btn" href="{}">Add to VS Code</a><span class="muted" style="font-size:12px">Opens the app with BTB filled in; you confirm there.</span></div>"#,
             esc(&claude), esc(&cursor), esc(&vscode)
         ));
     }
@@ -1246,7 +426,7 @@ async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     body.push_str(&snippet("ChatGPT", "Settings, Apps and Connectors: add a custom connector (developer mode) with this address.", &mcp));
     body.push_str(&snippet("Claude Code", "In a terminal:", &format!("claude mcp add --transport http btb {mcp}")));
     body.push_str(&snippet("Gemini CLI", "In ~/.gemini/settings.json:", &format!(r#"{{ "mcpServers": {{ "btb": {{ "httpUrl": "{mcp}" }} }} }}"#)));
-    body.push_str(&snippet("Cursor", "In ~/.cursor/mcp.json:", &format!(r#"{{ "mcpServers": {{ "btb": {{ "url": "{mcp}" }} }} }}"#)));
+    body.push_str(&snippet("Grok Build (formerly Cursor)", "In ~/.cursor/mcp.json (the config file kept its name):", &format!(r#"{{ "mcpServers": {{ "btb": {{ "url": "{mcp}" }} }} }}"#)));
     body.push_str(&snippet("VS Code", "In .vscode/mcp.json:", &format!(r#"{{ "servers": {{ "btb": {{ "type": "http", "url": "{mcp}" }} }} }}"#)));
     body.push_str(&snippet("Any agent", "JSON-RPC over HTTP: tools/list, then tools/call.", &format!(r#"curl -s {mcp} -H 'content-type: application/json' -d '{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"top_pools","arguments":{{"chain":"base","limit":5}}}}}}'"#)));
     body.push_str(&snippet("REST", s(&cat, "howToCall"), &format!("curl -s '{rest}/pools?chain=base&sortBy=apr&limit=5'")));
@@ -1282,4 +462,254 @@ async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
         ));
     }
     ok(pg.render(&body), "public, max-age=60")
+}
+
+// ---- the data site ----
+
+fn contact() -> String {
+    std::env::var("BTB_CONTACT").ok().filter(|c| !c.trim().is_empty()).unwrap_or_else(|| "https://btb.finance".into())
+}
+fn contact_link(label: &str) -> String {
+    let c = contact();
+    let href = if c.contains('@') && !c.starts_with("mailto:") { format!("mailto:{c}") } else { c };
+    format!(r#"<a class="btn go" href="{}">{}</a>"#, esc(&href), esc(label))
+}
+fn code(id: &str, text: &str) -> String {
+    format!(r#"<div style="position:relative"><pre class="code" id="{id}">{}</pre><button data-copy="{id}" style="position:absolute;top:6px;right:6px;height:24px;font-size:11px">Copy</button></div>"#, esc(text))
+}
+
+/// What is covered right now, from the live data: pools and chains in the snapshot, protocols in the registry, RWA
+/// tokens, lending and vault markets, tools.
+async fn coverage(app: &App) -> (usize, usize, usize, usize, usize, usize) {
+    let snap = crate::snapshot_now(app).await;
+    let pools = snap.as_ref().map(|s| s.pools.len()).unwrap_or(0);
+    let chains = snap.as_ref().map(|s| s.chains.len()).unwrap_or(0);
+    let protocols = crate::registry::protocols().len();
+    let rwa = api(app, "rwa_tokens", args(&[("limit", json!(1))])).await.ok().and_then(|v| v["matched"].as_u64()).unwrap_or(0) as usize;
+    let markets = app.index.markets.read().await.len();
+    let tools = tools::definitions().len();
+    (pools, chains, protocols, rwa, markets, tools)
+}
+
+struct Dataset {
+    id: &'static str,
+    name: &'static str,
+    what: &'static str,
+    tools: &'static [&'static str],
+    sample_tool: &'static str,
+    sample_args: &'static str,
+}
+
+const DATASETS: &[Dataset] = &[
+    Dataset { id: "wallets", name: "Wallet portfolios", what: "Any wallet's full DeFi position across 50+ chains and Solana: tokens, LP positions with range and fees, lending and debt with health factor, staking, locks, vaults, claimable rewards, net worth. Illiquid airdrops are not counted. Plus recent activity.", tools: &["wallet_overview", "wallet_portfolio", "wallet_positions", "wallet_tokens", "token_balance", "wallet_activity"], sample_tool: "wallet_tokens", sample_args: r#"{"wallet":"0x4225fc4876c4fcda39c12e237df5437b81dd1869","chain":"base","minUsd":10}"# },
+    Dataset { id: "pools", name: "Liquidity pools", what: "Every DEX pool worth knowing on 40+ chains: TVL, volume, fees, measured APR, rewards (Merkl), a risk grade with reasons, wash-trading flags, earnings estimates and range simulations.", tools: &["top_pools", "search_pools", "pool_details", "compare_pools", "best_pools_for", "estimate_lp_earnings", "lp_range_sim", "chain_summary"], sample_tool: "top_pools", sample_args: r#"{"chain":"base","sortBy":"fees","maxRisk":"B","limit":5}"# },
+    Dataset { id: "yields", name: "Yields and rates", what: "Every way to earn on a token, ranked on the same terms: lending, vaults, staking (ETH and SOL), savings, LPs, tokenized treasuries, Pendle fixed rates and sponsored incentives, with 1, 7 and 30 day history.", tools: &["compare_yield", "lending_rates", "staking_rates", "pendle_markets", "merkl_incentives"], sample_tool: "compare_yield", sample_args: r#"{"token":"USDC","chain":"base","limit":5}"# },
+    Dataset { id: "borrowing", name: "Borrowing", what: "Where any token can be borrowed against, across Aave, Compound, Spark, Euler, Fluid, Kamino, Venus and every Morpho market: max LTV, borrow APY, liquidity left. Loan health and liquidation prices.", tools: &["borrow_options", "loan_health"], sample_tool: "borrow_options", sample_args: r#"{"collateral":"cbBTC","chain":"base","limit":5}"# },
+    Dataset { id: "tokens", name: "Tokens and real world assets", what: "Token addresses on every chain, prices, swap quotes, safety checks (honeypots, taxes, mint and freeze authority), and 1,500+ tokenized treasuries, funds, stocks, gold and pre-IPO tokens with issuer, chains, yield and who can buy them.", tools: &["find_token", "quote_swap", "quick_token_check", "token_safety", "rwa_tokens"], sample_tool: "rwa_tokens", sample_args: r#"{"type":"treasury","limit":5}"# },
+    Dataset { id: "protocols", name: "Protocol registry", what: "160+ protocols researched for machines: official contract addresses per chain with their source, the functions to call, APIs, risks. Any contract's ABI and live reads.", tools: &["list_protocols", "get_protocol", "get_abi", "read_contract"], sample_tool: "get_protocol", sample_args: r#"{"protocol":"aave-v3","chain":"base"}"# },
+    Dataset { id: "transactions", name: "Transactions", what: "Unsigned transactions for swaps, bridges, LP deposits, lending, borrowing and claims, each dry run step by step; decoding of any transaction or sign link before signing; status of any transaction.", tools: &["build_swap", "build_bridge", "build_add_liquidity", "build_lend", "build_borrow", "build_tx", "explain_tx", "tx_status"], sample_tool: "tx_status", sample_args: r#"{"chain":"ethereum","hash":"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060"}"# },
+];
+
+async fn home(app: App, h: HeaderMap) -> Response {
+    let mut pg = Page::new("DeFi data API", "home", None);
+    let base = crate::base_url(&h);
+    let ((pools, chains, protocols, rwa, markets, ntools), top) = futures::join!(
+        coverage(&app),
+        api(&app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("B")), ("minTvlUsd", json!(5_000_000)), ("limit", json!(6))])),
+    );
+    pg.tools.extend(["top_pools", "rwa_tokens"]);
+    let mut body = format!(
+        r#"<section class="hero"><h1>DeFi data for apps, funds and AI agents</h1><p>Wallet portfolios, pools, yields, borrowing markets, tokens and real world assets across 50+ chains and Solana, from one API. Fresh, checked and explained, in JSON over REST or as tools over MCP.</p><div style="display:flex;flex-wrap:wrap;gap:10px"><a class="btn go" href="/pricing#start" style="height:40px">Get an API key</a><a class="btn" href="/try" style="height:40px">Try it live</a><a class="btn" href="/docs" style="height:40px">Read the docs</a></div></section>
+<div class="strip"><div><div class="k">Pools tracked</div><div class="v">{}</div><div class="muted" style="font-size:12px">on {} chains</div></div><div><div class="k">Protocols</div><div class="v">{}</div><div class="muted" style="font-size:12px">contracts with sources</div></div><div><div class="k">Real world assets</div><div class="v">{}</div><div class="muted" style="font-size:12px">tokens with issuer and chains</div></div><div><div class="k">Yield markets</div><div class="v">{}</div><div class="muted" style="font-size:12px">lending, vaults, staking; {} tools</div></div></div>"#,
+        pools, chains, protocols, rwa, markets, ntools
+    );
+    body.push_str(r#"<div class="ph"><h2>Datasets</h2><a href="/data" style="font-size:12px">All datasets and endpoints</a></div><div class="cards">"#);
+    for d in DATASETS.iter().take(6) {
+        body.push_str(&format!(r#"<div><h3><a href="/data#{}">{}</a></h3><span class="muted">{}</span><div>{}</div></div>"#, d.id, esc(d.name), esc(d.what), d.tools.iter().take(4).map(|t| format!(r#"<span class="tag">{t}</span>"#)).collect::<String>()));
+    }
+    body.push_str("</div>");
+    body.push_str(r#"<div class="cols2"><section><div class="ph"><h2>Live: highest earning pools right now</h2><a href="/try?tool=top_pools" style="font-size:12px">Run it yourself</a></div>"#);
+    match &top {
+        Ok(t) => {
+            body.push_str(r#"<div class="scroll"><table><thead><tr><th>Pool</th><th>Chain</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">APR</th><th class="n">Risk</th></tr></thead><tbody>"#);
+            for p in t["pools"].as_array().into_iter().flatten() {
+                body.push_str(&format!(r#"<tr><td>{} <span class="muted">{}</span></td><td>{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(p, "pair")), esc(s(p, "dex")), esc(s(p, "chain")), usd(num(&p["tvlUsd"])), usd(num(&p["fees24hUsd"])), pct(&p["aprPct"]), esc(s(p, "risk"))));
+            }
+            body.push_str("</tbody></table></div>");
+        }
+        Err(e) => body.push_str(&note(e, true)),
+    }
+    body.push_str(&format!(r#"</section><aside><div class="ph"><h2>One call</h2></div><div class="pad">{}<div class="muted" style="font-size:12px;margin-top:8px">Or connect an AI assistant to <span class="mono">{}</span> and ask in words.</div></div></aside></div>"#, code("c-home", &format!("curl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'")), esc(&base)));
+    body.push_str(r#"<div class="cards"><div><h3>Fresh, not stale</h3><span class="muted">Pools every few minutes, rates hourly, wallets read live and kept warm. Every answer says how old it is.</span></div><div><h3>Checked, not raw</h3><span class="muted">Illiquid prices left out of net worth, wash trading flagged, APRs capped by real fees, transactions dry run before they are returned.</span></div><div><h3>Explained for machines</h3><span class="muted">Every field named in plain words, risks and sources included, so an AI agent can answer a person without guessing.</span></div></div>"#);
+    ok(pg.render(&body), "public, max-age=60")
+}
+
+async fn data(State(app): State<App>, h: HeaderMap) -> Response {
+    let mut pg = Page::new("Data", "data", None);
+    pg.tools.push("GET /api/v1");
+    let base = crate::base_url(&h);
+    let cat = crate::rest_catalog(&base);
+    let (pools, chains, protocols, rwa, markets, _) = coverage(&app).await;
+    let route_of: HashMap<String, String> = cat["routes"].as_array().into_iter().flatten().map(|r| (s(r, "tool").to_string(), s(r, "path").to_string())).collect();
+    let mut body = format!(r#"<section class="bar"><h1>Datasets</h1><span class="muted">What the API covers today: {pools} pools on {chains} chains, {protocols} protocols, {rwa} real world asset tokens, {markets} lending, vault and staking markets. Each dataset is a set of tools, the same over REST and MCP.</span></section>"#);
+    for d in DATASETS {
+        let rows: String = d.tools.iter().map(|t| {
+            let route = route_of.get(*t).map(|p| format!(r#"<span class="mono">{}</span>"#, esc(p))).unwrap_or_else(|| r#"<span class="muted">MCP tools/call</span>"#.into());
+            format!(r#"<tr><td><a class="mono" href="/docs#tool-{t}">{t}</a></td><td>{route}</td><td><a href="/try?tool={t}">Try</a></td></tr>"#)
+        }).collect();
+        let sample = match route_of.get(d.sample_tool) {
+            Some(path) => {
+                let qs: Vec<String> = serde_json::from_str::<Map<String, Value>>(d.sample_args).unwrap_or_default().iter().filter(|(k, _)| !path.contains(&format!("{{{k}}}"))).map(|(k, v)| format!("{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect();
+                format!("curl -s '{base}{path}{}{}'", if qs.is_empty() { "" } else { "?" }, qs.join("&"))
+            }
+            None => format!(r#"curl -s {base} -H 'content-type: application/json' -d '{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{}","arguments":{}}}}}'"#, d.sample_tool, d.sample_args),
+        };
+        body.push_str(&format!(
+            r#"<section id="{}" style="border-bottom:1px solid #232A33"><div class="ph"><h2>{}</h2><a href="/try?tool={}&amp;args={}" style="font-size:12px">Run the example</a></div><div class="cols2"><div><div class="pad muted">{}</div><div class="scroll"><table><thead><tr><th>Tool</th><th>REST</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></div><div class="pad">{}</div></div></section>"#,
+            d.id, esc(d.name), d.sample_tool, esc(&urlenc(d.sample_args)), esc(d.what), code(&format!("c-{}", d.id), &sample)
+        ));
+    }
+    ok(pg.render(&body), "public, max-age=300")
+}
+
+fn urlenc(s: &str) -> String {
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// The playground: any read tool with JSON arguments, run on the live API. Build tools are left out here.
+async fn try_it(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let mut pg = Page::new("Try it", "try", None);
+    let base = crate::base_url(&h);
+    let mut list: Vec<Value> = tools::definitions().into_iter().filter(|t| { let n = s(t, "name"); !n.starts_with("build_") }).collect();
+    list.sort_by(|a, b| s(a, "name").cmp(s(b, "name")));
+    let tool = qm.get("tool").cloned().unwrap_or_else(|| "top_pools".into());
+    let def = list.iter().find(|t| s(t, "name") == tool).cloned();
+    let example = DATASETS.iter().find(|d| d.sample_tool == tool).map(|d| d.sample_args.to_string()).unwrap_or_else(|| "{}".into());
+    let raw = qm.get("args").cloned().unwrap_or(example);
+    let options: String = list.iter().map(|t| { let n = s(t, "name"); format!(r#"<option value="{n}"{}>{n}</option>"#, if n == tool { " selected" } else { "" }) }).collect();
+    let mut body = format!(
+        r#"<section class="bar"><h1>Try it</h1><span class="muted">Run any read tool on the live API. Arguments are JSON; the schema is below. Build tools (unsigned transactions) are in the docs.</span><form class="row" action="/try" method="get"><label>Tool<select name="tool" onchange="this.form.args.value='{{}}';this.form.submit()">{options}</select></label><label style="flex:1 1 420px">Arguments (JSON)<textarea name="args" rows="3" style="width:100%">{}</textarea></label><button class="go">Run</button></form></section>"#,
+        esc(&raw)
+    );
+    if let Some(d) = &def {
+        body.push_str(&format!(r#"<div class="pad muted">{}</div>"#, esc(s(d, "description"))));
+    }
+    if qm.contains_key("args") {
+        let parsed: Result<Map<String, Value>, String> = serde_json::from_str(&raw).map_err(|e| format!("Arguments are not valid JSON: {e}"));
+        let ip = crate::client_ip(&h);
+        let out = match (def.is_some(), parsed) {
+            (false, _) => Err(format!("No read tool named {tool}.")),
+            (_, Err(e)) => Err(e),
+            (true, Ok(a)) => match crate::take_anon(&app, &ip) {
+                Err(wait) => Err(format!("Too many runs from this address: wait {wait}s, or use an API key.")),
+                Ok(_) => {
+                    pg.tools.push(Box::leak(tool.clone().into_boxed_str()));
+                    api(&app, &tool, a).await
+                }
+            },
+        };
+        match out {
+            Ok(v) => {
+                let pretty = serde_json::to_string_pretty(&v).unwrap_or_default();
+                let curl = format!(r#"curl -s {base} -H 'content-type: application/json' -d '{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{}}}}}'"#, raw.trim());
+                body.push_str(&format!(r#"<div class="cols2"><div class="pad"><div class="k" style="margin-bottom:6px">Response</div>{}</div><div class="pad"><div class="k" style="margin-bottom:6px">Same call from your code</div>{}</div></div>"#, code("c-out", &pretty.chars().take(60_000).collect::<String>()), code("c-curl", &curl)));
+            }
+            Err(e) => body.push_str(&note(&e, true)),
+        }
+    }
+    if let Some(d) = &def {
+        body.push_str(&format!(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Arguments</h2><a href="/docs#tool-{}" style="font-size:12px">Full reference</a></div><div class="pad">{}</div>"#, esc(&tool), code("c-schema", &serde_json::to_string_pretty(&d["inputSchema"]).unwrap_or_default())));
+    }
+    ok(pg.render(&body), "no-store")
+}
+
+async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
+    let pg = Page::new("Pricing", "pricing", None);
+    let base = crate::base_url(&h);
+    let mut body = String::from(r#"<section class="hero" style="padding:36px 16px 28px"><h1>Plans</h1><p>Start free with no sign up. Pay when you need more calls, faster wallet refreshes, or wallets kept fresh for your own users.</p></section><div class="plans">"#);
+    body.push_str(r#"<div><h3 style="margin:0">Open</h3><div class="price">$0</div><ul><li>Every read tool, REST and MCP</li><li>No key, no sign up</li><li>Rate limited per IP</li><li>Wallets refreshed hourly</li></ul></div>"#);
+    body.push_str(r#"<div><h3 style="margin:0">Free key</h3><div class="price">$0</div><ul><li>Higher rate limit</li><li>Usage per key</li><li>Wallets refreshed hourly</li><li>Community support</li></ul></div>"#);
+    body.push_str(&format!(r#"<div class="best"><h3 style="margin:0">Pro</h3><div class="price">Per wallet</div><ul><li>Faster wallet refresh (every 15 minutes, or on demand)</li><li>Higher limits</li><li>Batch reads</li><li>Email support</li></ul>{}</div>"#, contact_link("Talk to us")));
+    body.push_str(&format!(r#"<div><h3 style="margin:0">Enterprise</h3><div class="price">Contract</div><ul><li>Tracked wallets: send your users' addresses, we keep them fresh</li><li>Webhooks: balance changes, loans at risk, LPs out of range, rewards to claim</li><li>Refresh every 5 minutes, SLA</li><li>White-label widget, MCP for your own assistant</li></ul>{}</div>"#, contact_link("Contact sales")));
+    body.push_str("</div>");
+    body.push_str(&format!(r#"<section id="start"><div class="ph"><h2>Start in one minute</h2></div><div class="cols2"><div class="pad"><div class="k" style="margin-bottom:6px">1. No key needed</div>{}<div class="k" style="margin:14px 0 6px">2. A key: higher free limits, and a balance for paid calls</div>{}<div class="k" style="margin:14px 0 6px">3. Send it with every call</div>{}</div><div class="pad muted"><h3 style="color:#E7EBF0;margin-top:0">Good to know</h3><ul style="padding-left:18px"><li>Read data is public chain and market data; you send wallet addresses only, never names or emails.</li><li>Every wallet answer says when it was read.</li><li>Transaction tools return unsigned transactions; BTB never holds keys or funds.</li><li>Pay as you go: top up your balance with USDC at /account, or pay each call with x402 (USDC on Base, Polygon, Arbitrum or Solana), no account needed. Prices per tool: <a href="/api/v1/pricing">/api/v1/pricing</a>.</li><li>Tracked wallets, batch reads and webhooks for Pro and Enterprise are being built now: tell us what you need.</li></ul></div></div></section>"#,
+        code("c-p1", &format!("curl -s '{base}/api/v1/pools?chain=base&limit=3'")),
+        code("c-p2", "Sign in with your wallet at /account and press Make my API key. No email, no password."),
+        code("c-p3", &format!("curl -s '{base}/api/v1/pools?chain=base' -H 'x-api-key: YOUR_KEY'")),
+    ));
+    ok(pg.render(&body), "public, max-age=300")
+}
+
+async fn status(State(app): State<App>) -> Response {
+    let mut pg = Page::new("Status", "status", None);
+    pg.refresh = Some(60);
+    let snap = crate::snapshot_now(&app).await;
+    let updated = snap.as_ref().and_then(|s| s.updated_at).and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64));
+    let age = updated.map(|u| (chrono::Utc::now() - u).num_minutes());
+    let rwa = api(&app, "rwa_tokens", args(&[("limit", json!(1))])).await.ok();
+    let st = crate::stats::report();
+    let (pools, chains, protocols, rwa_n, markets, ntools) = coverage(&app).await;
+    let row = |name: &str, state: &str, detail: String, good: bool| format!(r#"<tr><td>{}</td><td class="{}">{}</td><td class="muted">{}</td></tr>"#, esc(name), if good { "ok" } else { "warn" }, esc(state), esc(&detail));
+    let mut body = String::from(r#"<section class="bar"><h1>Status</h1><span class="muted">Data freshness and API usage since this server started. Refreshes every minute.</span></section><div class="scroll"><table><thead><tr><th>Data</th><th>State</th><th>Detail</th></tr></thead><tbody>"#);
+    body.push_str(&row("Pools", if age.is_some_and(|a| a < 30) { "fresh" } else { "stale" }, format!("{pools} pools on {chains} chains, updated {} min ago", age.map(|a| a.to_string()).unwrap_or_else(|| "?".into())), age.is_some_and(|a| a < 30)));
+    body.push_str(&row("Yield markets", if markets > 0 { "live" } else { "loading" }, format!("{markets} lending, vault and staking markets"), markets > 0));
+    body.push_str(&row("Real world assets", if rwa_n > 0 { "live" } else { "loading" }, format!("{rwa_n} tokens, built {}", rwa.as_ref().and_then(|r| r["updatedAt"].as_str()).unwrap_or("?")), rwa_n > 0));
+    body.push_str(&row("Protocol registry", "live", format!("{protocols} protocols"), true));
+    body.push_str(&row("Wallets", "live", "read in full at most hourly per wallet, kept warm for wallets asked about in the last day".into(), true));
+    body.push_str(&row("Tools", "live", format!("{ntools} tools over REST and MCP"), true));
+    body.push_str("</tbody></table></div>");
+    body.push_str(&format!(r#"<div class="strip"><div><div class="k">Calls</div><div class="v">{}</div></div><div><div class="k">Errors</div><div class="v">{}</div></div><div><div class="k">Average time</div><div class="v">{} ms</div></div><div><div class="k">Since</div><div class="mono" style="font-size:13px">{}</div></div></div>"#,
+        st["total"]["calls"], st["total"]["errors"], st["total"]["avgMs"], esc(st["since"].as_str().unwrap_or(""))));
+    body.push_str(r#"<div class="ph"><h2>Most used tools</h2><a href="/api/v1/stats" style="font-size:12px">JSON</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
+    for t in st["byTool"].as_array().into_iter().flatten().take(15) {
+        body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(t, "name")), t["calls"], t["errors"], t["avgMs"]));
+    }
+    body.push_str("</tbody></table></div>");
+    ok(pg.render(&body), "no-store")
+}
+
+// ---- account: sign in with a wallet, key, balance, top-up, usage ----
+
+const ACCOUNT_JS: &str = r#"(()=>{const $=id=>document.getElementById(id),say=t=>{$('msg').textContent=t};
+const api=async(p,o)=>{const r=await fetch(p,Object.assign({credentials:'same-origin',headers:{'content-type':'application/json'}},o||{}));const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j};
+const usd=x=>'$'+Number(x||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
+const eth=window.ethereum;
+async function signIn(){if(!eth){say('No wallet in this browser. Open this page in your wallet app or install a wallet extension.');return}
+try{const[a]=await eth.request({method:'eth_requestAccounts'});const {message}=await api('/api/v1/auth/message?wallet='+a);
+say('Sign the message in your wallet. It is not a transaction and costs nothing.');
+const sig=await eth.request({method:'personal_sign',params:[message,a]});await api('/api/v1/auth/verify',{method:'POST',body:JSON.stringify({wallet:a,signature:sig})});location.reload()}catch(e){say(e.code===4001?'Cancelled in your wallet.':'Could not sign in: '+e.message)}}
+async function load(){let d;try{d=await api('/api/v1/account')}catch(_){ $('out').hidden=false;$('in').hidden=true;return}
+$('in').hidden=false;$('out').hidden=true;const a=d.account;$('wallet').textContent=a.wallet;$('bal').textContent=usd(a.balanceUsd);
+$('calls').textContent=d.last24h.calls;$('spent').textContent=usd(d.last24h.spentUsd);
+$('key').textContent=a.hasKey?(a.keyPrefix+'... (hidden; make a new one if you lost it)'):'No key yet';$('mk').textContent=a.hasKey?'Make a new key':'Make my API key';
+$('use').innerHTML=d.usage.length?d.usage.map(u=>'<tr><td class="mono">'+u.tool+'</td><td class="n">'+(u.costUsd?usd(u.costUsd):'free')+'</td><td class="n muted">'+new Date(u.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No calls yet.</td></tr>';
+$('tops').innerHTML=d.topups.length?d.topups.map(t=>'<tr><td class="n">'+usd(t.usd)+'</td><td>'+t.chainId+'</td><td class="mono">'+t.tx.slice(0,12)+'...</td><td class="n muted">'+new Date(t.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="4" class="muted">No top-ups yet.</td></tr>';
+const c=$('chain');c.innerHTML=d.topup.chains.map(x=>'<option value="'+x.chainId+'" data-usdc="'+x.usdc+'">USDC on '+x.chain+'</option>').join('');$('payto').textContent=d.topup.payTo;window.PAYTO=d.topup.payTo;
+if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}}
+async function newKey(){if(!confirm('Make a new key? The old one stops working right away.'))return;try{const r=await api('/api/v1/account/key',{method:'POST'});$('newkey').hidden=false;$('fullkey').textContent=r.key}catch(e){say(e.message)}}
+async function topUp(){const amt=parseFloat($('amt').value);if(!(amt>0)){say('Enter an amount in USDC.');return}if(!eth){say('No wallet in this browser.');return}
+const o=$('chain').selectedOptions[0],cid=Number(o.value),usdc=o.dataset.usdc;
+try{const[a]=await eth.request({method:'eth_requestAccounts'});const hex='0x'+cid.toString(16);if((await eth.request({method:'eth_chainId'}))!==hex){say('Switching network in your wallet...');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:hex}]})}
+const raw=BigInt(Math.round(amt*1e6));const data='0xa9059cbb'+window.PAYTO.slice(2).toLowerCase().padStart(64,'0')+raw.toString(16).padStart(64,'0');
+say('Confirm the USDC transfer in your wallet.');const tx=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:usdc,data}]});
+say('Sent. Waiting for it to confirm...');for(let i=0;i<90;i++){try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:cid,tx})});say('Added '+usd(r.creditedUsd)+' to your balance.');load();return}catch(e){if(!/confirmed yet/.test(e.message)){say(e.message+' Transaction: '+tx);return}}await new Promise(r=>setTimeout(r,3000))}
+say('Still not confirmed. Paste the transaction hash below later to credit it: '+tx)}catch(e){say(e.code===4001?'Cancelled in your wallet.':e.message)}}
+async function claimTx(){const tx=$('txh').value.trim();try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:Number($('chain').value),tx})});say('Added '+usd(r.creditedUsd)+'.');load()}catch(e){say(e.message)}}
+$('signin').onclick=signIn;$('mk').onclick=newKey;$('top').onclick=topUp;$('claim').onclick=claimTx;
+$('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
+
+async fn account(h: HeaderMap) -> Response {
+    let mut pg = Page::new("Account", "account", None);
+    pg.extra_js = Some(ACCOUNT_JS);
+    let base = crate::base_url(&h);
+    let body = format!(r#"<div id="out" hidden><section class="hero" style="padding:40px 16px"><h1>Your BTB Data account</h1><p>Connect your wallet and sign one message to see your API key, balance and usage. Signing is not a transaction and costs nothing. No email, no password.</p><button id="signin" class="go" style="height:40px">Connect wallet and sign in</button></section></div>
+<div id="in" hidden><section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>Account</h1><span class="mono muted" id="wallet"></span><span style="flex:1"></span><button id="logout">Sign out</button></div></section>
+<div class="strip"><div><div class="k">Balance</div><div class="v" id="bal">$0</div><div class="muted" style="font-size:12px">paid calls draw from it</div></div><div><div class="k">Calls, last 24h</div><div class="v" id="calls">0</div></div><div><div class="k">Spent, last 24h</div><div class="v" id="spent">$0</div></div><div><div class="k">Without balance</div><div class="v">120 / min</div><div class="muted" style="font-size:12px">free with your key</div></div></div>
+<div class="cols2"><section><div class="ph"><h2>API key</h2><button id="mk" class="go">Make my API key</button></div><div class="pad"><div class="mono" id="key"></div><div id="newkey" hidden style="margin-top:10px"><div class="note bad" style="margin:0 0 8px">Copy this key now: it is shown only once.</div><pre class="code" id="fullkey"></pre><button data-copy="fullkey" style="margin-top:6px">Copy</button></div><div class="k" style="margin:14px 0 6px">Use it</div>{}</div></section>
+<section><div class="ph"><h2>Top up</h2></div><div class="pad"><div id="topform"><form class="row" onsubmit="return false"><label>Amount (USDC)<input id="amt" value="10" style="width:110px"></label><label>Pay with<select id="chain"></select></label><button id="top" class="go">Top up</button></form><div class="muted" style="font-size:12px;margin-top:8px">Sends USDC from this wallet to BTB (<span class="mono" id="payto"></span>). Your balance goes up once it confirms. 1 USDC = $1 of calls.</div><div class="k" style="margin:14px 0 6px">Already sent? Paste the transaction</div><form class="row" onsubmit="return false"><input id="txh" placeholder="0x... transaction hash" style="flex:1 1 300px"><button id="claim">Credit it</button></form></div><div id="topclosed" hidden class="muted">Top-ups open once the account database is live. Meanwhile, pay per call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use the free limits.</div></div></section></div>
+<div class="cols2"><section><div class="ph"><h2>Recent calls</h2><a href="/pricing" style="font-size:12px">Prices</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">When</th></tr></thead><tbody id="use"></tbody></table></div></section>
+<section><div class="ph"><h2>Top-ups</h2></div><div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Chain</th><th>Transaction</th><th class="n">When</th></tr></thead><tbody id="tops"></tbody></table></div></section></div></div>
+<div class="note" id="msg" style="min-height:20px">Loading...</div>"#,
+        code("c-key", &format!("curl -s '{base}/api/v1/pools?chain=base' -H 'x-api-key: YOUR_KEY'")));
+    ok(pg.render(&body), "no-store")
 }

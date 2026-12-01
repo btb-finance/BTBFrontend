@@ -59,7 +59,13 @@ impl Pool {
     pub fn tvl(&self) -> f64 {
         self.tvl_usd.unwrap_or(0.0)
     }
+    /// Both sides are US dollar stablecoins (USDG, syrupUSDG and sUSDe included). From the symbols when both are
+    /// known, so a EUR-USD pair is not "stable"; otherwise the source's flag.
     pub fn stable(&self) -> bool {
+        let syms: Vec<&str> = self.pair.split('-').filter(|s| !s.is_empty()).collect();
+        if syms.len() == 2 {
+            return is_usd_stable(syms[0]) && is_usd_stable(syms[1]);
+        }
         self.stablecoin.unwrap_or(false)
     }
     pub fn tokens(&self) -> &[String] {
@@ -183,6 +189,24 @@ pub fn letter(score: i64) -> char {
         _ => 'E',
     }
 }
+/// US dollar stablecoins and their yield-bearing wrappers, by symbol.
+pub fn is_usd_stable(sym: &str) -> bool {
+    const USD: &[&str] = &[
+        "USDC", "USDT", "USDT0", "DAI", "USDS", "USDE", "FRAX", "FRXUSD", "GHO", "LUSD", "BOLD", "PYUSD", "TUSD", "USDP", "FDUSD", "USDG", "USD1",
+        "RLUSD", "CRVUSD", "USDBC", "USDC.E", "USDT.E", "DOLA", "USDA", "SUSD", "USDZ", "AUSD", "USDTB", "USDF", "USDX", "USDH", "USR", "BUSD",
+        "SYRUPUSDC", "SYRUPUSDT", "SYRUPUSDG", "SUSDE", "SUSDS", "SDAI", "SFRXUSD", "SUSDA", "STUSD", "SCRVUSD", "SGHO", "USD0", "USDO", "USD₮0",
+    ];
+    let u = sym.trim().to_uppercase();
+    USD.contains(&u.as_str())
+}
+
+/// A token whose contract is an official one recorded in the BTB registry (Circle's USDC, Tether's USDT, Paxos'
+/// USDG, the chain's wrapped gas coin...): a missing safety scan says nothing bad about it.
+pub fn official_token(chain_id: Option<i64>, addr: &str) -> bool {
+    let Some(c) = chain_id else { return false };
+    crate::tokens::wrapped_native(c).is_some_and(|w| w.eq_ignore_ascii_case(addr)) || crate::registry::by_address(c, addr).is_some()
+}
+
 pub const LETTERS: [char; 5] = ['A', 'B', 'C', 'D', 'E'];
 
 /// The newest open safety scan of a token (data.ts TokenGrade).
@@ -229,6 +253,17 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
             take(5, format!("a ±5 % range was in range {} % of the time", js_round(in_range)));
         }
     }
+    // Volume many times TVL at a near-zero fee is bots or wash trading, not demand: it makes the pool look busy and
+    // earns LPs almost nothing.
+    let vol = p.volume_24h_usd.unwrap_or(0.0);
+    if tvl > 0.0 && vol > 5.0 * tvl {
+        let x = js_round(vol / tvl);
+        if fee_pct(p).is_some_and(|f| f <= 0.002) {
+            take(25, format!("volume {x}x TVL a day at a near-zero fee: likely wash or bot trading"));
+        } else if vol > 30.0 * tvl {
+            take(15, format!("volume {x}x TVL a day is far above normal and may be wash trading"));
+        }
+    }
     let apr = headline_apr(p);
     if apr > 1_000.0 {
         take(20, format!("APR of {} % is very unlikely to last", js_round(apr)));
@@ -243,7 +278,9 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
             .or_else(|| symbols.get(i).filter(|s| !s.is_empty()).map(|s| s.to_string()))
             .unwrap_or_else(|| t.clone());
         let Some(g) = g.filter(|g| g.score.is_some()) else {
-            take(5, format!("{sym} has no safety scan"));
+            if !official_token(p.chain_id.map(|c| c as i64), t) {
+                take(5, format!("{sym} has no safety scan"));
+            }
             continue;
         };
         let score = g.score.unwrap_or(0.0);

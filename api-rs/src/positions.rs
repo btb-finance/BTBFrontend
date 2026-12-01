@@ -1070,12 +1070,27 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             })
         })
         .collect();
+    // Gauge and farm rewards waiting (AERO, UP, GIGA), in USD: they are claimable money like fees.
+    let mut rewards_usd = 0.0;
+    for (row, p) in rows.iter_mut().zip(all.iter()) {
+        let Some(st) = row["staked"].as_object().cloned() else { continue };
+        let (Some(sym), Some(earned)) = (st.get("reward").and_then(|v| v.as_str()), st.get("earned").and_then(|v| v.as_f64())) else { continue };
+        if earned <= 0.0 {
+            continue;
+        }
+        let list = crate::tokens::token_list(http, p.chain).await;
+        if let Some(px) = list.iter().find(|t| t.symbol.eq_ignore_ascii_case(sym)).and_then(|t| t.price) {
+            let usd = (earned * px * 100.0).round() / 100.0;
+            rewards_usd += usd;
+            row["staked"]["earnedUsd"] = json!(usd);
+        }
+    }
     rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
     let n = rows.len();
     Ok(json!({
         "address": wallet,
         "ownersRead": std::iter::once(json!({ "address": wallet, "kind": "wallet" })).chain(smart.iter().map(|s| json!({ "address": s, "kind": "BTB smart wallet" }))).collect::<Vec<_>>(),
-        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": if n > unpriced { json!((value * 100.0).round() / 100.0) } else { Value::Null }, "uncollectedFeesUsd": if n > unpriced { json!((fees * 100.0).round() / 100.0) } else { Value::Null }, "unpriced": unpriced },
+        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": if n > unpriced { json!((value * 100.0).round() / 100.0) } else { Value::Null }, "uncollectedFeesUsd": if n > unpriced { json!((fees * 100.0).round() / 100.0) } else { Value::Null }, "stakingRewardsUsd": (rewards_usd * 100.0).round() / 100.0, "unpriced": unpriced },
         "positions": rows,
         "notRead": not_read,
         "skippedChains": skipped,

@@ -23372,6 +23372,315 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-25"
  },
  {
+  "slug": "ekubo",
+  "name": "Ekubo",
+  "category": "Dexs",
+  "description": "A concentrated liquidity AMM with one singleton Core contract holding every pool. Agents can open, add to and close LP positions through the Positions contract, and read pools and positions.",
+  "website": "https://ekubo.org",
+  "docs": "https://docs.ekubo.org",
+  "defillama": "https://defillama.com/protocol/ekubo",
+  "chains": [
+   "robinhood",
+   "ethereum",
+   "base",
+   "arbitrum"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+    "name": "Core (singleton AMM: all pools, positions and balances)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+    "name": "Positions (LP positions as NFTs)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": [
+     {
+      "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+     },
+     {
+      "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+     },
+     {
+      "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+     },
+     {
+      "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+     },
+     {
+      "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Burn an empty position NFT. Argument: id."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+    "name": "Orders (TWAMM long-running orders)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+    "name": "Core (singleton AMM: all pools, positions and balances)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+    "name": "Positions (LP positions as NFTs)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": [
+     {
+      "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+     },
+     {
+      "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+     },
+     {
+      "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+     },
+     {
+      "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+     },
+     {
+      "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Burn an empty position NFT. Argument: id."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+    "name": "Orders (TWAMM long-running orders)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+    "name": "Core (singleton AMM: all pools, positions and balances)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+    "name": "Positions (LP positions as NFTs)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": [
+     {
+      "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+     },
+     {
+      "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+     },
+     {
+      "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+     },
+     {
+      "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+     },
+     {
+      "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Burn an empty position NFT. Argument: id."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+    "name": "Orders (TWAMM long-running orders)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x00000000000014aA86C5d3c41765bb24e11bd701",
+    "name": "Core (singleton AMM: all pools, positions and balances)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x02D9876A21AF7545f8632C3af76eC90b5ad4b66D",
+    "name": "Positions (LP positions as NFTs)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": [
+     {
+      "signature": "mintAndDeposit((address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a position: mint the position NFT and deposit. Arguments: poolKey (token0, token1, config), tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity. Approve the tokens to Positions first."
+     },
+     {
+      "signature": "deposit(uint256,(address,address,bytes32),int32,int32,uint128,uint128,uint128)",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Arguments: id, poolKey, tickLower, tickUpper, maxAmount0, maxAmount1, minLiquidity."
+     },
+     {
+      "signature": "withdraw(uint256,(address,address,bytes32),int32,int32,uint128,address,bool)",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity. Arguments: id, poolKey, tickLower, tickUpper, liquidity, recipient, withFees (also collect fees)."
+     },
+     {
+      "signature": "collectFees(uint256,(address,address,bytes32),int32,int32,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Collect a position's fees. Arguments: id, poolKey, tickLower, tickUpper, recipient."
+     },
+     {
+      "signature": "getPositionFeesAndLiquidity(uint256,(address,address,bytes32),int32,int32)",
+      "kind": "read",
+      "payable": false,
+      "description": "A position's liquidity and uncollected fees. Arguments: id, poolKey, tickLower, tickUpper."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Burn an empty position NFT. Argument: id."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x3325428adB409c239E88ca472F50b0efe00E98B4",
+    "name": "Orders (TWAMM long-running orders)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.ekubo.org/reference/contracts/evm-v3",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "add liquidity",
+    "description": "Open a concentrated position in a pool.",
+    "how": "Approve both tokens to Positions, then Positions.mintAndDeposit(poolKey, tickLower, tickUpper, max0, max1, minLiquidity)."
+   },
+   {
+    "name": "remove liquidity",
+    "description": "Close or reduce a position and take its fees.",
+    "how": "Positions.withdraw(id, poolKey, tickLower, tickUpper, liquidity, recipient, true)."
+   }
+  ],
+  "risks": [
+   "Concentrated positions stop earning when the price leaves the range; impermanent loss applies.",
+   "Small new pools (for example stock pairs on Robinhood Chain) can show very high fee APRs on little liquidity."
+  ],
+  "notes": "Core and the shared periphery sit at the same address on every chain Ekubo lists; the Positions and Orders addresses here are the Original generation, canonical on Ethereum, Base, Arbitrum and Robinhood Chain (other chains use the 192-bit ID generation listed on the same page). The Router has a per-deployment address not given for Robinhood Chain.",
+  "sources": [
+   "https://docs.ekubo.org/reference/contracts/evm-v3"
+  ],
+  "researchedAt": "2026-12-01"
+ },
+ {
   "slug": "ens",
   "name": "ENS (Ethereum Name Service)",
   "category": "Domains",
@@ -24043,7 +24352,8 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "fraxtal",
    "mode",
    "berachain",
-   "zksync"
+   "zksync",
+   "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "onchain",
@@ -24144,7 +24454,7 @@ export const PROTOCOLS: ProtocolEntry[] = [
       "signature": "cooldownDuration()",
       "kind": "read",
       "payable": false,
-      "description": "Unstake cooldown in seconds (86400 = 1 day on 2026-11-25; admin can set up to 90 days). If it is 0, redeem/withdraw work directly and the cooldown functions revert."
+      "description": "Unstake cooldown in seconds (it changes: 0 on 2026-12-01, 1 day on 2026-11-25; admin can set up to 90 days, so always read it live). If it is 0, redeem/withdraw work directly and the cooldown functions revert."
      },
      {
       "signature": "redeem(uint256,address,address)",
@@ -25776,6 +26086,129 @@ export const PROTOCOLS: ProtocolEntry[] = [
       "description": "Approve a spender."
      }
     ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x5d3a1Ff2b6BAb83b63cd9AD0787074081a52ef34",
+    "name": "USDe (OFT)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.ethena.fi/technical-design/key-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Balance (18 decimals)."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender."
+     },
+     {
+      "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+     },
+     {
+      "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x211Cc4DD073734dA055fbF44a2b4667d5E5fE5d2",
+    "name": "sUSDe (OFT)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.ethena.fi/technical-design/key-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Balance (18 decimals)."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender."
+     },
+     {
+      "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+     },
+     {
+      "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x58538e6A46E07434d7E7375Bc268D3cb839C0133",
+    "name": "ENA (OFT)",
+    "role": "token",
+    "proxy": null,
+    "source": "https://docs.ethena.fi/technical-design/key-addresses",
+    "keyFunctions": [
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Balance (18 decimals)."
+     },
+     {
+      "signature": "transfer(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Transfer."
+     },
+     {
+      "signature": "approve(address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Approve a spender."
+     },
+     {
+      "signature": "quoteSend((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),bool)",
+      "kind": "read",
+      "payable": false,
+      "description": "LayerZero V2 OFT fee quote: (SendParam(dstEid, to bytes32, amountLD, minAmountLD, extraOptions, composeMsg, oftCmd), payInLzToken=false) -> (nativeFee, lzTokenFee)."
+     },
+     {
+      "signature": "send((uint32,bytes32,uint256,uint256,bytes,bytes,bytes),(uint256,uint256),address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Bridge with LayerZero V2: (SendParam, MessagingFee(nativeFee, lzTokenFee) from quoteSend, refundAddress); pay nativeFee as msg.value."
+     }
+    ]
    }
   ],
   "offchainApis": [
@@ -25808,7 +26241,7 @@ export const PROTOCOLS: ProtocolEntry[] = [
    {
     "name": "unstake sUSDe",
     "description": "Two-step, with cooldown.",
-    "how": "Read cooldownDuration(). If > 0 (1 day on 2026-11-25): sUSDe.cooldownShares(shares) (or cooldownAssets(usdeAmount)); wait until cooldowns(you).cooldownEnd; then sUSDe.unstake(receiver). If 0: sUSDe.redeem(shares, receiver, owner). Alternative without waiting: sell sUSDe on a DEX (price may be below its USDe value)."
+    "how": "Read cooldownDuration(). If > 0 (it was 0 on 2026-12-01 and 1 day on 2026-11-25, so read it first): sUSDe.cooldownShares(shares) (or cooldownAssets(usdeAmount)); wait until cooldowns(you).cooldownEnd; then sUSDe.unstake(receiver). If 0: sUSDe.redeem(shares, receiver, owner). Alternative without waiting: sell sUSDe on a DEX (price may be below its USDe value)."
    },
    {
     "name": "stake ENA for sENA",
@@ -25825,13 +26258,13 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "Funding-rate risk: backing is hedged with short perps/futures; when funding is negative Ethena pays it. The Reserve Fund is meant to absorb negative-revenue periods (revenue share to it is 0% currently per docs), and backing is shifted toward liquid stablecoins when funding is low. sUSDe rewards can drop to zero but are never negative by design.",
    "Custodial / exchange risk: backing assets sit with off-exchange settlement custodians (e.g. Copper Clearloop) and positions on centralized exchanges; custodian or exchange failure can disrupt mint/redeem and may impair backing.",
    "USDe is not a fiat-backed stablecoin. Only whitelisted, KYB'd entities can mint/redeem directly (RFQ, per-block limits, a stable delta limit); everyone else relies on secondary-market liquidity, which can trade below $1 in stress.",
-   "sUSDe unstaking needs a cooldown (1 day on 2026-11-25; admin can raise it to 90 days). During the cooldown the USDe sits in the USDeSilo 0x7FC7c91D556B400AFa565013E3F32055a0713425 and earns nothing.",
+   "sUSDe unstaking can need a cooldown set by the admin (none on 2026-12-01, 1 day on 2026-11-25, up to 90 days possible): read cooldownDuration() before promising instant exits. During the cooldown the USDe sits in the USDeSilo 0x7FC7c91D556B400AFa565013E3F32055a0713425 and earns nothing.",
    "sUSDe has a blacklist: Ethena can fully restrict sanctioned/high-risk addresses and redistribute their sUSDe (limited to sUSDe). L2 OFTs also have blacklist functions.",
    "Restricted users: Ethena's Terms bar Prohibited Persons, including US persons and residents of listed sanctioned jurisdictions (e.g. Russia, Iran, North Korea, Cuba, Syria), and sUSDe is not offered to EU/EEA residents.",
    "Admin control: contracts are owned by a 5/11 Ethena dev multisig that sets parameters (cooldown, limits, roles); sENA is an upgradeable proxy.",
    "L2 sUSDe is a bridged OFT, not a vault: staking/unstaking only happens on Ethereum. Bridging adds LayerZero risk."
   ],
-  "notes": "Addresses are from Ethena's Key Addresses page (https://docs.ethena.fi/technical-design/key-addresses) and the Minting API page (EthenaMinting V2 0xe3490297...; V1 0x2cc440b721d2cafd6d64908d6d8c4acc57f8afc3 was replaced on 2024-07-08 and is left out). The staking contract and the sUSDe token are the same address. The key-addresses page says ENA, USDe and sUSDe use the same addresses on 'most L2s' except Solana, zkSync and Zircuit; I checked bytecode on each included chain on 2026-11-25. ENA has no code at 0x58538e6A46E07434d7E7375Bc268D3cb839C0133 on Berachain, so Berachain lists only USDe and sUSDe. Blast was left out because no public RPC answered; Manta, Metis, Kava, Morph, Swell, Zircuit and Tempo (USDe 0x20c0000000000000000000002F52D5CC21A3207B, sUSDe 0x20C000000000000000000000Bd95bFB69fBE6Ce3 with separate OFT contracts) were not checked and are left out; Solana, TON and Aptos addresses are on the same page but are non-EVM. The Ethereum-side LayerZero OFT adapters are not listed on any official page I found, so they are left out. rsENA 0xc65433845ecd16688eda196497fa9130d6c47bd8 (a Mellow restaking vault) is listed on the key-addresses page but not included since it is a Mellow/Symbiotic product. USDtb is now issued by Anchorage Digital Bank (docs.usdtb.money, which did not load); only the USDtb PSM appears on Ethena's address list, so the USDtb token itself is not listed (PSM.asset() returns it). The PSM swap is permissioned (benefactors added by Ethena). No USDe depeg event with dates is documented on the official docs pages read, so none is cited. DefiLlama tracks Ethena as a parent with sub-listings (Ethena USDe, USDtb, tsUSDe); slug 'ethena' is the parent page.",
+  "notes": "Addresses are from Ethena's Key Addresses page (https://docs.ethena.fi/technical-design/key-addresses) and the Minting API page (EthenaMinting V2 0xe3490297...; V1 0x2cc440b721d2cafd6d64908d6d8c4acc57f8afc3 was replaced on 2024-07-08 and is left out). The staking contract and the sUSDe token are the same address. The key-addresses page says ENA, USDe and sUSDe use the same addresses on 'most L2s' except Solana, zkSync and Zircuit; I checked bytecode on each included chain on 2026-11-25. ENA has no code at 0x58538e6A46E07434d7E7375Bc268D3cb839C0133 on Berachain, so Berachain lists only USDe and sUSDe. Blast was left out because no public RPC answered; Manta, Metis, Kava, Morph, Swell, Zircuit and Tempo (USDe 0x20c0000000000000000000002F52D5CC21A3207B, sUSDe 0x20C000000000000000000000Bd95bFB69fBE6Ce3 with separate OFT contracts) were not checked and are left out; Solana, TON and Aptos addresses are on the same page but are non-EVM. The Ethereum-side LayerZero OFT adapters are not listed on any official page I found, so they are left out. rsENA 0xc65433845ecd16688eda196497fa9130d6c47bd8 (a Mellow restaking vault) is listed on the key-addresses page but not included since it is a Mellow/Symbiotic product. USDtb is now issued by Anchorage Digital Bank (docs.usdtb.money, which did not load); only the USDtb PSM appears on Ethena's address list, so the USDtb token itself is not listed (PSM.asset() returns it). The PSM swap is permissioned (benefactors added by Ethena). No USDe depeg event with dates is documented on the official docs pages read, so none is cited. DefiLlama tracks Ethena as a parent with sub-listings (Ethena USDe, USDtb, tsUSDe); slug 'ethena' is the parent page. Robinhood Chain: USDe, sUSDe and ENA use Ethena's shared L2 addresses (the 'Most L2s' row of the key addresses page), confirmed on Robinhood's explorer on 2026-12-01. USDe is also used as collateral on Morpho there with Ethena rewards.",
   "sources": [
    "https://defillama.com/protocol/ethena",
    "https://api.llama.fi/protocol/ethena",
@@ -25879,7 +26312,7 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://rpc.berachain.com",
    "https://mainnet.era.zksync.io"
   ],
-  "researchedAt": "2026-11-25"
+  "researchedAt": "2026-12-01"
  },
  {
   "slug": "ether.fi-liquid",
@@ -46961,6 +47394,268 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "merkl",
+  "name": "Merkl",
+  "category": "Incentives",
+  "description": "The rewards layer many protocols use to pay incentives (for example USDG rewards on Uniswap V4 stock pools and Morpho vaults on Robinhood Chain). Agents read live reward campaigns and a wallet's claimable rewards from the Merkl API, then claim through the Distributor.",
+  "website": "https://merkl.xyz",
+  "docs": "https://developers.merkl.xyz",
+  "defillama": "https://defillama.com/protocol/merkl",
+  "chains": [
+   "ethereum",
+   "base",
+   "bsc",
+   "arbitrum",
+   "optimism",
+   "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   },
+   {
+    "chain": "bsc",
+    "chainId": 56,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   },
+   {
+    "chain": "arbitrum",
+    "chainId": 42161,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   },
+   {
+    "chain": "optimism",
+    "chainId": 10,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x3Ef3D8bA38EBe18DB133cEc108f4D14CE00Dd9Ae",
+    "name": "Distributor (claim rewards)",
+    "role": "other",
+    "proxy": true,
+    "source": "https://developers.merkl.xyz/resources/chains-and-contracts",
+    "keyFunctions": [
+     {
+      "signature": "claim(address[],address[],uint256[],bytes32[][])",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim rewards. Arguments: users, tokens, amounts (the cumulative amounts from the Merkl API), proofs (from the Merkl API). Claiming is permissionless; rewards always go to the user."
+     },
+     {
+      "signature": "claimed(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Amount already claimed. Arguments: user, token."
+     },
+     {
+      "signature": "toggleOperator(address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Allow or stop an operator claiming for a user. Arguments: user, operator."
+     },
+     {
+      "signature": "getMerkleRoot()",
+      "kind": "read",
+      "payable": false,
+      "description": "The current rewards Merkle root."
+     }
+    ]
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Merkl API v4",
+    "url": "https://api.merkl.xyz/v4",
+    "auth": "none",
+    "use": "GET /opportunities?chainId=&status=LIVE for live campaigns and APRs; GET /users/{address}/rewards?chainId= for claimable amounts and Merkle proofs.",
+    "source": "https://developers.merkl.xyz/integrate-merkl/user-rewards"
+   }
+  ],
+  "actions": [
+   {
+    "name": "claim rewards",
+    "description": "Claim every Merkl reward a wallet has earned on a chain.",
+    "how": "GET api.merkl.xyz/v4/users/{wallet}/rewards?chainId=..., then Distributor.claim([wallet...], tokens, amounts, proofs)."
+   },
+   {
+    "name": "find incentives",
+    "description": "Live reward campaigns and their APR by pool or vault.",
+    "how": "GET api.merkl.xyz/v4/opportunities?chainId=...&status=LIVE."
+   }
+  ],
+  "risks": [
+   "Campaigns end and their budgets change between rounds, so a reward APR can halve overnight (for example the SPY-NVDA pool on Robinhood Chain in November 2026).",
+   "Rewards are paid in the campaign's token, which may differ from the deposit."
+  ],
+  "notes": "The Distributor is at the same address on the vast majority of EVM chains (Merkl's own page); presence on each chain listed here was checked on chain on 2026-12-01.",
+  "sources": [
+   "https://developers.merkl.xyz/resources/chains-and-contracts",
+   "https://developers.merkl.xyz/integrate-merkl/user-rewards"
+  ],
+  "researchedAt": "2026-12-01"
+ },
+ {
   "slug": "meteora-damm-v1",
   "name": "Meteora DAMM V1",
   "category": "Dexs",
@@ -47658,7 +48353,8 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "polygon",
    "unichain",
    "avalanche",
-   "bnb"
+   "bnb",
+   "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "both",
@@ -48512,6 +49208,245 @@ export const PROTOCOLS: ProtocolEntry[] = [
     "proxy": null,
     "source": "https://docs.morpho.org/developers/contracts/addresses",
     "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x9D53d5E3bd5E8d4Cbfa6DB1ca238AEA02E651010",
+    "name": "Morpho (Morpho Blue singleton, variable-rate markets)",
+    "role": "pool",
+    "proxy": false,
+    "source": "https://docs.morpho.org/get-started/resources/addresses",
+    "keyFunctions": [
+     {
+      "signature": "supply((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Lend the loan token to one market: (marketParams, assets, shares, onBehalf, data). Set exactly one of assets/shares (other 0); data = empty bytes (non-empty triggers an onMorphoSupply callback). approve(Morpho, assets) on the loan token first. MarketParams = (loanToken, collateralToken, oracle, irm, lltv); lltv scaled by 1e18 (e.g. 860000000000000000 = 86%). Get it from idToMarketParams(marketId) or the Read API."
+     },
+     {
+      "signature": "withdraw((address,address,address,address,uint256),uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw lent assets: (marketParams, assets, shares, onBehalf, receiver). One of assets/shares non-zero; to exit fully pass shares = position(id,user).supplyShares. Reverts if the market lacks liquidity (utilisation 100%). Caller must be onBehalf or authorized by it."
+     },
+     {
+      "signature": "supplyCollateral((address,address,address,address,uint256),uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit collateral (not lent out, earns no interest): (marketParams, assets, onBehalf, data=empty). approve(Morpho) on the collateral token first."
+     },
+     {
+      "signature": "borrow((address,address,address,address,uint256),uint256,uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow the loan token: (marketParams, assets, shares, onBehalf, receiver). Position LTV must stay below the market's LLTV (collateral valued with the market oracle). Caller must be onBehalf or authorized (setAuthorization)."
+     },
+     {
+      "signature": "repay((address,address,address,address,uint256),uint256,uint256,address,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay debt: (marketParams, assets, shares, onBehalf, data=empty). To repay fully pass shares = position(id,user).borrowShares (assets would leave dust as interest accrues). approve(Morpho) on the loan token first; anyone can repay for anyone."
+     },
+     {
+      "signature": "withdrawCollateral((address,address,address,address,uint256),uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw collateral: (marketParams, assets, onBehalf, receiver). Reverts if the position would become unhealthy."
+     },
+     {
+      "signature": "position(bytes32,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "(marketId, user) -> (supplyShares, borrowShares, collateral). Collateral in token units; convert shares to assets with market(): assets = shares * (totalAssets + 1) / (totalShares + 1e6) (round up for borrow)."
+     },
+     {
+      "signature": "market(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "marketId -> (totalSupplyAssets, totalSupplyShares, totalBorrowAssets, totalBorrowShares, lastUpdate, fee). Values exclude interest accrued since lastUpdate; call accrueInterest or use the Read API for live numbers."
+     },
+     {
+      "signature": "idToMarketParams(bytes32)",
+      "kind": "read",
+      "payable": false,
+      "description": "marketId -> (loanToken, collateralToken, oracle, irm, lltv). marketId = keccak256(abi.encode(marketParams))."
+     },
+     {
+      "signature": "setAuthorization(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Let another address (e.g. a bundler or manager contract) manage your positions: borrow / withdraw / withdrawCollateral on your behalf. Revoke with false."
+     },
+     {
+      "signature": "isAuthorized(address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "(authorizer, authorized) -> bool."
+     },
+     {
+      "signature": "accrueInterest((address,address,address,address,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Accrue interest on a market so market()/position() reads are up to date."
+     },
+     {
+      "signature": "liquidate((address,address,address,address,uint256),address,uint256,uint256,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Liquidate an unhealthy borrower (LTV > LLTV): (marketParams, borrower, seizedAssets, repaidShares, data). Set one of seizedAssets/repaidShares. Liquidation incentive depends on LLTV (max 15%)."
+     },
+     {
+      "signature": "flashLoan(address,uint256,bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Free flash loan of any token Morpho holds: (token, assets, data); caller must implement onMorphoFlashLoan and approve repayment."
+     },
+     {
+      "signature": "createMarket((address,address,address,address,uint256))",
+      "kind": "write",
+      "payable": false,
+      "description": "Permissionless market creation with a governance-enabled IRM and LLTV. Markets are immutable once created."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x2BD3d5965B26B51814AC95127B2b80dD6CcC0fa1",
+    "name": "AdaptiveCurveIrm (governance-approved interest rate model)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.morpho.org/get-started/resources/addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x0FBad98595b0186dA120E41f77C102beb49f803c",
+    "name": "VaultV2Factory (Morpho Vault V2)",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://docs.morpho.org/get-started/resources/addresses",
+    "keyFunctions": [
+     {
+      "signature": "createVaultV2(address,address,bytes32)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a Morpho Vault V2: (owner, asset, salt). For curators."
+     },
+     {
+      "signature": "isVaultV2(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "True if the address is a Vault V2 deployed by this factory. Verify a vault with this before depositing."
+     },
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "[Called on a Vault V2, not on the factory] ERC-4626 deposit: (assets, onBehalf). approve(vault) first. Reverts if a gate blocks the caller."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "[On a Vault V2] Withdraw an exact asset amount: (assets, receiver, onBehalf). Served from idle assets and the liquidity adapter; reverts if not enough liquidity (use forceDeallocate or VaultExitBundlesV1)."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "[On a Vault V2] Burn shares: (shares, receiver, onBehalf)."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "[On a Vault V2] Assets returned for shares now. Note: Vault V2 maxDeposit/maxMint/maxWithdraw/maxRedeem always return 0 by design (gates make them unpredictable), so do not use them to size withdrawals; use previewRedeem and the Read API's withdrawable_assets."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "[On a Vault V2] Total assets under management."
+     },
+     {
+      "signature": "forceDeallocate(address,bytes,uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "[On a Vault V2] Non-custodial exit: (adapter, data, assets, onBehalf) pulls assets out of an adapter into idle so they can be withdrawn, paying the adapter's forceDeallocatePenalty in shares."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xCe5c1aFa115fF8b1D6913509bfc79D9AE08CC857",
+    "name": "Blue Public Allocator (moves vault liquidity between markets on demand)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.morpho.org/get-started/resources/addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xBeEff033F34C046626B8D0A041844C5d1A5409dd",
+    "name": "Steakhouse USDG vault (Vault V2, curated by Steakhouse Financial)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://api.morpho.org/graphql",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit USDG and receive vault shares. Arguments: assets (USDG, 6 decimals), onBehalf (who receives the shares). Approve the vault for USDG first."
+     },
+     {
+      "signature": "withdraw(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw an exact amount of USDG. Arguments: assets, receiver, onBehalf (share owner)."
+     },
+     {
+      "signature": "redeem(uint256,address,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem shares for USDG. Arguments: shares, receiver, onBehalf (share owner)."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Vault shares an account holds."
+     },
+     {
+      "signature": "convertToAssets(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "USDG a number of shares is worth now."
+     },
+     {
+      "signature": "previewDeposit(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Shares a deposit of this many USDG would mint."
+     },
+     {
+      "signature": "maxWithdraw(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Most USDG an account can withdraw right now (limited by liquidity)."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "USDG managed by the vault."
+     }
+    ]
    }
   ],
   "offchainApis": [
@@ -48584,40 +49519,42 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "Counterparty risk on assets: centralised loan or collateral tokens can be frozen or blacklisted by their issuer.",
    "Smart-contract risk: Morpho Blue and the vault contracts are immutable (no admin upgrade); governance (MORPHO holders) can only enable new IRMs/LLTVs and set a fee switch (capped at 25% of interest). Bundler3 and its adapters are deprecated in favour of Bundles; existing deployments stay live but the Morpho app no longer uses them."
   ],
-  "notes": "Slug: DefiLlama lists Morpho as a parent protocol (api.llama.fi/protocol/morpho) whose main child is 'Morpho Blue' (slug morpho-blue), plus Morpho Midnight and the retired Morpho Optimizers; this file covers the Morpho family. All addresses are from the official docs page https://docs.morpho.org/developers/contracts/addresses (raw markdown at https://docs.morpho.org/developers/contracts/addresses.md) and every one was checked to have contract code (eth_getCode). The Morpho Blue singleton is 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb only on Ethereum and Base; on other chains it has a different address (listed). keyFunctions are given once on the Ethereum entries; same-named contracts elsewhere share the interface. Vault ERC-4626 functions are shown on the factory entries, marked '[On a Vault ...]', because individual vaults are not listed: find them with the Read API (/v0/vaults-v1, /v0/vaults-v2) and verify with isMetaMorpho / isVaultV2. Morpho is on about 40 chains (HyperEVM, Katana, Monad, Sonic, World Chain, Plasma, Sei, Stable, Tempo, Robinhood Chain, etc.); those, plus ChainlinkOracleV2 factories, MorphoRegistry, Vault V2 adapter factories, Universal Rewards Distributors, Bundler3 migration/Paraswap adapters, MidnightBundles, Midnight ratifiers/periphery and the legacy Morpho Optimizers, are on the addresses page but not listed here. The Vault V1 PublicAllocator is intentionally omitted: the docs say retired Vault V1 allocator addresses are left out and integrators should use the Vault V2 Blue Public Allocator. Midnight (fixed-rate, fixed-term order-book markets) is listed on Ethereum and Base without keyFunctions because its interface (offers, ratifiers, callbacks) is complex; use MidnightBundlesV2 and the Midnight docs (https://docs.morpho.org/developers/midnight/resources/all). Legacy MORPHO 0x9994E35Db50125E0DF82e4c2dde62496CE330999 is not transferable; only wrapped MORPHO is. Signatures come from Sourcify full/partial matches (Morpho, factories, Public Allocator, Bundles, MORPHO implementation) and morpho-org GitHub sources (vault-v2 IVaultV2/IERC4626, VaultV2.sol, metamorpho IMetaMorpho). No dated security incidents are included because none were found on an official Morpho page during research.",
+  "notes": "Slug: DefiLlama lists Morpho as a parent protocol (api.llama.fi/protocol/morpho) whose main child is 'Morpho Blue' (slug morpho-blue), plus Morpho Midnight and the retired Morpho Optimizers; this file covers the Morpho family. All addresses are from the official docs page https://docs.morpho.org/developers/contracts/addresses (raw markdown at https://docs.morpho.org/developers/contracts/addresses.md) and every one was checked to have contract code (eth_getCode). The Morpho Blue singleton is 0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb only on Ethereum and Base; on other chains it has a different address (listed). keyFunctions are given once on the Ethereum entries; same-named contracts elsewhere share the interface. Vault ERC-4626 functions are shown on the factory entries, marked '[On a Vault ...]', because individual vaults are not listed: find them with the Read API (/v0/vaults-v1, /v0/vaults-v2) and verify with isMetaMorpho / isVaultV2. Morpho is on about 40 chains (HyperEVM, Katana, Monad, Sonic, World Chain, Plasma, Sei, Stable, Tempo, Robinhood Chain, etc.); those, plus ChainlinkOracleV2 factories, MorphoRegistry, Vault V2 adapter factories, Universal Rewards Distributors, Bundler3 migration/Paraswap adapters, MidnightBundles, Midnight ratifiers/periphery and the legacy Morpho Optimizers, are on the addresses page but not listed here. The Vault V1 PublicAllocator is intentionally omitted: the docs say retired Vault V1 allocator addresses are left out and integrators should use the Vault V2 Blue Public Allocator. Midnight (fixed-rate, fixed-term order-book markets) is listed on Ethereum and Base without keyFunctions because its interface (offers, ratifiers, callbacks) is complex; use MidnightBundlesV2 and the Midnight docs (https://docs.morpho.org/developers/midnight/resources/all). Legacy MORPHO 0x9994E35Db50125E0DF82e4c2dde62496CE330999 is not transferable; only wrapped MORPHO is. Signatures come from Sourcify full/partial matches (Morpho, factories, Public Allocator, Bundles, MORPHO implementation) and morpho-org GitHub sources (vault-v2 IVaultV2/IERC4626, VaultV2.sol, metamorpho IMetaMorpho). No dated security incidents are included because none were found on an official Morpho page during research. Robinhood Chain: Morpho Blue and Vault V2 are live there; the largest vault is Steakhouse USDG (about $575M on 2026-12-01). Its advertised rate adds Merkl USDG rewards for Robinhood users on top of the vault rate; the vault itself pays the base rate.",
   "sources": [
-   "https://defillama.com/protocol/morpho",
    "https://api.llama.fi/protocol/morpho",
    "https://api.llama.fi/protocol/morpho-blue",
-   "https://docs.morpho.org/llms.txt",
-   "https://docs.morpho.org/developers/contracts/addresses",
-   "https://docs.morpho.org/developers/contracts/addresses.md",
-   "https://docs.morpho.org/developers/contracts/bundles",
-   "https://docs.morpho.org/learn/concepts/bundles",
-   "https://docs.morpho.org/developers/contracts/blue-public-allocator",
+   "https://api.morpho.org/graphql",
+   "https://defillama.com/protocol/morpho",
    "https://docs.morpho.org/api",
    "https://docs.morpho.org/developers/api/migrate-from-graphql",
-   "https://docs.morpho.org/learn/resources/risks",
+   "https://docs.morpho.org/developers/contracts/addresses",
+   "https://docs.morpho.org/developers/contracts/addresses.md",
+   "https://docs.morpho.org/developers/contracts/blue-public-allocator",
+   "https://docs.morpho.org/developers/contracts/bundles",
+   "https://docs.morpho.org/get-started/resources/addresses",
    "https://docs.morpho.org/learn/concepts/blue",
-   "https://docs.morpho.org/learn/governance/organization",
-   "https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/ConstantsLib.sol",
+   "https://docs.morpho.org/learn/concepts/bundles",
    "https://docs.morpho.org/learn/concepts/vault-v2",
    "https://docs.morpho.org/learn/governance/morpho-token",
-   "https://sourcify.dev/server/v2/contract/1/0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
-   "https://sourcify.dev/server/v2/contract/1/0x1897A8997241C1cD4bD0698647e4EB7213535c24",
-   "https://sourcify.dev/server/v2/contract/1/0xA1D94F746dEfa1928926b84fB2596c06926C0405",
-   "https://sourcify.dev/server/v2/contract/1/0x00b8e1509398ED692C3F326CbAf1694F9A881e27",
-   "https://sourcify.dev/server/v2/contract/1/0x38B0C12AB81976e9417D4ebfe2A34DB6DF22e6AD",
-   "https://sourcify.dev/server/v2/contract/1/0x02912516d49dE997db75B9D7858faAE59209650B",
-   "https://sourcify.dev/server/v2/contract/1/0xaf85aF286637A033BE7d59ED8cC566afa3309B02",
-   "https://sourcify.dev/server/v2/contract/1/0x9D03bb2092270648d7480049d0E58d2FcF0E5123",
-   "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IVaultV2.sol",
-   "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IERC4626.sol",
+   "https://docs.morpho.org/learn/governance/organization",
+   "https://docs.morpho.org/learn/resources/risks",
+   "https://docs.morpho.org/llms.txt",
+   "https://github.com/morpho-org/metamorpho/blob/main/src/interfaces/IMetaMorpho.sol",
+   "https://github.com/morpho-org/morpho-blue/blob/main/src/libraries/ConstantsLib.sol",
    "https://github.com/morpho-org/vault-v2/blob/main/src/VaultV2.sol",
    "https://github.com/morpho-org/vault-v2/blob/main/src/VaultV2Factory.sol",
-   "https://github.com/morpho-org/metamorpho/blob/main/src/interfaces/IMetaMorpho.sol"
+   "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IERC4626.sol",
+   "https://github.com/morpho-org/vault-v2/blob/main/src/interfaces/IVaultV2.sol",
+   "https://sourcify.dev/server/v2/contract/1/0x00b8e1509398ED692C3F326CbAf1694F9A881e27",
+   "https://sourcify.dev/server/v2/contract/1/0x02912516d49dE997db75B9D7858faAE59209650B",
+   "https://sourcify.dev/server/v2/contract/1/0x1897A8997241C1cD4bD0698647e4EB7213535c24",
+   "https://sourcify.dev/server/v2/contract/1/0x38B0C12AB81976e9417D4ebfe2A34DB6DF22e6AD",
+   "https://sourcify.dev/server/v2/contract/1/0x9D03bb2092270648d7480049d0E58d2FcF0E5123",
+   "https://sourcify.dev/server/v2/contract/1/0xA1D94F746dEfa1928926b84fB2596c06926C0405",
+   "https://sourcify.dev/server/v2/contract/1/0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb",
+   "https://sourcify.dev/server/v2/contract/1/0xaf85aF286637A033BE7d59ED8cC566afa3309B02"
   ],
-  "researchedAt": "2026-11-25"
+  "researchedAt": "2026-12-01"
  },
  {
   "slug": "obol",
@@ -57255,6 +58192,405 @@ export const PROTOCOLS: ProtocolEntry[] = [
   "researchedAt": "2026-11-28"
  },
  {
+  "slug": "ripe",
+  "name": "Ripe Protocol",
+  "category": "CDP",
+  "description": "Borrow the GREEN stablecoin against WETH, tokenized stocks and other collateral, earn on GREEN in the stability pool or in sGREEN savings, and collect RIPE rewards. Everything goes through the Teller contract.",
+  "website": "https://ripe.finance",
+  "docs": "https://ripe-finance.gitbook.io/ripe-developers",
+  "defillama": "https://defillama.com/protocol/ripe",
+  "chains": [
+   "robinhood",
+   "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xD4e82AE1De673bba3B53386A2D2C630AE6630940",
+    "name": "RipeHq (registry of every Ripe contract)",
+    "role": "governance",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "getAddr(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address registered under an id (1 GREEN, 2 Savings Green, 3 RIPE, ...)."
+     },
+     {
+      "signature": "getAddrDescription(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Name of the contract registered under an id."
+     },
+     {
+      "signature": "getNumAddrs()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many contracts are registered."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x355bB7F0f6c730e4460d620420a300fa08FF82F3",
+    "name": "GREEN (Ripe's stablecoin)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x290a52380A88f743813B8C3e9F6B0e61DB5FDF73",
+    "name": "sGREEN (Savings Green, auto-compounding)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit GREEN for sGREEN (auto-compounding savings). Arguments: assets, receiver. Approve sGREEN for GREEN first."
+     },
+     {
+      "signature": "redeem(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem sGREEN for GREEN. Arguments: shares, receiver."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "GREEN a number of sGREEN shares is worth."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "sGREEN an account holds."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "GREEN held by the savings vault."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x4D3f37a965b21aB4122e92Dd41D2693E742c883b",
+    "name": "RIPE (governance token)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x2D3Cb2B39289f402187D7DC9B609ead6646f2506",
+    "name": "Teller (deposits, borrowing, repayment, rewards: the user entry point)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit into a Ripe vault. Arguments: asset, amount, user, vaultAddr (zero address to use vaultId), vaultId. The GREEN stability pool and collateral vaults are vault ids in VaultBook. Approve Teller for the asset first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw from a vault. Arguments: asset, amount, user, vaultAddr, vaultId."
+     },
+     {
+      "signature": "borrow(uint256,address,bool,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow GREEN against deposited collateral. Arguments: greenAmount, user, wantsSavingsGreen (receive sGREEN instead), shouldEnterStabPool (put it straight into the stability pool)."
+     },
+     {
+      "signature": "repay(uint256,address,bool,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay GREEN debt. Arguments: paymentAmount, user, isPaymentSavingsGreen, shouldRefundSavingsGreen."
+     },
+     {
+      "signature": "claimLoot(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim RIPE rewards. Arguments: user, shouldStake (stake the RIPE instead of taking it)."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x559E53F42b68b4995732Dba4aF300796761DBC19",
+    "name": "VaultBook (vault ids, including the stability pool)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x4dEDC3f79E14c79DD61544c02572690b17B10779",
+    "name": "Lootbox (RIPE rewards)",
+    "role": "staking",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "claimLootForUser(address,address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim RIPE rewards for a user. Arguments: user, caller, shouldStake."
+     },
+     {
+      "signature": "claimBorrowLoot(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the rewards earned by borrowing. Argument: user."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xbd8eE850965473a2E90c2C7096850f207D8Df986",
+    "name": "Endaoment PSM (GREEN peg stability module)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x6162df1b329E157479F8f1407E888260E0EC3d2b",
+    "name": "RipeHq (registry of every Ripe contract)",
+    "role": "governance",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "getAddr(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Address registered under an id (1 GREEN, 2 Savings Green, 3 RIPE, ...)."
+     },
+     {
+      "signature": "getAddrDescription(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Name of the contract registered under an id."
+     },
+     {
+      "signature": "getNumAddrs()",
+      "kind": "read",
+      "payable": false,
+      "description": "How many contracts are registered."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xd1Eac76497D06Cf15475A5e3984D5bC03de7C707",
+    "name": "GREEN (Ripe's stablecoin)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xaa0f13488CE069A7B5a099457c753A7CFBE04d36",
+    "name": "sGREEN (Savings Green, auto-compounding)",
+    "role": "vault",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "deposit(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit GREEN for sGREEN (auto-compounding savings). Arguments: assets, receiver. Approve sGREEN for GREEN first."
+     },
+     {
+      "signature": "redeem(uint256,address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Redeem sGREEN for GREEN. Arguments: shares, receiver."
+     },
+     {
+      "signature": "previewRedeem(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "GREEN a number of sGREEN shares is worth."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "sGREEN an account holds."
+     },
+     {
+      "signature": "totalAssets()",
+      "kind": "read",
+      "payable": false,
+      "description": "GREEN held by the savings vault."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x2A0a59d6B975828e781EcaC125dBA40d7ee5dDC0",
+    "name": "RIPE (governance token)",
+    "role": "token",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xae87deB25Bc5030991Aa5E27Cbab38f37a112C13",
+    "name": "Teller (deposits, borrowing, repayment, rewards: the user entry point)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "deposit(address,uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deposit into a Ripe vault. Arguments: asset, amount, user, vaultAddr (zero address to use vaultId), vaultId. The GREEN stability pool and collateral vaults are vault ids in VaultBook. Approve Teller for the asset first."
+     },
+     {
+      "signature": "withdraw(address,uint256,address,address,uint256)",
+      "kind": "write",
+      "payable": false,
+      "description": "Withdraw from a vault. Arguments: asset, amount, user, vaultAddr, vaultId."
+     },
+     {
+      "signature": "borrow(uint256,address,bool,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Borrow GREEN against deposited collateral. Arguments: greenAmount, user, wantsSavingsGreen (receive sGREEN instead), shouldEnterStabPool (put it straight into the stability pool)."
+     },
+     {
+      "signature": "repay(uint256,address,bool,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Repay GREEN debt. Arguments: paymentAmount, user, isPaymentSavingsGreen, shouldRefundSavingsGreen."
+     },
+     {
+      "signature": "claimLoot(address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim RIPE rewards. Arguments: user, shouldStake (stake the RIPE instead of taking it)."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0xB758e30C14825519b895Fd9928d5d8748A71a944",
+    "name": "VaultBook (vault ids, including the stability pool)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x1f90ef42Da9B41502d2311300E13FAcf70c64be7",
+    "name": "Lootbox (RIPE rewards)",
+    "role": "staking",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": [
+     {
+      "signature": "claimLootForUser(address,address,bool)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim RIPE rewards for a user. Arguments: user, caller, shouldStake."
+     },
+     {
+      "signature": "claimBorrowLoot(address)",
+      "kind": "write",
+      "payable": false,
+      "description": "Claim the rewards earned by borrowing. Argument: user."
+     }
+    ]
+   },
+   {
+    "chain": "base",
+    "chainId": 8453,
+    "address": "0x58Eed464070BF2249DF6273157367041394527D4",
+    "name": "Endaoment PSM (GREEN peg stability module)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://params.ripe.finance/?tab=deployments",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [],
+  "actions": [
+   {
+    "name": "stability pool",
+    "description": "Deposit GREEN (or GREEN LP) into the stability pool to earn RIPE and discounted liquidated collateral.",
+    "how": "Approve Teller, then Teller.deposit(GREEN, amount, user, 0x0, stabilityPoolVaultId); vault ids come from VaultBook."
+   },
+   {
+    "name": "save",
+    "description": "Earn on GREEN with sGREEN.",
+    "how": "Approve sGREEN for GREEN, then sGREEN.deposit(amount, receiver)."
+   },
+   {
+    "name": "borrow",
+    "description": "Deposit collateral and borrow GREEN.",
+    "how": "Teller.deposit(asset, amount, user, 0x0, vaultId), then Teller.borrow(greenAmount, user, false, false)."
+   },
+   {
+    "name": "claim rewards",
+    "description": "Claim RIPE rewards.",
+    "how": "Teller.claimLoot(user, false)."
+   }
+  ],
+  "risks": [
+   "Borrowing can be liquidated if collateral falls; tokenized stock collateral follows US market hours.",
+   "Stability pool and farming APRs on Robinhood are mostly paid in RIPE and swing as deposits change (for example 15.9% to 31.5% within weeks in November 2026)."
+  ],
+  "notes": "Every Ripe contract is registered in RipeHq on each chain; the RipeHq addresses come from Ripe's official params site and the rest were read from RipeHq on chain on 2026-12-01 (27 contracts on Robinhood Chain, 24 on Base). Contracts other than RipeHq cite the params site because their addresses were read from the RipeHq registry that site points to.",
+  "sources": [
+   "https://params.ripe.finance/?tab=deployments",
+   "https://ripe-finance.gitbook.io/ripe-developers",
+   "https://github.com/Ripe-Foundation/ripe-technical-docs"
+  ],
+  "researchedAt": "2026-12-01"
+ },
+ {
   "slug": "robinhood-chain-bridge",
   "name": "Robinhood Chain Bridge",
   "category": "Canonical Bridge",
@@ -61909,6 +63245,114 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "https://api.llama.fi/protocol/sparklend"
   ],
   "researchedAt": "2026-11-28"
+ },
+ {
+  "slug": "spiral-stake",
+  "name": "Spiral Stake",
+  "category": "Leveraged Farming",
+  "description": "Leverage and looping on Morpho markets: stablecoin yield loops (for example syrupUSDG against USDG) and stock plus yield vaults on Robinhood Chain, where a tokenized stock is posted as collateral and the borrowed USDG is looped into a yield strategy. Agents use Spiral's own MCP server to list strategies, preview and build positions.",
+  "website": "https://spiralstake.xyz",
+  "docs": "https://docs.spiralstake.xyz",
+  "defillama": "https://defillama.com/protocol/spiral-stake",
+  "chains": [
+   "ethereum",
+   "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x27eaF95d39cB07d544026167365689C34B4d3f9A",
+    "name": "FlashLeverage",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.spiralstake.xyz/contract-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x5F7550Bfdd7690E1CFe90c8DbB726964f4d34877",
+    "name": "FlashLeverageRouter (opens and manages leveraged positions)",
+    "role": "router",
+    "proxy": false,
+    "source": "https://docs.spiralstake.xyz/contract-addresses",
+    "keyFunctions": [
+     {
+      "signature": "i_flashLeverage()",
+      "kind": "read",
+      "payable": false,
+      "description": "The FlashLeverage contract this router uses."
+     },
+     {
+      "signature": "i_morpho()",
+      "kind": "read",
+      "payable": false,
+      "description": "The Morpho Blue contract positions are opened on."
+     }
+    ]
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x2B12066ebD67A6A58E70b37051AbED0590E5A721",
+    "name": "FlashLeverage",
+    "role": "other",
+    "proxy": false,
+    "source": "https://docs.spiralstake.xyz/contract-addresses",
+    "keyFunctions": []
+   },
+   {
+    "chain": "ethereum",
+    "chainId": 1,
+    "address": "0x3D131d654e0C413E1cB2ab1071aad78A9470ef9d",
+    "name": "FlashLeverageRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://docs.spiralstake.xyz/contract-addresses",
+    "keyFunctions": []
+   }
+  ],
+  "offchainApis": [
+   {
+    "name": "Spiral Stake MCP server",
+    "url": "https://api.spiralstake.xyz/mcp",
+    "auth": "none",
+    "use": "list_strategies, get_strategy, simulate_leverage, build_leverage_tx, get_positions, simulate_equity_deposit, build_equity_deposit_tx, build_equity_exit_tx: transactions come back unsigned for the wallet to sign.",
+    "source": "https://docs.spiralstake.xyz/llms.txt"
+   }
+  ],
+  "actions": [
+   {
+    "name": "open a stablecoin loop",
+    "description": "Loop a yield-bearing stablecoin against its borrow market for a higher net APY.",
+    "how": "Spiral MCP: simulate_leverage, then build_leverage_tx; sign the returned calls."
+   },
+   {
+    "name": "stock plus yield vault",
+    "description": "Post a tokenized stock (SPY, NVDA, AAPL...) as Morpho collateral and loop the borrowed USDG into syrupUSDG.",
+    "how": "Spiral MCP on chainId 4663: list_strategies (category stocks), simulate_equity_deposit, build_equity_deposit_tx; exit with build_equity_exit_tx."
+   },
+   {
+    "name": "read positions",
+    "description": "A wallet's open positions with health and liquidation headroom.",
+    "how": "Spiral MCP: get_positions."
+   }
+  ],
+  "risks": [
+   "Leverage: a drop in the collateral or a depeg of the yield token can liquidate the position.",
+   "Stock collateral prices follow US market hours; exits outside them depend on onchain liquidity.",
+   "Net APY depends on borrow rates and rewards that change daily."
+  ],
+  "notes": "Positions are held by per-user proxy clones (EIP-1167); each position's proxy address is in its userProxy field. Markets on Robinhood are curated by Longbow, NetNet Credit and Pare.",
+  "sources": [
+   "https://docs.spiralstake.xyz/contract-addresses",
+   "https://docs.spiralstake.xyz/llms.txt",
+   "https://docs.spiralstake.xyz/agents/guides/stock-plus-yield-vault"
+  ],
+  "researchedAt": "2026-12-01"
  },
  {
   "slug": "ssv-network",
@@ -68732,7 +70176,8 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "polygon",
    "bnb",
    "unichain",
-   "avalanche"
+   "avalanche",
+   "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "both",
@@ -72864,6 +74309,270 @@ export const PROTOCOLS: ProtocolEntry[] = [
       "description": "Quote output amounts along a v2 path."
      }
     ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x1f7d7550B1b028f7571E69A784071F0205FD2EfA",
+    "name": "UniswapV3Factory",
+    "role": "factory",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "getPool(address,address,uint24)",
+      "kind": "read",
+      "payable": false,
+      "description": "Pool address for a token pair and fee tier (fee in hundredths of a bip: 100, 500, 3000, 10000). Returns zero address if none."
+     },
+     {
+      "signature": "createPool(address,address,uint24)",
+      "kind": "write",
+      "payable": false,
+      "description": "Deploy a new v3 pool for a pair and enabled fee tier (pool must then be initialized with a price)."
+     },
+     {
+      "signature": "feeAmountTickSpacing(uint24)",
+      "kind": "read",
+      "payable": false,
+      "description": "Tick spacing for a fee tier; 0 means the fee tier is not enabled."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x73991a25C818Bf1f1128dEAaB1492D45638DE0D3",
+    "name": "NonfungiblePositionManager (v3)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Open a new concentrated-liquidity position NFT. Params: token0, token1, fee, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline. token0 < token1 by address; ticks must be multiples of the tick spacing. Approve both tokens to this contract first."
+     },
+     {
+      "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Add liquidity to an existing position. Params: tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline."
+     },
+     {
+      "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Remove liquidity from a position. Params: tokenId, liquidity, amount0Min, amount1Min, deadline. Tokens are credited as owed; call collect to actually withdraw them."
+     },
+     {
+      "signature": "collect((uint256,address,uint128,uint128))",
+      "kind": "write",
+      "payable": true,
+      "description": "Withdraw owed tokens (fees plus decreased liquidity). Params: tokenId, recipient, amount0Max, amount1Max (use 2^128-1 to collect all)."
+     },
+     {
+      "signature": "burn(uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Burn a position NFT; it must have zero liquidity and nothing left to collect."
+     },
+     {
+      "signature": "createAndInitializePoolIfNecessary(address,address,uint24,uint160)",
+      "kind": "write",
+      "payable": true,
+      "description": "Create and initialize a pool at sqrtPriceX96 if it does not exist yet (usually batched with mint via multicall)."
+     },
+     {
+      "signature": "multicall(bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Batch several calls (e.g. decreaseLiquidity + collect, or mint + refundETH) in one transaction."
+     },
+     {
+      "signature": "positions(uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Position details: nonce, operator, token0, token1, fee, tickLower, tickUpper, liquidity, feeGrowthInside0/1LastX128, tokensOwed0, tokensOwed1."
+     },
+     {
+      "signature": "balanceOf(address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Number of v3 position NFTs owned by an address."
+     },
+     {
+      "signature": "tokenOfOwnerByIndex(address,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Enumerate an owner's position token IDs."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0xCaf681a66D020601342297493863E78C959E5cb2",
+    "name": "SwapRouter02",
+    "role": "router",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))",
+      "kind": "write",
+      "payable": true,
+      "description": "Swap an exact amount in through one v3 pool. Params: tokenIn, tokenOut, fee, recipient, amountIn, amountOutMinimum, sqrtPriceLimitX96 (0 = no limit). SwapRouter02 has no deadline in the struct; use multicall(uint256 deadline, bytes[]) for a deadline. Approve tokenIn to the router first."
+     },
+     {
+      "signature": "exactInput((bytes,address,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Multi-hop exact-input swap. Params: path (abi.encodePacked tokenIn, fee, token, fee, tokenOut), recipient, amountIn, amountOutMinimum."
+     },
+     {
+      "signature": "exactOutputSingle((address,address,uint24,address,uint256,uint256,uint160))",
+      "kind": "write",
+      "payable": true,
+      "description": "Swap for an exact amount out through one pool. Params: tokenIn, tokenOut, fee, recipient, amountOut, amountInMaximum, sqrtPriceLimitX96."
+     },
+     {
+      "signature": "exactOutput((bytes,address,uint256,uint256))",
+      "kind": "write",
+      "payable": true,
+      "description": "Multi-hop exact-output swap. Params: path (reversed: tokenOut first), recipient, amountOut, amountInMaximum."
+     },
+     {
+      "signature": "swapExactTokensForTokens(uint256,uint256,address[],address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Uniswap v2-pool swap via SwapRouter02. Params: amountIn, amountOutMin, path, to."
+     },
+     {
+      "signature": "multicall(uint256,bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Batch calls with a deadline (unix seconds), e.g. swap + unwrapWETH9."
+     },
+     {
+      "signature": "unwrapWETH9(uint256,address)",
+      "kind": "write",
+      "payable": true,
+      "description": "Unwrap WETH held by the router to native ETH and send it (amountMinimum, recipient); use after a swap to WETH with recipient = router."
+     },
+     {
+      "signature": "refundETH()",
+      "kind": "write",
+      "payable": true,
+      "description": "Return any unused native ETH sent with the call."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x8876789976dEcBfCbBbe364623C63652db8C0904",
+    "name": "UniversalRouter",
+    "role": "router",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "execute(bytes,bytes[],uint256)",
+      "kind": "write",
+      "payable": true,
+      "description": "Run a sequence of commands (one byte each: e.g. V3_SWAP_EXACT_IN 0x00, V2_SWAP_EXACT_IN 0x08, V4_SWAP 0x10, WRAP_ETH 0x0b, UNWRAP_WETH 0x0c, PERMIT2_PERMIT 0x0a, SWEEP 0x04) with ABI-encoded inputs per command and a deadline. Routes across v2, v3 and v4. Tokens are pulled through Permit2: approve token to Permit2, then Permit2.approve(token, UniversalRouter, amount, expiration) or include a PERMIT2_PERMIT command."
+     },
+     {
+      "signature": "execute(bytes,bytes[])",
+      "kind": "write",
+      "payable": true,
+      "description": "Same as above without a deadline."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x33e885eD0Ec9bF04EcfB19341582aADCb4c8A9E7",
+    "name": "QuoterV2 (v3)",
+    "role": "other",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "quoteExactInputSingle((address,address,uint256,uint24,uint160))",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a single-pool exact-input swap. Params: tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96. Returns amountOut, sqrtPriceX96After, initializedTicksCrossed, gasEstimate. Not a view function: call it with eth_call / staticcall, never send it as a transaction."
+     },
+     {
+      "signature": "quoteExactInput(bytes,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a multi-hop exact-input swap (path, amountIn). Use eth_call."
+     },
+     {
+      "signature": "quoteExactOutputSingle((address,address,uint256,uint24,uint160))",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a single-pool exact-output swap. Params: tokenIn, tokenOut, amount, fee, sqrtPriceLimitX96. Use eth_call."
+     },
+     {
+      "signature": "quoteExactOutput(bytes,uint256)",
+      "kind": "read",
+      "payable": false,
+      "description": "Quote a multi-hop exact-output swap (reversed path, amountOut). Use eth_call."
+     }
+    ]
+   },
+   {
+    "chain": "robinhood",
+    "chainId": 4663,
+    "address": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+    "name": "Permit2",
+    "role": "other",
+    "proxy": false,
+    "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+    "keyFunctions": [
+     {
+      "signature": "approve(address,address,uint160,uint48)",
+      "kind": "write",
+      "payable": false,
+      "description": "AllowanceTransfer approval: (token, spender, amount, expiration). Lets a spender such as UniversalRouter or v4 PositionManager pull the token through Permit2. Requires a prior ERC-20 approve(token -> Permit2)."
+     },
+     {
+      "signature": "allowance(address,address,address)",
+      "kind": "read",
+      "payable": false,
+      "description": "Current Permit2 allowance for (owner, token, spender): amount, expiration, nonce."
+     },
+     {
+      "signature": "permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)",
+      "kind": "write",
+      "payable": false,
+      "description": "Set an allowance with an EIP-712 signature: (owner, PermitSingle {details {token, amount, expiration, nonce}, spender, sigDeadline}, signature)."
+     },
+     {
+      "signature": "lockdown((address,address)[])",
+      "kind": "write",
+      "payable": false,
+      "description": "Emergency: revoke allowances for a list of (token, spender) pairs."
+     },
+     {
+      "signature": "invalidateNonces(address,address,uint48)",
+      "kind": "write",
+      "payable": false,
+      "description": "Invalidate outstanding signed permits for (token, spender) by raising the nonce."
+     },
+     {
+      "signature": "DOMAIN_SEPARATOR()",
+      "kind": "read",
+      "payable": false,
+      "description": "EIP-712 domain separator for signing permits on this chain."
+     }
+    ]
    }
   ],
   "offchainApis": [
@@ -72927,22 +74636,23 @@ export const PROTOCOLS: ProtocolEntry[] = [
    "Anyone can create a pool for any token, including scam tokens with the same symbol; verify token addresses.",
    "SwapRouter02 exactInputSingle has no deadline field (unlike the original SwapRouter); wrap it in multicall(deadline, data) to enforce one."
   ],
-  "notes": "BTB Finance already builds Uniswap V3 deposits itself (build_add_liquidity / add_liquidity_link in the BTB MCP), so for v3 LP agents can use those tools instead of calling NonfungiblePositionManager directly. This file covers the core contracts on 8 major chains only; Uniswap is deployed on about 51 chains (DefiLlama). Full official deployment lists: v3 index https://developers.uniswap.org/docs/protocols/v3/deployments with per-chain pages https://developers.uniswap.org/docs/protocols/v3/deployments/v3-<chain>-deployments for celo, elysium, hyperevm, megaeth, monad, tempo, robinhood-chain, world-chain, xlayer, zksync, zora (plus the 8 chains here); v4 (all chains incl. Zora, Worldchain, X Layer, Ink, Soneium, Celo, Monad, MegaETH, Tempo, Robinhood Chain and testnets) https://developers.uniswap.org/docs/protocols/v4/deployments ; v2 (also Zora, WorldChain, Monad, X Layer, MegaETH, Tempo, Robinhood Chain, HyperEVM, Elysium) https://developers.uniswap.org/docs/protocols/v2/deployments . The old docs.uniswap.org deployment URLs now redirect to developers.uniswap.org. The UniversalRouter listed per chain is the one on both the v3 and v4 deployment pages (Universal Router 2.0, supports v4); the v4 page additionally lists newer 'Universal Router 2.1.1' and '2.1.2' addresses per chain, not included here. The original SwapRouter (0xE592427A0AEce92De3Edee1F18E0157C05861564) and Quoter (v1) are still listed on Ethereum, Arbitrum, Optimism and Polygon but are superseded by SwapRouter02/QuoterV2. Permit2 is at 0x000000000022D473030F116dDEE9F6B43aC78BA3 on all 8 chains. v4 native ETH is address(0) in PoolKeys; v3/v2 use WETH. Unichain v3 page does not list Permit2/UniversalRouter, so those Unichain entries are sourced from the v4 page. All addresses were EIP-55 checksummed from the docs' values (several docs entries are lower-case).",
+  "notes": "BTB Finance already builds Uniswap V3 deposits itself (build_add_liquidity / add_liquidity_link in the BTB MCP), so for v3 LP agents can use those tools instead of calling NonfungiblePositionManager directly. This file covers the core contracts on 8 major chains only; Uniswap is deployed on about 51 chains (DefiLlama). Full official deployment lists: v3 index https://developers.uniswap.org/docs/protocols/v3/deployments with per-chain pages https://developers.uniswap.org/docs/protocols/v3/deployments/v3-<chain>-deployments for celo, elysium, hyperevm, megaeth, monad, tempo, robinhood-chain, world-chain, xlayer, zksync, zora (plus the 8 chains here); v4 (all chains incl. Zora, Worldchain, X Layer, Ink, Soneium, Celo, Monad, MegaETH, Tempo, Robinhood Chain and testnets) https://developers.uniswap.org/docs/protocols/v4/deployments ; v2 (also Zora, WorldChain, Monad, X Layer, MegaETH, Tempo, Robinhood Chain, HyperEVM, Elysium) https://developers.uniswap.org/docs/protocols/v2/deployments . The old docs.uniswap.org deployment URLs now redirect to developers.uniswap.org. The UniversalRouter listed per chain is the one on both the v3 and v4 deployment pages (Universal Router 2.0, supports v4); the v4 page additionally lists newer 'Universal Router 2.1.1' and '2.1.2' addresses per chain, not included here. The original SwapRouter (0xE592427A0AEce92De3Edee1F18E0157C05861564) and Quoter (v1) are still listed on Ethereum, Arbitrum, Optimism and Polygon but are superseded by SwapRouter02/QuoterV2. Permit2 is at 0x000000000022D473030F116dDEE9F6B43aC78BA3 on all 8 chains. v4 native ETH is address(0) in PoolKeys; v3/v2 use WETH. Unichain v3 page does not list Permit2/UniversalRouter, so those Unichain entries are sourced from the v4 page. All addresses were EIP-55 checksummed from the docs' values (several docs entries are lower-case). Robinhood Chain: V3 contracts from Uniswap's own Robinhood deployment page. V4 is also live there (PositionManager 0x58daec3116aae6d93017baaea7749052e8a04fa7, StateView 0xf3334192d15450cdd385c8b70e03f9a6bd9e673b, as BTB's LP reader uses) but is not on that page, so it is not listed as a contract here. Many V4 stock pools there pay Merkl rewards in USDG.",
   "sources": [
-   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments",
-   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments",
+   "https://developers.uniswap.org/docs/protocols/v2/deployments.md",
    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments",
+   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-avalanche-deployments",
+   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments",
+   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-bnb-deployments",
+   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments",
    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-optimism-deployments",
    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-polygon-deployments",
-   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-bnb-deployments",
+   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-unichain-deployments",
-   "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-avalanche-deployments",
    "https://developers.uniswap.org/docs/protocols/v4/deployments.md",
-   "https://developers.uniswap.org/docs/protocols/v2/deployments.md",
    "https://developers.uniswap.org/docs/trading/swapping-api/start-building/integration-guide.md",
    "https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments"
   ],
-  "researchedAt": "2026-11-24"
+  "researchedAt": "2026-12-01"
  },
  {
   "slug": "up",

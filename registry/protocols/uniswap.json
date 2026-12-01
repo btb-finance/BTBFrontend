@@ -14,7 +14,8 @@
     "polygon",
     "bnb",
     "unichain",
-    "avalanche"
+    "avalanche",
+    "robinhood"
   ],
   "vm": "evm",
   "agentAccess": "both",
@@ -4146,6 +4147,270 @@
           "description": "Quote output amounts along a v2 path."
         }
       ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x1F7D7550b1b028F7571E69a784071f0205FD2efa",
+      "name": "UniswapV3Factory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "getPool(address,address,uint24)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pool address for a token pair and fee tier (fee in hundredths of a bip: 100, 500, 3000, 10000). Returns zero address if none."
+        },
+        {
+          "signature": "createPool(address,address,uint24)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deploy a new v3 pool for a pair and enabled fee tier (pool must then be initialized with a price)."
+        },
+        {
+          "signature": "feeAmountTickSpacing(uint24)",
+          "kind": "read",
+          "payable": false,
+          "description": "Tick spacing for a fee tier; 0 means the fee tier is not enabled."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x73991A25C818bf1f1128deaaB1492d45638de0D3",
+      "name": "NonfungiblePositionManager (v3)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a new concentrated-liquidity position NFT. Params: token0, token1, fee, tickLower, tickUpper, amount0Desired, amount1Desired, amount0Min, amount1Min, recipient, deadline. token0 < token1 by address; ticks must be multiples of the tick spacing. Approve both tokens to this contract first."
+        },
+        {
+          "signature": "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Add liquidity to an existing position. Params: tokenId, amount0Desired, amount1Desired, amount0Min, amount1Min, deadline."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Remove liquidity from a position. Params: tokenId, liquidity, amount0Min, amount1Min, deadline. Tokens are credited as owed; call collect to actually withdraw them."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": true,
+          "description": "Withdraw owed tokens (fees plus decreased liquidity). Params: tokenId, recipient, amount0Max, amount1Max (use 2^128-1 to collect all)."
+        },
+        {
+          "signature": "burn(uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Burn a position NFT; it must have zero liquidity and nothing left to collect."
+        },
+        {
+          "signature": "createAndInitializePoolIfNecessary(address,address,uint24,uint160)",
+          "kind": "write",
+          "payable": true,
+          "description": "Create and initialize a pool at sqrtPriceX96 if it does not exist yet (usually batched with mint via multicall)."
+        },
+        {
+          "signature": "multicall(bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Batch several calls (e.g. decreaseLiquidity + collect, or mint + refundETH) in one transaction."
+        },
+        {
+          "signature": "positions(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Position details: nonce, operator, token0, token1, fee, tickLower, tickUpper, liquidity, feeGrowthInside0/1LastX128, tokensOwed0, tokensOwed1."
+        },
+        {
+          "signature": "balanceOf(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of v3 position NFTs owned by an address."
+        },
+        {
+          "signature": "tokenOfOwnerByIndex(address,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Enumerate an owner's position token IDs."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xcAf681a66d020601342297493863E78c959E5cb2",
+      "name": "SwapRouter02",
+      "role": "router",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "exactInputSingle((address,address,uint24,address,uint256,uint256,uint160))",
+          "kind": "write",
+          "payable": true,
+          "description": "Swap an exact amount in through one v3 pool. Params: tokenIn, tokenOut, fee, recipient, amountIn, amountOutMinimum, sqrtPriceLimitX96 (0 = no limit). SwapRouter02 has no deadline in the struct; use multicall(uint256 deadline, bytes[]) for a deadline. Approve tokenIn to the router first."
+        },
+        {
+          "signature": "exactInput((bytes,address,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Multi-hop exact-input swap. Params: path (abi.encodePacked tokenIn, fee, token, fee, tokenOut), recipient, amountIn, amountOutMinimum."
+        },
+        {
+          "signature": "exactOutputSingle((address,address,uint24,address,uint256,uint256,uint160))",
+          "kind": "write",
+          "payable": true,
+          "description": "Swap for an exact amount out through one pool. Params: tokenIn, tokenOut, fee, recipient, amountOut, amountInMaximum, sqrtPriceLimitX96."
+        },
+        {
+          "signature": "exactOutput((bytes,address,uint256,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Multi-hop exact-output swap. Params: path (reversed: tokenOut first), recipient, amountOut, amountInMaximum."
+        },
+        {
+          "signature": "swapExactTokensForTokens(uint256,uint256,address[],address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Uniswap v2-pool swap via SwapRouter02. Params: amountIn, amountOutMin, path, to."
+        },
+        {
+          "signature": "multicall(uint256,bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Batch calls with a deadline (unix seconds), e.g. swap + unwrapWETH9."
+        },
+        {
+          "signature": "unwrapWETH9(uint256,address)",
+          "kind": "write",
+          "payable": true,
+          "description": "Unwrap WETH held by the router to native ETH and send it (amountMinimum, recipient); use after a swap to WETH with recipient = router."
+        },
+        {
+          "signature": "refundETH()",
+          "kind": "write",
+          "payable": true,
+          "description": "Return any unused native ETH sent with the call."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x8876789976DEcbFcBBBE364623C63652db8C0904",
+      "name": "UniversalRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "execute(bytes,bytes[],uint256)",
+          "kind": "write",
+          "payable": true,
+          "description": "Run a sequence of commands (one byte each: e.g. V3_SWAP_EXACT_IN 0x00, V2_SWAP_EXACT_IN 0x08, V4_SWAP 0x10, WRAP_ETH 0x0b, UNWRAP_WETH 0x0c, PERMIT2_PERMIT 0x0a, SWEEP 0x04) with ABI-encoded inputs per command and a deadline. Routes across v2, v3 and v4. Tokens are pulled through Permit2: approve token to Permit2, then Permit2.approve(token, UniversalRouter, amount, expiration) or include a PERMIT2_PERMIT command."
+        },
+        {
+          "signature": "execute(bytes,bytes[])",
+          "kind": "write",
+          "payable": true,
+          "description": "Same as above without a deadline."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x33E885eD0EC9bF04EcFB19341582Aadcb4c8A9e7",
+      "name": "QuoterV2 (v3)",
+      "role": "other",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "quoteExactInputSingle((address,address,uint256,uint24,uint160))",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a single-pool exact-input swap. Params: tokenIn, tokenOut, amountIn, fee, sqrtPriceLimitX96. Returns amountOut, sqrtPriceX96After, initializedTicksCrossed, gasEstimate. Not a view function: call it with eth_call / staticcall, never send it as a transaction."
+        },
+        {
+          "signature": "quoteExactInput(bytes,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a multi-hop exact-input swap (path, amountIn). Use eth_call."
+        },
+        {
+          "signature": "quoteExactOutputSingle((address,address,uint256,uint24,uint160))",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a single-pool exact-output swap. Params: tokenIn, tokenOut, amount, fee, sqrtPriceLimitX96. Use eth_call."
+        },
+        {
+          "signature": "quoteExactOutput(bytes,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Quote a multi-hop exact-output swap (reversed path, amountOut). Use eth_call."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+      "name": "Permit2",
+      "role": "other",
+      "proxy": false,
+      "source": "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
+      "keyFunctions": [
+        {
+          "signature": "approve(address,address,uint160,uint48)",
+          "kind": "write",
+          "payable": false,
+          "description": "AllowanceTransfer approval: (token, spender, amount, expiration). Lets a spender such as UniversalRouter or v4 PositionManager pull the token through Permit2. Requires a prior ERC-20 approve(token -> Permit2)."
+        },
+        {
+          "signature": "allowance(address,address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Current Permit2 allowance for (owner, token, spender): amount, expiration, nonce."
+        },
+        {
+          "signature": "permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Set an allowance with an EIP-712 signature: (owner, PermitSingle {details {token, amount, expiration, nonce}, spender, sigDeadline}, signature)."
+        },
+        {
+          "signature": "lockdown((address,address)[])",
+          "kind": "write",
+          "payable": false,
+          "description": "Emergency: revoke allowances for a list of (token, spender) pairs."
+        },
+        {
+          "signature": "invalidateNonces(address,address,uint48)",
+          "kind": "write",
+          "payable": false,
+          "description": "Invalidate outstanding signed permits for (token, spender) by raising the nonce."
+        },
+        {
+          "signature": "DOMAIN_SEPARATOR()",
+          "kind": "read",
+          "payable": false,
+          "description": "EIP-712 domain separator for signing permits on this chain."
+        }
+      ]
     }
   ],
   "offchainApis": [
@@ -4209,20 +4474,21 @@
     "Anyone can create a pool for any token, including scam tokens with the same symbol; verify token addresses.",
     "SwapRouter02 exactInputSingle has no deadline field (unlike the original SwapRouter); wrap it in multicall(deadline, data) to enforce one."
   ],
-  "notes": "BTB Finance already builds Uniswap V3 deposits itself (build_add_liquidity / add_liquidity_link in the BTB MCP), so for v3 LP agents can use those tools instead of calling NonfungiblePositionManager directly. This file covers the core contracts on 8 major chains only; Uniswap is deployed on about 51 chains (DefiLlama). Full official deployment lists: v3 index https://developers.uniswap.org/docs/protocols/v3/deployments with per-chain pages https://developers.uniswap.org/docs/protocols/v3/deployments/v3-<chain>-deployments for celo, elysium, hyperevm, megaeth, monad, tempo, robinhood-chain, world-chain, xlayer, zksync, zora (plus the 8 chains here); v4 (all chains incl. Zora, Worldchain, X Layer, Ink, Soneium, Celo, Monad, MegaETH, Tempo, Robinhood Chain and testnets) https://developers.uniswap.org/docs/protocols/v4/deployments ; v2 (also Zora, WorldChain, Monad, X Layer, MegaETH, Tempo, Robinhood Chain, HyperEVM, Elysium) https://developers.uniswap.org/docs/protocols/v2/deployments . The old docs.uniswap.org deployment URLs now redirect to developers.uniswap.org. The UniversalRouter listed per chain is the one on both the v3 and v4 deployment pages (Universal Router 2.0, supports v4); the v4 page additionally lists newer 'Universal Router 2.1.1' and '2.1.2' addresses per chain, not included here. The original SwapRouter (0xE592427A0AEce92De3Edee1F18E0157C05861564) and Quoter (v1) are still listed on Ethereum, Arbitrum, Optimism and Polygon but are superseded by SwapRouter02/QuoterV2. Permit2 is at 0x000000000022D473030F116dDEE9F6B43aC78BA3 on all 8 chains. v4 native ETH is address(0) in PoolKeys; v3/v2 use WETH. Unichain v3 page does not list Permit2/UniversalRouter, so those Unichain entries are sourced from the v4 page. All addresses were EIP-55 checksummed from the docs' values (several docs entries are lower-case).",
+  "notes": "BTB Finance already builds Uniswap V3 deposits itself (build_add_liquidity / add_liquidity_link in the BTB MCP), so for v3 LP agents can use those tools instead of calling NonfungiblePositionManager directly. This file covers the core contracts on 8 major chains only; Uniswap is deployed on about 51 chains (DefiLlama). Full official deployment lists: v3 index https://developers.uniswap.org/docs/protocols/v3/deployments with per-chain pages https://developers.uniswap.org/docs/protocols/v3/deployments/v3-<chain>-deployments for celo, elysium, hyperevm, megaeth, monad, tempo, robinhood-chain, world-chain, xlayer, zksync, zora (plus the 8 chains here); v4 (all chains incl. Zora, Worldchain, X Layer, Ink, Soneium, Celo, Monad, MegaETH, Tempo, Robinhood Chain and testnets) https://developers.uniswap.org/docs/protocols/v4/deployments ; v2 (also Zora, WorldChain, Monad, X Layer, MegaETH, Tempo, Robinhood Chain, HyperEVM, Elysium) https://developers.uniswap.org/docs/protocols/v2/deployments . The old docs.uniswap.org deployment URLs now redirect to developers.uniswap.org. The UniversalRouter listed per chain is the one on both the v3 and v4 deployment pages (Universal Router 2.0, supports v4); the v4 page additionally lists newer 'Universal Router 2.1.1' and '2.1.2' addresses per chain, not included here. The original SwapRouter (0xE592427A0AEce92De3Edee1F18E0157C05861564) and Quoter (v1) are still listed on Ethereum, Arbitrum, Optimism and Polygon but are superseded by SwapRouter02/QuoterV2. Permit2 is at 0x000000000022D473030F116dDEE9F6B43aC78BA3 on all 8 chains. v4 native ETH is address(0) in PoolKeys; v3/v2 use WETH. Unichain v3 page does not list Permit2/UniversalRouter, so those Unichain entries are sourced from the v4 page. All addresses were EIP-55 checksummed from the docs' values (several docs entries are lower-case). Robinhood Chain: V3 contracts from Uniswap's own Robinhood deployment page. V4 is also live there (PositionManager 0x58daec3116aae6d93017baaea7749052e8a04fa7, StateView 0xf3334192d15450cdd385c8b70e03f9a6bd9e673b, as BTB's LP reader uses) but is not on that page, so it is not listed as a contract here. Many V4 stock pools there pay Merkl rewards in USDG.",
   "sources": [
-    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments",
-    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments",
+    "https://developers.uniswap.org/docs/protocols/v2/deployments.md",
     "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-arbitrum-deployments",
+    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-avalanche-deployments",
+    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-base-deployments",
+    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-bnb-deployments",
+    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments",
     "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-optimism-deployments",
     "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-polygon-deployments",
-    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-bnb-deployments",
+    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-robinhood-chain-deployments",
     "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-unichain-deployments",
-    "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-avalanche-deployments",
     "https://developers.uniswap.org/docs/protocols/v4/deployments.md",
-    "https://developers.uniswap.org/docs/protocols/v2/deployments.md",
     "https://developers.uniswap.org/docs/trading/swapping-api/start-building/integration-guide.md",
     "https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments"
   ],
-  "researchedAt": "2026-11-24"
+  "researchedAt": "2026-12-01"
 }

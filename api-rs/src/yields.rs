@@ -33,6 +33,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let by_address = token.starts_with("0x") && token.len() == 42;
 
     let mut rows: Vec<(f64, Value)> = Vec::new();
+    let merkl = crate::merkl::opportunities(ctx.http).await;
     // Markets with no rate history from their source (Aave) use BTB's own hourly history: last 7 days.
     let own_7d = {
         let markets = ctx.index.markets.read().await;
@@ -61,23 +62,67 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             }
             let own = own_7d.get(&m.id).copied();
             let stable = steady(m.apy_base, m.apy_1d, m.apy_7d.or(m.apy_30d).or(own));
-            if stable_only && stable != Some(true) {
+            // Unknown history is not a jump: only rates seen jumping are left out.
+            if stable_only && stable == Some(false) {
                 continue;
             }
             let how = match (m.kind.as_str(), m.protocol.as_str()) {
                 ("lend", "Aave V3") => "build_lend (and build_withdraw later)".to_string(),
-                ("vault", _) => format!("build_tx with steps: approve {} for the vault, then deposit(assets, receiver) on {}", m.asset_symbol, m.address.clone().unwrap_or_default()),
+                ("lend", p) if p.contains("Aave V4") => "build_lend with protocol \"aave-v4\"".to_string(),
+                ("vault", _) if m.address.is_some() => format!("build_vault_deposit with chain {} and vault {}", m.chain_id, m.address.clone().unwrap_or_default()),
                 ("stake", _) => format!("build_swap from ETH to {} (staking tokens trade like any token)", m.asset_symbol),
                 _ => "get_protocol for the contracts, then build_tx".to_string(),
             };
+            // Sponsored rewards (Merkl) on this vault or market, when the source did not count them.
+            let mut reward = m.apy_reward;
+            let mut reward_tokens: Vec<String> = Vec::new();
+            let mut restricted = false;
+            if let Some(addr) = &m.address {
+                for o in merkl.iter().filter(|o| o.chain == m.chain_id && &o.address == &addr.to_lowercase()) {
+                    if reward == 0.0 {
+                        reward = o.apr;
+                    }
+                    reward_tokens.extend(o.rewards.iter().cloned());
+                    restricted |= o.restricted;
+                }
+            }
             rows.push((m.apy_base, json!({
+                "rewardTokens": (!reward_tokens.is_empty()).then_some(&reward_tokens),
+                "rewardRestricted": restricted.then_some("The reward is only for some users (a whitelist): check eligibility before counting on it."),
+                "totalApyPct": num(round2(m.apy_base + reward)),
                 "kind": m.kind, "protocol": m.protocol, "name": m.name, "chain": m.chain, "chainId": m.chain_id,
                 "token": m.asset_symbol, "tokenAddress": m.asset_address, "address": m.address, "curator": m.curator,
-                "baseApyPct": num(round2(m.apy_base)), "rewardApyPct": num(round2(m.apy_reward)),
+                "baseApyPct": num(round2(m.apy_base)), "rewardApyPct": num(round2(reward)),
                 "apy1dPct": m.apy_1d.map(|x| num(round2(x))), "apy7dPct": m.apy_7d.map(|x| num(round2(x))), "apy30dPct": m.apy_30d.map(|x| num(round2(x))), "apy7dPctBtbHistory": own.map(|x| num(round2(x))),
                 "steady": stable, "tvlUsd": num(m.tvl_usd.round()), "listed": m.listed, "howToDeposit": how,
                 "source": m.source,
             })));
+        }
+    }
+    // Solana lending (Kamino, Jupiter Lend): not in BTB's own index yet, so from DefiLlama's feed.
+    if want_kind("lend") && !by_address && chain.as_ref().is_none_or(|c| c == "solana") {
+        if let Ok(feed) = ctx.rates.rows_pub(ctx.http).await {
+            for p in feed.iter() {
+                let project = p["project"].as_str().unwrap_or("");
+                if !matches!(project, "kamino-lend" | "jupiter-lend") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl {
+                    continue;
+                }
+                if !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
+                    continue;
+                }
+                let base = p["apyBase"].as_f64().unwrap_or(0.0);
+                let steady_now = steady(base, None, p["apyMean30d"].as_f64());
+                if stable_only && steady_now == Some(false) {
+                    continue;
+                }
+                rows.push((base, json!({
+                    "kind": "lend", "protocol": crate::rates::project_label(project), "name": p["poolMeta"].as_str().unwrap_or(p["symbol"].as_str().unwrap_or("")), "chain": "Solana",
+                    "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
+                    "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
+                    "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
+                    "howToDeposit": format!("On {}'s own app; BTB does not build Solana lending deposits yet.", crate::rates::project_label(project)), "source": "DefiLlama",
+                })));
+            }
         }
     }
     // Liquidity pools holding the token, from the warm snapshot.
@@ -102,14 +147,23 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             }
             let risk = pool_risk(p);
             let protocol = format!("{} {}", p.dex.clone().unwrap_or_else(|| p.project.clone()), p.version.clone().unwrap_or_default()).trim().to_string();
-            rows.push((headline_apr(p), json!({
+            // Ranked by the fee APR over the full range, the figure comparable with lending; the ±5% range APR
+            // is shown apart.
+            let base = p.apy_base.unwrap_or_else(|| headline_apr(p));
+            rows.push((base, json!({
                 "kind": "lp", "protocol": protocol, "name": p.pair, "chain": p.chain,
-                "pool": pool_key(p), "baseApyPct": num(round2(headline_apr(p))), "rewardApyPct": num(round2(p.apy_reward.unwrap_or(0.0))),
+                "pool": pool_key(p), "baseApyPct": num(round2(base)), "rangeAprPct": p.apr_range.filter(|r| r.is_finite()).map(|r| num(round2(r))), "rewardApyPct": num(round2(p.apy_reward.unwrap_or(0.0))),
                 "vsHoldPct": ry.and_then(|r| r.net_pct).map(|x| num(round2(x))), "measuredDays": ry.and_then(|r| r.days).map(num),
                 "steady": stable, "tvlUsd": num(p.tvl().round()), "risk": risk.grade.to_string(),
-                "howToDeposit": format!("build_zap_liquidity with pool {} (from one token) or build_add_liquidity", pool_key(p)),
-                "note": "LP APR: fees for a ±5% range, which can lose to holding when the price moves (see vsHoldPct).",
+                "howToDeposit": if crate::lite::token_chain_id(&p.chain).is_some() { format!("build_zap_liquidity with pool {} (from one token) or build_add_liquidity", pool_key(p)) } else { format!("On the DEX's own app: BTB builds deposits on EVM chains only, not on {}.", p.chain) },
+                "note": "baseApyPct: fees for a position over the full range. rangeAprPct: what a ±5% range earned while in range (higher, but it leaves the range and can lose to holding: see vsHoldPct).",
             })));
+        }
+    }
+    // Treasury and fund tokens (USDY, OUSG, USYC...): the yield their price shows.
+    if want_kind("rwa") && !by_address {
+        for r in crate::rwa::yield_rows(&token) {
+            rows.push((r["baseApyPct"].as_f64().unwrap_or(0.0), r));
         }
     }
     rows.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));

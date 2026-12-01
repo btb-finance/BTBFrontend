@@ -1,0 +1,395 @@
+//! rwa_tokens: real world asset tokens (tokenized treasuries, money market funds, stocks, ETFs, gold, credit, real
+//! estate...) with who issues them and their contract on every chain, from CoinGecko's RWA categories. Built in the
+//! background and refreshed every 12 hours; calls read the built catalog.
+
+use crate::tools::{opt_str, ToolError};
+use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{LazyLock, RwLock};
+use std::time::Duration;
+
+/// CoinGecko category -> the asset type we report.
+const TYPES: &[(&str, &str)] = &[
+    ("tokenized-treasuries", "treasury"),
+    ("tokenized-t-bills", "treasury"),
+    ("us-treasury-backed-stablecoin", "treasury"),
+    ("tokenized-non-us-government-securities", "government-bond"),
+    ("tokenized-money-market-fund-mmfs", "money-market-fund"),
+    ("tokenized-stock", "stock"),
+    ("tokenized-exchange-traded-funds-etfs", "etf"),
+    ("tokenized-exchange-traded-product-etps", "etf"),
+    ("tokenized-closed-end-funds-cefs", "fund"),
+    ("tokenized-pre-ipo-stocks", "pre-ipo"),
+    ("tokenized-gold", "gold"),
+    ("tokenized-silver", "silver"),
+    ("tokenized-commodities", "commodity"),
+    ("tokenized-commodity-exchange-traded-products-etps", "commodity"),
+    ("commodity-backed-stablecoin", "commodity"),
+    ("tokenized-uranium", "commodity"),
+    ("tokenized-credit", "credit"),
+    ("tokenized-private-credit", "credit"),
+    ("real-estate", "real-estate"),
+    ("tokenized-bank-deposit", "bank-deposit"),
+];
+
+/// CoinGecko issuer ecosystems -> issuer name.
+const ISSUER_CATEGORIES: &[(&str, &str)] = &[
+    ("xstocks-ecosystem", "xStocks (Backed)"),
+    ("bstocks-ecosystem", "bStocks"),
+    ("ondo-tokenized-assets", "Ondo"),
+    ("robinhood-chain-stocks-ecosystem", "Robinhood"),
+    ("prestocks-ecosystem", "PreStocks"),
+    ("remora-markets-tokenized-rstocks", "Remora"),
+    ("republic-tokenized-pre-ipo-assets", "Republic"),
+    ("tessera-tokenized-pre-ipo-assets", "Tessera"),
+    ("openstock-ecosystem", "OpenStock"),
+    ("vnx-commodities-ag-ecosystem", "VNX"),
+];
+
+/// Issuers recognised from a token's name when no ecosystem category says.
+const ISSUER_NAMES: &[(&str, &str)] = &[
+    // Wrappers first: "BlackRock ... (Dinari)" is Dinari's token, not BlackRock's.
+    ("dinari", "Dinari"), ("st0x", "ST0x"), ("xstock", "xStocks (Backed)"), ("bstock", "bStocks"), ("prestocks", "PreStocks"),
+    ("ondo tokenized", "Ondo"), ("ondo private", "Ondo"), ("coinbase tokenized", "Coinbase"), ("robinhood token", "Robinhood"), ("eqx", "EQX"),
+    ("blackrock", "BlackRock (Securitize)"), ("buidl", "BlackRock (Securitize)"), ("franklin", "Franklin Templeton"),
+    ("benji", "Franklin Templeton"), ("ondo", "Ondo"), ("paxos", "Paxos"), ("pax gold", "Paxos"), ("tether gold", "Tether"),
+    ("midas", "Midas"), ("superstate", "Superstate"), ("spiko", "Spiko"), ("openeden", "OpenEden"), ("hashnote", "Circle (Hashnote)"),
+    ("usyc", "Circle (Hashnote)"), ("wisdomtree", "WisdomTree"), ("matrixdock", "Matrixdock"), ("backed", "Backed"),
+    ("centrifuge", "Centrifuge"), ("anemoy", "Centrifuge (Anemoy)"), ("janus henderson", "Janus Henderson"), ("vaneck", "VanEck"),
+    ("apollo", "Apollo (Securitize)"), ("hamilton lane", "Hamilton Lane"), ("kinesis", "Kinesis"), ("comtech", "Comtech Gold"),
+    ("fidelity", "Fidelity"), ("circle", "Circle"), ("securitize", "Securitize"), ("maple", "Maple"), ("libre", "Libre"),
+    ("arca", "Arca"), ("dinari", "Dinari"), ("xstock", "xStocks (Backed)"), ("robinhood", "Robinhood"), ("theo", "Theo"),
+    ("agora", "Agora"), ("mountain protocol", "Mountain Protocol"), ("usual", "Usual"), ("figure", "Figure"),
+    ("coinbase tokenized", "Coinbase"), ("invesco", "Invesco"), ("eqx", "EQX"), ("state street", "State Street"),
+    ("goldman", "Goldman Sachs"), ("jpmorgan", "JPMorgan"), ("kraken", "Kraken (xStocks)"), ("gemini", "Gemini"),
+];
+
+/// CoinGecko platform ids -> our chain names.
+fn chain_name(platform: &str) -> String {
+    match platform {
+        "binance-smart-chain" => "bsc",
+        "arbitrum-one" => "arbitrum",
+        "polygon-pos" => "polygon",
+        "optimistic-ethereum" => "optimism",
+        "avalanche" => "avalanche",
+        "xdc-network" => "xdc",
+        "plume-network" => "plume",
+        "robinhood-chain" | "robinhood" => "robinhood",
+        "hyperevm" | "hyperliquid" => "hyperevm",
+        other => other,
+    }
+    .to_string()
+}
+
+/// What a caller may type for a chain, normalised to our names.
+fn chain_alias(s: &str) -> String {
+    let s = s.trim().to_lowercase();
+    match s.as_str() {
+        "eth" | "mainnet" | "1" => "ethereum".into(),
+        "bnb" | "bnb chain" | "binance" | "56" => "bsc".into(),
+        "arb" | "42161" => "arbitrum".into(),
+        "matic" | "137" => "polygon".into(),
+        "op" | "10" => "optimism".into(),
+        "8453" => "base".into(),
+        "sol" => "solana".into(),
+        "robinhood chain" | "4663" => "robinhood".into(),
+        _ => chain_name(&s),
+    }
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Token {
+    id: String,
+    name: String,
+    symbol: String,
+    types: Vec<String>,
+    issuer: Option<String>,
+    market_cap: f64,
+    price: Option<f64>,
+    change_30d: Option<f64>,
+    chains: BTreeMap<String, String>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Catalog {
+    built_at: i64,
+    tokens: Vec<Token>,
+}
+
+fn cache_file() -> std::path::PathBuf {
+    std::env::temp_dir().join("btb-rwa-catalog.json")
+}
+
+/// The last built catalog from disk, so a restart answers at once instead of after minutes of CoinGecko calls.
+pub fn load_saved() {
+    let Ok(text) = std::fs::read_to_string(cache_file()) else { return };
+    if let Ok(c) = serde_json::from_str::<Catalog>(&text) && chrono::Utc::now().timestamp() - c.built_at < 24 * 3600 {
+        let mut g = CATALOG.write().unwrap();
+        if g.is_none() {
+            *g = Some(c);
+        }
+    }
+}
+
+static CATALOG: LazyLock<RwLock<Option<Catalog>>> = LazyLock::new(|| RwLock::new(None));
+
+async fn cg(http: &reqwest::Client, path: &str) -> Option<Value> {
+    // A demo key, when set, lifts the public rate limit.
+    let key = crate::keys::get("COINGECKO_API_KEY");
+    for attempt in 0..4 {
+        let mut rb = http.get(format!("https://api.coingecko.com/api/v3/{path}")).timeout(Duration::from_secs(30)).header("accept", "application/json");
+        if let Some(k) = &key {
+            rb = rb.header("x-cg-demo-api-key", k);
+        }
+        match rb.send().await {
+            Ok(r) if r.status().as_u16() == 429 => tokio::time::sleep(Duration::from_secs(20 * (attempt + 1))).await,
+            Ok(r) if r.status().is_success() => return r.json().await.ok(),
+            _ => tokio::time::sleep(Duration::from_secs(5)).await,
+        }
+    }
+    None
+}
+
+/// Builds the catalog: every coin in the RWA type and issuer categories, with its contracts per chain.
+pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
+    let mut by_id: HashMap<String, Token> = HashMap::new();
+    let pace = || tokio::time::sleep(Duration::from_millis(2_500));
+    for (cat, ty) in TYPES {
+        for page in 1..=4 {
+            let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}&price_change_percentage=30d")).await else { break };
+            let rows = v.as_array().cloned().unwrap_or_default();
+            for c in &rows {
+                let Some(id) = c["id"].as_str() else { continue };
+                let t = by_id.entry(id.to_string()).or_insert_with(|| Token {
+                    id: id.to_string(),
+                    name: c["name"].as_str().unwrap_or("").to_string(),
+                    symbol: c["symbol"].as_str().unwrap_or("").to_uppercase(),
+                    types: vec![],
+                    issuer: None,
+                    market_cap: c["market_cap"].as_f64().unwrap_or(0.0),
+                    price: c["current_price"].as_f64(),
+                    change_30d: c["price_change_percentage_30d_in_currency"].as_f64(),
+                    chains: BTreeMap::new(),
+                });
+                if !t.types.iter().any(|x| x == ty) {
+                    t.types.push(ty.to_string());
+                }
+            }
+            pace().await;
+            if rows.len() < 250 {
+                break;
+            }
+        }
+    }
+    if by_id.is_empty() {
+        anyhow::bail!("CoinGecko answered nothing");
+    }
+    // Well-known funds missing from CoinGecko's categories, found by name.
+    for (q, ty) in [("franklin onchain", "money-market-fund"), ("benji", "money-market-fund"), ("wisdomtree government money market", "money-market-fund"), ("superstate", "treasury")] {
+        let Some(v) = cg(http, &format!("search?query={}", q.replace(' ', "%20"))).await else { continue };
+        let ids: Vec<String> = v["coins"].as_array().into_iter().flatten().filter(|c| c["name"].as_str().is_some_and(|n| q.split(' ').all(|w| n.to_lowercase().contains(w)) || n.to_lowercase().contains("franklin") || n.to_lowercase().contains("wisdomtree"))).filter_map(|c| c["id"].as_str().map(String::from)).filter(|id| !by_id.contains_key(id)).take(5).collect();
+        pace().await;
+        if ids.is_empty() {
+            continue;
+        }
+        let Some(rows) = cg(http, &format!("coins/markets?vs_currency=usd&ids={}&price_change_percentage=30d", ids.join(","))).await else { continue };
+        for c in rows.as_array().into_iter().flatten() {
+            let Some(id) = c["id"].as_str() else { continue };
+            by_id.entry(id.to_string()).or_insert_with(|| Token {
+                id: id.to_string(), name: c["name"].as_str().unwrap_or("").to_string(), symbol: c["symbol"].as_str().unwrap_or("").to_uppercase(),
+                types: vec![ty.to_string()], issuer: None, market_cap: c["market_cap"].as_f64().unwrap_or(0.0), price: c["current_price"].as_f64(),
+                change_30d: c["price_change_percentage_30d_in_currency"].as_f64(), chains: BTreeMap::new(),
+            });
+        }
+        pace().await;
+    }
+    for (cat, issuer) in ISSUER_CATEGORIES {
+        for page in 1..=4 {
+            let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}")).await else { break };
+            let rows = v.as_array().cloned().unwrap_or_default();
+            for c in &rows {
+                if let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) {
+                    t.issuer = Some(issuer.to_string());
+                }
+            }
+            pace().await;
+            if rows.len() < 250 {
+                break;
+            }
+        }
+    }
+    // Contracts per chain, from the full coin list in one call.
+    if let Some(list) = cg(http, "coins/list?include_platform=true").await {
+        for c in list.as_array().into_iter().flatten() {
+            let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) else { continue };
+            for (platform, addr) in c["platforms"].as_object().into_iter().flatten() {
+                if let Some(a) = addr.as_str().filter(|a| !a.is_empty()) {
+                    t.chains.insert(chain_name(platform), a.to_string());
+                }
+            }
+        }
+    }
+    for t in by_id.values_mut() {
+        if matches!(t.symbol.as_str(), "USTB" | "USCC") {
+            t.issuer = Some("Superstate".into());
+        }
+        if t.issuer.is_none() {
+            let hay = format!("{} {}", t.name, t.symbol).to_lowercase();
+            t.issuer = ISSUER_NAMES.iter().find(|(k, _)| hay.contains(k)).map(|(_, v)| v.to_string());
+        }
+    }
+    let mut tokens: Vec<Token> = by_id.into_values().collect();
+    tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
+    let n = tokens.len();
+    let cat = Catalog { built_at: chrono::Utc::now().timestamp(), tokens };
+    if let Ok(text) = serde_json::to_string(&cat) {
+        let _ = std::fs::write(cache_file(), text);
+    }
+    *CATALOG.write().unwrap() = Some(cat);
+    Ok(n)
+}
+
+/// Annualised from the 30-day price change, for tokens whose price grows with the yield (USDY, OUSG, USYC...).
+/// Tokens held at $1 that pay in new tokens show nothing here.
+fn yield_30d(t: &Token) -> Value {
+    let income = t.types.iter().any(|x| matches!(x.as_str(), "treasury" | "money-market-fund" | "government-bond" | "credit"));
+    match (income, t.change_30d, t.price) {
+        (true, Some(c), Some(p)) if (p - 1.0).abs() > 0.002 && c > -2.0 && c < 3.0 => {
+            let y = ((1.0 + c / 100.0).powf(365.0 / 30.0) - 1.0) * 100.0;
+            json!((y * 100.0).round() / 100.0)
+        }
+        (true, _, Some(p)) if (p - 1.0).abs() <= 0.002 => json!("paid as new tokens or off-chain (price stays at $1): see the issuer"),
+        _ => Value::Null,
+    }
+}
+
+/// Who can buy it and how, by issuer. Terms change: always point to the issuer's own pages.
+fn access(t: &Token) -> Value {
+    let i = t.issuer.as_deref().unwrap_or("").to_lowercase();
+    let (kyc, us, how) = if i.contains("blackrock") || i.contains("apollo") || i.contains("hamilton") {
+        ("qualified purchasers only, through Securitize; high minimum investment", "restricted", "Mint and redeem with the issuer after onboarding; transfers only between approved wallets")
+    } else if i.contains("ondo") {
+        ("KYC with Ondo to mint or redeem", "US persons excluded for most Ondo products", "Mint and redeem with Ondo; some trade on DEXes")
+    } else if i.contains("xstocks") || i.contains("bstocks") || i.contains("kraken") {
+        ("none to trade on DEXes; KYC to mint or redeem with the issuer", "not offered to US persons", "Trade on DEXes and exchanges")
+    } else if i.contains("robinhood") {
+        ("a Robinhood account (EU customers) to buy; on-chain transfers on Robinhood Chain", "not offered to US persons", "Robinhood app; DEX pools on Robinhood Chain")
+    } else if i.contains("paxos") || i.contains("tether") || i.contains("matrixdock") {
+        ("KYC to mint or redeem with the issuer", "allowed by the issuer for most products", "Trade on DEXes and exchanges; redeem for metal or cash with the issuer")
+    } else if i.contains("superstate") || i.contains("franklin") || i.contains("wisdomtree") || i.contains("fidelity") || i.contains("circle") || i.contains("spiko") || i.contains("openeden") || i.contains("midas") {
+        ("KYC (often accredited or professional investors) to mint or redeem with the issuer", "depends on the fund", "Subscribe and redeem with the issuer; some trade on DEXes")
+    } else if i.contains("prestocks") || i.contains("republic") || i.contains("tessera") {
+        ("depends on the platform", "often restricted", "Platform only, sometimes DEXes on Solana; no claim on the company's shares unless the platform says so")
+    } else {
+        return json!({ "note": "Unknown: check the issuer's terms before buying." });
+    };
+    json!({ "kyc": kyc, "usPersons": us, "howToBuy": how, "note": "Summary of the issuer's usual terms; check its own pages before buying." })
+}
+
+pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
+    let chain = opt_str(a, "chain")?.map(|c| chain_alias(&c)).filter(|c| c != "all" && !c.is_empty());
+    let ty = opt_str(a, "type")?.map(|t| t.trim().to_lowercase());
+    let issuer = opt_str(a, "issuer")?.map(|t| t.trim().to_lowercase());
+    let q = opt_str(a, "query")?.map(|t| t.trim().to_lowercase());
+    let min_cap = a.get("minMarketCapUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 500) as usize;
+    let guard = CATALOG.read().unwrap();
+    let Some(cat) = guard.as_ref() else {
+        return Err(ToolError("The RWA catalog is still being built (it takes a few minutes after the server starts). Try again shortly.".into()));
+    };
+    let matches: Vec<&Token> = cat
+        .tokens
+        .iter()
+        .filter(|t| chain.as_ref().is_none_or(|c| t.chains.contains_key(c)))
+        .filter(|t| ty.as_ref().is_none_or(|x| t.types.iter().any(|y| y == x || y.contains(x.as_str()))))
+        .filter(|t| issuer.as_ref().is_none_or(|x| t.issuer.as_deref().is_some_and(|i| i.to_lowercase().contains(x.as_str()))))
+        .filter(|t| q.as_ref().is_none_or(|x| {
+            let sym = t.symbol.to_lowercase();
+            // "NVDA" also finds NVDAX, NVDAON, NVDAB, NVDAC (each issuer's version); "superstate" finds USTB.
+            t.name.to_lowercase().contains(x.as_str()) || sym == *x || ["x", "on", "b", "c", ".m", "pon"].iter().any(|s| sym == format!("{x}{s}"))
+                || t.issuer.as_deref().is_some_and(|i| i.to_lowercase().contains(x.as_str()))
+        }))
+        .filter(|t| t.market_cap >= min_cap)
+        .collect();
+    // Totals over everything that matched, before the limit.
+    let mut by_type: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
+    let mut by_chain: HashMap<&str, (usize, f64)> = HashMap::new();
+    for t in &matches {
+        for ty in &t.types {
+            let e = by_type.entry(ty.as_str()).or_default();
+            e.0 += 1;
+            e.1 += t.market_cap;
+        }
+        for c in t.chains.keys() {
+            let e = by_chain.entry(c.as_str()).or_default();
+            e.0 += 1;
+            e.1 += t.market_cap;
+        }
+    }
+    let mut chains: Vec<(&&str, &(usize, f64))> = by_chain.iter().collect();
+    chains.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
+    let round = |x: f64| (x * 100.0).round() / 100.0;
+    let tokens: Vec<Value> = matches
+        .iter()
+        .take(limit)
+        .map(|t| {
+            let shown: Vec<Value> = t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).map(|(c, addr)| json!({ "chain": c, "address": addr })).collect();
+            json!({
+                "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer,
+                "marketCapUsdAllChains": round(t.market_cap), "priceUsd": t.price,
+                "yieldFromPrice30dPct": yield_30d(t), "access": access(t),
+                "chains": shown, "otherChains": if chain.is_some() { t.chains.len().saturating_sub(1) } else { 0 },
+                "coingecko": format!("https://www.coingecko.com/en/coins/{}", t.id),
+            })
+        })
+        .collect();
+    Ok(json!({
+        "updatedAt": chrono::DateTime::from_timestamp(cat.built_at, 0).map(|d| d.to_rfc3339()),
+        "filters": { "chain": chain, "type": ty, "issuer": issuer, "query": q, "minMarketCapUsd": min_cap },
+        "matched": matches.len(), "returned": tokens.len(),
+        "totalMarketCapUsd": round(matches.iter().map(|t| t.market_cap).sum()),
+        "byType": by_type.iter().map(|(k, (n, m))| json!({ "type": k, "tokens": n, "marketCapUsd": round(*m) })).collect::<Vec<_>>(),
+        "byChain": chains.iter().take(20).map(|(k, (n, m))| json!({ "chain": k, "tokens": n, "marketCapOfTheseTokensAllChainsUsd": round(*m) })).collect::<Vec<_>>(),
+        "marketCapNote": "Market caps are each token's total across every chain (CoinGecko has no per-chain supply), so a token on five chains counts in each chain's row; use them to rank tokens, not to size one chain.",
+        "tokens": tokens,
+        "note": "From CoinGecko's RWA categories, refreshed every 12 hours. Issuer comes from the issuer's CoinGecko ecosystem or the token name, and is null when neither says. Many RWA tokens can only be bought or redeemed after KYC with the issuer; check before suggesting a purchase.",
+    }))
+}
+
+pub fn definitions(read: &Value) -> Vec<Value> {
+    vec![json!({
+        "name": "rwa_tokens",
+        "title": "Real world asset tokens by chain, type and issuer",
+        "description": "Tokenized real world assets: treasuries and T-bills, money market funds, stocks, ETFs, pre-IPO shares, gold, silver, commodities, private credit, real estate and bank deposits. Each token comes with its issuer (BlackRock, Ondo, Franklin Templeton, Paxos, Midas, xStocks, Robinhood...), market cap, price and contract address on each chain it lives on, Solana included. Each also says who can buy it (KYC, US persons, how) and, for treasury and fund tokens whose price grows, the yield over the last 30 days. Filter by chain (\"ethereum\", \"solana\", \"base\", \"robinhood\", or all), type, issuer or name (\"NVDA\" finds every issuer's NVDA token); totals by type and by chain come with every answer. Read only.",
+        "inputSchema": { "type": "object", "properties": {
+            "chain": { "type": "string", "description": "Only tokens deployed on this chain: ethereum, solana, base, arbitrum, bsc, polygon, avalanche, optimism, robinhood, plume, stellar... Leave out (or \"all\") for every chain." },
+            "type": { "type": "string", "description": "treasury, money-market-fund, government-bond, stock, etf, fund, pre-ipo, gold, silver, commodity, credit, real-estate or bank-deposit." },
+            "issuer": { "type": "string", "description": "Part of the issuer's name, e.g. \"Ondo\", \"BlackRock\", \"Robinhood\", \"xStocks\"." },
+            "query": { "type": "string", "description": "Part of the token name, or its exact symbol (e.g. \"BUIDL\", \"PAXG\")." },
+            "minMarketCapUsd": { "type": "number", "minimum": 0, "description": "Skip tokens smaller than this. Default 0." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Tokens to return, largest first. Default 50." }
+        } },
+        "annotations": read,
+    })]
+}
+
+/// Treasury and fund tokens matching a symbol, with the yield their price shows: for compare_yield.
+pub fn yield_rows(symbol: &str) -> Vec<Value> {
+    let guard = CATALOG.read().unwrap();
+    let Some(cat) = guard.as_ref() else { return vec![] };
+    let q = symbol.to_lowercase();
+    cat.tokens
+        .iter()
+        .filter(|t| t.symbol.to_lowercase() == q)
+        .filter_map(|t| {
+            let y = yield_30d(t);
+            let pct = y.as_f64()?;
+            Some(json!({
+                "kind": "rwa", "protocol": t.issuer.clone().unwrap_or_else(|| "issuer".into()), "name": t.name, "chain": "several",
+                "token": t.symbol, "baseApyPct": pct, "rewardApyPct": 0, "tvlUsd": (t.market_cap).round(),
+                "howToDeposit": "Hold the token: its price grows with the yield. Buy with build_swap where a pool exists, or subscribe with the issuer (see access).",
+                "access": access(t), "source": "price change over 30 days (CoinGecko)",
+            }))
+        })
+        .collect()
+}

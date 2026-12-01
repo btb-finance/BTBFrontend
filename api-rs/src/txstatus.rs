@@ -61,6 +61,7 @@ fn chain(id: i64) -> Option<(&'static str, Option<&'static str>, &'static str)> 
 /// The public RPC for a chain.
 /// The gas coin's symbol on a chain (ETH, BNB, POL, ...).
 /// The block explorer for a chain, when there is one.
+#[allow(dead_code)]
 pub fn explorer(id: i64) -> Option<&'static str> {
     chain(id).and_then(|c| c.1)
 }
@@ -196,7 +197,8 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
     }
     let gas = hex_big(&receipt["gasUsed"]) * hex_big(&receipt["effectiveGasPrice"]);
     let value = tx.as_ref().map(|t| hex_big(&t["value"])).unwrap_or(0);
-    let ok = receipt["status"].as_str() == Some("0x1");
+    // Receipts from before the Byzantium fork (2017) have no status field: those transactions landed.
+    let ok = match receipt["status"].as_str() { Some(st) => st == "0x1", None => true };
     let time = block.as_ref().map(|b| hex_u128(&b["timestamp"]) as i64).and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| json!(d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string())).unwrap_or(Value::Null);
     let mut out = Map::new();
     out.insert("chainId".into(), json!(chain_id));
@@ -248,7 +250,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         "description": "Whether a transaction confirmed or failed, its fee, and the tokens that moved in and out of the sending wallet. Use it after a person signs (they can paste the hash, or the sign page shows it).",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Chain name or id." },
-            "hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$", "description": "Transaction hash." }
+            "hash": { "type": "string", "description": "Transaction hash (0x...), or a Solana signature with chain \"solana\"." }
         }, "required": ["chain", "hash"] },
         "annotations": read,
     })]

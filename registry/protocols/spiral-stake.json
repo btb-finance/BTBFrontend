@@ -1,0 +1,108 @@
+{
+  "slug": "spiral-stake",
+  "name": "Spiral Stake",
+  "category": "Leveraged Farming",
+  "description": "Leverage and looping on Morpho markets: stablecoin yield loops (for example syrupUSDG against USDG) and stock plus yield vaults on Robinhood Chain, where a tokenized stock is posted as collateral and the borrowed USDG is looped into a yield strategy. Agents use Spiral's own MCP server to list strategies, preview and build positions.",
+  "website": "https://spiralstake.xyz",
+  "docs": "https://docs.spiralstake.xyz",
+  "defillama": "https://defillama.com/protocol/spiral-stake",
+  "chains": [
+    "ethereum",
+    "robinhood"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x27eaF95d39cB07d544026167365689C34B4d3f9A",
+      "name": "FlashLeverage",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.spiralstake.xyz/contract-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x5F7550Bfdd7690E1CFe90c8DbB726964f4d34877",
+      "name": "FlashLeverageRouter (opens and manages leveraged positions)",
+      "role": "router",
+      "proxy": false,
+      "source": "https://docs.spiralstake.xyz/contract-addresses",
+      "keyFunctions": [
+        {
+          "signature": "i_flashLeverage()",
+          "kind": "read",
+          "payable": false,
+          "description": "The FlashLeverage contract this router uses."
+        },
+        {
+          "signature": "i_morpho()",
+          "kind": "read",
+          "payable": false,
+          "description": "The Morpho Blue contract positions are opened on."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x2B12066ebD67A6A58E70b37051AbED0590E5A721",
+      "name": "FlashLeverage",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.spiralstake.xyz/contract-addresses",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3D131d654e0C413E1cB2ab1071aad78A9470ef9d",
+      "name": "FlashLeverageRouter",
+      "role": "router",
+      "proxy": false,
+      "source": "https://docs.spiralstake.xyz/contract-addresses",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [
+    {
+      "name": "Spiral Stake MCP server",
+      "url": "https://api.spiralstake.xyz/mcp",
+      "auth": "none",
+      "use": "list_strategies, get_strategy, simulate_leverage, build_leverage_tx, get_positions, simulate_equity_deposit, build_equity_deposit_tx, build_equity_exit_tx: transactions come back unsigned for the wallet to sign.",
+      "source": "https://docs.spiralstake.xyz/llms.txt"
+    }
+  ],
+  "actions": [
+    {
+      "name": "open a stablecoin loop",
+      "description": "Loop a yield-bearing stablecoin against its borrow market for a higher net APY.",
+      "how": "Spiral MCP: simulate_leverage, then build_leverage_tx; sign the returned calls."
+    },
+    {
+      "name": "stock plus yield vault",
+      "description": "Post a tokenized stock (SPY, NVDA, AAPL...) as Morpho collateral and loop the borrowed USDG into syrupUSDG.",
+      "how": "Spiral MCP on chainId 4663: list_strategies (category stocks), simulate_equity_deposit, build_equity_deposit_tx; exit with build_equity_exit_tx."
+    },
+    {
+      "name": "read positions",
+      "description": "A wallet's open positions with health and liquidation headroom.",
+      "how": "Spiral MCP: get_positions."
+    }
+  ],
+  "risks": [
+    "Leverage: a drop in the collateral or a depeg of the yield token can liquidate the position.",
+    "Stock collateral prices follow US market hours; exits outside them depend on onchain liquidity.",
+    "Net APY depends on borrow rates and rewards that change daily."
+  ],
+  "notes": "Positions are held by per-user proxy clones (EIP-1167); each position's proxy address is in its userProxy field. Markets on Robinhood are curated by Longbow, NetNet Credit and Pare.",
+  "sources": [
+    "https://docs.spiralstake.xyz/contract-addresses",
+    "https://docs.spiralstake.xyz/llms.txt",
+    "https://docs.spiralstake.xyz/agents/guides/stock-plus-yield-vault"
+  ],
+  "researchedAt": "2026-12-01"
+}

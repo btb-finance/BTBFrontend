@@ -30,8 +30,8 @@ pub fn client_of(user_agent: &str) -> &'static str {
         "Claude"
     } else if ua.contains("openai") || ua.contains("chatgpt") {
         "ChatGPT"
-    } else if ua.contains("cursor") {
-        "Cursor"
+    } else if ua.contains("cursor") || ua.contains("grok build") || ua.contains("grokbuild") {
+        "Grok Build (Cursor)"
     } else if ua.contains("vscode") || ua.contains("visual studio code") || ua.contains("copilot") {
         "VS Code"
     } else if ua.contains("gemini") || ua.contains("google") {
