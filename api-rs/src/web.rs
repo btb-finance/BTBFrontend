@@ -21,7 +21,8 @@ use std::time::{Duration, Instant};
 type Q = Query<HashMap<String, String>>;
 
 pub fn routes(r: Router<App>) -> Router<App> {
-    r.route("/", get(home))
+    // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
+    r.route("/", get(root_get).post(crate::mcp))
         .route("/go", get(go))
         .route("/portfolio", get(portfolio_form))
         .route("/portfolio/{wallet}", get(portfolio))
@@ -50,6 +51,13 @@ pub fn routes(r: Router<App>) -> Router<App> {
 
 /// One API tool call, the way /api/mcp answers it: Rust tools here, the others from the TypeScript connector.
 async fn api(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, String> {
+    let started = Instant::now();
+    let r = api_uncounted(app, tool, args).await;
+    crate::stats::record("Web app", tool, r.is_ok(), started);
+    r
+}
+
+async fn api_uncounted(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, String> {
     if tools::has(tool) {
         let Some(snap) = crate::snapshot_now(app).await else { return Err("BTB is starting up. Try again in a few seconds.".into()) };
         let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
@@ -366,6 +374,15 @@ fn overview(app: &App, wallet: &str) -> Option<(Result<Value, String>, Instant)>
 
 // ---- pages ----
 
+/// GET /: an MCP client asking for an event stream gets what /api/mcp answers (no stream); a browser, the home page.
+async fn root_get(State(app): State<App>, h: HeaderMap) -> Response {
+    let accept = h.get("accept").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if accept.contains("text/event-stream") && !accept.contains("text/html") {
+        return crate::mcp_get().await;
+    }
+    home(State(app), h).await
+}
+
 async fn home(State(app): State<App>, h: HeaderMap) -> Response {
     let wallet = cookie_wallet(&h);
     let mut pg = Page::new("Home", "home", wallet.as_deref());
@@ -617,50 +634,154 @@ async fn pool_page(app: &App, wallet: Option<&str>, chain: &str, id: &str, error
         Err(e) => return bad(pg.render(&note(&format!("Pool not found: {e}"), true))),
     };
     let pair = s(&d, "pair").to_string();
+    let key = s(&d, "key").to_string();
+    let chain_id = d["chainId"].as_i64().unwrap_or(0);
+    let toks: Vec<(String, String)> = d["tokens"].as_array().into_iter().flatten().map(|t| (s(t, "symbol").to_string(), s(t, "address").to_string())).collect();
+    let est_amount: f64 = form.get("est").and_then(|x| x.replace(',', "").parse().ok()).filter(|x: &f64| *x > 0.0).unwrap_or(1000.0);
+    let est_days: u32 = form.get("days").and_then(|x| x.parse().ok()).filter(|x| (1..=3650).contains(x)).unwrap_or(30);
+
+    // Everything else about the pool, asked of the API at once.
+    let checks = futures::future::join_all(toks.iter().map(|(_, a)| api(app, "quick_token_check", args(&[("chain", json!(chain)), ("token", json!(a))]))));
+    let balances = futures::future::join_all(toks.iter().map(|(_, a)| async move {
+        match wallet.filter(|w| is_evm(w)) {
+            Some(w) => api(app, "token_balance", args(&[("wallet", json!(w)), ("chain", json!(chain)), ("token", json!(a))])).await.ok(),
+            None => None,
+        }
+    }));
+    let (checks, balances, est, same) = futures::join!(
+        checks,
+        balances,
+        api(app, "estimate_lp_earnings", args(&[("pool", json!(key)), ("amountUsd", json!(est_amount)), ("days", json!(est_days))])),
+        api(app, "search_pools", args(&[("query", json!(pair.replace('-', " "))), ("limit", json!(12))])),
+    );
+    pg.tools.extend(["quick_token_check", "estimate_lp_earnings", "search_pools"]);
+    if wallet.is_some_and(is_evm) {
+        pg.tools.push("token_balance");
+    }
+
+    let base = num(&d["baseAprPct"]);
+    let reward = num(&d["rewardAprPct"]);
+    let hold = match d["vsHoldPct"].as_f64() {
+        Some(v) => (format!("{v:+.2}%"), d["measuredDays"].as_f64().map(|x| format!("over the last {x} days")).unwrap_or_default()),
+        None => ("not measured".into(), "BTB has not tracked this pool over time yet".into()),
+    };
     let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="muted">{} on {}, fee {}, risk grade {}</span></div></section><div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Volume 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">fees {}</div></div><div><div class="k">Against holding</div><div class="v">{}</div><div class="muted" style="font-size:12px">{}</div></div></div>"#,
-        esc(&pair), esc(s(&d, "dex")), esc(s(&d, "chain")), d["feePct"].as_f64().map(|f| format!("{f}%")).unwrap_or_else(|| "n/a".into()), esc(s(&d, "risk")),
-        pct(&d["aprPct"]), esc(s(&d, "aprKind")), usd(num(&d["tvlUsd"])), usd(num(&d["volume24hUsd"])), usd(num(&d["fees24hUsd"])),
-        d["vsHoldPct"].as_f64().map(|v| format!("{v:+.2}%")).unwrap_or_else(|| "n/a".into()),
-        d["measuredDays"].as_f64().map(|x| format!("last {x} days")).unwrap_or_default(),
+        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="muted">{} on {}, fee {}, risk grade <b>{}</b> ({}/100)</span><span class="mono muted" style="font-size:11px">{}</span></div></section><div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{} fees + {} rewards, {} confidence</div></div><div><div class="k">TVL</div><div class="v">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">Volume 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">fees paid {}</div></div><div><div class="k">Against just holding</div><div class="v">{}</div><div class="muted" style="font-size:12px">{}</div></div></div>"#,
+        esc(&pair), esc(s(&d, "dex")), esc(s(&d, "chain")), d["feePct"].as_f64().map(|f| format!("{f}%")).unwrap_or_else(|| "n/a".into()), esc(s(&d, "risk")), d["riskScore"].as_f64().unwrap_or(0.0),
+        esc(&key),
+        pct(&d["aprPct"]), pct(&json!(base)), pct(&json!(reward)), esc(s(&d, "aprConfidence")),
+        usd(num(&d["tvlUsd"])), if d["stablePair"] == true { "stable pair" } else { "not a stable pair" },
+        usd(num(&d["volume24hUsd"])), usd(num(&d["fees24hUsd"])),
+        esc(&hold.0), esc(&hold.1),
     );
     if let Some(n) = d["aprNote"].as_str() {
-        body.push_str(&note(&n.replace("Check vsHoldPct (the result against just holding)", "Check the result against holding (above)"), false));
+        body.push_str(&note(&n.replace("Check vsHoldPct (the result against just holding)", "Check the result against just holding (above)"), true));
     }
-    body.push_str(r#"<div class="cols2"><section><div class="ph"><h2>Risk grade</h2></div><div class="scroll"><table><tbody>"#);
+    body.push_str(r#"<div class="cols2"><section>"#);
+
+    // Earnings estimate.
+    body.push_str(&format!(
+        r#"<div class="ph"><h2>What it could earn</h2><form class="row" action="/pool/{}/{}" method="get"><label for="f-est" class="vh">Amount in USD</label><input id="f-est" name="est" value="{est_amount}" inputmode="decimal" style="width:110px"><label for="f-days" class="vh">Days</label><select id="f-days" name="days">{}</select><button>Estimate</button></form></div>"#,
+        esc(chain), esc(id),
+        [7u32, 30, 90, 365].iter().map(|x| format!(r#"<option value="{x}"{}>{x} days</option>"#, if *x == est_days { " selected" } else { "" })).collect::<String>(),
+    ));
+    match est {
+        Ok(e) => {
+            body.push_str(r#"<div class="scroll"><table><tbody>"#);
+            body.push_str(&format!(r#"<tr><td>If the APR holds</td><td class="n up">{}</td></tr>"#, usd(num(&e["earnUsdAtApr"]))));
+            body.push_str(&format!(r#"<tr><td>From the last day's fees, full range</td><td class="n">{}</td></tr>"#, usd(num(&e["earnUsdFromLast24hFeesFullRange"]))));
+            body.push_str(&format!(r#"<tr><td>Your share of the pool</td><td class="n">{}</td></tr>"#, pct(&e["yourShareOfPoolPct"])));
+            if let Some(v) = e["vsHoldPctOverMeasuredWindow"].as_f64() {
+                body.push_str(&format!(r#"<tr><td>Against holding, measured</td><td class="n">{v:+.2}%</td></tr>"#));
+            }
+            body.push_str("</tbody></table></div>");
+            let notes: Vec<&str> = e["notes"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            if !notes.is_empty() {
+                body.push_str(r#"<ul class="muted" style="margin:6px 16px 10px;padding-left:16px;font-size:12px">"#);
+                for n in notes {
+                    body.push_str(&format!("<li>{}</li>", esc(n)));
+                }
+                body.push_str("</ul>");
+            }
+        }
+        Err(e) => body.push_str(&note(&e, true)),
+    }
+
+    // Risk grade, then the tokens with their safety check.
+    body.push_str(&format!(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Risk grade {}</h2><span class="muted" style="font-size:12px">starts at 100, points off for each finding</span></div><div class="scroll"><table><tbody>"#, esc(s(&d, "risk"))));
     for r in d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()) {
         let (pts, why) = r.split_once(": ").unwrap_or(("", r));
         body.push_str(&format!(r#"<tr><td class="wrap">{}</td><td class="n warn">{}</td></tr>"#, esc(why), esc(&pts.replace('\u{2212}', "-"))));
     }
-    body.push_str(r#"</tbody></table></div><div class="ph" style="border-top:1px solid #232A33"><h2>Tokens</h2></div><div class="scroll"><table><tbody>"#);
-    for t in d["tokens"].as_array().into_iter().flatten() {
-        body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="mono muted">{}</td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(s(t, "address")), esc(s(&t["safety"], "note"))));
+    body.push_str(&format!(r#"<tr><td style="font-weight:600">Score</td><td class="n" style="font-weight:600">{}</td></tr></tbody></table></div>"#, d["riskScore"].as_f64().unwrap_or(0.0)));
+    body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Tokens</h2><span class="muted" style="font-size:12px">basic check: honeypot, taxes, holders, contract powers</span></div><div class="scroll"><table><thead><tr><th>Token</th><th>Verdict</th><th class="n">Buy / sell tax</th><th class="n">Holders</th><th>Flags</th><th>Contract</th></tr></thead><tbody>"#);
+    let explorer = crate::txstatus::explorer(chain_id);
+    for ((sym, addr), c) in toks.iter().zip(checks) {
+        let contract = match explorer { Some(x) => format!(r#"<a class="mono" href="{x}/token/{}">{}</a>"#, esc(addr), esc(&short(addr))), None => format!(r#"<span class="mono">{}</span>"#, esc(&short(addr))) };
+        match c {
+            Ok(c) if c["checked"] == true => {
+                let flags: Vec<&str> = c["flags"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+                let verdict_cls = if c["honeypot"] == true { "warn" } else if flags.is_empty() { "ok" } else { "up" };
+                let verdict = if c["honeypot"] == true { "honeypot".to_string() } else { s(&c, "verdict").to_string() };
+                body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="{verdict_cls}">{}</td><td class="n">{} / {}</td><td class="n">{}</td><td class="wrap">{}</td><td>{contract}</td></tr>"#, esc(sym), esc(&verdict), pct(&c["buyTaxPct"]), pct(&c["sellTaxPct"]), c["holders"].as_u64().map(|h| amount(&h.to_string())).unwrap_or_else(|| "n/a".into()), esc(&if flags.is_empty() { "none".to_string() } else { flags.join(", ") })));
+            }
+            Ok(c) => body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="muted" colspan="4">{}</td><td>{contract}</td></tr>"#, esc(sym), esc(s(&c, "note")))),
+            Err(e) => body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="muted" colspan="4">check unavailable: {}</td><td>{contract}</td></tr>"#, esc(sym), esc(&e))),
+        }
     }
-    body.push_str(r#"</tbody></table></div></section><aside id="add"><div class="ph"><h2>Add liquidity</h2></div>"#);
+    body.push_str("</tbody></table></div></section>");
+
+    // Right: add liquidity, your balances, the same pair elsewhere.
+    body.push_str(r#"<aside id="add"><div class="ph"><h2>Add liquidity</h2></div>"#);
     if let Some(e) = error {
         body.push_str(&note(e, true));
     }
-    let syms: Vec<&str> = d["tokens"].as_array().into_iter().flatten().filter_map(|t| t["symbol"].as_str()).collect();
+    let syms: Vec<&str> = toks.iter().map(|t| t.0.as_str()).collect();
     if d["canAddOnBtb"] == true && syms.len() == 2 {
         let f = |k: &str| form.get(k).map(String::as_str).unwrap_or("");
         let w = if f("wallet").is_empty() { wallet.unwrap_or("") } else { f("wallet") };
         body.push_str(&format!(
-            r#"<form class="row pad" action="/pool/{}/{}/add" method="get" style="flex-direction:column;align-items:stretch">{}{}{}{}<button class="go">Build deposit <kbd>Enter</kbd></button></form><div class="pad muted" style="font-size:12px">The API works out the other token's amount, approvals and a dry run (build_add_liquidity). You review and sign next.</div>"#,
+            r#"<form class="row pad" action="/pool/{}/{}/add" method="get" style="flex-direction:column;align-items:stretch">{}{}{}{}<button class="go">Build deposit <kbd>Enter</kbd></button></form><div class="pad muted" style="font-size:12px">The API works out the other token's amount, approvals and a dry run. You review and sign next.</div>"#,
             esc(chain), esc(id),
             input("wallet", "Wallet", w, r#"placeholder="0x..." required"#),
             input("amount", "Amount", f("amount"), r#"inputmode="decimal" placeholder="100" required"#),
             select("token", "Token", if f("token").is_empty() { syms[1] } else { f("token") }, &[(syms[0], syms[0]), (syms[1], syms[1])]),
             select("range", "Range", if f("range").is_empty() { "5" } else { f("range") }, &[("2", "Narrow, 2% each way"), ("5", "Normal, 5% each way"), ("10", "Wide, 10% each way"), ("full", "Full range")]),
         ));
-    } else if let Some(l) = d["link"].as_str().filter(|l| l.starts_with("https://")) {
-        body.push_str(&format!(r#"<div class="pad">Not addable from here yet. <a href="{}">Open the pool page</a>.</div>"#, esc(l)));
+    } else {
+        body.push_str(&format!(r#"<div class="pad muted">BTB cannot build a deposit into this pool yet ({} on {}). You can still get the tokens here and add on the DEX:</div><div class="pad" style="display:flex;flex-wrap:wrap;gap:6px">"#, esc(s(&d, "dex")), esc(s(&d, "chain"))));
+        for (sym, addr) in &toks {
+            body.push_str(&format!(r#"<a class="btn" href="/swap?chain={}&tokenOut={}">Get {}</a>"#, esc(&chain.to_lowercase()), esc(addr), esc(sym)));
+        }
+        if let Some(l) = d["link"].as_str().filter(|l| l.starts_with("https://")) {
+            body.push_str(&format!(r#"<a class="btn" href="{}">Pool on btb.finance</a>"#, esc(l)));
+        }
+        body.push_str("</div>");
+    }
+    if wallet.is_some_and(is_evm) {
+        body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Your balances</h2></div><div class="scroll"><table><tbody>"#);
+        for ((sym, _), b) in toks.iter().zip(balances) {
+            let (amt, v) = b.map(|b| (amount(s(&b, "balance")), b["usd"].as_f64().map(usd).unwrap_or_default())).unwrap_or(("n/a".into(), String::new()));
+            body.push_str(&format!(r#"<tr><td style="font-weight:500">{}</td><td class="n">{amt}</td><td class="n muted">{v}</td></tr>"#, esc(sym)));
+        }
+        body.push_str("</tbody></table></div>");
+    }
+    let others: Vec<Value> = same.ok().and_then(|v| v["pools"].as_array().cloned()).unwrap_or_default().into_iter().filter(|p| s(p, "key") != key).take(8).collect();
+    if !others.is_empty() {
+        body.push_str(r#"<div class="ph" style="border-top:1px solid #232A33"><h2>Same pair elsewhere</h2></div><div class="scroll"><table><thead><tr><th>DEX</th><th>Chain</th><th class="n">TVL</th><th class="n">APR</th><th>Risk</th></tr></thead><tbody>"#);
+        for p in &others {
+            let Some((c, i)) = s(p, "key").split_once(':') else { continue };
+            let href = format!("/pool/{}/{}", esc(c), esc(i));
+            body.push_str(&format!(r#"<tr data-href="{href}"><td><a href="{href}">{}</a></td><td>{}</td><td class="n">{}</td><td class="n up">{}</td><td>{}</td></tr>"#, esc(s(p, "dex")), esc(s(p, "chain")), usd(num(&p["tvlUsd"])), pct(&p["aprPct"]), esc(s(p, "risk"))));
+        }
+        body.push_str("</tbody></table></div>");
     }
     body.push_str("</aside></div>");
     ok(pg.render(&body), if error.is_some() { "no-store" } else { "private, max-age=60" })
 }
 
-async fn pool(State(app): State<App>, h: HeaderMap, Path((chain, id)): Path<(String, String)>) -> Response {
-    pool_page(&app, cookie_wallet(&h).as_deref(), &chain, &id, None, &HashMap::new()).await
+async fn pool(State(app): State<App>, h: HeaderMap, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
+    pool_page(&app, cookie_wallet(&h).as_deref(), &chain, &id, None, &qm).await
 }
 
 async fn pool_add(State(app): State<App>, h: HeaderMap, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
@@ -1108,6 +1229,18 @@ async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
         esc(&mcp), esc(&rest), tools_list.len(), writes,
         cat["limits"]["anonymousPerMinute"].as_u64().unwrap_or(0), cat["limits"]["withFreeKeyPerMinute"].as_u64().unwrap_or(0),
     );
+    // One click installs: each app's own link format, carrying this server's MCP address.
+    {
+        use base64::Engine;
+        let enc = |x: &str| x.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+        let claude = format!("https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BTB%20Finance&connectorUrl={}", enc(&mcp));
+        let cursor = format!("cursor://anysphere.cursor-deeplink/mcp/install?name=btb-finance&config={}", enc(&base64::engine::general_purpose::STANDARD.encode(json!({ "url": mcp }).to_string())));
+        let vscode = format!("vscode:mcp/install?{}", enc(&json!({ "name": "btb-finance", "type": "http", "url": mcp }).to_string()));
+        body.push_str(&format!(
+            r#"<div class="pad" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-bottom:1px solid #232A33"><span class="k" style="margin-right:6px">One click</span><a class="btn go" href="{}">Add to Claude</a><a class="btn" href="{}">Add to Cursor</a><a class="btn" href="{}">Add to VS Code</a><span class="muted" style="font-size:12px">Opens the app with BTB filled in; you confirm there.</span></div>"#,
+            esc(&claude), esc(&cursor), esc(&vscode)
+        ));
+    }
     body.push_str(r#"<div class="ph"><h2>Connect your AI</h2><span class="muted" style="font-size:12px">No sign up. Read tools are open; build tools return transactions for the person to sign, BTB never holds keys.</span></div><div class="scroll"><table><tbody>"#);
     body.push_str(&snippet("Claude", "claude.ai, desktop and mobile: Settings, Connectors, Add custom connector, paste the address.", &mcp));
     body.push_str(&snippet("ChatGPT", "Settings, Apps and Connectors: add a custom connector (developer mode) with this address.", &mcp));
@@ -1148,5 +1281,5 @@ async fn docs(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
             if params.is_empty() { String::new() } else { format!(r#"<div class="scroll"><table><thead><tr><th>Argument</th><th>Type</th><th></th><th>What it is</th></tr></thead><tbody>{params}</tbody></table></div>"#) },
         ));
     }
-    ok(pg.render(&body), "public, max-age=300")
+    ok(pg.render(&body), "public, max-age=60")
 }

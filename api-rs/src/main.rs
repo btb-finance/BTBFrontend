@@ -30,6 +30,7 @@ mod registry;
 mod snapshot;
 mod store;
 mod signlink;
+mod stats;
 mod web;
 mod swap;
 mod tools;
@@ -149,6 +150,7 @@ async fn run() {
         .route("/api/v1/pools/built", get(pools_built))
         .route("/api/mcp", post(mcp).get(mcp_get))
         .route("/api/v1", get(api_index))
+        .route("/api/v1/stats", get(|| async { json_response(StatusCode::OK, &stats::report()) }))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
@@ -285,12 +287,15 @@ fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -
     m
 }
 
-async fn run_rest(app: &App, tool: &str, args: Map<String, Value>) -> Response {
+async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, ua: &str) -> Response {
     let Some(snap) = snapshot_now(app).await else {
         return rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool snapshot is still loading. Retry in a few seconds.");
     };
     let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
-    match tools::call(tool, &args, &ctx).await {
+    let started = std::time::Instant::now();
+    let result = tools::call(tool, &args, &ctx).await;
+    stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, result.is_ok(), started);
+    match result {
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(tools::ToolError(msg)) => {
             // The same codes the TypeScript API gives (src/lib/api/v1.ts callTool).
@@ -342,6 +347,7 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
 /// Calls with an API key go to btb.finance, where keys live (Convex), so this server holds no secrets.
 async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, method: axum::http::Method, uri: axum::http::Uri) -> Response {
+    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if has_api_key(&headers, &q) {
         return forward_rest(State(app), method, uri, headers, body.unwrap_or_default()).await;
     }
@@ -355,14 +361,14 @@ async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'s
             return r;
         }
     };
-    let mut r = rest_inner(app, tool, rename, path, q, body).await;
+    let mut r = rest_inner(app, tool, rename, path, q, body, &ua).await;
     r.headers_mut().insert("x-ratelimit-limit", ANON_PER_MINUTE.into());
     r.headers_mut().insert("x-ratelimit-remaining", remaining.into());
     r.headers_mut().insert("x-ratelimit-reset", reset.into());
     r
 }
 
-async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>) -> Response {
+async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, ua: &str) -> Response {
     let mut a = rest_args(tool, &q, rename);
     for (k, v) in path {
         let name = rename.iter().find(|(from, _)| *from == k).map(|(_, to)| to.to_string()).unwrap_or(k);
@@ -374,7 +380,7 @@ async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static st
             a.insert(name, v);
         }
     }
-    run_rest(&app, tool, a).await
+    run_rest(&app, tool, a, ua).await
 }
 
 /// Every REST route and the tool behind it, recorded as the routes are registered (GET /api/v1 lists them).
@@ -403,7 +409,8 @@ fn rest_catalog(base: &str) -> Value {
         "renamed": rename.iter().map(|(a, b)| json!({ "param": a, "toolArgument": b })).collect::<Vec<_>>(),
     })).collect();
     json!({
-        "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": format!("{base}/api/mcp"),
+        // The server's root answers MCP (POST); /api/mcp stays for clients set up with it.
+        "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": base.to_string(), "mcpAlso": format!("{base}/api/mcp"),
         "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Tools without a route here are called over MCP (tools/call) at the mcp address.",
         "limits": { "anonymousPerMinute": ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
         "routes": routes,
@@ -590,7 +597,26 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
     })
 }
 
-async fn mcp(State(app): State<App>, body: Bytes) -> Response {
+/// handle_rpc, counted: tool calls by tool and client (User-Agent), connections by the app's own name.
+async fn counted_rpc(app: &App, msg: Value, client: &str) -> Option<Value> {
+    match msg["method"].as_str() {
+        Some("tools/call") => {
+            let tool = msg["params"]["name"].as_str().unwrap_or("?").to_string();
+            let started = std::time::Instant::now();
+            let r = handle_rpc(app, msg).await;
+            stats::record(client, &tool, stats::ok_of(&r), started);
+            r
+        }
+        Some("initialize") => {
+            stats::connected(msg["params"]["clientInfo"]["name"].as_str().unwrap_or(""));
+            handle_rpc(app, msg).await
+        }
+        _ => handle_rpc(app, msg).await,
+    }
+}
+
+async fn mcp(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    let client = stats::client_of(h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or(""));
     let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
         return json_response(StatusCode::BAD_REQUEST, &rpc_error(&Value::Null, -32700, "Parse error"));
     };
@@ -598,13 +624,13 @@ async fn mcp(State(app): State<App>, body: Bytes) -> Response {
         Value::Array(batch) => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = handle_rpc(&app, m).await {
+                if let Some(r) = counted_rpc(&app, m, client).await {
                     out.push(r);
                 }
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match handle_rpc(&app, m).await {
+        m => match counted_rpc(&app, m, client).await {
             Some(r) => json_response(StatusCode::OK, &r),
             None => StatusCode::ACCEPTED.into_response(),
         },

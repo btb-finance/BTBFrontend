@@ -260,7 +260,7 @@ pub fn has(name: &str) -> bool {
             | "lending_rates" | "staking_rates" | "tx_status"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
-            | "build_swap" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
+            | "build_swap" | "build_add_liquidity" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
     )
 }
 
@@ -512,6 +512,7 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             Ok(crate::launchpads::build_launch_claim(ctx.http, &w).await)
         }
         "build_swap" => crate::builders::build_swap(args, ctx).await,
+        "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
         "build_lend" => crate::builders::build_lend(args, ctx).await,
         "build_withdraw" => crate::builders::build_withdraw(args, ctx).await,
         "build_vault_deposit" => crate::builders::build_vault_deposit(args, ctx).await,
@@ -620,7 +621,24 @@ fn positive(a: &Map<String, Value>, k: &str) -> Result<Option<f64>, ToolError> {
 }
 
 /// data.ts tokenGrade: the newest open scan from Convex (tokenScan:forToken), or None.
+/// token_grade, kept 10 minutes per token (also when there is no scan, the common case), so pool pages and repeat
+/// calls do not wait on Convex each time.
 pub async fn token_grade(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(i64, String), (std::time::Instant, Option<TokenGrade>)>>> = std::sync::LazyLock::new(Default::default);
+    let key = (chain_id?, token.to_lowercase());
+    if let Some((at, g)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < std::time::Duration::from_mins(10) {
+        return g.clone();
+    }
+    let g = token_grade_uncached(ctx, chain_id, token).await;
+    let mut c = CACHE.lock().unwrap();
+    if c.len() > 20_000 {
+        c.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_mins(10));
+    }
+    c.insert(key, (std::time::Instant::now(), g.clone()));
+    g
+}
+
+async fn token_grade_uncached(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
     let chain_id = chain_id?;
     if token.len() != 42 || !token.starts_with("0x") || !token[2..].chars().all(|c| c.is_ascii_hexdigit()) {
         return None;

@@ -301,8 +301,9 @@ pub fn pool_link(p: &Pool) -> String {
 }
 
 /// Whether btb.finance can open this pool's Add-liquidity flow.
+/// Whether build_add_liquidity can build a deposit for this pool (a position manager BTB knows on its chain).
 pub fn addable(p: &Pool) -> bool {
-    mint_dex(p).is_some()
+    mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
 }
 
 /// The DEX btb.finance would add liquidity with (src/lib/pools.ts mintTarget), or None.
@@ -464,7 +465,12 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
         "aprNote".into(),
         if apr > 200.0 {
             let from = days.map(|d| format!(" from {} days of data", js_round(d))).unwrap_or_default();
-            json!(format!("Very high APR{from}: it rarely lasts. Check vsHoldPct (the result against just holding) before trusting it."))
+            // Point at vsHoldPct only when there is one: pools BTB has not measured over time have none.
+            if ry.and_then(|r| r.net_pct).is_some() {
+                json!(format!("Very high APR{from}: it rarely lasts. Check vsHoldPct (the result against just holding) before trusting it."))
+            } else {
+                json!("Very high APR: it rarely lasts. It comes from the last day of fees, not from measuring this pool over time, so treat it as a one day snapshot.")
+            }
         } else {
             Value::Null
         },

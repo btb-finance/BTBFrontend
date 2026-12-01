@@ -23,6 +23,7 @@ curve25519-dalek = "5"
 ed25519-dalek = "3"
 getrandom = "0.4"
 futures = "0.3"
+ruint = "1.21"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "json", "macros"] }
 indexmap = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
