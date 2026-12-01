@@ -738,6 +738,18 @@ pub fn definitions() -> Vec<Value> {
     let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
     let wallet = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     vec![
+        json!({ "name": "build_add_liquidity", "title": "Build an LP deposit (unsigned)",
+            "description": "The unsigned transactions to open a concentrated liquidity position in a pool: exact approvals if needed, then the mint, sized from an amount of one of its tokens with the matching amount of the other, for a range around the price, with wallet balances and a dry run. Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga) on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc, Aerodrome and Aero Slipstream, UP and Ramses. Pools listed by DefiLlama id are found through the DEX's factory. Returns a signLink for the person. Nothing is signed or sent.",
+            "inputSchema": { "type": "object", "properties": {
+                "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\"), or its address or id." },
+                "chain": { "type": "string", "description": "Chain, when pool is a bare address or id." },
+                "wallet": wallet.clone(),
+                "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH)." },
+                "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The other token's amount is computed for the range." },
+                "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. null = full range. Default 5." },
+                "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
+            }, "required": ["pool", "wallet", "token", "amount"] },
+            "annotations": w.clone() }),
         json!({ "name": "build_swap", "title": "Build a swap (unsigned)",
             "description": "A swap ready to sign: the best KyberSwap price on that chain, an exact-amount approval if needed, then the swap, with the quote, price impact, BTB fee, a safety grade for the token bought and a dry run. For a person, give them the signLink (opens btb.finance with the steps to sign in their wallet); an agent with its own wallet can sign the transactions itself. Use this, not just quote_swap, whenever someone wants to swap.",
             "inputSchema": { "type": "object", "properties": {
@@ -785,4 +797,361 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": wallet
             }, "required": ["fromChain", "toChain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
     ]
+}
+
+// ---- add liquidity (concentrated pools: Uniswap V3 and forks, Slipstream, Ramses) ----
+// A port of src/lib/mcp/build.ts buildAddLiquidity and the V3 math in src/protocols/dexs/uniswap/v3/math.ts, extended to
+// every chain where BTB knows the position manager, and to pools listed by DefiLlama id (resolved through the factory).
+
+use crate::positions::Layout;
+use ruint::aliases::U512 as W;
+
+/// A position manager BTB can mint with.
+#[derive(Clone)]
+pub(crate) struct LpDep {
+    pub(crate) chain: i64,
+    pub(crate) label: String,
+    pub(crate) protocol: String,
+    pub(crate) npm: String,
+    pub(crate) factory: String,
+    pub(crate) layout: Layout,
+}
+
+/// The LP table in positions.rs, plus Uniswap V3 on every chain the registry lists a position manager for.
+pub(crate) fn lp_deployments() -> &'static [LpDep] {
+    static D: std::sync::LazyLock<Vec<LpDep>> = std::sync::LazyLock::new(|| {
+        let mut out: Vec<LpDep> = crate::positions::DEXES.iter().map(|d| LpDep { chain: d.chain, label: d.label.into(), protocol: d.protocol.into(), npm: d.npm.to_lowercase(), factory: d.factory.to_lowercase(), layout: d.layout }).collect();
+        if let Some(u) = crate::registry::protocols().iter().find(|p| p["slug"] == "uniswap") {
+            let cs: Vec<&Value> = u["contracts"].as_array().into_iter().flatten().collect();
+            for npm in cs.iter().filter(|c| c["name"].as_str().is_some_and(|n| n.contains("NonfungiblePositionManager"))) {
+                let (Some(chain), Some(addr)) = (npm["chainId"].as_i64(), npm["address"].as_str()) else { continue };
+                if out.iter().any(|d| d.chain == chain && d.protocol == "uniswap-v3") {
+                    continue;
+                }
+                let Some(factory) = cs.iter().find(|c| c["chainId"].as_i64() == Some(chain) && c["name"].as_str() == Some("UniswapV3Factory")).and_then(|c| c["address"].as_str()) else { continue };
+                out.push(LpDep { chain, label: "Uniswap V3".into(), protocol: "uniswap-v3".into(), npm: addr.to_lowercase(), factory: factory.to_lowercase(), layout: Layout::V3 });
+            }
+        }
+        out
+    });
+    &D
+}
+
+fn pool_chain_id(p: &crate::pools::Pool) -> Option<i64> {
+    p.chain_id.map(|c| c as i64).or_else(|| crate::lite::token_chain_id(&p.chain.to_lowercase())).or_else(|| match p.chain.to_lowercase().as_str() {
+        "bnb chain" => Some(56),
+        "robinhood chain" => Some(4663),
+        _ => None,
+    })
+}
+
+/// The position managers a pool could be minted with, by brand (the pool's own factory decides at build time).
+pub(crate) fn lp_candidates(p: &crate::pools::Pool) -> Vec<LpDep> {
+    let Some(chain) = pool_chain_id(p) else { return vec![] };
+    let v4 = p.version.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("v4")) || (p.id.len() == 66 && p.id.starts_with("0x"));
+    if v4 || p.tokens().len() != 2 {
+        return vec![];
+    }
+    let brand = format!("{} {}", p.project, p.dex.as_deref().unwrap_or("")).to_lowercase();
+    let want: &[&str] = if brand.contains("pancake") { &["pancakeswap-v3"] }
+        else if brand.contains("sushi") { &["sushiswap-v3"] }
+        else if brand.contains("aerodrome") || brand.contains("slipstream") { &["aerodrome-cl"] }
+        else if brand.starts_with("aero") { &["aero-cl"] }
+        else if brand.contains("giga") { &["giga-v3"] }
+        else if brand.contains("ramses") { &["ramses-v3"] }
+        else if brand.starts_with("up") { &["up-v3"] }
+        else if brand.contains("uniswap") { &["uniswap-v3"] }
+        else { &[] };
+    lp_deployments().iter().filter(|d| d.chain == chain && want.contains(&d.protocol.as_str()) && d.layout != Layout::Algebra).cloned().collect()
+}
+
+// V3 math, exact (as the TypeScript bigint version), in 512-bit words so no product overflows.
+fn q96() -> W {
+    W::from(1u8) << 96
+}
+fn max256() -> W {
+    (W::from(1u8) << 256) - W::from(1u8)
+}
+const MIN_TICK: i32 = -887272;
+const MAX_TICK: i32 = 887272;
+
+fn sqrt_ratio_at_tick(tick: i32) -> W {
+    const M: [&str; 19] = [
+        "fff97272373d413259a46990580e213a", "fff2e50f5f656932ef12357cf3c7fdcc", "ffe5caca7e10e4e61c3624eaa0941cd0", "ffcb9843d60f6159c9db58835c926644",
+        "ff973b41fa98c081472e6896dfb254c0", "ff2ea16466c96a3843ec78b326b52861", "fe5dee046a99a2a811c461f1969c3053", "fcbe86c7900a88aedcffc83b479aa3a4",
+        "f987a7253ac413176f2b074cf7815e54", "f3392b0822b70005940c7a398e4b70f3", "e7159475a2c29b7443b29c7fa6e889d9", "d097f3bdfd2022b8845ad8f792aa5825",
+        "a9f746462d870fdf8a65dc1f90e061e5", "70d869a156d2a1b890bb3df62baf32f7", "31be135f97d08fd981231505542fcfa6", "9aa508b5b7a84e1c677de54f3e99bc9",
+        "5d6af8dedb81196699c329225ee604", "2216e584f5fa1ea926041bedfe98", "48a170391f7dc42444e8fa2",
+    ];
+    let abs = tick.unsigned_abs();
+    let mut ratio = if abs & 1 != 0 { W::from_str_radix("fffcb933bd6fad37aa2d162d1a594001", 16).unwrap() } else { W::from(1u8) << 128 };
+    for (i, m) in M.iter().enumerate() {
+        if abs & (2 << i) != 0 {
+            ratio = (ratio * W::from_str_radix(m, 16).unwrap()) >> 128;
+        }
+    }
+    if tick > 0 {
+        ratio = max256() / ratio;
+    }
+    let rem: W = ratio % (W::from(1u8) << 32usize);
+    (ratio >> 32) + if rem.is_zero() { W::ZERO } else { W::from(1u8) }
+}
+fn ord(a: W, b: W) -> (W, W) {
+    if a > b { (b, a) } else { (a, b) }
+}
+fn amount0(a: W, b: W, l: W) -> W {
+    let (a, b) = ord(a, b);
+    if a.is_zero() { W::ZERO } else { ((l << 96) * (b - a)) / b / a }
+}
+fn amount1(a: W, b: W, l: W) -> W {
+    let (a, b) = ord(a, b);
+    (l * (b - a)) / q96()
+}
+fn liq0(a: W, b: W, x: W) -> W {
+    let (a, b) = ord(a, b);
+    (x * ((a * b) / q96())) / (b - a)
+}
+fn liq1(a: W, b: W, x: W) -> W {
+    let (a, b) = ord(a, b);
+    (x * q96()) / (b - a)
+}
+fn liq_for(sp: W, tl: i32, tu: i32, a0: W, a1: W) -> W {
+    let (lo, hi) = ord(sqrt_ratio_at_tick(tl), sqrt_ratio_at_tick(tu));
+    if sp <= lo {
+        liq0(lo, hi, a0)
+    } else if sp >= hi {
+        liq1(lo, hi, a1)
+    } else {
+        liq0(sp, hi, a0).min(liq1(lo, sp, a1))
+    }
+}
+fn amounts_for(sp: W, tl: i32, tu: i32, l: W) -> (W, W) {
+    let (lo, hi) = ord(sqrt_ratio_at_tick(tl), sqrt_ratio_at_tick(tu));
+    if sp <= lo {
+        (amount0(lo, hi, l), W::ZERO)
+    } else if sp < hi {
+        (amount0(sp, hi, l), amount1(lo, sp, l))
+    } else {
+        (W::ZERO, amount1(lo, hi, l))
+    }
+}
+/// The other token's amount for a deposit of `amount` on `side`, at the price and range.
+fn add_amounts(sp: W, tl: i32, tu: i32, side: u8, amount: W) -> (W, W) {
+    let (lo, hi) = ord(sqrt_ratio_at_tick(tl), sqrt_ratio_at_tick(tu));
+    if sp <= lo {
+        return (if side == 0 { amount } else { W::ZERO }, W::ZERO);
+    }
+    if sp >= hi {
+        return (W::ZERO, if side == 1 { amount } else { W::ZERO });
+    }
+    if side == 0 {
+        let l = liq0(sp, hi, amount);
+        (amount, amount1(lo, sp, l))
+    } else {
+        let l = liq1(lo, sp, amount);
+        (amount0(sp, hi, l), amount)
+    }
+}
+/// Minimums that hold when the price moves by the slippage either way (removeMinimums / addMinimums).
+fn add_minimums(sp: W, tl: i32, tu: i32, a0: W, a1: W, bps: u32) -> (W, W) {
+    let l = liq_for(sp, tl, tu, a0, a1);
+    let f = |x: f64| W::from((x.sqrt() * 1e9).floor() as u128);
+    let scale = W::from(1_000_000_000u64);
+    let up = sp * f(1.0 + bps as f64 / 10_000.0) / scale;
+    let down = sp * f(1.0 - bps as f64 / 10_000.0) / scale;
+    let m0 = amounts_for(up, tl, tu, l).0;
+    let m1 = amounts_for(down, tl, tu, l).1;
+    (m0.min(a0), m1.min(a1))
+}
+fn usable(tick: i32, spacing: i32) -> i32 {
+    let r = ((tick as f64) / spacing as f64).round() as i32 * spacing;
+    if r < MIN_TICK { r + spacing } else if r > MAX_TICK { r - spacing } else { r }
+}
+fn range_ticks(tick: i32, spacing: i32, pct: Option<f64>) -> (i32, i32) {
+    let Some(pct) = pct else { return (usable(MIN_TICK, spacing), usable(MAX_TICK, spacing)) };
+    let ln = 1.0001f64.ln();
+    let lower = usable(tick + ((1.0 - pct / 100.0).ln() / ln).round() as i32, spacing);
+    let mut upper = usable(tick + ((1.0 + pct / 100.0).ln() / ln).round() as i32, spacing);
+    if upper <= lower {
+        upper = lower + spacing;
+    }
+    (lower, upper)
+}
+
+fn pad_w(x: W) -> String {
+    format!("{x:064x}")
+}
+fn pad_i(t: i32) -> String {
+    if t < 0 { format!("{}{:016x}", "f".repeat(48), t as i64 as u64) } else { format!("{:064x}", t) }
+}
+fn w_word(b: &[u8], i: usize) -> Option<W> {
+    b.get(i * 32..i * 32 + 32).map(|x| W::from_be_slice(x))
+}
+fn i_word(b: &[u8], i: usize) -> Option<i32> {
+    b.get(i * 32 + 24..i * 32 + 32).map(|x| i64::from_be_bytes(x.try_into().unwrap()) as i32)
+}
+fn a_word(b: &[u8], i: usize) -> Option<String> {
+    b.get(i * 32 + 12..i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))
+}
+fn sel_hex(sig: &str) -> String {
+    crate::launchpads::selector(sig)
+}
+fn bytes(hex: &str) -> Vec<u8> {
+    crate::launchpads::unhex(hex)
+}
+/// Raw units for a decimal amount ("1.5" with 6 decimals = 1500000), exact.
+fn parse_w(amount: &str, dec: u32) -> Option<W> {
+    let a = amount.trim();
+    let (i, f) = a.split_once('.').unwrap_or((a, ""));
+    if i.is_empty() && f.is_empty() || !i.chars().chain(f.chars()).all(|c| c.is_ascii_digit()) || f.len() > dec as usize {
+        return None;
+    }
+    let digits = format!("{i}{f:0<width$}", width = dec as usize);
+    W::from_str_radix(if digits.trim_start_matches('0').is_empty() { "0" } else { digits.trim_start_matches('0') }, 10).ok()
+}
+fn fmt_w(x: W, dec: u32) -> String {
+    let s = x.to_string();
+    let d = dec as usize;
+    let s = if s.len() <= d { format!("{}{s}", "0".repeat(d - s.len() + 1)) } else { s };
+    let (i, f) = s.split_at(s.len() - d);
+    let f = f.trim_end_matches('0');
+    if f.is_empty() { i.to_string() } else { format!("{i}.{f}") }
+}
+
+pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let http = ctx.http;
+    let id = opt_str(a, "pool")?.ok_or_else(|| bad("pool is required"))?;
+    let chain_arg = opt_str(a, "chain")?;
+    let p = crate::pools::find_pool(&ctx.snap.pools, chain_arg.as_deref(), &id).ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
+    let wallet = wallet_arg(a)?;
+    let token_arg = opt_str(a, "token")?.ok_or_else(|| bad("token is required: which of the pool's two tokens the amount is in"))?;
+    let amount_arg = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
+    let chain = pool_chain_id(p).ok_or_else(|| ToolError("BTB does not know this pool's chain.".into()))?;
+    let cands = lp_candidates(p);
+    if cands.is_empty() {
+        return Err(ToolError(format!("BTB cannot build a deposit for {} on {} yet (Uniswap V4 and Algebra pools are not built here).", p.dex.as_deref().unwrap_or(&p.project), p.chain)));
+    }
+
+    // The pool contract: its own address, or the factory's pool for the pair and fee (pools listed by DefiLlama id).
+    let is_addr = |s: &str| s.len() == 42 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit());
+    let (pool, dep) = if is_addr(&p.id) {
+        let pool = p.id.to_lowercase();
+        let r = crate::positions::mc(http, chain, &[(pool.clone(), bytes(&sel_hex("factory()")))]).await;
+        let factory = r.first().cloned().flatten().and_then(|b| a_word(&b, 0)).unwrap_or_default();
+        let dep = lp_deployments().iter().find(|d| d.chain == chain && d.factory == factory && d.layout != Layout::Algebra).cloned().or_else(|| cands.first().cloned());
+        (pool, dep.ok_or_else(|| ToolError("No position manager BTB knows belongs to this pool's factory.".into()))?)
+    } else {
+        let dep = cands.iter().find(|d| d.layout == Layout::V3).cloned().ok_or_else(|| ToolError("This pool has no on chain address in BTB's data, and its DEX keys pools by tick spacing. Open it by its pool address.".into()))?;
+        let t = p.tokens();
+        let fee = p.fee_tier.map(|f| f.round() as u32).ok_or_else(|| ToolError("BTB does not know this pool's fee tier.".into()))?;
+        let data = format!("{}{}{}{:064x}", sel_hex("getPool(address,address,uint24)"), pad_addr(&t[0]), pad_addr(&t[1]), fee);
+        let r = crate::positions::mc(http, chain, &[(dep.factory.clone(), bytes(&data))]).await;
+        let pool = r.first().cloned().flatten().and_then(|b| a_word(&b, 0)).filter(|x| x != "0x0000000000000000000000000000000000000000").ok_or_else(|| ToolError(format!("{} has no pool for this pair at a {}% fee.", dep.label, fee as f64 / 10_000.0)))?;
+        (pool, dep)
+    };
+
+    // Pool state.
+    let mut reads = vec![
+        (pool.clone(), bytes(&sel_hex("token0()"))),
+        (pool.clone(), bytes(&sel_hex("token1()"))),
+        (pool.clone(), bytes(&sel_hex("slot0()"))),
+        (pool.clone(), bytes(&sel_hex("tickSpacing()"))),
+    ];
+    if dep.layout == Layout::V3 {
+        reads.push((pool.clone(), bytes(&sel_hex("fee()"))));
+    }
+    let r = crate::positions::mc(http, chain, &reads).await;
+    let g = |i: usize| r.get(i).cloned().flatten();
+    let (Some(t0), Some(t1), Some(s0), Some(sp_raw)) = (g(0).and_then(|b| a_word(&b, 0)), g(1).and_then(|b| a_word(&b, 0)), g(2), g(3).and_then(|b| i_word(&b, 0))) else {
+        return Err(ToolError("Could not read the pool on chain. Try again in a moment.".into()));
+    };
+    let sqrt_price = w_word(&s0, 0).unwrap_or(W::ZERO);
+    let tick = i_word(&s0, 1).unwrap_or(0);
+    if sqrt_price.is_zero() || sp_raw <= 0 {
+        return Err(ToolError("This pool has no price yet.".into()));
+    }
+    let fee = if dep.layout == Layout::V3 { g(4).and_then(|b| i_word(&b, 0)).unwrap_or(0) } else { 0 };
+
+    // Both tokens: symbol, decimals, the wallet's balance and what it already allows the position manager.
+    let mut tr = Vec::new();
+    for t in [&t0, &t1] {
+        tr.push((t.clone(), bytes(&sel_hex("symbol()"))));
+        tr.push((t.clone(), bytes(&sel_hex("decimals()"))));
+        tr.push((t.clone(), bytes(&format!("{}{}", sel_hex("balanceOf(address)"), pad_addr(&wallet)))));
+        tr.push((t.clone(), bytes(&format!("{}{}{}", sel_hex("allowance(address,address)"), pad_addr(&wallet), pad_addr(&dep.npm)))));
+    }
+    let tr = crate::positions::mc(http, chain, &tr).await;
+    let info = |k: usize| {
+        let b = |j: usize| tr.get(k * 4 + j).cloned().flatten();
+        let sym = b(0).and_then(|x| { let h: String = x.iter().map(|y| format!("{y:02x}")).collect(); crate::swap::decode_string(&format!("0x{h}")) }).unwrap_or_else(|| "?".into());
+        let dec = b(1).and_then(|x| i_word(&x, 0)).filter(|d| (0..=36).contains(d)).unwrap_or(18) as u32;
+        (sym, dec, b(2).and_then(|x| w_word(&x, 0)).unwrap_or(W::ZERO), b(3).and_then(|x| w_word(&x, 0)).unwrap_or(W::ZERO))
+    };
+    let (sym0, dec0, bal0, allow0) = info(0);
+    let (sym1, dec1, bal1, allow1) = info(1);
+    let want = token_arg.trim().to_lowercase();
+    // The symbol BTB's pool data shows counts too ("USDT" for a token whose contract now says "USDT0").
+    let listed: Vec<String> = p.pair.split('-').map(|x| x.trim().to_lowercase()).collect();
+    let listed_for = |addr: &str| p.tokens().iter().position(|t| t.to_lowercase() == addr).and_then(|i| listed.get(i).cloned()).unwrap_or_default();
+    let side: u8 = if want == t0 || want == sym0.to_lowercase() || want == listed_for(&t0) { 0 } else if want == t1 || want == sym1.to_lowercase() || want == listed_for(&t1) { 1 } else {
+        return Err(ToolError(format!("token must be {sym0} ({t0}) or {sym1} ({t1}).")));
+    };
+    let amount = parse_w(&amount_arg, if side == 0 { dec0 } else { dec1 }).filter(|x| !x.is_zero()).ok_or_else(|| bad("amount must be a plain number above zero, e.g. \"100\" or \"0.5\""))?;
+    let pct = match a.get("rangePct") {
+        Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
+        None => Some(5.0),
+    };
+    let (tl, tu) = range_ticks(tick, sp_raw, pct);
+    let (amt0, amt1) = add_amounts(sqrt_price, tl, tu, side, amount);
+    if amt0.is_zero() && amt1.is_zero() {
+        return Err(ToolError("The range is entirely on the other side of the price: deposit the other token instead.".into()));
+    }
+    let bps = a.get("slippageBps").and_then(|v| v.as_u64()).map(|b| b.clamp(1, 3000) as u32).unwrap_or(if chain == 4663 { 500 } else { 50 });
+    let (min0, min1) = add_minimums(sqrt_price, tl, tu, amt0, amt1, bps);
+    let deadline = chrono::Utc::now().timestamp() as u128 + 1200;
+
+    // Mint, in the position manager's own layout.
+    let head = format!("{}{}", pad_addr(&t0), pad_addr(&t1));
+    let tail = format!("{}{}{}{}{}{}{}{}", pad_i(tl), pad_i(tu), pad_w(amt0), pad_w(amt1), pad_w(min0), pad_w(min1), pad_addr(&wallet), pad_u(deadline));
+    let mint = match dep.layout {
+        Layout::V3 => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(fee)),
+        Layout::Slip => format!("0x{}{head}{}{tail}{}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))"), pad_i(sp_raw), pad_u(0)),
+        Layout::Compact => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(sp_raw)),
+        Layout::Algebra => return Err(ToolError("Algebra pools are not built here yet.".into())),
+    }.replace("0x0x", "0x");
+    let range_label = match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) };
+    let mut calls = Vec::new();
+    for (tok, sym, dec, need, allow) in [(&t0, &sym0, dec0, amt0, allow0), (&t1, &sym1, dec1, amt1, allow1)] {
+        if !need.is_zero() && allow < need {
+            calls.push(Call { to: tok.clone(), data: format!("0x095ea7b3{}{}", pad_addr(&dep.npm), pad_w(need)), value: 0, gas: None, label: format!("Approve exactly {} {sym} for the {} position manager", fmt_w(need, dec), dep.label) });
+        }
+    }
+    calls.push(Call { to: dep.npm.clone(), data: mint.clone(), value: 0, gas: None, label: format!("Open the {} position ({range_label})", p.pair) });
+    let short: Vec<&str> = [(bal0 < amt0).then_some(sym0.as_str()), (bal1 < amt1).then_some(sym1.as_str())].into_iter().flatten().collect();
+    let sim = if !short.is_empty() {
+        json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap).", short.join(" and ")) })
+    } else {
+        simulate(http, chain, &wallet, &dep.npm, &mint, 0, (calls.len() > 1).then_some("The approvals must be confirmed first; the deposit is checked again when it is sent.")).await
+    };
+    let n = calls.len();
+    let mut deposit = Map::new();
+    deposit.insert(sym0.clone(), json!({ "address": t0, "amount": fmt_w(amt0, dec0), "walletBalance": fmt_w(bal0, dec0) }));
+    deposit.insert(sym1.clone(), json!({ "address": t1, "amount": fmt_w(amt1, dec1), "walletBalance": fmt_w(bal1, dec1) }));
+    let r = json!({
+        "pool": format!("{}:{}", p.chain.to_lowercase().replace(' ', ""), p.id), "poolAddress": pool, "pair": p.pair, "dex": dep.label, "chainId": chain, "wallet": wallet,
+        "deposit": deposit,
+        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
+        "slippageBps": bps, "missingTokens": short, "simulation": sim, "transactions": tx_out(&calls, chain, &wallet), "expiresInSeconds": 1200,
+        "afterwards": "The position NFT goes to the wallet. Turn on auto-management (auto_manage_setup) to keep it in range.",
+        "notes": [
+            "Sign and send the transactions in step order from the wallet; wait for each to confirm.",
+            "Native ETH is not used: deposit the wrapped token (WETH). The mint deadline is 20 minutes.",
+            "Concentrated ranges earn more but leave the range when price moves; impermanent loss applies to non-stable pairs.",
+            "Nothing was signed or sent. Not financial advice.",
+        ],
+    });
+    let title = format!("Add liquidity to {}", p.pair);
+    let sims = last_sim(n, &r["simulation"]);
+    Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }

@@ -32,8 +32,8 @@ fn chain_name(id: i64) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Layout {
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Layout {
     /// Uniswap V3 and forks: fee at field 4, ticks() fee growth outside at fields 2-3.
     V3,
     /// Slipstream (Aerodrome, Aero, UP): tickSpacing at field 4, pools keyed by spacing, fee growth at 3-4.
@@ -44,17 +44,17 @@ enum Layout {
     Algebra,
 }
 
-struct Dex {
-    chain: i64,
-    label: &'static str,
-    protocol: &'static str,
-    npm: &'static str,
-    factory: &'static str,
-    layout: Layout,
+pub(crate) struct Dex {
+    pub(crate) chain: i64,
+    pub(crate) label: &'static str,
+    pub(crate) protocol: &'static str,
+    pub(crate) npm: &'static str,
+    pub(crate) factory: &'static str,
+    pub(crate) layout: Layout,
 }
 
 /// The same deployments src/protocols/lpChains.ts reads, generated from it on 2026-11-28 (full addresses, not typed).
-const DEXES: &[Dex] = &[
+pub(crate) const DEXES: &[Dex] = &[
     // Elysium (Kinetiq, chain 99901): Aero's position manager at its usual address, "Slipstream V3 Deposit", factory
     // read from it on chain 2026-11-28 (not in Aero's public deployment files).
     Dex { chain: 99901, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xefd7a089d3057f05189b05f74ffcf30610c42891", layout: Layout::Slip },

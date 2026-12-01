@@ -241,13 +241,19 @@ pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, tok
         }
         None => return Err(format!("No token \"{q}\" listed on {}. Pass its contract address.", chain_name(chain))),
     };
-    let raw = if t.address == "0x0000000000000000000000000000000000000000" {
-        hex_u128(&rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])).await?)
-    } else {
-        let data = calldata("balanceOf(address)", &[T::Addr(wallet.into())]);
-        hex_u128(&rpc(http, chain, "eth_call", json!([{ "to": t.address, "data": data }, "latest"])).await?)
+    // The balance and the price are read at the same time.
+    let read = async {
+        if t.address == "0x0000000000000000000000000000000000000000" {
+            rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])).await.map(|v| hex_u128(&v))
+        } else {
+            let data = calldata("balanceOf(address)", &[T::Addr(wallet.into())]);
+            rpc(http, chain, "eth_call", json!([{ "to": t.address, "data": data }, "latest"])).await.map(|v| hex_u128(&v))
+        }
     };
-    let price = crate::portfolio::prices(http, &[(chain, wrapped_for_price(chain, &t.address))]).await.get(&(chain, wrapped_for_price(chain, &t.address))).copied().or(t.price);
+    let px_key = (chain, wrapped_for_price(chain, &t.address));
+    let (raw, px) = futures::join!(read, crate::portfolio::prices(http, std::slice::from_ref(&px_key)));
+    let raw = raw?;
+    let price = px.get(&px_key).copied().or(t.price);
     let t = Tok { price, ..t };
     let bal = units(raw, t.decimals);
     let usd = t.price.map(|p| ((bal.parse::<f64>().unwrap_or(0.0) * p) * 100.0).round() / 100.0);

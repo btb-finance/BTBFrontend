@@ -37,7 +37,27 @@ pub fn format_units(raw: &str, decimals: usize) -> String {
     if frac.is_empty() { int.to_string() } else { format!("{int}.{frac}") }
 }
 
+/// quick_token_check, kept 10 minutes per token: contract powers and taxes rarely change that fast, and GoPlus is
+/// the slowest part of a pool page.
 pub async fn quick_token_check(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (std::time::Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
+    let key = format!("{}|{}", opt_str(a, "chain")?.unwrap_or_default().to_lowercase(), opt_str(a, "token")?.unwrap_or_default().to_lowercase());
+    if let Some((at, v)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_mins(10) {
+        return Ok(v.clone());
+    }
+    let v = quick_token_check_uncached(a, http).await?;
+    // Only real answers are kept; a failed lookup is asked again next time.
+    if v["checked"] == true {
+        let mut c = CACHE.lock().unwrap();
+        if c.len() > 20_000 {
+            c.retain(|_, (at, _)| at.elapsed() < Duration::from_mins(10));
+        }
+        c.insert(key, (std::time::Instant::now(), v.clone()));
+    }
+    Ok(v)
+}
+
+async fn quick_token_check_uncached(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
     let chain = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let token = opt_str(a, "token")?.ok_or_else(|| bad("token is required"))?;
     let chain_id = token_chain_id(&chain).ok_or_else(|| ToolError(format!("Unknown chain \"{chain}\".")))?;

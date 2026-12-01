@@ -60,6 +60,11 @@ fn chain(id: i64) -> Option<(&'static str, Option<&'static str>, &'static str)> 
 
 /// The public RPC for a chain.
 /// The gas coin's symbol on a chain (ETH, BNB, POL, ...).
+/// The block explorer for a chain, when there is one.
+pub fn explorer(id: i64) -> Option<&'static str> {
+    chain(id).and_then(|c| c.1)
+}
+
 pub fn native_symbol(id: i64) -> Option<&'static str> {
     chain(id).map(|c| c.2)
 }
