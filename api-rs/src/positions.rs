@@ -89,6 +89,11 @@ struct V4 {
     state_view: &'static str,
     deploy_block: u64,
 }
+/// (PositionManager, StateView) of Uniswap V4 on a chain.
+pub(crate) fn v4_of(chain: i64) -> Option<(&'static str, &'static str)> {
+    V4S.iter().find(|v| v.chain == chain).map(|v| (v.posm, v.state_view))
+}
+
 const V4S: &[V4] = &[
     // Unichain: PositionManager and StateView, both pointing at PoolManager 0x1f98...0004 (checked 2026-11-28).
     V4 { chain: 130, posm: "0x4529A01c7A0410167c5740C487A8DE60232617bf", state_view: "0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2", deploy_block: 0 },
@@ -175,11 +180,18 @@ fn uw(x: u128) -> [u8; 32] {
 /// Many reads on one chain: Multicall3 aggregate3 in batches of 300, each answer the raw return bytes (None when
 /// that call failed). Goes through the RPC pool.
 pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
+    mc_at(http, chain, calls, None).await
+}
+
+/// mc as of a past block (hex number), for reading history; "latest" when None.
+pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
+    let tag = block.map(|b| format!("0x{b:x}")).unwrap_or_else(|| "latest".into());
+    let tag = &tag;
     let mut out = vec![None; calls.len()];
     let chunks: Vec<(usize, &[(String, Vec<u8>)])> = calls.chunks(300).enumerate().map(|(i, c)| (i * 300, c)).collect();
     let res = join_all(chunks.iter().map(|(_, c)| async move {
         let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(c.iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, "latest"] });
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, tag] });
         // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
         // twice, through the pool, which also moves to another node.
         for attempt in 0..3u64 {

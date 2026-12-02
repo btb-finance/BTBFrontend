@@ -14,6 +14,8 @@ COPY Cargo.toml Cargo.lock* ./
 COPY src ./src
 # The protocol registry, compiled into the binary (written by scripts/registry.mjs index).
 COPY data ./data
+# The BTB logo, compiled into the binary (served at /logo.png, /favicon.png, /logo-512.png).
+COPY assets ./assets
 RUN cargo build --release --locked || cargo build --release
 
 FROM debian:bookworm-slim

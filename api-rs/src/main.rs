@@ -32,13 +32,16 @@ mod lite;
 mod merkl;
 mod liquidity;
 mod pendle;
+mod persist;
 mod pools;
 mod rangesim;
+mod rangeyield;
 mod rates;
 mod registry;
 mod snapshot;
 mod store;
 mod rwa;
+mod safe;
 mod signlink;
 mod sim;
 mod stats;
@@ -167,12 +170,42 @@ async fn run() {
         // The Discover pool pipeline moving off Convex, in shadow (src/poolsync.rs): built hourly, compared, not served.
         let (h, cv) = (http.clone(), app.convex.clone());
         indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
-        indexers::every("poolsync", Duration::from_hours(6), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
+        // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
+        indexers::every("poolsync", Duration::from_hours(3), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
+        // Measured ±5% range APRs (src/rangeyield.rs), daily, on the pipeline's pools once they exist.
+        {
+            let h = http.clone();
+            tokio::spawn(async move {
+                loop {
+                    let rows = poolsync::rows().map(|(_, r)| r).or_else(|| persist::load::<Vec<Value>>("pools"));
+                    match rows {
+                        Some(rows) if !rows.is_empty() => {
+                            let n = rangeyield::refresh(&h, &rows).await;
+                            tracing::info!(measured = n, "range yields done");
+                            tokio::time::sleep(Duration::from_hours(24)).await;
+                        }
+                        _ => tokio::time::sleep(Duration::from_mins(2)).await,
+                    }
+                }
+            });
+        }
     }
 
     let router = web::routes(rest_routes(Router::new()))
         .route("/health", get(health))
         .route("/api/v1/pools/shadow", get(pools_shadow))
+        .route("/api/v1/discover/index", get(|h: HeaderMap| async move {
+            match poolsync::discover_index(&base_url(&h)) {
+                Some(v) => (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "public, max-age=60"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
+                None => rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool list is being built. Retry in a minute."),
+            }
+        }))
+        .route("/api/v1/discover/chain/{chain}", get(|Path(c): Path<String>| async move {
+            match poolsync::discover_chain_file(&c) {
+                Some(b) => (StatusCode::OK, [("content-type", "application/octet-stream"), ("cache-control", "public, max-age=3600"), ("access-control-allow-origin", "*")], b).into_response(),
+                None => rest_error(StatusCode::NOT_FOUND, "not_found", "No pool file for that chain."),
+            }
+        }))
         .route("/api/v1/pools/built", get(pools_built))
         .route("/api/mcp", post(mcp).get(mcp_get))
         .route("/api/v1", get(api_index))
@@ -187,6 +220,10 @@ async fn run() {
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
+        .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
+        .route("/api/v1/safe/propose", post(safe::http_propose))
+        .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
+        .route("/manifest.json", get(|| async { (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], json!({ "name": "BTB Finance", "description": "Sign BTB transactions from your Safe: swaps, deposits, loans and more, prepared by your AI and checked before you sign.", "iconPath": "logo.png" }).to_string()) }))
         .route("/api/v1/sign-status/{id}", get(sign_read))
         .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
@@ -814,13 +851,14 @@ async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
     let id = v["id"].as_str().unwrap_or("");
     let hash = v["hash"].as_str().unwrap_or("");
     let step = v["step"].as_u64().unwrap_or(0) as u32;
+    let is_safe = v["safe"] == true;
     let hex = |s: &str, n: usize| s.len() == n + 2 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit());
     // EVM hashes are 0x + 64 hex; Solana signatures are base58 of 64 bytes (kept as they are: base58 is case sensitive).
     let solana_sig = bs58::decode(hash).into_vec().map(|b| b.len() == 64).unwrap_or(false);
-    if !(16..=64).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_hexdigit()) || !(hex(hash, 64) || solana_sig) || !(1..=10).contains(&step) {
+    if !(16..=64).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_hexdigit()) || !(hex(hash, 64) || solana_sig) || !(if is_safe { 0..=10 } else { 1..=10 }).contains(&step) {
         return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {id, step (1-10), hash (0x + 64 hex, or a Solana signature)}.");
     }
-    let hash = if solana_sig { hash.to_string() } else { hash.to_lowercase() };
+    let hash = if solana_sig { hash.to_string() } else if is_safe { format!("safe:{}", hash.to_lowercase()) } else { hash.to_lowercase() };
     let now = chrono::Utc::now().timestamp();
     if let Ok(mut m) = app.signed.lock() {
         m.retain(|_, steps| steps.iter().any(|s| now - s.2 < 86_400));
@@ -833,6 +871,29 @@ async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
         steps.sort_by_key(|s| s.0);
     }
     json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))
+}
+
+/// GET /api/v1/sign/fresh/{token}/{step}: a swap step rebuilt at the current price just before it is signed (quotes
+/// go stale in a minute or two); other steps come back as they are.
+async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, usize)>) -> Response {
+    let plan = match signlink::open(&token) {
+        signlink::Opened::Ok(p) => p,
+        _ => return rest_error(StatusCode::BAD_REQUEST, "invalid_link", "Not a valid sign link."),
+    };
+    let Some(st) = plan["steps"].get(step.saturating_sub(1)) else { return rest_error(StatusCode::NOT_FOUND, "not_found", "No such step.") };
+    let Some(sw) = st["swap"].as_object() else { return json_response(StatusCode::OK, &json!({ "to": st["to"], "data": st["data"], "value": st["value"], "fresh": false })) };
+    let mut a = Map::new();
+    for k in ["chainId", "tokenIn", "tokenOut", "amount", "slippageBps"] {
+        if let Some(v) = sw.get(k) { a.insert(if k == "chainId" { "chain".into() } else { k.into() }, if k == "chainId" { json!(v.to_string()) } else { v.clone() }); }
+    }
+    a.insert("wallet".into(), plan["wallet"].clone());
+    match run_tool_now(&app, "build_swap", &a).await {
+        Ok(v) => {
+            let last = v["transactions"].as_array().and_then(|t| t.last()).cloned().unwrap_or(Value::Null);
+            json_response(StatusCode::OK, &json!({ "to": last["to"], "data": last["data"], "value": last["value"], "fresh": true, "quote": v["quote"] }))
+        }
+        Err(tools::ToolError(e)) => rest_error(StatusCode::BAD_REQUEST, "rebuild_failed", &e),
+    }
 }
 
 async fn sign_read(State(app): State<App>, Path(id): Path<String>) -> Response {

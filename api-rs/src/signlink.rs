@@ -1,4 +1,4 @@
-//! Sign links, in the same format as src/lib/signLink.ts so links made here open on btb.finance/sign and the other
+//! Sign links (opened on this server's /sign page), in the same format as src/lib/signLink.ts so old links keep working and the other
 //! way round: the plan as gzip JSON in base64url, sealed with HMAC-SHA256 under sha256("btb-sign-link:" + secret).
 //! Also sign_status: which steps of a link were signed, each checked on chain.
 
@@ -19,9 +19,21 @@ fn key() -> Option<[u8; 32]> {
 
 /// The sign page for a sign link on this server's web app: /sign/{plan}.{sig} (PUBLIC_URL, default the Flux address).
 pub fn web_link(sign_link: &str) -> Option<String> {
-    let token = sign_link.split_once('#')?.1;
-    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://btbmcp.app.runonflux.io".into());
-    Some(format!("{}/sign/{token}", base.trim_end_matches('/')))
+    Some(page_url(token_of(sign_link)))
+}
+
+/// Where sign links open: this server's sign page (PUBLIC_URL, default mcp.btb.finance).
+pub fn page_url(token: &str) -> String {
+    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into());
+    format!("{}/sign/{token}", base.trim_end_matches('/'))
+}
+
+/// The sealed token in any form of link: .../sign/{token}, ...#{token}, or the token itself.
+pub fn token_of(link: &str) -> &str {
+    let l = link.trim();
+    let l = l.split_once('#').map(|x| x.1).unwrap_or(l);
+    let l = l.rsplit_once("/sign/").map(|x| x.1).unwrap_or(l);
+    l.split(['?', '&']).next().unwrap_or(l)
 }
 
 fn mac(k: &[u8; 32], body: &str) -> String {
@@ -30,8 +42,27 @@ fn mac(k: &[u8; 32], body: &str) -> String {
     B64.encode(m.finalize().into_bytes())
 }
 
-/// A btb.finance/sign link for these steps and its id, or None when this server has no secret.
-pub fn seal(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>) -> Option<(String, String)> {
+/// What the person pays BTB and others for this, in words, from a build result.
+fn fee_line(r: &Value) -> Option<String> {
+    let q = &r["quote"];
+    if let Some(p) = q["btbFeePct"].as_f64() {
+        let mut s = if p > 0.0 { format!("{}% BTB fee, already taken from what you get", crate::pools::num_text(p)) } else { "No BTB fee".to_string() };
+        if let Some(f) = q["feesUsd"].as_f64().filter(|f| *f > 0.0) {
+            s.push_str(&format!("; bridge fees about ${}", crate::pools::num_text((f * 100.0).round() / 100.0)));
+        }
+        if let Some(m) = q["minReceived"].as_str().or(q["receiveAtLeast"].as_str()) {
+            s.push_str(&format!("; at least {m} guaranteed{}", q["symbolOut"].as_str().map(|x| format!(" {x}")).unwrap_or_default()));
+        }
+        return Some(s);
+    }
+    if let Some(f) = r["fee"].as_str() {
+        return Some(format!("{f} kept by the contract"));
+    }
+    r["btbFee"].as_str().map(String::from)
+}
+
+/// A sign link (this server's /sign page) for these steps and its id, or None when this server has no secret.
+pub fn seal_with_fee(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>, fee: Option<&str>) -> Option<(String, String)> {
     let k = key()?;
     if steps.is_empty() {
         return None;
@@ -41,12 +72,15 @@ pub fn seal(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>) -> Opti
     let id: String = idb.iter().map(|b| format!("{b:02x}")).collect();
     let exp = chrono::Utc::now().timestamp_millis() + TTL_MS;
     // Same field order as the TypeScript plan: v, title, chainId, wallet, steps, exp, id.
-    let plan = json!({ "v": 1, "title": title, "chainId": chain_id, "wallet": wallet, "steps": steps, "exp": exp, "id": id });
+    let mut plan = json!({ "v": 1, "title": title, "chainId": chain_id, "wallet": wallet, "steps": steps, "exp": exp, "id": id });
+    if let Some(f) = fee {
+        plan["fee"] = json!(f);
+    }
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
     gz.write_all(serde_json::to_string(&plan).ok()?.as_bytes()).ok()?;
     let body = B64.encode(gz.finish().ok()?);
     let sig = mac(&k, &body);
-    Some((format!("https://btb.finance/sign#{body}.{sig}"), id))
+    Some((page_url(&format!("{body}.{sig}")), id))
 }
 
 /// A Solana sign link: each step names the BTB tool and arguments the page calls to build a fresh transaction when
@@ -62,7 +96,7 @@ pub fn seal_solana(title: &str, wallet: &str, steps: Vec<Value>) -> Option<(Stri
     gz.write_all(serde_json::to_string(&plan).ok()?.as_bytes()).ok()?;
     let body = B64.encode(gz.finish().ok()?);
     let sig = mac(&k, &body);
-    Some((format!("https://btb.finance/sign#{body}.{sig}"), id))
+    Some((page_url(&format!("{body}.{sig}")), id))
 }
 
 /// Adds signLink to a Solana build result: one step that rebuilds with `tool` and `args` at signing time.
@@ -71,7 +105,7 @@ pub fn with_solana_sign_link(mut r: Value, title: &str, wallet: &str, label: &st
     if let Some((url, _)) = seal_solana(title, wallet, vec![step]) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
-        r["signLinkNote"] = json!("For a person: give them this link. It opens btb.finance, where they connect a Solana wallet (Phantom, Solflare, Backpack), and it builds a fresh transaction when they sign. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you whether it confirmed.");
+        r["signLinkNote"] = json!("For a person: give them this link. It opens BTB's sign page, where they connect a Solana wallet (Phantom, Solflare, Backpack), and it builds a fresh transaction when they sign. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you whether it confirmed.");
     }
     r
 }
@@ -85,7 +119,7 @@ pub enum Opened {
 /// The plan inside a link (expired ones too: sign_status checks what was signed after the fact).
 pub fn open(link: &str) -> Opened {
     let Some(k) = key() else { return Opened::Unavailable };
-    let token = link.split_once('#').map(|x| x.1).unwrap_or(link).trim();
+    let token = token_of(link);
     let Some((body, sig)) = token.split_once('.') else { return Opened::Invalid };
     if body.is_empty() || body.len() > 60_000 {
         return Opened::Invalid;
@@ -150,10 +184,12 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
         r["signLinkWithheld"] = json!(format!("No sign link: the dry run of \"{}\" fails ({why}). Fix that first (balance, collateral, debt, amount) and build again.", bad["label"].as_str().unwrap_or("this step")));
         return r;
     }
-    if let Some((url, _id)) = seal(title, chain_id, wallet, steps) {
+    // The fee line the sign page shows, from what the builder reported.
+    let fee = fee_line(&r);
+    if let Some((url, _id)) = seal_with_fee(title, chain_id, wallet, steps, fee.as_deref()) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
-        r["signLinkNote"] = json!("For a person: give them this link. It opens btb.finance with these steps to sign in their own wallet, in order. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you what they signed; no need to ask them for hashes.");
+        r["signLinkNote"] = json!("For a person: give them this link. It opens BTB's sign page with these steps to sign in their own wallet, in order, each dry run again when it opens. Valid 15 minutes, only for this wallet; a Safe (multisig) can queue it in the Safe and sign later. Afterwards, sign_status with this link tells you what they signed; no need to ask them for hashes.");
     }
     r
 }
@@ -175,10 +211,19 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
     let wallet = plan["wallet"].as_str().unwrap_or("").to_lowercase();
     let chain_id = plan["chainId"].as_i64().unwrap_or(0);
     let solana = plan["vm"] == json!("solana");
+    // A Safe transaction (step 0: the whole link as one batch, or one per step): followed in the Safe's queue.
+    let safe_all = reported.iter().find(|r| r.0 == 0 && r.1.starts_with("safe:")).map(|r| r.1.trim_start_matches("safe:").to_string());
     let mut steps = Vec::new();
     for (i, s) in plan["steps"].as_array().cloned().unwrap_or_default().iter().enumerate() {
         let n = (i + 1) as u32;
         let label = s["label"].clone();
+        let safe_hash = safe_all.clone().or_else(|| reported.iter().find(|r| r.0 == n && r.1.starts_with("safe:")).map(|r| r.1.trim_start_matches("safe:").to_string()));
+        if let Some(h) = safe_hash {
+            let st = crate::safe::status(http, chain_id, &h).await;
+            let status = match st["status"].as_str() { Some("executed") => "confirmed", Some(x) => x, None => "unknown" };
+            steps.push(json!({ "step": n, "label": label, "status": status, "safe": st, "hash": st["transactionHash"], "link": st["link"] }));
+            continue;
+        }
         let Some(hash) = reported.iter().find(|r| r.0 == n).map(|r| r.1.clone()) else {
             steps.push(json!({ "step": n, "label": label, "status": "not_signed_yet" }));
             continue;
@@ -214,11 +259,12 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
         }
     }
     let done = steps.iter().all(|s| s["status"] == "confirmed");
+    let queued = steps.iter().any(|s| matches!(s["status"].as_str(), Some("queued" | "ready_to_execute")));
     let failed = steps.iter().any(|s| s["status"] == "failed");
     Ok(json!({
         "title": plan["title"], "wallet": plan["wallet"], "chainId": plan["chainId"], "done": done, "steps": steps,
         "linkExpired": chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0),
-        "next": if done { "All steps confirmed." } else if failed { "A step failed on chain: rebuild it and check the dry run." } else { "Not finished yet: the person can keep signing from the same link while it is valid." },
+        "next": if done { "All steps confirmed." } else if queued { "Queued in the Safe: it runs once enough owners sign and someone executes it. Check again later." } else if failed { "A step failed on chain: rebuild it and check the dry run." } else { "Not finished yet: the person can keep signing from the same link while it is valid." },
     }))
 }
 
@@ -226,7 +272,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "sign_status",
         "title": "What was signed from a sign link",
-        "description": "After giving a person a btb.finance/sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
+        "description": "After giving a person a sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved. For a Safe (multisig) it follows the Safe transaction: queued (k of n owners signed), ready_to_execute, then confirmed with the hash. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
         "inputSchema": { "type": "object", "properties": { "signLink": { "type": "string", "description": "The signLink a build tool returned." } }, "required": ["signLink"] },
         "annotations": read,
     })]

@@ -103,10 +103,54 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
     Ok(Snapshot { pools, updated_at: index.updated_at, chains })
 }
 
-/// Loads now, then every `every`; a failed refresh keeps the last good snapshot.
+/// A snapshot from rows the Rust pool pipeline built (poolsync.rs), the same shape Convex's chain files hold.
+pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
+    let mut by_key: IndexMap<String, Pool> = IndexMap::new();
+    for r in rows {
+        let Ok(p) = serde_json::from_value::<Pool>(r.clone()) else { continue };
+        let k = pool_key(&p);
+        match by_key.get(&k) {
+            Some(had) if had.tvl() >= p.tvl() => {}
+            _ => {
+                by_key.insert(k, p);
+            }
+        }
+    }
+    let mut pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
+    merkl_overlay(http, &mut pools).await;
+    let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
+    chains.sort();
+    chains.dedup();
+    Snapshot { pools, updated_at: Some(updated_ms), chains }
+}
+
+/// Serves the Rust pipeline's pools: the last list saved on disk at start, then each new build. Only when there is no
+/// Rust list at all yet (a brand new server) is Convex's stored snapshot read, as a stopgap.
 pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, every: Duration) {
     tokio::spawn(async move {
+        let mut served_at: i64 = 0;
+        if let Some(rows) = crate::persist::load::<Vec<serde_json::Value>>("pools").filter(|r| !r.is_empty()) {
+            let at = std::fs::metadata(std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("btb-pools.json.gz")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+            let s = from_rows(&http, &rows, at).await;
+            tracing::info!(pools = s.pools.len(), "snapshot loaded from the last Rust build on disk");
+            *state.write().await = Some(Arc::new(s));
+            served_at = 1;
+        }
         loop {
+            if let Some((built, rows)) = crate::poolsync::rows() {
+                if built != served_at {
+                    let s = from_rows(&http, &rows, built as f64 * 1000.0).await;
+                    tracing::info!(pools = s.pools.len(), "snapshot from the Rust pool pipeline");
+                    *state.write().await = Some(Arc::new(s));
+                    served_at = built;
+                }
+                tokio::time::sleep(every).await;
+                continue;
+            }
+            if served_at != 0 {
+                tokio::time::sleep(every).await;
+                continue;
+            }
             let started = std::time::Instant::now();
             match load(&http, &convex_url).await {
                 Ok(s) => {

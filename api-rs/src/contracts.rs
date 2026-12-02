@@ -906,7 +906,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         json!({ "name": "explain_tx", "title": "Explain a transaction before signing",
             "description": "Decode what a sign link, or a raw transaction (to, data, value), will really do before anyone signs: each step's contract (and its name in the BTB registry), function and decoded arguments, and alerts for approvals to non-contracts, unlimited approvals to unknown contracts, arbitrary-call functions, unidentifiable calls and transfers to plain wallets. Reads the calldata itself, never the link's own titles.",
             "inputSchema": { "type": "object", "properties": {
-                "signLink": { "type": "string", "description": "A BTB sign link (https://btb.finance/sign#...)." },
+                "signLink": { "type": "string", "description": "A BTB sign link (https://mcp.btb.finance/sign/...)." },
                 "chain": { "type": "string", "description": "For a raw transaction." }, "to": addr,
                 "data": { "type": "string", "description": "0x calldata of a raw transaction." },
                 "valueEth": { "type": "string" }

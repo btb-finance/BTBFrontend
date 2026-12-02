@@ -939,30 +939,38 @@ const V4S_TVL: &[(i64, &str, &str)] = &[
     (8453, "0x7C5f5A4bBd8fD63184577525326123B519429bDc", "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71"),
 ];
 
-/// Measured +-5% range APRs and each pool's LP fee share, as convex/discoverStore.ts applyRangeYields puts them on rows.
-/// The measurement job itself still runs daily in Convex; until it moves, its results are taken from the Convex
-/// snapshot rows (which already carry them), and gross fee figures are lowered to the share LPs keep.
-fn apply_range_yields(pools: &mut [Value], convex: &[Value]) {
-    let by_id: HashMap<String, &Value> = convex.iter().filter_map(|p| p["id"].as_str().map(|i| (i.to_lowercase(), p))).collect();
+/// Unused placeholder kept so call sites read the same: fields come from the Rust measurement now.
+fn prev_for_fields(_convex: &[Value]) -> Vec<Value> {
+    vec![]
+}
+
+/// Measured ±5% range APRs and each pool's LP fee share (rangeyield.rs), as convex/discoverStore.ts applyRangeYields
+/// puts them on rows: aprRange and rangeYield, and gross fee figures lowered to the share LPs keep.
+fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
+    let (yields, shares) = crate::rangeyield::results();
     for p in pools.iter_mut() {
-        let Some(c) = p["id"].as_str().and_then(|i| by_id.get(&i.to_lowercase())) else { continue };
-        if !c["rangeYield"].is_null() {
-            p["rangeYield"] = c["rangeYield"].clone();
-            p["aprRange"] = c["aprRange"].clone();
-        }
-        if p["lpCutPct"].is_null() && let Some(cut) = c["lpCutPct"].as_f64() {
-            p["lpCutPct"] = json!(cut);
-            let share = 1.0 - cut / 100.0;
-            if share < 1.0 && share >= 0.0 {
-                let fee_only = !(f(p, "apyReward") > 0.0);
-                p["apyBase"] = json!(f(p, "apyBase") * share);
-                if fee_only { p["apy"] = json!(f(p, "apy") * share); }
-                if let Some(x) = p["fees24hUsd"].as_f64() { p["fees24hUsd"] = json!(x * share); }
+        let (Some(c), Some(id)) = (chain_of(p), p["id"].as_str().map(str::to_lowercase)) else { continue };
+        match yields.get(&c).and_then(|m| m.get(&id)) {
+            Some(y) => {
+                p["aprRange"] = json!(y[0]);
+                let mut ry = json!({ "days": y[2], "netPct": y[1] });
+                if y[3] >= 0.0 { ry["inRangePct"] = json!(y[3]); }
+                if y[4] == 1.0 { ry["scaled"] = json!(true); }
+                p["rangeYield"] = ry;
+            }
+            None => {
+                if let Some(o) = p.as_object_mut() { o.remove("rangeYield"); o.remove("aprRange"); }
             }
         }
-        if c["tvlChecked"] == true && p["tvlChecked"].is_null() {
-            p["tvlChecked"] = json!(true);
-        }
+        let Some(share) = shares.get(&c).and_then(|m| m.get(&id)).copied() else { continue };
+        if !p["lpCutPct"].is_null() || !(0.0..=1.0).contains(&share) { continue; }
+        p["lpCutPct"] = json!(((1.0 - share) * 1000.0).round() / 10.0);
+        if share == 1.0 { continue; }
+        let fee_only = !(f(p, "apyReward") > 0.0);
+        p["apyBase"] = json!(f(p, "apyBase") * share);
+        if fee_only { p["apy"] = json!(f(p, "apy") * share); }
+        if let Some(x) = p["fees24hUsd"].as_f64() { p["fees24hUsd"] = json!(x * share); }
+        if p["rangeYield"].is_null() && let Some(a) = p["aprRange"].as_f64() { p["aprRange"] = json!(a * share); }
     }
 }
 
@@ -1021,6 +1029,9 @@ async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: 
     let now = chrono::Utc::now().timestamp();
     {
         let mut c = logo_cache().lock().unwrap();
+        if c.is_empty() && let Some(saved) = crate::persist::load::<HashMap<String, (Option<String>, i64)>>("logos") {
+            *c = saved;
+        }
         if c.is_empty() {
             for p in convex {
                 let (Some(cid), Some(ts), Some(ls)) = (chain_of(p), p["underlyingTokens"].as_array(), p["tokenLogos"].as_array()) else { continue };
@@ -1156,13 +1167,17 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     }
     pools.retain(is_concentrated);
 
-    // Carry forward concentrated, Aero and Metric pools the base list no longer ranks (seeded once from Convex).
+    // Carry forward concentrated, Aero and Metric pools the base list no longer ranks: from the last list built here
+    // (kept on disk), or once, when there is none yet, from the Convex snapshot.
     let prev = {
         let p = previous().lock().unwrap().clone();
-        if p.is_empty() { None } else { Some(p) }
+        if p.is_empty() { crate::persist::load::<Vec<Value>>("pools").filter(|v| !v.is_empty()) } else { Some(p) }
     };
-    let convex_now = convex_rows(http, convex).await;
+    let convex_now = if prev.is_none() { convex_rows(http, convex).await } else { vec![] };
     notes.insert("convexRows".into(), json!(convex_now.len()));
+    if !convex_now.is_empty() {
+        crate::rangeyield::seed_from_rows(&convex_now);
+    }
     let prev = prev.unwrap_or_else(|| convex_now.clone());
     let base: HashSet<String> = pools.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
     let carried: Vec<Value> = prev.into_iter().filter(|p| (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).collect();
@@ -1211,7 +1226,7 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     let before = pools.len();
     let mut pools = drop_unbacked(http, pools).await;
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
-    apply_range_yields(&mut pools, &convex_now);
+    apply_range_yields(&mut pools, &prev_for_fields(&convex_now));
     apply_dex_logos(http, &mut pools).await;
     apply_token_logos(http, &mut pools, &convex_now).await;
     let merkl = apply_merkl(http, &mut pools).await;
@@ -1231,6 +1246,9 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     notes.insert("fieldsOnSharedPools".into(), Value::Object(parity));
     pools.sort_by(|a, b| f(b, "volume24hUsd").total_cmp(&f(a, "volume24hUsd")).then(f(b, "tvlUsd").total_cmp(&f(a, "tvlUsd"))));
     *previous().lock().unwrap() = pools.clone();
+    crate::persist::save("pools", &pools);
+    let logos: HashMap<String, (Option<String>, i64)> = logo_cache().lock().unwrap().clone();
+    crate::persist::save("logos", &logos);
     (pools, Value::Object(notes))
 }
 
@@ -1272,7 +1290,7 @@ pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
     for p in &mine_pools { by_chain.entry(p.chain.clone()).or_default().1 += 1; }
     let differ: Vec<Value> = both.iter().filter(|(m, l)| !close(m.apy, l.apy, 0.10)).take(8).map(|(m, l)| json!({ "id": m.id, "pair": m.pair, "chain": m.chain, "apyRust": m.apy, "apyLive": l.apy, "tvlRust": m.tvl_usd, "tvlLive": l.tvl_usd })).collect();
     json!({
-        "stage": "6 of 7: every Convex discover step is ported (range yields are still measured in Convex and copied over). Next: serve these rows and switch",
+        "stage": "7 of 7: built and measured in Rust (range yields included) and served; Convex is read once only to seed a first start",
         "builtAt": at, "sources": notes,
         "rustPools": mine.len(), "livePools": live.len(), "inBoth": both.len(),
         "rustOnly": mine_pools.iter().filter(|p| !live_by_id.contains_key(&p.id.to_lowercase())).count(),
@@ -1299,4 +1317,75 @@ mod extras_test {
         let rows = super::chain_extras(&http, 8453, "base", "Base", &[]).await;
         println!("extras: {}", rows.len());
     }
+}
+
+// ---- the website's Discover snapshot, in the shape Convex's discover.index served ----
+
+/// (built at, index JSON without urls, chain -> gzip file bytes), rebuilt once per pipeline build.
+type Packed = (i64, Value, HashMap<String, Vec<u8>>);
+static PACKED: LazyLock<Mutex<Option<Packed>>> = LazyLock::new(Default::default);
+
+fn gz(bytes: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    let _ = e.write_all(bytes);
+    e.finish().unwrap_or_default()
+}
+
+/// Rounded as the table shows them (convex/discoverStore.ts slim).
+fn slim(p: &Value) -> Value {
+    let mut p = p.clone();
+    let round = |p: &mut Value, k: &str, d: i32| {
+        if let Some(x) = p[k].as_f64().filter(|x| x.is_finite()) {
+            p[k] = json!((x * 10f64.powi(d)).round() / 10f64.powi(d));
+        }
+    };
+    for (k, d) in [("tvlUsd", 0), ("apy", 2), ("apyBase", 2), ("apyReward", 2), ("volume24hUsd", 0), ("fees24hUsd", 0), ("apyChange1d", 2), ("aprRange", 2)] {
+        round(&mut p, k, d);
+    }
+    p
+}
+
+fn packed() -> Option<Packed> {
+    let (built, rows) = rows().or_else(|| {
+        let r = crate::persist::load::<Vec<Value>>("pools")?;
+        Some((0, r))
+    })?;
+    if let Some(p) = PACKED.lock().unwrap().as_ref() && p.0 == built && built != 0 {
+        return Some(p.clone());
+    }
+    let pools: Vec<Value> = rows.iter().map(slim).collect();
+    let mut by_chain: indexmap::IndexMap<String, Vec<Value>> = indexmap::IndexMap::new();
+    for p in &pools {
+        by_chain.entry(p["chain"].as_str().unwrap_or("").to_string()).or_default().push(p.clone());
+    }
+    let files: HashMap<String, Vec<u8>> = by_chain.iter().map(|(c, list)| (c.clone(), gz(json!({ "pools": list }).to_string().as_bytes()))).collect();
+    let busy = |p: &Value| p["volume24hUsd"].as_f64().unwrap_or_else(|| f(p, "tvlUsd") / 100.0);
+    let mut top = pools.clone();
+    top.sort_by(|a, b| busy(b).total_cmp(&busy(a)));
+    top.truncate(300);
+    use base64::Engine;
+    let packed_top = format!("gz:{}", base64::engine::general_purpose::STANDARD.encode(gz(json!({ "version": 2, "pools": top, "priceChange": {} }).to_string().as_bytes())));
+    let updated = if built > 0 { built * 1000 } else { chrono::Utc::now().timestamp_millis() };
+    let index = json!({ "top": packed_top, "total": pools.len(), "updatedAt": updated, "chains": by_chain.iter().map(|(c, l)| json!({ "chain": c, "count": l.len() })).collect::<Vec<_>>() });
+    let p = (built, index, files);
+    *PACKED.lock().unwrap() = Some(p.clone());
+    Some(p)
+}
+
+/// GET /api/v1/discover/index: the first screen and one URL per chain file, like Convex's discover.index.
+pub fn discover_index(base: &str) -> Option<Value> {
+    let (built, mut index, _) = packed()?;
+    if let Some(chains) = index["chains"].as_array_mut() {
+        for c in chains.iter_mut() {
+            let name = c["chain"].as_str().unwrap_or("").to_string();
+            c["url"] = json!(format!("{base}/api/v1/discover/chain/{}?v={built}", name.replace(' ', "%20")));
+        }
+    }
+    Some(index)
+}
+
+/// GET /api/v1/discover/chain/{chain}: that chain's full pool list, gzip JSON {pools}.
+pub fn discover_chain_file(chain: &str) -> Option<Vec<u8>> {
+    packed()?.2.get(chain).cloned()
 }

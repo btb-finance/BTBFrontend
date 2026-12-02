@@ -166,3 +166,41 @@ async fn name_errors(http: &reqwest::Client, out: &mut [Value]) {
         }
     }
 }
+
+/// What the wallet sends and receives over the whole flow, from the dry run's traced transfers (ERC-20 Transfer logs,
+/// native coin movements, and WETH-style deposits and withdrawals): token address (0xeeee... for the native coin) to
+/// the net change in base units. Empty when the node cannot trace.
+pub async fn changes(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>]) -> Vec<(String, i128)> {
+    const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    const DEPOSIT: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+    const WITHDRAWAL: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
+    if steps.is_empty() {
+        return vec![];
+    }
+    let calls: Vec<Value> = steps.iter().map(|s| { let mut c = json!({ "from": from, "to": s.to, "data": s.data }); if s.value > 0 { c["value"] = json!(format!("0x{:x}", s.value)); } c }).collect();
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": calls }], "validation": false, "traceTransfers": true }, "latest"] });
+    let me = format!("0x{:0>64}", from.trim_start_matches("0x").to_lowercase());
+    for _ in 0..2 {
+        let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await else { continue };
+        let Some(results) = v["result"][0]["calls"].as_array() else { continue };
+        let mut net: indexmap::IndexMap<String, i128> = indexmap::IndexMap::new();
+        for c in results {
+            for l in c["logs"].as_array().into_iter().flatten() {
+                let t: Vec<&str> = l["topics"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+                let addr = l["address"].as_str().unwrap_or("").to_lowercase();
+                let amt = i128::from_str_radix(l["data"].as_str().unwrap_or("0x0").trim_start_matches("0x").trim_start_matches('0').get(..).filter(|s| !s.is_empty() && s.len() <= 30).unwrap_or("0"), 16).unwrap_or(0);
+                match (t.first().copied(), t.len()) {
+                    (Some(TRANSFER), 3) => {
+                        if t[1].eq_ignore_ascii_case(&me) { *net.entry(addr.clone()).or_default() -= amt; }
+                        if t[2].eq_ignore_ascii_case(&me) { *net.entry(addr).or_default() += amt; }
+                    }
+                    (Some(DEPOSIT), 2) if t[1].eq_ignore_ascii_case(&me) => *net.entry(addr).or_default() += amt,
+                    (Some(WITHDRAWAL), 2) if t[1].eq_ignore_ascii_case(&me) => *net.entry(addr).or_default() -= amt,
+                    _ => {}
+                }
+            }
+        }
+        return net.into_iter().filter(|(_, v)| *v != 0).collect();
+    }
+    vec![]
+}
