@@ -2,6 +2,7 @@ export const maxDuration = 15;
 export const dynamic = 'force-dynamic';
 
 import { ConvexHttpClient } from 'convex/browser';
+import { fetchApiIndex } from '@/lib/btbApi';
 import { api } from '../../../../convex/_generated/api';
 
 // Same fallback as Providers.tsx — keep in sync.
@@ -16,7 +17,8 @@ const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL ?? 'https://grateful-oyste
  */
 export async function GET() {
   try {
-    const index = await new ConvexHttpClient(CONVEX_URL).query(api.discover.index, {});
+    // BTB's API builds the snapshot now; Convex's stored copy is the fallback.
+    const index = (await fetchApiIndex()) ?? await new ConvexHttpClient(CONVEX_URL).query(api.discover.index, {});
     if (!index) return Response.json({ error: 'No snapshot yet' }, { status: 404, headers: { 'cache-control': 'no-store' } });
     return Response.json(index, {
       headers: {

@@ -1,5 +1,6 @@
 import { ConvexHttpClient } from 'convex/browser';
 import { api } from '../../../convex/_generated/api';
+import { fetchApiIndex } from '@/lib/btbApi';
 import { unpackSnapshotNode } from '../../lib/snapshotCodec';
 import { isConcentratedPool, type EarnPool } from '../../lib/pools';
 
@@ -15,7 +16,7 @@ export type DiscoverPreviewData = { pools: EarnPool[]; priceChange: Record<strin
 export async function getDiscoverPreviewData(): Promise<DiscoverPreviewData | null> {
   try {
     const index = await Promise.race([
-      new ConvexHttpClient(CONVEX_URL).query(api.discover.index, {}),
+      fetchApiIndex(2_500).then((i) => i ?? new ConvexHttpClient(CONVEX_URL).query(api.discover.index, {})),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
     ]);
     if (!index) return null;

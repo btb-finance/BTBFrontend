@@ -2,6 +2,7 @@
 import { ConvexHttpClient } from 'convex/browser';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '../../convex/_generated/api';
+import { fetchApiIndex } from './btbApi';
 
 // Same fallback as Providers.tsx — keep in sync.
 const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL ?? 'https://grateful-oyster-780.convex.cloud';
@@ -35,6 +36,8 @@ async function fromCdn(): Promise<DiscoverIndex | null> {
 
 /** The index straight from Convex (the CDN copy's source), or the old single row when there is no index. */
 export async function queryConvex(): Promise<DiscoverSource> {
+  const fromApi = await fetchApiIndex();
+  if (fromApi) return { kind: 'index', index: fromApi as unknown as DiscoverIndex };
   const client = new ConvexHttpClient(CONVEX_URL);
   const index = await client.query(api.discover.index, {}).catch(() => null);
   if (index) return { kind: 'index', index };

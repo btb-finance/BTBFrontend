@@ -1,6 +1,7 @@
 import { gunzipSync } from 'node:zlib';
 import { ConvexHttpClient } from 'convex/browser';
 import { api } from '../../../convex/_generated/api';
+import { fetchApiIndex } from '../btbApi';
 import { unpackSnapshotNode } from '../snapshotCodec';
 import { mintTarget, type EarnPool } from '../pools';
 import { chainSlug, poolPath } from '../routes';
@@ -30,7 +31,7 @@ async function chainFile(url: string): Promise<EarnPool[]> {
 }
 
 async function load(): Promise<Snapshot> {
-  const index = await convex().query(api.discover.index, {});
+  const index = (await fetchApiIndex(10_000)) ?? await convex().query(api.discover.index, {});
   if (!index) throw new Error('The pool snapshot is not available yet.');
   const top = await unpackSnapshotNode<{ pools: EarnPool[] }>(index.top);
   const files = await Promise.all(index.chains.map((c) => chainFile(c.url).catch(() => null)));

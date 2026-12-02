@@ -110,7 +110,30 @@ export async function saveDiscover(ctx: ActionCtx, snap: DiscoverSnap): Promise<
 }
 
 /** The full snapshot: every chain file, merged. Falls back to the old row before the first split save. */
+/** The pool snapshot BTB's API (Rust, on Flux) builds now; null on any failure. */
+async function loadFromApi(): Promise<DiscoverSnap | null> {
+  try {
+    const base = (process.env.BTB_API_URL ?? "https://mcp.btb.finance").replace(/\/$/, "");
+    const res = await fetch(`${base}/api/v1/discover/index`, { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return null;
+    const index = (await res.json()) as { top: string; chains: { chain: string; url: string }[] };
+    const top = await unpackSnapshotNode<DiscoverSnap>(index.top).catch(() => null);
+    const lists = await Promise.all(index.chains.map(async (c) => {
+      const r = await fetch(c.url, { signal: AbortSignal.timeout(20_000) });
+      if (!r.ok) throw new Error(`pool file for ${c.chain}: ${r.status}`);
+      return (JSON.parse(strFromU8(gunzipSync(new Uint8Array(await r.arrayBuffer())))) as { pools: EarnPool[] }).pools;
+    }));
+    const pools = lists.flat();
+    return pools.length ? { version: top?.version ?? 2, pools, priceChange: top?.priceChange ?? {} } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The pool snapshot: from BTB's API, which builds it now; Convex's last stored copy only as a fallback. */
 export async function loadDiscover(ctx: ActionCtx): Promise<DiscoverSnap | null> {
+  const fromApi = await loadFromApi();
+  if (fromApi) return fromApi;
   const index = await ctx.runQuery(internal.discover.getIndexInternal, {});
   if (index) {
     const top = await unpackSnapshotNode<DiscoverSnap>(index.top).catch(() => null);

@@ -29,12 +29,14 @@ if (process.env.DISABLE_CRONS !== "1") {
   // chain, logos, Merkl) and was most of the action compute bill at every 30
   // minutes. Pool stats are mostly 24h figures, so every 6 hours is plenty;
   // balances, positions, prices and quotes never come from this snapshot.
-  crons.interval("refresh discover pools", { hours: 6 }, internal.discoverRefresh.refresh);
+  // Moved to BTB's Rust API (api-rs/src/poolsync.rs, rangeyield.rs) on 2026-12-02:
+  // crons.interval("refresh discover pools", { hours: 6 }, internal.discoverRefresh.refresh);
 
 
   // Measured ±5% range APR (convex/rangeYieldActions.ts): what a ±5% band on each Discover pool really earned, read
   // from the pools' own fee counters. One band opens per pool per day, so this runs daily.
-  crons.daily("measure range yields", { hourUTC: 2, minuteUTC: 40 }, internal.rangeYieldActions.refresh);
+  // Moved to BTB's Rust API (api-rs/src/poolsync.rs, rangeyield.rs) on 2026-12-02:
+  // crons.daily("measure range yields", { hourUTC: 2, minuteUTC: 40 }, internal.rangeYieldActions.refresh);
 
   // Smart LPs (convex/smartLpsActions.ts): positions in the busiest pools that stayed in range and beat holding.
   crons.daily("rank smart LPs", { hourUTC: 3, minuteUTC: 20 }, internal.smartLpsActions.refresh);
