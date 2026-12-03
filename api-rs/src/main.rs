@@ -229,6 +229,12 @@ async fn run() {
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
+        // gzip or brotli for every text answer the client accepts it for: pages and JSON go 3 to 8 times smaller.
+        // Skips event streams, images and files already gzipped (the pool chain files).
+        .layer(tower_http::compression::CompressionLayer::new().compress_when({
+            use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
+            DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))
+        }))
         .with_state(app);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     tracing::info!(port, "btb-api listening");
@@ -598,6 +604,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/earnings", "estimate_lp_earnings", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/link", "add_liquidity_link", &[]);
     let r = route_tool!(r, "/api/v1/plan", "lp_plan", &[]);
+    let r = route_tool!(r, "/api/v1/dexes", "dex_summary", &[]);
     let r = route_tool!(r, "/api/v1/chains", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/chains/{chain}", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/yield", "compare_yield", &[]);

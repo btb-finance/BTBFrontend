@@ -36,7 +36,10 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect(&format!("/sign/{t}")) }))
         .route("/portfolio", get(|| async { redirect("/data#wallets") }))
         .route("/portfolio/{w}", get(|| async { redirect("/data#wallets") }))
-        .route("/pools", get(|| async { redirect("/data#pools") }))
+        .route("/pools", get(pools_page))
+        .route("/pools/{chain}/{id}", get(pool_page))
+        .route("/dexes", get(dexes_page))
+        .route("/rwa", get(rwa_page))
         .route("/protocols", get(|| async { redirect("/data#protocols") }))
         .route("/call", get(|| async { redirect("/try") }))
 }
@@ -166,12 +169,16 @@ const CSS: &str = r#"
 :root{--bg:#0A0C10;--bg2:#0F131A;--card:#121722;--card2:#161C29;--line:#212837;--line2:#2B3446;--text:#E8ECF2;--soft:#B6BFCC;--mute:#8590A1;--gold:#EF2B33;--gold2:#FF7A6E;--blue:#6EA8FF;--green:#4FD1A5;--red:#FF8A6A;--r:12px}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth}
+html,body{max-width:100%;overflow-x:clip}
+img,svg,video,select,input,textarea,pre,table{max-width:100%}
+main,section,.bar,.cols>*,.cols2>*,.cards>div,.step,.topic,.stats>div,.strip>div{min-width:0}
+td.wrap,.fake,.mcpurl span,.msg,.qchip{overflow-wrap:anywhere}
 body{margin:0;background:var(--bg);color:var(--text);font-family:"Inter","IBM Plex Sans",system-ui,sans-serif;font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
-body:before{content:"";position:fixed;inset:0;pointer-events:none;background:radial-gradient(900px 500px at 85% -10%,rgba(110,168,255,.10),transparent 60%),radial-gradient(800px 420px at 0% 0%,rgba(239,43,51,.08),transparent 60%);z-index:0}
+body{background:radial-gradient(900px 500px at 85% -10%,rgba(110,168,255,.08),transparent 60%) no-repeat,radial-gradient(800px 420px at 0% 0%,rgba(239,43,51,.06),transparent 60%) no-repeat,var(--bg)}
 a{color:var(--blue);text-decoration:none}a:hover{color:#A9C9FF}
 .mono,td.n,th.n,input,select,textarea,code,kbd,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
 .shell{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
-header{position:sticky;top:0;z-index:5;backdrop-filter:blur(12px);background:rgba(10,12,16,.72);border-bottom:1px solid var(--line);padding:0 max(16px,calc((100vw - 1200px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 28px;min-height:60px}
+header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(16px,calc((100vw - 1200px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 28px;min-height:60px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;color:var(--text);letter-spacing:.01em}.brand:hover{color:var(--text)}
 .logo{width:32px;height:32px;border-radius:50%;box-shadow:0 4px 18px rgba(239,43,51,.35)}
 nav{display:flex;flex-wrap:wrap;gap:4px 4px;align-items:center}
@@ -231,7 +238,7 @@ footer a{color:var(--soft)}
 .pill b{color:var(--green);font-weight:600}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
 .ais{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
-.mcpurl{display:inline-flex;align-items:center;gap:10px;margin-top:18px;background:var(--bg2);border:1px dashed var(--line2);border-radius:10px;padding:8px 8px 8px 14px;font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--soft)}
+.mcpurl{max-width:100%;display:inline-flex;align-items:center;gap:10px;margin-top:18px;background:var(--bg2);border:1px dashed var(--line2);border-radius:10px;padding:8px 8px 8px 14px;font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--soft)}
 .mcpurl button{height:30px;font-size:12px}
 .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .step{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:22px}
@@ -259,6 +266,49 @@ pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:
 .faq details{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 20px;margin:10px 0}
 .faq summary{cursor:pointer;font-weight:600;font-size:15px}
 .faq p{color:var(--soft);margin:10px 0 0}
+.hero2{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:44px;align-items:center;padding:64px 0 36px}
+.hero2 h1{font-size:58px;line-height:1.02;letter-spacing:-.035em;margin:0}
+.hero2 h1 em{font-style:normal;background:linear-gradient(90deg,#FF8A7A,var(--gold),#FF4D55);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero2 .sub{font-size:18px;color:var(--soft);margin:20px 0 26px;max-width:560px}
+.ais.left{justify-content:flex-start}
+.hero-r{position:relative}
+.hero-r .glow{position:absolute;inset:-30px 0;background:radial-gradient(closest-side,rgba(239,43,51,.22),transparent 70%),radial-gradient(closest-side at 70% 80%,rgba(110,168,255,.16),transparent 70%);z-index:0}
+.hero-r .chat{position:relative;z-index:1}
+.trust{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:18px;color:var(--soft);font-size:13.5px}.trust span{color:var(--soft)}
+.stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:18px 0 0}
+.stats>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:4px}
+.stats b{font-family:"JetBrains Mono",monospace;font-size:26px}.stats span{color:var(--mute);font-size:13px}
+.how{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr);gap:14px}
+.addcard.mini{margin-top:14px;padding:16px;background:var(--bg2)}
+.topics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
+.topic{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px}
+.topic h3{font-size:13px;color:var(--gold);text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px}
+.qchip{background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13px;color:var(--text)}
+@media (max-width:1000px){.hero2{grid-template-columns:minmax(0,1fr);padding:40px 0 20px}.hero2 h1{font-size:38px}.hero2 .sub{font-size:16px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.how,.topics{grid-template-columns:minmax(0,1fr)}}
+.demo{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,1.6fr);gap:16px;align-items:start}
+.addcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.addcard label{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--mute)}
+.fake{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:9px 12px;color:var(--text);font-size:13.5px;word-break:break-all}
+.fakebtn{align-self:flex-start;background:linear-gradient(135deg,#F2363E,#C8141C);color:#fff;border-radius:10px;padding:8px 18px;font-weight:600;font-size:13.5px}
+.chat{background:#0C0F15;border:1px solid var(--line2);border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.02)}
+.chatbar{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--soft)}
+.chatbar .dots{display:flex;gap:6px}.chatbar .dots i{width:10px;height:10px;border-radius:50%;background:#2B3446;display:block}
+.chatbar .conn{margin-left:auto;display:flex;align-items:center;gap:7px;font-size:12px;color:var(--green)}
+.msgs{padding:22px 20px;min-height:300px;display:flex;flex-direction:column;gap:12px}
+.msg{max-width:85%;padding:12px 15px;border-radius:16px;font-size:14.5px;line-height:1.55}
+.msg.me{align-self:flex-end;background:#232B3A;color:var(--text);border-bottom-right-radius:6px}
+.msg.ai{align-self:flex-start;background:transparent;color:var(--text);padding-left:0;max-width:95%}
+.toolchip{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:5px 12px}
+.spin{width:10px;height:10px;border-radius:50%;background:var(--green)}
+.spin.on{background:transparent;border:2px solid var(--line2);border-top-color:var(--gold);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+.composer{display:flex;align-items:center;gap:10px;margin:0 16px 16px;border:1px solid var(--line2);border-radius:14px;padding:12px 14px;background:var(--bg2);font-size:14px}
+.composer .send{margin-left:auto;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;background:linear-gradient(135deg,#F2363E,#C8141C);color:#fff;font-weight:700}
+@media (max-width:900px){.demo{grid-template-columns:minmax(0,1fr)}.msgs{min-height:340px}}
+.filters{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:8px}
+.chk{display:inline-flex;align-items:center;gap:7px;color:var(--soft);font-size:13px;cursor:pointer}.chk input{height:auto;width:16px;height:16px;accent-color:var(--gold)}
+.grade{display:inline-grid;place-items:center;min-width:26px;height:22px;padding:0 6px;border-radius:6px;font-family:"JetBrains Mono",monospace;font-weight:700;font-size:12px;background:var(--bg2);border:1px solid var(--line2)}
+.pager{display:flex;align-items:center;gap:14px;justify-content:center;margin:10px 0}
 .sumcard{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) minmax(0,.8fr);gap:18px;align-items:center;background:linear-gradient(135deg,var(--card2),var(--card));border:1px solid var(--line2);border-radius:16px;padding:22px 24px;margin:6px 0 14px}
 .sumcard .arrow{font-size:28px;color:var(--gold)}
 .sumcard .mline{display:flex;flex-direction:column;margin-top:6px}
@@ -267,11 +317,12 @@ pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:
 @media (max-width:900px){.sumcard{grid-template-columns:minmax(0,1fr)}.sumcard .arrow{transform:rotate(90deg);justify-self:start}.sumcard .side{border-left:0;padding-left:0}}
 .cta{margin:56px 0 0;padding:40px;border-radius:18px;text-align:center;background:linear-gradient(135deg,rgba(239,43,51,.14),rgba(110,168,255,.10));border:1px solid var(--line2)}
 .cta h2{font-size:28px;margin-bottom:10px}
+@media (max-width:640px){header{padding:8px 16px;gap:8px 12px}nav{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}nav a{flex:0 0 auto}header .btn.go{height:34px;padding:0 12px;font-size:12.5px}.strip,.stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.v{font-size:18px}.stats b{font-size:20px}.filters select,.filters input{flex:1 1 140px}.filters input[name=q]{flex-basis:100%}.cta{padding:26px 18px}.section>h2,.title{font-size:23px}th,td{padding:9px 10px}.mcpurl{display:flex}.msgs{padding:16px 14px}}
 @media (max-width:900px){.hero h1{font-size:36px}.hero{padding:44px 0 24px}.steps,.qs,.cards,.plans,.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 "#;
 
 /// Copy buttons on code blocks.
-const SITE_JS: &str = r#"document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}}));"#;
+const SITE_JS: &str = r#"(()=>{const seen=new Set();const go=e=>{const a=e.target.closest&&e.target.closest('a[href^="/"]');if(!a||a.target||seen.has(a.href)||a.href.includes('/sign/')||a.href.includes('/api/'))return;seen.add(a.href);const l=document.createElement('link');l.rel='prefetch';l.href=a.href;document.head.appendChild(l)};document.addEventListener('mouseover',go,{passive:true});document.addEventListener('touchstart',go,{passive:true})})();document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}}));"#;
 
 struct Page<'a> {
     title: &'a str,
@@ -289,13 +340,13 @@ impl<'a> Page<'a> {
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if self.nav == id { r#" class="on""# } else { "" });
-        let nav = [link("/#how", "How it works", "how"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
+        let nav = [link("/pools", "Pools", "pools"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
         let _ = self.wallet;
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let tools = if self.tools.is_empty() { "none".to_string() } else { self.tools.join(", ") };
         let extra = self.extra_js.map(|j| format!("<script>{j}</script>")).unwrap_or_default();
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><style>{CSS}</style></head><body><div class="shell"><header><a class="brand" href="/"><img class="logo" src="/logo.png" alt="BTB" width="32" height="32">BTB Finance</a><nav aria-label="Main">{nav}</nav><span style="flex:1"></span><a class="btn go" href="/#add">Add to your AI</a></header><main>{body}</main><footer><span>BTB Finance: DeFi data for people and their AI.</span><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/api/v1">API</a><span class="hide">Tools on this page: {}</span><span style="margin-left:auto">served in {} ms · {}</span></footer></div><script>{SITE_JS}</script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><style>@view-transition{{navigation:auto}}{CSS}</style></head><body><div class="shell"><header><a class="brand" href="/"><img class="logo" src="/logo.png" alt="BTB" width="32" height="32">BTB Finance</a><nav aria-label="Main">{nav}</nav><span style="flex:1"></span><a class="btn go" href="/#add">Add to your AI</a></header><main>{body}</main><footer><span>BTB Finance: DeFi data for people and their AI.</span><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/api/v1">API</a><span class="hide">Tools on this page: {}</span><span style="margin-left:auto">served in {} ms · {}</span></footer></div><script>{SITE_JS}</script>{extra}</body></html>"#,
             esc(self.title),
             esc(&tools),
             self.started.elapsed().as_millis(),
@@ -677,13 +728,25 @@ struct Dataset {
 
 const DATASETS: &[Dataset] = &[
     Dataset { id: "wallets", name: "Wallet portfolios", what: "Any wallet's full DeFi position across 50+ chains and Solana: tokens, LP positions with range and fees, lending and debt with health factor, staking, locks, vaults, claimable rewards, net worth. Illiquid airdrops are not counted. Plus recent activity.", tools: &["wallet_overview", "wallet_portfolio", "wallet_positions", "wallet_tokens", "token_balance", "wallet_activity"], sample_tool: "wallet_tokens", sample_args: r#"{"wallet":"0x4225fc4876c4fcda39c12e237df5437b81dd1869","chain":"base","minUsd":10}"# },
-    Dataset { id: "pools", name: "Liquidity pools", what: "Every DEX pool worth knowing on 40+ chains: TVL, volume, fees, measured APR, rewards (Merkl), a risk grade with reasons, wash-trading flags, earnings estimates and range simulations.", tools: &["top_pools", "search_pools", "pool_details", "compare_pools", "best_pools_for", "estimate_lp_earnings", "lp_range_sim", "chain_summary"], sample_tool: "top_pools", sample_args: r#"{"chain":"base","sortBy":"fees","maxRisk":"B","limit":5}"# },
+    Dataset { id: "pools", name: "Liquidity pools", what: "Every DEX pool worth knowing on 40+ chains: TVL, volume, fees, measured APR, rewards (Merkl), a risk grade with reasons, wash-trading flags, earnings estimates and range simulations.", tools: &["top_pools", "search_pools", "pool_details", "compare_pools", "best_pools_for", "estimate_lp_earnings", "lp_range_sim", "chain_summary", "dex_summary"], sample_tool: "top_pools", sample_args: r#"{"chain":"base","sortBy":"fees","maxRisk":"B","limit":5}"# },
     Dataset { id: "yields", name: "Yields and rates", what: "Every way to earn on a token, ranked on the same terms: lending, vaults, staking (ETH and SOL), savings, LPs, tokenized treasuries, Pendle fixed rates and sponsored incentives, with 1, 7 and 30 day history.", tools: &["compare_yield", "lending_rates", "staking_rates", "pendle_markets", "merkl_incentives"], sample_tool: "compare_yield", sample_args: r#"{"token":"USDC","chain":"base","limit":5}"# },
     Dataset { id: "borrowing", name: "Borrowing", what: "Where any token can be borrowed against, across Aave, Compound, Spark, Euler, Fluid, Kamino, Venus and every Morpho market: max LTV, borrow APY, liquidity left. Loan health and liquidation prices.", tools: &["borrow_options", "loan_health"], sample_tool: "borrow_options", sample_args: r#"{"collateral":"cbBTC","chain":"base","limit":5}"# },
     Dataset { id: "tokens", name: "Tokens and real world assets", what: "Token addresses on every chain, prices, swap quotes, safety checks (honeypots, taxes, mint and freeze authority), and 1,500+ tokenized treasuries, funds, stocks, gold and pre-IPO tokens with issuer, chains, yield and who can buy them.", tools: &["find_token", "quote_swap", "quick_token_check", "token_safety", "rwa_tokens"], sample_tool: "rwa_tokens", sample_args: r#"{"type":"treasury","limit":5}"# },
     Dataset { id: "protocols", name: "Protocol registry", what: "160+ protocols researched for machines: official contract addresses per chain with their source, the functions to call, APIs, risks. Any contract's ABI and live reads.", tools: &["list_protocols", "get_protocol", "get_abi", "read_contract"], sample_tool: "get_protocol", sample_args: r#"{"protocol":"aave-v3","chain":"base"}"# },
     Dataset { id: "transactions", name: "Transactions", what: "Unsigned transactions for swaps, bridges, LP deposits, lending, borrowing and claims, each dry run step by step; decoding of any transaction or sign link before signing; status of any transaction.", tools: &["build_swap", "build_bridge", "build_add_liquidity", "build_lend", "build_borrow", "build_tx", "explain_tx", "tx_status"], sample_tool: "tx_status", sample_args: r#"{"chain":"ethereum","hash":"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060"}"# },
 ];
+
+/// Plays the home page conversation: types each question, shows the BTB tool being used, then the live answer.
+const HOME_JS: &str = r#"(()=>{const box=document.getElementById('msgs'),typing=document.getElementById('typing'),data=document.getElementById('convo');if(!box||!data)return;
+const C=JSON.parse(data.textContent);if(!C.length||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+const sleep=t=>new Promise(r=>setTimeout(r,t));const el=(c,t)=>{const d=document.createElement('div');d.className=c;if(t!=null)d.textContent=t;return d};
+let i=0;(async function loop(){for(;;){const c=C[i%C.length];i++;box.innerHTML='';
+typing.textContent='';for(const ch of c.q){typing.textContent+=ch;await sleep(28)}await sleep(350);typing.textContent='Ask anything about DeFi…';
+box.appendChild(el('msg me',c.q));await sleep(450);
+const chip=el('toolchip');chip.innerHTML='<span class="spin on"></span>Using BTB Finance · <span class="mono"></span>';chip.querySelector('.mono').textContent=c.tool;box.appendChild(chip);await sleep(1300);
+chip.firstChild.className='spin';chip.childNodes[1].textContent='Used BTB Finance · ';
+const ai=el('msg ai','');box.appendChild(ai);const words=c.a.split(' ');for(const w of words){ai.textContent+=(ai.textContent?' ':'')+w;await sleep(45)}
+await sleep(4200)}})()})();"#;
 
 /// One-click install links for the AI apps, carrying this server's MCP address.
 fn install_links(mcp: &str) -> (String, String, String) {
@@ -740,52 +803,85 @@ async fn build_home(app: &App, base: &str) -> String {
     let (npools, nchains, nprotos, nrwa, nmarkets, ntools) = cov;
     let f = |v: &Value| v.as_f64().unwrap_or(0.0);
     let ans_borrow = borrow.as_ref().and_then(|b| b["markets"].get(0).cloned()).map(|m| format!("Cheapest right now: {} on {}, {}% a year, up to {}% of your ETH's value, {} available to borrow.", s(&m, "protocol"), m["chain"].as_str().unwrap_or(""), pct_plain(f(&m["borrowApyPct"])), f(&m["maxLtvPct"]), usd(f(&m["availableToBorrowUsd"]))));
-    let ans_yield = yieldq.as_ref().and_then(|y| y["markets"].get(0).cloned()).map(|m| format!("{} ({}) pays {}% a year in USDC{} with {} deposited. Want me to build the deposit?", s(&m, "name"), s(&m, "protocol"), pct_plain(f(&m["baseApyPct"])), if f(&m["rewardApyPct"]) > 0.0 { format!(", plus {}% in rewards", pct_plain(f(&m["rewardApyPct"]))) } else { String::new() }, usd(f(&m["tvlUsd"]))));
+    let ans_yield = yieldq.as_ref().and_then(|y| y["markets"].get(0).cloned()).map(|m| format!("{} pays {}% a year in USDC{} with {} deposited. Want me to build the deposit?", if s(&m, "name").contains(s(&m, "protocol")) { s(&m, "name").to_string() } else { format!("{} ({})", s(&m, "name"), s(&m, "protocol")) }, pct_plain(f(&m["baseApyPct"])), if f(&m["rewardApyPct"]) > 0.0 { format!(", plus {}% in rewards", pct_plain(f(&m["rewardApyPct"]))) } else { String::new() }, usd(f(&m["tvlUsd"]))));
     let ans_rwa = rwa.as_ref().map(|r| {
         let list: Vec<String> = r["tokens"].as_array().into_iter().flatten().take(5).map(|t| format!("{} ({})", s(t, "symbol"), t["issuer"].as_str().unwrap_or("unknown issuer"))).collect();
         format!("{} versions: {}. Most are not offered to US persons; I can check who may buy each.", r["matched"], list.join(", "))
     });
     let ans_pool = pools.as_ref().and_then(|p| p["pools"].get(0).cloned()).map(|p| format!("{} on {} ({}): {} in fees in the last day on {} deposited, risk grade {}.", s(&p, "pair"), s(&p, "chain"), s(&p, "dex"), usd(f(&p["fees24hUsd"])), usd(f(&p["tvlUsd"])), s(&p, "risk")));
-    let q = |ask: &str, ans: Option<String>, tool: &str| format!(r#"<div class="q"><div class="ask">{}</div><div class="ans">{}</div><div class="src">Checked with <a class="mono" href="/try?tool={tool}">{tool}</a>, live, just now.</div></div>"#, esc(ask), esc(&ans.unwrap_or_else(|| "The live answer is loading; ask again in a moment.".into())));
 
-    let mut body = format!(
-        r#"<section class="hero"><div class="pill"><span class="dot"></span><b>Live</b> {} pools · {} protocols · {} real world assets · Solana and 50+ chains</div>
-<h1>Add BTB to your AI. <em>Ask anything about DeFi.</em></h1>
-<p>Your AI assistant gets live data from {} protocols and {} chains. It checks every number before it answers, and builds any transaction for you to review and sign. No sign up.</p>
-<div class="ais" id="add"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/docs#chatgpt">Add to ChatGPT</a><a class="btn big" href="{}">Add to Grok Build</a><a class="btn big" href="{}">Add to VS Code</a></div>
-<div class="mcpurl"><span id="mcp">{}</span><button data-copy="mcp">Copy</button></div><div class="muted" style="font-size:12.5px;margin-top:10px">Any AI app that takes an MCP server: paste this address. Gemini, Claude Code and agents too.</div></section>"#,
-        npools, nprotos, nrwa, nprotos, nchains.max(50), esc(&claude), esc(&grok), esc(&vscode), esc(&base)
+    // The conversation the hero plays (HOME_JS), with live answers; static without JavaScript.
+    let convo: Vec<Value> = [
+        ("Where can I borrow USDC against my ETH the cheapest?", "borrow_options", ans_borrow),
+        ("Where do I earn the most on my USDC on Base, safely?", "compare_yield", ans_yield),
+        ("Which tokenized NVIDIA stocks exist, and who issues them?", "rwa_tokens", ans_rwa),
+        ("Which big, low-risk pool earns the most fees today?", "top_pools", ans_pool),
+    ]
+    .into_iter()
+    .filter_map(|(q, t, a)| a.map(|a| json!({ "q": q, "tool": t, "a": a })))
+    .collect();
+    let first = convo.first().cloned().unwrap_or(json!({ "q": "What is my wallet worth?", "tool": "wallet_overview", "a": "Send me your wallet address and I will read it across every chain." }));
+    let chat = format!(
+        r#"<div class="chat" aria-label="Example conversation"><div class="chatbar"><span class="dots"><i></i><i></i><i></i></span><span>Your AI</span><span class="conn"><span class="dot"></span>BTB Finance connected</span></div><div class="msgs" id="msgs"><div class="msg me">{}</div><div class="toolchip"><span class="spin"></span>Used BTB Finance · <span class="mono">{}</span></div><div class="msg ai">{}</div></div><div class="composer"><span id="typing" class="muted">Ask anything about DeFi…</span><span class="send">&#8593;</span></div></div><script type="application/json" id="convo">{}</script>"#,
+        esc(first["q"].as_str().unwrap_or("")), esc(first["tool"].as_str().unwrap_or("")), esc(first["a"].as_str().unwrap_or("")),
+        Value::Array(convo).to_string().replace('<', "\\u003c")
     );
-    body.push_str(r#"<section class="section" id="how"><div class="eyebrow">How it works</div><h2 class="title">Three steps, then just talk</h2><div class="steps">
-<div class="step"><div class="n">1</div><h3>Add BTB to your AI</h3><p>One click above, or paste the address in your AI app's connectors. Free to start.</p></div>
-<div class="step"><div class="n">2</div><h3>Ask in plain words</h3><p>"What is my wallet worth?", "Where do I earn most on USDC?", "Is this token safe?" No dashboards to learn.</p></div>
-<div class="step"><div class="n">3</div><h3>It checks, then acts</h3><p>Your AI reads live on-chain and market data, shows its sources, and builds swaps, deposits or loans as a link you sign in your own wallet.</p></div></div></section>"#);
-    body.push_str(r#"<section class="section"><div class="eyebrow">Real answers, real data</div><h2 class="title">Ask like you would ask a friend who knows DeFi</h2><p class="lead">These answers were just computed from live data, the same way your AI gets them.</p><div class="qs">"#);
-    body.push_str(&q("Where can I borrow USDC against my ETH the cheapest?", ans_borrow, "borrow_options"));
-    body.push_str(&q("Where do I earn the most on my USDC on Base, safely?", ans_yield, "compare_yield"));
-    body.push_str(&q("Which tokenized NVIDIA stocks exist, and who issues them?", ans_rwa, "rwa_tokens"));
-    body.push_str(&q("Which big, low-risk pool earns the most fees today?", ans_pool, "top_pools"));
-    body.push_str(r#"</div><div class="muted" style="margin-top:12px;font-size:13px">More to try: "Is my Aave loan safe?", "What changed in my wallet this week?", "Explain this transaction before I sign", "Where should I allocate my sAERO?", "Swap 1 SOL to USDC".</div></section>"#);
+    pg.extra_js = Some(HOME_JS);
+
+    // Hero: the pitch and the install buttons on the left, the live conversation on the right.
+    let mut body = format!(
+        r#"<section class="hero2"><div class="hero-l"><div class="pill"><span class="dot"></span><b>Live</b> {npools} pools · {nprotos} protocols · 50+ chains</div>
+<h1>Your AI, now fluent in <em>DeFi</em>.</h1>
+<p class="sub">Add BTB to Claude, ChatGPT or any AI app. Ask about any wallet, pool, yield, loan or token in plain words. It answers from live on-chain data, and builds transactions you sign yourself.</p>
+<div class="ais left" id="add"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/docs#chatgpt">ChatGPT</a><a class="btn big" href="{}">Grok Build</a><a class="btn big" href="{}">VS Code</a></div>
+<div class="mcpurl"><span class="muted" style="font-size:12px">MCP</span><span id="mcp">{}</span><button data-copy="mcp">Copy</button></div>
+<div class="trust"><span>&#10003; No sign up</span><span>&#10003; Never holds your keys</span><span>&#10003; Every number checked live</span></div></div>
+<div class="hero-r"><div class="glow"></div>{chat}</div></section>"#,
+        esc(&claude), esc(&grok), esc(&vscode), esc(&base)
+    );
+    // Live numbers.
+    body.push_str(&format!(r#"<section class="stats"><div><b>{npools}</b><span>pools with fees, APR and a risk grade</span></div><div><b>{nprotos}</b><span>protocols, contracts with sources</span></div><div><b>{nmarkets}</b><span>lending, vault and staking markets</span></div><div><b>{nrwa}</b><span>tokenized stocks, treasuries and gold</span></div><div><b>{}</b><span>chains, Solana included</span></div></section>"#, nchains.max(50)));
+    // How it works, with the connector card as step 1.
+    body.push_str(&format!(r#"<section class="section" id="how"><div class="eyebrow">How it works</div><h2 class="title">Set up in one minute. Then just talk.</h2><div class="how">
+<div class="step big"><div class="n">1</div><h3>Add BTB to your AI</h3><p>One click above, or paste the address into your AI app's connectors.</p><div class="addcard mini"><div class="k">Settings › Connectors › Add custom connector</div><label>Name<div class="fake">BTB Finance</div></label><label>Remote MCP server URL<div class="fake mono">{}</div></label><div class="fakebtn">Add</div></div></div>
+<div class="step"><div class="n">2</div><h3>Ask in plain words</h3><p>"What is my wallet worth?", "Where do I earn most on USDC?", "Is this token safe?" No dashboards to learn, no tabs to compare.</p></div>
+<div class="step"><div class="n">3</div><h3>It checks, then acts</h3><p>Your AI reads live chain and market data, shows where numbers come from, and turns "do it" into a swap, deposit or loan you review and sign in your own wallet.</p></div></div></section>"#, esc(&base)));
+    // What people ask, by topic.
+    let topics: &[(&str, &[&str])] = &[
+        ("Your wallet", &["What is my wallet worth, across every chain?", "Are my LP positions still in range?", "What changed in my wallet this week?", "Do I have rewards or fees to claim?"]),
+        ("Earning", &["Where do I earn the most on USDC?", "Can I lock a fixed rate on my ETH?", "Which pool earns the most fees today?", "Should I use a 2% or a 20% range?"]),
+        ("Borrowing", &["Where can I borrow against my ETH the cheapest?", "Is my Aave loan safe?", "What is my liquidation price?", "Can I borrow against NVDA stock tokens?"]),
+        ("Tokens and safety", &["Is this token a honeypot?", "Who issues BUIDL and where can I buy it?", "Explain this transaction before I sign", "Is this app's contract the real one?"]),
+        ("Doing it", &["Swap 1 SOL to USDC", "Bridge 100 USDC from Base to Arbitrum", "Deposit 500 USDC in the best vault", "Where should I allocate my sAERO?"]),
+    ];
+    body.push_str(r#"<section class="section"><div class="eyebrow">What you can ask</div><h2 class="title">If it is on chain, your AI can answer it</h2><div class="topics">"#);
+    for (t, qs) in topics {
+        body.push_str(&format!(r#"<div class="topic"><h3>{}</h3>{}</div>"#, esc(t), qs.iter().map(|q| format!(r#"<div class="qchip">{}</div>"#, esc(q))).collect::<String>()));
+    }
+    body.push_str("</div></section>");
+    // What it can check.
     body.push_str(&format!(r#"<section class="section"><div class="eyebrow">What your AI can check</div><h2 class="title">Everything it needs, in one place</h2><div class="cards">
 <div><div class="ico">W</div><h3><a href="/data#wallets">Any wallet</a></h3><span class="muted">Net worth, tokens, LP positions and their range, loans and health factor, staking, rewards to claim, recent activity. EVM and Solana.</span></div>
 <div><div class="ico">P</div><h3><a href="/data#pools">Pools</a></h3><span class="muted">{npools} pools with fees, real APR, rewards, a risk grade, wash-trading flags and range simulations.</span></div>
-<div><div class="ico">Y</div><h3><a href="/data#yields">Yields</a></h3><span class="muted">{nmarkets} lending, vault and staking markets, fixed rates on Pendle, sponsored rewards, treasury token yields.</span></div>
+<div><div class="ico">Y</div><h3><a href="/data#yields">Yields</a></h3><span class="muted">{nmarkets} lending, vault and staking markets, Pendle fixed rates, sponsored rewards, treasury token yields.</span></div>
 <div><div class="ico">B</div><h3><a href="/data#borrowing">Borrowing</a></h3><span class="muted">Where to borrow against any token, max LTV, rates, liquidity, liquidation price.</span></div>
-<div><div class="ico">T</div><h3><a href="/data#tokens">Tokens and RWAs</a></h3><span class="muted">Addresses on every chain, prices, safety checks, {nrwa} tokenized stocks, treasuries and gold with who may buy them.</span></div>
+<div><div class="ico">T</div><h3><a href="/data#tokens">Tokens and RWAs</a></h3><span class="muted">Addresses on every chain, prices, safety checks, {nrwa} tokenized stocks, treasuries and gold, and who may buy them.</span></div>
 <div><div class="ico">A</div><h3><a href="/data#transactions">Any app, any contract</a></h3><span class="muted">{nprotos} protocols researched, any contract's code and functions, transactions built for any app and explained before signing.</span></div></div></section>"#));
+    // Safety.
     body.push_str(r#"<section class="section"><div class="eyebrow">Safe by design</div><h2 class="title">Your keys never leave your wallet</h2><div class="cards">
-<div><h3>BTB never signs</h3><span class="muted">Every action comes back as a link you open, review step by step and sign in your own wallet. BTB holds no keys and no funds.</span></div>
-<div><h3>Dry run before you see it</h3><span class="muted">Each step is simulated in order on the live chain. If anything would fail, no link is made and your AI is told why.</span></div>
+<div><h3>BTB never signs</h3><span class="muted">Every action comes back as a link you open, review step by step and sign in your own wallet, or your Safe. BTB holds no keys and no funds.</span></div>
+<div><h3>Checked before you see it</h3><span class="muted">Each step is simulated in order on the live chain. You see exactly what you pay and what you get. If anything would fail, no link is made.</span></div>
 <div><h3>Numbers that hold up</h3><span class="muted">Illiquid prices left out, fake volume flagged, APRs capped by real fees, phishing approvals refused, every answer dated.</span></div></div></section>"#);
+    // Builders.
     body.push_str(&format!(r#"<section class="section"><div class="eyebrow">For builders</div><h2 class="title">The same data over REST</h2><div class="cols2"><div><div class="pad"><p style="margin:0 0 12px;color:var(--soft)">{ntools} tools as JSON. Free to start, then pay per call with USDC (x402, no account) or top up a key with your wallet.</p>{}</div></div><div><div class="pad" style="display:flex;flex-direction:column;gap:10px"><a class="btn" href="/data">Browse the datasets</a><a class="btn" href="/try">Try any tool live</a><a class="btn" href="/pricing">See pricing</a><a class="btn go" href="/account">Get an API key</a></div></div></div></section>"#,
         code("c-home", &format!("curl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'"))));
     body.push_str(r#"<section class="section faq"><div class="eyebrow">Questions</div><h2 class="title">Good to know</h2>
 <details><summary>Do I need an account?</summary><p>No. Add BTB to your AI and ask. An account (sign in with your wallet) only adds an API key, higher limits and a balance for paid calls.</p></details>
 <details><summary>Which AI apps work?</summary><p>Any app that supports MCP: Claude (web, desktop, mobile), ChatGPT (connectors), Grok Build, VS Code, Claude Code, Gemini CLI and your own agents. The same data is on REST for code.</p></details>
-<details><summary>Can my AI move my money?</summary><p>No. It can only prepare transactions. You open the link, see every step and sign in your wallet, or not.</p></details>
-<details><summary>Where does the data come from?</summary><p>Straight from the chains, plus DefiLlama, DEX Screener, Merkl, Morpho, Pendle, Jupiter, CoinGecko and each protocol's own contracts. Every protocol address in the registry links to its official source.</p></details>
+<details><summary>Can my AI move my money?</summary><p>No. It can only prepare transactions. You open the link, see every step and what you pay and get, and sign in your wallet, or not.</p></details>
+<details><summary>Where does the data come from?</summary><p>Straight from the chains, plus DefiLlama, DEX Screener, Merkl, Morpho, Pendle, Jupiter, CoinGecko and each protocol's own contracts. Every protocol address links to its official source.</p></details>
 <details><summary>Is it financial advice?</summary><p>No. BTB gives your AI accurate, current data and explains risks. Decisions stay yours.</p></details></section>"#);
-    body.push_str(&format!(r#"<section class="cta"><h2>Ready? Add BTB to your AI.</h2><p class="muted" style="margin:0 0 20px">It takes one click. Then ask your first question.</p><div class="ais"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/docs#chatgpt">Add to ChatGPT</a><a class="btn big" href="{}">Add to Grok Build</a><a class="btn big" href="/try">Try it here first</a></div></section>"#, esc(&claude), esc(&grok)));
+    body.push_str(&format!(r#"<section class="cta"><h2>Ready? Add BTB to your AI.</h2><p class="muted" style="margin:0 0 20px">One click. Then ask your first question.</p><div class="ais"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/docs#chatgpt">ChatGPT</a><a class="btn big" href="{}">Grok Build</a><a class="btn big" href="/try">Try it here first</a></div></section>"#, esc(&claude), esc(&grok)));
     pg.render(&body)
 }
 
@@ -986,4 +1082,235 @@ fn brief_args(v: &Value) -> String {
         Value::Array(a) => a.iter().take(4).map(one).collect::<Vec<_>>().join(", "),
         other => one(other),
     }
+}
+
+// ---- app pages: pools, DEXes, RWA. Every filter, sort, page and number comes from an API tool. ----
+
+const PER_PAGE: usize = 50;
+
+fn pct(v: &Value) -> String {
+    match v.as_f64() {
+        Some(x) if x.is_finite() => format!("{}%", pct_plain(x)),
+        _ => "n/a".into(),
+    }
+}
+fn usd_v(v: &Value) -> String {
+    v.as_f64().map(usd).unwrap_or_else(|| "n/a".into())
+}
+fn risk_badge(r: &str) -> String {
+    let c = match r { "A" => "ok", "B" => "ok", "C" => "up", _ => "warn" };
+    format!(r#"<span class="grade {c}">{}</span>"#, esc(r))
+}
+/// /pools/{chain}/{id} from a pool key "chain:id".
+fn pool_href(key: &str) -> String {
+    match key.split_once(':') {
+        Some((c, id)) => format!("/pools/{}/{}", urlenc(c), urlenc(id)),
+        None => format!("/pools/x/{}", urlenc(key)),
+    }
+}
+fn qs(m: &[(&str, String)]) -> String {
+    m.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={}", urlenc(v))).collect::<Vec<_>>().join("&")
+}
+fn select(name: &str, cur: &str, opts: &[(String, String)]) -> String {
+    let o: String = opts.iter().map(|(v, l)| format!(r#"<option value="{}"{}>{}</option>"#, esc(v), if v == cur { " selected" } else { "" }, esc(l))).collect();
+    format!(r#"<select name="{name}" onchange="this.form.submit()">{o}</select>"#)
+}
+
+fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
+    pools.iter().map(|p| {
+        let rwa = if show_rwa {
+            let r = &p["rwa"];
+            format!(r#"<td>{} <span class="muted">{}</span></td>"#, esc(s(r, "symbol")), esc(&[s(r, "type"), r["issuer"].as_str().unwrap_or("")].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ")))
+        } else { String::new() };
+        let conf = match s(p, "aprConfidence") { "low" => r#" <span class="muted" title="Few days measured">*</span>"#, _ => "" };
+        format!(
+            r#"<tr><td><a href="{}"><b>{}</b></a><div class="muted" style="font-size:12px">{} · {}{}</div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n hide">{}</td><td class="n">{}</td></tr>"#,
+            pool_href(s(p, "key")), esc(s(p, "pair")), esc(s(p, "chain")), esc(s(p, "dex")),
+            p["feePct"].as_f64().map(|f| format!(" · {}% fee", pct_plain(f))).unwrap_or_default(),
+            pct(&p["aprPct"]), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
+            p["vsHoldPct"].as_f64().map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into()),
+            risk_badge(s(p, "risk"))
+        )
+    }).collect()
+}
+
+async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
+    let mut pg = Page::new("Pools", "pools", None);
+    let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+    let (chain, dex, query, sort, risk, stable, rwa, min) = (g("chain"), g("dex"), g("q"), g("sort"), g("risk"), g("stable") == "1", g("rwa") == "1", g("min"));
+    let sort = if sort.is_empty() { "fees".to_string() } else { sort };
+    let page: usize = g("page").parse().unwrap_or(1).max(1);
+    let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
+    let mut a = args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
+    for (k, v) in [("chain", &chain), ("dex", &dex), ("query", &query), ("maxRisk", &risk)] {
+        if !v.is_empty() { a.insert(k.into(), json!(v)); }
+    }
+    if stable { a.insert("stableOnly".into(), json!(true)); }
+    if rwa { a.insert("rwaOnly".into(), json!(true)); }
+    let (list, chains, dexes) = futures::join!(
+        api(&app, "top_pools", a),
+        api_uncounted(&app, "chain_summary", Map::new()),
+        api_uncounted(&app, "dex_summary", args(&[("minTvlUsd", json!(100_000))])),
+    );
+    pg.tools.extend(["top_pools", "chain_summary", "dex_summary"]);
+    let mut chain_opts = vec![(String::new(), "All chains".to_string())];
+    chain_opts.extend(chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default().iter().map(|c| (s(c, "chain").to_string(), format!("{} ({})", s(c, "chain"), c["all"]["pools"]))));
+    let mut dex_opts = vec![(String::new(), "All DEXes".to_string())];
+    dex_opts.extend(dexes.as_ref().ok().and_then(|d| d["dexes"].as_array().cloned()).unwrap_or_default().iter().take(40).map(|d| (s(d, "dex").to_string(), format!("{} ({})", s(d, "dex"), d["pools"]))));
+    let sorts: Vec<(String, String)> = [("fees", "Fees, 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume, 24h")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let risks: Vec<(String, String)> = [("", "Any risk"), ("A", "A only"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let mins: Vec<(String, String)> = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("10000", "TVL $10K+"), ("0", "Any TVL")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+    let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
+    let mut body = format!(
+        r#"<section class="bar"><h1>{}</h1><span class="muted">{}</span>
+<form class="filters" action="/pools" method="get"><input name="q" value="{}" placeholder="Search a token or pair: ETH USDC" style="flex:1 1 240px">{}{}{}{}{}<label class="chk"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable pairs</label><label class="chk"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">Real world assets</label><button class="go">Search</button></form></section>"#,
+        if rwa { "Real world asset pools" } else { "Pools" },
+        if rwa { "Pools with a tokenized stock, pre-IPO share, treasury or gold token on one side." } else { "Every pool with its real APR, fees, risk grade and result against holding. Measured daily on chain." },
+        esc(&query), select("chain", &chain, &chain_opts), select("dex", &dex, &dex_opts), select("sort", &sort, &sorts), select("risk", &risk, &risks), select("min", &min_cur, &mins),
+        if stable { " checked" } else { "" }, if rwa { " checked" } else { "" }
+    );
+    match list {
+        Err(e) => body.push_str(&note(&e, true)),
+        Ok(v) => {
+            let total = v["total"].as_u64().unwrap_or(0) as usize;
+            let pools = v["pools"].as_array().cloned().unwrap_or_default();
+            let from = (page - 1) * PER_PAGE;
+            body.push_str(&format!(
+                r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:12px">{} to {} · data from {}</span></div><div class="scroll"><table><thead><tr><th>Pool</th>{}<th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#,
+                total, if total == 0 { 0 } else { from + 1 }, from + pools.len(), esc(s(&v, "updatedAt")),
+                if rwa { "<th>Asset</th>" } else { "" },
+                if pools.is_empty() { r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#.to_string() } else { pool_rows(&pools, rwa) }
+            ));
+            let base = [("q", query.clone()), ("chain", chain.clone()), ("dex", dex.clone()), ("sort", sort.clone()), ("risk", risk.clone()), ("min", min.clone()), ("stable", if stable { "1".into() } else { String::new() }), ("rwa", if rwa { "1".into() } else { String::new() })];
+            let link = |p: usize, label: &str| { let mut m = base.to_vec(); m.push(("page", p.to_string())); format!(r#"<a class="btn" href="/pools?{}">{label}</a>"#, qs(&m)) };
+            let pages = total.div_ceil(PER_PAGE);
+            if pages > 1 {
+                body.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }));
+            }
+            if let Some(n) = v["note"].as_str() { body.push_str(&note(n, false)); }
+            body.push_str(r#"<p class="muted" style="font-size:12.5px">APR is the measured return of a ±5% range where available, else base plus rewards. * marks APRs from few days of data. "vs hold" is what a ±5% range made against just holding both tokens.</p>"#);
+        }
+    }
+    ok(pg.render(&body), "public, max-age=60")
+}
+
+async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
+    let title: String;
+    let mut pg = Page::new("Pool", "pools", None);
+    let key = format!("{chain}:{id}");
+    let amt: f64 = qm.get("amount").and_then(|a| a.parse().ok()).filter(|a: &f64| *a > 0.0).unwrap_or(1000.0);
+    let (d, sim, link) = futures::join!(
+        api(&app, "pool_details", args(&[("pool", json!(key))])),
+        api_uncounted(&app, "lp_range_sim", args(&[("pool", json!(key)), ("amountUsd", json!(amt))])),
+        api_uncounted(&app, "add_liquidity_link", args(&[("pool", json!(key)), ("amountUsd", json!(amt))])),
+    );
+    pg.tools.extend(["pool_details", "lp_range_sim", "add_liquidity_link"]);
+    let d = match d {
+        Ok(d) => d,
+        Err(e) => return ok(pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note(&e, true))), "no-store"),
+    };
+    title = format!("{} on {}", s(&d, "pair"), s(&d, "chain"));
+    let add = link.as_ref().ok().and_then(|l| l["link"].as_str().map(String::from)).unwrap_or_else(|| s(&d, "link").to_string());
+    let mut body = format!(
+        r#"<section class="bar"><a class="muted" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} fee · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:6px"><a class="btn go" href="{}">Add liquidity</a><a class="btn" href="/try?tool=pool_details&amp;args={}">Same data as JSON</a></div></section>
+<div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:12px">score {}</div></div></div>"#,
+        esc(&title), risk_badge(s(&d, "risk")), esc(s(&d, "dex")), d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_else(|| "n/a".into()), esc(&short(s(&d, "poolAddressOrId"))),
+        esc(&add), esc(&urlenc(&json!({ "pool": key }).to_string())),
+        pct(&d["aprPct"]), esc(s(&d, "aprKind")), usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), usd_v(&d["volume24hUsd"]), esc(s(&d, "risk")), d["riskScore"]
+    );
+    pg.title = &title;
+    let mut facts = vec![
+        ("Base APR (fees)", pct(&d["baseAprPct"])), ("Reward APR", pct(&d["rewardAprPct"])),
+        ("Days measured", d["measuredDays"].as_f64().map(|x| format!("{x}")).unwrap_or_else(|| "n/a".into())),
+        ("Time in a ±5% range", pct(&d["inRangePct"])), ("Result against holding", pct(&d["vsHoldPct"])),
+        ("APR confidence", s(&d, "aprConfidence").to_string()), ("Stable pair", if d["stablePair"] == true { "yes".into() } else { "no".into() }),
+    ];
+    if let Some(c) = d["apyChange1dPct"].as_f64() { facts.push(("APR change, 1 day", format!("{}%", pct_plain(c)))); }
+    let facts: String = facts.iter().map(|(k, v)| format!(r#"<tr><td class="muted">{k}</td><td class="n">{}</td></tr>"#, esc(v))).collect();
+    let reasons: String = d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| format!("<li>{}</li>", esc(r))).collect();
+    let tokens: String = d["tokens"].as_array().into_iter().flatten().map(|t| format!(r#"<tr><td><b>{}</b><div class="mono muted" style="font-size:11.5px;white-space:normal;overflow-wrap:anywhere">{}</div></td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(s(t, "address")), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| s(&t["safety"], "note").to_string())))).collect();
+    body.push_str(&format!(r#"<div class="cols2"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:18px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
+        d["aprNote"].as_str().map(|n| format!(r#"<div class="pad">{}</div>"#, note(n, true))).unwrap_or_default(),
+        if reasons.is_empty() { "<li>No deductions.</li>".into() } else { reasons }));
+    // Range simulation from lp_range_sim.
+    if let Ok(sv) = &sim {
+        let rows: String = sv["ranges"].as_array().into_iter().flatten().map(|r| format!(
+            r#"<tr><td><b>{}</b></td><td class="n up">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n {}">{}</td></tr>"#,
+            esc(s(r, "range")), pct(&r["feeAprPct"]), pct(&r["timeInRangePct"]), usd_v(&r["feesUsd"]), r["expectedRebalances"].as_f64().map(|x| format!("{x}")).unwrap_or_default(), pct(&r["impermanentLossAtTypicalMovePct"]),
+            if r["netVsHoldUsd"].as_f64().unwrap_or(0.0) >= 0.0 { "ok" } else { "warn" }, usd_v(&r["netVsHoldUsd"])
+        )).collect();
+        body.push_str(&format!(
+            r#"<section class="panel"><div class="ph"><h2>Which range? {} for {} days</h2><form action="" method="get" class="row"><input name="amount" value="{amt}" style="width:110px" inputmode="decimal"><button>Simulate</button></form></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">Time in range</th><th class="n">Fees</th><th class="n">Rebalances</th><th class="n">Loss at a typical move</th><th class="n">Net vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:12.5px">Volatility {}% a day ({}). APR anchored on {}.</div></section>"#,
+            usd(amt), sv["days"], sv["dailyVolatilityPct"], esc(s(sv, "volatilitySource")), esc(s(sv, "aprAnchor"))
+        ));
+    }
+    body.push_str(&format!(r#"<div class="note">Ask your AI: <span class="mono">"Is {} on {} a good place for $1,000?"</span> It reads the same data.</div>"#, esc(s(&d, "pair")), esc(s(&d, "chain"))));
+    ok(pg.render(&body), "public, max-age=60")
+}
+
+async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
+    let mut pg = Page::new("APR per DEX", "dexes", None);
+    let chain = qm.get("chain").cloned().unwrap_or_default();
+    let mut a = args(&[("minTvlUsd", json!(10_000))]);
+    if !chain.is_empty() { a.insert("chain".into(), json!(chain)); }
+    let (v, chains) = futures::join!(api(&app, "dex_summary", a), api_uncounted(&app, "chain_summary", Map::new()));
+    pg.tools.extend(["dex_summary", "chain_summary"]);
+    let mut chain_opts = vec![(String::new(), "All chains".to_string())];
+    chain_opts.extend(chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default().iter().map(|c| (s(c, "chain").to_string(), s(c, "chain").to_string())));
+    let mut body = format!(r#"<section class="bar"><h1>APR per DEX</h1><span class="muted">What LPs earn on each DEX: last day's fees over its TVL, the median pool APR, and the best pool. Wash-traded pools are left out of fees.</span><form class="filters" action="/dexes" method="get">{}</form></section>"#, select("chain", &chain, &chain_opts));
+    match v {
+        Err(e) => body.push_str(&note(&e, true)),
+        Ok(v) => {
+            let rows: String = v["dexes"].as_array().into_iter().flatten().map(|d| {
+                let top = &d["topPool"];
+                let dexq = format!("/pools?{}", qs(&[("dex", s(d, "dex").to_string()), ("chain", chain.clone())]));
+                format!(r#"<tr><td><a href="{}"><b>{}</b></a><div class="muted" style="font-size:12px">{}</div></td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n up">{}</td><td class="n">{}</td><td class="hide">{}</td></tr>"#,
+                    esc(&dexq), esc(s(d, "dex")), esc(&d["chains"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")),
+                    d["pools"], usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), pct(&d["feeAprPct"]), pct(&d["medianAprPct"]),
+                    if top.is_object() { format!(r#"<a href="{}">{}</a> <span class="muted">{}</span>"#, pool_href(s(top, "key")), esc(s(top, "pair")), usd_v(&top["fees24hUsd"])) } else { String::new() })
+            }).collect();
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>{} DEXes</h2><span class="muted" style="font-size:12px">data from {}</span></div><div class="scroll"><table><thead><tr><th>DEX</th><th class="n">Pools</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Fee APR</th><th class="n">Median APR</th><th class="hide">Top pool by fees</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, v["count"], esc(s(&v, "updatedAt"))));
+            for n in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+                body.push_str(&format!(r#"<p class="muted" style="font-size:12.5px">{}</p>"#, esc(n)));
+            }
+        }
+    }
+    ok(pg.render(&body), "public, max-age=120")
+}
+
+async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
+    let mut pg = Page::new("Real world assets", "rwa", None);
+    let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
+    let (kind, chain, query) = (g("type"), g("chain"), g("q"));
+    let mut a = args(&[("limit", json!(100))]);
+    for (k, v) in [("type", &kind), ("chain", &chain), ("query", &query)] {
+        if !v.is_empty() { a.insert(k.into(), json!(v)); }
+    }
+    let (v, pools) = futures::join!(
+        api(&app, "rwa_tokens", a),
+        api_uncounted(&app, "top_pools", args(&[("rwaOnly", json!(true)), ("sortBy", json!("tvl")), ("minTvlUsd", json!(50_000)), ("limit", json!(10))])),
+    );
+    pg.tools.extend(["rwa_tokens", "top_pools"]);
+    let types: Vec<(String, String)> = std::iter::once((String::new(), "All types".to_string())).chain(v.as_ref().ok().and_then(|v| v["byType"].as_array().cloned()).unwrap_or_default().iter().map(|t| (s(t, "type").to_string(), format!("{} ({})", s(t, "type"), t["tokens"])))).collect();
+    let mut body = format!(r#"<section class="bar"><h1>Real world assets</h1><span class="muted">Tokenized treasuries, money market funds, stocks, pre-IPO shares, gold and credit: issuer, price, chains, yield and who may buy.</span><form class="filters" action="/rwa" method="get"><input name="q" value="{}" placeholder="NVDA, BUIDL, PAXG" style="flex:1 1 220px">{}<input name="chain" value="{}" placeholder="Chain, e.g. ethereum" style="width:180px"><button class="go">Search</button><a class="btn" href="/pools?rwa=1">RWA pools</a></form></section>"#, esc(&query), select("type", &kind, &types), esc(&chain));
+    match v {
+        Err(e) => body.push_str(&note(&e, true)),
+        Ok(v) => {
+            let by: String = v["byType"].as_array().into_iter().flatten().take(8).map(|t| format!(r#"<div><div class="k">{}</div><div class="v" style="font-size:18px">{}</div><div class="muted" style="font-size:12px">{} tokens</div></div>"#, esc(s(t, "type")), usd_v(&t["marketCapUsd"]), t["tokens"])).collect();
+            body.push_str(&format!(r#"<div class="strip">{by}</div>"#));
+            let rows: String = v["tokens"].as_array().into_iter().flatten().map(|t| format!(
+                r#"<tr><td><b>{}</b><div class="muted" style="font-size:12px">{}</div></td><td>{}</td><td>{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="wrap muted hide" style="max-width:260px;font-size:12.5px">{}</td></tr>"#,
+                esc(s(t, "symbol")), esc(s(t, "name")), esc(&t["types"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")), esc(t["issuer"].as_str().unwrap_or("unknown")),
+                usd_v(&t["priceUsd"]), usd_v(&t["marketCapUsdAllChains"]), pct(&t["yieldFromPrice30dPct"]), esc(s(&t["access"], "usPersons"))
+            )).collect();
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>{} tokens</h2><span class="muted" style="font-size:12px">showing the largest {} · {} total market cap</span></div><div class="scroll"><table><thead><tr><th>Token</th><th>Type</th><th>Issuer</th><th class="n">Price</th><th class="n">Market cap</th><th class="n">Yield, 30d</th><th class="hide">US persons</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, v["matched"], v["returned"], usd_v(&v["totalMarketCapUsd"])));
+        }
+    }
+    if let Ok(p) = pools {
+        let list = p["pools"].as_array().cloned().unwrap_or_default();
+        if !list.is_empty() {
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:12px">All {} RWA pools</a></div><div class="scroll"><table><thead><tr><th>Pool</th><th>Asset</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
+        }
+    }
+    ok(pg.render(&body), "public, max-age=300")
 }

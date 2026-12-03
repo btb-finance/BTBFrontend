@@ -120,10 +120,11 @@ fn cache_file() -> std::path::PathBuf {
     std::env::temp_dir().join("btb-rwa-catalog.json")
 }
 
-/// The last built catalog from disk, so a restart answers at once instead of after minutes of CoinGecko calls.
+/// The last built catalog from disk (up to a week old), so a restart answers at once instead of after minutes of
+/// CoinGecko calls; the background refresh replaces it.
 pub fn load_saved() {
     let Ok(text) = std::fs::read_to_string(cache_file()) else { return };
-    if let Ok(c) = serde_json::from_str::<Catalog>(&text) && chrono::Utc::now().timestamp() - c.built_at < 24 * 3600 {
+    if let Ok(c) = serde_json::from_str::<Catalog>(&text) && chrono::Utc::now().timestamp() - c.built_at < 7 * 24 * 3600 {
         let mut g = CATALOG.write().unwrap();
         if g.is_none() {
             *g = Some(c);
@@ -132,6 +133,37 @@ pub fn load_saved() {
 }
 
 static CATALOG: LazyLock<RwLock<Option<Catalog>>> = LazyLock::new(|| RwLock::new(None));
+
+/// Which RWA a pool token is: matched by contract address on any chain, else by exact symbol (3+ characters, and not
+/// a crypto symbol the catalog shares by chance). Some((symbol, type, issuer)).
+pub fn match_token(address: Option<&str>, symbol: &str) -> Option<(String, String, Option<String>)> {
+    static INDEX: LazyLock<RwLock<(i64, HashMap<String, usize>, HashMap<String, usize>)>> = LazyLock::new(Default::default);
+    let guard = CATALOG.read().unwrap();
+    let cat = guard.as_ref()?;
+    if INDEX.read().unwrap().0 != cat.built_at {
+        let mut by_addr = HashMap::new();
+        let mut by_sym: HashMap<String, usize> = HashMap::new();
+        for (i, t) in cat.tokens.iter().enumerate() {
+            for a in t.chains.values() {
+                by_addr.insert(a.to_lowercase(), i);
+            }
+            let k = t.symbol.to_uppercase();
+            // The biggest token wins a shared symbol.
+            if k.len() >= 3 && by_sym.get(&k).is_none_or(|j| cat.tokens[*j].market_cap < t.market_cap) {
+                by_sym.insert(k, i);
+            }
+        }
+        *INDEX.write().unwrap() = (cat.built_at, by_addr, by_sym);
+    }
+    let idx = INDEX.read().unwrap();
+    const CRYPTO: &[&str] = &["ETH", "WETH", "BTC", "WBTC", "USDC", "USDT", "DAI", "SOL", "BNB", "AERO", "CAKE", "UNI", "LINK", "USDG", "USDE"];
+    let i = address.and_then(|a| idx.1.get(&a.to_lowercase())).or_else(|| {
+        let k = symbol.to_uppercase();
+        if CRYPTO.contains(&k.as_str()) { None } else { idx.2.get(&k) }
+    })?;
+    let t = &cat.tokens[*i];
+    Some((t.symbol.clone(), t.types.first().cloned().unwrap_or_default(), t.issuer.clone()))
+}
 
 async fn cg(http: &reqwest::Client, path: &str) -> Option<Value> {
     // A demo key, when set, lifts the public rate limit.

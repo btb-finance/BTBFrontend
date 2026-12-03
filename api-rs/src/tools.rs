@@ -155,7 +155,21 @@ pub fn definitions() -> Vec<Value> {
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Minimum TVL in USD. Default 100000." },
                 "stableOnly": { "type": "boolean", "description": "Only pairs of two stablecoins." },
                 "sortBy": { "type": "string", "enum": ["apr", "tvl", "volume", "fees"], "description": "Default apr." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10." }
+                "dex": { "type": "string", "description": "Only this DEX, e.g. \"aerodrome\", \"uniswap v3\", \"pancakeswap\"." },
+                "query": { "type": "string", "description": "Only pools matching these token symbols or a token address, e.g. \"ETH USDC\"." },
+                "rwaOnly": { "type": "boolean", "description": "Only pools with a real world asset token on one side (tokenized stocks, pre-IPO shares, treasuries, gold). Each such pool says which asset, its type and issuer." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Skip this many, for paging. total gives how many match." }
+            } },
+            "annotations": read,
+        }),
+        json!({
+            "name": "dex_summary",
+            "title": "APR per DEX",
+            "description": "Per DEX (all chains, or one): pool count, chains, total TVL, 24h volume and fees, median APR, TVL-weighted APR, and its top pool by fees. Answers \"which DEX pays LPs the most\".",
+            "inputSchema": { "type": "object", "properties": {
+                "chain": { "type": "string", "description": CHAIN_DESC },
+                "minTvlUsd": { "type": "number", "minimum": 0, "description": "Only count pools with at least this TVL. Default 10000." }
             } },
             "annotations": read,
         }),
@@ -272,7 +286,7 @@ pub fn definitions() -> Vec<Value> {
 pub fn has(name: &str) -> bool {
     matches!(
         name,
-        "top_pools" | "search_pools" | "chain_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
+        "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
             | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
             | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "wallet_activity" | "btb_rewards"
@@ -369,6 +383,7 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "top_pools" => top_pools(args, snap),
         "search_pools" => search_pools(args, snap),
         "chain_summary" => chain_summary(args, snap),
+        "dex_summary" => dex_summary(args, snap),
         "pool_details" => {
             let p = pool_arg(args, snap)?;
             Ok(details(p, ctx).await)
@@ -601,10 +616,19 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
         _ => return Err(bad("sortBy must be apr, tvl, volume or fees")),
     };
     let n = limit(a, 50.0, 10)?;
-    let mut rows: Vec<(&Pool, Risk)> = snap
-        .pools
-        .iter()
+    let offset = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
+    let dex = opt_str(a, "dex")?.map(|d| d.to_lowercase().replace(['-', '_'], " ")).filter(|d| !d.trim().is_empty());
+    let query = opt_str(a, "query")?.filter(|q| !q.trim().is_empty());
+    let rwa_only = opt_bool(a, "rwaOnly")?.unwrap_or(false);
+    let base: Vec<&Pool> = match &query {
+        Some(q) => search(&snap.pools, q),
+        None => snap.pools.iter().collect(),
+    };
+    let mut rows: Vec<(&Pool, Risk)> = base
+        .into_iter()
         .filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
+        .filter(|p| dex.as_ref().is_none_or(|d| dex_label(p).to_lowercase().replace('-', " ").contains(d.trim())))
+        .filter(|p| !rwa_only || pool_rwa(p).is_some())
         .map(|p| (p, pool_risk(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
@@ -615,8 +639,14 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     }
     let washed = before - rows.len();
     rows.sort_by(|x, y| by_desc(key(x.0), key(y.0)));
-    rows.truncate(n);
-    let mut out = json!({ "updatedAt": updated(snap), "count": rows.len(), "pools": rows.iter().map(|(p, r)| brief(p, r)).collect::<Vec<_>>() });
+    let total = rows.len();
+    let rows: Vec<&(&Pool, Risk)> = rows.iter().skip(offset).take(n).collect();
+    let list: Vec<Value> = rows.iter().map(|(p, r)| {
+        let mut b = brief(p, r);
+        if let Some(x) = pool_rwa(p) { b["rwa"] = x; }
+        b
+    }).collect();
+    let mut out = json!({ "updatedAt": updated(snap), "count": rows.len(), "total": total, "offset": offset, "pools": list });
     if washed > 0 {
         out["note"] = json!(format!("{washed} pool(s) with likely wash or bot volume (many times their TVL a day, often at a near-zero fee) are left out of this volume ranking."));
     }
@@ -631,6 +661,59 @@ fn search_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolEr
     hits.sort_by(|x, y| by_desc(x.tvl(), y.tvl()));
     let matches = hits.len();
     Ok(json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, &pool_risk(p))).collect::<Vec<_>>() }))
+}
+
+/// The real world asset on one side of a pool, if any: { symbol, type, issuer }.
+pub fn pool_rwa(p: &Pool) -> Option<Value> {
+    let syms: Vec<&str> = p.pair.split('-').collect();
+    (0..syms.len().max(p.tokens().len())).find_map(|i| {
+        crate::rwa::match_token(p.tokens().get(i).map(|s| s.as_str()), syms.get(i).copied().unwrap_or(""))
+    }).map(|(symbol, kind, issuer)| json!({ "symbol": symbol, "type": kind, "issuer": issuer }))
+}
+
+/// "Uniswap V3", "Aerodrome Slipstream": the DEX name and version as pools show it.
+pub fn dex_label(p: &Pool) -> String {
+    [p.dex.clone().unwrap_or_else(|| p.project.clone()), p.version.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
+    let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
+    let min_tvl = opt_num(a, "minTvlUsd")?.unwrap_or(10_000.0).max(0.0);
+    let mut groups: indexmap::IndexMap<String, Vec<&Pool>> = indexmap::IndexMap::new();
+    for p in &snap.pools {
+        if chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl {
+            groups.entry(dex_label(p)).or_default().push(p);
+        }
+    }
+    let mut rows: Vec<Value> = groups
+        .into_iter()
+        .map(|(dex, ps)| {
+            let tvl: f64 = ps.iter().map(|p| p.tvl()).sum();
+            // Likely wash or bot volume is left out of the fee and volume totals (its fees are not real LP income).
+            let real: Vec<&&Pool> = ps.iter().filter(|p| !pool_risk(p).reasons.iter().any(|r| r.contains("wash"))).collect();
+            let real_tvl: f64 = real.iter().map(|p| p.tvl()).sum();
+            let fees: f64 = real.iter().filter_map(|p| p.fees_24h_usd).sum();
+            let vol: f64 = real.iter().filter_map(|p| p.volume_24h_usd).sum();
+            let washed = ps.len() - real.len();
+            let mut aprs: Vec<f64> = ps.iter().map(|p| headline_apr(p)).filter(|x| x.is_finite()).collect();
+            let mut chains: Vec<&str> = ps.iter().map(|p| p.chain.as_str()).collect();
+            chains.sort();
+            chains.dedup();
+            let top = real.iter().max_by(|x, y| x.fees_24h_usd.unwrap_or(0.0).total_cmp(&y.fees_24h_usd.unwrap_or(0.0)));
+            json!({
+                "dex": dex, "pools": ps.len(), "chains": chains,
+                "tvlUsd": num(js_round(tvl)), "volume24hUsd": num(js_round(vol)), "fees24hUsd": num(js_round(fees)),
+                "feeAprPct": if real_tvl > 0.0 { num(round2(fees * 365.0 / real_tvl * 100.0)) } else { Value::Null },
+                "washPoolsLeftOut": washed,
+                "medianAprPct": num(round2(median(&mut aprs).unwrap_or(0.0))),
+                "tvlWeightedAprPct": if tvl > 0.0 { num(round2(ps.iter().map(|p| { let x = headline_apr(p); if x.is_finite() { x * p.tvl() } else { 0.0 } }).sum::<f64>() / tvl)) } else { Value::Null },
+                "topPool": top.map(|p| brief(p, &pool_risk(p))),
+            })
+        })
+        .collect();
+    rows.sort_by(|x, y| by_desc(x["tvlUsd"].as_f64().unwrap_or(0.0), y["tvlUsd"].as_f64().unwrap_or(0.0)));
+    Ok(json!({ "updatedAt": updated(snap), "count": rows.len(), "dexes": rows,
+        "notes": ["feeAprPct is the whole DEX's last-day fees over its TVL, a year at that pace: what an average LP across all its pools earned, before rewards.", "Pools under minTvlUsd are left out."] }))
 }
 
 fn chain_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {

@@ -31,7 +31,7 @@ alloy-primitives = { version = "1", features = ["k256"] }
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls", "postgres", "chrono", "json", "macros"] }
 indexmap = "2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-tower-http = { version = "0.7", features = ["cors"] }
+tower-http = { version = "0.7", features = ["cors", "compression-gzip", "compression-br"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
