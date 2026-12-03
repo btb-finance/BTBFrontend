@@ -3,7 +3,7 @@
 
 use crate::pools::{
     addable, brief, chain_id_of, chain_key, chain_slug, fee_pct, find_pool, headline_apr, js_round, median, mint_dex, num, opt_num as jnum,
-    pool_key, pool_link, pool_risk, pool_risk_with, round2, scan_link, search, Pool, Risk, TokenGrade, LETTERS,
+    pool_key, pool_link, pool_risk, pool_risk_ref, pool_risk_with, round2, scan_link, search, Pool, Risk, TokenGrade, LETTERS,
 };
 use crate::snapshot::Snapshot;
 use serde_json::{json, Map, Value};
@@ -358,6 +358,29 @@ fn updated(s: &Snapshot) -> Value {
     }
 }
 
+type AnswerCache = std::collections::HashMap<String, Result<Value, String>>;
+/// Answers of the snapshot tools, per (tool, arguments), for the current snapshot only.
+static ANSWERS: std::sync::LazyLock<std::sync::RwLock<(usize, AnswerCache)>> = std::sync::LazyLock::new(Default::default);
+
+fn cached(name: &str, args: &Map<String, Value>, snap: &Snapshot, f: impl Fn(&Map<String, Value>, &Snapshot) -> Result<Value, ToolError>) -> Result<Value, ToolError> {
+    // The same arguments in any order are the same question.
+    let sorted: std::collections::BTreeMap<&String, &Value> = args.iter().collect();
+    let key = format!("{name}{}", serde_json::to_string(&sorted).unwrap_or_default());
+    // A snapshot is identified by its address and refresh time: a new one starts an empty cache.
+    let id = (snap as *const Snapshot as usize) ^ snap.updated_at.unwrap_or(0.0).to_bits() as usize ^ snap.pools.len();
+    if let Ok(g) = ANSWERS.read() && g.0 == id && let Some(v) = g.1.get(&key) {
+        return v.clone().map_err(ToolError);
+    }
+    let out = f(args, snap);
+    if let Ok(mut g) = ANSWERS.write() {
+        if g.0 != id || g.1.len() > 20_000 {
+            *g = (id, AnswerCache::new());
+        }
+        g.1.insert(key, out.as_ref().map(|v| v.clone()).map_err(|e| e.0.clone()));
+    }
+    out
+}
+
 fn by_desc(a: f64, b: f64) -> std::cmp::Ordering {
     b.partial_cmp(&a).unwrap_or(std::cmp::Ordering::Equal)
 }
@@ -379,11 +402,17 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             _ => {}
         }
     }
+    // Pure functions of the snapshot and the arguments: answered from memory until the snapshot changes.
+    if matches!(name, "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "best_pools_for") {
+        return cached(name, args, snap, |a, s| match name {
+            "top_pools" => top_pools(a, s),
+            "search_pools" => search_pools(a, s),
+            "chain_summary" => chain_summary(a, s),
+            "dex_summary" => dex_summary(a, s),
+            _ => best_pools_for(a, s),
+        });
+    }
     match name {
-        "top_pools" => top_pools(args, snap),
-        "search_pools" => search_pools(args, snap),
-        "chain_summary" => chain_summary(args, snap),
-        "dex_summary" => dex_summary(args, snap),
         "pool_details" => {
             let p = pool_arg(args, snap)?;
             Ok(details(p, ctx).await)
@@ -624,12 +653,12 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
         Some(q) => search(&snap.pools, q),
         None => snap.pools.iter().collect(),
     };
-    let mut rows: Vec<(&Pool, Risk)> = base
+    let mut rows: Vec<(&Pool, &Risk)> = base
         .into_iter()
         .filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
         .filter(|p| dex.as_ref().is_none_or(|d| dex_label(p).to_lowercase().replace('-', " ").contains(d.trim())))
         .filter(|p| !rwa_only || pool_rwa(p).is_some())
-        .map(|p| (p, pool_risk(p)))
+        .map(|p| (p, pool_risk_ref(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
     // Ranking by volume leaves out likely wash trading: it is the volume that is fake.
@@ -640,7 +669,7 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let washed = before - rows.len();
     rows.sort_by(|x, y| by_desc(key(x.0), key(y.0)));
     let total = rows.len();
-    let rows: Vec<&(&Pool, Risk)> = rows.iter().skip(offset).take(n).collect();
+    let rows: Vec<&(&Pool, &Risk)> = rows.iter().skip(offset).take(n).collect();
     let list: Vec<Value> = rows.iter().map(|(p, r)| {
         let mut b = brief(p, r);
         if let Some(x) = pool_rwa(p) { b["rwa"] = x; }
@@ -660,7 +689,7 @@ fn search_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolEr
     let mut hits: Vec<&Pool> = search(&snap.pools, &query).into_iter().filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c)).collect();
     hits.sort_by(|x, y| by_desc(x.tvl(), y.tvl()));
     let matches = hits.len();
-    Ok(json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, &pool_risk(p))).collect::<Vec<_>>() }))
+    Ok(json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, pool_risk_ref(p))).collect::<Vec<_>>() }))
 }
 
 /// The real world asset on one side of a pool, if any: { symbol, type, issuer }.
@@ -690,7 +719,8 @@ fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolErr
         .map(|(dex, ps)| {
             let tvl: f64 = ps.iter().map(|p| p.tvl()).sum();
             // Likely wash or bot volume is left out of the fee and volume totals (its fees are not real LP income).
-            let real: Vec<&&Pool> = ps.iter().filter(|p| !pool_risk(p).reasons.iter().any(|r| r.contains("wash"))).collect();
+            // So are pools claiming more than 5% of their TVL in fees in one day (1,825% a year): not real LP income.
+            let real: Vec<&&Pool> = ps.iter().filter(|p| !pool_risk_ref(p).reasons.iter().any(|r| r.contains("wash")) && p.fees_24h_usd.unwrap_or(0.0) <= p.tvl() * 0.05).collect();
             let real_tvl: f64 = real.iter().map(|p| p.tvl()).sum();
             let fees: f64 = real.iter().filter_map(|p| p.fees_24h_usd).sum();
             let vol: f64 = real.iter().filter_map(|p| p.volume_24h_usd).sum();
@@ -707,13 +737,13 @@ fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolErr
                 "washPoolsLeftOut": washed,
                 "medianAprPct": num(round2(median(&mut aprs).unwrap_or(0.0))),
                 "tvlWeightedAprPct": if tvl > 0.0 { num(round2(ps.iter().map(|p| { let x = headline_apr(p); if x.is_finite() { x * p.tvl() } else { 0.0 } }).sum::<f64>() / tvl)) } else { Value::Null },
-                "topPool": top.map(|p| brief(p, &pool_risk(p))),
+                "topPool": top.map(|p| brief(p, pool_risk_ref(p))),
             })
         })
         .collect();
     rows.sort_by(|x, y| by_desc(x["tvlUsd"].as_f64().unwrap_or(0.0), y["tvlUsd"].as_f64().unwrap_or(0.0)));
     Ok(json!({ "updatedAt": updated(snap), "count": rows.len(), "dexes": rows,
-        "notes": ["feeAprPct is the whole DEX's last-day fees over its TVL, a year at that pace: what an average LP across all its pools earned, before rewards.", "Pools under minTvlUsd are left out."] }))
+        "notes": ["feeAprPct is the whole DEX's last-day fees over its TVL, a year at that pace: what an average LP across all its pools earned, before rewards. Pools with likely wash volume, or claiming over 5% of their TVL in fees in a day, are left out (washPoolsLeftOut).", "Pools under minTvlUsd are left out."] }))
 }
 
 fn chain_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
@@ -779,18 +809,26 @@ fn positive(a: &Map<String, Value>, k: &str) -> Result<Option<f64>, ToolError> {
 /// token_grade, kept 10 minutes per token (also when there is no scan, the common case), so pool pages and repeat
 /// calls do not wait on Convex each time.
 pub async fn token_grade(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(i64, String), (std::time::Instant, Option<TokenGrade>)>>> = std::sync::LazyLock::new(Default::default);
+    // One shared fetch per token: callers arriving while it runs wait for the same answer instead of each asking
+    // Convex (a new popular pool otherwise sends one request per caller).
+    type Cell = std::sync::Arc<tokio::sync::OnceCell<Option<TokenGrade>>>;
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(i64, String), (std::time::Instant, Cell)>>> = std::sync::LazyLock::new(Default::default);
     let key = (chain_id?, token.to_lowercase());
-    if let Some((at, g)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < std::time::Duration::from_mins(10) {
-        return g.clone();
-    }
-    let g = token_grade_uncached(ctx, chain_id, token).await;
-    let mut c = CACHE.lock().unwrap();
-    if c.len() > 20_000 {
-        c.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_mins(10));
-    }
-    c.insert(key, (std::time::Instant::now(), g.clone()));
-    g
+    let cell: Cell = {
+        let mut c = CACHE.lock().unwrap();
+        match c.get(&key) {
+            Some((at, cell)) if at.elapsed() < std::time::Duration::from_mins(10) => cell.clone(),
+            _ => {
+                if c.len() > 20_000 {
+                    c.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_mins(10));
+                }
+                let cell = Cell::default();
+                c.insert(key, (std::time::Instant::now(), cell.clone()));
+                cell
+            }
+        }
+    };
+    cell.get_or_init(|| token_grade_uncached(ctx, chain_id, token)).await.clone()
 }
 
 async fn token_grade_uncached(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
@@ -926,12 +964,12 @@ fn estimate(p: &Pool, amount_usd: f64, days: f64) -> Value {
 }
 
 /// top_pools' filter (server.ts filtered).
-fn filtered<'a>(snap: &'a Snapshot, chain: Option<&str>, worst: usize, min_tvl: f64, stable_only: bool) -> Vec<(&'a Pool, Risk)> {
+fn filtered<'a>(snap: &'a Snapshot, chain: Option<&str>, worst: usize, min_tvl: f64, stable_only: bool) -> Vec<(&'a Pool, &'a Risk)> {
     let c = chain.map(chain_key);
     snap.pools
         .iter()
         .filter(|p| c.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
-        .map(|p| (p, pool_risk(p)))
+        .map(|p| (p, pool_risk_ref(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect()
 }
@@ -1017,9 +1055,9 @@ fn lp_plan(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> 
     });
     // Ranked on the full-range fee APR: what the money earns without anyone resetting a range.
     let key = |p: &Pool, r: &Risk| crate::rangesim::passive_apr(p) * r.score as f64;
-    rows.sort_by(|x, y| by_desc(key(x.0, &x.1), key(y.0, &y.1)));
+    rows.sort_by(|x, y| by_desc(key(x.0, x.1), key(y.0, y.1)));
     let mut seen = std::collections::HashSet::new();
-    let picks: Vec<(&Pool, Risk)> = rows
+    let picks: Vec<(&Pool, &Risk)> = rows
         .into_iter()
         .filter(|(p, _)| {
             let mut syms: Vec<String> = p.pair.split('-').map(|s| s.to_uppercase()).collect();

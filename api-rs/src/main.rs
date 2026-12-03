@@ -12,6 +12,7 @@
 mod activity;
 mod aero;
 mod builders;
+mod iso;
 mod contracts;
 mod extra;
 mod indexers;
@@ -66,6 +67,54 @@ use axum::{
 use serde_json::{json, Map, Value};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
+
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+tokio::task_local! {
+    /// The request's Accept-Encoding, for answers served ready compressed.
+    static ACCEPT_ENCODING: String;
+}
+
+/// A REST answer kept ready to send: plain, gzip and brotli, made once per snapshot.
+struct ReadyBody {
+    plain: Bytes,
+    gzip: Bytes,
+    br: Bytes,
+}
+
+type ReadyMap = HashMap<String, Arc<ReadyBody>>;
+static READY: std::sync::LazyLock<std::sync::RwLock<(usize, ReadyMap)>> = std::sync::LazyLock::new(Default::default);
+
+/// Tools whose answer depends only on the arguments and the pool snapshot.
+fn snapshot_pure(tool: &str) -> bool {
+    matches!(tool, "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "best_pools_for")
+}
+
+fn ready_body(v: &Value) -> ReadyBody {
+    use std::io::Write;
+    let plain = pretty(v).into_bytes();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    let _ = gz.write_all(&plain);
+    let gzip = gz.finish().unwrap_or_default();
+    let mut br = Vec::new();
+    {
+        let mut w = brotli::CompressorWriter::new(&mut br, 4096, 5, 22);
+        let _ = w.write_all(&plain);
+    }
+    ReadyBody { plain: Bytes::from(plain), gzip: Bytes::from(gzip), br: Bytes::from(br) }
+}
+
+/// The ready answer in the encoding the client accepts.
+fn send_ready(b: &ReadyBody) -> Response {
+    let accept = ACCEPT_ENCODING.try_with(|a| a.clone()).unwrap_or_default();
+    let (body, enc) = if accept.contains("br") { (b.br.clone(), Some("br")) } else if accept.contains("gzip") { (b.gzip.clone(), Some("gzip")) } else { (b.plain.clone(), None) };
+    let mut r = (StatusCode::OK, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store"), ("vary", "accept-encoding")], body).into_response();
+    if let Some(e) = enc {
+        r.headers_mut().insert("content-encoding", axum::http::HeaderValue::from_static(e));
+    }
+    r
+}
 
 const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. This server never signs. Not financial advice.";
 
@@ -378,14 +427,35 @@ fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -
 }
 
 async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, ua: &str) -> Response {
-    if snapshot_now(app).await.is_none() {
+    let Some(snap) = snapshot_now(app).await else {
         return rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool snapshot is still loading. Retry in a few seconds.");
-    }
+    };
     let started = std::time::Instant::now();
+    // Repeated questions on the pool snapshot: the finished, compressed answer, made once until the snapshot changes.
+    let ready_key = snapshot_pure(tool).then(|| {
+        let sorted: std::collections::BTreeMap<&String, &Value> = args.iter().collect();
+        (Arc::as_ptr(&snap) as usize ^ snap.updated_at.unwrap_or(0.0).to_bits() as usize ^ snap.pools.len(), format!("{tool}{}", serde_json::to_string(&sorted).unwrap_or_default()))
+    });
+    if let Some((id, key)) = &ready_key && let Some(b) = READY.read().ok().filter(|g| g.0 == *id).and_then(|g| g.1.get(key).cloned()) {
+        stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, true, started);
+        return send_ready(&b);
+    }
     let result = run_tool(app, tool, &args).await;
     stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, result.is_ok(), started);
     match result {
-        Ok(v) => json_response(StatusCode::OK, &v),
+        Ok(v) => match ready_key {
+            Some((id, key)) => {
+                let b = Arc::new(ready_body(&v));
+                if let Ok(mut g) = READY.write() {
+                    if g.0 != id || g.1.len() > 20_000 {
+                        *g = (id, ReadyMap::new());
+                    }
+                    g.1.insert(key, b.clone());
+                }
+                send_ready(&b)
+            }
+            None => json_response(StatusCode::OK, &v),
+        },
         Err(tools::ToolError(msg)) => {
             // The same codes the TypeScript API gives (src/lib/api/v1.ts callTool).
             // src/lib/api/v1.ts callTool: /not found|not in the BTB registry|No function/i is a 404.
@@ -402,7 +472,8 @@ fn body_args(body: &Bytes) -> Map<String, Value> {
 }
 
 /// Calls a minute per IP without an API key, the same as btb.finance/api/v1.
-const ANON_PER_MINUTE: u32 = 20;
+/// 20 unless BTB_ANON_PER_MINUTE says otherwise (load tests).
+static ANON_PER_MINUTE: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| std::env::var("BTB_ANON_PER_MINUTE").ok().and_then(|v| v.parse().ok()).unwrap_or(20));
 
 fn minute_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0)
@@ -476,12 +547,12 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
     if e.0 != now {
         *e = (now, 0);
     }
-    if e.1 >= ANON_PER_MINUTE {
+    if e.1 >= *ANON_PER_MINUTE {
         let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         return Err(60 - secs % 60);
     }
     e.1 += 1;
-    Ok((ANON_PER_MINUTE - e.1, (now + 1) * 60))
+    Ok((*ANON_PER_MINUTE - e.1, (now + 1) * 60))
 }
 
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
@@ -514,20 +585,20 @@ async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'s
     let (remaining, reset) = match take_anon(&app, &client_ip(&headers)) {
         Ok(x) => x,
         Err(wait) if x402::price(tool) > 0.0 => {
-            let mut r = x402::payment_required(&app.http, tool, &url, &format!("Free limit of {ANON_PER_MINUTE} calls a minute reached: retry in {wait}s for free, pay for this call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use a key (POST /api/v1/keys).")).await;
+            let mut r = x402::payment_required(&app.http, tool, &url, &format!("Free limit of {} calls a minute reached: retry in {wait}s for free, pay for this call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use a key (POST /api/v1/keys).", *ANON_PER_MINUTE)).await;
             r.headers_mut().insert("retry-after", wait.into());
             return r;
         }
         Err(wait) => {
-            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Limit of {ANON_PER_MINUTE} calls a minute reached. Retry in {wait}s, or get a free key (POST /api/v1/keys) for 120 a minute."));
+            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Limit of {} calls a minute reached. Retry in {wait}s, or get a free key (POST /api/v1/keys) for 120 a minute.", *ANON_PER_MINUTE));
             r.headers_mut().insert("retry-after", wait.into());
-            r.headers_mut().insert("x-ratelimit-limit", ANON_PER_MINUTE.into());
+            r.headers_mut().insert("x-ratelimit-limit", (*ANON_PER_MINUTE).into());
             r.headers_mut().insert("x-ratelimit-remaining", 0u32.into());
             return r;
         }
     };
     let mut r = rest_inner(app, tool, rename, path, q, body, &ua).await;
-    r.headers_mut().insert("x-ratelimit-limit", ANON_PER_MINUTE.into());
+    r.headers_mut().insert("x-ratelimit-limit", (*ANON_PER_MINUTE).into());
     r.headers_mut().insert("x-ratelimit-remaining", remaining.into());
     r.headers_mut().insert("x-ratelimit-reset", reset.into());
     r
@@ -557,10 +628,12 @@ macro_rules! route_tool {
         $router.route(
             $path,
             get(|State(app): State<App>, Path(p): Path<HashMap<String, String>>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri| async move {
-                rest(app, $tool, $rename, p, q, None, h, m, u).await
+                let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                ACCEPT_ENCODING.scope(enc, rest(app, $tool, $rename, p, q, None, h, m, u)).await
             })
             .post(|State(app): State<App>, Path(p): Path<HashMap<String, String>>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes| async move {
-                rest(app, $tool, $rename, p, q, Some(body), h, m, u).await
+                let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+                ACCEPT_ENCODING.scope(enc, rest(app, $tool, $rename, p, q, Some(body), h, m, u)).await
             }),
         )
     }};
@@ -577,7 +650,7 @@ fn rest_catalog(base: &str) -> Value {
         // The server's root answers MCP (POST); /api/mcp stays for clients set up with it.
         "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": base.to_string(), "mcpAlso": format!("{base}/api/mcp"),
         "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Tools without a route here are called over MCP (tools/call) at the mcp address.",
-        "limits": { "anonymousPerMinute": ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
+        "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
         "routes": routes,
         "tools": "MCP tools/list at the mcp address describes every tool and its arguments.",
     })

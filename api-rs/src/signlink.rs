@@ -247,7 +247,7 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
                     && t["to"].as_str().map(str::to_lowercase) == s["to"].as_str().map(str::to_lowercase);
                 if status == "confirmed" || status == "failed" {
                     steps.push(if matches {
-                        json!({ "step": n, "label": label, "status": status, "hash": hash, "tokenTransfers": t["tokenTransfers"], "link": t["link"] })
+                        json!({ "step": n, "label": label, "status": status, "hash": hash, "tokenTransfers": t["tokenTransfers"], "nativeSent": t["nativeSent"], "fee": t["fee"], "link": t["link"] })
                     } else {
                         json!({ "step": n, "label": label, "status": "not_signed_yet", "note": "A report for this step did not match the link (other wallet or contract) and was ignored." })
                     });
@@ -259,10 +259,28 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
         }
     }
     let done = steps.iter().all(|s| s["status"] == "confirmed");
+    // What the wallet really paid and got over the confirmed steps, from their receipts (net per token), and the gas.
+    let first_num = |v: &Value| v.as_str().and_then(|x| x.split_whitespace().next()).and_then(|x| x.parse::<f64>().ok());
+    let mut net: indexmap::IndexMap<String, (String, f64)> = indexmap::IndexMap::new();
+    let (mut gas, mut native_out) = (0.0, 0.0);
+    let mut gas_unit = String::new();
+    for st in steps.iter().filter(|s| s["status"] == "confirmed") {
+        for t in st["tokenTransfers"].as_array().into_iter().flatten() {
+            let amt = t["amount"].as_str().and_then(|a| a.parse::<f64>().ok()).unwrap_or(0.0) * if t["direction"] == "out" { -1.0 } else { 1.0 };
+            let e = net.entry(t["token"].as_str().unwrap_or("").to_lowercase()).or_insert((t["symbol"].as_str().unwrap_or("?").to_string(), 0.0));
+            e.1 += amt;
+        }
+        gas += first_num(&st["fee"]).unwrap_or(0.0);
+        native_out += first_num(&st["nativeSent"]).unwrap_or(0.0);
+        if gas_unit.is_empty() { gas_unit = st["fee"].as_str().and_then(|x| x.split_whitespace().nth(1)).unwrap_or("").to_string(); }
+    }
+    let mut wallet_changes: Vec<Value> = net.into_iter().filter(|(_, (_, a))| a.abs() > 0.0).map(|(token, (symbol, amount))| json!({ "token": token, "symbol": symbol, "amount": amount })).collect();
+    if native_out > 0.0 { wallet_changes.push(json!({ "token": "native", "symbol": gas_unit, "amount": -native_out })); }
     let queued = steps.iter().any(|s| matches!(s["status"].as_str(), Some("queued" | "ready_to_execute")));
     let failed = steps.iter().any(|s| s["status"] == "failed");
     Ok(json!({
         "title": plan["title"], "wallet": plan["wallet"], "chainId": plan["chainId"], "done": done, "steps": steps,
+        "walletChanges": wallet_changes, "gasPaid": if gas > 0.0 { json!(format!("{} {gas_unit}", crate::pools::num_text((gas * 1e9).round() / 1e9))) } else { Value::Null },
         "linkExpired": chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0),
         "next": if done { "All steps confirmed." } else if queued { "Queued in the Safe: it runs once enough owners sign and someone executes it. Check again later." } else if failed { "A step failed on chain: rebuild it and check the dry run." } else { "Not finished yet: the person can keep signing from the same link while it is valid." },
     }))
@@ -272,7 +290,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "sign_status",
         "title": "What was signed from a sign link",
-        "description": "After giving a person a sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved. For a Safe (multisig) it follows the Safe transaction: queued (k of n owners signed), ready_to_execute, then confirmed with the hash. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
+        "description": "After giving a person a sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved, plus walletChanges: what the wallet really paid (negative) and got (positive) over the confirmed steps, and the gas paid. For a Safe (multisig) it follows the Safe transaction: queued (k of n owners signed), ready_to_execute, then confirmed with the hash. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
         "inputSchema": { "type": "object", "properties": { "signLink": { "type": "string", "description": "The signLink a build tool returned." } }, "required": ["signLink"] },
         "annotations": read,
     })]

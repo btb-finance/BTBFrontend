@@ -94,6 +94,99 @@ pub async fn init(db: &Option<PgPool>) {
                 tracing::warn!(error = %e, "accounts schema");
             }
         }
+        // Metered calls are written in batches: one UPDATE per wallet and one INSERT for all calls, every 3 seconds.
+        let db = db.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                flush(&db).await;
+            }
+        });
+    }
+}
+
+// ---- metering in memory (Postgres mode) ----
+//
+// A paid call must not wait on the database: keys are looked up once a minute, charges are taken from an in-memory
+// ledger against the balance last read, and the ledger is written to Postgres every 3 seconds. This server is the only
+// writer of balances (one instance), so a balance never goes below zero. A crash loses at most 3 seconds of usage
+// rows and charges, never a top-up (those are written at once).
+
+#[derive(Default)]
+struct Pending {
+    spent: i64,
+    uses: Vec<(String, i64, i64)>,
+}
+
+static PENDING: LazyLock<Mutex<HashMap<String, Pending>>> = LazyLock::new(Default::default);
+/// Key hash to (when read, the account or None for an unknown key). The balance is the database's at that time.
+static KEYS: LazyLock<Mutex<HashMap<String, (Instant, Option<Account>)>>> = LazyLock::new(Default::default);
+const KEY_TTL: Duration = Duration::from_secs(60);
+
+fn pending_spent(wallet: &str) -> i64 {
+    PENDING.lock().map(|p| p.get(wallet).map(|x| x.spent).unwrap_or(0)).unwrap_or(0)
+}
+
+/// Drops cached key lookups for a wallet (after a top-up or a new key), so the next call reads the database.
+fn forget_wallet(wallet: &str) {
+    if let Ok(mut k) = KEYS.lock() {
+        k.retain(|_, (_, a)| a.as_ref().is_none_or(|a| a.wallet != wallet));
+    }
+}
+
+/// The balance last read from the database for a wallet, from the key cache, else read now.
+async fn base_balance(db: &PgPool, wallet: &str) -> i64 {
+    let cached = KEYS.lock().ok().and_then(|k| k.values().find_map(|(at, a)| a.as_ref().filter(|a| a.wallet == wallet && at.elapsed() < KEY_TTL).map(|a| a.balance)));
+    match cached {
+        Some(b) => b,
+        None => sqlx::query_scalar::<_, i64>("SELECT balance FROM api_accounts WHERE wallet = $1").bind(wallet).fetch_optional(db).await.ok().flatten().unwrap_or(0),
+    }
+}
+
+/// Writes the ledger to Postgres. On a failure the ledger is kept for the next round.
+async fn flush(db: &PgPool) {
+    let batch: HashMap<String, Pending> = match PENDING.lock() {
+        Ok(mut p) if !p.is_empty() => std::mem::take(&mut *p),
+        _ => return,
+    };
+    let (mut ws, mut ts, mut cs, mut ats) = (vec![], vec![], vec![], vec![]);
+    for (w, p) in &batch {
+        for (t, c, at) in &p.uses {
+            ws.push(w.clone());
+            ts.push(t.clone());
+            cs.push(*c);
+            ats.push(*at);
+        }
+    }
+    let write = async {
+        let mut tx = db.begin().await?;
+        for (w, p) in batch.iter().filter(|(_, p)| p.spent > 0) {
+            sqlx::query("UPDATE api_accounts SET balance = balance - $2 WHERE wallet = $1").bind(w).bind(p.spent).execute(&mut *tx).await?;
+        }
+        sqlx::query("INSERT INTO api_usage (wallet, tool, cost, at) SELECT * FROM UNNEST($1::text[], $2::text[], $3::bigint[], $4::bigint[])").bind(&ws).bind(&ts).bind(&cs).bind(&ats).execute(&mut *tx).await?;
+        tx.commit().await
+    };
+    match write.await {
+        Ok(()) => {
+            // The cached balances now include what was just written.
+            if let Ok(mut k) = KEYS.lock() {
+                for (_, a) in k.values_mut() {
+                    if let Some(a) = a.as_mut() && let Some(p) = batch.get(&a.wallet) {
+                        a.balance -= p.spent;
+                    }
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, calls = ws.len(), "usage flush failed; kept for the next round");
+            if let Ok(mut p) = PENDING.lock() {
+                for (w, b) in batch {
+                    let e = p.entry(w).or_default();
+                    e.spent += b.spent;
+                    e.uses.extend(b.uses);
+                }
+            }
+        }
     }
 }
 
@@ -114,7 +207,8 @@ pub async fn get(db: &Option<PgPool>, wallet: &str) -> Account {
         Some(db) => {
             let _ = sqlx::query("INSERT INTO api_accounts (wallet, created) VALUES ($1, $2) ON CONFLICT DO NOTHING").bind(&w).bind(now()).execute(db).await;
             let row: Option<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts WHERE wallet = $1").bind(&w).fetch_optional(db).await.ok().flatten();
-            row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created }).unwrap_or(Account { wallet: w, ..Default::default() })
+            let spent = pending_spent(&w);
+            row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance: balance - spent, created }).unwrap_or(Account { wallet: w, ..Default::default() })
         }
         None => with_file(|st| st.accounts.entry(w.clone()).or_insert_with(|| Account { wallet: w.clone(), created: now(), ..Default::default() }).clone()),
     }
@@ -130,6 +224,10 @@ pub async fn new_key(db: &Option<PgPool>, wallet: &str) -> String {
     match db {
         Some(db) => {
             let _ = sqlx::query("UPDATE api_accounts SET key_hash = $2, key_prefix = $3 WHERE wallet = $1").bind(&w).bind(&h).bind(&prefix).execute(db).await;
+            forget_wallet(&w);
+            if let Ok(mut k) = KEYS.lock() {
+                k.remove(&h);
+            }
         }
         None => with_file(|st| {
             if let Some(a) = st.accounts.get_mut(&w) {
@@ -145,8 +243,26 @@ pub async fn by_key(db: &Option<PgPool>, key: &str) -> Option<Account> {
     let h = hash(key.trim());
     match db {
         Some(db) => {
-            let row: Option<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts WHERE key_hash = $1").bind(&h).fetch_optional(db).await.ok().flatten();
-            row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created })
+            let hit = KEYS.lock().ok().and_then(|k| k.get(&h).filter(|(at, _)| at.elapsed() < KEY_TTL).map(|(_, a)| a.clone()));
+            let acct = match hit {
+                Some(a) => a,
+                None => {
+                    let row: Option<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts WHERE key_hash = $1").bind(&h).fetch_optional(db).await.ok().flatten();
+                    let a = row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created });
+                    if let Ok(mut k) = KEYS.lock() {
+                        if k.len() > 100_000 {
+                            k.clear();
+                        }
+                        k.insert(h.clone(), (Instant::now(), a.clone()));
+                    }
+                    a
+                }
+            };
+            // What the ledger has not written yet is already spent.
+            acct.map(|mut a| {
+                a.balance -= pending_spent(&a.wallet);
+                a
+            })
         }
         None => with_file(|st| st.accounts.values().find(|a| a.key_hash.as_deref() == Some(h.as_str())).cloned()),
     }
@@ -157,8 +273,14 @@ pub async fn charge(db: &Option<PgPool>, wallet: &str, tool: &str, cost: i64) ->
     let w = wallet.to_lowercase();
     match db {
         Some(db) => {
-            let paid = cost > 0 && sqlx::query("UPDATE api_accounts SET balance = balance - $2 WHERE wallet = $1 AND balance >= $2").bind(&w).bind(cost).execute(db).await.map(|r| r.rows_affected() == 1).unwrap_or(false);
-            let _ = sqlx::query("INSERT INTO api_usage (wallet, tool, cost, at) VALUES ($1, $2, $3, $4)").bind(&w).bind(tool).bind(if paid { cost } else { 0 }).bind(now()).execute(db).await;
+            let base = if cost > 0 { base_balance(db, &w).await } else { 0 };
+            let Ok(mut p) = PENDING.lock() else { return false };
+            let e = p.entry(w).or_default();
+            let paid = cost > 0 && base - e.spent >= cost;
+            if paid {
+                e.spent += cost;
+            }
+            e.uses.push((tool.to_string(), if paid { cost } else { 0 }, now()));
             paid
         }
         None => with_file(|st| {
@@ -238,6 +360,7 @@ pub async fn topup(http: &reqwest::Client, db: &Option<PgPool>, wallet: &str, ch
             sqlx::query("INSERT INTO api_topups (tx, chain, wallet, amount, at) VALUES ($1, $2, $3, $4, $5)").bind(&tx).bind(chain).bind(&w).bind(amount).bind(now()).execute(&mut *t).await.map_err(|_| "This transaction was already credited.".to_string())?;
             sqlx::query("UPDATE api_accounts SET balance = balance + $2 WHERE wallet = $1").bind(&w).bind(amount).execute(&mut *t).await.map_err(|e| e.to_string())?;
             t.commit().await.map_err(|e| e.to_string())?;
+            forget_wallet(&w);
         }
         None => with_file(|st| {
             st.topups.push(Topup { tx: tx.clone(), chain, wallet: w.clone(), amount, at: now() });

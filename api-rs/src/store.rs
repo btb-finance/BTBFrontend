@@ -66,11 +66,20 @@ impl Index {
             tracing::info!("no DATABASE_URL: yield index runs from memory only");
             return Index::default();
         };
-        let db = match PgPoolOptions::new().max_connections(5).acquire_timeout(std::time::Duration::from_secs(10)).connect(&url).await {
-            Ok(db) => db,
-            Err(e) => {
-                tracing::warn!(error = %e, "database unavailable: yield index runs from memory only");
-                return Index::default();
+        // The database container may still be starting (first start initializes it): retry for about two minutes.
+        let mut tries = 0;
+        let db = loop {
+            match PgPoolOptions::new().max_connections(10).acquire_timeout(std::time::Duration::from_secs(10)).connect(&url).await {
+                Ok(db) => break db,
+                Err(e) if tries < 24 => {
+                    tries += 1;
+                    tracing::info!(error = %e, tries, "database not ready yet, retrying in 5s");
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+                Err(e) => {
+                    tracing::warn!(error = %e, "database unavailable: yield index runs from memory only");
+                    return Index::default();
+                }
             }
         };
         for stmt in SCHEMA.split(';').map(str::trim).filter(|s| !s.is_empty()) {

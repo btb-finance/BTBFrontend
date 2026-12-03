@@ -53,6 +53,23 @@ pub struct Pool {
     pub liquidity_model: Option<String>,
     /// Where the row came from: defillama, dexscreener (per-chain discovery), metric, ...
     pub source: Option<String>,
+    /// The risk grade, computed once per pool on first use (a snapshot's pools never change). Not data: a copy of
+    /// the pool starts empty, so an edited copy is graded again.
+    #[serde(skip)]
+    pub risk_cache: RiskCell,
+}
+
+#[derive(Default)]
+pub struct RiskCell(std::sync::OnceLock<Risk>);
+impl Clone for RiskCell {
+    fn clone(&self) -> Self {
+        RiskCell::default()
+    }
+}
+impl std::fmt::Debug for RiskCell {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("RiskCell")
+    }
 }
 
 impl Pool {
@@ -174,6 +191,7 @@ pub fn fee_pct(p: &Pool) -> Option<f64> {
 
 // ---- risk (same formula as BTB Chain's defi-yields contract, pool_risk) ----
 
+#[derive(Debug, Clone)]
 pub struct Risk {
     pub score: i64,
     pub grade: char,
@@ -224,7 +242,12 @@ pub struct TokenGrade {
 
 /// The risk grade with no token scans (the list tools never read scans).
 pub fn pool_risk(p: &Pool) -> Risk {
-    pool_risk_with(p, &[])
+    pool_risk_ref(p).clone()
+}
+
+/// The pool's risk grade without token scans, computed once per pool.
+pub fn pool_risk_ref(p: &Pool) -> &Risk {
+    p.risk_cache.0.get_or_init(|| pool_risk_with(p, &[]))
 }
 
 /// The risk grade, with the tokens' safety scans when known (pool_details, compare_pools).
