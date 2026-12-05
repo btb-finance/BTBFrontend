@@ -150,7 +150,15 @@ pub fn chain_id_of(p: &Pool) -> Option<i64> {
     if let Some(id) = p.chain_id {
         return Some(id as i64);
     }
-    match chain_key(&p.chain).as_str() {
+    chain_name_id(&p.chain)
+}
+
+/// A chain id from a name, slug or number ("base", "BNB Chain", "8453").
+pub fn chain_name_id(name: &str) -> Option<i64> {
+    if let Ok(n) = name.trim().parse::<i64>() {
+        return Some(n);
+    }
+    match chain_key(name).as_str() {
         "ethereum" => Some(1),
         "base" => Some(8453),
         "bnbchain" => Some(56),

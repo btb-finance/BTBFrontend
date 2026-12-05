@@ -36,6 +36,7 @@ pub fn definitions() -> Vec<Value> {
     more.extend(crate::lend::definitions(&read, &write));
     more.push(crate::pendle::definition(&read));
     more.push(crate::aero::definition(&read));
+    more.extend(crate::prices::definitions(&read));
     more.push(crate::activity::definition(&read));
     more.push(json!({ "name": "btb_rewards", "title": "BTB Friday rewards",
         "description": "BTB's weekly payout: this week's pot (BTB and USD), when it pays (Friday 00:00 UTC), how it works, and past weeks; with a wallet, its XP this week, live share, estimated BTB, and shares waiting to be claimed.",
@@ -289,7 +290,7 @@ pub fn has(name: &str) -> bool {
         "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
             | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
-            | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "wallet_activity" | "btb_rewards"
+            | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "wallet_activity" | "btb_rewards"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
             | "build_swap" | "build_add_liquidity" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
@@ -457,6 +458,8 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "borrow_options" => crate::lend::borrow_options(args, ctx).await,
         "pendle_markets" => crate::pendle::pendle_markets(args, ctx.http).await,
         "aero_allocate" => crate::aero::aero_allocate(args, ctx.http).await,
+        "token_price" => crate::prices::token_price(args),
+        "pool_price" => crate::prices::pool_price(args),
         "wallet_activity" => crate::activity::wallet_activity(args, ctx.http).await,
         "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
         "loan_health" => crate::lend::loan_health(args, ctx).await,

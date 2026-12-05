@@ -2,7 +2,7 @@
 import { ConvexHttpClient } from 'convex/browser';
 import type { FunctionReturnType } from 'convex/server';
 import { api } from '../../convex/_generated/api';
-import { fetchApiIndex } from './btbApi';
+import { BTB_API, fetchApiIndex } from './btbApi';
 
 // Same fallback as Providers.tsx — keep in sync.
 const CONVEX_URL = process.env.NEXT_PUBLIC_CONVEX_URL ?? 'https://grateful-oyster-780.convex.cloud';
@@ -70,7 +70,10 @@ export function fetchDiscoverSource(): Promise<DiscoverSource> {
  * Convex serves each file once per edge instead of once per visitor. Falls back to Convex directly.
  */
 export async function fetchChainPools<T>(url: string): Promise<T[]> {
-  let res = await fetch(`/api/discover-chain?u=${encodeURIComponent(url)}`).catch(() => null);
+  // BTB's API (Rust) serves its chain files itself, with open CORS and a version in the URL: fetched directly.
+  // Convex storage files still go through our CDN route.
+  const direct = url.startsWith(`${BTB_API}/api/v1/discover/chain/`);
+  let res = direct ? await fetch(url).catch(() => null) : await fetch(`/api/discover-chain?u=${encodeURIComponent(url)}`).catch(() => null);
   if (!res || !res.ok) res = await fetch(url);
   if (!res.ok) throw new Error(`chain file ${res.status}`);
   const body = res.body;

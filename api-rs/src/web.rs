@@ -335,6 +335,8 @@ h1,.title,.hero2 h1,.bcard h3,.cta h2{font-family:"Inter Tight","Inter",system-u
 .faq details[open] summary:after{transform:rotate(45deg);color:var(--gold)}
 .faq p{max-width:760px;font-size:15.5px}
 pre.code{padding-right:78px}
+.btbnow{display:flex;flex-wrap:wrap;gap:12px}.btbnow>div{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:0}
+.goal{border-left:3px solid var(--gold);padding:4px 0 4px 14px}.goal p{margin:6px 0 0;color:var(--soft)}
 .steps2{margin:4px 0 6px;padding-left:22px;color:var(--soft);font-size:16px;line-height:1.9}
 .asks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 28px;border-top:1px solid var(--line)}
 .askrow{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:18px 4px;border-bottom:1px solid var(--line);color:var(--text);font-size:17px;transition:color .15s,padding .15s}
@@ -843,13 +845,14 @@ async fn build_home(app: &App, base: &str) -> String {
     let base = base.to_string();
     let mut pg = Page::new("Add BTB to your AI", "home", None);
     let (claude, grok, vscode) = install_links(&base);
-    let (cov, borrow, yieldq, rwa, pools, dexes) = futures::join!(
+    let (cov, borrow, yieldq, rwa, pools, dexes, btb) = futures::join!(
         coverage(&app),
         quick(&app, "borrow_options", args(&[("collateral", json!("ETH")), ("borrow", json!("USDC")), ("minAvailableUsd", json!(100_000)), ("limit", json!(1))])),
         quick(&app, "compare_yield", args(&[("token", json!("USDC")), ("chain", json!("base")), ("kinds", json!(["lend", "vault"])), ("minTvlUsd", json!(10_000_000)), ("limit", json!(1))])),
         quick(&app, "rwa_tokens", args(&[("query", json!("NVDA")), ("limit", json!(6))])),
         quick(&app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("B")), ("minTvlUsd", json!(5_000_000)), ("limit", json!(1))])),
         quick(&app, "dex_summary", args(&[("minTvlUsd", json!(1_000_000))])),
+        quick(&app, "btb_rewards", Map::new()),
     );
     pg.tools.extend(["borrow_options", "compare_yield", "rwa_tokens", "top_pools"]);
     let (npools, _, nprotos, nrwa, _, ntools) = cov;
@@ -898,6 +901,24 @@ async fn build_home(app: &App, base: &str) -> String {
         chip("Connected", crate::iso::BLUE), crate::iso::hub(),
         chip("Checked", crate::iso::GREEN), crate::iso::layers(),
         chip("Live", crate::iso::ORANGE), crate::iso::towers("hometowers", &dex_towers)));
+    // BTB: what it pays today (live from btb_rewards) and where it is going.
+    if let Some(b) = &btb {
+        let num_of = |v: &Value| v.as_str().and_then(|x| x.parse::<f64>().ok()).or_else(|| v.as_f64()).unwrap_or(0.0);
+        let mut weeks: Vec<(String, f64, String)> = b["pastWeeks"].as_array().into_iter().flatten().map(|w| {
+            let v = num_of(&w["potBtb"]);
+            (s(w, "weekEnded").get(5..).unwrap_or("").replace('-', "/"), v, format!("{}K", (v / 1000.0).round()))
+        }).collect();
+        weeks.reverse();
+        let pot = num_of(&b["potBtb"]);
+        weeks.push(("this week".into(), pot, format!("{}K", (pot / 1000.0).round())));
+        let hours = b["hoursLeft"].as_f64().unwrap_or(0.0);
+        let left = if hours >= 24.0 { format!("{} days {} hours", (hours / 24.0).floor(), (hours % 24.0).floor()) } else { format!("{} hours", hours.floor()) };
+        body.push_str(&format!(r#"<section class="bento" id="btb"><div class="bcard wide"><div>{}<h3>BTB pays.<br>Every week.</h3><p>Every trade in the BTB pools pays 1% into a pot. Each Friday the whole pot is shared in BTB with the wallets that earned XP that week. Nothing is minted: the pot is what trading paid.</p>
+<div class="btbnow"><div><div class="k">In the pot now</div><div class="v">{} BTB</div></div><div><div class="k">Next payout</div><div class="v" style="font-size:18px">in {}</div></div></div>
+<div class="goal"><div class="k" style="color:var(--gold)">Where BTB is going</div><p>BTB is built to always pay its community. As the data API grows, what it earns, data sales included, is meant to flow back to BTB.</p></div></div><div class="isoscroll">{}</div></div></section>"#,
+            chip("BTB", crate::iso::RED), crate::pools::num_text((pot).round()).chars().rev().collect::<Vec<_>>().chunks(3).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join(",").chars().rev().collect::<String>(), left,
+            crate::iso::towers("btbtowers", &weeks)));
+    }
     // Setup: the steps on the left, the connector form on the right.
     body.push_str(&format!(r#"<section class="bento" id="setup"><div class="bcard wide"><div>{}<h3>Set up in a minute.</h3><ol class="steps2"><li>Open your AI app's connectors.</li><li>Add a custom connector named BTB Finance with this address.</li><li>Ask your first question.</li></ol><div class="ais left"><a class="btn go" href="{}">Claude</a><a class="btn" href="/docs#chatgpt">ChatGPT</a><a class="btn" href="{}">Grok Build</a><a class="btn" href="{}">VS Code</a><a class="btn" href="/docs">Others</a></div></div>
 <div class="addcard"><div class="k">Settings › Connectors › Add custom connector</div><label>Name<div class="fake">BTB Finance</div></label><label>Remote MCP server URL<div class="fake mono">{}</div></label><div class="fakebtn">Add</div></div></div></section>"#,

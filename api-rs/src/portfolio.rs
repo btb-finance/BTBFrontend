@@ -285,8 +285,9 @@ fn u128_hex(dec: &str) -> String {
 
 /// DefiLlama prices for (chain, address) pairs, in batches of 80.
 pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
-    let ids: Vec<String> = keys.iter().filter_map(|(c, a)| llama_chain(*c).map(|s| format!("{s}:{a}"))).collect::<HashSet<_>>().into_iter().collect();
-    let mut out = HashMap::new();
+    // Live prices read from the pools (prices.rs) first; DefiLlama only for tokens with no deep pool.
+    let mut out = crate::prices::usd_of(keys);
+    let ids: Vec<String> = keys.iter().filter(|(c, a)| !out.contains_key(&(*c, a.to_lowercase()))).filter_map(|(c, a)| llama_chain(*c).map(|s| format!("{s}:{a}"))).collect::<HashSet<_>>().into_iter().collect();
     let pages = join_all(ids.chunks(80).map(|chunk| {
         let url = format!("https://coins.llama.fi/prices/current/{}", chunk.join(","));
         async move { http.get(url).timeout(Duration::from_secs(12)).send().await.ok()?.json::<Value>().await.ok() }
@@ -300,7 +301,7 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
                 continue;
             }
             if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) && let Some(c) = rev.get(slug) {
-                out.insert((*c, addr.to_lowercase()), price);
+                out.entry((*c, addr.to_lowercase())).or_insert(price);
             }
         }
     }

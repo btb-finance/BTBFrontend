@@ -22,6 +22,8 @@ export async function GET(req: Request) {
         'content-type': 'application/octet-stream',
         'cache-control': 'public, max-age=3600, immutable',
         'netlify-cdn-cache-control': 'public, s-maxage=86400, durable',
+        // Netlify's cache key ignores query strings unless told: without this every chain got the first cached file.
+        'netlify-vary': 'query=u',
       },
     });
   } catch {

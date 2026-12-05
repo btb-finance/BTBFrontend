@@ -154,12 +154,15 @@ pub fn decode_string(hex: &str) -> Option<String> {
 /// Symbol, decimals and USD price (src/lib/mcp/tokens.ts tokenMeta): native, then the catalog, then the contract.
 pub async fn token_meta(http: &reqwest::Client, cat: &Catalog, chain_id: i64, token: &str) -> Result<(String, u32, Option<f64>), String> {
     let list = cat.list(http, chain_id).await;
+    // The live on-chain price (prices.rs) when the token has a deep pool; the catalog's price otherwise.
+    let live = |a: &str| crate::prices::usd_of(&[(chain_id, a.to_lowercase())]).into_values().next();
     if token.eq_ignore_ascii_case("ETH") {
         let eth = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000" || t.address == NATIVE_ADDR);
-        return Ok((native_symbol(chain_id).to_string(), 18, eth.and_then(|t| t.price_usd)));
+        let weth = crate::tokens::wrapped_native(chain_id).and_then(live);
+        return Ok((native_symbol(chain_id).to_string(), 18, weth.or(eth.and_then(|t| t.price_usd))));
     }
     if let Some(t) = list.iter().find(|t| t.address == token.to_lowercase()) {
-        return Ok((t.symbol.clone(), t.decimals, t.price_usd));
+        return Ok((t.symbol.clone(), t.decimals, live(&t.address).or(t.price_usd)));
     }
     let (sym, dec) = futures::join!(eth_call(http, chain_id, token, "0x95d89b41", None), eth_call(http, chain_id, token, "0x313ce567", None));
     let dec = dec.map(|h| u32::from_str_radix(h.trim_prefix("0x").trim_start_matches('0'), 16).unwrap_or(0))?;
@@ -313,7 +316,7 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
                 m.insert("symbol".into(), json!(t.symbol));
                 m.insert("name".into(), json!(t.name));
                 m.insert("decimals".into(), json!(t.decimals));
-                if let Some(p) = t.price_usd {
+                if let Some(p) = crate::prices::usd_of(&[(chain_id, t.address.clone())]).into_values().next().or(t.price_usd) {
                     m.insert("priceUsd".into(), json!(p));
                 }
                 m.insert("verified".into(), json!(t.verified));

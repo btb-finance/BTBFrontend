@@ -22,6 +22,7 @@ mod portfolio;
 mod btb;
 mod keys;
 mod rpcpool;
+mod prices;
 mod poolsync;
 mod positions;
 mod tokens;
@@ -192,6 +193,7 @@ async fn run() {
     let http = reqwest::Client::builder().user_agent("btb-api/0.1").build().expect("http client");
     rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), upstream, convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), upstream_tools: Arc::new(RwLock::new(None)) };
+    prices::start(http.clone(), app.snap.clone());
     // Old minute windows are dropped every few minutes so the table stays small.
     {
         let limits = app.limits.clone();
@@ -259,6 +261,7 @@ async fn run() {
         .route("/api/mcp", post(mcp).get(mcp_get))
         .route("/api/v1", get(api_index))
         .route("/api/v1/stats", get(|| async { json_response(StatusCode::OK, &stats::report()) }))
+        .route("/api/v1/prices/stream", get(|Query(q): Query<HashMap<String, String>>| async move { prices::stream(q) }))
         .route("/api/v1/auth/message", get(accounts::http_message))
         .route("/api/v1/auth/verify", axum::routing::post(accounts::http_verify))
         .route("/api/v1/auth/logout", axum::routing::post(accounts::http_logout))
@@ -678,6 +681,9 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/link", "add_liquidity_link", &[]);
     let r = route_tool!(r, "/api/v1/plan", "lp_plan", &[]);
     let r = route_tool!(r, "/api/v1/dexes", "dex_summary", &[]);
+    let r = route_tool!(r, "/api/v1/prices/{chain}", "token_price", &[]);
+    let r = route_tool!(r, "/api/v1/prices/{chain}/{token}", "token_price", &[]);
+    let r = route_tool!(r, "/api/v1/pool-price/{chain}/{pool}", "pool_price", &[]);
     let r = route_tool!(r, "/api/v1/chains", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/chains/{chain}", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/yield", "compare_yield", &[]);

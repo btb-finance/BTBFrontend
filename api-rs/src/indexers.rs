@@ -249,7 +249,8 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, rpc: &str, p
             continue;
         }
         let total = supply[i].as_deref().map(|h| word_u128(words(h).first().copied().unwrap_or("0"))).unwrap_or(0.0);
-        let price = prices["coins"][format!("{price_chain}:{asset}")]["price"].as_f64().unwrap_or(0.0);
+        // The live on-chain price first (prices.rs), DefiLlama's otherwise.
+        let price = crate::prices::usd_of(&[(chain, asset.to_lowercase())]).into_values().next().unwrap_or_else(|| prices["coins"][format!("{price_chain}:{asset}")]["price"].as_f64().unwrap_or(0.0));
         out.push(Market {
             id: format!("lend:{chain}:aave-v3:{asset}"),
             kind: "lend".into(),
