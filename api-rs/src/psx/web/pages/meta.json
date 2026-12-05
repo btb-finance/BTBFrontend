@@ -1,0 +1,107 @@
+{
+ "about": {
+  "title": "About PSX Lens",
+  "description": "Who runs PSX Lens, why it exists, where its Pakistan Stock Exchange data comes from, and how the figures on every page are worked out.",
+  "alternates": {
+   "canonical": "/about"
+  }
+ },
+ "contact": {
+  "title": "Contact PSX Lens",
+  "description": "Email PSX Lens about a data error, your account, the API, advertising or anything else.",
+  "alternates": {
+   "canonical": "/contact"
+  }
+ },
+ "support": {
+  "title": "Support PSX Lens",
+  "description": "PSX Lens is free with no sign up. Questions or ideas: email hello@btb.finance.",
+  "alternates": {
+   "canonical": "/support"
+  }
+ },
+ "privacy": {
+  "title": "Privacy policy",
+  "description": "What PSX Lens collects, the cookies it and Google AdSense use, how portfolio data is stored, and how to delete it.",
+  "alternates": {
+   "canonical": "/privacy"
+  }
+ },
+ "terms": {
+  "title": "Terms of use and disclaimer",
+  "description": "The terms for using PSX Lens and its API, and the disclaimer: delayed data, no investment advice, no warranty.",
+  "alternates": {
+   "canonical": "/terms"
+  }
+ },
+ "license": {
+  "title": "Open data license",
+  "description": "PSX Lens data is free for any use — commercial, AI training and inference included — with attribution. Code is MIT.",
+  "alternates": {
+   "canonical": "/license"
+  }
+ },
+ "learn": {
+  "title": "Learn: guides to investing on the Pakistan Stock Exchange",
+  "description": "Plain language guides for PSX investors: opening an account, CDC, how dividends and book closure work, Shariah investing, P/E, dividend yield and the KSE-100.",
+  "alternates": {
+   "canonical": "/learn"
+  }
+ },
+ "developers": {
+  "title": "PSX API: free Pakistan Stock Exchange data API for developers",
+  "description": "Free PSX API with KSE-100 constituents, daily prices, dividends, financials, P/E, beta and a stock screener, plus Sign in with PSX Lens for user watchlists and portfolios. JSON, OpenAPI and MCP.",
+  "alternates": {
+   "canonical": "/developers"
+  },
+  "keywords": [
+   "PSX API",
+   "Pakistan Stock Exchange API",
+   "KSE-100 API",
+   "PSX data API",
+   "Pakistan stock market API",
+   "PSX stock price API",
+   "PSX historical data",
+   "PSX dividends API"
+  ]
+ },
+ "dev-app-users": {
+  "title": "PSX Lens as your app's backend: users, watchlists and portfolios without a server",
+  "description": "Build a PSX stock app with no backend: create users from your mobile or web app with Google sign-in or anonymous accounts, and store their watchlists and portfolios on PSX Lens.",
+  "alternates": {
+   "canonical": "/developers/app-users"
+  }
+ },
+ "dev-signin": {
+  "title": "Sign in with PSX Lens: OAuth for PSX apps",
+  "description": "Let your users sign in with PSX Lens and use their profile, watchlist and portfolios in your app, alongside free Pakistan Stock Exchange market data. Free while in beta.",
+  "alternates": {
+   "canonical": "/developers/sign-in-with-psx-lens"
+  }
+ },
+ "dev-dashboard": {
+  "title": "Developer dashboard",
+  "description": "Create PSX Lens API keys, register apps for Sign in with PSX Lens and see how many users connected.",
+  "alternates": {
+   "canonical": "/developers/dashboard"
+  },
+  "robots": {
+   "index": false,
+   "follow": true
+  }
+ },
+ "api-access": {
+  "title": {
+   "absolute": "Free PSX API — Pakistan Stock Exchange Market Data API and MCP Server"
+  },
+  "description": "A free Pakistan Stock Exchange API. Live delayed prices, dividends and book closure dates, financials, sector valuations, screening and portfolio endpoints. REST and OpenAPI, plus an MCP server for Claude and ChatGPT. No paid tier.",
+  "alternates": {
+   "canonical": "/api-access"
+  },
+  "openGraph": {
+   "title": "Free PSX API — Pakistan Stock Exchange Market Data",
+   "description": "Free REST and MCP access to Pakistan Stock Exchange data: prices, dividends, financials, screening and your own portfolio.",
+   "url": "/api-access"
+  }
+ }
+}

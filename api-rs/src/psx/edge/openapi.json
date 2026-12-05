@@ -1,0 +1,3015 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "PSX Lens API",
+    "version": "1.3.0",
+    "description": "Pakistan Stock Exchange data layer for research agents. Deterministic, sourced, timestamped. Never returns fabricated numbers.\n\nPublic market and company endpoints need no credential. Anything under /v1/me does: send `Authorization: Bearer <token>` or `x-api-key: <key>`, where the token is either a browser session (POST /v1/me/session) or a durable API key (POST /v1/me/signup mints an account and a key in one call).\n\nKeys carry permissions - market:read, company:read, portfolio:read, portfolio:write - and a call outside a key's grant returns FORBIDDEN rather than silently narrowing.\n\nGET /v1/ai/tools returns the machine-readable catalog of every agent-facing endpoint with its required permission.\n\nEverything this API serves is what psxlens.com itself renders: the site computes nothing the API cannot answer, so a figure on a page and a figure in a response are the same figure."
+  },
+  "servers": [
+    {
+      "url": "/",
+      "description": "this host"
+    }
+  ],
+  "paths": {
+    "/docs": {
+      "get": {
+        "operationId": "get_docs",
+        "summary": "Swagger UI over this spec",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "html"
+          }
+        }
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health",
+        "summary": "Liveness",
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "get_openapi",
+        "summary": "This document",
+        "tags": [
+          "meta"
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.0 spec"
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "operationId": "ready",
+        "summary": "Postgres reachable and config valid",
+        "responses": {
+          "200": {
+            "description": "ready"
+          },
+          "503": {
+            "description": "not ready"
+          }
+        },
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/v1/ai/openapi.json": {
+      "get": {
+        "operationId": "get_openapi_alias",
+        "summary": "Alias of /openapi.json for agent toolchains",
+        "tags": [
+          "ai"
+        ],
+        "responses": {
+          "200": {
+            "description": "OpenAPI 3.0 spec"
+          }
+        }
+      }
+    },
+    "/v1/ai/research/{symbol}": {
+      "get": {
+        "operationId": "research_stock",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "research package"
+          }
+        },
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/sources/{symbol}": {
+      "get": {
+        "operationId": "get_data_sources",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "provenance"
+          }
+        },
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/ai/tools": {
+      "get": {
+        "operationId": "list_ai_tools",
+        "responses": {
+          "200": {
+            "description": "catalog"
+          }
+        },
+        "summary": "Tool catalog: name, method, path and required permission for every agent-facing endpoint",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/v1/announcements": {
+      "get": {
+        "operationId": "get_announcements",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "announcements"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/announcements/{symbol}": {
+      "get": {
+        "operationId": "get_company_announcements",
+        "summary": "Announcements for one company",
+        "tags": [
+          "company"
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker, case-insensitive"
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "announcements"
+          }
+        }
+      }
+    },
+    "/v1/calendar/dividends": {
+      "get": {
+        "operationId": "get_dividend_calendar",
+        "summary": "Announced payouts and who is still eligible",
+        "description": "Every dividend whose book closure has not happened yet, across the market. Each row carries `eligible_if_bought_today` and `last_buy_date`, the previous trading day, computed against the market calendar so it skips weekends and holidays. Buying on or after the ex date does not carry the payout.",
+        "tags": [
+          "dividends"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 120,
+            "description": "horizon, 1 to 400"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 100
+          }
+        ]
+      }
+    },
+    "/v1/companies": {
+      "get": {
+        "operationId": "list_companies",
+        "summary": "Company universe",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sector",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "page"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/companies/{symbol}": {
+      "get": {
+        "operationId": "get_company",
+        "summary": "Company profile, quote, computed ratios",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "company"
+          },
+          "400": {
+            "description": "INVALID_SYMBOL"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/compare": {
+      "get": {
+        "operationId": "compare_stocks",
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "FFC,EFERT"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "side-by-side"
+          }
+        },
+        "tags": [
+          "company"
+        ],
+        "description": "Compare companies on valuation, profitability, performance, income and risk. Returns per-symbol `metrics` (21 fields) and four years of annuals. With exactly two symbols it also returns `head_to_head`: every measure scored with a band label and a winner, plus the totals. With three or more it returns `best`, naming the winning symbol per metric, or null where there is a tie or no direction. `metric_definitions` explains each measure. Return on equity, price to book and debt to equity are omitted: they need balance sheet lines PSX publishes only inside filing PDFs, which are not extracted yet."
+      }
+    },
+    "/v1/corporate-actions/{symbol}": {
+      "get": {
+        "operationId": "get_corporate_actions",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "actions"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/dividends/{symbol}": {
+      "get": {
+        "operationId": "get_dividends",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "dividends plus trailing/5y fields"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/financials/{symbol}": {
+      "get": {
+        "operationId": "get_financials",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "statements"
+          }
+        },
+        "summary": "Income statement, balance sheet, cash flow and derived ratios",
+        "description": "Figures are parsed out of the company's filed PDFs, so a period appears only once a filing carrying it has been ingested. Ratios are computed from those figures, never fetched from a third party.",
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/freshness": {
+      "get": {
+        "operationId": "get_freshness",
+        "responses": {
+          "200": {
+            "description": "dataset freshness"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/indices": {
+      "get": {
+        "operationId": "list_indices",
+        "responses": {
+          "200": {
+            "description": "indices"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/indices/{id}": {
+      "get": {
+        "operationId": "get_index",
+        "summary": "One index: level, daily history, returns and constituents",
+        "description": "KSE100, KSE30, KMI30, ALLSHR and the rest. Returns the latest level and change, as_of (PKT date), returns over 1w/1m/3m/1y, the 1-year range, a daily history (last level of each day, from history_start), and constituents with price, today's change and market cap, largest first, plus their breadth.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "index"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/board": {
+      "get": {
+        "operationId": "get_market_board",
+        "summary": "The whole market board in one call",
+        "description": "Headline indices with derived percentage changes, breadth split into advancing / declining / unchanged / untraded, movers as gainers / losers / by value, and sector tone as medians. Movers exclude rights, preference and placeholder lines and anything trading under Rs 1m a day; sector tone needs at least three companies. The filtering rule ships in the response `note`.",
+        "tags": [
+          "market"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "movers",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 9,
+            "description": "rows per mover list, 1 to 50"
+          }
+        ]
+      }
+    },
+    "/v1/market/snapshot": {
+      "get": {
+        "operationId": "get_market_snapshot",
+        "summary": "Indices, breadth, freshness",
+        "responses": {
+          "200": {
+            "description": "snapshot"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/wrap": {
+      "get": {
+        "operationId": "get_market_wrap",
+        "summary": "The latest session in plain words: headline, summary, KSE-100 move, movers and sectors",
+        "description": "headline and summary are sentences built only from the figures beside them. breadth, gainers, losers (shares trading at least Rs 1m), most_active and sector medians. Moves beyond PSX's daily limit are corporate actions and appear under adjusted, not as movers. previous_date and next_date link sessions. /v1/market/wrap/{date} returns any session (YYYY-MM-DD).",
+        "responses": {
+          "200": {
+            "description": "wrap"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND: not a trading day or no bars"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/wrap/{date}": {
+      "get": {
+        "operationId": "get_market_wrap_for_date",
+        "summary": "One session in plain words, by date",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "2026-11-06"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "wrap"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/wraps": {
+      "get": {
+        "operationId": "list_market_wraps",
+        "summary": "Sessions with a wrap, newest first",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "default 30, max 250"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "dates"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/summary": {
+      "get": {
+        "operationId": "get_market_summary",
+        "summary": "The day's market summary: every traded share's open, high, low, close and volume, by sector",
+        "description": "The latest session's closing sheet. session_date names the session; totals carries breadth and volume; each sector lists its traded shares with ldcp, open, high, low, close, change, change_pct and volume. Shares that did not trade in the session are counted in totals.not_traded, not listed.",
+        "responses": {
+          "200": {
+            "description": "summary"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/market/status": {
+      "get": {
+        "operationId": "get_market_status",
+        "summary": "Pakistan market calendar status (Asia/Karachi)",
+        "responses": {
+          "200": {
+            "description": "status"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "operationId": "get_me",
+        "summary": "Account, permissions and usage",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/me/allocation": {
+      "get": {
+        "operationId": "get_my_allocation",
+        "summary": "Allocation by position and by sector",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/analyze": {
+      "get": {
+        "operationId": "analyze_my_portfolio",
+        "responses": {
+          "200": {
+            "description": "analysis"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "summary": "Portfolio summary plus concentration and strongest/weakest positions",
+        "tags": [
+          "portfolio"
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/dividends": {
+      "get": {
+        "operationId": "get_my_dividends",
+        "summary": "Dividend income you have recorded",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/holdings": {
+      "get": {
+        "operationId": "get_my_holdings",
+        "summary": "Open positions with cost, value and P&L",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/keys": {
+      "get": {
+        "operationId": "list_my_keys",
+        "summary": "API keys on this account",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      },
+      "post": {
+        "operationId": "create_my_key",
+        "summary": "Mint an API key",
+        "description": "Returns the raw key exactly once; only a hash is stored, so it cannot be recovered.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
+    },
+    "/v1/me/keys/{id}": {
+      "delete": {
+        "operationId": "revoke_api_key",
+        "summary": "Revoke one of this account's keys",
+        "tags": [
+          "account"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "revoked"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/link": {
+      "post": {
+        "operationId": "link_account",
+        "summary": "Attach an email to an anonymous account",
+        "tags": [
+          "account"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "user"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          }
+        }
+      }
+    },
+    "/v1/me/performance": {
+      "get": {
+        "operationId": "get_my_performance",
+        "summary": "Return against cost",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/portfolio": {
+      "get": {
+        "operationId": "get_my_portfolio",
+        "responses": {
+          "200": {
+            "description": "portfolio"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "summary": "Portfolio summary: holdings, allocation, performance, dividends",
+        "tags": [
+          "portfolio"
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      }
+    },
+    "/v1/me/portfolio/transactions": {
+      "get": {
+        "operationId": "list_my_transactions",
+        "summary": "The transaction book behind the portfolio",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks the required permission"
+          }
+        },
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      },
+      "post": {
+        "operationId": "add_my_transaction",
+        "summary": "Record a buy or a sell",
+        "description": "Requires portfolio:write. The symbol must exist in the company universe, and the resulting book must apply cleanly - selling more than is held is rejected rather than stored.",
+        "tags": [
+          "portfolio"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TxnBody"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "transaction"
+          },
+          "400": {
+            "description": "INVALID_REQUEST or INVALID_SYMBOL"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks the required permission"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/session": {
+      "post": {
+        "operationId": "create_anonymous_session",
+        "responses": {
+          "201": {
+            "description": "token + user"
+          }
+        },
+        "summary": "Mint an anonymous browser session (token plus psx_session cookie)",
+        "security": [],
+        "tags": [
+          "account"
+        ]
+      }
+    },
+    "/v1/me/signup": {
+      "post": {
+        "operationId": "signup",
+        "summary": "Create an account and mint a durable API key in one call",
+        "description": "The agent-facing entry point. Returns a pl_live_ key that by default carries market:read, company:read, portfolio:read and portfolio:write, so the key can manage the portfolio it was created for. The key is shown once and cannot be recovered.",
+        "tags": [
+          "account"
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupBody"
+              }
+            }
+          }
+        },
+        "security": [],
+        "responses": {
+          "201": {
+            "description": "user_id, key_id and the one-time api_key"
+          }
+        }
+      }
+    },
+    "/v1/me/transactions": {
+      "get": {
+        "operationId": "get_my_transactions",
+        "summary": "Every transaction on the ledger",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ]
+      },
+      "post": {
+        "operationId": "add_my_transaction",
+        "summary": "Record a buy, sell, dividend, bonus issue or split",
+        "description": "Needs portfolio:write. `type` is one of buy, sell, dividend, bonus, split. For a dividend send quantity 0 and the per-share amount as price, and it is applied across the holding as it stood. For a bonus send the number of new shares; for a split send the ratio, so 2 means each share becomes two. This edits your own book of record. Nothing here places an order.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "symbol",
+                  "type",
+                  "quantity"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string",
+                    "example": "ABL"
+                  },
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "buy",
+                      "sell",
+                      "dividend",
+                      "bonus",
+                      "split"
+                    ]
+                  },
+                  "quantity": {
+                    "type": "number",
+                    "example": 100
+                  },
+                  "price": {
+                    "type": "number",
+                    "example": 170.5
+                  },
+                  "fees": {
+                    "type": "number",
+                    "example": 50
+                  },
+                  "date": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD, defaults to today; a future date is refused"
+                  },
+                  "portfolio_id": {
+                    "type": "string",
+                    "description": "Which portfolio to record into. Optional with one portfolio; required when the account has several."
+                  },
+                  "client_ref": {
+                    "type": "string",
+                    "description": "Caller's own id for this trade; a second trade with the same ref is refused."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        }
+      }
+    },
+    "/v1/me/usage": {
+      "get": {
+        "operationId": "get_my_usage",
+        "summary": "Call counts for the current period",
+        "description": "Requires a credential: `Authorization: Bearer <key>` or `x-api-key`. Portfolio endpoints need the portfolio:read permission; a call outside a key's grant returns FORBIDDEN rather than silently narrowing.",
+        "tags": [
+          "account"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/news": {
+      "get": {
+        "operationId": "get_news",
+        "description": "published_at and event_date are separate. A republished old event is not a new event.",
+        "responses": {
+          "200": {
+            "description": "news"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/prices": {
+      "get": {
+        "operationId": "get_bulk_prices",
+        "summary": "OHLCV for up to 25 symbols. Default last 30 sessions.",
+        "parameters": [
+          {
+            "name": "symbols",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "HUBC,OGDC,ABL"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "per-symbol bars"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/prices/{symbol}": {
+      "get": {
+        "operationId": "get_price_history",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "range",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "1Y",
+            "description": "named window: 1M, 3M, 6M, YTD, 1Y, 5Y, MAX"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "ohlcv"
+          }
+        },
+        "tags": [
+          "market"
+        ],
+        "description": "Pass `range` for a named window; the response then carries a `window` block with the from/to dates, open, close, high, low and the change over that window, so nothing downstream has to measure the series."
+      }
+    },
+    "/v1/quotes": {
+      "get": {
+        "operationId": "list_quotes",
+        "summary": "Latest quote for every symbol with a quote on file",
+        "description": "Same shape as /v1/quotes/{symbol}, one entry per symbol. Each carries its own data_status; unverified rows are returned here rather than rejected.",
+        "tags": [
+          "market"
+        ],
+        "responses": {
+          "200": {
+            "description": "quotes"
+          }
+        }
+      }
+    },
+    "/v1/quotes/{symbol}": {
+      "get": {
+        "operationId": "get_quote",
+        "summary": "Current quote. Always delayed when sourced from PSX portal. Never live.",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "quote"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          },
+          "409": {
+            "description": "DATA_STALE or DATA_UNVERIFIED"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/screener": {
+      "get": {
+        "operationId": "screen_stocks",
+        "summary": "Full-market screener over every listed name, not only KSE-100",
+        "parameters": [
+          {
+            "name": "dividend_yield_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "daily_change_max",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "drawdown_5d_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "drawdown_20d_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "drawdown_mode",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "any",
+                "all"
+              ]
+            }
+          },
+          {
+            "name": "pe_min",
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "inside_kse100",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "pos_52w_max",
+            "in": "query",
+            "description": "Only companies at or below this % of the way up their 52-week range (0 = at the low, 33 = near the low).",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "beta_min",
+            "in": "query",
+            "description": "Only companies whose 1-year beta against the KSE-100 is at least this (Dimson, trade-to-trade, Blume adjusted). Shares too thinly traded to have a beta are left out.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "beta_max",
+            "in": "query",
+            "description": "Only companies whose 1-year beta is at most this (0.8 = steadier than the market). Shares without a beta are left out.",
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "Order before paging: value (30d average traded, high first), cap (largest), gain, loss (today's move), yield (highest), pe (lowest positive). Unknown values always sort last. Default: symbol order.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "value",
+                "cap",
+                "gain",
+                "loss",
+                "yield",
+                "pe"
+              ]
+            }
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "description": "Add `summary`, computed over every match (not just the page): market cap and its top-3 concentration, breadth, P/E median and bands, yield median, bands, sector medians and highest liquid payers, value-traded concentration, cheapest liquid earners, the 12 largest, the sectors present, and (with one sector filter) compare_symbols.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "include_not_trading",
+            "in": "query",
+            "description": "Also return stocks with no trade in the last 14 days (suspended, defaulted, delisted). Each match carries trading_status (trading | not_trading | unknown), last_traded and days_since_trade; pe_status (ok | loss | no_earnings_data); dividend_status (paid_last_12m | none_on_record). The response gives not_trading_hidden and dividend_records_through.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sectors",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "matches plus total"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      },
+      "post": {
+        "operationId": "screen_stocks",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "matches"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/search": {
+      "get": {
+        "operationId": "search_symbols",
+        "summary": "Find a ticker by name or symbol",
+        "description": "Ranked search over every listed security: exact ticker or well-known name (HUBCO, OGDCL, PIA) first, then ticker prefix, then company-name match. Each row carries known_as, the names people use for it that are not the ticker. The first call to make when you have a company name and need its symbol.",
+        "tags": [
+          "market"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "allied",
+            "description": "ticker fragment or company name"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "example": 10
+          }
+        ]
+      }
+    },
+    "/v1/sectors": {
+      "get": {
+        "operationId": "list_sectors",
+        "responses": {
+          "200": {
+            "description": "sectors"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/sectors/board": {
+      "get": {
+        "operationId": "get_sector_board",
+        "summary": "Every sector with medians, breadth and constituents",
+        "description": "One aggregation over the latest screener snapshot: company count, median change, median P/E, median dividend yield, combined market cap and advancing/declining counts per sector. Pass `sector` to attach that sector's constituents. Medians rather than means, because one company on a very high multiple moves an average somewhere no member of the sector sits.",
+        "tags": [
+          "sectors"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "sector",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "example": "commercial-banks",
+            "description": "sector id or name; attaches constituents"
+          }
+        ]
+      }
+    },
+    "/v1/sectors/{id}": {
+      "get": {
+        "operationId": "get_sector",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "sector"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/sectors/{id}/peers": {
+      "get": {
+        "operationId": "get_sector_peers",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "peers"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/sectors/{id}/valuation": {
+      "get": {
+        "operationId": "get_sector_valuation",
+        "description": "Medians. Loss-making companies are excluded from median PE.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "valuation"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/stocks/{symbol}": {
+      "get": {
+        "operationId": "get_stock",
+        "summary": "Everything about one company in one call",
+        "description": "Profile, quote, ratios, peers, sector medians, dividends, announcements, technicals, liquidity and historical context, plus a `derived` block holding the figures that are computed rather than stored: market cap, the 52-week range (with a `basis` field saying whether it came from the exchange or from daily closes), circuit breaker bounds, latest annual with margin, EPS growth, five-year price CAGR and five years of annuals. This is the exact payload the /stocks/{symbol} page renders.",
+        "tags": [
+          "companies"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker",
+            "example": "ABL"
+          }
+        ]
+      }
+    },
+    "/v1/stocks/{symbol}/analytics": {
+      "get": {
+        "operationId": "get_stock_analytics",
+        "summary": "Computed screener metrics for one symbol",
+        "description": "Daily change, 5d/20d drawdown off the running high, 30d average volume and traded value, market cap, dividend yield, PE and its discount to the sector median, trailing DPS. Every field is computed from stored rows, never fetched live.",
+        "tags": [
+          "company"
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker, case-insensitive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "analytics"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}/freshness": {
+      "get": {
+        "operationId": "get_stock_freshness",
+        "summary": "How old this symbol's data is",
+        "description": "Quote status and retrieval time, profile retrieval time, and the per-dataset freshness table, so an agent can decide whether to trust a number before quoting it.",
+        "tags": [
+          "company"
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker, case-insensitive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "freshness"
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}/quote": {
+      "get": {
+        "operationId": "get_stock_quote",
+        "summary": "Alias of /v1/quotes/{symbol}",
+        "tags": [
+          "company"
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker, case-insensitive"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "quote"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          },
+          "409": {
+            "description": "DATA_STALE or DATA_UNVERIFIED"
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}/research": {
+      "get": {
+        "operationId": "research_stock",
+        "summary": "Quote, prices, analytics, financials, dividends, valuation, sector, peers, announcements, liquidity, technicals, freshness",
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "research package"
+          }
+        },
+        "tags": [
+          "company"
+        ]
+      }
+    },
+    "/v1/stocks/{symbol}/technicals": {
+      "get": {
+        "operationId": "get_stock_technicals",
+        "summary": "Moving averages, oscillators, levels and volatility",
+        "description": "State labels describing where a reading sits, never a buy or sell rating. Includes the summary tallies (how many averages the price sits above, how many oscillators in each zone) and a `high_low_proxied_bars` count, because the PSX end-of-day feed omits intraday high and low for most sessions.",
+        "tags": [
+          "companies"
+        ],
+        "responses": {
+          "200": {
+            "description": "ok"
+          }
+        },
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PSX ticker",
+            "example": "ABL"
+          }
+        ]
+      }
+    },
+    "/v1/apps/users/anonymous": {
+      "post": {
+        "operationId": "app_sign_in_anonymous",
+        "summary": "Create an anonymous user for this device (publishable key)",
+        "description": "For apps with no login. Each call creates a new user of your app and returns a token for them. Limited to 20 an hour per network address.",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "x-app-key",
+            "in": "header",
+            "required": true,
+            "description": "The app's publishable key (pk_app_\u2026), safe inside a mobile or web app.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "data.access_token (pl_live_\u2026, for /v1/me/*), user_id, token_id, created"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: app user limit reached, or Google client id not added"
+          }
+        }
+      }
+    },
+    "/v1/apps/users/google": {
+      "post": {
+        "operationId": "app_sign_in_google",
+        "summary": "Sign a user in with the Google ID token your app received (publishable key)",
+        "description": "Verifies the token against Google's keys and your app's Google client ids (set in the developer dashboard). The same Google account always maps to the same user of your app.",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "x-app-key",
+            "in": "header",
+            "required": true,
+            "description": "The app's publishable key (pk_app_\u2026), safe inside a mobile or web app.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id_token"
+                ],
+                "properties": {
+                  "id_token": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "data.access_token (pl_live_\u2026, for /v1/me/*), user_id, token_id, created"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: app user limit reached, or Google client id not added"
+          }
+        }
+      }
+    },
+    "/v1/apps/users/email/start": {
+      "post": {
+        "operationId": "app_email_code_start",
+        "summary": "Email a 6 digit sign-in code to a person (publishable key)",
+        "description": "Sent from noreply@psxlens.com, naming your app. Codes last 10 minutes; 3 per email per hour; 200 per app per day during the beta. A new code voids earlier ones.",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "x-app-key",
+            "in": "header",
+            "required": true,
+            "description": "The app's publishable key (pk_app_\u2026), safe inside a mobile or web app.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "sent"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "429": {
+            "description": "RATE_LIMITED"
+          }
+        }
+      }
+    },
+    "/v1/apps/users/email/verify": {
+      "post": {
+        "operationId": "app_email_code_verify",
+        "summary": "Trade the emailed code for a token (publishable key)",
+        "description": "Five wrong tries void the code. The same email always maps to the same user of your app.",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "x-app-key",
+            "in": "header",
+            "required": true,
+            "description": "The app's publishable key (pk_app_\u2026), safe inside a mobile or web app.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email",
+                  "code"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string",
+                    "example": "123456"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "data.access_token (pl_live_\u2026, for /v1/me/*), user_id, token_id, created"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: app user limit reached, or Google client id not added"
+          }
+        }
+      }
+    },
+    "/v1/apps/users": {
+      "get": {
+        "operationId": "app_list_users",
+        "summary": "Your app's users (server secret)",
+        "description": "Authorization: Bearer sk_app_\u2026 (the app's server secret; never put it in an app).",
+        "tags": [
+          "apps"
+        ],
+        "responses": {
+          "200": {
+            "description": "data: users with external_id; count; limit"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          }
+        }
+      }
+    },
+    "/v1/apps/users/{external_id}/token": {
+      "post": {
+        "operationId": "app_user_token",
+        "summary": "Create or find a user by your own id, and get a token for them (server secret)",
+        "description": "Authorization: Bearer sk_app_\u2026 (the app's server secret; never put it in an app).",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "email": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "data.access_token (pl_live_\u2026, for /v1/me/*), user_id, token_id, created"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: app user limit reached, or Google client id not added"
+          }
+        }
+      }
+    },
+    "/v1/apps/users/{external_id}": {
+      "delete": {
+        "operationId": "app_delete_user",
+        "summary": "Delete a user of your app and their watchlist, portfolios and tokens (server secret)",
+        "description": "Authorization: Bearer sk_app_\u2026 (the app's server secret; never put it in an app).",
+        "tags": [
+          "apps"
+        ],
+        "parameters": [
+          {
+            "name": "external_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "deleted"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "404": {
+            "description": "no such user in this app"
+          }
+        }
+      }
+    },
+    "/v1/me/profile": {
+      "get": {
+        "operationId": "get_my_profile",
+        "summary": "The signed-in person's profile",
+        "description": "Account id, email and when the account was created. Needs profile:read, which an app gets only when the person approves it.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "profile"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: missing profile:read"
+          }
+        }
+      }
+    },
+    "/v1/me/watchlist": {
+      "get": {
+        "operationId": "get_my_watchlist",
+        "summary": "The person's watchlist with today's prices",
+        "description": "Up to 50 symbols, each with name, latest price and change. Needs watchlist:read.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "symbols and items"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN: missing watchlist:read"
+          }
+        }
+      },
+      "post": {
+        "operationId": "add_to_my_watchlist",
+        "summary": "Add a stock to the watchlist",
+        "description": "Needs watchlist:write. Adding a symbol already on the list is a no-op.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "symbol"
+                ],
+                "properties": {
+                  "symbol": {
+                    "type": "string",
+                    "example": "OGDC"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "symbol and watched: true"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/watchlist/{symbol}": {
+      "delete": {
+        "operationId": "remove_from_my_watchlist",
+        "summary": "Remove a stock from the watchlist",
+        "description": "Needs watchlist:write.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "symbol and watched: false"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/digest": {
+      "get": {
+        "operationId": "get_my_digest",
+        "summary": "Today's news on the stocks the person watches or holds",
+        "description": "Big moves, dividends, 52-week highs and lows and recent filings, worded for display. Needs watchlist:read.",
+        "tags": [
+          "account"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "digest"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          }
+        }
+      }
+    },
+    "/v1/me/portfolios": {
+      "get": {
+        "operationId": "list_my_portfolios",
+        "summary": "Every portfolio on this account",
+        "description": "Oldest first, each with its trade count. An account always has at least one portfolio. Needs portfolio:read.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "portfolios; metadata.max_portfolios is the cap (20)"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN"
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_my_portfolio",
+        "summary": "Create a portfolio",
+        "description": "Needs portfolio:write. Names are trimmed, at most 40 characters, unique per account (case-insensitive). Up to 20 portfolios per account.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "example": "Dividend income"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the new portfolio"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/portfolios/{id}": {
+      "get": {
+        "operationId": "get_my_portfolio_by_id",
+        "summary": "One portfolio's summary",
+        "description": "Same payload as GET /v1/me/portfolio?portfolio_id={id}.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "portfolio id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "summary"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "rename_my_portfolio",
+        "summary": "Rename a portfolio",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "portfolio id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the renamed portfolio"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_my_portfolio",
+        "summary": "Delete a portfolio and every trade in it",
+        "description": "Permanent. Deleting the account's last portfolio leaves a fresh empty one in its place; the response names it as default_portfolio_id.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "portfolio id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "deleted, transactions_deleted, default_portfolio_id"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/transactions/bulk": {
+      "post": {
+        "operationId": "add_my_transactions_bulk",
+        "summary": "Record up to 200 trades in one call, all or nothing",
+        "description": "For importing a broker statement. Each row is validated (listed symbol, known type, numbers >= 0, date not in the future), then the existing ledger plus every new row is replayed once. If anything fails nothing is written, and the message names the 0-based row. Undated rows are stamped now and applied in the order sent.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "trades"
+                ],
+                "properties": {
+                  "portfolio_id": {
+                    "type": "string",
+                    "description": "Required when the account has more than one portfolio"
+                  },
+                  "dry_run": {
+                    "type": "boolean",
+                    "description": "Check every row and report what would be recorded; save nothing"
+                  },
+                  "trades": {
+                    "type": "array",
+                    "maxItems": 200,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "symbol",
+                        "type",
+                        "quantity"
+                      ],
+                      "properties": {
+                        "client_ref": {
+                          "type": "string",
+                          "description": "Caller's id for the row; a ref already recorded, or repeated in the batch, is refused"
+                        },
+                        "symbol": {
+                          "type": "string",
+                          "example": "ABL"
+                        },
+                        "type": {
+                          "type": "string",
+                          "enum": [
+                            "buy",
+                            "sell",
+                            "dividend",
+                            "bonus",
+                            "split"
+                          ]
+                        },
+                        "quantity": {
+                          "type": "number",
+                          "example": 100
+                        },
+                        "price": {
+                          "type": "number",
+                          "example": 170.5
+                        },
+                        "fees": {
+                          "type": "number"
+                        },
+                        "date": {
+                          "type": "string",
+                          "example": "2025-03-14"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "portfolio_id, recorded, transactions"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    },
+    "/v1/me/transactions/{id}": {
+      "patch": {
+        "operationId": "edit_my_transaction",
+        "summary": "Edit a recorded trade",
+        "description": "Change quantity, price, fees or date (YYYY-MM-DD). The whole ledger is replayed first, so an edit that would leave a sell larger than the holding is refused. Symbol and type cannot change: delete the trade and record a new one instead.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "txn_\u2026 id"
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "quantity": {
+                    "type": "number"
+                  },
+                  "price": {
+                    "type": "number"
+                  },
+                  "fees": {
+                    "type": "number"
+                  },
+                  "date": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "the edited trade"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete_my_transaction",
+        "summary": "Delete a recorded trade",
+        "description": "Refused when a later trade depends on it, e.g. the buy behind a sell; delete or edit that one first. Without portfolio_id every portfolio on the account is searched for the id.",
+        "tags": [
+          "portfolio"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "apiKeyAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "txn_\u2026 id"
+          },
+          {
+            "name": "portfolio_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "pfl_\u2026 id from GET /v1/me/portfolios. Omit to use the account's first portfolio."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "deleted"
+          },
+          "400": {
+            "description": "INVALID_REQUEST"
+          },
+          "401": {
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "description": "FORBIDDEN - key lacks portfolio:write"
+          },
+          "404": {
+            "description": "DATA_NOT_FOUND"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "required": [
+          "error",
+          "message"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "enum": [
+              "DATA_NOT_FOUND",
+              "DATA_STALE",
+              "DATA_UNVERIFIED",
+              "SOURCE_UNAVAILABLE",
+              "INVALID_SYMBOL",
+              "MARKET_CLOSED",
+              "RATE_LIMITED",
+              "UNAUTHORIZED",
+              "FORBIDDEN",
+              "INVALID_REQUEST",
+              "INTERNAL"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "symbol": {
+            "type": "string"
+          }
+        }
+      },
+      "ScreenRequest": {
+        "type": "object",
+        "properties": {
+          "dividend_yield_min": {
+            "type": "number"
+          },
+          "daily_change_max": {
+            "type": "number"
+          },
+          "daily_change_min": {
+            "type": "number"
+          },
+          "drawdown_5d_min": {
+            "type": "number"
+          },
+          "drawdown_20d_min": {
+            "type": "number"
+          },
+          "pe_max": {
+            "type": "number"
+          },
+          "pe_min": {
+            "type": "number"
+          },
+          "market_cap_min": {
+            "type": "number",
+            "description": "Minimum market cap in rupees (values under 1,000,000 are read as millions). Each match carries market_cap (millions) and market_cap_rs (rupees)."
+          },
+          "sectors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "inside_kse100": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "limit": {
+            "type": "integer"
+          }
+        }
+      },
+      "SignupBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "label for the minted key"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            },
+            "description": "defaults to full portfolio access"
+          }
+        }
+      },
+      "CreateKeyBody": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "permissions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Permission"
+            }
+          }
+        }
+      },
+      "LinkBody": {
+        "type": "object",
+        "required": [
+          "email"
+        ],
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email"
+          }
+        }
+      },
+      "TxnBody": {
+        "type": "object",
+        "required": [
+          "symbol",
+          "type",
+          "quantity"
+        ],
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "example": "HUBC"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "description": "`action` is accepted as a synonym"
+          },
+          "quantity": {
+            "type": "number",
+            "minimum": 0
+          },
+          "price": {
+            "type": "number"
+          },
+          "fees": {
+            "type": "number"
+          },
+          "portfolio_id": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "description": "YYYY-MM-DD"
+          }
+        }
+      },
+      "WebhookBody": {
+        "type": "object",
+        "required": [
+          "id",
+          "provider_reference",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider_reference": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "refunded"
+            ]
+          }
+        }
+      },
+      "Permission": {
+        "type": "string",
+        "enum": [
+          "market:read",
+          "company:read",
+          "portfolio:read",
+          "portfolio:write"
+        ]
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "An API key (pl_live_...) or a session token."
+      },
+      "apiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "An API key issued by /v1/me/signup or /v1/me/keys."
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "meta",
+      "description": "Health, readiness and the spec itself"
+    },
+    {
+      "name": "market",
+      "description": "Market-wide data: status, snapshot, quotes, prices, sectors, indices, screener"
+    },
+    {
+      "name": "company",
+      "description": "Per-symbol data: profile, statements, dividends, actions, technicals, research"
+    },
+    {
+      "name": "ai",
+      "description": "Agent-facing catalog, bundled research and provenance"
+    },
+    {
+      "name": "account",
+      "description": "Sign-up, sessions, API keys, usage"
+    },
+    {
+      "name": "portfolio",
+      "description": "The caller's own portfolio. Never shared, never cached publicly."
+    }
+  ],
+  "security": []
+}

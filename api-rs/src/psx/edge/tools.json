@@ -1,0 +1,742 @@
+[
+ {
+  "name": "screen_stocks",
+  "description": "Filter the whole PSX universe server-side. Returns compact rows with price, drawdowns, dividend yield, P/E, liquidity, free float and ex-dividend flags. Use this before fetching per-symbol detail.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "dividend_yield_min": {
+     "type": "number",
+     "description": "Minimum trailing 12m yield %"
+    },
+    "daily_change_max": {
+     "type": "number",
+     "description": "Maximum daily change %, e.g. 0 for down days"
+    },
+    "drawdown_20d_min": {
+     "type": "number",
+     "description": "Minimum % below the 20-day high"
+    },
+    "drawdown_5d_min": {
+     "type": "number"
+    },
+    "pe_min": {
+     "type": "number"
+    },
+    "pe_max": {
+     "type": "number"
+    },
+    "market_cap_min": {
+     "type": "number",
+     "description": "Minimum market cap in rupees, e.g. 500000000000 for Rs 500bn"
+    },
+    "pos_52w_max": {
+     "type": "number",
+     "description": "Near the 1-year low: at or below this % of the 52-week range (33 = bottom third)"
+    },
+    "min_value_traded": {
+     "type": "number",
+     "description": "Minimum 30d average PKR traded per day"
+    },
+    "free_float_pct_min": {
+     "type": "number",
+     "description": "Guards against thin-float squeezes reading as dips"
+    },
+    "exclude_ex_dividend": {
+     "type": "boolean",
+     "description": "Drop confirmed ex-dividend names (mechanical drops, not dips)"
+    },
+    "security_type": {
+     "type": "string",
+     "description": "ordinary | preference | etf | fund | rights | bond"
+    },
+    "inside_kse100": {
+     "type": "boolean"
+    },
+    "sort": {
+     "type": "string",
+     "description": "value | cap | gain | loss | yield | pe; applied before paging, unknowns last"
+    },
+    "summary": {
+     "type": "boolean",
+     "description": "Add aggregate figures over all matches: breadth, P/E and yield medians and bands, sector yield medians, cheapest, largest, sectors"
+    },
+    "include_not_trading": {
+     "type": "boolean",
+     "description": "Also return stocks with no trade in 14 days (suspended, defaulted, delisted), flagged trading_status not_trading"
+    },
+    "sectors": {
+     "type": "string",
+     "description": "Comma-separated sector ids or names"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Page size, default 50"
+    },
+    "cursor": {
+     "type": "string"
+    }
+   }
+  }
+ },
+ {
+  "name": "get_quote",
+  "description": "Delayed quote for one symbol, with corporate-action state. Never live by design.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_dividends",
+  "description": "Dividend history keyed by fiscal year, trailing 12m DPS and yield, and data_coverage_start. Absence before that date is unverifiable, not evidence of non-payment.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_announcements",
+  "description": "PSX company filings. These are filings, not independent press coverage — see source_type before counting research depth.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_financials",
+  "description": "Income statement by period, with EPS.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_price_history",
+  "description": "Daily OHLCV history, oldest first; `limit` keeps the most recent N sessions of the window. Not corporate-action adjusted: a drawdown spanning a bonus or split is an artifact.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string"
+    },
+    "limit": {
+     "type": "integer"
+    },
+    "date_from": {
+     "type": "string",
+     "description": "ISO date"
+    },
+    "date_to": {
+     "type": "string",
+     "description": "ISO date"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_stock_analytics",
+  "description": "5d/20d drawdowns, 52-week range, 30-day liquidity and reference prices.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_company",
+  "description": "Company profile, ratios, dividend yield and fiscal year end.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_sector_valuation",
+  "description": "Median P/E, yield and peer counts for a sector, with per-symbol exclusion reasons.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "Sector id, e.g. 0807 for banks"
+    }
+   },
+   "required": [
+    "id"
+   ]
+  }
+ },
+ {
+  "name": "get_market_status",
+  "description": "Whether PSX is open, in Asia/Karachi time, with holiday awareness.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "create_portfolio_account",
+  "description": "Create a PSX Lens account and return an API key that can read and write that user's portfolio. The key is shown once and cannot be recovered — give it to the user and tell them to keep it, because it is the only way back into the portfolio. Do not create a second account for a user who already has a key. Prefer https://api.psxlens.com/mcp/portfolio, where the user signs in once and no key is needed. If you do create an account, tell the user they can link it to their own Google login on https://psxlens.com/api-access (\"Did an AI already create an account for you?\", paste the key), so they can see the same portfolio on the website.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "name": {
+     "type": "string",
+     "description": "Label for the key, e.g. the user's name"
+    }
+   }
+  },
+  "method": "POST"
+ },
+ {
+  "name": "record_trade",
+  "description": "Record a trade in the user's own portfolio ledger (book-keeping only; nothing is bought or sold on the exchange). type: buy, sell, dividend (quantity 0, price = per-share amount), bonus (quantity = new shares) or split (quantity = ratio). Selling more than is held is refused. To sell a whole position, read the quantity from get_portfolio first and sell exactly that. If the account has more than one portfolio, portfolio_id is required. Pass client_ref to make retries safe. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    },
+    "symbol": {
+     "type": "string"
+    },
+    "type": {
+     "type": "string",
+     "enum": [
+      "buy",
+      "sell",
+      "dividend",
+      "bonus",
+      "split"
+     ]
+    },
+    "quantity": {
+     "type": "number"
+    },
+    "price": {
+     "type": "number",
+     "description": "Price per share in PKR"
+    },
+    "fees": {
+     "type": "number"
+    },
+    "date": {
+     "type": "string",
+     "description": "Trade date YYYY-MM-DD; defaults to today, future dates refused"
+    },
+    "client_ref": {
+     "type": "string",
+     "description": "Your own id for this trade (e.g. broker order no.). A second trade with the same ref is refused, so a retry cannot save it twice."
+    }
+   },
+   "required": [
+    "api_key",
+    "symbol",
+    "type",
+    "quantity"
+   ]
+  },
+  "method": "POST"
+ },
+ {
+  "name": "record_trades",
+  "description": "Bulk import: record up to 200 trades in one call, all or nothing. Use this instead of many record_trade calls when importing holdings from a broker statement. Each trade takes symbol, type (buy, sell, dividend, bonus, split), quantity, price, optional fees and date (YYYY-MM-DD). If any row is invalid (unknown symbol, future date, a sell larger than the holding) nothing is recorded and the error names the row index, so fix that row and resend the whole batch. If the account has more than one portfolio, portfolio_id is required. Use dry_run: true to check a batch without saving it, and client_ref per row to make retries safe. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    },
+    "trades": {
+     "type": "array",
+     "maxItems": 200,
+     "items": {
+      "type": "object",
+      "properties": {
+       "symbol": {
+        "type": "string"
+       },
+       "type": {
+        "type": "string",
+        "enum": [
+         "buy",
+         "sell",
+         "dividend",
+         "bonus",
+         "split"
+        ]
+       },
+       "quantity": {
+        "type": "number"
+       },
+       "price": {
+        "type": "number"
+       },
+       "fees": {
+        "type": "number"
+       },
+       "date": {
+        "type": "string",
+        "description": "YYYY-MM-DD"
+       },
+       "client_ref": {
+        "type": "string",
+        "description": "Your own id for the row; a ref already recorded (or repeated in the batch) is refused"
+       }
+      },
+      "required": [
+       "symbol",
+       "type",
+       "quantity"
+      ]
+     }
+    },
+    "dry_run": {
+     "type": "boolean",
+     "description": "true: check every row and report what would be recorded, saving nothing. Run this first on a large import."
+    }
+   },
+   "required": [
+    "api_key",
+    "trades"
+   ]
+  },
+  "method": "POST"
+ },
+ {
+  "name": "get_portfolio",
+  "description": "One portfolio's holdings valued at the latest delayed prices, with cost basis, allocation and dividend income. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    }
+   },
+   "required": [
+    "api_key"
+   ]
+  }
+ },
+ {
+  "name": "analyze_portfolio",
+  "description": "Concentration, allocation and per-holding contribution for one portfolio. Evidence for the user to reason about — not advice. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    }
+   },
+   "required": [
+    "api_key"
+   ]
+  }
+ },
+ {
+  "name": "list_portfolios",
+  "description": "Every portfolio on the user's account (id, name, trade count), oldest first. Call this to find a portfolio_id before acting on a specific portfolio. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    }
+   },
+   "required": [
+    "api_key"
+   ]
+  }
+ },
+ {
+  "name": "create_portfolio",
+  "description": "Create a new, empty named portfolio on the user's account (max 20, names unique, up to 40 characters). Returns its id for record_trade. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "name": {
+     "type": "string",
+     "description": "e.g. 'Dividend income' or 'Long term'"
+    }
+   },
+   "required": [
+    "api_key",
+    "name"
+   ]
+  },
+  "method": "POST"
+ },
+ {
+  "name": "rename_portfolio",
+  "description": "Rename one of the user's portfolios. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string"
+    },
+    "name": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "api_key",
+    "portfolio_id",
+    "name"
+   ]
+  },
+  "method": "PATCH"
+ },
+ {
+  "name": "delete_portfolio",
+  "description": "Permanently delete one of the user's portfolios and every trade recorded in it. This cannot be undone: confirm with the user, naming the portfolio, before calling. If it was their last portfolio a fresh empty one replaces it. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "api_key",
+    "portfolio_id"
+   ]
+  },
+  "method": "DELETE"
+ },
+ {
+  "name": "list_trades",
+  "description": "The trades recorded in one portfolio, with their transaction ids (needed for edit_trade and delete_trade). Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    }
+   },
+   "required": [
+    "api_key"
+   ]
+  }
+ },
+ {
+  "name": "edit_trade",
+  "description": "Correct a recorded trade's quantity, price, fees or date. Send only the fields to change. Refused if the edit would make a later sell larger than the holding. Symbol and type cannot change: delete the trade and record a new one. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "transaction_id": {
+     "type": "string",
+     "description": "txn_… id from list_trades"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    },
+    "quantity": {
+     "type": "number"
+    },
+    "price": {
+     "type": "number"
+    },
+    "fees": {
+     "type": "number"
+    },
+    "date": {
+     "type": "string",
+     "description": "YYYY-MM-DD"
+    }
+   },
+   "required": [
+    "api_key",
+    "transaction_id"
+   ]
+  },
+  "method": "PATCH"
+ },
+ {
+  "name": "delete_trade",
+  "description": "Remove a recorded trade from the ledger. Refused if a later trade depends on it (e.g. the buy behind a sell); delete or edit that one first. Confirm with the user before calling. Requires their API key.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "transaction_id": {
+     "type": "string"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    }
+   },
+   "required": [
+    "api_key",
+    "transaction_id"
+   ]
+  },
+  "method": "DELETE"
+ },
+ {
+  "name": "get_freshness",
+  "description": "Per-dataset coverage and age. Check this before trusting a low count: symbols_unknown means unreachable, not absent.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "search_symbols",
+  "description": "Find a PSX ticker from a company name or a fragment. Call this first when you have a name rather than a symbol; every other tool takes the symbol.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "q": {
+     "type": "string",
+     "description": "Company name or ticker fragment, e.g. 'allied'"
+    },
+    "limit": {
+     "type": "integer",
+     "description": "Default 10, max 50"
+    }
+   },
+   "required": [
+    "q"
+   ]
+  }
+ },
+ {
+  "name": "get_stock",
+  "description": "Everything about one company in a single call: profile, quote, ratios, peers, sector medians, dividends, announcements, technicals, plus a `derived` block with market cap, the 52-week range, circuit breaker bounds, profit margin, EPS growth and five-year price growth. Prefer this over calling four narrower tools.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "compare_stocks",
+  "description": "Compare companies on valuation, profitability, performance, income and risk. With exactly two symbols it returns `head_to_head`: every measure scored with a band label and a winner, plus the totals. With three or more it returns `best`, naming the winner per metric. Return on equity and price to book are absent for every company, because those need balance sheet lines PSX publishes only inside filing PDFs.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbols": {
+     "type": "string",
+     "description": "Comma-separated, e.g. 'ABL,MEBL'"
+    }
+   },
+   "required": [
+    "symbols"
+   ]
+  }
+ },
+ {
+  "name": "get_market_board",
+  "description": "The whole market in one call (includes `explain`: the session in one plain line, out of every 100 shares, best and worst industries in everyday names; and `session`: which session the figures are from): headline indices, breadth split into advancing / declining / unchanged / untraded, movers as gainers / losers / by value, and sector tone as medians. Movers already exclude rights, preference and placeholder lines and anything under Rs 1m traded a day.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "movers": {
+     "type": "integer",
+     "description": "Rows per mover list, default 9"
+    }
+   }
+  }
+ },
+ {
+  "name": "compare_two_stocks",
+  "description": "Two companies head to head: measure by measure (P/E, profit margin and growth, price over 1 and 5 years, dividend yield, payout, free float, price swings, dividend record) with the better side named, a win count for each, a one-line 'in short' summary, and profit per share by year for both. A count of wins is a summary, not a verdict.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "a": {
+     "type": "string",
+     "description": "First ticker, e.g. UBL"
+    },
+    "b": {
+     "type": "string",
+     "description": "Second ticker, e.g. NBP"
+    }
+   },
+   "required": [
+    "a",
+    "b"
+   ]
+  }
+ },
+ {
+  "name": "get_market_answers",
+  "description": "Plain-language answers to the questions people ask most, built from the data and each saying how old its data is: whether a big company that just went ex-dividend (or has a payout still open) pays a buyer today, which KSE-100 companies pay the most at a P/E of 10 or less, and how fresh each dataset is (prices delayed, price-history gaps, dividend records' end date, latest filing). Quote these answers rather than re-deriving them.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "get_sector_board",
+  "description": "Every sector with its company count, median change, median P/E, median dividend yield, combined market cap and advancing/declining counts. Pass `sector` to attach that sector's constituents. Medians, not means, because one company on a very high multiple moves an average somewhere no member of the sector sits.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "sector": {
+     "type": "string",
+     "description": "Sector id or name; attaches constituents"
+    }
+   }
+  }
+ },
+ {
+  "name": "get_dividend_calendar",
+  "description": "Announced payouts whose book closure has not happened yet, across the market. Each row carries `eligible_if_bought_today` and `last_buy_date`, the last trading day on which a purchase still carries the dividend. Use this to answer 'if I buy today, do I get the payout'.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "days": {
+     "type": "integer",
+     "description": "Horizon in days, default 120"
+    },
+    "limit": {
+     "type": "integer"
+    }
+   }
+  }
+ },
+ {
+  "name": "get_stock_technicals",
+  "description": "Moving averages, oscillators, pivot levels and volatility for one symbol, as state labels describing where a reading sits rather than a buy or sell rating. Note `high_low_proxied_bars`: the PSX end-of-day feed omits intraday high and low for most sessions, so anything built on a true daily range is approximate.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX ticker, e.g. HUBC"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "get_my_holdings",
+  "description": "Open positions with quantity, average cost, market value and P&L. Needs an API key with portfolio:read.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "api_key": {
+     "type": "string",
+     "description": "The user's PSX Lens key (pl_live_…)"
+    },
+    "portfolio_id": {
+     "type": "string",
+     "description": "pfl_… id from list_portfolios. Omit to use the user's first portfolio."
+    }
+   },
+   "required": [
+    "api_key"
+   ]
+  }
+ }
+]

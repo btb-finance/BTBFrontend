@@ -23,6 +23,7 @@ mod btb;
 mod keys;
 mod rpcpool;
 mod prices;
+mod psx;
 mod poolsync;
 mod positions;
 mod tokens;
@@ -194,6 +195,7 @@ async fn run() {
     rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), upstream, convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), upstream_tools: Arc::new(RwLock::new(None)) };
     prices::start(http.clone(), app.snap.clone());
+    psx::init(&app).await;
     // Old minute windows are dropped every few minutes so the table stays small.
     {
         let limits = app.limits.clone();
@@ -279,6 +281,7 @@ async fn run() {
         .route("/api/v1/sign-status/{id}", get(sign_read))
         .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
+        .merge(psx::data_routes(&app))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
         // gzip or brotli for every text answer the client accepts it for: pages and JSON go 3 to 8 times smaller.
@@ -287,7 +290,12 @@ async fn run() {
             use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
             DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))
         }))
-        .with_state(app);
+        .with_state(app.clone());
+    // psxlens.com and api.psxlens.com are served from this same server (PSX Lens merged in, 2026-12).
+    let compress = || tower_http::compression::CompressionLayer::new();
+    let web_site = psx::web::routes().layer(compress()).with_state(app.clone());
+    let edge_site = psx::edge::routes().layer(tower_http::cors::CorsLayer::permissive()).layer(compress()).with_state(app.clone());
+    let router = psx::by_host(router, web_site, edge_site);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     tracing::info!(port, "btb-api listening");
     axum::serve(listener, router).await.expect("serve");

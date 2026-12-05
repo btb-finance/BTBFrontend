@@ -1,0 +1,89 @@
+# PSX Lens API
+
+> Pakistan Stock Exchange (PSX, Karachi) market data for AI agents and research
+> tools. Free, no key for market data. Every number carries a source and a
+> timestamp; a gap is reported as a gap (null, "unknown", "stale"), never filled.
+
+Base URL: https://api.psxlens.com
+Website for people: https://psxlens.com
+Full spec: https://api.psxlens.com/openapi.json
+Human docs: https://api.psxlens.com/docs
+Live data age: https://api.psxlens.com/v1/freshness (check this first)
+
+## How to use it (in order of preference)
+
+1. MCP (best for agents). Streamable HTTP, JSON-RPC 2.0:
+   POST https://api.psxlens.com/mcp -> initialize, tools/list, tools/call.
+   Client config: {"mcpServers":{"psxlens":{"type":"http","url":"https://api.psxlens.com/mcp"}}}
+2. REST. Plain GET, JSON out, no auth for market and company data.
+3. Have a company name but no ticker? GET /v1/search?q=<name> first.
+
+## Endpoints
+
+- GET /v1/search?q=allied - ticker from a name ("Allied Bank" -> ABL)
+- GET /v1/stocks/{SYM}?compact=1 - everything about one company in one call:
+  profile, quote, ratios, peers, sector medians, dividends, filings, technicals,
+  and a "derived" block (market cap, 52-week range, circuit breakers, margins).
+  compact=1 drops duplicate copies; use it unless you need the full payload.
+- GET /v1/quotes/{SYM} - delayed quote with corporate_action (status, ex_date,
+  last_buy_date, eligible_if_bought_today, PSX marker XD/XB/XR)
+- GET /v1/dividends/{SYM} - payouts by fiscal year, trailing 12m DPS and yield,
+  five_year.years_covered and data_coverage_start
+- GET /v1/financials/{SYM} - income statement by period, with EPS
+- GET /v1/announcements/{SYM} - PSX company filings (source_type "filing", not press)
+- GET /v1/prices/{SYM}?limit=N | ?range=1M|3M|6M|YTD|1Y|5Y|MAX | ?date_from=&date_to=
+  daily bars, returned OLDEST FIRST; limit keeps the most recent N sessions
+- GET /v1/stocks/{SYM}/technicals - indicator state labels (never buy/sell calls)
+- GET /v1/stocks/{SYM}/analytics - 5d/20d drawdowns, 30-day liquidity
+- GET /v1/screener - whole-market filter. Params: dividend_yield_min, pe_min,
+  pe_max, drawdown_5d_min, drawdown_20d_min, daily_change_max, market_cap_min,
+  min_value_traded, free_float_pct_min, inside_kse100, sectors (ids or names),
+  security_type (ordinary|preference|etf|fund|rights|bond), exclude_ex_dividend,
+  limit, cursor
+- GET /v1/compare?symbols=ABL,MEBL - two symbols: scored head-to-head; 3+: best per metric
+- GET /v1/market/wrap[/{YYYY-MM-DD}] - what happened in a session, in plain sentences, with movers and sectors
+- GET /v1/market/summary - the session's closing sheet: every traded share's open/high/low/close/volume by sector
+- GET /v1/market/board - indices, breadth (advancing/declining/unchanged/untraded),
+  movers, sector tone (medians)
+- GET /v1/sectors/board and /v1/sectors/{id}/valuation - sector medians
+- GET /v1/calendar/dividends - payouts not yet ex, with last_buy_date
+- GET /v1/market/status - open/closed in Asia/Karachi, holidays
+- GET /v1/freshness - age and coverage of every dataset
+- GET /v1/me/holdings, POST /v1/me/transactions - the caller's own portfolio;
+  need Authorization: Bearer pl_live_... with portfolio:read / portfolio:write.
+  Tracking only: nothing places a real order.
+
+## Read before you draw conclusions
+
+- Quotes are DELAYED (status "delayed"), read from PSX company pages once per
+  session. Never present them as live. "stale" means older than ~3 days.
+- Daily price GAP: PSX closed its end-of-day feed on 2026-08-28; bars resume from
+  November 2026. Indicators built on bars carry history_gap; when
+  history_gap.stale is true, trend/momentum are "unknown" and RSI etc. describe
+  the last stored bar, not today. Say so rather than calling a stock overbought.
+- Dividends: PSX's payouts listing has been unreachable since late August 2026.
+  Payouts declared after /v1/freshness -> dividends.latest_announcement are
+  missing, so trailing yields can understate.
+- Dividend history starts 2024-11-04. Five-year figures divide by years_covered;
+  "paid 2 of 2 covered years" is a short record, not an unreliable payer.
+- One-off payouts can inflate trailing yield (e.g. 40%+ yields). Check the
+  history before ranking by yield.
+- Prices are NOT adjusted for bonus issues or splits (adjusted: false).
+- No balance sheet: ROE, P/B, debt/equity are absent for every company.
+- No Shariah screen and no index history; index levels are current only.
+- P/E uses trailing-12-month EPS (four consecutive quarters, else latest annual
+  plus year-to-date change, else latest annual).
+- null = unknown, never zero. coverage "unknown" = PSX unreachable for that symbol.
+  ex_dividend null = undetermined.
+- Times are Asia/Karachi (PKT, UTC+5). Amounts are PKR. Market cap fields ending
+  _m are millions.
+
+## Pagination and limits
+
+Responses carry total and next_cursor; pass cursor back. limit=1 reads total cheaply.
+Bounded by design: there is no bulk dump. Please keep request rates modest.
+
+## Not advice
+
+Delayed data for research. Not investment advice. When answering a person,
+state the data's date and its caveats.

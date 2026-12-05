@@ -1,0 +1,194 @@
+#![allow(dead_code)] // parts are wired in step by step during the port (deadline 2026-12-18)
+//! PSX Lens, merged into the BTB API (2026-12): Pakistan Stock Exchange data, its collectors, routes and accounts.
+//! Ported from github.com/btb-finance/psxlens (convex/ on Cloudflare Workers + D1), which this replaces.
+
+pub mod parse;
+pub mod store;
+pub mod calendar;
+pub mod mktsummary;
+pub mod validate;
+pub mod metrics;
+pub mod research;
+pub mod beta;
+pub mod render;
+pub mod technicals;
+pub mod explain;
+pub mod accounts;
+pub mod api_market;
+pub mod api_stocks;
+pub mod ingest;
+pub mod web;
+pub mod edge;
+
+use axum::{extract::Request, response::Response, Router};
+
+/// Every PSX /v1 data and account route (served on every host; rate limited by edge::limit).
+pub fn data_routes(app: &crate::App) -> Router<crate::App> {
+    api_market::routes()
+        .merge(api_stocks::routes())
+        .merge(accounts::routes())
+        .layer(axum::middleware::from_fn_with_state(app.clone(), edge::limit))
+        .merge(admin_routes())
+}
+
+static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+/// A symbol PSX Lens has not seen: fetch its company page once (api_stocks rate limits these).
+fn discover(symbol: &str) {
+    let (Some(http), symbol) = (HTTP.get().cloned(), symbol.to_string()) else { return };
+    tokio::spawn(async move {
+        let _ = ingest::run_job(&http, "companiesRefresh", &serde_json::json!({ "symbols": [symbol], "limit": 1 })).await;
+    });
+}
+
+/// Loads PSX data into memory, creates the account tables, starts the collectors (only with PSX_INGEST=1).
+pub async fn init(app: &crate::App) {
+    store::open(app.index.db.clone()).await;
+    if let Some(db) = &app.index.db {
+        accounts::init(db).await;
+    }
+    let _ = HTTP.set(app.http.clone());
+    api_stocks::set_discover_hook(discover);
+    ingest::start(app.http.clone());
+}
+
+/// Which PSX Lens site a request is for, by its host.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Site {
+    Web,
+    Api,
+    Other,
+}
+
+pub fn site_of(req: &Request) -> Site {
+    let h = req.headers();
+    let host = h.get("x-forwarded-host").or_else(|| h.get("host")).and_then(|v| v.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
+    match host.as_str() {
+        "psxlens.com" | "www.psxlens.com" => Site::Web,
+        "api.psxlens.com" => Site::Api,
+        _ => Site::Other,
+    }
+}
+
+/// Paths the api.psxlens.com edge answers itself (the rest of that host is the shared /v1 API).
+pub fn edge_path(path: &str) -> bool {
+    matches!(path, "/" | "/robots.txt" | "/health" | "/ready" | "/v1/edge" | "/llms.txt" | "/docs" | "/openapi.json" | "/v1/ai/openapi.json" | "/v1/ai/tools" | "/v1/ai/search" | "/mcp" | "/mcp/portfolio" | "/internal/trigger-refresh")
+        || path.starts_with("/.well-known/")
+}
+
+/// The whole server as one service: psxlens.com gets the PSX website, api.psxlens.com the PSX edge, the rest BTB.
+pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
+    Router::new().fallback(move |req: Request| {
+        let (main, web_site, edge_site) = (main.clone(), web_site.clone(), edge_site.clone());
+        async move {
+            use tower::ServiceExt;
+            let path = req.uri().path().to_string();
+            let target = match site_of(&req) {
+                Site::Web if !path.starts_with("/v1/") => web_site,
+                Site::Api if edge_path(&path) => edge_site,
+                _ => main,
+            };
+            let r: Response = target.oneshot(req).await.unwrap_or_else(|e| match e {});
+            r
+        }
+    })
+}
+
+/// Numbers as JavaScript prints them (PSX Lens's clients saw 418, not 418.0): whole floats become integers.
+pub fn js_numbers(v: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match v {
+        Value::Number(n) if n.is_f64() => match n.as_f64() {
+            Some(f) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => Value::from(f as i64),
+            _ => Value::Number(n),
+        },
+        Value::Array(a) => Value::Array(a.into_iter().map(js_numbers).collect()),
+        Value::Object(m) => Value::Object(m.into_iter().map(|(k, x)| (k, js_numbers(x))).collect()),
+        other => other,
+    }
+}
+
+/// PSX Lens account tables of a D1 export and their tables here (columns are named like the doc fields).
+const ACCOUNT_TABLES: &[(&str, &str)] = &[
+    ("users", "psx_users"), ("sessions", "psx_sessions"), ("api_keys", "psx_api_keys"), ("linked_accounts", "psx_linked_accounts"),
+    ("oauth_clients", "psx_oauth_clients"), ("oauth_codes", "psx_oauth_codes"), ("email_codes", "psx_email_codes"), ("portfolios", "psx_portfolios"),
+    ("watchlist", "psx_watchlist"), ("portfolio_transactions", "psx_portfolio_transactions"), ("api_usage", "psx_api_usage"),
+];
+
+/// Imports a whole PSX Lens D1 export: data into store, accounts into the psx_* tables (existing rows kept).
+/// Rows are written in batches of 5,000 as they are read, so memory stays small.
+pub async fn import_d1(db: Option<&sqlx::PgPool>, sql: &str) -> serde_json::Value {
+    use std::collections::{BTreeMap, HashMap};
+    let mut data: BTreeMap<String, usize> = BTreeMap::new();
+    let mut batch: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    let mut account_rows: HashMap<String, Vec<serde_json::Value>> = HashMap::new();
+    for line in sql.lines() {
+        let Some((t, d)) = store::parse_d1_line(line) else { continue };
+        if ACCOUNT_TABLES.iter().any(|(s, _)| *s == t) {
+            account_rows.entry(t).or_default().push(d);
+            continue;
+        }
+        let b = batch.entry(t.clone()).or_default();
+        b.push(d);
+        if b.len() >= 5000 {
+            let docs = std::mem::take(b);
+            *data.entry(t.clone()).or_default() += store::put(&t, docs).await;
+        }
+    }
+    for (t, docs) in batch {
+        if !docs.is_empty() {
+            *data.entry(t.clone()).or_default() += store::put(&t, docs).await;
+        }
+    }
+    let mut accounts = serde_json::Map::new();
+    if let Some(db) = db {
+        for (src, dst) in ACCOUNT_TABLES {
+            let Some(docs) = account_rows.get(*src) else { continue };
+            let (mut ok, mut failed) = (0usize, 0usize);
+            // Names come from the fixed list above, never from the request.
+            let q = format!("INSERT INTO {dst} SELECT * FROM jsonb_populate_record(NULL::{dst}, $1) ON CONFLICT DO NOTHING");
+            for d in docs {
+                match sqlx::query(sqlx::AssertSqlSafe(q.clone())).bind(d).execute(db).await {
+                    Ok(_) => ok += 1,
+                    Err(e) => {
+                        failed += 1;
+                        if failed <= 3 {
+                            tracing::warn!(error = %e, table = dst, "psx account import");
+                        }
+                    }
+                }
+            }
+            accounts.insert((*src).into(), serde_json::json!({ "imported": ok, "failed": failed }));
+        }
+    }
+    serde_json::json!({ "data": data, "accounts": accounts, "database": db.is_some() })
+}
+
+/// POST /internal/import-d1 (header x-ingest-secret = INGEST_SECRET): body is the D1 export SQL, gzip or plain.
+pub fn admin_routes() -> Router<crate::App> {
+    use axum::{body::Bytes, extract::State, http::{HeaderMap, StatusCode}, response::IntoResponse, routing::post};
+    Router::new()
+        .route(
+            "/internal/import-d1",
+            post(|State(app): State<crate::App>, h: HeaderMap, body: Bytes| async move {
+                let want = std::env::var("INGEST_SECRET").unwrap_or_default();
+                let got = h.get("x-ingest-secret").and_then(|v| v.to_str().ok()).unwrap_or("");
+                if want.len() < 8 || got.len() != want.len() || got.bytes().zip(want.bytes()).fold(0u8, |a, (x, y)| a | (x ^ y)) != 0 {
+                    return (StatusCode::UNAUTHORIZED, "bad secret").into_response();
+                }
+                let text = if body.starts_with(&[0x1f, 0x8b]) {
+                    use std::io::Read;
+                    let mut s = String::new();
+                    if flate2::read::GzDecoder::new(&body[..]).read_to_string(&mut s).is_err() {
+                        return (StatusCode::BAD_REQUEST, "bad gzip").into_response();
+                    }
+                    s
+                } else {
+                    String::from_utf8_lossy(&body).into_owned()
+                };
+                let r = import_d1(app.index.db.as_ref(), &text).await;
+                (StatusCode::OK, [("content-type", "application/json")], r.to_string()).into_response()
+            }),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(400 * 1024 * 1024))
+}

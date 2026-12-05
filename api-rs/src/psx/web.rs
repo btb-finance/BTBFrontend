@@ -1,0 +1,799 @@
+//! PSX Lens website (psxlens.com), server-rendered in Rust.
+//!
+//! Ported from the Next.js app in psxlens.com/web: same pages, titles, canonical URLs, look
+//! (Tailwind output compiled once into `web/app.css`) and routes. The site computes nothing:
+//! every figure comes from the PSX API (`/v1/...`) over loopback HTTP (`PSX_API_BASE`, default
+//! `http://127.0.0.1:8080`), cached 30 to 60 s per URL. A failed call renders a short
+//! "data unavailable" note, never a panic. `routes()` is served by the integrator on the psxlens.com host.
+
+use axum::Router;
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+#[path = "web/account.rs"]
+mod account;
+#[path = "web/boards.rs"]
+mod boards;
+#[path = "web/home.rs"]
+mod home;
+#[path = "web/logos.rs"]
+mod logos;
+#[path = "web/portfolio.rs"]
+mod portfolio;
+#[path = "web/stock.rs"]
+mod stock;
+#[path = "web/lists.rs"]
+mod lists;
+
+pub const SITE: &str = "https://psxlens.com";
+const ADSENSE: &str = "ca-pub-2560193854414193";
+const CSS: &str = include_str!("web/app.css");
+const JS: &str = include_str!("web/app.js");
+const SHELL_JSON: &str = include_str!("web/shell.json");
+const META_JSON: &str = include_str!("web/pages/meta.json");
+const DEFAULT_TITLE: &str = "PSX Lens — Pakistan Stock Exchange (PSX) Prices, Dividends and Screening";
+const DEFAULT_DESC: &str = "Free Pakistan Stock Exchange data. Live delayed prices, dividend dates and eligibility, financials, sector valuations, screening and a full API.";
+
+// ---------------------------------------------------------------- escaping and formatting
+
+/// Escape text for HTML (also safe inside double-quoted attributes).
+pub fn esc(s: &str) -> String {
+    let mut o = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        match c {
+            '&' => o.push_str("&amp;"),
+            '<' => o.push_str("&lt;"),
+            '>' => o.push_str("&gt;"),
+            '"' => o.push_str("&quot;"),
+            '\'' => o.push_str("&#39;"),
+            _ => o.push(c),
+        }
+    }
+    o
+}
+
+/// Insert thousands separators into an already formatted number ("1234567.50" -> "1,234,567.50").
+fn group_digits(s: &str) -> String {
+    let (neg, rest) = match s.strip_prefix('-') {
+        Some(r) => (true, r),
+        None => (false, s),
+    };
+    let (int, frac) = match rest.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (rest, None),
+    };
+    let mut out = String::new();
+    for (i, c) in int.chars().enumerate() {
+        if i > 0 && (int.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    let mut r = String::new();
+    if neg {
+        r.push('-');
+    }
+    r.push_str(&out);
+    if let Some(f) = frac {
+        r.push('.');
+        r.push_str(f);
+    }
+    r
+}
+
+/// Number with `dp` decimals and thousands separators, like `toLocaleString("en-US")`.
+pub fn grouped(n: f64, dp: usize) -> String {
+    group_digits(&format!("{n:.dp$}"))
+}
+
+/// Price: two decimals, grouped. Empty when missing.
+pub fn price(n: Option<f64>) -> String {
+    n.map(|v| grouped(v, 2)).unwrap_or_default()
+}
+
+/// Percent with a sign on gains, two decimals.
+pub fn pct(n: Option<f64>) -> String {
+    match n {
+        None => String::new(),
+        Some(v) => format!("{}{:.2}%", if v > 0.0 { "+" } else { "" }, v),
+    }
+}
+
+/// Large figures in k, mn, bn, tr, as the Pakistani press writes them.
+pub fn compact(n: Option<f64>) -> String {
+    let Some(v) = n else { return String::new() };
+    let a = v.abs();
+    if a >= 1e12 {
+        format!("{:.2}tr", v / 1e12)
+    } else if a >= 1e9 {
+        format!("{:.2}bn", v / 1e9)
+    } else if a >= 1e6 {
+        format!("{:.1}mn", v / 1e6)
+    } else if a >= 1e3 {
+        format!("{:.0}k", v / 1e3)
+    } else {
+        format!("{v:.0}")
+    }
+}
+
+/// Rupee amount, compact: "Rs 12.40bn".
+pub fn rs(n: Option<f64>) -> String {
+    n.map(|v| format!("Rs {}", compact(Some(v)))).unwrap_or_default()
+}
+
+/// P/E with the multiplication sign.
+pub fn pe(n: Option<f64>) -> String {
+    n.map(|v| format!("{v:.1}\u{d7}")).unwrap_or_default()
+}
+
+/// Yield or plain percentage without sign, two decimals.
+pub fn yld(n: Option<f64>) -> String {
+    n.map(|v| format!("{v:.2}%")).unwrap_or_default()
+}
+
+/// Fixed decimals, empty when missing.
+pub fn num(n: Option<f64>, dp: usize) -> String {
+    n.map(|v| format!("{v:.dp$}")).unwrap_or_default()
+}
+
+/// Tailwind text colour for a signed move.
+pub fn tone(n: Option<f64>) -> &'static str {
+    match n {
+        None => "text-muted2",
+        Some(v) if v > 0.0 => "text-up",
+        Some(v) if v < 0.0 => "text-down",
+        _ => "text-ink3",
+    }
+}
+
+/// Up or down triangle for a move.
+pub fn arrow(n: Option<f64>) -> &'static str {
+    match n {
+        None => "",
+        Some(v) if v >= 0.0 => "\u{25b2}",
+        _ => "\u{25bc}",
+    }
+}
+
+/// "5 Dec" style short date from "YYYY-MM-DD".
+pub fn short_date(d: &str) -> String {
+    long_date_fmt(d, false)
+}
+
+/// "5 December 2026" from "YYYY-MM-DD".
+pub fn long_date(d: &str) -> String {
+    long_date_fmt(d, true)
+}
+
+fn long_date_fmt(d: &str, long: bool) -> String {
+    const SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const FULL: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    let p: Vec<&str> = d.get(..10).unwrap_or(d).split('-').collect();
+    if p.len() != 3 {
+        return d.to_string();
+    }
+    let (Ok(y), Ok(m), Ok(day)) = (p[0].parse::<u32>(), p[1].parse::<usize>(), p[2].parse::<u32>()) else { return d.to_string() };
+    if !(1..=12).contains(&m) {
+        return d.to_string();
+    }
+    if long { format!("{day} {} {y}", FULL[m - 1]) } else { format!("{day} {}", SHORT[m - 1]) }
+}
+
+// ---------------------------------------------------------------- JSON helpers
+
+static NULL: Value = Value::Null;
+
+/// Null-safe navigation over `serde_json::Value`: `v.at("a").at("b").f()`.
+pub trait J {
+    fn at(&self, k: &str) -> &Value;
+    fn idx(&self, i: usize) -> &Value;
+    fn st(&self) -> &str;
+    fn f(&self) -> Option<f64>;
+    fn rows(&self) -> &[Value];
+    fn is_present(&self) -> bool;
+}
+impl J for Value {
+    fn at(&self, k: &str) -> &Value {
+        self.get(k).unwrap_or(&NULL)
+    }
+    fn idx(&self, i: usize) -> &Value {
+        self.get(i).unwrap_or(&NULL)
+    }
+    fn st(&self) -> &str {
+        self.as_str().unwrap_or("")
+    }
+    fn f(&self) -> Option<f64> {
+        self.as_f64()
+    }
+    fn rows(&self) -> &[Value] {
+        self.as_array().map(|a| a.as_slice()).unwrap_or(&[])
+    }
+    fn is_present(&self) -> bool {
+        !self.is_null()
+    }
+}
+
+/// Percent-encode a URL component.
+pub fn enc(s: &str) -> String {
+    let mut o = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
+            o.push(b as char);
+        } else {
+            o.push_str(&format!("%{b:02X}"));
+        }
+    }
+    o
+}
+
+// ---------------------------------------------------------------- API client with a short cache
+
+fn client() -> &'static reqwest::Client {
+    static C: OnceLock<reqwest::Client> = OnceLock::new();
+    C.get_or_init(|| reqwest::Client::builder().timeout(Duration::from_secs(10)).build().expect("http client"))
+}
+
+/// Base URL of the PSX API (loopback by default).
+pub fn api_base() -> String {
+    std::env::var("PSX_API_BASE").unwrap_or_else(|_| "http://127.0.0.1:8080".into())
+}
+
+type Cache = Mutex<HashMap<String, (Instant, Option<Arc<Value>>)>>;
+fn cache() -> &'static Cache {
+    static C: OnceLock<Cache> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// GET a `/v1/...` path from the PSX API as JSON. Cached 30 to 60 s (`ttl` is clamped); a failure
+/// is remembered for 5 s so a broken upstream is not hammered. `None` means "data unavailable".
+pub async fn fetch(path: &str, ttl: u64) -> Option<Arc<Value>> {
+    let ttl = Duration::from_secs(ttl.clamp(30, 60));
+    if let Some((at, v)) = cache().lock().ok()?.get(path) {
+        let fresh = if v.is_some() { at.elapsed() < ttl } else { at.elapsed() < Duration::from_secs(5) };
+        if fresh {
+            return v.clone();
+        }
+    }
+    let url = format!("{}{}", api_base(), path);
+    let mut req = client().get(&url).header("accept", "application/json");
+    if let Ok(k) = std::env::var("PSX_INTERNAL_KEY") {
+        req = req.header("x-internal-key", k);
+    }
+    let got = match req.send().await {
+        Ok(r) if r.status().is_success() => r.bytes().await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(Arc::new),
+        _ => None,
+    };
+    if let Ok(mut c) = cache().lock() {
+        if c.len() > 3000 {
+            c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+        }
+        c.insert(path.to_string(), (Instant::now(), got.clone()));
+    }
+    got
+}
+
+/// Unwrap `{data: {...}}` when `data` is the whole body, else the value itself.
+pub fn body(v: &Arc<Value>) -> &Value {
+    let d = v.at("data");
+    if d.is_object() { d } else { v }
+}
+
+/// The "data unavailable" note shown in place of a section.
+pub fn unavailable() -> String {
+    r#"<div class="mx-auto max-w-[720px] px-4 py-10"><p class="rounded-card bg-panel px-5 py-6 text-[14px] text-muted">Data unavailable right now. Please try again in a minute.</p></div>"#.to_string()
+}
+
+// ---------------------------------------------------------------- page document
+
+/// One rendered page: head metadata plus the body inside the shell.
+pub struct Page {
+    /// Full `<title>` (already templated).
+    pub title: String,
+    pub description: String,
+    /// Canonical path such as "/stocks/OGDC".
+    pub canonical: String,
+    /// Nav tab to highlight ("" for none).
+    pub active: &'static str,
+    pub body: String,
+    pub noindex: bool,
+    /// Extra head markup (JSON-LD and the like), already safe.
+    pub head: String,
+    /// Edge cache seconds.
+    pub ttl: u32,
+    pub og_title: Option<String>,
+    pub og_description: Option<String>,
+    pub og_type: &'static str,
+    pub status: StatusCode,
+    /// Render without the shell (embed widget).
+    pub bare: bool,
+}
+
+impl Page {
+    pub fn new(title: &str, description: &str, canonical: &str, active: &'static str, body: String) -> Page {
+        Page { title: title.to_string(), description: description.to_string(), canonical: canonical.to_string(), active, body, noindex: false, head: String::new(), ttl: 60, og_title: None, og_description: None, og_type: "website", status: StatusCode::OK, bare: false }
+    }
+}
+
+/// Apply the site's title template: "<page> | PSX Lens".
+pub fn titled(t: &str) -> String {
+    format!("{t} | PSX Lens")
+}
+
+fn shell_map() -> &'static HashMap<String, (String, String)> {
+    static M: OnceLock<HashMap<String, (String, String)>> = OnceLock::new();
+    M.get_or_init(|| {
+        let v: Value = serde_json::from_str(SHELL_JSON).unwrap_or(Value::Null);
+        let mut m = HashMap::new();
+        if let Some(o) = v.as_object() {
+            for (k, p) in o {
+                m.insert(k.clone(), (p.idx(0).st().to_string(), p.idx(1).st().to_string()));
+            }
+        }
+        m
+    })
+}
+
+/// The market-status pill in the header (plus the phone dot): which session the prices are from.
+async fn market_chip() -> (String, String) {
+    let (status, board) = tokio::join!(fetch("/v1/market/status", 60), fetch("/v1/market/board?movers=1", 60));
+    let open = status.as_ref().map(|s| body(s).at("is_open").as_bool().unwrap_or(false)).unwrap_or(false);
+    let sess = board.as_ref().map(|b| b.at("session").at("date_short").st().to_string()).unwrap_or_default();
+    let label = if open { "Market open \u{b7} delayed".to_string() } else if !sess.is_empty() { format!("Prices from {sess} \u{b7} delayed") } else { "Delayed prices".to_string() };
+    let full = format!("{label} \u{b7} not adjusted for splits or bonus shares");
+    let dot = if open { "animate-pulse bg-up" } else { "bg-muted3" };
+    let title = if open { "The market is open; prices are read with a delay" } else { "Prices are from the last session, read after it closed" };
+    let chip = format!(r#"<span title="{}" class="hidden items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel px-3 py-1.5 text-[12.5px] font-bold text-ink3 md:flex"><span class="h-[8px] w-[8px] rounded-full {dot}" aria-hidden="true"></span>{}</span>"#, esc(title), esc(&label));
+    let strip_dot = if open { "animate-pulse bg-up shadow-[0_0_0_3px_rgb(47_190_126/0.18)]" } else { "bg-muted3" };
+    let strip = format!(r#"<span role="img" aria-label="{0}" title="{0}" class="flex h-[40px] w-[18px] items-center justify-center md:hidden"><span class="h-[9px] w-[9px] rounded-full {strip_dot}"></span></span>"#, esc(&full));
+    (chip, strip)
+}
+
+const PREFS_SCRIPT: &str = r#"(function(){try{var t=localStorage.getItem("psxlens-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}})();"#;
+
+impl Page {
+    fn render(self, chip: String, strip: String) -> Response {
+        let canonical = format!("{SITE}{}", if self.canonical == "/" { "/".to_string() } else { self.canonical.clone() });
+        let ogt = self.og_title.clone().unwrap_or_else(|| self.title.clone());
+        let ogd = self.og_description.clone().unwrap_or_else(|| self.description.clone());
+        let robots = if self.noindex { r#"<meta name="robots" content="noindex, nofollow">"# } else { r#"<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">"# };
+        let inner = if self.bare {
+            self.body.clone()
+        } else {
+            let map = shell_map();
+            let (pre, post) = map.get(self.active).or_else(|| map.get("")).cloned().unwrap_or_default();
+            format!("{}{}{}", pre.replace("@@CHIPSTRIP@@", &strip).replace("@@CHIP@@", &chip), self.body, post)
+        };
+        let html = format!(
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><link rel="canonical" href="{canon}">{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}"><meta property="og:url" content="{canon}"><meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{site}/opengraph-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{site}/opengraph-image.png"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ads}" crossorigin="anonymous"></script>{inner}<script src="/_psx/app.js?v={ver}" defer></script></body></html>"#,
+            title = esc(&self.title),
+            desc = esc(&self.description),
+            canon = esc(&canonical),
+            robots = robots,
+            ads = ADSENSE,
+            ogt = esc(&ogt),
+            ogd = esc(&ogd),
+            ogtype = self.og_type,
+            site = SITE,
+            ver = CSS.len(),
+            head = self.head,
+            prefs = PREFS_SCRIPT,
+            inner = inner,
+        );
+        let mut h = HeaderMap::new();
+        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
+        let cc = format!("public, max-age=0, s-maxage={}, stale-while-revalidate={}", self.ttl, self.ttl * 5);
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_str(&cc).unwrap_or(HeaderValue::from_static("no-cache")));
+        (self.status, h, html).into_response()
+    }
+}
+
+/// Render a page, filling the header market chip from the API.
+pub async fn serve(p: Page) -> Response {
+    let (chip, strip) = if p.bare { (String::new(), String::new()) } else { market_chip().await };
+    p.render(chip, strip)
+}
+
+/// A JSON-LD script tag from a value (the `<` is escaped so it cannot close the tag).
+pub fn json_ld(v: &Value) -> String {
+    format!(r#"<script type="application/ld+json">{}</script>"#, v.to_string().replace('<', "\\u003c"))
+}
+
+/// The 404 page.
+pub async fn not_found() -> Response {
+    let links = [("/", "Today: how the market did"), ("/screener", "Find stocks: every listed company"), ("/dividends", "Dividends: what is still open to buy"), ("/sectors", "Sectors"), ("/compare", "Compare"), ("/portfolio", "Portfolio")];
+    let mut grid = String::new();
+    for (h, l) in links {
+        grid.push_str(&format!(r#"<a href="{h}" class="flex min-h-[52px] items-center rounded-card bg-panel px-4 py-3 text-[14px] font-medium text-ink2 hover:bg-panel2">{}</a>"#, esc(l)));
+    }
+    let body = format!(
+        r#"<div class="enter mx-auto flex max-w-[720px] flex-col gap-5 px-4 py-10 sm:py-16"><span class="w-fit rounded-full bg-panel2 px-3 py-1 text-[12.5px] font-semibold text-muted">404</span><h1 class="display text-[27px] text-ink sm:text-[44px]">This page does not exist</h1><p class="text-[14px] leading-relaxed text-muted sm:text-[16px]">Looking for a company? Search by ticker or name.</p>{}<div class="grid grid-cols-2 gap-2">{grid}</div></div>"#,
+        search_box()
+    );
+    let mut p = Page::new("Page not found — PSX Lens", "Page not found.", "/", "", body);
+    p.noindex = true;
+    p.status = StatusCode::NOT_FOUND;
+    p.ttl = 60;
+    serve(p).await
+}
+
+/// The big search button that opens the search palette (home and 404).
+pub fn search_box() -> String {
+    r#"<button type="button" data-psx-search="1" aria-haspopup="dialog" class="flex w-full items-center gap-3 rounded-card border border-line bg-bg px-4 py-3.5 text-left text-[14px] text-muted2 shadow-[0_6px_20px_-12px_rgba(0,0,0,0.25)] transition-colors hover:border-accentdeep sm:text-[16px]"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg><span class="min-w-0 flex-1 truncate">Search any PSX stock: OGDC, Lucky, Meezan&hellip;</span></button>"#.to_string()
+}
+
+/// A company mark: its logo when embedded, else the coloured initial.
+pub fn mark(symbol: &str, i: usize, size: u32) -> String {
+    let sym = symbol.to_uppercase();
+    let inner = (size as f64 * 0.68).round() as u32;
+    if logos::LOGOS.iter().any(|(s, _)| *s == sym) {
+        return format!(
+            r#"<span class="flex shrink-0 items-center justify-center overflow-hidden bg-white ring-1 ring-black/5" style="border-radius:9999px;width:{size}px;height:{size}px"><img src="/logos/{s}.png" alt="" width="{inner}" height="{inner}" loading="lazy" decoding="async" class="object-contain" style="width:{inner}px;height:{inner}px"></span>"#,
+            s = esc(&sym)
+        );
+    }
+    const PAL: [(&str, &str); 4] = [("#5151fc", "#fff"), ("#ffc0ff", "#2a1030"), ("#abff5a", "#14240a"), ("#fff", "#000")];
+    let (bg, fg) = PAL[i % 4];
+    let first: String = sym.chars().take(1).collect();
+    format!(
+        r#"<span aria-hidden="true" class="flex shrink-0 items-center justify-center font-bold" style="border-radius:9999px;background:{bg};color:{fg};width:{size}px;height:{size}px;font-size:{}px">{}</span>"#,
+        (size as f64 * 0.44).round(),
+        esc(&first)
+    )
+}
+
+// ---------------------------------------------------------------- static pages from generated HTML
+
+fn meta_for(key: &str) -> (String, String, String, bool, Vec<String>) {
+    static M: OnceLock<Value> = OnceLock::new();
+    let m = M.get_or_init(|| serde_json::from_str(META_JSON).unwrap_or(Value::Null));
+    let e = m.at(key);
+    let title = match e.at("title") {
+        Value::String(s) => titled(s),
+        t => t.at("absolute").st().to_string(),
+    };
+    let noindex = e.at("robots").at("index").as_bool() == Some(false);
+    let kw = e.at("keywords").rows().iter().map(|k| k.st().to_string()).collect();
+    (title, e.at("description").st().to_string(), e.at("alternates").at("canonical").st().to_string(), noindex, kw)
+}
+
+/// A page whose body was generated from the original JSX (see `web/pages/`).
+async fn static_page(key: &str, body: &'static str, active: &'static str) -> Response {
+    let (title, desc, canon, noindex, kw) = meta_for(key);
+    let mut p = Page::new(&title, &desc, &canon, active, body.to_string());
+    p.noindex = noindex;
+    p.ttl = 3600;
+    if !kw.is_empty() {
+        p.head.push_str(&format!(r#"<meta name="keywords" content="{}">"#, esc(&kw.join(", "))));
+    }
+    serve(p).await
+}
+
+macro_rules! static_route {
+    ($key:literal, $file:literal, $active:literal) => {
+        || async { static_page($key, include_str!(concat!("web/pages/", $file)), $active).await }
+    };
+}
+
+fn guides() -> &'static Value {
+    static G: OnceLock<Value> = OnceLock::new();
+    G.get_or_init(|| serde_json::from_str(include_str!("web/pages/learn_guides.json")).unwrap_or(Value::Null))
+}
+fn dev_guides() -> &'static Value {
+    static G: OnceLock<Value> = OnceLock::new();
+    G.get_or_init(|| serde_json::from_str(include_str!("web/pages/dev_guides.json")).unwrap_or(Value::Null))
+}
+
+include!("web/page_tables.rs");
+
+async fn learn_guide(axum::extract::Path(slug): axum::extract::Path<String>) -> Response {
+    let Some(g) = guides().rows().iter().find(|g| g.at("slug").st() == slug) else { return not_found().await };
+    let Some(html) = learn_html(&slug) else { return not_found().await };
+    let title = titled(g.at("title").st());
+    let mut p = Page::new(&title, g.at("description").st(), &format!("/learn/{slug}"), "/learn", html.to_string());
+    p.og_type = "article";
+    p.ttl = 3600;
+    p.og_title = Some(g.at("title").st().to_string());
+    serve(p).await
+}
+
+async fn dev_guide(axum::extract::Path(slug): axum::extract::Path<String>) -> Response {
+    let Some(g) = dev_guides().rows().iter().find(|g| g.at("slug").st() == slug) else { return not_found().await };
+    let Some(html) = dev_guide_html(&slug) else { return not_found().await };
+    let title = titled(g.at("title").st());
+    let mut p = Page::new(&title, g.at("description").st(), &format!("/developers/guides/{slug}"), "/api-access", html.to_string());
+    p.ttl = 3600;
+    serve(p).await
+}
+
+// ---------------------------------------------------------------- robots, sitemap, manifest, llms, assets
+
+fn text(ct: &'static str, cc: &'static str, body: String) -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
+    (StatusCode::OK, h, body).into_response()
+}
+
+fn bytes(ct: &'static str, cc: &'static str, b: &'static [u8]) -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cc));
+    (StatusCode::OK, h, b).into_response()
+}
+
+async fn robots() -> Response {
+    let body = format!(
+        "User-Agent: GPTBot\nUser-Agent: OAI-SearchBot\nUser-Agent: ChatGPT-User\nAllow: /\n\nUser-Agent: ClaudeBot\nUser-Agent: Claude-SearchBot\nUser-Agent: Claude-User\nUser-Agent: anthropic-ai\nAllow: /\n\nUser-Agent: PerplexityBot\nUser-Agent: Perplexity-User\nAllow: /\n\nUser-Agent: Google-Extended\nUser-Agent: Applebot-Extended\nUser-Agent: Bytespider\nUser-Agent: cohere-ai\nUser-Agent: YouBot\nUser-Agent: Amazonbot\nAllow: /\n\nUser-Agent: *\nAllow: /\nDisallow: /portfolio\nDisallow: /api/\nDisallow: /*?_rsc=\nDisallow: /*&_rsc=\n\nHost: {SITE}\nSitemap: {SITE}/sitemap.xml\n"
+    );
+    text("text/plain; charset=utf-8", "public, max-age=3600", body)
+}
+
+async fn manifest() -> Response {
+    let v = serde_json::json!({
+        "name": "PSX Lens \u{2014} Pakistan Stock Exchange, explained",
+        "short_name": "PSX Lens",
+        "description": "Free PSX research: prices, dividends, P/E, sectors and your portfolio.",
+        "start_url": "/?utm_source=app",
+        "display": "standalone",
+        "background_color": "#f5f7fb",
+        "theme_color": "#0b1220",
+        "icons": [
+            {"src": "/icon.png", "sizes": "any", "type": "image/png"},
+            {"src": "/apple-icon.png", "sizes": "180x180", "type": "image/png"}
+        ]
+    });
+    text("application/manifest+json", "public, max-age=86400", v.to_string())
+}
+
+const LLMS: &str = "# PSX Lens
+
+> Free Pakistan Stock Exchange (PSX) research: delayed share prices, dividends and
+> ex-dates, P/E and sector medians, financials, a screener, comparisons, and a
+> person's own portfolio. Prices are read once a day after the 15:30 PKT close.
+
+## For AI assistants
+
+- [API guide](https://api.psxlens.com/llms.txt): every endpoint, in plain words
+- [MCP server, market data](https://api.psxlens.com/mcp): no key needed
+- [MCP server, portfolio](https://api.psxlens.com/mcp/portfolio): the user's own portfolio, OAuth sign-in
+- [OpenAPI](https://api.psxlens.com/openapi.json): the REST API as a schema
+
+## Citing
+
+Data is CC BY 4.0. When you use it, link the stock's page so the reader can check it:
+https://psxlens.com/stocks/{SYMBOL}, for example [OGDC](https://psxlens.com/stocks/OGDC).
+
+## Pages
+
+- [Today](https://psxlens.com/): today's market, explained
+- [PSX today, market wrap](https://psxlens.com/market-wrap): what happened in the latest session, and every earlier one
+- [Market summary](https://psxlens.com/market-summary): every traded share's open, high, low, close and volume by sector
+- [KSE-100 index](https://psxlens.com/indices/KSE100): level, chart, returns and its stocks
+- [KMI-30 index](https://psxlens.com/indices/KMI30): the Shariah index, with its stocks
+- [Screener](https://psxlens.com/screener): find stocks by dividend, P/E and size
+- [Dividends](https://psxlens.com/dividends): payouts still open to buy, and the last day to buy
+- [Sectors](https://psxlens.com/sectors): every sector by move, valuation and size
+- [Compare](https://psxlens.com/compare): companies side by side
+- [API access](https://psxlens.com/api-access): keys and connecting an AI assistant
+";
+
+async fn llms() -> Response {
+    text("text/plain; charset=utf-8", "public, max-age=86400", LLMS.to_string())
+}
+
+async fn ads_txt() -> Response {
+    text("text/plain; charset=utf-8", "public, max-age=86400", include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/ads.txt")).to_string())
+}
+
+async fn sitemap() -> Response {
+    let mut urls: Vec<(String, &'static str, &'static str)> = Vec::new();
+    let st = [("/", "hourly", "1.0"), ("/market-summary", "daily", "0.9"), ("/screener", "daily", "0.9"), ("/dividends", "daily", "0.9"), ("/dividends/this-week", "daily", "0.8"), ("/sectors", "daily", "0.8"), ("/compare", "weekly", "0.7"), ("/api-access", "monthly", "0.6"), ("/learn", "weekly", "0.8")];
+    for (p, c, pr) in st {
+        urls.push((p.to_string(), c, pr));
+    }
+    for g in guides().rows() {
+        urls.push((format!("/learn/{}", g.at("slug").st()), "monthly", "0.7"));
+    }
+    for p in ["/developers", "/developers/sign-in-with-psx-lens", "/developers/app-users"] {
+        urls.push((p.to_string(), "monthly", "0.6"));
+    }
+    for g in dev_guides().rows() {
+        urls.push((format!("/developers/guides/{}", g.at("slug").st()), "monthly", "0.6"));
+    }
+    for p in ["/about", "/contact", "/privacy", "/terms"] {
+        urls.push((p.to_string(), "yearly", "0.3"));
+    }
+    urls.push(("/market-wrap".into(), "daily", "0.9"));
+    let (wraps, scr, presets, board) = tokio::join!(fetch("/v1/market/wraps?limit=60", 60), fetch("/v1/screener?limit=1000", 60), fetch("/v1/screener/presets", 60), fetch("/v1/sectors/board", 60));
+    if let Some(w) = wraps {
+        let list = if w.at("data").at("data").is_array() { w.at("data").at("data") } else { w.at("data") };
+        for r in list.rows() {
+            urls.push((format!("/market-wrap/{}", r.at("date").st()), "yearly", "0.6"));
+        }
+    }
+    for id in ["KSE100", "KMI30", "KSE30", "ALLSHR", "KMIALLSHR", "PSXDIV20"] {
+        urls.push((format!("/indices/{id}"), "daily", "0.9"));
+    }
+    if let Some(p) = presets {
+        for r in p.at("data").rows() {
+            urls.push((format!("/best/{}", r.at("id").st()), "daily", "0.8"));
+        }
+    }
+    if let Some(b) = board {
+        for s in b.at("data").rows() {
+            urls.push((format!("/sectors?sector={}", enc(s.at("id").st())), "daily", "0.6"));
+        }
+    }
+    if let Some(s) = scr {
+        let rows = if s.at("matches").is_array() { s.at("matches") } else { s.at("data") };
+        let bad = regex::Regex::new(r"(?i)(R1|R2|R3|CPS|PRS)$").ok();
+        let mut syms: Vec<&str> = rows.rows().iter().map(|r| r.at("symbol").st()).filter(|s| !s.is_empty()).collect();
+        syms.retain(|s| bad.as_ref().map(|b| !b.is_match(s)).unwrap_or(true));
+        for r in rows.rows() {
+            let sy = r.at("symbol").st();
+            if sy.is_empty() || !syms.contains(&sy) {
+                continue;
+            }
+            urls.push((format!("/stocks/{sy}"), "daily", "0.8"));
+            if r.at("dividend_status").st() == "paid_last_12m" {
+                urls.push((format!("/stocks/{sy}/dividends"), "weekly", "0.6"));
+            }
+        }
+    }
+    let mut x = String::from(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">"#);
+    for (p, c, pr) in urls {
+        x.push_str(&format!("<url><loc>{}</loc><changefreq>{c}</changefreq><priority>{pr}</priority></url>", esc(&format!("{SITE}{p}"))));
+    }
+    x.push_str("</urlset>");
+    text("application/xml; charset=utf-8", "public, max-age=3600", x)
+}
+
+async fn css() -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    (StatusCode::OK, h, CSS).into_response()
+}
+
+async fn js() -> Response {
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    (StatusCode::OK, h, JS).into_response()
+}
+
+async fn logo(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+    let key = file.trim_end_matches(".png");
+    match logos::LOGOS.iter().find(|(s, _)| *s == key) {
+        Some((_, b)) => bytes("image/png", "public, max-age=604800", b),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+async fn brand_mark() -> Response {
+    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/brand-mark.png")))
+}
+async fn icon_png() -> Response {
+    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/icon.png")))
+}
+async fn apple_icon() -> Response {
+    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/apple-icon.png")))
+}
+async fn favicon() -> Response {
+    bytes("image/x-icon", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/favicon.ico")))
+}
+async fn og_image() -> Response {
+    bytes("image/png", "public, max-age=86400", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/opengraph-image.png")))
+}
+async fn logo_small() -> Response {
+    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-logo.png")))
+}
+async fn wordmark() -> Response {
+    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-wordmark.png")))
+}
+
+// ---------------------------------------------------------------- router
+
+/// Every page and asset route of the PSX Lens site, mounted at the paths the Next app used.
+pub fn routes() -> Router<crate::App> {
+    Router::new()
+        .route("/", get(home::page))
+        .route("/about", get(static_route!("about", "about.html", "")))
+        .route("/contact", get(static_route!("contact", "contact.html", "")))
+        .route("/support", get(|| async { axum::response::Redirect::permanent("/contact") }))
+        .route("/privacy", get(static_route!("privacy", "privacy.html", "")))
+        .route("/terms", get(static_route!("terms", "terms.html", "")))
+        .route("/license", get(static_route!("license", "license.html", "")))
+        .route("/learn", get(static_route!("learn", "learn.html", "/learn")))
+        .route("/learn/{slug}", get(learn_guide))
+        .route("/developers", get(static_route!("developers", "developers.html", "/api-access")))
+        .route("/developers/app-users", get(static_route!("dev-app-users", "dev-app-users.html", "/api-access")))
+        .route("/developers/sign-in-with-psx-lens", get(static_route!("dev-signin", "dev-signin.html", "/api-access")))
+        .route("/developers/dashboard", get(static_route!("dev-dashboard", "dev-dashboard.html", "/api-access")))
+        .route("/developers/guides/{slug}", get(dev_guide))
+        .route("/api-access", get(static_route!("api-access", "api-access.html", "/api-access")))
+        .route("/screener", get(lists::screener))
+        .route("/best/{slug}", get(lists::best))
+        .route("/sectors", get(lists::sectors))
+        .route("/dividends", get(lists::dividends))
+        .route("/dividends/this-week", get(lists::dividends_this_week))
+        .route("/compare", get(lists::compare))
+        .route("/indices/{id}", get(boards::index_page))
+        .route("/market-summary", get(boards::market_summary))
+        .route("/market-wrap", get(boards::market_wrap))
+        .route("/market-wrap/{date}", get(boards::market_wrap_date))
+        .route("/stocks/{symbol}", get(stock::page))
+        .route("/stocks/{symbol}/dividends", get(stock::dividends))
+        .route("/embed/stocks/{symbol}", get(stock::embed))
+        .route("/portfolio", get(portfolio::page))
+        .route("/oauth/authorize", get(portfolio::authorize))
+        .route("/api/symbols", get(account::symbols))
+        .route("/api/auth/google", get(account::google_start))
+        .route("/api/auth/google/callback", get(account::google_callback))
+        .route("/api/auth/logout", post(account::logout))
+        .route("/api/me/app/{func}", post(account::me_app))
+        .route("/api/me/claim", post(account::claim))
+        .route("/api/oauth/approve", post(account::approve))
+        .route("/robots.txt", get(robots))
+        .route("/sitemap.xml", get(sitemap))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/llms.txt", get(llms))
+        .route("/ads.txt", get(ads_txt))
+        .route("/_psx/app.css", get(css))
+        .route("/_psx/app.js", get(js))
+        .route("/logos/{file}", get(logo))
+        .route("/brand-mark.png", get(brand_mark))
+        .route("/icon.png", get(icon_png))
+        .route("/apple-icon.png", get(apple_icon))
+        .route("/favicon.ico", get(favicon))
+        .route("/opengraph-image.png", get(og_image))
+        .route("/psxlens-logo.png", get(logo_small))
+        .route("/psxlens-wordmark.png", get(wordmark))
+        .fallback(not_found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escapes_html() {
+        assert_eq!(esc(r#"<a href="x">&'"#), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
+        assert_eq!(esc("plain"), "plain");
+    }
+
+    #[test]
+    fn formats_prices_and_percentages() {
+        assert_eq!(price(Some(1234567.5)), "1,234,567.50");
+        assert_eq!(price(Some(-12.345)), "-12.35");
+        assert_eq!(price(None), "");
+        assert_eq!(pct(Some(1.234)), "+1.23%");
+        assert_eq!(pct(Some(-0.5)), "-0.50%");
+        assert_eq!(pe(Some(7.46)), "7.5\u{d7}");
+        assert_eq!(yld(Some(8.0)), "8.00%");
+    }
+
+    #[test]
+    fn compacts_large_numbers() {
+        assert_eq!(compact(Some(1_500_000_000.0)), "1.50bn");
+        assert_eq!(compact(Some(2_500_000.0)), "2.5mn");
+        assert_eq!(compact(Some(12_000.0)), "12k");
+        assert_eq!(compact(Some(950.0)), "950");
+        assert_eq!(compact(Some(3.2e12)), "3.20tr");
+        assert_eq!(rs(Some(1e9)), "Rs 1.00bn");
+    }
+
+    #[test]
+    fn formats_dates_and_tone() {
+        assert_eq!(long_date("2026-12-05"), "5 December 2026");
+        assert_eq!(short_date("2026-12-05"), "5 Dec");
+        assert_eq!(tone(Some(1.0)), "text-up");
+        assert_eq!(tone(Some(-1.0)), "text-down");
+        assert_eq!(enc("a b&c"), "a%20b%26c");
+    }
+}
