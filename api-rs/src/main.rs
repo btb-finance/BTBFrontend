@@ -140,13 +140,19 @@ struct App {
 
 /// Flux allows 20 environment variables per app and 400 characters per value, so the rest arrive bundled: BTB_ENV_1,
 /// BTB_ENV_2, ... joined in order are base64 of gzip-compressed JSON (name → value). Each entry is set unless that
-/// name is already set on its own (a direct variable wins).
+/// name is already set on its own (a direct variable wins). PSX_ENV_1, PSX_ENV_2, ... are a second bundle in the
+/// same format (the PSX Lens settings), so they can be pasted on Flux as one value.
 fn unpack_env_bundle() {
+    unpack_bundle("BTB_ENV");
+    unpack_bundle("PSX_ENV");
+}
+
+fn unpack_bundle(prefix: &str) {
     use base64::Engine;
     use std::io::Read;
     let mut joined = String::new();
     for i in 1..=19 {
-        match std::env::var(format!("BTB_ENV_{i}")) {
+        match std::env::var(format!("{prefix}_{i}")) {
             Ok(part) => joined.push_str(part.trim()),
             Err(_) => break,
         }
@@ -160,7 +166,7 @@ fn unpack_env_bundle() {
         serde_json::from_str::<Map<String, Value>>(&text).ok()
     });
     let Some(vars) = vars else {
-        eprintln!("BTB_ENV_1..n are set but do not decode (base64 of gzip JSON); ignored");
+        eprintln!("{prefix}_1..n are set but do not decode (base64 of gzip JSON); ignored");
         return;
     };
     let mut n = 0;
@@ -171,7 +177,7 @@ fn unpack_env_bundle() {
             n += 1;
         }
     }
-    eprintln!("BTB_ENV bundle: {n} variables loaded");
+    eprintln!("{prefix} bundle: {n} variables loaded");
 }
 
 fn main() {
