@@ -23,6 +23,7 @@ mod mine_page;
 mod lp_manage;
 mod earn_page;
 mod allocate_page;
+mod scan_page;
 
 pub fn routes(r: Router<App>) -> Router<App> {
     // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
@@ -57,6 +58,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/pools/lp/bridge", get(pool_lp::lp_bridge))
         .route("/pools/{chain}/{id}/add", get(pool_lp::add_page))
         .route("/pools/{chain}/{id}", get(pool_page))
+        .route("/scan", get(scan_page::scan))
+        .route("/scan/data", get(scan_page::data))
         .route("/allocate", get(allocate_page::allocate))
         .route("/allocate/data", get(allocate_page::data))
         .route("/earn", get(earn_page::earn))
@@ -559,10 +562,10 @@ impl<'a> Page<'a> {
         let theme_js = THEME_JS;
         let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
         let tab = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" });
-        let more_on = ["earn", "allocate", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
+        let more_on = ["earn", "allocate", "scan", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
         let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
         let tabbar = format!(
-            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
             tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
             tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
             tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
@@ -571,6 +574,7 @@ impl<'a> Page<'a> {
             ic(r#"<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>"#),
             sheet("/earn", "Earn", "earn", ic(r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#)),
             sheet("/allocate", "Allocate", "allocate", ic(r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#)),
+            sheet("/scan", "Scan", "scan", ic(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#)),
             sheet("/dexes", "DEXes", "dexes", ic(r#"<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>"#)),
             sheet("/data", "Data", "data", ic(r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#)),
             sheet("/rwa", "RWA", "rwa", ic(r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#)),
