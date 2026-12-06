@@ -9,10 +9,11 @@ const SESSION_COOKIE: &str = "psx_session";
 const STATE_COOKIE: &str = "psx_oauth_state";
 const MAX_AGE: u64 = 60 * 60 * 24 * 90;
 
-const ALLOWED: [&str; 19] = [
+const ALLOWED: [&str; 27] = [
     "viewer", "portfolioView", "benchmark", "recordTransaction", "listPortfolios", "createPortfolio", "renamePortfolio", "deletePortfolio",
     "updateTransaction", "deleteTransaction", "listApiKeys", "createApiKey", "revokeApiKey", "searchSymbols", "symbolPreview", "listWatchlist",
     "setWatched", "digest", "analyze",
+    "connectedApps", "disconnectApp", "myApps", "createApp", "rotateAppSecret", "setAppGoogleClients", "updateApp", "deleteApp",
 ];
 
 /// Read one cookie from the request.

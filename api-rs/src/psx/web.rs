@@ -19,14 +19,20 @@ use std::time::{Duration, Instant};
 mod account;
 #[path = "web/boards.rs"]
 mod boards;
+#[path = "web/charts.rs"]
+mod charts;
 #[path = "web/home.rs"]
 mod home;
 #[path = "web/logos.rs"]
 mod logos;
+#[path = "web/og.rs"]
+mod og;
 #[path = "web/portfolio.rs"]
 mod portfolio;
 #[path = "web/stock.rs"]
 mod stock;
+#[path = "web/technicals.rs"]
+mod technicals;
 #[path = "web/lists.rs"]
 mod lists;
 
@@ -308,6 +314,8 @@ pub struct Page {
     pub og_title: Option<String>,
     pub og_description: Option<String>,
     pub og_type: &'static str,
+    /// Share image path (default: the site card).
+    pub og_image: Option<String>,
     pub status: StatusCode,
     /// Render without the shell (embed widget).
     pub bare: bool,
@@ -315,7 +323,7 @@ pub struct Page {
 
 impl Page {
     pub fn new(title: &str, description: &str, canonical: &str, active: &'static str, body: String) -> Page {
-        Page { title: title.to_string(), description: description.to_string(), canonical: canonical.to_string(), active, body, noindex: false, head: String::new(), ttl: 60, og_title: None, og_description: None, og_type: "website", status: StatusCode::OK, bare: false }
+        Page { title: title.to_string(), description: description.to_string(), canonical: canonical.to_string(), active, body, noindex: false, head: String::new(), ttl: 60, og_title: None, og_description: None, og_type: "website", og_image: None, status: StatusCode::OK, bare: false }
     }
 }
 
@@ -369,7 +377,7 @@ impl Page {
             format!("{}{}{}", pre.replace("@@CHIPSTRIP@@", &strip).replace("@@CHIP@@", &chip), self.body, post)
         };
         let html = format!(
-            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><link rel="canonical" href="{canon}">{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}"><meta property="og:url" content="{canon}"><meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{site}/opengraph-image.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{site}/opengraph-image.png"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ads}" crossorigin="anonymous"></script>{inner}<script src="/_psx/app.js?v={ver}" defer></script></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><link rel="canonical" href="{canon}">{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}"><meta property="og:url" content="{canon}"><meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{ogimg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{ogimg}"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ads}" crossorigin="anonymous"></script>{inner}<script src="/_psx/app.js?v={ver}" defer></script></body></html>"#,
             title = esc(&self.title),
             desc = esc(&self.description),
             canon = esc(&canonical),
@@ -378,7 +386,7 @@ impl Page {
             ogt = esc(&ogt),
             ogd = esc(&ogd),
             ogtype = self.og_type,
-            site = SITE,
+            ogimg = esc(&match &self.og_image { Some(p) => format!("{SITE}{p}"), None => format!("{SITE}/opengraph-image.png") }),
             ver = CSS.len(),
             head = self.head,
             prefs = PREFS_SCRIPT,
@@ -729,6 +737,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/market-wrap/{date}", get(boards::market_wrap_date))
         .route("/stocks/{symbol}", get(stock::page))
         .route("/stocks/{symbol}/dividends", get(stock::dividends))
+        .route("/stocks/{symbol}/opengraph-image.png", get(og::stock_card))
         .route("/embed/stocks/{symbol}", get(stock::embed))
         .route("/portfolio", get(portfolio::page))
         .route("/oauth/authorize", get(portfolio::authorize))

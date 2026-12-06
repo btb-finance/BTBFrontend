@@ -49,6 +49,9 @@ pub struct Store {
     /// same JSON document (same fields, same order) when read.
     bars: BTreeMap<String, Bar>,
     sources: Vec<String>,
+    /// When each row was first written (ms since epoch; for imported rows, PSX Lens's own `_creationTime`). Kept beside
+    /// the rows, never inside them, so no answer shows it; lists that PSX Lens returned in insert order read it.
+    created: HashMap<&'static str, HashMap<String, f64>>,
 }
 
 const BARS: &str = "daily_prices";
@@ -146,13 +149,19 @@ pub async fn open(db: Option<PgPool>) {
         if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(q)).execute(&db).await {
             tracing::warn!(error = %e, table = t, "psx schema");
         }
+        let q = format!("ALTER TABLE {} ADD COLUMN IF NOT EXISTS ct double precision", sql_name(t));
+        if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(q)).execute(&db).await {
+            tracing::warn!(error = %e, table = t, "psx schema ct");
+        }
     }
     let mut loaded = 0usize;
     for t in TABLES {
         // In pages of 5,000 by key, so a big table never sits in memory as JSON all at once.
         let mut after = String::new();
         loop {
-            let rows: Vec<(String, Value)> = sqlx::query_as(sqlx::AssertSqlSafe(format!("SELECT id, doc FROM {} WHERE id > $1 ORDER BY id LIMIT 5000", sql_name(t)))).bind(&after).fetch_all(&db).await.unwrap_or_default();
+            // Rows written before the ct column existed fall back to their last write time.
+            let q = format!("SELECT id, doc, COALESCE(ct, extract(epoch FROM updated_at) * 1000)::float8 FROM {} WHERE id > $1 ORDER BY id LIMIT 5000", sql_name(t));
+            let rows: Vec<(String, Value, f64)> = sqlx::query_as(sqlx::AssertSqlSafe(q)).bind(&after).fetch_all(&db).await.unwrap_or_default();
             let Some(last) = rows.last().map(|r| r.0.clone()) else { break };
             after = last;
             loaded += rows.len();
@@ -163,18 +172,18 @@ pub async fn open(db: Option<PgPool>) {
     let _ = DB.set(db);
 }
 
-fn load_rows(t: &'static str, rows: Vec<(String, Value)>) {
+fn load_rows(t: &'static str, rows: Vec<(String, Value, f64)>) {
     {
         let mut st = STORE.write().unwrap();
         if t == BARS {
-            for (k, v) in rows {
+            for (k, v, _) in rows {
                 let b = st.to_bar(&v);
                 st.bars.insert(k, b);
             }
         } else {
-            let tb = st.tables.entry(t).or_default();
-            for (k, v) in rows {
-                tb.insert(k, Arc::new(v));
+            for (k, v, ct) in rows {
+                st.created.entry(t).or_default().insert(k.clone(), ct);
+                st.tables.entry(t).or_default().insert(k, Arc::new(v));
             }
         }
     }
@@ -185,32 +194,46 @@ fn static_name(table: &str) -> Option<&'static str> {
 }
 
 /// Writes documents (insert or replace by natural key) to memory and Postgres. Returns how many were written.
+/// A `_creationTime` field (an imported row's original time) is taken out of the document and kept as its first-write
+/// time; otherwise a replaced row keeps its first-write time and a new row gets now.
 pub async fn put(table: &str, docs: Vec<Value>) -> usize {
     let Some(t) = static_name(table) else { return 0 };
-    let rows: Vec<(String, Value)> = docs.into_iter().filter_map(|d| key_of(t, &d).map(|k| (k, d))).collect();
+    let mut rows: Vec<(String, Value, Option<f64>)> = docs
+        .into_iter()
+        .filter_map(|mut d| {
+            let ct = d.as_object_mut().and_then(|m| m.remove("_creationTime")).and_then(|v| v.as_f64());
+            key_of(t, &d).map(|k| (k, d, ct))
+        })
+        .collect();
     if rows.is_empty() {
         return 0;
     }
     {
         let mut st = STORE.write().unwrap();
         if t == BARS {
-            for (k, d) in &rows {
+            for (k, d, ct) in rows.iter_mut() {
                 let b = st.to_bar(d);
                 st.bars.insert(k.clone(), b);
+                *ct = None;
             }
         } else {
-            let tb = st.tables.entry(t).or_default();
-            for (k, d) in &rows {
-                tb.insert(k.clone(), Arc::new(d.clone()));
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
+            for (k, d, ct) in rows.iter_mut() {
+                let created = st.created.entry(t).or_default();
+                let first = ct.or_else(|| created.get(k.as_str()).copied()).unwrap_or(now);
+                created.insert(k.clone(), first);
+                *ct = Some(first);
+                st.tables.entry(t).or_default().insert(k.clone(), Arc::new(d.clone()));
             }
         }
     }
     if let Some(db) = DB.get() {
         for chunk in rows.chunks(1000) {
-            let ids: Vec<&str> = chunk.iter().map(|(k, _)| k.as_str()).collect();
-            let docs: Vec<&Value> = chunk.iter().map(|(_, d)| d).collect();
-            let q = format!("INSERT INTO {} (id, doc) SELECT * FROM UNNEST($1::text[], $2::jsonb[]) ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, updated_at = now()", sql_name(t));
-            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(q)).bind(&ids).bind(&docs).execute(db).await {
+            let ids: Vec<&str> = chunk.iter().map(|(k, _, _)| k.as_str()).collect();
+            let docs: Vec<&Value> = chunk.iter().map(|(_, d, _)| d).collect();
+            let cts: Vec<Option<f64>> = chunk.iter().map(|(_, _, c)| *c).collect();
+            let q = format!("INSERT INTO {} (id, doc, ct) SELECT * FROM UNNEST($1::text[], $2::jsonb[], $3::float8[]) ON CONFLICT (id) DO UPDATE SET doc = EXCLUDED.doc, ct = EXCLUDED.ct, updated_at = now()", sql_name(t));
+            if let Err(e) = sqlx::query(sqlx::AssertSqlSafe(q)).bind(&ids).bind(&docs).bind(&cts).execute(db).await {
                 tracing::warn!(error = %e, table = t, "psx write");
             }
         }
@@ -227,9 +250,16 @@ pub async fn delete(table: &str, keys: &[String]) {
             for k in keys {
                 st.bars.remove(k);
             }
-        } else if let Some(tb) = st.tables.get_mut(t) {
-            for k in keys {
-                tb.remove(k);
+        } else {
+            if let Some(tb) = st.tables.get_mut(t) {
+                for k in keys {
+                    tb.remove(k);
+                }
+            }
+            if let Some(c) = st.created.get_mut(t) {
+                for k in keys {
+                    c.remove(k);
+                }
             }
         }
     }
@@ -254,6 +284,29 @@ pub fn all(table: &str) -> Vec<Arc<Value>> {
         return st.bars.iter().map(|(k, b)| Arc::new(st.bar_doc(k, b))).collect();
     }
     st.tables.get(table).map(|t| t.values().cloned().collect()).unwrap_or_default()
+}
+
+/// Every document of a table in first-write order (the order PSX Lens listed rows in), key order on ties.
+pub fn all_ordered(table: &str) -> Vec<Arc<Value>> {
+    ordered(table, "")
+}
+
+/// Documents whose key starts with a prefix, in first-write order (as PSX Lens's per-symbol indexes listed them).
+pub fn prefix_ordered(table: &str, p: &str) -> Vec<Arc<Value>> {
+    ordered(table, p)
+}
+
+fn ordered(table: &str, p: &str) -> Vec<Arc<Value>> {
+    let st = STORE.read().unwrap();
+    let Some(tb) = st.tables.get(table) else { return Vec::new() };
+    let created = st.created.get(table);
+    let mut rows: Vec<(f64, &String, &Arc<Value>)> = tb
+        .range(p.to_string()..)
+        .take_while(|(k, _)| k.starts_with(p))
+        .map(|(k, v)| (created.and_then(|c| c.get(k)).copied().unwrap_or(f64::MAX), k, v))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    rows.into_iter().map(|(_, _, v)| v.clone()).collect()
 }
 
 /// Documents whose key starts with a prefix, in key order ("ENGRO|" for one symbol's bars, oldest first).
@@ -291,7 +344,7 @@ pub fn parse_d1_line(line: &str) -> Option<(String, Value)> {
     let vals = &rest[rest.find("VALUES(")? + 7..];
     // Read the SQL values in order and keep the last string (the doc).
     let b = vals.as_bytes();
-    let (mut i, mut last) = (0usize, None::<String>);
+    let (mut i, mut last, mut ct) = (0usize, None::<String>, None::<f64>);
     while i < b.len() {
         match b[i] {
             b'\'' => {
@@ -313,10 +366,22 @@ pub fn parse_d1_line(line: &str) -> Option<(String, Value)> {
                 i += 1;
             }
             b')' => break,
+            b'0'..=b'9' | b'-' if ct.is_none() => {
+                let start = i;
+                while i < b.len() && matches!(b[i], b'0'..=b'9' | b'.' | b'-' | b'e' | b'E' | b'+') {
+                    i += 1;
+                }
+                ct = std::str::from_utf8(&b[start..i]).ok().and_then(|n| n.parse().ok());
+            }
             _ => i += 1,
         }
     }
-    Some((table.to_string(), serde_json::from_str(&last?).ok()?))
+    let mut doc: Value = serde_json::from_str(&last?).ok()?;
+    // The row's original time travels in the document; store::put takes it out again.
+    if let (Some(ct), Some(m)) = (ct, doc.as_object_mut()) {
+        m.insert("_creationTime".into(), serde_json::json!(ct));
+    }
+    Some((table.to_string(), doc))
 }
 
 /// Every row of a D1 export, grouped by table.
@@ -345,6 +410,19 @@ pub async fn import_d1(by_table: &mut HashMap<String, Vec<Value>>) -> BTreeMap<S
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn first_write_order_survives_and_stays_hidden() {
+        let line = |id: &str, ct: f64| format!(r#"INSERT INTO "sectors" ("_id","_ct","doc") VALUES('sectors:{id}',{ct},'{{"slug":"ord-{id}","name":"N {id}"}}');"#);
+        let docs: Vec<Value> = [line("b", 1.0), line("a", 2.0)].iter().map(|l| parse_d1_line(l).unwrap().1).collect();
+        put("sectors", docs).await;
+        put("sectors", vec![json!({"slug": "ord-b", "name": "N b2"})]).await;
+        let got: Vec<String> = prefix_ordered("sectors", "ord-").iter().map(|d| d["slug"].as_str().unwrap().to_string()).collect();
+        assert_eq!(got, ["ord-b", "ord-a"]);
+        let b = get("sectors", "ord-b").unwrap();
+        assert_eq!(b["name"], "N b2");
+        assert!(b.get("_creationTime").is_none());
+    }
 
     #[tokio::test]
     async fn bars_round_trip() {

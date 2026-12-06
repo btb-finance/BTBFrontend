@@ -278,7 +278,7 @@
     var sgn = function (v) { if (v == null) return ""; if (Math.abs(v) < 0.005) return "Rs " + fmt2(0); return (v > 0 ? "+" : "−") + "Rs " + fmt2(Math.abs(v)); };
     var tn = function (v) { return v == null || v === 0 ? "text-ink3" : v > 0 ? "text-up" : "text-down"; };
     var pid = null; try { pid = localStorage.getItem("psxlens:portfolio"); } catch (e) {}
-    var state = { portfolios: [], summary: null, txns: [], flash: "", err: "" };
+    var state = { portfolios: [], summary: null, txns: [], flash: "", err: "", bench: null, analysis: null };
     var qs = new URLSearchParams(location.search), addSym = (qs.get("add") || "").toUpperCase();
     var signinErr = qs.get("signin");
     var card = function (title, inner) { return '<section class="flex min-w-0 flex-col gap-5 rounded-hero bg-panel p-5 sm:p-7">' + (title ? '<h2 class="text-[14px] font-semibold tracking-[-0.02em] text-ink">' + esc(title) + "</h2>" : "") + inner + "</section>"; };
@@ -296,12 +296,34 @@
       var tile = function (l, v, cls) { return '<div class="flex min-w-0 flex-col gap-1.5 rounded-card bg-panel p-3.5 sm:rounded-hero sm:p-5"><div class="text-[12.5px] text-ink2">' + l + '</div><div class="tnum truncate text-[16px] font-semibold tracking-[-0.03em] sm:text-[19px] ' + (cls || "text-ink") + '">' + v + "</div></div>"; };
       h += '<div class="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">' + tile("Market value", rsF(s.market_value)) + tile("Cost", rsF(s.cost_basis)) + tile("Total gain or loss", sgn(s.total_pnl), tn(s.total_pnl)) + tile("Today", s.day_pnl == null ? "" : sgn(s.day_pnl), tn(s.day_pnl)) + tile("Dividends received", rsF(s.dividend_income)) + "</div>";
       var open = (s.holdings || []).filter(function (x) { return x.quantity > 0; });
+      h += '<div id="pf-bench"></div>';
       h += card("Holdings", open.length ? '<div class="-mx-5 overflow-x-auto sm:-mx-7"><table class="tnum w-full min-w-[760px] text-[13px]"><thead><tr class="border-y border-line text-left text-[12px] text-muted2"><th class="px-5 py-2 font-medium sm:px-7">Company</th><th class="py-2 text-right font-medium">Shares</th><th class="py-2 text-right font-medium">Avg cost</th><th class="py-2 text-right font-medium">Price</th><th class="py-2 text-right font-medium">Value</th><th class="py-2 text-right font-medium">Gain or loss</th><th class="px-5 py-2 text-right font-medium sm:px-7">Today</th></tr></thead><tbody>' + open.map(function (x) { return '<tr class="border-b border-linesoft"><td class="px-5 py-2.5 sm:px-7"><a href="/stocks/' + esc(x.symbol) + '" class="font-semibold text-ink hover:underline">' + esc(x.symbol) + '</a><div class="max-w-[200px] truncate text-[12px] text-muted2">' + esc(x.name || "") + '</div></td><td class="py-2.5 text-right text-ink">' + Number(x.quantity).toLocaleString("en-US") + '</td><td class="py-2.5 text-right text-ink3">' + fmt2(x.average_cost) + '</td><td class="py-2.5 text-right text-ink">' + fmt2(x.price) + '</td><td class="py-2.5 text-right text-ink">' + fmt2(x.market_value) + '</td><td class="py-2.5 text-right ' + tn(x.total_pnl) + '">' + sgn(x.total_pnl) + (x.total_pnl_pct != null ? " (" + pct(x.total_pnl_pct) + ")" : "") + '</td><td class="px-5 py-2.5 text-right sm:px-7 ' + tn(x.day_change_pct) + '">' + pct(x.day_change_pct) + "</td></tr>"; }).join("") + "</tbody></table></div>" : '<p class="text-[14px] text-muted">No holdings yet. Record your first buy.</p>');
       if ((s.allocation || []).length) h += card("Allocation", '<ul class="flex flex-col gap-2">' + s.allocation.map(function (a) { return '<li class="grid grid-cols-[80px_minmax(0,1fr)_auto] items-center gap-3 text-[12.5px]"><span class="font-semibold text-ink">' + esc(a.name) + '</span><span class="h-[8px] rounded-full bg-panel2"><span class="block h-full rounded-full bg-accent" style="width:' + Math.max(2, a.weight) + '%"></span></span><span class="tnum text-ink3">' + Number(a.weight).toFixed(1) + "%</span></li>"; }).join("") + "</ul>");
+      h += '<div id="pf-analysis"></div>';
       h += card("Transactions", state.txns.length ? '<div class="-mx-5 overflow-x-auto sm:-mx-7"><table class="tnum w-full min-w-[560px] text-[13px]"><thead><tr class="border-y border-line text-left text-[12px] text-muted2"><th class="px-5 py-2 font-medium sm:px-7">Date</th><th class="py-2 font-medium">Type</th><th class="py-2 font-medium">Symbol</th><th class="py-2 text-right font-medium">Qty</th><th class="py-2 text-right font-medium">Price</th><th class="px-5 py-2 text-right font-medium sm:px-7"></th></tr></thead><tbody>' + state.txns.map(function (t) { return '<tr class="border-b border-linesoft"><td class="px-5 py-2 text-ink3 sm:px-7">' + esc(String(t.timestamp).slice(0, 10)) + '</td><td class="py-2 uppercase text-ink">' + esc(t.txn_type) + '</td><td class="py-2 font-semibold text-ink">' + esc(t.symbol) + '</td><td class="py-2 text-right text-ink">' + Number(t.quantity).toLocaleString("en-US") + '</td><td class="py-2 text-right text-ink">' + fmt2(t.price) + '</td><td class="px-5 py-2 text-right sm:px-7"><button type="button" data-del="' + esc(t.id) + '" class="text-[12px] text-muted2 hover:text-down">Delete</button></td></tr>'; }).join("") + "</tbody></table></div>" : '<p class="text-[14px] text-muted">Nothing recorded yet.</p>');
       h += '<div id="pf-form"></div></div>';
       pf.innerHTML = h;
+      paintBench(); paintAnalysis();
       if (addSym) { openForm("buy", addSym); addSym = ""; }
+    };
+    // Best effort: a comparison or forecast that cannot be computed is simply not shown. They fill their own slots so
+    // that a late answer never rebuilds the page (and an open trade form) under the reader.
+    var paintBench = function () {
+      var el = $("#pf-bench", pf), b = state.bench; if (!el) return;
+      if (!b || !b.comparable) { el.innerHTML = ""; return; }
+      var ahead = b.portfolio_pct != null && b.benchmark_pct != null ? b.portfolio_pct >= b.benchmark_pct : null;
+      el.innerHTML = '<div class="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-hero bg-panel px-5 py-4"><span class="text-[13px] text-ink2">Against KSE-100 constituents</span><span class="tnum text-[13px]"><span class="text-muted">You </span><span class="font-semibold ' + tn(b.portfolio_pct) + '">' + pct(b.portfolio_pct) + '</span><span class="text-muted"> vs </span><span class="font-semibold ' + tn(b.benchmark_pct) + '">' + pct(b.benchmark_pct) + "</span></span>" +
+        (ahead == null ? "" : '<span class="tnum inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-[4px] text-[11px] font-medium uppercase leading-none tracking-[0.06em]" style="color:var(--color-' + (ahead ? "up" : "down") + ');background:color-mix(in srgb, var(--color-' + (ahead ? "up" : "down") + ') 14%, transparent)">' + (ahead ? "ahead" : "behind") + " by " + Math.abs(b.portfolio_pct - b.benchmark_pct).toFixed(2) + " pts</span>") +
+        '<span class="tnum ml-auto text-[12px] text-muted3">since ' + esc(b.from) + "</span>" + (b.note ? '<p class="w-full text-[12px] leading-snug text-muted3">' + esc(b.note) + "</p>" : "") + "</div>";
+    };
+    var paintAnalysis = function () {
+      var el = $("#pf-analysis", pf), a = state.analysis, e = a && a.expected_income_12m; if (!el) return;
+      if (!e) { el.innerHTML = ""; return; }
+      var rs0 = function (v) { return v == null ? "" : "Rs " + Math.round(v).toLocaleString("en-US"); };
+      var rows = [["Dividends, before tax", rs0(e.gross_rs)], ["After tax (filer)", rs0(e.after_tax_filer_rs)], ["After tax (non-filer)", rs0(e.after_tax_non_filer_rs)]];
+      var warns = (a.diversification && a.diversification.warnings) || [];
+      el.innerHTML = card("The next 12 months", '<p class="-mt-3 text-[13px] leading-snug text-muted">If each company pays what it paid over the last year.</p><dl class="flex flex-col gap-3">' + rows.map(function (r) { return '<div class="flex items-baseline justify-between gap-3"><dt class="text-[13px] text-muted">' + r[0] + '</dt><dd class="tnum text-[14px] font-medium text-ink">' + r[1] + "</dd></div>"; }).join("") + "</dl>" +
+        (warns.length ? '<ul class="flex flex-col gap-1.5 rounded-control bg-warn/10 p-3 text-[12.5px] text-warn">' + warns.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>" : "") + (e.note ? '<p class="text-[12px] text-muted2">' + esc(e.note) + "</p>" : ""));
     };
     var load = function () {
       return call("listPortfolios", {}).then(function (list) {
@@ -309,7 +331,13 @@
         var target = state.portfolios.some(function (p) { return p.id === pid; }) ? pid : (state.portfolios[0] && state.portfolios[0].id);
         pid = target || null; try { if (pid) localStorage.setItem("psxlens:portfolio", pid); } catch (e) {}
         return call("portfolioView", { portfolioId: target });
-      }).then(function (res) { state.summary = res.summary; state.txns = (res.transactions || []).slice().sort(function (a, b) { return String(b.timestamp).localeCompare(String(a.timestamp)); }); render(); });
+      }).then(function (res) {
+        state.summary = res.summary; state.txns = (res.transactions || []).slice().sort(function (a, b) { return String(b.timestamp).localeCompare(String(a.timestamp)); });
+        state.bench = null; state.analysis = null; render();
+        var target = pid, still = function () { return pid === target; };
+        call("analyze", { portfolioId: target }).then(function (a) { if (still()) { state.analysis = a && a.data && !a.expected_income_12m ? a.data : a; paintAnalysis(); } }).catch(function () {});
+        call("benchmark", { portfolioId: target }).then(function (b) { if (still()) { state.bench = b && b.comparable ? b : null; paintBench(); } }).catch(function () {});
+      });
     };
     var act = function (fn, done) { state.err = ""; state.flash = ""; return fn().then(function () { state.flash = done; return load(); }).catch(function (e) { state.err = e.message; render(); }); };
     var openForm = function (mode, sym) {
@@ -339,4 +367,249 @@
       load().catch(function (e) { pf.innerHTML = card("Your ledger could not be loaded", '<p class="text-[14px] text-muted">' + esc(e.message) + ' Reload in a moment.</p>'); });
     });
   }
+})();
+
+/* PSX Lens account widgets: API keys, connected apps, the developer's own apps. Ported from api-keys.tsx and dev-apps.tsx. */
+(function () {
+  "use strict";
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  function call(fn, args) {
+    return fetch("/api/me/app/" + fn, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args || {}) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, status: r.status, j: j }; }, function () { return { ok: r.ok, status: r.status, j: null }; }); })
+      .then(function (x) {
+        if (!x.ok) throw new Error((x.j && x.j.error && x.j.error.message) || "request failed (" + x.status + ")");
+        var d = x.j && x.j.data;
+        if (d && Array.isArray(d.__error)) throw new Error(String(d.__error[1] || d.__error[0]));
+        return d;
+      });
+  }
+  var mounts = ["[data-psx-keys]", "[data-psx-connected]", "[data-psx-myapps]", "[data-psx-signin]"].map(function (s) { return $(s); });
+  if (!mounts.some(Boolean)) return;
+  var PERM = { "market:read": "Market data", "company:read": "Company research", "portfolio:read": "Read portfolio", "portfolio:write": "Edit portfolio", "profile:read": "Profile", "watchlist:read": "Read watchlist", "watchlist:write": "Edit watchlist" };
+  var BTN = "rounded-full bg-panel2 px-3 py-1 text-[12px] text-muted hover:text-ink";
+  var INPUT = "w-full rounded-control border border-line bg-bg px-3 py-2.5 text-[13.5px] text-ink placeholder:text-muted3";
+  var LOADING = '<p class="px-[18px] py-4 text-[12.5px] text-muted3">Loading…</p>';
+  var day = function (s) { return s ? String(s).slice(0, 10) : ""; };
+  var words = function (s) { return String(s || "").split(/[\s,]+/).filter(Boolean); };
+  var copyBtn = function (v, label) { return '<button type="button" data-copy-text="' + esc(v) + '" class="shrink-0 rounded-full bg-panel2 px-2.5 py-1 text-[12px] text-muted transition-colors hover:text-ink">' + (label || "Copy") + "</button>"; };
+
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-copy-text]");
+    if (!b) return;
+    var t = b.getAttribute("data-copy-text"), was = b.textContent;
+    try { navigator.clipboard.writeText(t).then(function () { b.textContent = "Copied"; setTimeout(function () { b.textContent = was; }, 1800); }); } catch (x) {}
+  });
+
+  var viewerP = call("viewer", {}).then(function (v) { return !!(v && v.authenticated); }, function () { return false; });
+
+  /* ---- sign-in prompt (developer dashboard) ---- */
+  var si = $("[data-psx-signin]");
+  if (si) viewerP.then(function (ok) {
+    if (ok) return;
+    si.innerHTML = '<div class="flex flex-col gap-3 rounded-card bg-panel p-5"><p class="text-[14px] leading-relaxed text-ink2">Sign in to create API keys and register apps. It takes one click with Google.</p><a href="/api/auth/google?next=' + encodeURIComponent("/developers/dashboard") + '" class="w-fit rounded-control bg-ink px-5 py-3 text-[14px] font-semibold text-bg">Sign in with Google</a></div>';
+  });
+
+  /* ---- API keys ---- */
+  var kb = $("[data-psx-keys]");
+  if (kb) {
+    var K = { keys: null, fresh: null, name: "", portfolio: false, write: false, busy: false, err: "", confirm: null, revoking: null, revokeErr: "" };
+    var keysView = function () {
+      var h = "";
+      if (K.fresh) h += '<div class="border-b border-line bg-up/5 px-[18px] py-4"><p class="text-[12.5px] font-semibold text-up">Your new key, shown once</p><p class="pt-1 text-[12px] leading-relaxed text-muted">Copy it now. Only a hash is stored, so this exact value cannot be shown again. If you lose it, revoke the key and create another.</p><div class="mt-2.5 flex items-center gap-2 rounded-full border border-line bg-panel px-3 py-2"><code class="tnum min-w-0 flex-1 truncate text-[12px] text-ink">' + esc(K.fresh.token) + "</code>" + copyBtn(K.fresh.token) + '</div><button type="button" data-k="hide" class="mt-2 text-[12px] text-accent">I have copied it, hide this</button></div>';
+      h += '<div class="flex flex-col gap-3 border-b border-line px-[18px] py-4"><div class="flex flex-col gap-2 sm:flex-row sm:items-center"><input data-k="name" value="' + esc(K.name) + '" placeholder="What is this key for? e.g. Claude" maxlength="60" class="min-w-0 flex-1 rounded-full border border-line bg-panel2 px-3 py-2 text-[12.5px] text-ink placeholder:text-muted3 focus:border-accentdeep"><button type="button" data-k="create" ' + (K.busy ? "disabled" : "") + ' class="shrink-0 rounded-full bg-accent px-3.5 py-2 text-[12.5px] font-semibold text-onaccent disabled:cursor-wait disabled:opacity-70">' + (K.busy ? "Creating…" : "Create key") + "</button></div>";
+      h += '<label class="flex cursor-pointer items-start gap-2 text-[12px] text-muted"><input type="checkbox" data-k="portfolio" ' + (K.portfolio ? "checked" : "") + ' class="mt-[2px] h-[14px] w-[14px] accent-[var(--color-accent)]"><span>Let this key read my portfolio.<span class="block text-[12px] leading-snug text-muted2">Anyone holding the key, including the assistant provider you paste it into, can then see your holdings and their values. Leave it off for market and company research only.</span></span></label>';
+      h += '<label class="flex cursor-pointer items-start gap-2 text-[12px] text-muted"><input type="checkbox" data-k="write" ' + (K.write ? "checked" : "") + ' class="mt-[2px] h-[14px] w-[14px] accent-[var(--color-accent)]"><span>Let this key record transactions for me.<span class="block text-[12px] leading-snug text-muted2">An assistant can then add buys, sells, dividends, bonus issues and splits to your ledger. It still cannot place a real order anywhere; this edits your own book of record only. Implies read access.</span></span></label>';
+      h += '<p class="text-[12px] leading-snug text-muted2">Every key can read market data and company research. Nothing here connects to a broker, so no key can move money or place an order.</p>';
+      if (K.err) h += '<p role="alert" class="text-[12.5px] text-down">' + esc(K.err) + " Nothing was created; try again, or reload the page if it keeps failing.</p>";
+      h += "</div>";
+      var active = (K.keys || []).filter(function (k) { return !k.revoked; });
+      if (!active.length) return h + '<p class="px-[18px] py-4 text-[12.5px] text-muted3">No active keys yet.</p>';
+      h += "<div>" + (K.revokeErr ? '<p role="alert" class="px-[18px] pt-3 text-[12.5px] text-down">' + esc(K.revokeErr) + "</p>" : "");
+      active.forEach(function (k) {
+        h += '<div class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-linesoft px-[18px] py-3 last:border-0"><div class="flex min-w-0 flex-1 flex-col gap-0.5"><span class="truncate text-[12.5px] text-ink">' + esc(k.name) + '</span><span class="tnum text-[11px] text-muted3">' + esc(k.prefix) + "… · created " + day(k.created_at) + (k.last_used_at ? " · last used " + day(k.last_used_at) : " · never used") + '</span></div><div class="flex flex-wrap gap-1.5">';
+        (k.permissions || []).forEach(function (p) { h += '<span class="rounded-full border px-2 py-1 text-[11px] leading-none ' + (p === "portfolio:read" ? "border-warn/40 bg-warn/10 text-warn" : "border-line bg-panel2 text-muted2") + '">' + esc(PERM[p] || p) + "</span>"; });
+        h += "</div>";
+        if (K.confirm === k.id) h += '<span class="flex shrink-0 items-center gap-1.5"><span class="text-[12.5px] text-ink3">Revoke? Anything using it stops working.</span><button type="button" data-k="revoke" data-id="' + esc(k.id) + '" ' + (K.revoking === k.id ? "disabled" : "") + ' class="min-h-[40px] rounded-full bg-down px-3 text-[12.5px] font-semibold text-white disabled:cursor-wait disabled:opacity-70">' + (K.revoking === k.id ? "Revoking…" : "Revoke") + '</button><button type="button" data-k="cancel" class="min-h-[40px] rounded-full border border-line px-3 text-[12.5px] font-semibold text-ink">Cancel</button></span>';
+        else h += '<button type="button" data-k="ask" data-id="' + esc(k.id) + '" class="min-h-[40px] shrink-0 rounded-full px-3 text-[12.5px] text-muted transition-colors hover:bg-panel2 hover:text-down">Revoke</button>';
+        h += "</div>";
+      });
+      return h + "</div>";
+    };
+    var keysPaint = function () { kb.innerHTML = keysView(); };
+    var keysLoad = function () { return call("listApiKeys", {}).then(function (r) { K.keys = (r && r.keys) || []; keysPaint(); }).catch(function () { K.keys = K.keys || []; keysPaint(); }); };
+    viewerP.then(function (ok) {
+      if (!ok) { kb.innerHTML = '<p class="px-[18px] py-4 text-[12.5px] leading-relaxed text-muted">Sign in with Google to create a key. A key is tied to your account, which is how an assistant can read your portfolio rather than only the public market data.</p>'; return; }
+      kb.innerHTML = LOADING; keysLoad();
+    });
+    kb.addEventListener("input", function (e) { if (e.target.getAttribute("data-k") === "name") K.name = e.target.value; });
+    kb.addEventListener("change", function (e) {
+      var k = e.target.getAttribute("data-k");
+      if (k === "portfolio") { K.portfolio = e.target.checked; if (!K.portfolio) K.write = false; }
+      if (k === "write") { K.write = e.target.checked; if (K.write) K.portfolio = true; }
+      if (k === "portfolio" || k === "write") keysPaint();
+    });
+    kb.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-k]"); if (!b) return;
+      var k = b.getAttribute("data-k"), id = b.getAttribute("data-id");
+      if (k === "hide") { K.fresh = null; keysPaint(); }
+      else if (k === "ask") { K.confirm = id; keysPaint(); }
+      else if (k === "cancel") { K.confirm = null; keysPaint(); }
+      else if (k === "create") {
+        K.err = ""; K.busy = true; keysPaint();
+        var perms = ["market:read", "company:read"].concat(K.portfolio || K.write ? ["portfolio:read"] : [], K.write ? ["portfolio:write"] : []);
+        call("createApiKey", { name: K.name.trim() || undefined, permissions: perms }).then(function (r) {
+          if (r && r.error) K.err = r.error; else { K.fresh = { token: r.token, name: r.name }; K.name = ""; }
+        }).catch(function (x) { K.err = x.message || "Could not create the key."; }).then(function () { K.busy = false; return keysLoad(); });
+      } else if (k === "revoke") {
+        K.revoking = id; K.revokeErr = ""; keysPaint();
+        call("revokeApiKey", { id: id }).then(function () { K.confirm = null; }).catch(function () { K.revokeErr = "The key was not revoked: the request failed. Check your connection and try again."; }).then(function () { K.revoking = null; return keysLoad(); });
+      }
+    });
+  }
+
+  /* ---- connected apps (apps the reader approved with Sign in with PSX Lens) ---- */
+  var cb = $("[data-psx-connected]");
+  if (cb) {
+    var C = { apps: null, confirm: null, err: "" };
+    var connView = function () {
+      if (C.apps == null) return LOADING;
+      if (!C.apps.length) return '<p class="px-[18px] py-4 text-[12.5px] leading-relaxed text-muted">No apps connected. When you approve an app or AI with &ldquo;Sign in with PSX Lens&rdquo;, it shows up here and you can disconnect it at any time.</p>';
+      var h = '<ul class="flex flex-col">';
+      C.apps.forEach(function (a) {
+        var perms = (a.permissions || []).filter(function (p) { return p !== "market:read" && p !== "company:read"; }).map(function (p) { return PERM[p] || p; }).join(" · ") || "Market data only";
+        h += '<li class="flex flex-col gap-1.5 border-b border-linesoft/60 px-[18px] py-3 last:border-0"><div class="flex items-center justify-between gap-3"><span class="text-[14px] font-semibold text-ink">' + esc(a.name) + "</span>" + (C.confirm === a.client_id ? '<button type="button" data-c="go" data-id="' + esc(a.client_id) + '" class="rounded-full bg-down/15 px-3 py-1 text-[12px] font-semibold text-down">Confirm disconnect</button>' : '<button type="button" data-c="ask" data-id="' + esc(a.client_id) + '" class="' + BTN + '">Disconnect</button>') + '</div><span class="text-[12px] text-muted2">' + esc(perms) + '</span><span class="text-[11.5px] text-muted3">Connected ' + day(a.connected_at) + (a.last_used_at ? " · last used " + day(a.last_used_at) : "") + "</span></li>";
+      });
+      return h + (C.err ? '<li role="alert" class="px-[18px] py-2 text-[12.5px] text-down">' + esc(C.err) + "</li>" : "") + "</ul>";
+    };
+    var connPaint = function () { cb.innerHTML = connView(); };
+    var connLoad = function () { return call("connectedApps", {}).then(function (r) { C.apps = (r && r.data) || []; connPaint(); }).catch(function () { C.apps = C.apps || []; connPaint(); }); };
+    viewerP.then(function (ok) { if (ok) { connPaint(); connLoad(); } });
+    cb.addEventListener("click", function (e) {
+      var b = e.target.closest("[data-c]"); if (!b) return;
+      var id = b.getAttribute("data-id");
+      if (b.getAttribute("data-c") === "ask") { C.confirm = id; connPaint(); }
+      else call("disconnectApp", { client_id: id }).then(function () { C.confirm = null; C.err = ""; return connLoad(); }).catch(function (x) { C.err = x.message || "Could not disconnect the app."; connPaint(); });
+    });
+  }
+
+  /* ---- the developer's own apps ---- */
+  var ab = $("[data-psx-myapps]");
+  if (ab) {
+    var A = { apps: null, max: 10, name: "", website: "", uris: "", busy: false, err: "", confirm: null, secrets: {}, rotate: null, google: {}, saved: null, appErr: {} };
+    var appKeys = function (a) {
+      var id = esc(a.client_id), g = A.google[a.client_id] != null ? A.google[a.client_id] : (a.google_client_ids || []).join("\n");
+      var h = '<div class="flex flex-col gap-2.5 rounded-xl bg-panel2/60 p-3"><span class="text-[12.5px] font-semibold text-ink">App users: ' + (a.app_users || 0) + " of " + a.user_limit + "</span>";
+      h += '<div class="flex flex-col gap-1"><span class="text-[11.5px] text-muted2">Publishable key: safe inside your mobile or web app</span>' + (a.publishable_key ? '<div class="flex items-center gap-2"><code class="tnum truncate rounded-lg bg-panel2 px-2.5 py-1 text-[12px] text-ink3">' + esc(a.publishable_key) + "</code>" + copyBtn(a.publishable_key) + "</div>" : '<span class="text-[12px] text-muted3">Created when you add a server secret or a Google client id.</span>') + "</div>";
+      h += '<div class="flex flex-col gap-1"><span class="text-[11.5px] text-muted2">Server secret: only on a server, never inside an app (optional)</span>';
+      if (A.secrets[a.client_id]) h += '<div class="flex flex-col gap-1"><div class="flex items-center gap-2"><code class="tnum break-all rounded-lg bg-panel2 px-2.5 py-1 text-[12px] text-ink">' + esc(A.secrets[a.client_id]) + "</code>" + copyBtn(A.secrets[a.client_id]) + '</div><span class="text-[11.5px] text-warn">Copy it now. It is not shown again.</span></div>';
+      else h += '<div class="flex items-center gap-2">' + (a.secret_key_prefix ? '<code class="tnum rounded-lg bg-panel2 px-2.5 py-1 text-[12px] text-muted">' + esc(a.secret_key_prefix) + "…</code>" : "") + '<button type="button" data-a="rotate" data-id="' + id + '" class="' + BTN + '">' + (a.secret_key_prefix ? (A.rotate === a.client_id ? "Confirm: the old secret stops working" : "Replace secret") : "Create server secret") + "</button></div>";
+      h += '</div><div class="flex flex-col gap-1"><span class="text-[11.5px] text-muted2">Google client ids, for Google sign-in in your app (one per line)</span><textarea data-a="google" data-id="' + id + '" class="' + INPUT.replace("py-2.5 text-[13.5px]", "py-2 text-[12.5px]") + ' min-h-[54px]" placeholder="1234-abc.apps.googleusercontent.com">' + esc(g) + '</textarea><button type="button" data-a="savegoogle" data-id="' + id + '" class="w-fit ' + BTN + '">' + (A.saved === a.client_id ? "Saved" : "Save Google client ids") + "</button></div>";
+      if (A.appErr[a.client_id]) h += '<p role="alert" class="text-[12px] text-down">' + esc(A.appErr[a.client_id]) + "</p>";
+      return h + "</div>";
+    };
+    var appsView = function () {
+      var h = '<div class="flex flex-col">';
+      if (A.apps == null) h += LOADING;
+      if (A.apps && A.apps.length) {
+        h += '<ul class="flex flex-col">';
+        A.apps.forEach(function (a) {
+          var n = a.connected_users || 0, id = esc(a.client_id);
+          h += '<li class="flex flex-col gap-2 border-b border-linesoft/60 px-[18px] py-3.5"><div class="flex items-center justify-between gap-3"><span class="text-[14.5px] font-semibold text-ink">' + esc(a.name) + '</span><span class="text-[12px] text-muted2">' + n + (n === 1 ? " user" : " users") + ' connected</span></div><div class="flex items-center gap-2"><code class="tnum truncate rounded-lg bg-panel2 px-2.5 py-1 text-[12px] text-ink3">' + id + "</code>" + copyBtn(a.client_id) + '</div><span class="break-all text-[12px] text-muted2">Returns to: ' + esc((a.redirect_uris || []).join(", ")) + "</span>" + appKeys(a) + '<div class="flex items-center justify-between gap-3"><span class="text-[11.5px] text-muted3">Registered ' + day(a.created_at) + (a.last_used_at ? " · last used " + day(a.last_used_at) : "") + "</span>" + (A.confirm === a.client_id ? '<button type="button" data-a="delete" data-id="' + id + '" class="rounded-full bg-down/15 px-3 py-1 text-[12px] font-semibold text-down">Delete and sign out its ' + n + (n === 1 ? " user" : " users") + "</button>" : '<button type="button" data-a="ask" data-id="' + id + '" class="' + BTN + '">Delete</button>') + "</div></li>";
+        });
+        h += "</ul>";
+      }
+      h += '<div class="flex flex-col gap-2.5 px-[18px] py-4"><span class="text-[13px] font-semibold text-ink">Register an app</span><input data-a="name" class="' + INPUT + '" placeholder="App name, shown to people when they sign in" maxlength="60" value="' + esc(A.name) + '"><input data-a="website" class="' + INPUT + '" placeholder="Website (optional), https://myapp.example" value="' + esc(A.website) + '"><textarea data-a="uris" class="' + INPUT + ' min-h-[70px]" placeholder="Return addresses, one per line&#10;https://myapp.example/callback&#10;http://localhost:3000/callback">' + esc(A.uris) + '</textarea><button type="button" data-a="create" ' + (A.busy || !A.name.trim() || !A.uris.trim() ? "disabled" : "") + ' class="w-fit rounded-control bg-ink px-4 py-2.5 text-[13.5px] font-semibold text-bg disabled:opacity-40">' + (A.busy ? "Registering…" : "Register app") + "</button>" + (A.err ? '<p role="alert" class="text-[12.5px] text-down">' + esc(A.err) + "</p>" : "") + '<p class="text-[12px] leading-relaxed text-muted3">You get a client id for Sign in with PSX Lens, and a publishable key so your app can create its own users with no PSX Lens login. Up to ' + A.max + " apps per account.</p></div></div>";
+      return h;
+    };
+    // Typing in the register form must not rebuild it (focus would be lost), so only the list parts repaint.
+    var appsPaint = function () {
+      var f = document.activeElement, tag = f && f.getAttribute && f.getAttribute("data-a"), pos = f && f.selectionStart;
+      ab.innerHTML = appsView();
+      if (tag === "name" || tag === "website" || tag === "uris" || tag === "google") {
+        var again = tag === "google" ? ab.querySelector('[data-a="google"][data-id="' + (f.getAttribute("data-id") || "") + '"]') : ab.querySelector('[data-a="' + tag + '"]');
+        if (again) { again.focus(); try { again.setSelectionRange(pos, pos); } catch (x) {} }
+      }
+    };
+    var appsLoad = function () { return call("myApps", {}).then(function (r) { A.apps = (r && r.data) || []; if (r && r.max) A.max = r.max; appsPaint(); }).catch(function () { A.apps = A.apps || []; appsPaint(); }); };
+    viewerP.then(function (ok) { if (ok) { appsPaint(); appsLoad(); } });
+    ab.addEventListener("input", function (e) {
+      var k = e.target.getAttribute("data-a"), id = e.target.getAttribute("data-id");
+      if (k === "name" || k === "website" || k === "uris") { A[k] = e.target.value; var c = ab.querySelector('[data-a="create"]'); if (c) c.disabled = A.busy || !A.name.trim() || !A.uris.trim(); }
+      else if (k === "google") { A.google[id] = e.target.value; A.saved = null; }
+    });
+    ab.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-a]"); if (!b) return;
+      var k = b.getAttribute("data-a"), id = b.getAttribute("data-id"), app = (A.apps || []).filter(function (x) { return x.client_id === id; })[0];
+      if (k === "ask") { A.confirm = id; appsPaint(); }
+      else if (k === "delete") call("deleteApp", { client_id: id }).then(function () { A.confirm = null; return appsLoad(); }).catch(function (x) { A.err = x.message || "Could not delete the app."; appsPaint(); });
+      else if (k === "create") {
+        A.err = ""; A.busy = true; appsPaint();
+        call("createApp", { name: A.name, website: A.website || undefined, redirect_uris: words(A.uris) }).then(function () { A.name = A.website = A.uris = ""; }).catch(function (x) { A.err = x.message || "Could not register the app."; }).then(function () { A.busy = false; return appsLoad(); });
+      } else if (k === "rotate") {
+        if (app && app.secret_key_prefix && A.rotate !== id) { A.rotate = id; appsPaint(); return; }
+        A.appErr[id] = "";
+        call("rotateAppSecret", { client_id: id }).then(function (r) { A.secrets[id] = r && r.data && r.data.secret_key || null; A.rotate = null; return appsLoad(); }).catch(function (x) { A.appErr[id] = x.message || "Could not create the secret."; appsPaint(); });
+      } else if (k === "savegoogle") {
+        A.appErr[id] = "";
+        call("setAppGoogleClients", { client_id: id, google_client_ids: words(A.google[id] != null ? A.google[id] : (app && app.google_client_ids || []).join("\n")) }).then(function () { A.saved = id; return appsLoad(); }).catch(function (x) { A.appErr[id] = x.message || "Could not save."; appsPaint(); });
+      }
+    });
+  }
+})();
+
+/* Chart hover: a crosshair and tooltip on line plots, a tooltip on bars and waffle squares. Every value is already formatted by the server. */
+(function () {
+  "use strict";
+  var tip = null;
+  function tipBox() {
+    if (!tip) { tip = document.createElement("div"); tip.style.maxWidth = "260px"; tip.className = "pointer-events-none fixed z-50 hidden min-w-[132px] rounded-control bg-ink px-3 py-2 text-[12px] leading-snug text-bg shadow-lg"; document.body.appendChild(tip); }
+    return tip;
+  }
+  function place(x, y, html) {
+    var t = tipBox(); t.innerHTML = html; t.classList.remove("hidden");
+    var w = t.offsetWidth, h = t.offsetHeight, left = x + 14, top = y - h - 10;
+    if (left + w > window.innerWidth - 8) left = x - w - 14;
+    if (top < 8) top = y + 16;
+    t.style.left = Math.max(8, left) + "px"; t.style.top = top + "px";
+  }
+  function hide() { if (tip) tip.classList.add("hidden"); }
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var cache = new WeakMap();
+  function plotData(box) { var d = cache.get(box); if (!d) { try { d = JSON.parse(box.getAttribute("data-plot")); } catch (e) { d = { p: [] }; } cache.set(box, d); } return d; }
+  function ensure(box) {
+    var x = box.querySelector("[data-xh]");
+    if (!x) {
+      x = document.createElement("span"); x.setAttribute("data-xh", ""); x.className = "pointer-events-none absolute inset-y-0 hidden w-px bg-ink/40"; box.appendChild(x);
+      var d = document.createElement("span"); d.setAttribute("data-dot", ""); d.className = "pointer-events-none absolute hidden h-[10px] w-[10px] -translate-x-1/2 -translate-y-1/2 rounded-full ring-2 ring-panel"; box.appendChild(d);
+    }
+    return [x, box.querySelector("[data-dot]")];
+  }
+  function move(e) {
+    var box = e.target.closest && e.target.closest("[data-plot]");
+    if (!box) return;
+    var d = plotData(box), n = d.p.length; if (!n) return;
+    var r = box.getBoundingClientRect(), f = Math.min(Math.max((e.clientX - r.left) / r.width, 0), 1), i = Math.round(f * (n - 1)), p = d.p[i], els = ensure(box);
+    els[0].style.left = p[3] + "%"; els[0].classList.remove("hidden");
+    els[1].style.left = p[3] + "%"; els[1].style.top = p[4] + "%"; els[1].style.background = d.c; els[1].classList.remove("hidden");
+    place(e.clientX, r.top + (p[4] / 100) * r.height,
+      '<div class="mb-1 opacity-70">' + esc(p[0]) + '</div><div class="flex items-center gap-2"><span class="h-0 w-3 border-t-2" style="border-color:' + esc(d.c) + '"></span><span class="tnum font-semibold">' + esc(p[1]) + '</span><span class="opacity-70">' + esc(d.n) + "</span></div>" +
+      (p[2] ? '<div class="flex items-center gap-2"><span class="h-0 w-3 border-t-2 border-dashed" style="border-color:currentColor"></span><span class="tnum font-semibold">' + esc(p[2]) + '</span><span class="opacity-70">' + esc(d.rn) + "</span></div>" : ""));
+  }
+  function leave(e) {
+    var box = e.target.closest && e.target.closest("[data-plot]");
+    if (!box) return;
+    box.querySelectorAll("[data-xh],[data-dot]").forEach(function (x) { x.classList.add("hidden"); });
+    hide();
+  }
+  document.addEventListener("pointermove", function (e) {
+    if (e.target.closest && e.target.closest("[data-plot]")) return move(e);
+    var t = e.target.closest && e.target.closest("[data-tip]");
+    if (t) { var parts = t.getAttribute("data-tip").split(" · "); place(e.clientX, e.clientY, parts.length > 1 ? '<div class="mb-1 opacity-70">' + esc(parts[0]) + '</div><div class="tnum font-semibold">' + esc(parts.slice(1).join(" · ")) + "</div>" : '<div class="tnum">' + esc(parts[0]) + "</div>"); }
+    else hide();
+  });
+  document.addEventListener("pointerdown", function (e) { if (e.target.closest && e.target.closest("[data-plot]")) move(e); });
+  document.addEventListener("pointerout", function (e) { if (e.target.closest && e.target.closest("[data-plot]") && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest("[data-plot]"))) leave(e); });
+  document.addEventListener("focusin", function (e) { var t = e.target.closest && e.target.closest("[data-tip]"); if (t) { var r = t.getBoundingClientRect(); place(r.left + r.width / 2, r.top, esc(t.getAttribute("data-tip"))); } });
+  document.addEventListener("focusout", hide);
 })();

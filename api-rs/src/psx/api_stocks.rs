@@ -207,7 +207,8 @@ fn company_of(sym: &str) -> Option<Doc> {
 }
 
 fn by_symbol(table: &str, sym: &str) -> Vec<Doc> {
-    store::prefix(table, &format!("{sym}|"))
+    // Price bars read in date (key) order; every other per-symbol list in the order PSX Lens recorded the rows.
+    if table == "daily_prices" { store::prefix(table, &format!("{sym}|")) } else { store::prefix_ordered(table, &format!("{sym}|")) }
 }
 
 fn bars_of(sym: &str) -> Vec<Doc> {
@@ -715,7 +716,7 @@ fn mover_json(r: &Value) -> Map<String, Value> {
 }
 
 fn freshness_rows() -> Vec<Value> {
-    store::all("dataset_freshness").iter().filter(|r| !text(r, "dataset").unwrap_or("").starts_with("discover")).map(|r| (**r).clone()).collect()
+    store::all_ordered("dataset_freshness").iter().filter(|r| !text(r, "dataset").unwrap_or("").starts_with("discover")).map(|r| (**r).clone()).collect()
 }
 
 /// The whole market board in one call: indices, breadth, movers, sector tone, session and freshness.
@@ -881,7 +882,8 @@ fn build_board(limit: usize) -> R {
     let today_pkt = today();
     let session = {
         let is_today = latest_session.as_deref() == Some(today_pkt.as_str());
-        let long = latest_session.as_deref().map(explain::long_date);
+        // The board has always shown "Friday, 4 December 2026" (a comma after the weekday), unlike the explainer texts.
+        let long = latest_session.as_deref().map(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").map(|x| x.format("%A, %-d %B %Y").to_string()).unwrap_or_else(|_| d.to_string()));
         let short = latest_session.as_deref().map(fmt_day);
         let label = if is_today { "Today".to_string() } else { short.as_ref().map(|s| format!("Last session, {s}")).unwrap_or_else(|| "Last session".into()) };
         json!({"date": latest_session, "is_today": is_today, "label": label, "date_long": long, "date_short": short})
@@ -969,7 +971,7 @@ pub fn search_symbols(q: &str, limit: Option<f64>) -> R {
 /// Every index with its latest level.
 pub fn list_indices() -> R {
     let mut out: Vec<Value> = Vec::new();
-    for idx in store::all("market_indices") {
+    for idx in store::all_ordered("market_indices") {
         let Some(id) = text(&idx, "index_id") else { continue };
         if let Some(latest) = latest_index_quote(id) {
             let mut m = latest.as_object().cloned().unwrap_or_default();
@@ -2446,7 +2448,7 @@ fn packet_for(symbol: &str, sections: &[String], ann_limit: usize) -> Option<Val
 
 /// Newest first.
 fn recent_announcements(symbol: &str, n: usize) -> Vec<Doc> {
-    let mut a: Vec<Doc> = store::all("announcements").into_iter().filter(|x| text(x, "symbol") == Some(symbol)).collect();
+    let mut a: Vec<Doc> = store::prefix_ordered("announcements", &format!("{symbol}|")).into_iter().filter(|x| text(x, "symbol") == Some(symbol)).collect();
     a.sort_by(|x, y| text(x, "announcement_date").unwrap_or("").cmp(text(y, "announcement_date").unwrap_or("")));
     a.reverse();
     a.truncate(n);

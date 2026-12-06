@@ -341,7 +341,7 @@ pub fn market_snapshot() -> Res {
             value_known += 1;
         }
     }
-    let freshness: Vec<Value> = store::all("dataset_freshness")
+    let freshness: Vec<Value> = store::all_ordered("dataset_freshness")
         .iter()
         .filter(|r| !text(r, "dataset").unwrap_or("").starts_with("discover"))
         .map(|r| stripped(r))
@@ -847,7 +847,7 @@ pub fn get_financials(symbol: &str) -> Res {
     let Some(sym) = render::normalize_symbol(symbol) else {
         return Err(err(ApiErrorCode::InvalidSymbol, &format!("invalid symbol {symbol}"), Some(symbol)));
     };
-    let rows = store::prefix("financials", &format!("{sym}|"));
+    let rows = store::prefix_ordered("financials", &format!("{sym}|"));
     // Oldest first within each kind: annual by year, quarters by year then quarter.
     let key = |r: &Value| -> f64 {
         let p = text(r, "period_label").or(text(r, "period")).unwrap_or("");
@@ -891,7 +891,8 @@ pub fn get_dividends(symbol: &str) -> Res {
     let y_raw = metrics::dividend_yield(quote.as_ref().and_then(|q| num(q, "price")), trailing);
     let yield_pct = y_raw.map(|y| js_round(y * 10000.0) / 100.0);
     let (avg, growth, consistency, years_covered) = metrics::five_year_dps_stats(&rows, &as_of);
-    let history: Vec<Value> = rows.iter().map(|r| dividend_json(r)).collect();
+    // Listed as PSX Lens did: in the order the payouts were recorded.
+    let history: Vec<Value> = store::prefix_ordered("dividends", &format!("{sym}|")).iter().map(|r| dividend_json(r)).collect();
     let fy = metrics::five_year_history(&rows);
     Ok(json!({
         "symbol": sym,
@@ -1134,9 +1135,9 @@ pub fn list_announcements(symbol: Option<&str>, limit: Option<f64>, cursor: Opti
             let Some(sym) = render::normalize_symbol(s) else {
                 return Err(err(ApiErrorCode::InvalidSymbol, &format!("invalid symbol {s}"), Some(s)));
             };
-            (newest_first(store::prefix("announcements", &format!("{sym}|")), "announcement_date"), Some(sym))
+            (newest_first(store::prefix_ordered("announcements", &format!("{sym}|")), "announcement_date"), Some(sym))
         }
-        None => (newest_first(store::all("announcements"), "announcement_date"), None),
+        None => (newest_first(store::all_ordered("announcements"), "announcement_date"), None),
     };
     let page: Vec<Value> = rows.iter().take(offset + limit).skip(offset).map(|r| announcement_json(&stripped(r))).collect();
     let mut out = Map::new();
@@ -1155,10 +1156,10 @@ pub fn list_news(limit: Option<f64>, symbol: Option<&str>) -> Res {
     let limit = clamp(limit, 50.0, 1.0, 500.0);
     let rows: Vec<Arc<Value>> = match non_empty(symbol) {
         Some(s) => match render::normalize_symbol(s) {
-            Some(sym) => newest_first(store::all("news").into_iter().filter(|n| text(n, "symbol") == Some(sym.as_str())).collect(), "published"),
+            Some(sym) => newest_first(store::all_ordered("news").into_iter().filter(|n| text(n, "symbol") == Some(sym.as_str())).collect(), "published"),
             None => vec![],
         },
-        None => newest_first(store::all("news"), "published"),
+        None => newest_first(store::all_ordered("news"), "published"),
     };
     Ok(json!({"data": rows.iter().take(limit).map(|r| stripped(r)).collect::<Vec<_>>()}))
 }
@@ -1168,7 +1169,7 @@ pub fn list_news(limit: Option<f64>, symbol: Option<&str>) -> Res {
 // ---------------------------------------------------------------------------
 
 pub fn list_sectors() -> Res {
-    let rows = store::all("sectors");
+    let rows = store::all_ordered("sectors");
     if !rows.is_empty() {
         let data: Vec<Value> = rows.iter().map(|r| json!({"id": g(r, "slug"), "name": g(r, "name")})).collect();
         return Ok(json!({"data": data}));
@@ -1251,7 +1252,7 @@ pub fn get_peers(id: &str) -> Res {
         let sym = text(c, "symbol").unwrap_or("");
         let q = quote_with_status(sym);
         let divs = store::prefix("dividends", &format!("{sym}|"));
-        let fins = store::prefix("financials", &format!("{sym}|"));
+        let fins = store::prefix_ordered("financials", &format!("{sym}|"));
         let ratios = metrics::compute_ratios_json(c, q.as_ref(), &divs, &fins);
         let price = q.as_ref().and_then(|q| num(q, "price"));
         out.push(json!({

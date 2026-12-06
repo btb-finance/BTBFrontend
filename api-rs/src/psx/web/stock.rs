@@ -27,7 +27,7 @@ fn section_head(title: &str, tag: &str, q: &str) -> String {
     )
 }
 
-fn panel(title: &str, hint: &str, inner: &str) -> String {
+pub(super) fn panel(title: &str, hint: &str, inner: &str) -> String {
     format!(
         r#"<section class="overflow-hidden rounded-xl bg-panel"><header class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 pb-2 pt-4 sm:gap-y-2 sm:px-5 sm:pb-3 sm:pt-5"><h2 class="text-[16px] font-semibold tracking-[-0.02em] text-ink">{}</h2>{}</header>{inner}</section>"#,
         esc(title),
@@ -68,7 +68,9 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
     let range = q.get("range").map(String::as_str).filter(|r| ["1M", "3M", "6M", "YTD", "1Y", "5Y"].contains(r)).unwrap_or("1Y").to_string();
     let sp = format!("/v1/stocks/{symbol}");
     let pp = format!("/v1/prices/{symbol}?range={range}&limit=2000");
-    let (sr, pr) = tokio::join!(fetch(&sp, 60), fetch(&pp, 60));
+    let tp = format!("/v1/stocks/{symbol}/technicals");
+    let lp = format!("/v1/prices/{symbol}?range=5Y&limit=2000");
+    let (sr, pr, tr, lr) = tokio::join!(fetch(&sp, 60), fetch(&pp, 60), fetch(&tp, 300), fetch(&lp, 300));
     let empty = Value::Null;
     let r: &Value = sr.as_ref().map(|s| body(s)).unwrap_or(&empty);
     let d = r.at("derived");
@@ -164,12 +166,15 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
         b.push_str(&format!(r#"<a href="/stocks/{}?range={rg}" class="inline-flex h-[32px] items-center rounded-[9px] px-2.5 text-[12.5px] font-semibold {}">{rg}</a>"#, esc(&symbol), if rg == range { "bg-bg text-ink shadow-sm" } else { "text-muted hover:text-ink" }));
     }
     let wc = pr.as_ref().and_then(|p| p.at("window").at("change_pct").f());
-    b.push_str(&format!(r#"</div>{}</div>{}"#, wc.map(|c| format!(r#"<span class="tnum text-[13px] font-semibold {}">{} over {range}</span>"#, tone(Some(c)), pct(Some(c)))).unwrap_or_default(), super::boards::sparkline(&bars, "h-[200px] w-full sm:h-[300px]")));
+    b.push_str(&format!(r#"</div>{}</div>{}"#, wc.map(|c| format!(r#"<span class="tnum text-[13px] font-semibold {}">{} over {range}</span>"#, tone(Some(c)), pct(Some(c)))).unwrap_or_default(), price_chart(pr.as_deref(), lr.as_deref())));
     let (lo, hi) = (d.at("week_52").at("low").f(), d.at("week_52").at("high").f());
     if lo.is_some() && hi.is_some() {
         b.push_str(&format!(r#"<div class="flex flex-col gap-1.5"><div class="flex justify-between text-[12px] text-muted2"><span>52-week low Rs {}</span><span>52-week high Rs {}</span></div><span class="block h-[6px] rounded-full bg-panel2"><span class="block h-[6px] rounded-full bg-accent" style="width:{:.0}%"></span></span></div>"#, price(lo), price(hi), d.at("week_52").at("position_pct").f().unwrap_or(0.0).clamp(0.0, 100.0)));
     }
     b.push_str("</section>");
+    if let Some(l) = &lr {
+        b.push_str(&super::charts::stock_charts(&symbol, &super::charts::parse_bars(l)));
+    }
 
     // key figures
     let yield_pct = div.at("trailing_yield_pct").f().or(as_pct(ratios.at("dividend_yield").f()));
@@ -230,6 +235,11 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
             t.push_str(&format!(r#"<p class="tnum border-t border-linesoft px-4 py-2.5 text-[12px] text-muted3">Sector median P/E {:.2}&times; across {} companies</p>"#, rel.at("sector_median_pe").f().unwrap_or(0.0), n0(rel.at("peers_in_median"))));
         }
         b.push_str(&panel("Peer comparison", &if sector_name.is_empty() { String::new() } else { format!("sector \u{2014} {sector_name}") }, &t));
+    }
+
+    // technicals
+    if let Some(t) = &tr {
+        b.push_str(&super::technicals::panel(body(t)));
     }
 
     // financials
@@ -303,10 +313,39 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
     ld_graph.push(serde_json::json!({"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Market", "item": format!("{SITE}/")}, {"@type": "ListItem", "position": 2, "name": symbol, "item": format!("{SITE}/stocks/{symbol}")}]}));
     let mut p = Page::new(&titled(&title), &desc, &format!("/stocks/{symbol}"), "/screener", b);
     p.og_title = Some(format!("{title} | PSX Lens"));
+    p.og_image = Some(format!("/stocks/{symbol}/opengraph-image.png"));
     p.head = json_ld(&serde_json::json!({"@context": "https://schema.org", "@graph": ld_graph}));
     p.noindex = price_v.is_none();
     p.ttl = 120;
     serve(p).await
+}
+
+/// The price line for the chosen range, with its 50-day average (worked out over the long history so it is warm at the left edge).
+fn price_chart(window: Option<&Value>, long: Option<&Value>) -> String {
+    use super::charts::{Area, Unit, area_plot, parse_bars, sma};
+    let wb = window.map(parse_bars).unwrap_or_default();
+    if wb.len() < 2 {
+        return r#"<div class="flex h-[200px] items-center justify-center rounded-hero bg-panel2 text-[13px] text-muted2 sm:h-[280px]">No price history in this window</div>"#.to_string();
+    }
+    let lb = long.map(parse_bars).unwrap_or_default();
+    let ma: HashMap<&str, f64> = {
+        let closes: Vec<f64> = lb.iter().map(|b| b.close).collect();
+        sma(&closes, 50).into_iter().enumerate().filter_map(|(i, v)| Some((lb[i].date.as_str(), v?))).collect()
+    };
+    let reference: Vec<Option<f64>> = wb.iter().map(|b| ma.get(b.date.as_str()).copied()).collect();
+    let has_ma = reference.iter().any(|v| v.is_some());
+    area_plot(&Area {
+        dates: wb.iter().map(|b| b.date.as_str()).collect(),
+        vals: wb.iter().map(|b| b.close).collect(),
+        reference: has_ma.then_some(reference),
+        ref_name: "50-day average",
+        name: "Close",
+        unit: Unit::Rs,
+        baseline: None,
+        color: "var(--color-accent)",
+        height: 280,
+        fill_to_baseline: false,
+    })
 }
 
 fn n0(v: &Value) -> String {
