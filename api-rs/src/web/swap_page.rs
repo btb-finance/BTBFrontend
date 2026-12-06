@@ -129,11 +129,14 @@ pub async fn swap_page(Query(qm): Q) -> Response {
 }
 
 /// `/swap/tokens`: what the connected wallet holds, from the same cached read the portfolio uses.
-pub async fn swap_tokens(State(app): State<App>, h: HeaderMap) -> Response {
+pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    // `otherThan=base&minUsd=0.05`: only tokens on other chains worth at least that much (the bring funds list).
+    let other = q(&qm, "otherThan").to_lowercase();
+    let min_usd: f64 = q(&qm, "minUsd").parse().unwrap_or(0.0);
     let json_resp = |state: &str, tokens: Vec<Value>| (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], json!({ "state": state, "tokens": tokens }).to_string()).into_response();
     let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return json_resp("none", vec![]) };
     let pick = |v: &Value, bal: &str| -> Vec<Value> {
-        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "usd": t["usd"] })).collect();
+        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "usd": t["usd"] })).collect();
         out.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
         out
     };

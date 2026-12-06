@@ -68,6 +68,28 @@ async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     }))
 }
 
+/// One bound of a custom range moved by `dir` percent (a stepper press); the range stays valid (min below max).
+fn nudged(lo: f64, hi: f64, min_side: bool, dir: i32) -> (f64, f64) {
+    let f = 1.0 + dir.clamp(-1, 1) as f64 * 0.01;
+    let (nlo, nhi) = if min_side { (lo * f, hi) } else { (lo, hi * f) };
+    if nhi > nlo { (nlo, nhi) } else { (lo, hi) }
+}
+
+/// Where the range band and the current price sit on the strip, in percent of its width: (left, width, mark).
+/// The strip is logarithmic and shows the range with room on both sides (a full range is shown against 8 times the price).
+fn band(low: Option<f64>, high: Option<f64>, p: f64) -> (f64, f64, f64) {
+    let both = low.zip(high).filter(|(l, h)| *l > 0.0 && *h > 0.0);
+    let w = both.map(|(l, h)| (h / l).ln()).unwrap_or_else(|| 8f64.ln());
+    let (l0, h0) = match both {
+        Some((l, h)) => (l.min(p).ln() - w, h.max(p).ln() + w),
+        None => (p.ln() - w, p.ln() + w),
+    };
+    let x = |v: f64| ((v.ln() - l0) / (h0 - l0) * 100.0).clamp(0.0, 100.0);
+    let bl = low.map(|l| x(l)).unwrap_or(0.0);
+    let bh = high.map(|h| x(h)).unwrap_or(100.0);
+    (bl, (bh - bl).max(1.0), x(p))
+}
+
 fn fnum(qm: &HashMap<String, String>, k: &str) -> Option<f64> {
     qm.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|x| x.is_finite() && *x > 0.0)
 }
@@ -78,13 +100,21 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let pool = q(&qm, "pool").to_string();
     let side: usize = if q(&qm, "side") == "1" { 1 } else { 0 };
     let amount = fnum(&qm, "amount").unwrap_or(0.0);
-    let custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")).filter(|(lo, hi)| hi > lo) } else { None };
+    let mut custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")).filter(|(lo, hi)| hi > lo) } else { None };
     let range: f64 = if q(&qm, "range") == "full" { 0.0 } else { q(&qm, "range").parse().unwrap_or(5.0) };
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
     let price = match live_price(&app, &pool).await {
         Ok(p) => p,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };
+    // A stepper press (`nudge=min|max`, `dir=1|-1`) moves one bound by 1 percent; the other starts from the range shown.
+    let nudge = q(&qm, "nudge");
+    if nudge == "min" || nudge == "max" {
+        let p0 = price["price1Per0"].as_f64().unwrap_or(0.0);
+        let (lo, hi) = custom.or_else(|| (range > 0.0).then(|| (p0 * (1.0 - range / 100.0), p0 * (1.0 + range / 100.0)))).or_else(|| fnum(&qm, "min").zip(fnum(&qm, "max"))).unwrap_or((p0 * 0.95, p0 * 1.05));
+        let (lo, hi) = nudged(lo, hi, nudge == "min", q(&qm, "dir").parse().unwrap_or(0));
+        custom = Some((lo, hi));
+    }
     let chain = s(&price, "chain").to_string();
     let syms = [s(&price["token0"], "symbol").to_string(), s(&price["token1"], "symbol").to_string()];
     let token = syms[side].clone();
@@ -168,6 +198,15 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
         }
         Err(e) => out["buildError"] = json!(e),
     }
+    let amounts_usd: Vec<f64> = (0..2).map(|i| if probe { 0.0 } else { built.as_ref().ok().map(|b| num(&b["deposit"][&syms[i]]["amount"]) * usd[i]).unwrap_or(0.0) }).collect();
+    let (band_left, band_width, mark) = band(low, high, p);
+    let apr = rows.get(idx).and_then(|x| x["feeAprPct"].as_f64());
+    out["view"] = json!({
+        "minDistancePct": low.map(|l| (l / p - 1.0) * 100.0), "maxDistancePct": high.map(|h| (h / p - 1.0) * 100.0),
+        "bandLeftPct": band_left, "bandWidthPct": band_width, "markPct": mark,
+        "depositUsd": dep_usd.unwrap_or(0.0), "amountsUsd": amounts_usd,
+        "earn": apr.map(|a| json!({ "dayUsd": usd_in * a / 100.0 / 365.0, "monthUsd": usd_in * a / 100.0 / 12.0, "yearUsd": usd_in * a / 100.0 })),
+    });
     reply(StatusCode::OK, out)
 }
 
@@ -291,7 +330,7 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:10px;f
 
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool;
-var st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0;
+var nudge='',wasN=false,st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0;
 var cw=function(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};
 var px=function(x){x=+x;if(!isFinite(x))return '-';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(5)))};
 var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(6)))};
@@ -300,28 +339,27 @@ var pc=function(x){x=+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString(
 function say(t,c){var m=$('al-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,dis){var b=$('al-go');b.textContent=t;b.disabled=!!dis}
 function rangeQ(){return st.mode==='custom'&&parseFloat(st.min)>0&&parseFloat(st.max)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(st.max):'&range='+enc(st.range)}
-function qs(){return 'pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+rangeQ()}
+function qs(){var n=nudge?'&nudge='+nudge:'';wasN=!!nudge;nudge='';return n+'&pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+rangeQ()}
 function paint(){var P=plan;if(!P)return;var s0=P.syms[0],s1=P.syms[1],rg=P.range;
  $('al-now').textContent='Now '+px(P.price1Per0);$('al-unit').textContent=s1+' per '+s0;
  $('al-lo').textContent=rg.low==null?'0':px(rg.low);$('al-hi').textContent=rg.high==null?'no limit':px(rg.high);
- var p=P.price1Per0,w=(rg.low&&rg.high)?Math.log(rg.high/rg.low):Math.log(8),L=(rg.low&&rg.high)?Math.log(Math.min(rg.low,p))-w:Math.log(p)-w,H=(rg.low&&rg.high)?Math.log(Math.max(rg.high,p))+w:Math.log(p)+w,X=function(v){return Math.max(0,Math.min(100,(Math.log(v)-L)/(H-L)*100))};
- var bl=rg.low==null?0:X(rg.low),bh=rg.high==null?100:X(rg.high);$('al-band').style.left=bl+'%';$('al-band').style.width=Math.max(1,bh-bl)+'%';$('al-mark').style.left=X(p)+'%';
+ var V=P.view;$('al-band').style.left=V.bandLeftPct+'%';$('al-band').style.width=V.bandWidthPct+'%';$('al-mark').style.left=V.markPct+'%';
  var stt=$('al-state');stt.textContent=rg.full?'Full range':rg.inRange===false?'Out of range':'In range';stt.className='st '+(rg.inRange===false?'out':'in');
  if(document.activeElement!==$('al-min')&&document.activeElement!==$('al-max')){if(st.mode==='range'){$('al-min').value=rg.low==null?'0':px(rg.low).replace(/,/g,'');$('al-max').value=rg.high==null?'':px(rg.high).replace(/,/g,'');if(rg.high==null)$('al-max').value='∞'}}
- $('al-mind').textContent=rg.low==null?'':pc((rg.low/p-1)*100).replace(/^(\d)/,'+$1');$('al-maxd').textContent=rg.high==null?'':pc((rg.high/p-1)*100).replace(/^(\d)/,'+$1');
+ $('al-mind').textContent=V.minDistancePct==null?'':pc(V.minDistancePct).replace(/^(\d)/,'+$1');$('al-maxd').textContent=V.maxDistancePct==null?'':pc(V.maxDistancePct).replace(/^(\d)/,'+$1');
  var chips=r.querySelectorAll('.alr');for(var i=0;i<chips.length;i++){var pp=P.presets[i];chips[i].querySelector('i').textContent=pp&&pp.feeAprPct!=null?pc(pp.feeAprPct):'';chips[i].classList.toggle('on',st.mode==='range'&&chips[i].dataset.r===st.range)}
  for(var k=0;k<2;k++){var other=k!==st.side||!st.amt[st.side];var d=P.deposit;
   if(k!==st.side){$('al-amt'+k).value=d&&d[P.syms[k]]&&parseFloat(st.amt[st.side])>0?amt(d[P.syms[k]].amount).replace(/,/g,''):''}
-  var a=parseFloat($('al-amt'+k).value)||0;$('al-usd'+k).textContent=a>0&&P.usd[k]?usd(a*P.usd[k]):'';
+  $('al-usd'+k).textContent=V.amountsUsd[k]>0?usd(V.amountsUsd[k]):'';
   var bal=P.balances&&P.balances[P.syms[k]];$('al-bal'+k).innerHTML=(cw()&&bal!=null)?'Balance '+amt(bal)+' <a data-max="'+k+'">Max</a>':''}
- var dep=P.deposit,tot=0;if(dep&&parseFloat(st.amt[st.side])>0){for(var j=0;j<2;j++)tot+=parseFloat(dep[P.syms[j]].amount)*(P.usd[j]||0)}$('al-total').textContent=tot>0?usd(tot):'';
- var sim=P.sim||{},U=P.simAmountUsd,apr=sim.feeAprPct;$('al-aprh').textContent=apr!=null?(tot>0?'on '+usd(U)+' · ':'')+pc(apr)+' APR':'';
+ var tot=V.depositUsd;$('al-total').textContent=tot>0?usd(tot):'';
+ var sim=P.sim||{},U=P.simAmountUsd,apr=sim.feeAprPct,E=V.earn||{};$('al-aprh').textContent=apr!=null?(tot>0?'on '+usd(U)+' · ':'')+pc(apr)+' APR':'';
  $('al-simrow').style.display=tot>0?'none':'flex';
- $('al-earn').innerHTML=apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(U*apr/100/365)+'</b></div><div><span>Month</span><b>'+usd(U*apr/100/12)+'</b></div><div><span>Year</span><b>'+usd(U*apr/100)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
+ $('al-earn').innerHTML=apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
  var z=P.zap;$('al-zap').textContent=z?('You hold no '+z.to+'. Swaps '+amt(z.swapAmount)+' '+z.from+' for '+z.to+' first, then adds both.'):'';
  var has=parseFloat(st.amt[st.side])>0;
  if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short)go('Not enough '+P.short.symbol,true),say('You hold '+amt(P.short.have)+' '+P.short.symbol+'.','err');else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}
-async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;paint()}catch(e){}}
+async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;if(wasN&&j.range.low!=null&&j.range.high!=null){st.min=String(j.range.low);st.max=String(j.range.high);$('al-min').value=px(j.range.low).replace(/,/g,'');$('al-max').value=px(j.range.high).replace(/,/g,'')}paint()}catch(e){}}
 function later(){clearTimeout(timer);timer=setTimeout(load,300)}
 function onAmt(k){return function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(e.target.value!==v)e.target.value=v;st.side=k;st.amt[k]=v;st.amt[1-k]='';if(!v)$('al-amt'+(1-k)).value='';later();if(plan)paint()}}
 $('al-amt0').addEventListener('input',onAmt(0));$('al-amt1').addEventListener('input',onAmt(1));
@@ -329,7 +367,7 @@ function custom(){st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.
 $('al-min').addEventListener('input',custom);$('al-max').addEventListener('input',custom);
 r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)return;
  if(b.classList.contains('alr')){st.mode='range';st.range=b.dataset.r;load()}
- else if(b.classList.contains('stp')){var id=b.dataset.n,el=$('al-'+id),v=parseFloat(el.value.replace(/,/g,''));if(!(v>0))return;var nv=v*(1+parseInt(b.dataset.d,10)*0.01);el.value=px(nv).replace(/,/g,'');var o=$('al-'+(id==='min'?'max':'min'));var ov=parseFloat(o.value.replace(/,/g,''));if(!(ov>0)&&plan){o.value=px(id==='min'?plan.range.high:plan.range.low).replace(/,/g,'')}custom()}
+ else if(b.classList.contains('stp')){nudge=b.dataset.n+'&dir='+b.dataset.d;st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');load()}
  else if(b.dataset.u){st.usd=b.dataset.u;var cs=r.querySelectorAll('.simchips button');for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);load()}
  else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=plan.balances&&plan.balances[plan.syms[k]];if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);load()}}});
 async function add(){if(busy)return;busy=true;var done=false;say('');
@@ -356,7 +394,7 @@ function ready(){var a=parseFloat($('bg-amt').value);go(sel&&a>0?'Bridge to '+cn
 function close(){$('bg').hidden=true}
 $('al-bring').addEventListener('click',async function(){if(!document.cookie.match(/btb_wallet=/)){var w=$('walletbtn');if(w)w.click();return}
  $('bg').hidden=false;$('bg-form').hidden=true;$('bg-list').innerHTML='<div class="ph2">Your tokens on other chains</div><div class="skel" style="height:58px;margin:8px"></div><div class="skel" style="height:58px;margin:8px"></div>';
- try{var x=await fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=(j.tokens||[]).filter(function(t){return String(t.chain).toLowerCase()!==CH&&(t.usd||0)>=0.05}).sort(function(a,b){return (b.usd||0)-(a.usd||0)});
+ try{var x=await fetch('/swap/tokens?otherThan='+enc(CH)+'&minUsd=0.05',{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
   $('bg-list').innerHTML='<div class="ph2">Your tokens on other chains</div>'+(list.length?list.map(function(t,i){return '<button type="button" class="bgrow" data-i="'+i+'"><span><b>'+esc(t.symbol)+'</b><i>'+esc(cn(t.chain))+'</i></span><span class="tr"><b>'+esc(amt(t.balance))+'</b><i>'+usd(t.usd)+'</i></span></button>'}).join(''):'<div class="muted" style="padding:16px">'+(j.state==='ready'?'No tokens found on other chains.':'Still reading your wallet. Try again in a moment.')+'</div>');
   $('bg-list')._l=list}catch(e){$('bg-list').innerHTML='<div class="muted" style="padding:16px">Could not load your tokens.</div>'}});
 $('bg-x').addEventListener('click',close);$('bg').addEventListener('click',function(e){if(e.target===$('bg'))close()});
@@ -372,3 +410,19 @@ $('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=t
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)ready()}})})();
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn band_and_nudge() {
+        let (l, w, m) = band(Some(95.0), Some(105.0), 100.0);
+        assert!(l > 0.0 && l < 50.0 && w > 1.0 && (m - 50.0).abs() < 5.0 && l + w < 100.0);
+        let (l2, w2, m2) = band(None, None, 100.0);
+        assert_eq!((l2, w2.round() as i32, m2.round() as i32), (0.0, 100, 50));
+        let (nlo, nhi) = nudged(95.0, 105.0, true, 1);
+        assert!((nlo - 95.95).abs() < 1e-9 && nhi == 105.0);
+        assert_eq!(nudged(100.0, 100.5, true, 1), (100.0, 100.5));
+    }
+}
