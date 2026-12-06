@@ -5,7 +5,7 @@
 //!   wallet's token balances answer first (with a note that positions are still loading), and the full read is
 //!   ready for the next call.
 //! - Older than an hour: the last read answers at once and a new one runs in the background.
-//! - Wallets asked about in the last day are kept fresh in the background, hourly; others are not read at all.
+//! - Wallets asked about in the last week are kept fresh in the background, hourly; others are not read at all.
 //! - fresh: true asks for a read sooner than hourly: that is the paid fast refresh.
 
 use serde_json::{json, Map, Value};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 pub const TOOLS: &[&str] = &["wallet_overview", "wallet_portfolio", "wallet_positions", "wallet_tokens"];
 const FREE_EVERY: Duration = Duration::from_secs(3600);
-const KEEP_WARM_FOR: Duration = Duration::from_secs(24 * 3600);
+const KEEP_WARM_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 const FIRST_WAIT: Duration = Duration::from_secs(8);
 
 struct Entry {
@@ -149,7 +149,63 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
     crate::run_tool_now(app, tool, &clean).await
 }
 
-/// Keeps wallets asked about in the last day fresh, hourly, in the background.
+/// After a wallet transacts: its cached reads count as old, so the next look answers at once and starts a fresh read.
+pub fn mark_stale(wallet: &str) {
+    let w = wallet.to_lowercase();
+    let mut s = S.lock().unwrap();
+    for (k, e) in s.done.iter_mut() {
+        if k.contains(&w) {
+            if let Some(old) = Instant::now().checked_sub(FREE_EVERY + Duration::from_secs(1)) {
+                e.at = old;
+            }
+        }
+    }
+}
+
+/// What the cache has for a read right now.
+pub enum Peek {
+    /// The full read (possibly an hour old; a newer one is started in the background when it is).
+    Ready(Value),
+    /// Only the token balances are in so far (the full read is running).
+    Partial(Value),
+    /// Nothing yet; the reads have been started.
+    Loading,
+}
+
+/// Like `get` but never waits: for pages that answer at once and fill in as the reads finish.
+pub fn peek(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Peek {
+    let k = key(tool, args);
+    let mut clean = args.clone();
+    clean.remove("fresh");
+    let cached = {
+        let mut s = S.lock().unwrap();
+        s.seen.insert(k.clone(), (tool.to_string(), clean.clone(), Instant::now()));
+        s.done.get(&k).map(|e| (e.at, e.utc, e.value.clone()))
+    };
+    if let Some((at, utc, v)) = cached {
+        let stale = at.elapsed() >= FREE_EVERY;
+        if stale {
+            start(app.clone(), tool.to_string(), clean, k);
+        }
+        return Peek::Ready(annotate(v, at, utc, stale, false));
+    }
+    start(app.clone(), tool.to_string(), clean.clone(), k);
+    let wallet = clean.get("wallet").and_then(|w| w.as_str()).unwrap_or("").to_string();
+    if tool != "wallet_tokens" && wallet.starts_with("0x") {
+        let mut qa = Map::new();
+        qa.insert("wallet".into(), json!(wallet));
+        qa.insert("_mainChains".into(), json!(true));
+        let qk = key("wallet_tokens", &qa);
+        let quick = S.lock().unwrap().done.get(&qk).map(|e| e.value.clone());
+        match quick {
+            Some(v) => return Peek::Partial(v),
+            None => start(app.clone(), "wallet_tokens".into(), qa, qk),
+        }
+    }
+    Peek::Loading
+}
+
+/// Keeps wallets asked about in the last week fresh, hourly, in the background.
 pub fn keep_warm(app: crate::App) {
     tokio::spawn(async move {
         loop {

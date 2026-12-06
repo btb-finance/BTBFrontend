@@ -16,9 +16,16 @@ use std::time::Instant;
 
 type Q = Query<HashMap<String, String>>;
 
+mod portfolio_page;
+mod swap_page;
+mod mine_page;
+
 pub fn routes(r: Router<App>) -> Router<App> {
     // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
     r.route("/", get(root_get).post(crate::mcp))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/sw.js", get(service_worker))
+        .route("/offline", get(offline))
         .route("/logo.png", get(|| async { png(LOGO_192) }))
         .route("/favicon.png", get(|| async { png(LOGO_192) }))
         .route("/favicon.ico", get(|| async { png(LOGO_192) }))
@@ -34,11 +41,29 @@ pub fn routes(r: Router<App>) -> Router<App> {
         // Links from the first version: sign links keep working, the old app pages go to the data pages.
         .route("/s", get(|| async { page_only(sign_redirect()) }))
         .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect(&format!("/sign/{t}")) }))
-        .route("/portfolio", get(|| async { redirect("/data#wallets") }))
-        .route("/portfolio/{w}", get(|| async { redirect("/data#wallets") }))
+        .route("/portfolio", get(portfolio_page::entry))
+        .route("/notifications", get(portfolio_page::notifications))
+        .route("/portfolio/demo", get(portfolio_page::demo))
+        .route("/portfolio/{w}", get(portfolio_page::wallet_page))
+        .route("/portfolio/{w}/data", get(portfolio_page::wallet_data))
+        .route("/portfolio/{w}/do", get(portfolio_page::do_action))
         .route("/pools", get(pools_page))
         .route("/pools/{chain}/{id}", get(pool_page))
+        .route("/mine", get(mine_page::mine))
+        .route("/mine/data", get(mine_page::mine_data))
+        .route("/swap", get(swap_page::swap_page))
+        .route("/swap/bridge", get(swap_page::bridge_page))
+        .route("/swap/go", get(swap_page::swap_go))
+        .route("/swap/quote", get(swap_page::swap_quote))
+        .route("/swap/build", get(swap_page::swap_build))
+        .route("/swap/done", get(swap_page::swap_done))
+        .route("/swap/tokens", get(swap_page::swap_tokens))
+        .route("/swap/find", get(swap_page::swap_find))
+        .route("/swap/catalog", get(swap_page::swap_catalog))
+        .route("/swap/bridge/quote", get(swap_page::bridge_quote))
         .route("/dexes", get(dexes_page))
+        .route("/dexes/apr", get(|| async { redirect("/dexes") }))
+        .route("/dexes/bridge", get(|| async { redirect("/swap/bridge") }))
         .route("/rwa", get(rwa_page))
         .route("/protocols", get(|| async { redirect("/data#protocols") }))
         .route("/call", get(|| async { redirect("/try") }))
@@ -161,6 +186,39 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 
 const LOGO_192: &[u8] = include_bytes!("../assets/logo-192.png");
 const LOGO_512: &[u8] = include_bytes!("../assets/logo-512.png");
+/// The web app manifest: lets phones install the site to the home screen and open it full-screen.
+async fn manifest() -> Response {
+    let m = json!({
+        "name": "BTB Finance", "short_name": "BTB", "description": "DeFi data, pools and your portfolio, in one place.",
+        "start_url": "/", "scope": "/", "display": "standalone", "orientation": "any",
+        "background_color": "#0B0B0D", "theme_color": "#0B0B0D",
+        "icons": [
+            { "src": "/logo.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+            { "src": "/logo-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+            { "src": "/logo-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+        ],
+        "shortcuts": [{ "name": "Portfolio", "url": "/portfolio" }, { "name": "Pools", "url": "/pools" }]
+    });
+    (StatusCode::OK, [("content-type", "application/manifest+json"), ("cache-control", "public, max-age=3600")], m.to_string()).into_response()
+}
+
+/// A small service worker: pages always come from the network, and when there is none the person sees the offline page.
+/// It never stores prices, wallets or sign pages.
+async fn service_worker() -> Response {
+    const JS: &str = r#"const V='btb-v1';
+self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.add('/offline')));self.skipWaiting()});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
+if(r.mode==='navigate'){e.respondWith(fetch(r).catch(()=>caches.match('/offline')));return}
+if(/^\/(logo|favicon)/.test(u.pathname)){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(x=>{const y=x.clone();caches.open(V).then(c=>c.put(r,y));return x})))}});"#;
+    (StatusCode::OK, [("content-type", "application/javascript"), ("cache-control", "no-cache"), ("service-worker-allowed", "/")], JS).into_response()
+}
+
+async fn offline() -> Response {
+    let pg = Page::new("Offline", "", None);
+    ok(pg.render(r#"<section class="hero" style="padding:60px 16px"><h1>You are offline</h1><p>BTB needs a connection for live prices and your wallet. Reconnect and try again.</p><a class="btn go" href="/">Try again</a></section>"#), "public, max-age=3600")
+}
+
 fn png(b: &'static [u8]) -> Response {
     (StatusCode::OK, [("content-type", "image/png"), ("cache-control", "public, max-age=604800")], b).into_response()
 }
@@ -168,7 +226,7 @@ fn png(b: &'static [u8]) -> Response {
 const CSS: &str = r#"
 :root{--bg:#0B0B0D;--bg2:#111114;--card:#141417;--card2:#1A1A1F;--line:#232328;--line2:#2F2F36;--text:#E8ECF2;--soft:#B6BFCC;--mute:#8590A1;--gold:#EF2B33;--gold2:#FF7A6E;--blue:#6EA8FF;--green:#4FD1A5;--red:#FF8A6A;--r:12px}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
+html{scroll-behavior:smooth;background:#0B0B0D;color-scheme:dark}
 html,body{max-width:100%;overflow-x:clip}
 img,svg,video,select,input,textarea,pre,table{max-width:100%}
 main,section,.bar,.cols>*,.cols2>*,.cards>div,.step,.topic,.stats>div,.strip>div{min-width:0}
@@ -178,12 +236,12 @@ body{background:radial-gradient(900px 500px at 85% -10%,rgba(110,168,255,.08),tr
 a{color:var(--blue);text-decoration:none}a:hover{color:#A9C9FF}
 .mono,td.n,th.n,input,select,textarea,code,kbd,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
 .shell{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
-header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(16px,calc((100vw - 1200px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 28px;min-height:60px}
+header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(clamp(16px,3vw,56px),calc((100vw - 2200px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 10px;min-height:60px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:16px;color:var(--text);letter-spacing:.01em}.brand:hover{color:var(--text)}
 .logo{width:32px;height:32px;border-radius:50%;box-shadow:0 4px 18px rgba(239,43,51,.35)}
 nav{display:flex;flex-wrap:wrap;gap:4px 4px;align-items:center}
 nav a{color:var(--soft);padding:6px 10px;border-radius:8px;font-size:13.5px}nav a:hover{color:var(--text);background:var(--card)}nav a.on{color:var(--text);background:var(--card2)}
-main{flex:1;width:100%;max-width:1200px;margin:0 auto;padding:0 16px}
+main{flex:1;width:100%;max-width:2200px;margin:0 auto;padding:0 clamp(16px,3vw,56px)}
 input,select,textarea{height:38px;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--text);padding:0 12px;font-size:13px;min-width:0}
 textarea{height:auto;padding:10px 12px}
 input:focus,select:focus,textarea:focus{outline:2px solid rgba(239,43,51,.45);border-color:var(--gold)}
@@ -227,7 +285,7 @@ form.row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
 form.row label{display:flex;flex-direction:column;gap:6px;font-size:11.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.07em}
 .fn{border-bottom:1px solid var(--line);padding:12px 18px}
 .fn summary{cursor:pointer;font-family:"JetBrains Mono",monospace;font-size:12.5px}
-footer{border-top:1px solid var(--line);margin-top:56px;padding:28px max(16px,calc((100vw - 1200px)/2));display:flex;flex-wrap:wrap;gap:8px 28px;color:var(--mute);font-size:13px}
+footer{border-top:1px solid var(--line);margin-top:56px;padding:28px max(clamp(16px,3vw,56px),calc((100vw - 2200px)/2));display:flex;flex-wrap:wrap;gap:8px 28px;color:var(--mute);font-size:13px}
 footer a{color:var(--soft)}
 .vh{position:absolute;left:-9999px}
 .hero{padding:72px 0 40px;text-align:center}
@@ -345,6 +403,14 @@ pre.code{padding-right:78px}
 .cta .iso{width:180px;margin:0 auto 6px}
 .hero2 .mcpurl{margin-top:22px}
 @media (max-width:900px){.asks{grid-template-columns:minmax(0,1fr)}.askrow{font-size:15.5px}.askrow .mono{display:none}}
+.sumcard2{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:4px 14px;margin:10px 0}.sumcard2 .sr1{display:flex;justify-content:space-between;align-items:flex-start;gap:14px;padding:12px 0;border-bottom:1px solid var(--line)}.sumcard2 .sr1 .vals{text-align:right;min-width:0}.sumcard2 .mline{display:flex;flex-direction:column;align-items:flex-end;margin-top:0}.sumcard2 .amt{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:20px;font-weight:600;overflow-wrap:anywhere}.sumcard2 .mline .muted{font-size:12.5px}
+.qdet{border:0}.sumcard2 .qdet{padding:0;margin:0;background:none;border:0}.sumcard2 .qdet summary,.qdet summary{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;cursor:pointer;list-style:none;color:var(--soft);font-size:13.5px}.qdet summary::-webkit-details-marker{display:none}.qdet[open] summary .chev{transform:rotate(-135deg)}
+.qr{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}.qr:last-of-type{border-bottom:0}.qr span{color:var(--mute);font-size:13px}.qr b{font-weight:500;text-align:right;overflow-wrap:anywhere}
+.stepsd{background:var(--card);border:1px solid var(--line);border-radius:14px;margin:10px 0;overflow:hidden}.stepsd>summary{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 14px;cursor:pointer;list-style:none;font-weight:600}.stepsd>summary::-webkit-details-marker{display:none}.stepsd>summary>span:nth-child(2){font-weight:500;font-size:13px;margin-left:auto}.stepsd[open]>summary .chev{transform:rotate(-135deg)}.cnt{color:var(--mute);font-weight:400;margin-left:4px}
+.chev{width:7px;height:7px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg) translateY(-2px);display:inline-block;flex:none}
+.signbar{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;margin:14px 0}.signbar button#sign{min-width:220px}.signbar .muted{font-size:13px}
+.signtop h1{font-size:24px;margin:0}
+@media (max-width:1000px){.signbar{position:fixed;left:0;right:0;bottom:calc(66px + env(safe-area-inset-bottom));z-index:55;margin:0;padding:10px 12px;background:var(--card2);border-top:1px solid var(--line2);flex-direction:column;align-items:stretch;gap:6px;box-shadow:0 -10px 30px rgba(0,0,0,.25)}.signbar button#sign{width:100%;height:50px;min-width:0}.signbar .muted{text-align:center;font-size:12.5px}main:has(.signbar){padding-bottom:170px}.signtop h1{font-size:21px}.sumcard2,.stepsd{border-radius:0;border-left:0;border-right:0;margin-left:-6px;margin-right:-6px}.sumcard2{padding:2px 12px}}
 .sumcard{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) minmax(0,.8fr);gap:18px;align-items:center;background:linear-gradient(135deg,var(--card2),var(--card));border:1px solid var(--line2);border-radius:16px;padding:22px 24px;margin:6px 0 14px}
 .sumcard .arrow{font-size:28px;color:var(--gold)}
 .sumcard .mline{display:flex;flex-direction:column;margin-top:6px}
@@ -354,11 +420,93 @@ pre.code{padding-right:78px}
 .cta{margin:56px 0 0;padding:40px;border-radius:18px;text-align:center;background:linear-gradient(135deg,rgba(239,43,51,.14),rgba(110,168,255,.10));border:1px solid var(--line2)}
 .cta h2{font-size:28px;margin-bottom:10px}
 @media (max-width:640px){header{padding:8px 16px;gap:8px 12px}nav{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}nav a{flex:0 0 auto}header .btn.go{height:34px;padding:0 12px;font-size:12.5px}.strip,.stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.v{font-size:18px}.stats b{font-size:20px}.filters select,.filters input{flex:1 1 140px}.filters input[name=q]{flex-basis:100%}.cta{padding:26px 18px}.section>h2,.title{font-size:23px}th,td{padding:9px 10px}.mcpurl{display:flex}.msgs{padding:16px 14px}}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
+@media (max-width:900px){input,select,textarea{font-size:16px!important}}
+@media (pointer:coarse){.btn,button,select,nav a,header a{min-height:40px}.btn,button{display:inline-flex;align-items:center;justify-content:center}td a,th a{display:inline-block;padding:11px 0}.chk{min-height:40px}.chk input{width:22px;height:22px}input[type=text],input:not([type]),input[type=search],input[type=number]{min-height:42px}}
+.tabbar{display:none}
+nav.tabbar{overflow:visible!important;order:0!important;width:auto!important;flex-wrap:nowrap}
+@media (max-width:1000px){header nav{display:none}body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
+.tabbar{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:rgba(17,17,20,.96);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border-top:1px solid var(--line2);padding:4px 6px calc(4px + env(safe-area-inset-bottom))}
+.tabbar>a,.tabbar summary{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:52px;padding:6px 2px;border-radius:12px;font-size:11px;font-weight:600;color:var(--mute);list-style:none;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.tabbar summary::-webkit-details-marker{display:none}
+.tabbar .on{color:var(--text)}.tabbar>a.on svg,.tabbar summary.on svg{color:var(--gold2)}
+.tabbar details{flex:1 1 0;min-width:0;position:static}
+.tabbar .sheet{position:absolute;left:8px;right:8px;bottom:calc(100% + 10px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:10px;background:var(--card2);border:1px solid var(--line2);border-radius:20px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.tabbar .sheet a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;min-height:78px;padding:10px 4px;border-radius:14px;font-size:12px;font-weight:600;color:var(--soft);text-align:center}.tabbar .sheet a:hover{background:var(--card)}.tabbar .sheet a.on{background:var(--card);color:var(--text)}.tabbar .sheet a.on svg{color:var(--gold2)}.tabbar .sheet svg{width:24px;height:24px}}}
+@media (max-width:820px){th,td{white-space:normal;overflow-wrap:break-word;padding:9px 10px}td:first-child>a,td:last-child>a{white-space:nowrap}.scroll{overflow-x:visible}
+table.stack,table.stack tbody{display:block;width:100%}table.stack thead{display:none}
+table.stack tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px 14px;padding:14px 16px;border-bottom:1px solid var(--line)}
+table.stack td{display:block;padding:0;border:0;text-align:left!important;min-width:0}table.stack td:first-child{grid-column:1/-1}
+table.stack td[data-label]:not(:first-child)::before{content:attr(data-label);display:block;color:var(--mute);font-size:11px;text-transform:uppercase;letter-spacing:.06em;margin-bottom:2px;font-family:Inter,system-ui,sans-serif}
+table.stack td.hide{display:block}table.stack td{overflow-wrap:anywhere}table.s3 tr{grid-template-columns:minmax(0,1fr)}table.s3 td:first-child{font-weight:600}
+table.pools tr{grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 12px;padding:14px 16px}
+table.pools td:first-child{grid-column:1/3;font-size:15px}
+table.pools td[data-label=Risk]{grid-column:3;grid-row:1;justify-self:end;align-self:start}
+table.pools td[data-label=Asset]{grid-column:1/-1}
+table.pools td[data-label="Volume 24h"],table.pools td[data-label="vs hold"]{display:none}
+table.pools td.up{color:var(--green);font-size:17px;font-weight:700}
+table.pools td[data-label=Risk]::before{display:none}
+table.pools td[data-label]:not(:first-child)::before{margin-bottom:1px}}
+@media (max-width:640px){
+header{padding-left:10px!important;padding-right:10px!important}footer{padding-left:10px!important;padding-right:10px!important}
+main{padding:0 6px}
+section.panel{margin-left:-6px;margin-right:-6px;border-radius:0;border-left:0;border-right:0}
+.ph{padding:12px 10px!important}
+table.stack tr{padding:12px 10px!important}.pad{padding-left:10px;padding-right:10px}
+.filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px;margin-top:14px}
+.filters>input[name=q]{grid-column:1/-1;width:100%;flex:none}.filters select[name=min]{grid-column:1/-1}
+.filters input,.filters select{width:100%;height:46px;font-family:Inter,system-ui,sans-serif;border-radius:12px}
+.filters .chk{justify-content:center;gap:8px;min-height:46px;padding:0 12px;background:var(--card);border:1px solid var(--line2);border-radius:12px;font-size:14px;line-height:1.2;text-align:center;white-space:nowrap}
+.filters .chk input{width:20px!important;height:20px!important;flex:none}
+.filters button{grid-column:1/-1;width:100%;height:48px;font-size:15px}
+.ph{flex-wrap:wrap;gap:2px 12px;padding:14px 16px}.ph h2{white-space:nowrap}
+}
+section.bar:has(>.sr),section.bar:has(h1.sr){padding-top:12px;padding-bottom:4px;margin-top:0}
+html.nav::before{content:"";position:fixed;top:0;left:0;height:2px;width:100%;background:var(--gold);transform-origin:left;animation:navp .9s ease-out forwards;z-index:99}@keyframes navp{from{transform:scaleX(.05)}to{transform:scaleX(.9)}}
+header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}header .wal{order:4}header #themebtn{order:5}header #bellbtn{order:6}.nw{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;font-size:15px;color:var(--text);white-space:nowrap;padding:0 4px}.nw[hidden]{display:none}
+.hb{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-width:40px;height:40px;padding:0 10px;background:transparent;border:1px solid var(--line2);border-radius:12px;color:var(--soft);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}.hb:hover{color:var(--text);border-color:var(--mute)}
+.hb.wal{padding:0 14px;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;color:var(--text)}.hb.wal.off{background:linear-gradient(135deg,#F2363E,#C8141C);border-color:transparent;color:#fff;font-family:inherit;font-weight:600}
+.badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--gold);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+.i-sun{display:none}html[data-theme=light] .i-sun{display:block}html[data-theme=light] .i-moon{display:none}
+.sheetbox{position:fixed;top:64px;right:max(8px,calc((100vw - 2200px)/2));z-index:80;width:min(400px,calc(100vw - 16px));max-height:72vh;overflow:auto;background:var(--card2);border:1px solid var(--line2);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.5);padding:8px}.sheetbox[hidden]{display:none}
+#walletmenu{width:min(260px,calc(100vw - 16px))}#walletmenu a,#walletmenu button{display:block;width:100%;text-align:left;padding:13px 12px;border:0;background:none;color:var(--text);font:inherit;font-size:15px;border-radius:10px;cursor:pointer}#walletmenu a:hover,#walletmenu button:hover{background:var(--card)}
+.sheetbox .alert{margin:6px 0!important;border-radius:12px!important;border-right:1px solid var(--line)!important}.sheetbox h3{margin:6px 8px 4px;font-size:13px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.06em}.sheetbox .empty{padding:16px 10px;color:var(--mute)}
+html[data-theme=light]{--bg:#F6F7F9;--bg2:#EDEFF3;--card:#FFFFFF;--card2:#F1F3F6;--line:#E4E7EC;--line2:#D2D8E0;--text:#14171C;--soft:#434B58;--mute:#6A7585;--blue:#1F5FD1;--green:#0E8F66;--red:#C4452A;color-scheme:light;background:#F6F7F9}
+html[data-theme=light] header{background:rgba(255,255,255,.94)}html[data-theme=light] .tabbar{background:rgba(255,255,255,.96)}html[data-theme=light] body{background:var(--bg)}
+html[data-theme=light] .sheetbox{box-shadow:0 18px 48px rgba(20,23,28,.18)}
+@media (max-width:640px){header .wal{order:-1}header .nw{order:0;font-size:14px}header nav{display:none}.sheetbox{top:58px;right:8px}}
+.sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (max-width:900px){.hero h1{font-size:36px}.hero{padding:44px 0 24px}.steps,.qs,.cards,.plans,.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 "#;
 
 /// Copy buttons on code blocks.
-const SITE_JS: &str = r#"(()=>{const seen=new Set();const go=e=>{const a=e.target.closest&&e.target.closest('a[href^="/"]');if(!a||a.target||seen.has(a.href)||a.href.includes('/sign/')||a.href.includes('/api/'))return;seen.add(a.href);const l=document.createElement('link');l.rel='prefetch';l.href=a.href;document.head.appendChild(l)};document.addEventListener('mouseover',go,{passive:true});document.addEventListener('touchstart',go,{passive:true})})();document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',()=>{const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}}));"#;
+const THEME_JS: &str = r#"<script>try{if(localStorage.getItem("btb-theme")==="light")document.documentElement.setAttribute("data-theme","light")}catch(e){}</script>"#;
+
+const SITE_JS: &str = r#"(()=>{const seen=new Set();const go=e=>{const a=e.target.closest&&e.target.closest('a[href^="/"]');if(!a||a.target||seen.has(a.href)||a.href.includes('/sign/')||a.href.includes('/api/'))return;seen.add(a.href);const l=document.createElement('link');l.rel='prefetch';l.href=a.href;document.head.appendChild(l)};document.addEventListener('mouseover',go,{passive:true});document.addEventListener('touchstart',go,{passive:true})})();document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=__label;(()=>{const cache=new Map(),TTL=60000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
+async function load(u,force){const k=key(u),c=cache.get(k);if(c&&!force&&Date.now()-c.at<TTL)return c;const r=await fetch(u.href,{credentials:'same-origin'});if(!r.ok||!/text\/html/.test(r.headers.get('content-type')||''))throw 0;const e={html:await r.text(),at:Date.now(),url:new URL(r.url)};cache.set(k,e);return e}
+function run(code){const s=document.createElement('script');s.textContent=code;document.body.appendChild(s);s.remove()}
+function swap(e){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;document.title=d.title;for(const sel of ['header nav','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.innerHTML=m.innerHTML;cur.querySelectorAll('script').forEach(o=>run(o.textContent));window.__label&&window.__label();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0)}
+async function go(u,push){document.documentElement.classList.add('nav');try{const e=await load(u,false);swap(e);if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash)}catch(_){location.href=u.href;return}document.documentElement.classList.remove('nav')}
+const pre=a=>{try{const u=new URL(a.href,location.href);if(!skip(u)&&!cache.has(key(u)))load(u).catch(()=>{})}catch(_){}};
+addEventListener('click',ev=>{if(ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;const a=ev.target.closest&&ev.target.closest('a[href]');if(!a||a.target||a.hasAttribute('download'))return;const u=new URL(a.href,location.href);if(skip(u)||(u.pathname===location.pathname&&u.search===location.search&&u.hash))return;ev.preventDefault();go(u,true)});
+addEventListener('submit',ev=>{const f=ev.target;if(ev.defaultPrevented||(f.method||'get').toLowerCase()!=='get')return;const u=new URL(f.getAttribute('action')||location.pathname,location.href);if(skip(u))return;const q=new URLSearchParams(new FormData(f));q.forEach((v,k)=>{if(v==='')q.delete(k)});u.search=q.toString();ev.preventDefault();go(u,true)});
+addEventListener('popstate',()=>go(new URL(location.href),false));
+['pointerdown','touchstart','mouseover','focusin'].forEach(t=>addEventListener(t,e=>{const a=e.target.closest&&e.target.closest('a[href]');if(a)pre(a)},{passive:true}));
+addEventListener('load',()=>{const idle=window.requestIdleCallback||(f=>setTimeout(f,800));idle(()=>['/portfolio','/pools','/swap','/mine','/dexes'].forEach((p,i)=>setTimeout(()=>pre({href:p}),i*400)))});
+window.__go=p=>go(new URL(p,location.href),true);history.replaceState({},'',location.href)})();(()=>{const $=i=>document.getElementById(i);const wb=$('walletbtn'),tb=$('themebtn'),bb=$('bellbtn'),bg=$('bellbadge'),nf=$('notifs'),wm=$('walletmenu');if(!wb)return;
+const cw=()=>{const m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
+function paintW(){const w=cw();wb.textContent=w?sh(w):'Connect';wb.classList.toggle('off',!w)}
+const go=p=>window.__go?window.__go(p):(location.href=p);
+async function connect(){try{const e=window.ethereum;if(!e){go('/portfolio?change=1');return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
+function menu(){wm.innerHTML='<a href="/portfolio">Portfolio</a><button type="button" data-a="change">Change wallet</button><button type="button" data-a="off">Disconnect</button>';wm.hidden=!wm.hidden;nf.hidden=true}
+wb.onclick=()=>cw()?menu():connect();
+wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){wm.hidden=true;if(a.dataset.a==='change')connect();else{document.cookie='btb_wallet=; path=/; max-age=0';paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
+tb.onclick=()=>{const de=document.documentElement,l=de.getAttribute('data-theme')==='light';if(l)de.removeAttribute('data-theme');else de.setAttribute('data-theme','light');try{localStorage.setItem('btb-theme',l?'dark':'light')}catch(_){}};
+async function bell(){try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(c<0)setTimeout(bell,6000)}catch(_){}}
+bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true};nf.onclick=e=>{if(e.target.closest('a'))nf.hidden=true};
+addEventListener('click',e=>{if(!e.target.closest('#notifs,#bellbtn'))nf.hidden=true;if(!e.target.closest('#walletmenu,#walletbtn'))wm.hidden=true},true);
+paintW();bell();setInterval(bell,60000)})();"#;
 
 struct Page<'a> {
     title: &'a str,
@@ -376,13 +524,35 @@ impl<'a> Page<'a> {
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if self.nav == id { r#" class="on""# } else { "" });
-        let nav = [link("/pools", "Pools", "pools"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
+        let nav = [link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/mine", "Mine", "mine"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
         let _ = self.wallet;
+        let theme_js = THEME_JS;
+        let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
+        let tab = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" });
+        let more_on = ["dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
+        let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
+        let tabbar = format!(
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
+            tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
+            tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
+            tab("/mine", "Mine", "mine", ic(r#"<path d="M14 10 4 20"/><path d="M7 4c6-1 11 2 13 9"/><path d="M7 4l3 3"/><path d="m20 13-3-3"/>"#)),
+            if more_on { r#" class="on""# } else { "" },
+            ic(r#"<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>"#),
+            sheet("/dexes", "DEXes", "dexes", ic(r#"<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>"#)),
+            sheet("/data", "Data", "data", ic(r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#)),
+            sheet("/rwa", "RWA", "rwa", ic(r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#)),
+            sheet("/try", "Try it", "try", ic(r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#)),
+            sheet("/pricing", "Pricing", "pricing", ic(r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#)),
+            sheet("/docs", "Docs", "docs", ic(r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>"#)),
+            sheet("/account", "Account", "account", ic(r#"<path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="8" r="4"/>"#)),
+            sheet("/#add", "Add AI", "", ic(r#"<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4M17 19h4"/>"#)),
+        );
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let tools = if self.tools.is_empty() { "none".to_string() } else { self.tools.join(", ") };
-        let extra = self.extra_js.map(|j| format!("<script>{j}</script>")).unwrap_or_default();
+        let extra = self.extra_js.map(|j| format!("<script data-page>{j}</script>")).unwrap_or_default();
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><style>@view-transition{{navigation:auto}}{CSS}</style></head><body><div class="shell"><header><a class="brand" href="/"><img class="logo" src="/logo.png" alt="BTB" width="32" height="32">BTB Finance</a><nav aria-label="Main">{nav}</nav><span style="flex:1"></span><a class="btn go" href="/#add">Add to your AI</a></header><main>{body}</main><footer><span>BTB Finance: DeFi data for people and their AI.</span><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/api/v1">API</a><span class="hide">Tools on this page: {}</span><span style="margin-left:auto">served in {} ms · {}</span></footer></div><script>{SITE_JS}</script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}{CSS}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div></header><main>{body}</main><footer><span>BTB Finance: DeFi data for people and their AI.</span><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/api/v1">API</a><span class="hide">Tools on this page: {}</span><span style="margin-left:auto">served in {} ms · {}</span></footer></div>{tabbar}<script>{SITE_JS}</script>{extra}</body></html>"#,
             esc(self.title),
             esc(&tools),
             self.started.elapsed().as_millis(),
@@ -548,9 +718,8 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let state = if done { ("Signed", "ok") } else if failed { ("Failed", "warn") } else if queued { ("Queued in the Safe", "up") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
     let who = match &safe { Some(i) => format!("the Safe <span class=\"mono\" title=\"{}\">{}</span> ({} of {} owners)", esc(&w), esc(&short(&w)), i.threshold, i.owners.len()), None => format!("<span class=\"mono\" title=\"{}\">{}</span>", esc(&w), esc(&short(&w))) };
     let mut body = format!(
-        r#"<section class="bar"><div style="display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">For {who} on {}. {}</span></section>"#,
+        r#"<section class="bar signtop"><div style="display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">{who} on {}</span></section>"#,
         esc(s(&plan, "title")), state.1, state.0, esc(&chain),
-        if safe.is_some() { "A Safe signs over time: this page dry runs every step again each time it opens." } else { "Valid 15 minutes from when it was built." },
     );
     // The summary: what you pay, what you get, fees, network cost.
     if !solana {
@@ -572,7 +741,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         } else { None };
         let fee = s(&plan, "fee");
         body.push_str(&format!(
-            r#"<section class="sumcard"><div><div class="k">{}</div>{}</div><div class="arrow">&#8594;</div><div><div class="k">{}</div>{}</div><div class="side"><div class="k">Fees</div><div class="muted">{}</div><div class="k" style="margin-top:10px">Network</div><div class="muted">{}</div></div></section>"#,
+            r#"<section class="sumcard2"><div class="sr1"><div class="k">{}</div><div class="vals">{}</div></div><div class="sr1"><div class="k">{}</div><div class="vals">{}</div></div><details class="qdet"><summary><span>Fees and network</span><span class="chev"></span></summary><div class="qr"><span>Fees</span><b>{}</b></div><div class="qr"><span>Network</span><b>{}</b></div></details></section>"#,
             if all_sent { "You paid" } else { "You pay" },
             if pay.is_empty() { r#"<div class="muted">No tokens leave your wallet (only gas)</div>"#.to_string() } else { pay },
             if all_sent { "You got" } else { "You get" },
@@ -594,7 +763,12 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
             if clash { " · another queued transaction already holds this nonce, so this one takes the next free one" } else { "" },
         ));
     }
-    body.push_str(r#"<section class="panel"><div class="ph"><h2>Steps</h2><span class="muted" style="font-size:12px">Decoded from the transaction data itself. Steps not sent yet are dry run again just now.</span></div><div class="scroll"><table><thead><tr><th>#</th><th>Step</th><th>What it calls</th><th class="n">Sends</th><th>Dry run now</th><th>Status</th></tr></thead><tbody>"#);
+    let dry_label = {
+        let verdicts: Vec<&str> = todo.iter().filter_map(|i| dry_now[*i]["status"].as_str()).collect();
+        if all_sent { ("sent", "muted") } else if verdicts.iter().any(|x| *x == "reverted") { ("dry run fails", "warn") } else if !verdicts.is_empty() && verdicts.iter().all(|x| matches!(*x, "passed" | "not reached")) { ("dry run passes", "ok") } else { ("", "muted") }
+    };
+    body.push_str(&format!(r#"<details class="panel stepsd"><summary><span>Steps <span class="cnt">{}</span></span><span class="{}">{}</span><span class="chev"></span></summary><div class="scroll"><table><thead>"#, steps.len(), dry_label.1, dry_label.0));
+    body.push_str(r#"<tr><th>#</th><th>Step</th><th>What it calls</th><th class="n">Sends</th><th>Dry run now</th><th>Status</th></tr></thead><tbody>"#);
     let decoded: Vec<Value> = explained.as_ref().and_then(|e| e["steps"].as_array().cloned()).unwrap_or_default();
     let mut js_steps = vec![];
     for (i, x) in steps.iter().enumerate() {
@@ -633,7 +807,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         let is_done = matches!(state, "confirmed" | "pending" | "unknown" | "queued" | "ready_to_execute");
         js_steps.push(if solana { json!({ "n": n, "tool": x["solana"]["tool"], "args": x["solana"]["args"], "done": is_done }) } else { json!({ "n": n, "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
     }
-    body.push_str("</tbody></table></div></section>");
+    body.push_str("</tbody></table></div></details>");
     if let Some(alerts) = explained.as_ref().and_then(|e| e["alerts"].as_array()).filter(|a| !a.is_empty()) {
         body.push_str(&note(&format!("Check before signing: {}", alerts.iter().filter_map(|a| a.as_str()).collect::<Vec<_>>().join(" ")), true));
     }
@@ -647,13 +821,13 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     } else if solana {
         let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap" });
         let plan_js = json!({ "id": plan["id"], "wallet": w, "steps": js_steps, "routes": routes }).to_string().replace('<', "\\u003c");
-        body.push_str(&format!(r#"<div class="pad" style="display:flex;flex-direction:column;gap:12px"><div id="wallets" style="display:flex;flex-wrap:wrap;gap:8px"></div><div><button id="sign" class="go big" hidden>Sign</button></div><span id="msg" class="muted" role="status" aria-live="polite">Connect the Solana wallet {} to sign. Each step is built fresh and checked when you sign.</span></div><script type="application/json" id="plan">{plan_js}</script>"#, esc(&short(&w))));
+        body.push_str(&format!(r#"<div class="signbar"><div id="wallets" style="display:flex;flex-wrap:wrap;gap:8px"></div><div><button id="sign" class="go big" hidden>Sign</button></div><span id="msg" class="muted" role="status" aria-live="polite">Connect the Solana wallet {} to sign. Each step is built fresh and checked when you sign.</span></div><script type="application/json" id="plan">{plan_js}</script>"#, esc(&short(&w))));
         pg.extra_js = Some(SOL_JS);
     } else {
         let safe_js = safe.as_ref().map(|i| json!({ "threshold": i.threshold, "owners": i.owners, "nonce": i.nonce })).unwrap_or(Value::Null);
         let plan_js = json!({ "id": plan["id"], "token": token, "wallet": w, "chainId": chain_id, "steps": js_steps, "safe": safe_js }).to_string().replace('<', "\\u003c");
-        let hint = if safe.is_some() { format!("Connect the Safe (WalletConnect) or one of its owners. {}", if has_swap { "The swap price is refreshed when you sign." } else { "" }) } else { format!("Your wallet shows each step before anything is sent. Only {} can sign.{}", short(&w), if has_swap { " The swap price is refreshed when you sign." } else { "" }) };
-        body.push_str(&format!(r#"<div class="pad" style="display:flex;flex-wrap:wrap;gap:12px;align-items:center"><button id="sign" class="go big">{}</button><span id="msg" class="muted" role="status" aria-live="polite">{}</span></div><script type="application/json" id="plan">{plan_js}</script>"#, if safe.is_some() { "Sign for the Safe" } else { "Sign in wallet" }, esc(&hint)));
+        let hint = if safe.is_some() { "Connect the Safe or one of its owners.".to_string() } else { format!("Signing as {}", short(&w)) };
+        body.push_str(&format!(r#"<div class="signbar"><button id="sign" class="go big">{}</button><span id="msg" class="muted" role="status" aria-live="polite">{}</span></div><script type="application/json" id="plan">{plan_js}</script>"#, if safe.is_some() { "Sign for the Safe" } else { "Sign in wallet" }, esc(&hint)));
         pg.extra_js = Some(SIGN_JS);
     }
     if !done && !failed && st.iter().any(|x| x["status"] == "pending") {
@@ -953,6 +1127,24 @@ async fn build_home(app: &App, base: &str) -> String {
     pg.render(&body)
 }
 
+/// 2807 -> "2,807".
+fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// "2026-12-06T07:28:41.584Z" -> "6 Dec, 07:28 UTC"; anything else is returned unchanged.
+fn nice_time(iso: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(iso).map(|t| t.with_timezone(&chrono::Utc).format("%-d %b, %H:%M UTC").to_string()).unwrap_or_else(|_| iso.to_string())
+}
+
 fn pct_plain(x: f64) -> String {
     crate::pools::num_text((x * 100.0).round() / 100.0)
 }
@@ -1063,12 +1255,12 @@ async fn status(State(app): State<App>) -> Response {
     let st = crate::stats::report();
     let (pools, chains, protocols, rwa_n, markets, ntools) = coverage(&app).await;
     let row = |name: &str, state: &str, detail: String, good: bool| format!(r#"<tr><td>{}</td><td class="{}">{}</td><td class="muted">{}</td></tr>"#, esc(name), if good { "ok" } else { "warn" }, esc(state), esc(&detail));
-    let mut body = String::from(r#"<section class="bar"><h1>Status</h1><span class="muted">Data freshness and API usage since this server started. Refreshes every minute.</span></section><div class="scroll"><table><thead><tr><th>Data</th><th>State</th><th>Detail</th></tr></thead><tbody>"#);
+    let mut body = String::from(r#"<section class="bar"><h1 class="sr">Status</h1></section><div class="scroll"><table><thead><tr><th>Data</th><th>State</th><th>Detail</th></tr></thead><tbody>"#);
     body.push_str(&row("Pools", if age.is_some_and(|a| a < 30) { "fresh" } else { "stale" }, format!("{pools} pools on {chains} chains, updated {} min ago", age.map(|a| a.to_string()).unwrap_or_else(|| "?".into())), age.is_some_and(|a| a < 30)));
     body.push_str(&row("Yield markets", if markets > 0 { "live" } else { "loading" }, format!("{markets} lending, vault and staking markets"), markets > 0));
     body.push_str(&row("Real world assets", if rwa_n > 0 { "live" } else { "loading" }, format!("{rwa_n} tokens, built {}", rwa.as_ref().and_then(|r| r["updatedAt"].as_str()).unwrap_or("?")), rwa_n > 0));
     body.push_str(&row("Protocol registry", "live", format!("{protocols} protocols"), true));
-    body.push_str(&row("Wallets", "live", "read in full at most hourly per wallet, kept warm for wallets asked about in the last day".into(), true));
+    body.push_str(&row("Wallets", "live", "read in full at most hourly per wallet, kept warm for wallets asked about in the last week".into(), true));
     body.push_str(&row("Tools", "live", format!("{ntools} tools over REST and MCP"), true));
     body.push_str("</tbody></table></div>");
     body.push_str(&format!(r#"<div class="strip"><div><div class="k">Calls</div><div class="v">{}</div></div><div><div class="k">Errors</div><div class="v">{}</div></div><div><div class="k">Average time</div><div class="v">{} ms</div></div><div><div class="k">Since</div><div class="mono" style="font-size:13px">{}</div></div></div>"#,
@@ -1247,10 +1439,9 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
     let mins: Vec<(String, String)> = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("10000", "TVL $10K+"), ("0", "Any TVL")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
     let mut body = format!(
-        r#"<section class="bar"><h1>{}</h1><span class="muted">{}</span>
+        r#"<section class="bar"><h1 class="sr">{}</h1>
 <form class="filters" action="/pools" method="get"><input name="q" value="{}" placeholder="Search a token or pair: ETH USDC" style="flex:1 1 240px">{}{}{}{}{}<label class="chk"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable pairs</label><label class="chk"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">Real world assets</label><button class="go">Search</button></form></section>"#,
         if rwa { "Real world asset pools" } else { "Pools" },
-        if rwa { "Pools with a tokenized stock, pre-IPO share, treasury or gold token on one side." } else { "Every pool with its real APR, fees, risk grade and result against holding. Measured daily on chain." },
         esc(&query), select("chain", &chain, &chain_opts), select("dex", &dex, &dex_opts), select("sort", &sort, &sorts), select("risk", &risk, &risks), select("min", &min_cur, &mins),
         if stable { " checked" } else { "" }, if rwa { " checked" } else { "" }
     );
@@ -1261,8 +1452,8 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
             let pools = v["pools"].as_array().cloned().unwrap_or_default();
             let from = (page - 1) * PER_PAGE;
             body.push_str(&format!(
-                r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:12px">{} to {} · data from {}</span></div><div class="scroll"><table><thead><tr><th>Pool</th>{}<th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#,
-                total, if total == 0 { 0 } else { from + 1 }, from + pools.len(), esc(s(&v, "updatedAt")),
+                r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:12px">{} to {} · updated {}</span></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th>{}<th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#,
+                thousands(total as u64), if total == 0 { 0 } else { from + 1 }, from + pools.len(), esc(&nice_time(s(&v, "updatedAt"))),
                 if rwa { "<th>Asset</th>" } else { "" },
                 if pools.is_empty() { r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#.to_string() } else { pool_rows(&pools, rwa) }
             ));
@@ -1347,7 +1538,7 @@ async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
     pg.tools.extend(["dex_summary", "chain_summary"]);
     let mut chain_opts = vec![(String::new(), "All chains".to_string())];
     chain_opts.extend(chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default().iter().map(|c| (s(c, "chain").to_string(), s(c, "chain").to_string())));
-    let mut body = format!(r#"<section class="bar"><h1>APR per DEX</h1><span class="muted">What LPs earn on each DEX: last day's fees over its TVL, the median pool APR, and the best pool. Wash-traded pools are left out of fees.</span><form class="filters" action="/dexes" method="get">{}</form></section>"#, select("chain", &chain, &chain_opts));
+    let mut body = format!(r#"<section class="bar"><h1 class="sr">APR per DEX</h1><form class="filters" action="/dexes" method="get">{}</form></section>"#, select("chain", &chain, &chain_opts));
     match v {
         Err(e) => body.push_str(&note(&e, true)),
         Ok(v) => {
@@ -1363,7 +1554,7 @@ async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
                     d["pools"], usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), pct(&d["feeAprPct"]), pct(&d["medianAprPct"]),
                     if top.is_object() { format!(r#"<a href="{}">{}</a> <span class="muted">{}</span>"#, pool_href(s(top, "key")), esc(s(top, "pair")), usd_v(&top["fees24hUsd"])) } else { String::new() })
             }).collect();
-            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>{} DEXes</h2><span class="muted" style="font-size:12px">data from {}</span></div><div class="scroll"><table><thead><tr><th>DEX</th><th class="n">Pools</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Fee APR</th><th class="n">Median APR</th><th class="hide">Top pool by fees</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, v["count"], esc(s(&v, "updatedAt"))));
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>{} DEXes</h2><span class="muted" style="font-size:12px">updated {}</span></div><div class="scroll"><table><thead><tr><th>DEX</th><th class="n">Pools</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Fee APR</th><th class="n">Median APR</th><th class="hide">Top pool by fees</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, v["count"], esc(&nice_time(s(&v, "updatedAt")))));
             for n in v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
                 body.push_str(&format!(r#"<p class="muted" style="font-size:12.5px">{}</p>"#, esc(n)));
             }
@@ -1386,7 +1577,7 @@ async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
     );
     pg.tools.extend(["rwa_tokens", "top_pools"]);
     let types: Vec<(String, String)> = std::iter::once((String::new(), "All types".to_string())).chain(v.as_ref().ok().and_then(|v| v["byType"].as_array().cloned()).unwrap_or_default().iter().map(|t| (s(t, "type").to_string(), format!("{} ({})", s(t, "type"), t["tokens"])))).collect();
-    let mut body = format!(r#"<section class="bar"><h1>Real world assets</h1><span class="muted">Tokenized treasuries, money market funds, stocks, pre-IPO shares, gold and credit: issuer, price, chains, yield and who may buy.</span><form class="filters" action="/rwa" method="get"><input name="q" value="{}" placeholder="NVDA, BUIDL, PAXG" style="flex:1 1 220px">{}<input name="chain" value="{}" placeholder="Chain, e.g. ethereum" style="width:180px"><button class="go">Search</button><a class="btn" href="/pools?rwa=1">RWA pools</a></form></section>"#, esc(&query), select("type", &kind, &types), esc(&chain));
+    let mut body = format!(r#"<section class="bar"><h1 class="sr">Real world assets</h1><form class="filters" action="/rwa" method="get"><input name="q" value="{}" placeholder="NVDA, BUIDL, PAXG" style="flex:1 1 220px">{}<input name="chain" value="{}" placeholder="Chain, e.g. ethereum" style="width:180px"><button class="go">Search</button><a class="btn" href="/pools?rwa=1">RWA pools</a></form></section>"#, esc(&query), select("type", &kind, &types), esc(&chain));
     match v {
         Err(e) => body.push_str(&note(&e, true)),
         Ok(v) => {
@@ -1408,7 +1599,7 @@ async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
     if let Ok(p) = pools {
         let list = p["pools"].as_array().cloned().unwrap_or_default();
         if !list.is_empty() {
-            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:12px">All {} RWA pools</a></div><div class="scroll"><table><thead><tr><th>Pool</th><th>Asset</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:12px">All {} RWA pools</a></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th><th>Asset</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
         }
     }
     ok(pg.render(&body), "public, max-age=300")

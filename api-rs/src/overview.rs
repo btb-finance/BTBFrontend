@@ -14,6 +14,10 @@ const HF_DANGER: f64 = 1.15;
 fn is_stable(s: &str) -> bool {
     STABLES.contains(&s.to_uppercase().as_str())
 }
+/// Whether auto-management is switched on for a position (wallet_positions reports it as an object, or null).
+fn auto_on(p: &Value) -> bool {
+    p["autoManaged"].as_bool() == Some(true) || (p["autoManaged"].is_object() && p["autoManaged"]["active"].as_bool() != Some(false))
+}
 fn f(v: &Value) -> f64 {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0)
 }
@@ -148,7 +152,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     }
     for p in &lps {
         if p["inRange"].as_bool() == Some(false) && f(&p["valueUsd"]) >= 1.0 {
-            let auto = p["autoManaged"].as_bool() == Some(true);
+            let auto = auto_on(p);
             warnings.push(json!({
                 "severity": "info",
                 "type": "lp_out_of_range",
@@ -233,7 +237,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             .filter(|t| !counted.contains(&(t["chainId"].as_i64().unwrap_or(0), t["address"].as_str().unwrap_or("").to_lowercase())))
             .collect();
         v.sort_by(|x, y| f(&y["usd"]).total_cmp(&f(&x["usd"])));
-        v.into_iter().take(15).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "address": t["address"], "amount": t["balance"], "usd": t["usd"] })).collect()
+        v.into_iter().take(80).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "decimals": t["decimals"], "amount": t["balance"], "priceUsd": t["priceUsd"], "usd": t["usd"] })).collect()
     };
     Ok(json!({
         "wallet": wallet,
@@ -244,9 +248,10 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         "opportunities": opportunities,
         "holdings": {
             "protocols": portfolio["protocols"],
-            "liquidityPools": lps.iter().map(|p| json!({ "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "valueUsd": p["valueUsd"], "inRange": p["inRange"], "uncollectedFeesUsd": p["uncollectedFeesUsd"], "autoManaged": p["autoManaged"], "heldBy": p["heldBy"] })).collect::<Vec<_>>(),
+            "liquidityPools": lps.iter().map(|p| json!({ "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "valueUsd": p["valueUsd"], "inRange": p["inRange"], "uncollectedFeesUsd": p["uncollectedFeesUsd"], "autoManaged": auto_on(p), "heldBy": p["heldBy"], "tokenId": p["tokenId"], "feePct": p["feePct"], "price": p["price"], "amounts": p["amounts"], "uncollectedFees": p["uncollectedFees"], "staked": p["staked"] })).collect::<Vec<_>>(),
             "walletTokens": top_tokens,
         },
+        "swappable": tokens["tokens"].as_array().map(|a| a.iter().take(120).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "decimals": t["decimals"], "balance": t["balance"], "priceUsd": t["priceUsd"], "usd": t["usd"] })).collect::<Vec<_>>()).unwrap_or_default(),
         "sources": sources,
         "howToAct": "Each opportunity's act list is the build calls to make, in order; each returns a signLink for the person. Nothing here signs or sends. Not financial advice.",
     }))
