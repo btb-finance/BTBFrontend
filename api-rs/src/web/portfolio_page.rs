@@ -43,7 +43,7 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
 }
 
 /// Dollars for a portfolio: cents below $1 ("$0.06"), the shared format above.
-fn dollars(x: f64) -> String {
+pub(super) fn dollars(x: f64) -> String {
     if x.abs() >= 1.0 { usd(x) } else { format!("{}${:.2}", if x < 0.0 { "-" } else { "" }, x.abs()) }
 }
 
@@ -59,7 +59,7 @@ fn do_link(wallet: &str, act: &Value) -> Option<String> {
 }
 
 /// 1234.5 -> "1,235"; 12.34567 -> "12.3457"; 0.000123456 -> "0.000123"; trailing zeros dropped.
-fn sig(x: f64) -> String {
+pub(super) fn sig(x: f64) -> String {
     let a = x.abs();
     if a == 0.0 {
         return "0".into();
@@ -73,7 +73,7 @@ fn sig(x: f64) -> String {
 }
 
 /// One liquidity position: value, venue and status, the price range with where the price sits, both token amounts, fees and rewards.
-fn lp_card(p: &Value) -> String {
+pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let state = match p["inRange"].as_bool() { Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
     let auto = if p["autoManaged"].as_bool() == Some(true) { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
@@ -109,6 +109,12 @@ fn lp_card(p: &Value) -> String {
     if p["staked"].is_object() && num(&p["staked"]["earned"]) > 0.0 {
         h.push_str(&format!(r#"<div class="tk m"><span>Staked · earned {} {}{}</span></div>"#, sig(num(&p["staked"]["earned"])), esc(s(&p["staked"], "reward")), p["staked"]["earnedUsd"].as_f64().map(|u| format!(" ({})", dollars(u))).unwrap_or_default()));
     }
+    // Open the position to collect, remove or close it (only the wallet's own, not a BTB smart wallet's).
+    let id = s(p, "tokenId");
+    if manage && !id.is_empty() && s(p, "heldBy") != "BTB smart wallet" {
+        let slug = s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase();
+        h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end"><a class="btn" href="/lp/{}/{}?dex={}">Manage</a></div>"#, esc(&urlenc(&slug)), esc(&urlenc(id)), esc(&urlenc(s(p, "dex")))));
+    }
     h.push_str("</div>");
     h
 }
@@ -118,7 +124,7 @@ fn prow(name: &str, sub: &str, value: &str, status: &str) -> String {
     format!(r#"<div class="prow"><div class="a">{}</div><div class="v">{}</div><div class="b">{}</div><div class="c">{}</div></div>"#, esc(name), value, esc(sub), status)
 }
 
-fn num(v: &Value) -> f64 {
+pub(super) fn num(v: &Value) -> f64 {
     v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok())).unwrap_or(0.0)
 }
 
@@ -224,7 +230,7 @@ pub async fn demo() -> Response {
     ok(pg.render(&render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true)), "public, max-age=300")
 }
 
-const STYLE: &str = r#"<style>
+pub(super) const STYLE: &str = r#"<style>
 .pfbar{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between;gap:12px;flex-wrap:nowrap;text-align:left!important}.pfbar>div{text-align:left!important}.pfbar h1{margin:0}
 .pfhero{padding:18px 4px 6px}.pfhero .big{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
 .pfhero p{margin:8px 0 0;color:var(--soft);max-width:760px}
@@ -310,7 +316,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     if lps.is_empty() {
         body.push_str(r#"<div class="pad muted">No liquidity positions</div>"#);
     } else {
-        let rows: String = lps.iter().map(lp_card).collect();
+        let rows: String = lps.iter().map(|p| lp_card(p, !demo)).collect();
         body.push_str(&format!(r#"<div class="rows">{rows}</div>"#));
     }
 

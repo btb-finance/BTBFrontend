@@ -20,6 +20,7 @@ mod portfolio_page;
 mod pool_lp;
 mod swap_page;
 mod mine_page;
+mod lp_manage;
 
 pub fn routes(r: Router<App>) -> Router<App> {
     // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
@@ -54,6 +55,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/pools/lp/bridge", get(pool_lp::lp_bridge))
         .route("/pools/{chain}/{id}/add", get(pool_lp::add_page))
         .route("/pools/{chain}/{id}", get(pool_page))
+        .route("/lp/data", get(lp_manage::data))
+        .route("/lp/build", get(lp_manage::build))
+        .route("/lp/{chain}/{id}", get(lp_manage::page))
         .route("/mine", get(mine_page::mine))
         .route("/mine/data", get(mine_page::mine_data))
         .route("/swap", get(swap_page::swap_page))
