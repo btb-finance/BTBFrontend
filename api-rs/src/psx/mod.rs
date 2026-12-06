@@ -148,7 +148,10 @@ pub async fn import_d1(db: Option<&sqlx::PgPool>, sql: &str) -> serde_json::Valu
             // Names come from the fixed list above, never from the request.
             let q = format!("INSERT INTO {dst} SELECT * FROM jsonb_populate_record(NULL::{dst}, $1) ON CONFLICT DO NOTHING");
             for d in docs {
-                match sqlx::query(sqlx::AssertSqlSafe(q.clone())).bind(d).execute(db).await {
+                // Assistants that registered themselves (ChatGPT, Claude, Cursor) have rows without the newer columns, and the
+                // generic insert leaves those null where the table wants a list, so this table is written column by column.
+                let res = if *src == "oauth_clients" { insert_oauth_client(db, d).await } else { sqlx::query(sqlx::AssertSqlSafe(q.clone())).bind(d).execute(db).await.map(|_| ()) };
+                match res {
                     Ok(_) => ok += 1,
                     Err(e) => {
                         failed += 1;
@@ -162,6 +165,35 @@ pub async fn import_d1(db: Option<&sqlx::PgPool>, sql: &str) -> serde_json::Valu
         }
     }
     serde_json::json!({ "data": data, "accounts": accounts, "database": db.is_some() })
+}
+
+fn text_list(v: &serde_json::Value) -> Vec<String> {
+    v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default()
+}
+
+/// One OAuth client row of a D1 export; missing lists become empty and existing clients are kept.
+async fn insert_oauth_client(db: &sqlx::PgPool, d: &serde_json::Value) -> Result<(), sqlx::Error> {
+    let s = |k: &str| d[k].as_str().map(String::from);
+    let (Some(id), Some(name)) = (s("client_id"), s("client_name")) else { return Ok(()) };
+    sqlx::query(
+        "INSERT INTO psx_oauth_clients (client_id, client_name, redirect_uris, created_at, owner_user_id, website, deleted_at, publishable_key, secret_key_hash, secret_key_prefix, google_client_ids, user_limit) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT DO NOTHING",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(text_list(&d["redirect_uris"]))
+    .bind(s("created_at").unwrap_or_default())
+    .bind(s("owner_user_id"))
+    .bind(s("website"))
+    .bind(s("deleted_at"))
+    .bind(s("publishable_key"))
+    .bind(s("secret_key_hash"))
+    .bind(s("secret_key_prefix"))
+    .bind(text_list(&d["google_client_ids"]))
+    .bind(d["user_limit"].as_i64().map(|n| n as i32))
+    .execute(db)
+    .await
+    .map(|_| ())
 }
 
 /// POST /internal/import-d1 (header x-ingest-secret = INGEST_SECRET): body is the D1 export SQL, gzip or plain.
