@@ -42,6 +42,33 @@ pub(super) const STYLE: &str = r#"<style>
 @media (max-width:640px){.swapbox,.qcard,.trk,.warnbox{max-width:none}.dtabs{margin-top:10px}}
 </style>"#;
 
+/// Sends a built plan's steps to the person's own wallet: one batched confirmation (EIP-5792) when the wallet can, otherwise
+/// each step in turn. Shared by Swap and the pool Add liquidity panel. Throws on any failure; code 4001 is a cancel.
+pub(super) const RUN_JS: &str = r##"if(!window.btbRun)window.btbRun=async function(P,ui){
+var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})};
+var short=function(v){return v.slice(0,6)+'...'+v.slice(-4)};
+var post=function(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})};
+var eth=window.ethereum;if(!eth)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
+var a=(await eth.request({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
+var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){ui.go('Switch network in wallet',true);await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
+var fresh=async function(st){if(!st.swap)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
+var batched=false;
+if(P.steps.length>1){var can=false;try{var caps=await eth.request({method:'wallet_getCapabilities',params:[a]});var c=caps&&(caps[cid]||caps[parseInt(cid,16)]);can=!!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){can=false}
+ if(can){try{var calls=[];for(var j=0;j<P.steps.length;j++){var sj=await fresh(P.steps[j]);calls.push({to:sj.to,data:sj.data||'0x',value:hx(sj.value)})}
+  ui.go('Confirm in wallet',true);ui.say(P.steps.length+' steps, one confirmation');
+  var sent=await eth.request({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls:calls}]});var bid=sent&&sent.id?sent.id:sent;
+  ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');var fin=null;
+  for(var k=0;k<150;k++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(2000)}
+  if(!fin)throw new Error('Still pending in your wallet. Check your wallet for the result.');if(fin.status!==200)throw new Error('The transaction failed on chain.');
+  var rc2=fin.receipts||[];for(var m=0;m<P.steps.length;m++){var th=(rc2[m]||rc2[rc2.length-1]||{}).transactionHash;if(th)post('/api/v1/sign-status',{id:P.id,step:P.steps[m].n,hash:th,safe:false})}
+  batched=true}catch(e){if((e&&(e.code===4001||e.code===5750))||!/not support|unsupported|unknown method|4200|5710|5740|-32601/i.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e}}}
+if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
+ ui.go(P.steps.length>1?('Confirm '+(i+1)+' of '+P.steps.length+' in wallet'):'Confirm in wallet',true);ui.say(P.steps[i].label||'');
+ var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
+ post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');
+ for(var k2=0;k2<150;k2++){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc){if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.');break}await sleep(2000)}}
+return true};"##;
+
 pub(super) fn tabs(active: &str) -> String {
     let t = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if active == id { r#" class="on""# } else { "" });
     format!(r#"<div class="dtabs">{}{}</div>"#, t("/swap", "Swap", "swap"), t("/swap/bridge", "Bridge", "bridge"))
@@ -52,7 +79,7 @@ fn chain_select(name: &str, cur: &str, list: &[(&str, &str)]) -> String {
     format!(r#"<select name="{name}">{opts}</select>"#)
 }
 
-fn valid_amount(a: &str) -> bool {
+pub(super) fn valid_amount(a: &str) -> bool {
     let mut parts = a.split('.');
     let (i, f) = (parts.next().unwrap_or(""), parts.next());
     !i.is_empty() && i.chars().all(|c| c.is_ascii_digit()) && f.map(|f| !f.is_empty() && f.chars().all(|c| c.is_ascii_digit())).unwrap_or(true) && parts.next().is_none() && a.parse::<f64>().map(|x| x > 0.0).unwrap_or(false)
@@ -117,6 +144,24 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap) -> Response {
     }
 }
 
+/// From a build tool's answer to what the page needs to send the steps to the wallet itself. A Safe wallet gets a
+/// `fallback` link to the sign page instead (it signs differently).
+pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Response {
+    let reply = |status: StatusCode, v: Value| (status, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response();
+    let Some(link) = r["signLink"].as_str() else {
+        let why = r["signLinkWithheld"].as_str().unwrap_or("No transaction could be made here: this server has no signing secret set (SIGN_LINK_SECRET).");
+        return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
+    };
+    let token = crate::signlink::token_of(link).to_string();
+    let crate::signlink::Opened::Ok(plan) = crate::signlink::open(&token) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "The transaction could not be prepared." })) };
+    let chain_id = plan["chainId"].as_i64().unwrap_or(0);
+    if crate::safe::info(&app.http, chain_id, wallet).await.is_some() {
+        return reply(StatusCode::OK, json!({ "fallback": link }));
+    }
+    let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default().iter().enumerate().map(|(i, x)| json!({ "n": i + 1, "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null() })).collect();
+    reply(StatusCode::OK, json!({ "id": plan["id"], "token": token, "wallet": wallet, "chainId": chain_id, "steps": steps, "warnings": r["warnings"], "balanceOk": r["balanceOk"] }))
+}
+
 /// `/swap/build`: builds the swap for the connected wallet and returns the steps for the page to send to the wallet itself.
 /// A Safe wallet gets a `fallback` link to the sign page instead (it signs differently).
 pub async fn swap_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
@@ -130,18 +175,7 @@ pub async fn swap_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> R
         Ok(r) => r,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };
-    let Some(link) = r["signLink"].as_str() else {
-        let why = r["signLinkWithheld"].as_str().unwrap_or("No transaction could be made here: this server has no signing secret set (SIGN_LINK_SECRET).");
-        return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
-    };
-    let token = crate::signlink::token_of(link).to_string();
-    let crate::signlink::Opened::Ok(plan) = crate::signlink::open(&token) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "The swap could not be prepared." })) };
-    let chain_id = plan["chainId"].as_i64().unwrap_or(0);
-    if crate::safe::info(&app.http, chain_id, &wallet).await.is_some() {
-        return reply(StatusCode::OK, json!({ "fallback": link }));
-    }
-    let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default().iter().enumerate().map(|(i, x)| json!({ "n": i + 1, "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null() })).collect();
-    reply(StatusCode::OK, json!({ "id": plan["id"], "token": token, "wallet": wallet, "chainId": chain_id, "steps": steps, "warnings": r["warnings"], "balanceOk": r["balanceOk"] }))
+    plan_response(&app, &wallet, &r).await
 }
 
 /// `/swap/done`: the wallet just transacted, so its cached balances are refreshed next time they are looked at.
@@ -264,28 +298,7 @@ function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'applic
 async function doSwap(){if(busy)return;busy=true;var done=false;say('');
  try{setGo('Preparing...',true);var r=await fetch('/swap/build?'+qs(),{credentials:'same-origin',cache:'no-store'});var P=await r.json();if(!r.ok)throw new Error(P.error||'Could not build the swap');
   if(P.fallback){location.href=P.fallback;return}
-  var eth=window.ethereum;if(!eth){say('No wallet found in this browser. Open this page in your wallet app.','err');return}
-  var a=(await eth.request({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase()){say('Switch your wallet to '+short(P.wallet)+' and try again.','err');return}
-  var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){setGo('Switch network in wallet',true);await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
-  var batched=false;
-  if(P.steps.length>1){var can=false;try{var caps=await eth.request({method:'wallet_getCapabilities',params:[a]});var c=caps&&(caps[cid]||caps[parseInt(cid,16)]);can=!!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){can=false}
-   if(can){try{var calls=[];for(var j=0;j<P.steps.length;j++){var sj=P.steps[j];
-      if(sj.swap){setGo('Refreshing price...',true);var fr2=await fetch('/api/v1/sign/fresh/'+P.token+'/'+sj.n);var fj2=await fr2.json();if(!fr2.ok)throw new Error((fj2.error&&fj2.error.message)||'Could not refresh the swap');sj=Object.assign({},sj,{to:fj2.to,data:fj2.data,value:fj2.value})}
-      calls.push({to:sj.to,data:sj.data||'0x',value:hx(sj.value)})}
-     setGo('Confirm in wallet',true);say(P.steps.length+' steps, one confirmation');
-     var sent=await eth.request({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls:calls}]});var bid=sent&&sent.id?sent.id:sent;
-     setGo('Confirming on chain...',true);say('Sent. Waiting for it to confirm.');var fin=null;
-     for(var k2=0;k2<150;k2++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(2000)}
-     if(!fin)throw new Error('Still pending in your wallet. Check your wallet for the result.');
-     if(fin.status!==200)throw new Error('The transaction failed on chain.');
-     var rc2=fin.receipts||[];for(var m=0;m<P.steps.length;m++){var th=(rc2[m]||rc2[rc2.length-1]||{}).transactionHash;if(th)post('/api/v1/sign-status',{id:P.id,step:P.steps[m].n,hash:th,safe:false})}
-     batched=true}catch(e){if(e&&(e.code===4001||e.code===5750||e.code===-32000&&!/not support|unsupported/i.test(e.message||''))||!/not support|unsupported|unknown method|4200|5710|5740|-32601/i.test((e&&(e.message||''))+' '+(e&&e.code)))throw e}}}
-  if(!batched)for(var i=0;i<P.steps.length;i++){var st=P.steps[i];
-   if(st.swap){setGo('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');st=Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})}
-   setGo(P.steps.length>1?('Confirm '+(i+1)+' of '+P.steps.length+' in wallet'):'Confirm in wallet',true);say(P.steps[i].label||'');
-   var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
-   post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});setGo('Confirming on chain...',true);say('Sent. Waiting for it to confirm.');
-   for(var k=0;k<150;k++){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc){if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.');break}await sleep(2000)}}
+  await window.btbRun(P,{go:setGo,say:say});
   done=true;setGo('Swapped',true);say('Done. Your balances will refresh.','ok');fetch('/swap/done',{credentials:'same-origin'});tries=0;setTimeout(function(){s.amount='';paint();$('sw-q').innerHTML='';$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);loadTokens()},3500)
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)run()}}
