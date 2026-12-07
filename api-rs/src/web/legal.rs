@@ -1,0 +1,213 @@
+//! The legal pages (`/terms`, `/risk`, `/privacy`) and the files crawlers and AI tools read (`/llms.txt`, `/robots.txt`,
+//! `/sitemap.xml`), moved over from the old app so it can be switched off. The wording is the old app's, with one change:
+//! the privacy page no longer names the old backend host.
+
+use super::*;
+
+const UPDATED: &str = "15 November 2026";
+const SITE: &str = "https://btb.finance";
+const LLMS: &str = include_str!("../../assets/llms.txt");
+
+const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:6px 2px 30px}.lg h1{font-size:28px;margin:8px 0 6px}.lg .eye{color:var(--gold);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.08em}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:18px;margin:26px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:6px 0}.lg li{margin:6px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
+
+enum B {
+    P(&'static str),
+    L(&'static [&'static str]),
+}
+
+struct Doc {
+    eyebrow: &'static str,
+    title: &'static str,
+    lead: &'static str,
+    sections: &'static [(&'static str, &'static [B])],
+}
+
+const MAIL: &str = r#"<a href="mailto:hello@btb.finance">hello@btb.finance</a>"#;
+
+fn render(d: &Doc) -> String {
+    let mut h = format!(r#"{STYLE}<article class="lg"><div class="eye">{}</div><h1>{}</h1><p class="lead">{}</p><p class="muted">Last updated {UPDATED}</p>"#, d.eyebrow, d.title, d.lead);
+    for (title, blocks) in d.sections {
+        h.push_str(&format!("<h2>{title}</h2>"));
+        for b in *blocks {
+            match b {
+                B::P(t) => h.push_str(&format!("<p>{}</p>", t.replace("{MAIL}", MAIL))),
+                B::L(items) => h.push_str(&format!("<ul>{}</ul>", items.iter().map(|i| format!("<li>{i}</li>")).collect::<String>())),
+            }
+        }
+    }
+    h.push_str(&format!(r#"<p class="muted">Questions: {MAIL}</p></article>"#));
+    h
+}
+
+fn page(nav_title: &str, d: &Doc) -> Response {
+    let pg = Page::new(nav_title, "", None);
+    ok(pg.render(&render(d)), "public, max-age=3600")
+}
+
+const PRIVACY: Doc = Doc {
+    eyebrow: "Privacy",
+    title: "What we store, and why",
+    lead: "BTB has no accounts, names or emails. You are a wallet address. Here is everything we keep about that address, and who else sees it.",
+    sections: &[
+        ("What we store", &[B::L(&[
+            "<strong>Your wallet address</strong> and public blockchain data about it (balances, positions, transactions). This data is public on the blockchain anyway.",
+            "<strong>What you do in the app:</strong> your BTB balance, top-ups and charges, auto wallet settings, alerts, position labels, check-ins, quests, points and weekly rewards.",
+            "<strong>AI agent chats:</strong> the messages you send the agent and its answers, so the conversation can continue.",
+            "<strong>Quest proofs:</strong> the links or handles you submit for a quest.",
+            "<strong>Check-in protection:</strong> to stop one person from using many wallets, we keep a one-way hash of your IP address and network, a random id for your browser, and a hash of browser traits. We cannot turn these back into your IP address.",
+            "<strong>Push alerts:</strong> if you turn them on, the browser's push address and its browser name.",
+        ])]),
+        ("What we do not do", &[B::L(&[
+            "We do not ask for your name, email or phone number.",
+            "We do not sell your data or use it for advertising.",
+            "We never ask for your seed phrase or private key.",
+        ])]),
+        ("Who else sees it", &[B::L(&[
+            "Our backend host stores the data above.",
+            "Cloudflare runs our website analytics (counts of visits, without cookies) and the check-in bot protection.",
+            "Messages to the AI agent are sent to an AI model provider to write the answer.",
+            "Blockchain nodes and data providers receive your wallet address when the app reads your balances and positions.",
+            "Your wallet provider and the DEXes you use have their own privacy policies.",
+        ])]),
+        ("Your choices", &[B::P("You can use most of BTB without connecting a wallet. You can turn off push alerts in your browser. To ask what we hold about your address, or to delete your agent chats and other app records, email {MAIL} with your wallet address (we may ask you to sign a message to prove it is yours). Records on the blockchain cannot be deleted by anyone, and deleting app records ends any BTB balance, points or rewards tied to them.")]),
+    ],
+};
+
+const RISK: Doc = Doc {
+    eyebrow: "Risks",
+    title: "What can go wrong",
+    lead: "Providing liquidity can lose money, and crypto carries risks that banks do not. Read this before you add liquidity, use the auto wallet or top up your BTB balance.",
+    sections: &[
+        ("Liquidity providing", &[B::L(&[
+            "<strong>Impermanent loss.</strong> When prices move, an LP position can be worth less than simply holding the two tokens. Fees may not make up for it.",
+            "<strong>Out of range.</strong> A concentrated position earns fees only while the price is inside its range. Outside it, it earns nothing and holds only one of the two tokens.",
+            "<strong>Token risk.</strong> Any token, including BTB, can lose most or all of its value. Some tokens have hidden taxes, can be frozen, or can be drained by their creators.",
+        ])]),
+        ("Smart contracts", &[B::L(&[
+            "<strong>The auto wallet is not audited.</strong> It is designed so that only you can withdraw, but a bug could still lose funds.",
+            "The DEXes, pools, gauges and farms BTB connects to are run by others. Their contracts can fail, be hacked, or change their rules.",
+            "Approvals you sign let a contract move your tokens. Only sign what you expect.",
+        ])]),
+        ("Automation", &[B::L(&[
+            "Auto-rebalance can be late, skip a move, or move at a bad moment, for example during a fast price swing, when a network is busy, or when a data provider is down.",
+            "Each rebalance costs network gas and may realise a loss against holding. Frequent rebalancing can cost more than it earns.",
+            "Swaps can get a worse price than expected (slippage), up to the limit you set.",
+            "Paid automation pauses when your BTB balance runs out.",
+        ])]),
+        ("Numbers and advice", &[B::L(&[
+            "APRs, smart LP results, scans and simulations are measured or estimated from past data. Past results do not predict future results.",
+            "Data can be late, incomplete or wrong. Check before you act.",
+            "Nothing on BTB, including the AI agent, is financial advice.",
+        ])]),
+        ("Your BTB balance and rewards", &[B::L(&[
+            "BTB topped up in the app can only be spent on BTB services. It cannot be withdrawn.",
+            "Weekly rewards depend on trading activity and on how many people earn points. They change every week, can be zero, and the program can change or end.",
+        ])]),
+        ("Scams and security", &[B::L(&[
+            "BTB will never ask for your seed phrase or private key, and the team never messages you first.",
+            "Use only btb.finance. Fake sites, tokens and support accounts copy BTB's name.",
+            "If you lose your wallet keys, nobody, including BTB, can recover your funds.",
+        ])]),
+        ("Rules and regions", &[B::P("Crypto rules differ by country and keep changing. A change in the law could limit what BTB can offer where you live. You are responsible for using BTB lawfully.")]),
+        ("In short", &[B::P("Start small. Only use money you can afford to lose. Check every range, every transaction and every number before you act.")]),
+    ],
+};
+
+const TERMS: Doc = Doc {
+    eyebrow: "Terms",
+    title: "Terms of use",
+    lead: "Plain rules for using BTB Finance. By connecting a wallet or using any part of btb.finance, you agree to them. Please read the Risks page too.",
+    sections: &[
+        ("1. What BTB is", &[B::P("BTB Finance (\"BTB\", \"we\") is software at btb.finance that helps liquidity providers find pools, measure results and manage positions on decentralised exchanges (DEXes). BTB is not a bank, broker, exchange, custodian or financial adviser. Trades and liquidity go to third party DEXes and blockchains that BTB does not control.")]),
+        ("2. Who may use it", &[B::L(&[
+            "You must be at least 18 and able to agree to these terms.",
+            "You must not be a person named on a sanctions list (such as those of the UN, US, UK or EU), or be in or act for a country or region under comprehensive sanctions.",
+            "You are responsible for following the laws where you live, including any tax on what you earn or trade.",
+            "We may limit or stop access for anyone, or from any place, at any time.",
+        ])]),
+        ("3. Your wallet stays yours", &[B::L(&[
+            "You connect your own wallet. BTB never holds your keys and will never ask for your seed phrase or private key.",
+            "Every transaction is signed by you, in your wallet. Check what you sign. Blockchain transactions cannot be reversed.",
+            "Your tokens and LP positions stay in your own wallet or your own auto wallet.",
+        ])]),
+        ("4. The auto wallet", &[
+            B::P("The auto wallet is a smart contract wallet that you own. When you move a position into it, BTB's automation can rebalance, collect, compound and stake it within the rules you set. It is designed so that only you can withdraw, and withdrawals always go to you. You can pause it or take everything out at any time."),
+            B::P("<strong>The auto wallet has not been audited.</strong> Automation can fail, be late or make a move you would not have made (see Risks). Start small, and only use amounts you can afford to lose."),
+        ]),
+        ("5. The BTB balance and paid services", &[B::L(&[
+            "Some services cost BTB: token scans, auto-rebalance checks and actions, alerts and extra agent messages. Current prices are shown in the app and may change.",
+            "You can top up a BTB balance in the app. The balance can only be used for BTB services. It cannot be withdrawn, sent to another wallet or refunded, and it has no value outside the app.",
+            "A check, rebalance or scan that fails is not charged. When your balance runs out, paid services pause.",
+        ])]),
+        ("6. Weekly rewards", &[B::L(&[
+            "Each week, a pool of BTB funded by BTB's revenue is shared among people who used the app, in proportion to the points they earned that week. Holding BTB adds bonus points to daily check-ins.",
+            "The amount changes every week and can be zero. Rewards are not interest, a dividend or a return on any investment, and nothing is promised.",
+            "We may exclude wallets we believe are abusing the program, for example one person using many wallets, and we decide how points are counted.",
+            "A reward that is not claimed before the next week settles goes back into the pool.",
+            "We may change, pause or end the program at any time.",
+        ])]),
+        ("7. Data, scans and the AI agent", &[B::P("APRs, scans, grades, smart LP rankings, simulations and AI agent answers are information, not advice. Past results do not predict future results, and data can be late or wrong. Make your own decisions.")]),
+        ("8. What you must not do", &[B::L(&[
+            "Break the law, or use BTB for money laundering or to avoid sanctions.",
+            "Attack, overload, or try to exploit the app, its contracts or other users.",
+            "Use bots, scripts or many wallets to collect points or rewards.",
+            "Pretend to be BTB or its team.",
+        ])]),
+        ("9. No guarantees", &[B::P("BTB is provided \"as is\" and \"as available\", without warranties of any kind. To the fullest extent the law allows, BTB and the people behind it are not liable for any loss, including lost tokens, lost profit, or losses caused by smart contracts, DEXes, blockchains, automation, data errors or outages. Where liability cannot be excluded, it is limited to the BTB you paid for services in the last three months.")]),
+        ("10. Changes and contact", &[B::P("We may update these terms. The date at the top shows the latest version, and using BTB after a change means you accept it. Questions: {MAIL}. Read the <a href=\"/risk\">Risks</a> and <a href=\"/privacy\">Privacy</a> pages as well.")]),
+    ],
+};
+
+pub async fn privacy() -> Response {
+    page("Privacy", &PRIVACY)
+}
+pub async fn risk() -> Response {
+    page("Risks", &RISK)
+}
+pub async fn terms() -> Response {
+    page("Terms of use", &TERMS)
+}
+
+fn text(body: String, ctype: &'static str) -> Response {
+    (StatusCode::OK, [("content-type", ctype), ("cache-control", "public, max-age=3600")], body).into_response()
+}
+
+pub async fn llms() -> Response {
+    text(LLMS.to_string(), "text/plain; charset=utf-8")
+}
+
+pub async fn robots() -> Response {
+    text(format!("User-Agent: *\nAllow: /\nDisallow: /checkins\n\nHost: {SITE}\nSitemap: {SITE}/sitemap.xml\n"), "text/plain; charset=utf-8")
+}
+
+/// Every page of the new site that is public and static enough to list.
+const SITEMAP: &[(&str, &str, &str)] = &[
+    ("", "daily", "1.0"), ("/pools", "hourly", "0.9"), ("/swap", "daily", "0.8"), ("/earn", "hourly", "0.8"), ("/dexes", "hourly", "0.8"),
+    ("/rwa", "daily", "0.7"), ("/scan", "weekly", "0.6"), ("/allocate", "daily", "0.6"), ("/data", "weekly", "0.7"), ("/docs", "weekly", "0.8"),
+    ("/pricing", "monthly", "0.6"), ("/status", "daily", "0.3"), ("/terms", "monthly", "0.3"), ("/risk", "monthly", "0.3"), ("/privacy", "monthly", "0.3"),
+];
+
+fn sitemap_xml() -> String {
+    let rows: String = SITEMAP.iter().map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc><changefreq>{f}</changefreq><priority>{pr}</priority></url>")).collect();
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
+}
+
+pub async fn sitemap() -> Response {
+    text(sitemap_xml(), "application/xml; charset=utf-8")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_and_files() {
+        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "10. Changes and contact")] {
+            let h = render(d);
+            assert!(h.contains(want) && h.contains("mailto:hello@btb.finance") && !h.contains("{MAIL}") && !h.to_lowercase().contains("opos") && !h.contains("Convex"));
+        }
+        assert!(LLMS.starts_with("# BTB Finance") && LLMS.contains("/api/mcp"));
+        let s = sitemap_xml();
+        assert!(s.contains("<loc>https://btb.finance/terms</loc>") && s.contains("<loc>https://btb.finance</loc>"));
+    }
+}

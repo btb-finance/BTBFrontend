@@ -793,6 +793,8 @@ pub fn definitions() -> Vec<Value> {
                 "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH)." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The other token's amount is computed for the range." },
                 "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. null = full range. Default 5." },
+                "minPrice": { "type": ["number", "string"], "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
+                "maxPrice": { "type": ["number", "string"], "description": "Upper edge of a custom range, same unit as minPrice." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
             }, "required": ["pool", "wallet", "token", "amount"] },
             "annotations": w.clone() }),
@@ -1149,7 +1151,31 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
         None => Some(5.0),
     };
-    let (tl, tu) = range_ticks(tick, sp_raw, pct);
+    let price_arg = |k: &str| a.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).filter(|x| x.is_finite());
+    let custom = match (price_arg("minPrice"), price_arg("maxPrice")) {
+        (Some(lo), Some(hi)) => {
+            if !(lo > 0.0 && hi > lo) {
+                return Err(bad("minPrice must be above zero and below maxPrice (token1 per token0)"));
+            }
+            Some((lo, hi))
+        }
+        (None, None) => None,
+        _ => return Err(bad("give both minPrice and maxPrice, or neither")),
+    };
+    let (tl, tu) = match custom {
+        // Human prices are token1 per token0; the pool's own price is raw token1 per raw token0.
+        Some((lo, hi)) => {
+            let k = 10f64.powi(dec1 as i32 - dec0 as i32);
+            let ln = 1.0001f64.ln();
+            let lower = usable((((lo * k).ln() / ln).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
+            let mut upper = usable((((hi * k).ln() / ln).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
+            if upper <= lower {
+                upper = lower + sp_raw;
+            }
+            (lower, upper)
+        }
+        None => range_ticks(tick, sp_raw, pct),
+    };
     let (amt0, amt1) = add_amounts(sqrt_price, tl, tu, side, amount);
     if amt0.is_zero() && amt1.is_zero() {
         return Err(ToolError("The range is entirely on the other side of the price: deposit the other token instead.".into()));
@@ -1167,7 +1193,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         Layout::Compact => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(sp_raw)),
         Layout::Algebra => return Err(ToolError("Algebra pools are not built here yet.".into())),
     }.replace("0x0x", "0x");
-    let range_label = match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) };
+    let range_label = if custom.is_some() { "custom range".to_string() } else { match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) } };
     let mut calls = Vec::new();
     for (tok, sym, dec, need, allow) in [(&t0, &sym0, dec0, amt0, allow0), (&t1, &sym1, dec1, amt1, allow1)] {
         if !need.is_zero() && allow < need {
