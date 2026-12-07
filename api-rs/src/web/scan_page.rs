@@ -7,9 +7,9 @@ use super::*;
 const CHAINS: [(&str, &str); 9] = [("ethereum", "Ethereum"), ("base", "Base"), ("bnb", "BNB Chain"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("polygon", "Polygon"), ("robinhood", "Robinhood"), ("unichain", "Unichain"), ("solana", "Solana")];
 
 const STYLE: &str = r#"<style>
-.scform{display:grid;gap:8px;margin:8px 0}.scform input,.scform select{height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 14px;font-size:16px;min-width:0;width:100%}.scform .btn{height:46px}
-.sctiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}.sctile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}.sctile .k{color:var(--mute);font-size:12px;text-transform:uppercase}.sctile .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:19px;font-weight:600;margin-top:2px;overflow-wrap:anywhere}.sctile.ok .v{color:var(--green)}.sctile.bad .v{color:var(--red)}.sctile.warn .v{color:var(--gold)}.sctile.wide{grid-column:1/-1}
-.scflag{padding:10px 14px;border-bottom:1px solid var(--line);color:var(--soft)}.scflag:last-child{border-bottom:0}
+.scform{display:grid;gap:8px;margin:8px 0}.scform input,.scform select{height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 16px;font-size:16px;min-width:0;width:100%}.scform .btn{height:46px}
+.sctiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.sctile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;min-width:0}.sctile .k{color:var(--mute);font-size:12px;text-transform:uppercase}.sctile .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:19px;font-weight:600;margin-top:2px;overflow-wrap:anywhere}.sctile.ok .v{color:var(--green)}.sctile.bad .v{color:var(--red)}.sctile.warn .v{color:var(--gold)}.sctile.wide{grid-column:1/-1}
+.scflag{padding:12px 16px;border-bottom:1px solid var(--line);color:var(--soft)}.scflag:last-child{border-bottom:0}
 </style>"#;
 
 fn chain_of(qm: &HashMap<String, String>) -> &'static str {

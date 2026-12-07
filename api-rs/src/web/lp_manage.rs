@@ -117,7 +117,7 @@ pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Re
     }
     let u = format!("/lp/data?chain={}&id={}&dex={}", urlenc(&chain), urlenc(&id), urlenc(q(&qm, "dex")));
     let body = format!(
-        r#"{}<a class="muted" href="/portfolio">&larr; Portfolio</a><h1 class="sr">Position</h1><div id="lpm" data-u="{}"><div class="skel" style="height:190px;margin:10px 0"></div></div><div id="lpm-msg" class="swmsg"></div>"#,
+        r#"{}<a class="muted" href="/portfolio">&larr; Portfolio</a><h1 class="sr">Position</h1><div id="lpm" data-u="{}"><div class="skel" style="height:190px;margin:12px 0"></div></div><div id="lpm-msg" class="swmsg"></div>"#,
         super::portfolio_page::STYLE,
         esc(&u)
     );

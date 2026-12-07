@@ -8,7 +8,7 @@ const UPDATED: &str = "15 November 2026";
 const SITE: &str = "https://btb.finance";
 const LLMS: &str = include_str!("../../assets/llms.txt");
 
-const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:6px 2px 30px}.lg h1{font-size:28px;margin:8px 0 6px}.lg .eye{color:var(--gold);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.08em}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:18px;margin:26px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:6px 0}.lg li{margin:6px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
+const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:8px 2px 32px}.lg h1{font-size:28px;margin:8px 0 8px}.lg .eye{color:var(--gold);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.08em}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:18px;margin:24px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:8px 0}.lg li{margin:8px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
 
 enum B {
     P(&'static str),

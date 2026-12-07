@@ -7,11 +7,11 @@ use super::*;
 const CHAINS: [(&str, &str); 8] = [("", "All"), ("base", "Base"), ("ethereum", "Ethereum"), ("optimism", "Optimism"), ("arbitrum", "Arbitrum"), ("ink", "Ink"), ("robinhood", "Robinhood"), ("arc", "Arc")];
 
 const STYLE: &str = r#"<style>
-.alform{display:flex;gap:8px;margin:8px 0}.alform input{flex:1;min-width:0;height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 14px;font-size:16px}.alform .btn{height:46px}
-.alchips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}.alchips::-webkit-scrollbar{display:none}.alchips a{flex:none;height:34px;padding:0 13px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:13px}.alchips a.on{background:var(--card2);color:var(--text);border-color:var(--gold)}
-.alr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:12px 14px;border-bottom:1px solid var(--line);align-items:baseline}.alr:last-child{border-bottom:0}
-.alr .a{font-weight:600;overflow-wrap:anywhere}.alr .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--green)}.alr .b{color:var(--mute);font-size:12.5px}.alr .c{text-align:right;color:var(--mute);font-size:12.5px}.alr .warn{color:var(--gold)}
-.alsum{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:10px 0}.alsum div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}.alsum .k{color:var(--mute);font-size:12px;text-transform:uppercase}.alsum .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:20px;font-weight:600;margin-top:2px}
+.alform{display:flex;gap:8px;margin:8px 0}.alform input{flex:1;min-width:0;height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 16px;font-size:16px}.alform .btn{height:46px}
+.alchips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 8px}.alchips::-webkit-scrollbar{display:none}.alchips a{flex:none;height:34px;padding:0 12px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:13px}.alchips a.on{background:var(--card2);color:var(--text);border-color:var(--gold)}
+.alr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.alr:last-child{border-bottom:0}
+.alr .a{font-weight:600;overflow-wrap:anywhere}.alr .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--text)}.alr .b{color:var(--mute);font-size:12.5px}.alr .c{text-align:right;color:var(--mute);font-size:12.5px}.alr .warn{color:var(--gold)}
+.alsum{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}.alsum div{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px}.alsum .k{color:var(--mute);font-size:12px;text-transform:uppercase}.alsum .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:20px;font-weight:600;margin-top:2px}
 @media (max-width:640px){.alrows{border-radius:0!important;border-left:0!important;border-right:0!important;margin-left:-6px;margin-right:-6px}}
 </style>"#;
 

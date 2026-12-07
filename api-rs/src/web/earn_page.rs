@@ -10,11 +10,11 @@ const TOKENS: [&str; 6] = ["USDC", "USDT", "ETH", "WBTC", "DAI", "Staking"];
 const CHAINS: [(&str, &str); 7] = [("", "All"), ("ethereum", "Ethereum"), ("base", "Base"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("bnb", "BNB"), ("polygon", "Polygon")];
 
 const STYLE: &str = r#"<style>
-.echips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}.echips::-webkit-scrollbar{display:none}.echips a{flex:none;height:34px;padding:0 13px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:13px}.echips a.on{background:var(--card2);color:var(--text);border-color:var(--gold)}
-.erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:12px 14px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
-.erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--green)}.erow .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:12.5px}
+.echips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 8px}.echips::-webkit-scrollbar{display:none}.echips a{flex:none;height:34px;padding:0 12px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:13px}.echips a.on{background:var(--card2);color:var(--text);border-color:var(--gold)}
+.erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
+.erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--text)}.erow .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:12.5px}
 .erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:40px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:16px}.erow .dep .btn{height:44px}
-.erow .warn{color:var(--gold)}.emsg{margin:10px 2px;min-height:18px}
+.erow .warn{color:var(--gold)}.emsg{margin:12px 2px;min-height:18px}
 @media (max-width:640px){.erows{border-radius:0!important;border-left:0!important;border-right:0!important;margin-left:-6px;margin-right:-6px}}
 </style>"#;
 
@@ -110,7 +110,7 @@ pub async fn earn(Query(qm): Q) -> Response {
     pg.extra_js = Some(JS);
     let u = format!("/earn/data?token={}&chain={}", urlenc(token), urlenc(chain));
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Earn</h1>{}<div id="eq" data-u="{}"><div class="rows erows"><div class="skel" style="height:64px;margin:6px"></div><div class="skel" style="height:64px;margin:6px"></div><div class="skel" style="height:64px;margin:6px"></div></div></div><div id="emsg" class="emsg swmsg"></div>"#,
+        r#"{STYLE}<h1 class="sr">Earn</h1>{}<div id="eq" data-u="{}"><div class="rows erows"><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div></div></div><div id="emsg" class="emsg swmsg"></div>"#,
         chips(token, chain),
         esc(&u)
     );

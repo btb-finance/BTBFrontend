@@ -476,28 +476,28 @@ pub async fn chat_delete(State(app): State<App>, h: HeaderMap, body: Bytes) -> R
 // ---- the page ----
 
 const STYLE: &str = r#"<style>
-.ask{display:grid;grid-template-rows:auto 1fr auto;min-height:calc(100dvh - 190px);max-width:760px;margin:0 auto}
-.ask .top{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 2px 10px}.ask .top b{font-size:20px;font-weight:800;letter-spacing:-.02em}
-.ask select{max-width:55%;height:36px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;font-size:13px;font-weight:600}
-.msgs{display:flex;flex-direction:column;gap:12px;padding:4px 0 14px}
-.m{max-width:88%;padding:11px 14px;border-radius:16px;line-height:1.5;font-size:15px;overflow-wrap:anywhere}.m.u{align-self:flex-end;background:var(--text);color:var(--bg)}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
-.m ul{margin:6px 0 0;padding-left:18px}.m .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.m .btns a{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:12px;background:linear-gradient(135deg,#ef2b33,#c2121a);color:#fff;font-weight:700;font-size:14px}.m .btns a.alt{background:var(--card2);color:var(--text);border:1px solid var(--line2)}
-.chips3{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.chips3 span{font-size:12px;color:var(--mute);background:var(--card2);padding:3px 9px;border-radius:999px}
+.ask{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto 1fr auto;min-height:calc(100dvh - 190px);max-width:760px;margin:0 auto}
+.ask .top{min-width:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 2px 12px}.ask .top b{font-size:20px;font-weight:800;letter-spacing:-.02em}
+.ask select{max-width:100%;height:36px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;font-size:13px;font-weight:600}
+.msgs{display:flex;flex-direction:column;gap:12px;padding:4px 0 16px}
+.m{max-width:88%;padding:12px 16px;border-radius:16px;line-height:1.5;font-size:15px;overflow-wrap:anywhere}.m.u{align-self:flex-end;background:var(--text);color:var(--bg)}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
+.m ul{margin:8px 0 0;padding-left:16px}.m .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.m .btns a{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:12px;background:var(--text);color:var(--bg);font-weight:700;font-size:14px}.m .btns a.alt{background:var(--card2);color:var(--text);border:1px solid var(--line2)}
+.chips3{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chips3 span{font-size:12px;color:var(--mute);background:var(--card2);padding:3px 8px;border-radius:999px}
 .working{align-self:flex-start;color:var(--mute);font-size:13px}.working i{font-style:normal;display:inline-block;animation:pfp 1.2s ease-in-out infinite}
-.inp{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom));display:flex;gap:8px;padding:10px 0;background:var(--bg)}
-.inp textarea{flex:1;min-height:46px;max-height:140px;resize:none;border-radius:14px;padding:12px 14px;background:var(--card);border:1px solid var(--line2);color:var(--text);font:inherit}
+.inp{position:sticky;bottom:calc(76px + env(safe-area-inset-bottom));display:flex;gap:8px;padding:12px 0;background:var(--bg)}
+.inp textarea{flex:1;min-height:46px;max-height:140px;resize:none;border-radius:14px;padding:12px 16px;background:var(--card);border:1px solid var(--line2);color:var(--text);font:inherit}
 .inp button{flex:none;width:76px;height:46px;border-radius:14px}
-.sug{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}.sug button{height:auto;padding:9px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line2);color:var(--soft);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
+.sug{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 16px}.sug button{height:auto;padding:8px 16px;border-radius:999px;background:var(--card);border:1px solid var(--line2);color:var(--soft);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}
 @media (min-width:1001px){.inp{bottom:0}}
-.ask .top .acts{display:flex;gap:6px;align-items:center}.ask .top .acts button{height:36px;padding:0 14px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.ask .top{flex-wrap:wrap}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
 .hist{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}.hist[hidden]{display:none}
 .hist .hp{width:min(520px,100%);max-height:78vh;margin-bottom:76px;background:var(--card2);border:1px solid var(--line2);border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
-.hist .hh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}.hist .hh b{font-size:16px}
-.hist .hl{overflow:auto;padding:4px 6px 10px}.hrow{display:flex;align-items:center;gap:8px;border-radius:12px}.hrow:hover{background:var(--card)}
-.hrow button.o{flex:1;min-width:0;text-align:left;height:auto;padding:11px 10px;background:none;border:0;color:var(--text);font:inherit;cursor:pointer}.hrow .o b{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .o i{font-style:normal;color:var(--mute);font-size:12.5px}
+.hist .hh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}.hist .hh b{font-size:16px}
+.hist .hl{overflow:auto;padding:4px 8px 12px}.hrow{display:flex;align-items:center;gap:8px;border-radius:12px}.hrow:hover{background:var(--card)}
+.hrow button.o{flex:1;min-width:0;text-align:left;height:auto;padding:12px 12px;background:none;border:0;color:var(--text);font:inherit;cursor:pointer}.hrow .o b{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .o i{font-style:normal;color:var(--mute);font-size:12.5px}
 .hrow button.x{flex:none;width:36px;height:36px;border-radius:10px;background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
-.hist .hf{padding:10px 14px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px;display:flex;justify-content:space-between;gap:10px;align-items:center}.hist .hf button{background:none;border:0;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;height:auto;padding:0}
-.note3{color:var(--mute);font-size:12px;text-align:center;padding:0 0 6px}
+.hist .hf{padding:12px 16px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px;display:flex;justify-content:space-between;gap:12px;align-items:center}.hist .hf button{background:none;border:0;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;height:auto;padding:0}
+.note3{color:var(--mute);font-size:12px;text-align:center;padding:0 0 8px}
 </style>"#;
 
 pub async fn page(State(_app): State<App>) -> Response {

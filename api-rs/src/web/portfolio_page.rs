@@ -30,8 +30,8 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     let bad_input = !typed.is_empty();
     let body = format!(
         r#"<section class="hero" style="padding:40px 16px"><h1>Your portfolio</h1>
-<form class="walletform" method="get" action="/portfolio"><input name="wallet" placeholder="0x... or a Solana address" value="{}" autocomplete="off" spellcheck="false"><button class="btn go" type="submit">Show portfolio</button><button class="btn" type="button" id="connect">Connect wallet</button></form>{}<div id="msg" class="muted" style="margin-top:10px"></div></section>
-<style>.walletform{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}}.walletform input{{flex:1 1 320px;max-width:520px;height:46px}}.walletform .btn,.walletform button{{height:46px;padding:0 18px}}.wp{{max-width:640px;margin:10px auto 0}}@media (max-width:640px){{.wp{{font-size:15px;line-height:1.55;text-align:left}}.walletform{{flex-direction:column;align-items:stretch}}.walletform input,.walletform button{{width:100%;max-width:none;height:48px;flex:0 0 auto}}.hero h1{{text-align:left}}}}</style>
+<form class="walletform" method="get" action="/portfolio"><input name="wallet" placeholder="0x... or a Solana address" value="{}" autocomplete="off" spellcheck="false"><button class="btn go" type="submit">Show portfolio</button><button class="btn" type="button" id="connect">Connect wallet</button></form>{}<div id="msg" class="muted" style="margin-top:12px"></div></section>
+<style>.walletform{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}}.walletform input{{flex:1 1 320px;max-width:520px;height:46px}}.walletform .btn,.walletform button{{height:46px;padding:0 16px}}.wp{{max-width:640px;margin:12px auto 0}}@media (max-width:640px){{.wp{{font-size:15px;line-height:1.55;text-align:left}}.walletform{{flex-direction:column;align-items:stretch}}.walletform input,.walletform button{{width:100%;max-width:none;height:48px;flex:0 0 auto}}.hero h1{{text-align:left}}}}</style>
 "#,
         esc(typed),
         if bad_input { note("That does not look like a wallet address. EVM addresses start with 0x and have 42 characters.", true) } else { String::new() }
@@ -164,7 +164,7 @@ pub async fn wallet_data(State(app): State<App>, Path(wallet): Path<String>) -> 
 /// Shown while the full read is running: the balances if they are in, placeholders for the rest.
 fn render_partial(_wallet: &str, t: &Value) -> String {
     let mut body = String::from(STYLE);
-    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:13px;margin:14px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pfp 1s ease-in-out infinite}</style>"#);
+    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:13px;margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pfp 1s ease-in-out infinite}</style>"#);
     body.push_str(r#"<h1 class="sr">Portfolio</h1>"#);
     let toks = t["tokens"].as_array().cloned().unwrap_or_default();
     body.push_str(r#"<div class="strip"><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div></div>"#);
@@ -232,29 +232,29 @@ pub async fn demo() -> Response {
 
 pub(super) const STYLE: &str = r#"<style>
 .pfbar{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between;gap:12px;flex-wrap:nowrap;text-align:left!important}.pfbar>div{text-align:left!important}.pfbar h1{margin:0}
-.pfhero{padding:18px 4px 6px}.pfhero .big{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.pfhero{padding:16px 4px 8px}.pfhero .big{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
 .pfhero p{margin:8px 0 0;color:var(--soft);max-width:760px}
-.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:22px 0 6px}.pfh h2{margin:0;font-size:17px}
-.alert,.opp{display:flex;gap:14px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 14px;margin:8px 0}
+.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:24px 0 8px}.pfh h2{margin:0;font-size:17px}
+.alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 16px;margin:8px 0}
 .alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--gold)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
 .alert .t,.opp .t{min-width:0}.alert .t b,.opp .t b{color:var(--text);font-weight:600}.alert .t div,.opp .t div{color:var(--mute);font-size:13px;margin-top:2px}.opp .t p{margin:0;color:var(--soft);font-size:14px;line-height:1.45}
-.alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;margin-bottom:6px;text-align:right}
+.alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;margin-bottom:8px;text-align:right}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;padding:11px 14px;border-bottom:1px solid var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
 .prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}
 .prow .b{color:var(--mute);font-size:12.5px;min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:12.5px;color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--gold)}
 @media (max-width:640px){.rows{border-radius:0;border-left:0;border-right:0;margin-left:-6px;margin-right:-6px}}
-.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 14px;padding:12px 14px;border-bottom:1px solid var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
-.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:12.5px;margin-left:6px}
+.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
+.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:12.5px;margin-left:8px}
 .lp .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}.lp .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.lp .c{text-align:right;font-size:12.5px;color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--gold)}
 .rng{grid-column:1/-1;margin-top:8px}.rng .track{position:relative;height:6px;border-radius:3px;background:var(--line2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:3px;background:rgba(79,209,165,.4)}
-.rng{max-width:560px}.rng.out .fill{background:rgba(239,43,51,.28)}
+.rng{max-width:560px}.rng.out .fill{background:rgba(124,155,255,.28)}
 .rng i{position:absolute;top:-4px;width:3px;height:14px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--gold)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:7px;font-family:"JetBrains Mono",ui-monospace,monospace}.rng .lbl b{color:var(--text);font-weight:500}
-.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:13px;color:var(--soft);margin-top:6px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:8px;font-family:"JetBrains Mono",ui-monospace,monospace}.rng .lbl b{color:var(--text);font-weight:500}
+.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:13px;color:var(--soft);margin-top:8px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
 details.more>summary{cursor:pointer;color:var(--blue);padding:8px 2px;list-style:none}details.more>summary::-webkit-details-marker{display:none}
-.sample{background:var(--card2);border:1px solid var(--line2);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:13.5px}
-@media (max-width:640px){.pfhero .big{font-size:38px}.alert,.opp{flex-direction:column;align-items:stretch;gap:10px;border-radius:0;border-left-width:3px;border-right:0;margin-left:-6px;margin-right:-6px;padding:12px 12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left;margin-bottom:8px}.pfbar .btn{min-height:36px}}
+.sample{background:var(--card2);border:1px solid var(--line2);border-radius:12px;padding:12px 16px;margin:12px 0;color:var(--soft);font-size:13.5px}
+@media (max-width:640px){.pfhero .big{font-size:38px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px;border-radius:0;border-left-width:3px;border-right:0;margin-left:-6px;margin-right:-6px;padding:12px 12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left;margin-bottom:8px}.pfbar .btn{min-height:36px}}
 </style>"#;
 
 /// One warning from `wallet_overview`, said in plain words with its action.
