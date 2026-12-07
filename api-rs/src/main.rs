@@ -216,6 +216,7 @@ async fn run() {
     snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
+    web::ask_store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
@@ -800,7 +801,7 @@ async fn upstream_rpc(app: &App, msg: &Value) -> Result<Value, String> {
     serde_json::from_str(&body).map_err(|e| format!("bad upstream answer: {e}"))
 }
 
-async fn upstream_tools(app: &App) -> Vec<Value> {
+pub(crate) async fn upstream_tools(app: &App) -> Vec<Value> {
     if let Some((at, tools)) = app.upstream_tools.read().await.as_ref() && at.elapsed() < Duration::from_mins(10) {
         return tools.clone();
     }

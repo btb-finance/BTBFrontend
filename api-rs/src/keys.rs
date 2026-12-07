@@ -16,6 +16,7 @@ pub fn get(name: &str) -> Option<String> {
         "PINATA_JWT" => "pinata_jwt",
         "SOLANA_RPC_URL" => "solana",
         "DEXPAPRIKA_API_KEY" => "dexpaprika",
+        "OPENROUTER_API_KEY" => "openrouter",
         _ => return None,
     };
     // A setting named by the short name on its own (Flux turned "a=1;b=2" into separate entries named a and b).

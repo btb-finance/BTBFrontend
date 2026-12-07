@@ -7,7 +7,7 @@ use axum::{
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
     Router,
 };
 use serde_json::{json, Map, Value};
@@ -17,6 +17,8 @@ use std::time::Instant;
 type Q = Query<HashMap<String, String>>;
 
 mod portfolio_page;
+mod ask_page;
+pub(crate) mod ask_store;
 mod pool_lp;
 mod swap_page;
 mod mine_page;
@@ -65,6 +67,12 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/llms.txt", get(legal::llms))
         .route("/robots.txt", get(legal::robots))
         .route("/sitemap.xml", get(legal::sitemap))
+        .route("/ask", get(ask_page::page))
+        .route("/ask/models", get(ask_page::models))
+        .route("/ask/send", post(ask_page::send))
+        .route("/ask/chats", get(ask_page::chats))
+        .route("/ask/chat", get(ask_page::chat))
+        .route("/ask/chat/delete", post(ask_page::chat_delete))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/allocate", get(allocate_page::allocate))
@@ -464,6 +472,7 @@ pre.code{padding-right:78px}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right);padding-bottom:env(safe-area-inset-bottom)}
 @media (max-width:900px){input,select,textarea{font-size:16px!important}}
+@media (max-width:1000px){html,body,*{scrollbar-width:none;-ms-overflow-style:none}*::-webkit-scrollbar,html::-webkit-scrollbar{display:none;width:0;height:0}}
 @media (pointer:coarse){.btn,button,select,nav a,header a{min-height:40px}.btn,button{display:inline-flex;align-items:center;justify-content:center}td a,th a{display:inline-block;padding:11px 0}.chk{min-height:40px}.chk input{width:22px;height:22px}input[type=text],input:not([type]),input[type=search],input[type=number]{min-height:42px}}
 .tabbar{display:none}
 nav.tabbar{overflow:visible!important;order:0!important;width:auto!important;flex-wrap:nowrap}
@@ -565,7 +574,7 @@ impl<'a> Page<'a> {
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if self.nav == id { r#" class="on""# } else { "" });
-        let nav = [link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/mine", "Mine", "mine"), link("/earn", "Earn", "earn"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
+        let nav = [link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/mine", "Mine", "mine"), link("/earn", "Earn", "earn"), link("/ask", "Ask", "ask"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data"), link("/try", "Try it", "try"), link("/pricing", "Pricing", "pricing"), link("/docs", "Docs", "docs"), link("/account", "Account", "account")].join("");
         let _ = self.wallet;
         let theme_js = THEME_JS;
         let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
@@ -573,7 +582,7 @@ impl<'a> Page<'a> {
         let more_on = ["earn", "allocate", "scan", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
         let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
         let tabbar = format!(
-            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
             tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
             tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
             tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
@@ -581,6 +590,7 @@ impl<'a> Page<'a> {
             if more_on { r#" class="on""# } else { "" },
             ic(r#"<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>"#),
             sheet("/earn", "Earn", "earn", ic(r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#)),
+            sheet("/ask", "Ask", "ask", ic(r#"<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/>"#)),
             sheet("/allocate", "Allocate", "allocate", ic(r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#)),
             sheet("/scan", "Scan", "scan", ic(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#)),
             sheet("/dexes", "DEXes", "dexes", ic(r#"<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>"#)),
