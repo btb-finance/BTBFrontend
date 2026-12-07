@@ -1,0 +1,39 @@
+//! Ask: the BTB Agent chat. A person writes what they want in plain English, a language model picks from the same tools the
+//! BTB connector gives outside agents, and the answer comes back with charts, steps and buttons. The model never signs
+//! anything: actions end in a sign link, where the person confirms in their own wallet.
+//!
+//! One folder, one job per file:
+//! - `config`, `labels`, `prompt`: settings, the phrase shown for each tool, the agent's instructions
+//! - `models`: OpenRouter's free models and one call to a model
+//! - `tools`: the tools the model may call and the checks it cannot talk its way past
+//! - `agent`: the loop that ties them together; `exec`: one tool call; `plan`: the plan card; `sign`: the sign card;
+//!   `finish`: the last pass over an answer; `events`: what it tells the page while it works
+//! - `charts`: charts drawn from tool results; `store`: saved chats
+//! - `limits`, `http`, `page`, `ui/`: who may ask, the routes, the page, its styles and script
+
+use super::*;
+use bytes::Bytes;
+use std::sync::{Mutex, OnceLock};
+
+mod agent;
+mod charts;
+mod config;
+mod events;
+mod exec;
+mod finish;
+mod http;
+mod labels;
+mod limits;
+mod models;
+mod page;
+mod plan;
+mod prompt;
+mod sign;
+pub(crate) mod store;
+mod tools;
+
+use {agent::*, config::*, events::*, labels::*, limits::*, models::*, prompt::*, tools::*};
+
+pub use http::{chat, chat_delete, chats, send, sign_steps};
+pub use models::models;
+pub use page::page;

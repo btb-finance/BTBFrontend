@@ -11,7 +11,8 @@ use sqlx::PgPool;
 pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ask_chats (id text PRIMARY KEY, owner text NOT NULL, title text NOT NULL, created bigint NOT NULL, updated bigint NOT NULL);
 CREATE INDEX IF NOT EXISTS ask_chats_owner ON ask_chats (owner, updated DESC);
 CREATE TABLE IF NOT EXISTS ask_msgs (id bigserial PRIMARY KEY, chat_id text NOT NULL, role text NOT NULL, content text NOT NULL, steps jsonb, model text, created bigint NOT NULL);
-CREATE INDEX IF NOT EXISTS ask_msgs_chat ON ask_msgs (chat_id, id)";
+CREATE INDEX IF NOT EXISTS ask_msgs_chat ON ask_msgs (chat_id, id);
+ALTER TABLE ask_msgs ADD COLUMN IF NOT EXISTS extra jsonb";
 
 const KEEP_DAYS: i64 = 90;
 const MAX_CHATS: i64 = 100;
@@ -79,8 +80,8 @@ pub async fn messages(db: &PgPool, owner: &str, id: &str) -> Option<Vec<Value>> 
     if !owns(db, owner, id).await {
         return None;
     }
-    let rows = sqlx::query_as::<_, (String, String, Option<Value>)>("SELECT role, content, steps FROM ask_msgs WHERE chat_id = $1 ORDER BY id LIMIT 400").bind(id).fetch_all(db).await.ok()?;
-    Some(rows.into_iter().map(|(role, content, steps)| json!({ "role": role, "content": content, "steps": steps.unwrap_or(Value::Null) })).collect())
+    let rows = sqlx::query_as::<_, (String, String, Option<Value>, Option<Value>)>("SELECT role, content, steps, extra FROM ask_msgs WHERE chat_id = $1 ORDER BY id LIMIT 400").bind(id).fetch_all(db).await.ok()?;
+    Some(rows.into_iter().map(|(role, content, steps, extra)| json!({ "role": role, "content": content, "steps": steps.unwrap_or(Value::Null), "extra": extra.unwrap_or(Value::Null) })).collect())
 }
 
 /// The last turns of a chat, for the model.
@@ -103,13 +104,13 @@ pub async fn create(db: &PgPool, owner: &str, first: &str) -> Option<String> {
 }
 
 /// Adds a message to a chat the owner owns.
-pub async fn add(db: &PgPool, owner: &str, id: &str, role: &str, content: &str, steps: Option<&[String]>, model: Option<&str>) -> bool {
+pub async fn add(db: &PgPool, owner: &str, id: &str, role: &str, content: &str, steps: Option<&[String]>, model: Option<&str>, extra: Option<&Value>) -> bool {
     if !owns(db, owner, id).await {
         return false;
     }
     let t = now();
-    let ok = sqlx::query("INSERT INTO ask_msgs (chat_id, role, content, steps, model, created) VALUES ($1, $2, $3, $4, $5, $6)")
-        .bind(id).bind(role).bind(content.chars().take(8000).collect::<String>()).bind(steps.map(|s| json!(s))).bind(model).bind(t).execute(db).await.is_ok();
+    let ok = sqlx::query("INSERT INTO ask_msgs (chat_id, role, content, steps, model, extra, created) VALUES ($1, $2, $3, $4, $5, $6, $7)")
+        .bind(id).bind(role).bind(content.chars().take(8000).collect::<String>()).bind(steps.map(|s| json!(s))).bind(model).bind(extra).bind(t).execute(db).await.is_ok();
     let _ = sqlx::query("UPDATE ask_chats SET updated = $1 WHERE id = $2").bind(t).bind(id).execute(db).await;
     ok
 }

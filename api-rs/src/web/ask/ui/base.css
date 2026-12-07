@@ -1,0 +1,17 @@
+.ask{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;height:calc(100dvh - 60px - 24px);max-width:760px;margin:0 auto;overflow:hidden}
+@media (max-width:1000px){.ask{height:calc(100dvh - 60px - 72px - env(safe-area-inset-bottom) - 8px)}}
+body:has(#ask) footer{display:none}
+body:has(#ask) main{padding-bottom:0}
+body:has(#ask){padding-bottom:0!important}
+.abody{min-height:0;overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:none}.abody::-webkit-scrollbar{display:none}
+.ask .top{min-width:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 2px 12px}.ask .top b{font-size:20px;font-weight:800;letter-spacing:-.02em}
+.msgs{display:flex;flex-direction:column;gap:12px;padding:4px 0 16px}
+.m{max-width:88%;padding:12px 16px;border-radius:16px;line-height:1.5;font-size:15px;overflow-wrap:anywhere}.m.u{align-self:flex-end;background:var(--text);color:var(--bg)}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
+.m ul{margin:8px 0 0;padding-left:16px}.m .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.m .btns a{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:12px;background:var(--text);color:var(--bg);font-weight:700;font-size:14px}.m .btns a.alt{background:var(--card2);color:var(--text);border:1px solid var(--line2)}
+.chips3{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chips3 span{font-size:12px;color:var(--mute);background:var(--card2);padding:3px 8px;border-radius:999px}
+.working{align-self:flex-start;color:var(--mute);font-size:13px}.working i{font-style:normal;display:inline-block;animation:pfp 1.2s ease-in-out infinite}
+.inp{display:block;padding:8px 0 0;background:var(--bg)}
+@media (min-width:1001px){.inp{bottom:0}}
+.ask .top{flex-wrap:wrap}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.note3{color:var(--mute);font-size:12px;text-align:center;padding:0 0 8px}
+.m .by{margin-top:12px;color:var(--mute);font-size:12.5px}

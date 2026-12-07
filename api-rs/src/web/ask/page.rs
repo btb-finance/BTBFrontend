@@ -1,0 +1,62 @@
+//! The Ask page: the shell is drawn at once. The script and styles are many small files under ui/, joined once here:
+//! each script part shares one closure, so a part can use what the parts before it define.
+
+use super::*;
+
+/// Script parts in the order they need each other.
+const JS_PARTS: [&str; 12] = [
+    include_str!("ui/core.js"), include_str!("ui/markdown.js"), include_str!("ui/charts.js"), include_str!("ui/plan.js"), include_str!("ui/approval.js"), include_str!("ui/thinking.js"),
+    include_str!("ui/messages.js"), include_str!("ui/history.js"), include_str!("ui/composer.js"), include_str!("ui/voice.js"), include_str!("ui/chat.js"), "",
+];
+const CSS_PARTS: [&str; 6] = [include_str!("ui/base.css"), include_str!("ui/composer.css"), include_str!("ui/charts.css"), include_str!("ui/cards.css"), include_str!("ui/thinking.css"), include_str!("ui/history.css")];
+
+fn js() -> &'static str {
+    static J: OnceLock<String> = OnceLock::new();
+    J.get_or_init(|| format!("(function(){{var root=document.getElementById('ask');if(!root||root.dataset.init)return;root.dataset.init='1';\n{}\n}})();", JS_PARTS.join("\n")))
+}
+
+fn css() -> &'static str {
+    static C: OnceLock<String> = OnceLock::new();
+    C.get_or_init(|| CSS_PARTS.join("\n"))
+}
+
+fn svg(d: &str) -> String {
+    format!(r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#)
+}
+
+pub async fn page(State(_app): State<App>) -> Response {
+    let mut pg = Page::new("Ask", "ask", None);
+    pg.extra_js = Some(js());
+    let sug = |icon: &str, q: &str| format!(r#"<button type="button" data-q="{}">{}{}</button>"#, esc(q), svg(icon), esc(q));
+    let suggestions = [
+        sug(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#, "Best pool for $1,000 of USDC on Base"),
+        sug(r#"<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>"#, "Compare LP range widths for WETH USDC on Base"),
+        sug(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#, "Is this token safe to buy?"),
+        sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "What do my positions earn?"),
+        sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Swap 10 USDC to ETH on Base"),
+        sug(r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#, "Where can I earn the most on USDC?"),
+    ].join("");
+    let mic20 = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#).replace(r#"width="18" height="18""#, r#"width="22" height="22""#);
+    let send = svg(r#"<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>"#);
+    let mic = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#);
+    let body = format!(
+        r#"<style>{}</style><div class="ask home" id="ask"><div class="top"><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button></div></div>
+<div class="abody" id="ask-body"><div class="hero"><h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p><div class="sug" id="ask-sug">{suggestions}</div></div>
+<div class="msgs" id="ask-msgs"></div></div>
+<div class="inp"><form class="comp" id="ask-form"><textarea id="ask-in" rows="1" placeholder="Ask about pools, swaps, tokens" autocomplete="off"></textarea>
+<div class="ctl"><button type="button" class="cplus" id="ask-plus" aria-label="More" aria-haspopup="menu">+</button>
+<div class="cmenu" id="ask-menu" hidden role="menu"><button type="button" data-a="new">New chat</button><button type="button" data-a="hist" hidden>History</button><button type="button" data-a="wallet">Connect a wallet</button></div>
+<button type="button" class="chip" id="chip-plan" aria-pressed="false" title="Show a plan first for bigger jobs">{}<span>Plan</span></button>
+<button type="button" class="chip on" id="chip-wallet" aria-pressed="true" title="Let the agent use your connected wallet">{}<span>My wallet</span></button>
+<label class="mdl">{}<select id="ask-model" aria-label="Model"></select></label><span class="sp"></span>
+<span class="ring" id="ask-ring" title="How much of the model's memory this chat has used"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle class="b" cx="11" cy="11" r="8"/><circle class="v" cx="11" cy="11" r="8"/></svg><b>0%</b></span>
+<button type="button" class="cmic" id="ask-mic" aria-label="Dictate">{mic}</button><button type="submit" class="csend" id="ask-go" aria-label="Send"></button></div><div class="vbar" id="ask-vbar" hidden><button type="button" class="vmic" id="vox-stop" aria-label="Stop listening">{mic20}</button><div class="vtxt"><b>Listening...</b><span id="vox-time">0:00</span></div><div class="vwave" id="vox-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><button type="button" class="vx" id="vox-cancel" aria-label="Cancel">&times;</button><button type="button" class="vsend" id="vox-send" aria-label="Send">{send}</button></div></form></div>
+<div class="note3" id="ask-note"></div></div>
+<div class="hist" id="ask-hist" hidden><div class="hp"><div class="hh"><b>Your chats</b><button type="button" id="ask-hist-x" class="btn">Close</button></div><div class="hl" id="ask-hl"></div><div class="hf"><span id="ask-hnote"></span><button type="button" id="ask-del-all">Delete all</button></div></div></div>"#,
+        css(),
+        svg(r#"<path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="m3 6 1.5 1.5L7 5"/><path d="m3 12 1.5 1.5L7 11"/><path d="m3 18 1.5 1.5L7 17"/>"#),
+        svg(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#),
+        svg(r#"<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>"#),
+    );
+    ok(pg.render(&body), "public, max-age=60")
+}

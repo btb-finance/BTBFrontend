@@ -203,13 +203,16 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let value: u128 = d["transactionValue"].as_str().or(d["value"].as_str()).and_then(|v| v.parse().ok()).unwrap_or(0);
     let mut calls = Vec::new();
     let mut balance_ok;
+    let bal_in: u128;
     let mut symbol_in = "ETH".to_string();
     if in_native {
-        balance_ok = native_balance(http, chain, &wallet).await >= raw;
+        bal_in = native_balance(http, chain, &wallet).await;
+        balance_ok = bal_in >= raw;
     } else {
         let (sym, bal, allow) = futures::join!(symbol(http, chain, &token_in), balance_of(http, chain, &token_in, &wallet), allowance(http, chain, &token_in, &wallet, &router));
         symbol_in = sym;
-        balance_ok = bal? >= raw;
+        bal_in = bal?;
+        balance_ok = bal_in >= raw;
         if allow? < raw {
             calls.push(Call { to: token_in.clone(), data: approve_data(&router, raw), value: 0, gas: None, label: format!("Approve exactly {amount} {symbol_in} for the KyberSwap router") });
         }
@@ -270,6 +273,7 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         "tokenOutSafety": grade,
         "warnings": warnings,
         "balanceOk": balance_ok,
+        "balanceIn": units(bal_in, dec_in),
         "simulation": sim,
         "transactions": tx_out(&calls, chain, &wallet),
         "expiresInSeconds": 120,
@@ -715,14 +719,17 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let approval = q["estimate"]["approvalAddress"].as_str().unwrap_or("").to_string();
     let mut calls = Vec::new();
     let balance_ok;
+    let bal_in: u128;
     if token_in != ZERO {
         let (allow, bal) = futures::join!(allowance(http, from, &token_in, &wallet, &approval), balance_of(http, from, &token_in, &wallet));
-        balance_ok = bal? >= raw;
+        bal_in = bal?;
+        balance_ok = bal_in >= raw;
         if allow? < raw {
             calls.push(Call { to: token_in.clone(), data: approve_data(&approval, raw), value: 0, gas: None, label: format!("Approve exactly {human} {from_sym} for the LI.FI router") });
         }
     } else {
-        balance_ok = native_balance(http, from, &wallet).await >= raw;
+        bal_in = native_balance(http, from, &wallet).await;
+        balance_ok = bal_in >= raw;
     }
     let out = format_units(q["estimate"]["toAmount"].as_str().unwrap_or("0"), to_dec);
     let min = format_units(q["estimate"]["toAmountMin"].as_str().unwrap_or("0"), to_dec);
@@ -767,7 +774,7 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
             "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
         },
-        "balanceOk": balance_ok, "simulation": sim, "warnings": warnings,
+        "balanceOk": balance_ok, "balanceIn": units(bal_in, dec), "simulation": sim, "warnings": warnings,
         "transactions": tx_out(&calls, from, &wallet),
         "notes": [
             "Sign on the source chain; the tokens arrive in the same wallet on the destination chain, usually within the estimated time.",

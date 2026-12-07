@@ -1,0 +1,118 @@
+//! The tools the model may call, and the checks it cannot talk its way past.
+use super::*;
+
+/// The tools the model may call: the same catalog the connector serves, minus hidden ones; build tools only with a wallet,
+/// and always for the connected wallet (the wallet argument is not offered).
+pub(super) fn to_model_tools(defs: Vec<Value>, wallet: bool) -> Vec<Value> {
+    defs.into_iter().filter_map(|t| {
+        let name = t["name"].as_str()?.to_string();
+        if HIDDEN.contains(&name.as_str()) || (name.starts_with("build_") && !wallet) {
+            return None;
+        }
+        let mut params = t["inputSchema"].clone();
+        if let Some(o) = params.as_object_mut() {
+            o.remove("$schema");
+            if name.starts_with("build_") {
+                if let Some(p) = o.get_mut("properties").and_then(|p| p.as_object_mut()) {
+                    p.remove("wallet");
+                    p.remove("recipient");
+                }
+                if let Some(r) = o.get_mut("required").and_then(|r| r.as_array_mut()) {
+                    r.retain(|x| x != "wallet");
+                }
+            }
+        }
+        let desc: String = t["description"].as_str().or(t["title"].as_str()).unwrap_or(&name).chars().take(900).collect();
+        Some(json!({ "type": "function", "function": { "name": name, "description": desc, "parameters": params } }))
+    }).collect()
+}
+
+/// Tool results still carry the old app's pool links (`/discover/<chain>/<pair>?id=<id>`); the new site's pool page is
+/// `/pools/<chain>/<id>`. Rewritten before the model sees them and again in its answer.
+pub(super) fn new_links(text: &str) -> String {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| regex::Regex::new(r"https://btb\.finance/discover/([A-Za-z0-9_-]+)/[^?\s\x22)]*\?id=([^\s\x22&)]+)").unwrap());
+    re.replace_all(text, "https://btb.finance/pools/$1/$2").to_string()
+}
+
+/// The same catalog the MCP server lists: the tools built into this service plus the ones the upstream connector serves.
+pub(super) async fn model_tools(app: &App, wallet: bool) -> Vec<Value> {
+    let mut defs = crate::tools::definitions();
+    defs.extend(crate::upstream_tools(app).await.into_iter().filter(|t| !crate::tools::has(t["name"].as_str().unwrap_or(""))));
+    let mut list = to_model_tools(defs, wallet);
+    list.push(plan::tool_def());
+    list
+}
+
+pub(super) fn is_addr(v: &str) -> bool {
+    v.len() == 42 && v.starts_with("0x") && v[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Checks a model cannot talk its way past: an address it passes to a build tool must have come from a tool result.
+pub(super) fn guard_build(name: &str, args: &Map<String, Value>, seen: &str) -> Result<(), String> {
+    let known = |a: &str| a.eq_ignore_ascii_case(BTB_ETH) || seen.contains(&a.to_lowercase());
+    let mut addrs: Vec<String> = Vec::new();
+    for k in ["address", "tokenIn", "tokenOut", "token", "vault", "pool"] {
+        if let Some(v) = args.get(k).and_then(|v| v.as_str()) {
+            if is_addr(v) {
+                addrs.push(v.to_string());
+            }
+        }
+    }
+    if let Some(a) = addrs.iter().find(|a| !known(a)) {
+        return Err(format!("Error: the address {a} did not come from a tool. Look it up first (find_token, get_protocol, compare_yield), then build again."));
+    }
+    if name == "build_tx" {
+        let f = args.get("function").and_then(|v| v.as_str()).unwrap_or("");
+        if f.to_lowercase().starts_with("approve") || f.to_lowercase().starts_with("increaseallowance") {
+            let huge = args.get("args").and_then(|a| a.as_array()).map(|a| a.iter().any(|x| {
+                let s = x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
+                s.len() > 70 || (s.len() >= 60 && s.chars().all(|c| c.is_ascii_digit()) && s.starts_with(['1', '2', '3', '4', '5', '6', '7', '8', '9']) && s.len() > 75)
+            })).unwrap_or(false);
+            if huge {
+                return Err("Error: unlimited approvals are not allowed. Approve the exact amount in base units.".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_blocks_invented_addresses() {
+        let mut a = Map::new();
+        a.insert("tokenOut".into(), json!("0x1111111111111111111111111111111111111111"));
+        assert!(guard_build("build_swap", &a, "nothing here").is_err());
+        assert!(guard_build("build_swap", &a, "found 0x1111111111111111111111111111111111111111 in a tool").is_ok());
+        a.insert("tokenOut".into(), json!("USDC"));
+        assert!(guard_build("build_swap", &a, "").is_ok());
+    }
+
+    #[test]
+    fn guard_blocks_unlimited_approvals() {
+        let mut a = Map::new();
+        a.insert("function".into(), json!("approve(address,uint256)"));
+        a.insert("args".into(), json!(["0x2222222222222222222222222222222222222222", "115792089237316195423570985008687907853269984665640564039457584007913129639935"]));
+        assert!(guard_build("build_tx", &a, "0x2222222222222222222222222222222222222222").is_err());
+        a.insert("args".into(), json!(["0x2222222222222222222222222222222222222222", "1000000"]));
+        assert!(guard_build("build_tx", &a, "0x2222222222222222222222222222222222222222").is_ok());
+    }
+
+    #[test]
+    fn old_pool_links_become_new_ones() {
+        let t = "see https://btb.finance/discover/base/eth-usdc?id=0xabc123 and (https://btb.finance/discover/ethereum/x?id=uuid-1)";
+        assert_eq!(new_links(t), "see https://btb.finance/pools/base/0xabc123 and (https://btb.finance/pools/ethereum/uuid-1)");
+    }
+
+    #[test]
+    fn tools_hide_wallet_and_hidden() {
+        let with = to_model_tools(crate::tools::definitions(), true);
+        assert!(with.iter().all(|t| t["function"]["name"] != "build_add_liquidity"));
+        let swap = with.iter().find(|t| t["function"]["name"] == "build_swap").expect("build_swap offered with a wallet");
+        assert!(swap["function"]["parameters"]["properties"].get("wallet").is_none());
+        assert!(to_model_tools(crate::tools::definitions(), false).iter().all(|t| !t["function"]["name"].as_str().unwrap().starts_with("build_")));
+    }
+}

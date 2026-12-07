@@ -144,6 +144,8 @@ pub fn open(link: &str) -> Opened {
 /// Adds signLink and signLinkNote to a build result (src/lib/mcp/server.ts withSignLink). `sims` holds each step's dry
 /// run, or None; `swap` is attached to the last step so the sign page can refresh the quote.
 pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Value>], swap: Option<Value>) -> Value {
+    // Every build result says what will change, in one fixed shape (src/preview.rs).
+    r["preview"] = crate::preview::build(&r, title);
     let chain_id = r["chainId"].as_i64().unwrap_or(0);
     let txs = r["transactions"].as_array().cloned().unwrap_or_default();
     let n = txs.len();

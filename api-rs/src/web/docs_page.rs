@@ -78,12 +78,15 @@ const MANUAL: &[Section] = &[
     Section { group: "BTB", id: "mine", title: "Weekly payout and mining", summary: "BTB shared with the people who use the app.", body: r##"
 <p>BTB shares the revenue from its fees with the people who use the app. Points earned during a week set your share of that week's pot, and the pot is paid in BTB every Friday. The <a href="/mine">Mine</a> page shows the current pot, when it pays, your points and your estimated share.</p>
 <p>Mining BTB is not open yet.</p>"## },
-    Section { group: "BTB", id: "ask", title: "Ask", summary: "The agent, with the same tools.", body: r##"
-<p><a href="/ask">Ask</a> answers in plain words using the same tools as the API: pools, prices, positions, token checks and builders. It ends with buttons that open the right page or a sign link, and it never signs anything itself.</p>
+    Section { group: "BTB", id: "ask", title: "Ask", summary: "An agent you can ask anything.", body: r##"
+<p><a href="/ask">Ask</a> answers any question in plain words. For pools, tokens, prices, positions and swaps it uses the same tools as the API, so the numbers are real, and it says which model is answering if you ask.</p>
 <ul>
-<li>It runs on free AI models, so an answer can take a little longer and a busy model is replaced automatically.</li>
-<li>Chats are saved for 90 days on your wallet account if you signed in, or on this device if you did not. Delete one or all in History.</li>
-<li>Free models may log questions. Do not paste private keys or seed phrases.</li>
+<li><b>Charts</b> are drawn from the tools' own data: pools ranked by fees or APR, yields, lending rates, what a wallet holds, and how a range holds up against price moves. Each has Copy data and a link to the page behind it.</li>
+<li><b>Plan</b> shows the steps of a bigger job as a card and ticks them off as it works. Turn the Plan chip on to always see one. Press Stop to end a run.</li>
+<li><b>Approval cards</b> appear when you ask for a swap, bridge, deposit or loan. They show what will change in your wallet, the fees, the timing and the dry run, then Cancel or Sign in wallet. The agent never signs anything itself.</li>
+<li><b>My wallet</b> lets the agent use your connected wallet. Switch it off to ask without sharing it.</li>
+<li>It runs on free AI models, so an answer can take a little longer, and a busy model is replaced automatically. The ring shows how much of the model's memory the chat has used.</li>
+<li>Chats are saved for 90 days on your wallet account if you signed in, or on this device if you did not. Delete one or all in History. Free models may log questions, so do not paste private keys or seed phrases.</li>
 </ul>"## },
     Section { group: "BTB", id: "fees-security", title: "Fees and security", summary: "What you pay, what BTB holds.", body: r##"
 <ul>

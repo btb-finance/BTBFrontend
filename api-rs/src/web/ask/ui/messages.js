@@ -1,0 +1,13 @@
+// A message in the chat: the plan it followed, the tools it ran, charts, the words, then any approval cards.
+function setHome(on){var a=$('ask');if(a)a.classList.toggle('home',!!on)}
+function add(role,html,steps,extra){var d=el('div','m '+(role==='user'?'u':'a'));var ex=extra||{};
+ if(role!=='user'&&ex.plan)d.appendChild(planEl(ex.plan,false).el);
+ if(role!=='user'&&ex.ran&&ex.ran.tools&&ex.ran.tools.length)d.appendChild(ex.actions?workedEl(ex):ranEl(ex.ran));
+ if(role!=='user'&&ex.charts&&ex.charts.length){d.classList.add('wide');ex.charts.forEach(function(c){d.appendChild(chartEl(c))})}
+ d.appendChild(el('div',null,html));
+ if(role!=='user'&&ex.cards&&ex.cards.length){d.classList.add('wide');ex.cards.forEach(function(c){d.appendChild(approvalEl(c))})}
+ if(role!=='user'&&ex.model){var mn=ex.model,m0=(models||[]).filter(function(m){return m.id===ex.model})[0];if(m0)mn=m0.name;d.appendChild(el('div','by','Answered by '+esc(mn)))}
+ if(!ex.ran&&steps&&steps.length){d.appendChild(el('div','chips3',steps.map(function(s){return '<span>'+esc(s)+'</span>'}).join('')))}
+ $('ask-msgs').appendChild(d);setHome(false);d.scrollIntoView({block:'end'});return d}
+function show(msgs){$('ask-msgs').innerHTML='';msgs.forEach(function(h){add(h.role,h.role==='user'?esc(h.content):render(h.content),h.steps,h.extra)});setHome(!msgs.length);
+ var last=msgs.filter(function(m){return m.extra&&m.extra.context}).pop();ring(last?last.extra.context.pct:0)}

@@ -37,6 +37,7 @@ mod liquidity;
 mod pendle;
 mod persist;
 mod pools;
+mod preview;
 mod rangesim;
 mod rangeyield;
 mod rates;
@@ -118,7 +119,7 @@ fn send_ready(b: &ReadyBody) -> Response {
     r
 }
 
-const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. This server never signs. Not financial advice.";
+const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. Every build result carries a preview (what will change with balances before and after, fees, timing, the dry run check): show the person that first, in that order, then the sign link, and never paste calldata. This server never signs. Not financial advice.";
 
 #[derive(Clone)]
 struct App {
@@ -216,7 +217,7 @@ async fn run() {
     snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
-    web::ask_store::init(&app.index.db).await;
+    web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.

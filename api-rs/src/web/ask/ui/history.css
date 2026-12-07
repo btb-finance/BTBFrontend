@@ -1,0 +1,7 @@
+.hist{position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}.hist[hidden]{display:none}
+.hist .hp{width:min(520px,100%);max-height:78vh;margin-bottom:76px;background:var(--card2);border:1px solid var(--line2);border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+.hist .hh{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}.hist .hh b{font-size:16px}
+.hist .hl{overflow:auto;padding:4px 8px 12px}.hrow{display:flex;align-items:center;gap:8px;border-radius:12px}.hrow:hover{background:var(--card)}
+.hrow button.o{flex:1;min-width:0;text-align:left;height:auto;padding:12px 12px;background:none;border:0;color:var(--text);font:inherit;cursor:pointer}.hrow .o b{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .o i{font-style:normal;color:var(--mute);font-size:12.5px}
+.hrow button.x{flex:none;width:36px;height:36px;border-radius:10px;background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
+.hist .hf{padding:12px 16px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px;display:flex;justify-content:space-between;gap:12px;align-items:center}.hist .hf button{background:none;border:0;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;height:auto;padding:0}

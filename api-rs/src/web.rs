@@ -17,9 +17,8 @@ use std::time::Instant;
 type Q = Query<HashMap<String, String>>;
 
 mod portfolio_page;
-mod ask_page;
+pub(crate) mod ask;
 mod docs_page;
-pub(crate) mod ask_store;
 mod picker;
 mod pool_lp;
 mod swap_page;
@@ -69,12 +68,13 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/llms.txt", get(legal::llms))
         .route("/robots.txt", get(legal::robots))
         .route("/sitemap.xml", get(legal::sitemap))
-        .route("/ask", get(ask_page::page))
-        .route("/ask/models", get(ask_page::models))
-        .route("/ask/send", post(ask_page::send))
-        .route("/ask/chats", get(ask_page::chats))
-        .route("/ask/chat", get(ask_page::chat))
-        .route("/ask/chat/delete", post(ask_page::chat_delete))
+        .route("/ask", get(ask::page))
+        .route("/ask/models", get(ask::models))
+        .route("/ask/send", post(ask::send))
+        .route("/ask/chats", get(ask::chats))
+        .route("/ask/chat", get(ask::chat))
+        .route("/ask/chat/delete", post(ask::chat_delete))
+        .route("/ask/sign", get(ask::sign_steps))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/allocate", get(allocate_page::allocate))
