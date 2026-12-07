@@ -120,3 +120,47 @@ pub async fn sign_steps(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> R
     }
     swap_page::plan_response(&app, &wallet, &json!({ "signLink": link })).await
 }
+
+fn share_json(h: &HeaderMap, share: Option<(String, i64)>) -> Value {
+    match share {
+        Some((id, expires)) => json!({ "on": true, "url": format!("{}/ask/s/{}", crate::base_url(h), id), "expires": expires }),
+        None => json!({ "on": false }),
+    }
+}
+
+/// `GET /ask/share?chat_id=`: whether the owner's chat is shared, with its link and expiry.
+pub async fn share_state(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let (owner_id, _) = store::owner(&h);
+    let Some(db) = &app.index.db else { return json_reply(StatusCode::NOT_FOUND, json!({ "error": "Chats are not saved here." })) };
+    let id = q(&qm, "chat_id");
+    if !store::owns(db, &owner_id, id).await {
+        return json_reply(StatusCode::NOT_FOUND, json!({ "error": "That chat was not found." }));
+    }
+    json_reply(StatusCode::OK, share_json(&h, store::share_get(db, &owner_id, id).await))
+}
+
+/// `POST /ask/share {chat_id, on, days}`: share a chat with anyone who has the link, or stop sharing. `days` 0 is never.
+pub async fn share(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    let (owner_id, _) = store::owner(&h);
+    let Some(db) = &app.index.db else { return json_reply(StatusCode::NOT_FOUND, json!({ "error": "Chats are not saved here." })) };
+    let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let id = b["chat_id"].as_str().unwrap_or("");
+    if !store::owns(db, &owner_id, id).await {
+        return json_reply(StatusCode::NOT_FOUND, json!({ "error": "That chat was not found." }));
+    }
+    if b["on"] == false {
+        store::share_off(db, &owner_id, id).await;
+        return json_reply(StatusCode::OK, share_json(&h, None));
+    }
+    let days = b["days"].as_i64().unwrap_or(7).clamp(0, 365);
+    json_reply(StatusCode::OK, share_json(&h, store::share_set(db, &owner_id, id, days).await))
+}
+
+/// `GET /ask/s/{id}/data`: a shared chat's messages for its public page.
+pub async fn shared_data(State(app): State<App>, Path(id): Path<String>) -> Response {
+    let Some(db) = &app.index.db else { return json_reply(StatusCode::NOT_FOUND, json!({ "error": "Not found." })) };
+    match store::shared(db, &id).await {
+        Some((title, messages)) => json_reply(StatusCode::OK, json!({ "title": title, "messages": messages })),
+        None => json_reply(StatusCode::NOT_FOUND, json!({ "error": "This link has expired or was turned off." })),
+    }
+}

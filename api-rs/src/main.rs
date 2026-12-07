@@ -13,6 +13,7 @@ mod activity;
 mod aero;
 mod builders;
 mod iso;
+mod logos;
 mod contracts;
 mod extra;
 mod indexers;
@@ -270,6 +271,9 @@ async fn run() {
         .route("/api/v1/pools/built", get(pools_built))
         .route("/api/mcp", post(mcp).get(mcp_get))
         .route("/api/v1", get(api_index))
+        .route("/api/v1/logos/token", get(logos::api_token_logos))
+        .route("/logo/token/{chain}/{address}", get(logos::token_logo_redirect))
+        .route("/logo/chain/{chain}", get(logos::chain_logo_redirect))
         .route("/api/v1/stats", get(|| async { json_response(StatusCode::OK, &stats::report()) }))
         .route("/api/v1/prices/stream", get(|Query(q): Query<HashMap<String, String>>| async move { prices::stream(q) }))
         .route("/api/v1/auth/message", get(accounts::http_message))

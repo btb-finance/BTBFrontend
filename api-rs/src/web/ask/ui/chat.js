@@ -1,6 +1,6 @@
 // Starting up, the model list, and asking: the stream of events becomes a plan card, charts, approval cards, then the answer.
 (async function(){var j=await chats();stored=!!(j&&j.stored);
- if(stored){$('ask-hist-btn').hidden=false;$('ask-menu').querySelector('[data-a=hist]').hidden=false;$('ask-note').textContent='Chats are saved on BTB for 90 days. Delete them any time in History. Free models may log questions: do not paste private keys.';
+ if(stored){$('ask-hist-btn').hidden=false;$('ask-menu').querySelector('[data-a=hist]').hidden=false;$('ask-menu').querySelector('[data-a=share]').hidden=false;$('ask-share-btn').hidden=false;$('ask-note').textContent='Chats are saved on BTB for 90 days. Delete them any time in History. Free models may log questions: do not paste private keys.';
   var last='';try{last=localStorage.getItem('btb-ask-chat')||''}catch(e){}
   var ok=last?await loadChat(last):false;if(!ok&&j.chats.length)await loadChat(j.chats[0].id)}
  else{try{hist=JSON.parse(sessionStorage.getItem(KEY)||'[]')}catch(e){hist=[]}show(hist);$('ask-note').textContent='Chats stay in this tab only. Free models may log questions: do not paste private keys.'}})();

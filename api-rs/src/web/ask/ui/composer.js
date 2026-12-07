@@ -9,4 +9,4 @@ function chipsState(){return {plan:$('chip-plan').getAttribute('aria-pressed')==
 $('ask-in').addEventListener('input',grow);
 $('ask-plus').addEventListener('click',function(e){e.stopPropagation();var m=$('ask-menu');m.hidden=!m.hidden});
 document.addEventListener('click',function(e){var m=$('ask-menu');if(m&&!m.hidden&&!m.contains(e.target))m.hidden=true});
-$('ask-menu').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;$('ask-menu').hidden=true;if(b.dataset.a==='new')newChat();else if(b.dataset.a==='hist')openHist();else if(b.dataset.a==='wallet'){var w=$('walletbtn');if(w)w.click()}});
+$('ask-menu').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;$('ask-menu').hidden=true;if(b.dataset.a==='new')newChat();else if(b.dataset.a==='hist')openHist();else if(b.dataset.a==='share')openShare();else if(b.dataset.a==='wallet'){var w=$('walletbtn');if(w)w.click()}});

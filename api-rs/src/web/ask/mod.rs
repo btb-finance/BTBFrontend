@@ -34,6 +34,6 @@ mod tools;
 
 use {agent::*, config::*, events::*, labels::*, limits::*, models::*, prompt::*, tools::*};
 
-pub use http::{chat, chat_delete, chats, send, sign_steps};
+pub use http::{chat, chat_delete, chats, send, share, share_state, shared_data, sign_steps};
 pub use models::models;
-pub use page::page;
+pub use page::{page, shared_page};

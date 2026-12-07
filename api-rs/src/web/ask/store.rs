@@ -12,7 +12,9 @@ pub const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS ask_chats (id text PRIMARY 
 CREATE INDEX IF NOT EXISTS ask_chats_owner ON ask_chats (owner, updated DESC);
 CREATE TABLE IF NOT EXISTS ask_msgs (id bigserial PRIMARY KEY, chat_id text NOT NULL, role text NOT NULL, content text NOT NULL, steps jsonb, model text, created bigint NOT NULL);
 CREATE INDEX IF NOT EXISTS ask_msgs_chat ON ask_msgs (chat_id, id);
-ALTER TABLE ask_msgs ADD COLUMN IF NOT EXISTS extra jsonb";
+ALTER TABLE ask_msgs ADD COLUMN IF NOT EXISTS extra jsonb;
+CREATE TABLE IF NOT EXISTS ask_shares (id text PRIMARY KEY, chat_id text NOT NULL, owner text NOT NULL, created bigint NOT NULL, expires bigint);
+CREATE INDEX IF NOT EXISTS ask_shares_chat ON ask_shares (chat_id)";
 
 const KEEP_DAYS: i64 = 90;
 const MAX_CHATS: i64 = 100;
@@ -119,13 +121,55 @@ pub async fn delete(db: &PgPool, owner: &str, id: &str) -> bool {
     if !owns(db, owner, id).await {
         return false;
     }
+    let _ = sqlx::query("DELETE FROM ask_shares WHERE chat_id = $1").bind(id).execute(db).await;
     let _ = sqlx::query("DELETE FROM ask_msgs WHERE chat_id = $1").bind(id).execute(db).await;
     sqlx::query("DELETE FROM ask_chats WHERE id = $1 AND owner = $2").bind(id).bind(owner).execute(db).await.is_ok()
 }
 
 pub async fn delete_all(db: &PgPool, owner: &str) {
+    let _ = sqlx::query("DELETE FROM ask_shares WHERE owner = $1").bind(owner).execute(db).await;
     let _ = sqlx::query("DELETE FROM ask_msgs WHERE chat_id IN (SELECT id FROM ask_chats WHERE owner = $1)").bind(owner).execute(db).await;
     let _ = sqlx::query("DELETE FROM ask_chats WHERE owner = $1").bind(owner).execute(db).await;
+}
+
+/// The share link of a chat, when there is one: `(id, expires)`; `expires` 0 means never.
+pub async fn share_get(db: &PgPool, owner: &str, chat_id: &str) -> Option<(String, i64)> {
+    sqlx::query_as::<_, (String, Option<i64>)>("SELECT id, expires FROM ask_shares WHERE chat_id = $1 AND owner = $2 AND (expires IS NULL OR expires > $3) LIMIT 1")
+        .bind(chat_id).bind(owner).bind(now()).fetch_optional(db).await.ok().flatten().map(|(i, e)| (i, e.unwrap_or(0)))
+}
+
+/// Turns sharing on (or changes the expiry): anyone with the link can read the chat until it expires. `days` 0 means never.
+pub async fn share_set(db: &PgPool, owner: &str, chat_id: &str, days: i64) -> Option<(String, i64)> {
+    if !owns(db, owner, chat_id).await {
+        return None;
+    }
+    let expires: Option<i64> = if days > 0 { Some(now() + days.min(365) * 86_400) } else { None };
+    if let Some((id, _)) = share_get(db, owner, chat_id).await {
+        sqlx::query("UPDATE ask_shares SET expires = $1 WHERE id = $2").bind(expires).bind(&id).execute(db).await.ok()?;
+        return Some((id, expires.unwrap_or(0)));
+    }
+    let id = random_hex(8);
+    sqlx::query("INSERT INTO ask_shares (id, chat_id, owner, created, expires) VALUES ($1, $2, $3, $4, $5)").bind(&id).bind(chat_id).bind(owner).bind(now()).bind(expires).execute(db).await.ok()?;
+    Some((id, expires.unwrap_or(0)))
+}
+
+pub async fn share_off(db: &PgPool, owner: &str, chat_id: &str) {
+    let _ = sqlx::query("DELETE FROM ask_shares WHERE chat_id = $1 AND owner = $2").bind(chat_id).bind(owner).execute(db).await;
+}
+
+/// A shared chat for its public page: title and messages, without the owner. Approval cards are left out: they are only for the owner.
+pub async fn shared(db: &PgPool, share_id: &str) -> Option<(String, Vec<Value>)> {
+    let (chat_id,): (String,) = sqlx::query_as("SELECT chat_id FROM ask_shares WHERE id = $1 AND (expires IS NULL OR expires > $2)").bind(share_id).bind(now()).fetch_optional(db).await.ok().flatten()?;
+    let (title,): (String,) = sqlx::query_as("SELECT title FROM ask_chats WHERE id = $1").bind(&chat_id).fetch_optional(db).await.ok().flatten()?;
+    let rows = sqlx::query_as::<_, (String, String, Option<Value>, Option<Value>)>("SELECT role, content, steps, extra FROM ask_msgs WHERE chat_id = $1 ORDER BY id LIMIT 400").bind(&chat_id).fetch_all(db).await.ok()?;
+    let msgs = rows.into_iter().map(|(role, content, steps, extra)| {
+        let mut ex = extra.unwrap_or(Value::Null);
+        if let Some(o) = ex.as_object_mut() {
+            o.remove("cards");
+        }
+        json!({ "role": role, "content": content, "steps": steps.unwrap_or(Value::Null), "extra": ex })
+    }).collect();
+    Some((title, msgs))
 }
 
 #[cfg(test)]

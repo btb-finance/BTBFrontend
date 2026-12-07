@@ -75,6 +75,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/chat", get(ask::chat))
         .route("/ask/chat/delete", post(ask::chat_delete))
         .route("/ask/sign", get(ask::sign_steps))
+        .route("/ask/share", get(ask::share_state).post(ask::share))
+        .route("/ask/s/{id}", get(ask::shared_page))
+        .route("/ask/s/{id}/data", get(ask::shared_data))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/allocate", get(allocate_page::allocate))
@@ -479,7 +482,8 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .tabbar{display:none}
 nav.tabbar{overflow:visible!important;order:0!important;width:auto!important;flex-wrap:nowrap}
 @media (min-width:821px) and (max-width:1500px){th.vol,td.vol{display:none}}
-@media (min-width:821px){td.acts{white-space:nowrap}td.acts .btn{height:32px;padding:0 12px;font-size:13px;border-radius:10px;margin-right:8px}td.acts .btn:last-child{margin-right:0}}
+@media (min-width:821px){.sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:11px;font-weight:700;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+td.acts{white-space:nowrap}td.acts .btn{height:32px;padding:0 12px;font-size:13px;border-radius:10px;margin-right:8px}td.acts .btn:last-child{margin-right:0}}
 @media (min-width:1001px){.shell{padding-left:232px}.tabbar{display:none!important}
 header nav{scrollbar-width:none;position:fixed;left:0;top:0;bottom:0;width:232px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:2px;padding:16px 12px;overflow-y:auto;background:var(--bg);border-right:1px solid var(--line);z-index:7;order:0!important}
 header nav a{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;font-size:14.5px;font-weight:600;color:var(--soft)}header nav .ng{display:flex;flex-direction:column;gap:2px}header nav .nt{font-size:12px;font-weight:600;color:var(--mute);padding:12px 16px 4px}header nav .ng:first-child .nt{padding-top:4px}
@@ -1432,6 +1436,26 @@ fn select(name: &str, cur: &str, opts: &[(String, String)]) -> String {
     format!(r#"<select name="{name}" onchange="this.form.submit()">{o}</select>"#)
 }
 
+/// Two overlapping round token logos for a pool row (a grey circle with the first letter where a logo is unknown).
+fn pair_logos(p: &Value) -> String {
+    let names: Vec<&str> = s(p, "pair").split(['-', '/']).collect();
+    let logos = p["tokenLogos"].as_array();
+    let one = |i: usize| -> String {
+        let letter = names.get(i).and_then(|n| n.chars().next()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+        let img = logos.and_then(|l| l.get(i)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://")).map(|u| format!(r#"<img src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
+        format!(r#"<span class="tli"><em>{}</em>{img}</span>"#, esc(&letter))
+    };
+    format!(r#"<span class="pl">{}{}</span>"#, one(0), one(1))
+}
+
+/// A 14px logo for the chain or DEX line (nothing when unknown or it fails to load).
+fn mini(url: Option<&str>) -> String {
+    match url.filter(|u| u.starts_with("https://")) {
+        Some(u) => format!(r#"<img class="mi" src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u)),
+        None => String::new(),
+    }
+}
+
 fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
     pools.iter().map(|p| {
         let rwa = if show_rwa {
@@ -1442,8 +1466,8 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
         let acts = if p["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}/add#sim">Simulate</a>"#) } else { String::new() };
         let conf = match s(p, "aprConfidence") { "low" => r#" <span class="muted" title="Few days measured">*</span>"#, _ => "" };
         format!(
-            r#"<tr><td><a href="{}"><b>{}</b></a><div class="muted" style="font-size:12px">{} · {}{}</div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
-            pool_href(s(p, "key")), esc(s(p, "pair")), esc(s(p, "chain")), esc(s(p, "dex")),
+            r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:12px">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
+            pair_logos(p), pool_href(s(p, "key")), esc(s(p, "pair")), mini(p["chainLogo"].as_str()), esc(s(p, "chain")), mini(p["dexLogo"].as_str()), esc(s(p, "dex")),
             p["feePct"].as_f64().map(|f| format!(" · {}% fee", pct_plain(f))).unwrap_or_default(),
             pct(&p["aprPct"]), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
             p["vsHoldPct"].as_f64().map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into()),

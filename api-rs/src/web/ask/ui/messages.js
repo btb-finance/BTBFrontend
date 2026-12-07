@@ -4,7 +4,7 @@ function add(role,html,steps,extra){var d=el('div','m '+(role==='user'?'u':'a'))
  if(role!=='user'&&ex.plan)d.appendChild(planEl(ex.plan,false).el);
  if(role!=='user'&&ex.ran&&ex.ran.tools&&ex.ran.tools.length)d.appendChild(ex.actions?workedEl(ex):ranEl(ex.ran));
  if(role!=='user'&&ex.charts&&ex.charts.length){d.classList.add('wide');ex.charts.forEach(function(c){d.appendChild(chartEl(c))})}
- d.appendChild(el('div',null,html));
+ var body=el('div',null,html);d.appendChild(body);hydrateBlocks(body);
  if(role!=='user'&&ex.cards&&ex.cards.length){d.classList.add('wide');ex.cards.forEach(function(c){d.appendChild(approvalEl(c))})}
  if(role!=='user'&&ex.model){var mn=ex.model,m0=(models||[]).filter(function(m){return m.id===ex.model})[0];if(m0)mn=m0.name;d.appendChild(el('div','by','Answered by '+esc(mn)))}
  if(!ex.ran&&steps&&steps.length){d.appendChild(el('div','chips3',steps.map(function(s){return '<span>'+esc(s)+'</span>'}).join('')))}

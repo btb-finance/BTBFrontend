@@ -21,6 +21,21 @@ pub struct Tok {
 }
 
 type List = Arc<Vec<Tok>>;
+
+/// Token logos by (chain, address), filled whenever a chain's list is read from LI.FI.
+fn logos() -> &'static Mutex<HashMap<(i64, String), String>> {
+    static L: OnceLock<Mutex<HashMap<(i64, String), String>>> = OnceLock::new();
+    L.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The logo address of a token, when the list had one.
+pub fn logo(chain: i64, address: &str) -> Option<String> {
+    // BTB's own tokens carry the BTB mark.
+    if crate::btb::is_btb_family(address) {
+        return Some("https://mcp.btb.finance/logo-512.png".to_string());
+    }
+    logos().lock().unwrap().get(&(chain, address.to_lowercase())).cloned()
+}
 fn lists() -> &'static Mutex<HashMap<i64, (Instant, List)>> {
     static L: OnceLock<Mutex<HashMap<i64, (Instant, List)>>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(HashMap::new()))
@@ -39,6 +54,9 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
                     continue;
                 }
                 let (Some(a), Some(s), Some(d)) = (t["address"].as_str(), t["symbol"].as_str(), t["decimals"].as_u64()) else { continue };
+                if let Some(l) = t["logoURI"].as_str().filter(|l| l.starts_with("https://")) {
+                    logos().lock().unwrap().insert((chain, a.to_lowercase()), l.to_string());
+                }
                 out.push(Tok {
                     address: a.to_lowercase(),
                     symbol: s.to_string(),

@@ -1019,6 +1019,25 @@ fn logo_cache() -> &'static Mutex<HashMap<String, (Option<String>, i64)>> {
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// The cached logo entry of a token: the URL (or None for "none found") and when it was looked up.
+pub fn logo_lookup(chain: i64, addr: &str) -> Option<(Option<String>, i64)> {
+    let mut c = logo_cache().lock().unwrap();
+    if c.is_empty() && let Some(saved) = crate::persist::load::<HashMap<String, (Option<String>, i64)>>("logos") {
+        *c = saved;
+    }
+    c.get(&format!("{chain}:{}", addr.to_lowercase())).cloned()
+}
+
+pub fn logo_store(chain: i64, addr: &str, logo: Option<String>, at: i64) {
+    logo_cache().lock().unwrap().insert(format!("{chain}:{}", addr.to_lowercase()), (logo, at));
+}
+
+/// Saves the logo cache to disk.
+pub fn logo_save() {
+    let c = logo_cache().lock().unwrap().clone();
+    crate::persist::save("logos", &c);
+}
+
 fn chain_of(p: &Value) -> Option<i64> {
     p["chainId"].as_i64().or_else(|| p["chainId"].as_f64().map(|x| x as i64)).or_else(|| DISCOVERY_CHAINS.iter().find(|c| Some(c.2) == p["chain"].as_str()).map(|c| c.0))
 }
@@ -1077,10 +1096,31 @@ async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: 
             }
         }
     }
+    // What GeckoTerminal did not know (or does not cover): DEX Screener, up to 40 calls a sync; the rest fills in over the next syncs.
+    {
+        let mut by: HashMap<i64, Vec<String>> = HashMap::new();
+        {
+            let c = logo_cache().lock().unwrap();
+            let mut seen = HashSet::new();
+            for p in pools.iter() {
+                let Some(cid) = chain_of(p) else { continue };
+                for t in p["underlyingTokens"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
+                    let a = t.to_lowercase();
+                    if is_addr(&a) && !c.contains_key(&format!("{cid}:{a}")) && seen.insert((cid, a.clone())) { by.entry(cid).or_default().push(a); }
+                }
+            }
+        }
+        let mut budget = 1200usize;
+        for (cid, mut addrs) in by {
+            addrs.truncate(budget);
+            budget = budget.saturating_sub(addrs.len());
+            let _ = crate::logos::token_logos(http, cid, &addrs).await;
+            if budget == 0 { break; }
+        }
+    }
     let c = logo_cache().lock().unwrap();
     for p in pools.iter_mut() {
         let Some(cid) = chain_of(p) else { continue };
-        if gecko_network(cid).is_none() { continue; }
         let logos: Vec<Value> = p["underlyingTokens"].as_array().into_iter().flatten().map(|t| t.as_str().and_then(|a| c.get(&format!("{cid}:{}", a.to_lowercase())).and_then(|x| x.0.clone())).map(Value::from).unwrap_or(Value::Null)).collect();
         if logos.iter().any(|l| !l.is_null()) { p["tokenLogos"] = json!(logos); }
     }

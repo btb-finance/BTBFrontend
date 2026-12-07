@@ -53,6 +53,10 @@ pub struct Pool {
     pub liquidity_model: Option<String>,
     /// Where the row came from: defillama, dexscreener (per-chain discovery), metric, ...
     pub source: Option<String>,
+    /// Logos of the two tokens (None where unknown) and of the DEX, when the sync found them.
+    pub token_logos: Option<Vec<Option<String>>>,
+    pub dex_logo: Option<String>,
+    pub chain_logo: Option<String>,
     /// The risk grade, computed once per pool on first use (a snapshot's pools never change). Not data: a copy of
     /// the pool starts empty, so an edited copy is graded again.
     #[serde(skip)]
@@ -498,6 +502,15 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     let mut m = Map::new();
     m.insert("key".into(), json!(pool_key(p)));
     m.insert("pair".into(), json!(p.pair));
+    if let Some(l) = p.token_logos.as_ref().filter(|l| l.iter().any(|x| x.is_some())) {
+        m.insert("tokenLogos".into(), json!(l));
+    }
+    if let Some(l) = &p.dex_logo {
+        m.insert("dexLogo".into(), json!(l));
+    }
+    if let Some(l) = &p.chain_logo {
+        m.insert("chainLogo".into(), json!(l));
+    }
     m.insert("chain".into(), json!(p.chain));
     m.insert("dex".into(), json!(dex));
     m.insert("feePct".into(), opt_num(fee_pct(p)));

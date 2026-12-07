@@ -31,7 +31,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pkh{display:flex;gap:8px;padding:12px;border-bottom:1px solid var(--line)}.pkh input{flex:1;min-width:0;height:44px!important;padding:0 16px!important;background:var(--card)!important;border:1px solid var(--line2)!important;border-radius:12px!important;color:var(--text);font-size:16px}.pkh .btn{height:44px}
 #sw-list{overflow:auto;padding:4px 8px 16px}.ph2{padding:12px 12px 4px;color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.06em}
 .trow{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;height:auto!important;min-height:58px;padding:12px 12px;line-height:1.3;border:0;background:none;color:var(--text);border-radius:12px;cursor:pointer;font:inherit;text-align:left}.trow:hover{background:var(--card)}
-.trow .tl,.trow .tr{display:block}.trow b{display:block;font-size:16px;font-weight:600}.trow i{display:block;margin-top:1px;font-style:normal;color:var(--mute);font-size:12.5px}.trow .tr{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}.trow .tr b{font-weight:500}
+.trow .ti{position:relative;flex:none;width:36px;height:36px;border-radius:50%;background:var(--card2);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.trow .ti em{font-style:normal;font-size:12px;font-weight:700;color:var(--mute)}.trow .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}.trow .tl{flex:1;min-width:0}.trow .tl,.trow .tr{display:block}.trow b{display:block;font-size:16px;font-weight:600}.trow i{display:block;margin-top:1px;font-style:normal;color:var(--mute);font-size:12.5px}.trow .tr{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}.trow .tr b{font-weight:500}
 .flip{justify-self:center;margin:-4px 0;padding:4px 16px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--soft);font-weight:600}
 .qcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:8px 16px;max-width:520px;margin:8px 0}
 .qr{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.qr:last-of-type{border-bottom:0}.qr span{color:var(--mute);font-size:13px}.qr b{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;text-align:right;overflow-wrap:anywhere}.qr i{font-style:normal;color:var(--mute);font-size:12.5px;margin-left:8px;font-family:"JetBrains Mono",ui-monospace,monospace}
@@ -39,6 +39,8 @@ pub(super) const STYLE: &str = r#"<style>
 .warnbox{max-width:520px;margin:8px 0}
 .trk{display:flex;gap:8px;max-width:520px;margin-top:24px}.trk input{flex:1;min-width:0}
 @keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:10px;animation:pfp 1.2s ease-in-out infinite}
+@media (min-width:641px){.swapbox,.qcard,.trk,.warnbox,.dtabs{margin-left:auto;margin-right:auto}.dtabs{max-width:520px}}
+.tkb .ti{width:24px;height:24px;margin-right:8px;vertical-align:middle;position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:var(--card2);overflow:hidden}.tkb .ti em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.tkb .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 @media (max-width:640px){.swapbox,.qcard,.trk,.warnbox{max-width:none}.dtabs{margin-top:12px}}
 </style>"#;
 
@@ -214,10 +216,12 @@ pub async fn swap_catalog(State(app): State<App>, Query(qm): Q) -> Response {
         crate::tokens::token_list(&app.http, id),
         api_uncounted(&app, "rwa_tokens", args(&[("chain", json!(chain)), ("limit", json!(300))]))
     );
-    let mut toks: Vec<(bool, Value)> = list.iter().map(|t| (t.price.is_some(), json!({ "symbol": t.symbol, "name": t.name, "address": t.address, "priceUsd": t.price }))).collect();
+    let mut toks: Vec<(bool, Value)> = list.iter().map(|t| (t.price.is_some(), json!({ "symbol": t.symbol, "name": t.name, "address": t.address, "priceUsd": t.price, "logo": crate::tokens::logo(id, &t.address) }))).collect();
     // Priced tokens first, then by symbol.
     let key = |v: &Value| v["symbol"].as_str().unwrap_or("").trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-    toks.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| key(&a.1).cmp(&key(&b.1))));
+    let own = |v: &Value| v["address"].as_str().map(crate::btb::is_btb_family).unwrap_or(false);
+    // BTB's own tokens first, then priced tokens, then by symbol.
+    toks.sort_by(|a, b| own(&b.1).cmp(&own(&a.1)).then(b.0.cmp(&a.0)).then_with(|| key(&a.1).cmp(&key(&b.1))));
     let tokens: Vec<Value> = toks.into_iter().take(1500).map(|x| x.1).collect();
     let want = chain.to_lowercase();
     let rwa_rows: Vec<Value> = rwa
@@ -227,7 +231,8 @@ pub async fn swap_catalog(State(app): State<App>, Query(qm): Q) -> Response {
         .iter()
         .filter_map(|t| {
             let a = t["chains"].as_array()?.iter().find(|c| c["chain"].as_str().map(|n| n.to_lowercase() == want).unwrap_or(false))?;
-            Some(json!({ "symbol": t["symbol"], "name": t["name"], "address": a["address"], "priceUsd": t["priceUsd"], "type": t["types"][0], "issuer": t["issuer"] }))
+            let addr = a["address"].as_str().unwrap_or("");
+            Some(json!({ "symbol": t["symbol"], "name": t["name"], "address": addr, "priceUsd": t["priceUsd"], "type": t["types"][0], "issuer": t["issuer"], "logo": crate::tokens::logo(id, addr) }))
         })
         .collect();
     reply(json!({ "tokens": tokens, "rwa": rwa_rows }))
@@ -277,7 +282,8 @@ function mine(){var f=String(s.from).toLowerCase();for(var i=0;i<tokens.length;i
 function chev(){return '<span class="chev"></span>'}
 function cname(){for(var i=0;i<tokens.length;i++)if(sameChain(tokens[i]))return tokens[i].chain;var c=String(s.chain);var m={'1':'ethereum','8453':'base','42161':'arbitrum','10':'optimism','137':'polygon','56':'bnb','43114':'avalanche'};return m[c]||c}
 function cap(x){x=String(x);return x.charAt(0).toUpperCase()+x.slice(1)}
-function paint(){$('sw-amount').value=s.amount;$('sw-cl').textContent='on '+cap(cname());$('sw-from').innerHTML=esc(s.fromSym)+chev();$('sw-to').innerHTML=esc(s.toSym)+chev();
+function paintTk(){$('sw-from').innerHTML=ico(s.fromSym,s.from)+esc(s.fromSym)+chev();$('sw-to').innerHTML=ico(s.toSym,s.to)+esc(s.toSym)+chev()}
+function paint(){$('sw-amount').value=s.amount;$('sw-cl').textContent='on '+cap(cname());paintTk();loadCat();
  var sel=$('sw-chain');if(sel&&sel.value!==s.chain){var has=false;for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===s.chain)has=true;if(!has){var o=document.createElement('option');o.value=s.chain;o.textContent=s.chain;sel.appendChild(o)}sel.value=s.chain}
  var t=mine(),b=$('sw-bal');if(t){b.innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}else b.textContent=''}
 function setGo(label,off){var g=$('sw-go');g.textContent=label;g.disabled=!!off}
@@ -309,17 +315,19 @@ $('sw-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if
 var sheet=$('sw-sheet'),list=$('sw-list'),search=$('sw-search'),ftimer=null;
 var cat={},more={};
 function ckey(){return side==='from'&&pkChain!=='all'?pkChain:s.chain}
-function loadCat(){var k=ckey();if(cat[k])return;cat[k]={loading:true};fetch('/swap/catalog?chain='+encodeURIComponent(k),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){cat[k]={tokens:d.tokens||[],rwa:d.rwa||[]};if(!sheet.hidden)render(search.value.trim())}).catch(function(){cat[k]={tokens:[],rwa:[]}})}
-function sec(title,rows,id,sub){if(!rows.length)return '';var lim=more[id]?rows.length:40,h='<div class="ph2">'+title+' <span class="cnt">'+rows.length+'</span></div>';rows.slice(0,lim).forEach(function(t){h+=row(t.symbol,sub(t),'','','data-k="f" data-sym="'+esc(t.symbol)+'" data-a="'+esc(t.address)+'"')});if(rows.length>lim)h+='<button type="button" class="trow" data-k="more" data-sec="'+id+'"><span class="tl"><b>Show '+(rows.length-lim)+' more</b></span></button>';return h}
+function loadCat(){var k=ckey();if(cat[k])return;cat[k]={loading:true};fetch('/swap/catalog?chain='+encodeURIComponent(k),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){cat[k]={tokens:d.tokens||[],rwa:d.rwa||[]};cat[k].tokens.concat(cat[k].rwa).forEach(function(t){if(t.logo){if(t.address)LG[String(t.address).toLowerCase()]=t.logo;var sk='s:'+String(t.symbol).toLowerCase();if(!LG[sk])LG[sk]=t.logo}});if(!sheet.hidden)render(search.value.trim());paintTk()}).catch(function(){cat[k]={tokens:[],rwa:[]}})}
+function sec(title,rows,id,sub,cap){if(!rows.length)return '';var lim=more[id]?rows.length:(cap||40),h='<div class="ph2">'+title+' <span class="cnt">'+rows.length+'</span></div>';rows.slice(0,lim).forEach(function(t){h+=row(t.symbol,sub(t),'','','data-k="f" data-sym="'+esc(t.symbol)+'" data-a="'+esc(t.address)+'"',t.address)});if(rows.length>lim)h+='<button type="button" class="trow" data-k="more" data-sec="'+id+'"><span class="tl"><b>Show '+(rows.length-lim)+' more</b></span></button>';return h}
 function sameChainName(n){return String(s.chain).toLowerCase()===String(n).toLowerCase()||tokens.some(function(t){return String(t.chain).toLowerCase()===String(n).toLowerCase()&&String(t.chainId)===String(s.chain)})}
 function open(sd){side=sd;pkChain='all';sheet.hidden=false;search.value='';list.scrollTop=0;render('')}
-function row(sym,sub,right,rsub,attrs){return '<button type="button" class="trow" '+attrs+'><span class="tl"><b>'+esc(sym)+'</b><i>'+esc(sub)+'</i></span><span class="tr"><b>'+esc(right)+'</b><i>'+esc(rsub)+'</i></span></button>'}
+var LG={};function logoOf(sym,addr){return (addr&&LG[String(addr).toLowerCase()])||LG['s:'+String(sym).toLowerCase()]||''}
+function ico(sym,addr){var u=logoOf(sym,addr),L=esc(String(sym).replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?');return '<span class="ti">'+(u?'<img src="'+esc(u)+'" alt="" loading="lazy" onerror="this.remove()">':'')+'<em>'+L+'</em></span>'}
+function row(sym,sub,right,rsub,attrs,addr){return '<button type="button" class="trow" '+attrs+'>'+ico(sym,addr)+'<span class="tl"><b>'+esc(sym)+'</b><i>'+esc(sub)+'</i></span><span class="tr"><b>'+esc(right)+'</b><i>'+esc(rsub)+'</i></span></button>'}
 function chips(){if(side!=='from')return '';var tot={},order=[];tokens.forEach(function(t){var k=String(t.chain).toLowerCase();if(!(k in tot)){tot[k]=0;order.push(k)}tot[k]+=parseFloat(t.usd)||0});var list=order.length?order:DEF;var h='<div class="chips2">';if(order.length)h+='<button type="button" data-c="all" class="'+(pkChain==='all'?'on':'')+'">All</button>';list.forEach(function(k){h+='<button type="button" data-c="'+esc(k)+'" class="'+(pkChain===k?'on':'')+'">'+esc(cap(k))+(order.length?'<i>'+money(tot[k])+'</i>':'')+'</button>'});return h+'</div>'}
 function render(q){var ql=q.toLowerCase(),h='';var mineList=tokens.filter(function(t){return (side==='from'?(pkChain==='all'||String(t.chain).toLowerCase()===pkChain):sameChain(t))&&(!ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0)});
  if(mineList.length){h+='<div class="ph2">Your tokens</div>';mineList.forEach(function(t,i){h+=row(t.symbol,t.chain,fmt(t.balance),t.usd?money(t.usd):'','data-k="m" data-i="'+tokens.indexOf(t)+'"')})}
  if(!ql){var pop='';QUICK.forEach(function(x){pop+=row(x,'popular','','','data-k="s" data-s="'+x+'"')});h+='<div class="ph2">Popular</div>'+pop}
  var c=cat[ckey()];if(!c){loadCat();c={loading:true}}
- if(c.loading)h+='<div class="ph2">Loading tokens...</div>';else{var f=function(t){return !ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0||String(t.address).toLowerCase()===ql};h+=sec('Real world assets',c.rwa.filter(f),'rwa',function(t){return (t.name||'')+(t.type?' - '+t.type:'')});h+=sec('All tokens',c.tokens.filter(f),'all',function(t){return t.name||short(t.address)})}
+ if(c.loading)h+='<div class="ph2">Loading tokens...</div>';else{var f=function(t){return !ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0||String(t.address).toLowerCase()===ql};h+=sec('All tokens',c.tokens.filter(f),'all',function(t){return t.name||short(t.address)});h+=sec('Real world assets, not sold in every country',c.rwa.filter(f),'rwa',function(t){return (t.name||'')+(t.type?' - '+t.type:'')},8)}
  $('sw-chips').innerHTML=chips();list.innerHTML=h;if(ql.length>=2){clearTimeout(ftimer);ftimer=setTimeout(function(){fetch('/swap/find?q='+encodeURIComponent(q)+'&chain='+encodeURIComponent(s.chain),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){if(search.value!==q)return;var x='<div class="ph2">Results</div>';(d.tokens||[]).forEach(function(t){x+=row(t.symbol,t.name||short(t.address),'','','data-k="f" data-sym="'+esc(t.symbol)+'" data-a="'+esc(t.address)+'"')});if((d.tokens||[]).length)list.innerHTML=h+x})},250)}}
 search.addEventListener('input',function(){render(search.value.trim())});
 $('sw-from').addEventListener('click',function(){open('from')});$('sw-to').addEventListener('click',function(){open('to')});

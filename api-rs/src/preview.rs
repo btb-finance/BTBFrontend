@@ -15,7 +15,19 @@ fn dollars(v: &Value) -> Option<f64> {
 }
 
 fn usd(x: f64) -> String {
-    if x.abs() >= 100.0 { format!("${:.0}", x.abs()) } else { format!("${:.2}", x.abs()) }
+    if x.abs() >= 100.0 {
+        let d = (x.abs().round() as u64).to_string();
+        let mut out = String::new();
+        for (i, c) in d.chars().enumerate() {
+            if i > 0 && (d.len() - i) % 3 == 0 {
+                out.push(',');
+            }
+            out.push(c);
+        }
+        format!("${out}")
+    } else {
+        format!("${:.2}", x.abs())
+    }
 }
 
 /// A balance as short text: up to 6 significant digits.

@@ -54,7 +54,7 @@ pub async fn models(State(app): State<App>) -> Response {
 }
 
 pub(super) async fn chat_once(app: &App, key: &str, model: &str, messages: &[Value], tools: Option<&[Value]>, timeout: u64) -> Result<Value, String> {
-    let mut body = json!({ "model": model, "messages": messages, "max_tokens": 1200, "temperature": 0.3 });
+    let mut body = json!({ "model": model, "messages": messages, "max_tokens": 4000, "temperature": 0.3 });
     if let Some(t) = tools {
         body["tools"] = json!(t);
         body["tool_choice"] = json!("auto");

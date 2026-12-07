@@ -17,8 +17,21 @@ fn txt<'a>(v: &'a Value, k: &str) -> &'a str {
 pub fn usd(x: f64) -> String {
     let a = x.abs();
     let (n, s) = if a >= 1e9 { (a / 1e9, "B") } else if a >= 1e6 { (a / 1e6, "M") } else if a >= 1e4 { (a / 1e3, "K") } else { (a, "") };
-    let body = if s.is_empty() { if a >= 100.0 { format!("{:.0}", n) } else { format!("{:.2}", n) } } else { format!("{:.1}", n) };
+    let body = if s.is_empty() { if a >= 100.0 { group(n.round() as u64) } else { format!("{:.2}", n) } } else { format!("{:.1}", n) };
     format!("{}${body}{s}", if x < 0.0 { "-" } else { "" })
+}
+
+/// 1234567 as "1,234,567".
+fn group(n: u64) -> String {
+    let d = n.to_string();
+    let mut out = String::new();
+    for (i, c) in d.chars().enumerate() {
+        if i > 0 && (d.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
 }
 
 pub fn pct(x: f64) -> String {
@@ -172,6 +185,7 @@ mod tests {
     fn money_and_percent_formats() {
         assert_eq!(usd(1_234_567.0), "$1.2M");
         assert_eq!(usd(950.4), "$950");
+        assert_eq!(usd(2343.2), "$2,343");
         assert_eq!(usd(-12.5), "-$12.50");
         assert_eq!(pct(243.46), "243%");
         assert_eq!(pct(5.67), "5.7%");

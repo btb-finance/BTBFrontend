@@ -9,7 +9,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         return;
     };
     let started = std::time::Instant::now();
-    let left = || 50_i64 - started.elapsed().as_secs() as i64;
+    let left = || 58_i64 - started.elapsed().as_secs() as i64;
     let list = free_models(&app).await;
     // The chosen model first, then the others as fallbacks.
     let mut order: Vec<String> = Vec::new();
@@ -40,7 +40,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         if tx.is_closed() {
             return;
         }
-        let final_round = round == 4 || left() < 12;
+        let final_round = round == 4 || (round > 0 && left() < 26);
         // Ask the current model; if it fails, move down the list.
         let msg = loop {
             let Some(model) = order.get(model_ix) else {
@@ -53,7 +53,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 break 'rounds;
             }
             messages[0] = json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, model) });
-            match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(4, 40) as u64).await {
+            match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(4, if final_round { 24 } else { 16 }) as u64).await {
                 Ok(m) => {
                     used = m["_model"].as_str().map(String::from).unwrap_or_else(|| model.clone());
                     break m;
@@ -70,7 +70,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             break;
         }
         // The sentence a model writes before its tool calls (or its reasoning) is the thinking note.
-        let note = msg["content"].as_str().filter(|c| !c.trim().is_empty()).or_else(|| msg["reasoning"].as_str()).unwrap_or("").trim();
+        let note = msg["content"].as_str().unwrap_or("").trim();
         let t_new: String = note.chars().take(300).collect();
         if !note.is_empty() && thought.len() < 400 && !thought.contains(&t_new) {
             let t: String = t_new;
@@ -82,6 +82,9 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         // One round of tool calls is one step of the plan.
         let had_plan = plan.is_some();
         let step_i = plan.as_ref().map(|p| plan_round.min(p.steps.len() - 1));
+        // Announce every call, run the read-only ones together (one wallet read can take many seconds), then the builds one by one.
+        struct Job { name: String, args: Map<String, Value>, id: String, ai: usize, label: String, doing: String }
+        let mut jobs: Vec<Job> = Vec::new();
         for c in &calls {
             let name = c["function"]["name"].as_str().unwrap_or("").to_string();
             let args: Map<String, Value> = serde_json::from_str(c["function"]["arguments"].as_str().unwrap_or("{}")).ok().and_then(|v: Value| v.as_object().cloned()).unwrap_or_default();
@@ -111,9 +114,24 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 p.mark(i, "running", "");
                 let _ = tx.send(Ev::Progress { i, state: "running", note: String::new() });
             }
-            let out = exec::call(&app, &name, args, &wallet, &offered, &seen, (left() - 8).clamp(3, 30) as u64).await;
+            jobs.push(Job { name, args, id, ai, label, doing });
+        }
+        let budget = (left() - 8).clamp(3, 30) as u64;
+        let mut outs: Vec<Option<exec::Outcome>> = (0..jobs.len()).map(|_| None).collect();
+        let read_ix: Vec<usize> = jobs.iter().enumerate().filter(|(_, j)| !j.name.starts_with("build_")).map(|(i, _)| i).collect();
+        let reads = futures::future::join_all(read_ix.iter().map(|&i| exec::call(&app, &jobs[i].name, jobs[i].args.clone(), &wallet, &offered, &seen, budget))).await;
+        for (k, o) in reads.into_iter().enumerate() {
+            outs[read_ix[k]] = Some(o);
+        }
+        for (i, j) in jobs.iter().enumerate() {
+            if j.name.starts_with("build_") {
+                outs[i] = Some(exec::call(&app, &j.name, j.args.clone(), &wallet, &offered, &seen, (left() - 8).clamp(3, 30) as u64).await);
+            }
+        }
+        for (i, j) in jobs.iter().enumerate() {
+            let Some(out) = outs[i].take() else { continue };
             if out.ok {
-                ran.push(json!({ "label": label, "name": name, "rows": out.rows, "ms": out.ms }));
+                ran.push(json!({ "label": j.label, "name": j.name, "rows": out.rows, "ms": out.ms }));
                 for ch in out.charts {
                     if charts.len() < 3 && !charts.iter().any(|x| x["title"] == ch["title"]) {
                         let _ = tx.send(Ev::Chart(ch.clone()));
@@ -131,14 +149,14 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 }
             }
             let detail = if !out.ok { "failed".to_string() } else if out.rows > 1 { format!("{} rows", out.rows) } else { String::new() };
-            actions[ai] = json!({ "label": label, "state": if out.ok { "done" } else { "failed" }, "detail": detail });
-            let _ = tx.send(Ev::Action { i: ai, label: label.clone(), doing, state: if out.ok { "done" } else { "failed" }, detail });
-            if let (Some(p), Some(i)) = (plan.as_mut(), step_i) {
+            actions[j.ai] = json!({ "label": j.label, "state": if out.ok { "done" } else { "failed" }, "detail": detail });
+            let _ = tx.send(Ev::Action { i: j.ai, label: j.label.clone(), doing: j.doing.clone(), state: if out.ok { "done" } else { "failed" }, detail });
+            if let (Some(p), Some(si)) = (plan.as_mut(), step_i) {
                 let note = if out.ok { if out.rows > 1 { format!("{} rows", out.rows) } else { "done".to_string() } } else { "failed".to_string() };
-                p.mark(i, "done", &note);
-                let _ = tx.send(Ev::Progress { i, state: "done", note });
+                p.mark(si, "done", &note);
+                let _ = tx.send(Ev::Progress { i: si, state: "done", note });
             }
-            messages.push(json!({ "role": "tool", "tool_call_id": id, "content": out.text }));
+            messages.push(json!({ "role": "tool", "tool_call_id": j.id, "content": out.text }));
         }
         // The round that made the plan is not a step; each round after it is.
         if had_plan {
@@ -154,7 +172,10 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             }
         }
     }
-    let reply = finish::clean(&reply, wallet.is_some(), sign_link.as_deref());
+    // The steps were built but the model ran out of time to say so: the card is the answer.
+    let reply = if reply.trim().is_empty() && !cards.is_empty() { "I built the steps. Review the card below, then sign in your wallet.".to_string() } else { reply };
+    // An approval card already carries the sign button, so the text gets none.
+    let reply = finish::clean(&reply, wallet.is_some(), if cards.is_empty() { sign_link.as_deref() } else { None }, &charts);
     let total_ms: u64 = ran.iter().map(|r| r["ms"].as_u64().unwrap_or(0)).sum();
     let total_rows: u64 = ran.iter().map(|r| r["rows"].as_u64().unwrap_or(0)).sum();
     // How much of the model's memory this chat uses: about four characters to a token.
