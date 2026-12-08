@@ -2023,7 +2023,7 @@ pub fn start(http: reqwest::Client) {
             }
             // Heal any session missed while the collectors were off.
             if once_http_catch_up_due() {
-                run_scheduled(once_http.clone(), "market summary catch-up (start)", "marketSummaryCatchUp", r#"{"days":60}"#, true).await;
+                run_scheduled(once_http.clone(), "market summary catch-up (start)", "marketSummaryCatchUp", r#"{"days":120}"#, true).await;
             }
             for (dataset, func, args) in ONCE {
                 if store::get("dataset_freshness", dataset).is_none() {
