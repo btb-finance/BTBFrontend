@@ -40,7 +40,7 @@ pub async fn page(State(_app): State<App>) -> Response {
     let send = svg(r#"<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>"#);
     let mic = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#);
     let body = format!(
-        r#"<style>{}</style><div class="ask home" id="ask"><div class="top"><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden>Share</button></div></div>
+        r#"<style>{}</style><aside class="aside" id="ask-side" aria-label="Your chats"><div class="ash"><b>Chats</b><button type="button" id="side-new">New chat</button></div><div class="asl" id="side-list"></div></aside><div class="ask home" id="ask"><div class="top"><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share</button></div></div>
 <div class="abody" id="ask-body"><div class="hero"><h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p><div class="sug" id="ask-sug">{suggestions}</div></div>
 <div class="msgs" id="ask-msgs"></div></div>
 <div class="inp"><form class="comp" id="ask-form"><textarea id="ask-in" rows="1" placeholder="Ask about pools, swaps, tokens" autocomplete="off"></textarea>

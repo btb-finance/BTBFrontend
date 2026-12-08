@@ -27,3 +27,11 @@ Pages ported, in order. One entry per page: files, tools used, what was not done
 
 ## Blocked on Postgres (stored user data)
 - Paid full token scans (credit, stored scan results), Stake tab as the old app had it (AI agent chat, free messages, BTB credit), Check-ins, alerts, auto-rebalance settings, sessions, quests, profiles.
+
+## 2026-12-07, leaving Netlify (Convex stays)
+- Removed every call back to the old app: `UPSTREAM_URL`, the upstream tools/list merge, tools/call fallback, `/api/*` forwarding and unknown API key forwarding (now a 401). The Rust service answers everything itself.
+- Ported the last tools the old app served: `auto_manage_status` (Convex `autoRebalance:listForAddress`), `auto_manage_setup`, `build_zap_liquidity` (swap then deposit as one sign link). New tool `smart_lps` (Convex `smartLps:top` joined with the pool snapshot) and the `/smart-lps` page (in the Explore menu).
+- Old paths redirect: `/agents*` to Docs or Try, `/vs*` to Home, `/bridge` to `/swap/bridge`, `/home` to Portfolio, `/discover/{chain}` to Pools. `/icon.png`, `/apple-icon.png`, `/opengraph-image` serve the logo.
+- Logos: `/api/v1/logos/token`, `/logo/token/{chain}/{address}`, `/logo/chain/{chain}`; DexScreener results saved to disk.
+- Not done: Home rewards claim and check-in (needs the claim mutation and a wallet session, rewards payout code was out of scope), NFT mint (no builder tool), BTB pairs page (needs an on chain data job), `/api/pfp`, `/{slug}-alternative` pages (dropped).
+- Before the domain switch: the privacy page wording, `Access-Control-Allow-Origin: *` on `/manifest.json` (check), and set `OPENROUTER_API_KEY`, `BTB_DATA_DIR` (persistent) and `DATABASE_URL` on Flux.

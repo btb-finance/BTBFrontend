@@ -35,10 +35,9 @@ pub(super) fn new_links(text: &str) -> String {
     re.replace_all(text, "https://btb.finance/pools/$1/$2").to_string()
 }
 
-/// The same catalog the MCP server lists: the tools built into this service plus the ones the upstream connector serves.
-pub(super) async fn model_tools(app: &App, wallet: bool) -> Vec<Value> {
-    let mut defs = crate::tools::definitions();
-    defs.extend(crate::upstream_tools(app).await.into_iter().filter(|t| !crate::tools::has(t["name"].as_str().unwrap_or(""))));
+/// The same catalog the MCP server lists: the tools built into this service.
+pub(super) async fn model_tools(_app: &App, wallet: bool) -> Vec<Value> {
+    let defs = crate::tools::definitions();
     let mut list = to_model_tools(defs, wallet);
     list.push(plan::tool_def());
     list

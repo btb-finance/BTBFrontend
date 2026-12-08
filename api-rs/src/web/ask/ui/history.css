@@ -5,3 +5,18 @@
 .hrow button.o{flex:1;min-width:0;text-align:left;height:auto;padding:12px 12px;background:none;border:0;color:var(--text);font:inherit;cursor:pointer}.hrow .o b{display:block;font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hrow .o i{font-style:normal;color:var(--mute);font-size:12.5px}
 .hrow button.x{flex:none;width:36px;height:36px;border-radius:10px;background:none;border:0;color:var(--mute);font-size:18px;cursor:pointer}
 .hist .hf{padding:12px 16px;border-top:1px solid var(--line);color:var(--mute);font-size:12.5px;display:flex;justify-content:space-between;gap:12px;align-items:center}.hist .hf button{background:none;border:0;color:var(--blue);font:inherit;font-weight:700;cursor:pointer;height:auto;padding:0}
+/* History on the right: the buttons sit at the right of the top bar, and on desktop the list slides in from the right edge. */
+.ask .top{justify-content:flex-end}
+@media (min-width:1001px){.hist{align-items:stretch;justify-content:flex-end}.hist .hp{width:min(420px,100%);max-height:none;height:100%;margin:0;border-radius:18px 0 0 18px;border-width:0 0 0 1px}}
+
+.macts{margin-top:8px;display:flex;gap:4px}.macts .mcp{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:999px;background:none;border:0;color:var(--mute);font:inherit;font-size:13px;cursor:pointer}.macts .mcp:hover{background:var(--card2);color:var(--text)}
+.ask .top .acts #ask-share-btn{display:inline-flex;align-items:center;gap:8px}
+.aside{display:none}
+@media (min-width:1500px){
+ .aside{display:flex;flex-direction:column;position:fixed;left:calc(232px + 24px);top:76px;bottom:16px;width:272px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;z-index:3}
+ html[data-rail] .aside{left:calc(72px + 24px)}
+ .aside .ash{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 12px 8px 16px}.aside .ash b{font-size:15px;font-weight:600}.aside .ash button{height:32px;padding:0 12px;border-radius:999px;background:var(--text);color:var(--bg);border:0;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+ .aside .asl{overflow:auto;padding:4px 8px 12px;flex:1;scrollbar-width:thin}
+ .aside .hrow{display:flex;align-items:center;border-radius:12px}.aside .hrow:hover,.aside .hrow.on{background:var(--card2)}.aside .hrow .o{flex:1;min-width:0;text-align:left;background:none;border:0;color:var(--text);padding:8px 10px;font:inherit;cursor:pointer}.aside .hrow .o b{display:block;font-size:14px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.aside .hrow .o i{display:block;font-style:normal;color:var(--mute);font-size:12px}.aside .hrow .x{width:28px;height:28px;border:0;background:none;color:var(--mute);font-size:18px;cursor:pointer;opacity:0;border-radius:8px}.aside .hrow:hover .x{opacity:1}
+ #ask-hist-btn{display:none!important}
+}

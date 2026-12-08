@@ -288,7 +288,7 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
 <section class="bar addhead"><a class="muted" href="{back}">&larr; Pool</a><div class="ah"><h1>Add liquidity</h1><b class="pr">{} / {}</b><span class="chip fee">{}</span></div><span class="muted">{} on {}</span></section>
 <div id="lp" data-pool="{}" data-s0="{}" data-s1="{}" data-chain="{chain}"><div class="addgrid">
 <div class="col"><section class="acard"><div class="ach"><b>Price range</b><span id="al-state" class="st"></span></div>
-<div class="strip2"><div class="band" id="al-band"></div><div class="mark" id="al-mark"></div></div>
+<div class="strip2"><div class="band" id="al-band"><i class="hd hl"></i><i class="hd hr"></i></div><div class="mark" id="al-mark"></div></div>
 <div class="alx"><span id="al-lo"></span><span id="al-now"></span><span id="al-hi"></span></div>
 <div class="alchips">{chips}</div>
 <div class="bnds">{}{}</div><div class="unit muted" id="al-unit"></div></section>
@@ -306,6 +306,7 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;f
 .addgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:16px;align-items:start}.addgrid .col{display:grid;gap:16px;min-width:0}
 .acard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px;display:grid;gap:12px}.ach{display:flex;justify-content:space-between;align-items:center;gap:12px}.ach b{font-size:16px}.st{font-size:12.5px;font-weight:700;padding:3px 12px;border-radius:999px;background:var(--card2);color:var(--soft)}.st.in{color:var(--green)}.st.out{color:var(--gold)}
 .strip2{position:relative;height:40px;border-radius:12px;background:var(--card2);overflow:hidden}.band{position:absolute;top:0;bottom:0;background:rgba(124,155,255,.28);border-left:2px solid var(--gold);border-right:2px solid var(--gold)}.mark{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
+.band{cursor:grab;touch-action:none}.band.drag{cursor:grabbing}.hd{position:absolute;top:0;bottom:0;width:26px;cursor:ew-resize;touch-action:none}.hd.hl{left:-14px}.hd.hr{right:-14px}.hd::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:4px;height:20px;border-radius:2px;background:var(--text);transition:height .15s,background .15s}.band:hover .hd::after,.band.drag .hd::after{height:28px}.band.drag .hd::after{background:var(--gold)}
 .alx{display:flex;justify-content:space-between;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;color:var(--mute)}
 .alchips{display:flex;gap:8px;flex-wrap:wrap}.alchips button,.simchips button{height:auto!important;padding:8px 12px;border:1px solid var(--line2);border-radius:999px;background:none;color:var(--soft);font:inherit;font-weight:600;cursor:pointer}.alchips button{display:flex;flex-direction:column;align-items:center;min-width:64px;gap:1px}.alchips button.on,.simchips button.on{background:var(--card2);color:var(--text);border-color:var(--mute)}.alchips button i{font-style:normal;font-size:11.5px;color:var(--green);font-weight:500;min-height:14px}
 .bnds{display:grid;grid-template-columns:1fr 1fr;gap:12px}.bnd{background:var(--card2);border-radius:12px;padding:12px 12px}.bh{display:flex;justify-content:space-between;font-size:12.5px;color:var(--mute);margin-bottom:8px}.bh em{font-style:normal}.bi{display:flex;align-items:center;gap:8px}.bi input{flex:1;min-width:0;width:100%;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;height:auto!important;text-align:center;font-size:17px;font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;color:var(--text)}.stp{flex:none;width:30px;height:30px!important;padding:0!important;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:18px;line-height:1;cursor:pointer}
@@ -326,7 +327,16 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;f
 .simrow>.muted{font-weight:600;color:var(--soft)}.simchips{flex:1;justify-content:flex-end}.simchips button{padding:8px 16px!important;border-radius:12px!important;background:var(--card2)!important;border:1.5px solid transparent!important;font-weight:700}.simchips button.on{background:rgba(124,155,255,.12)!important;border-color:var(--gold)!important;color:var(--text)}
 .earn .qr span{font-size:14px}.earn .qr b{font-size:15px;font-weight:700}
 .fld>label,.fh label{font-size:12px;font-weight:800;letter-spacing:.08em}.tkb.stat{font-weight:800}
-@media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)}.acard{border-radius:0;border-left:0;border-right:0;margin:0 -6px}.bnds{grid-template-columns:1fr 1fr}}"#;
+@media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)}.acard{border-radius:0;border-left:0;border-right:0;margin:0 -6px}.bnds{grid-template-columns:1fr 1fr}}
+/* No dead space: a one line header, the range and the deposit side by side, the earnings full width underneath. */
+.addhead{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;text-align:left;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 0 8px!important;margin:0!important;min-height:0!important}.addhead .ah{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.addhead h1{font-size:22px!important;margin:0}.addhead>span.muted{margin-left:auto}
+.addgrid{align-items:stretch!important}.addgrid>.col:first-child{display:contents}.addgrid>.col:last-child{display:contents}
+.addgrid .acard{align-content:start}@media (min-width:901px){.addgrid .acard:not(#sim){grid-row:1}}
+.addgrid>.col:first-child>.acard:not(#sim){grid-column:1;order:1}.addgrid>.col:last-child>.acard{grid-column:2;order:2}
+.addgrid #sim{grid-column:1/-1;order:3}@media (min-width:901px){.addgrid #sim{grid-row:2}}
+.addgrid #sim .e3{grid-template-columns:repeat(3,minmax(0,1fr))}
+@media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)!important}.addgrid>.col:first-child>.acard:not(#sim),.addgrid>.col:last-child>.acard,.addgrid #sim{grid-column:1;grid-row:auto}.addhead>span.muted{margin-left:0;width:100%}}
+"#;
 
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool;
@@ -363,6 +373,17 @@ async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();
 function later(){clearTimeout(timer);timer=setTimeout(load,300)}
 function onAmt(k){return function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(e.target.value!==v)e.target.value=v;st.side=k;st.amt[k]=v;st.amt[1-k]='';if(!v)$('al-amt'+(1-k)).value='';later();if(plan)paint()}}
 $('al-amt0').addEventListener('input',onAmt(0));$('al-amt1').addEventListener('input',onAmt(1));
+(function(){var band=$('al-band'),strip=band.parentNode,D=null;
+function setV(lo,hi,L){var x=function(v){return Math.max(0,Math.min(100,D.bl+(Math.log(v)-Math.log(D.lo0))*D.k))};var a=x(lo),b=x(hi);band.style.left=a+'%';band.style.width=Math.max(1,b-a)+'%';$('al-min').value=px(lo).replace(/,/g,'');$('al-max').value=px(hi).replace(/,/g,'');$('al-lo').textContent=px(lo);$('al-hi').textContent=px(hi);var dl=(lo/D.p-1)*100,dh=(hi/D.p-1)*100;$('al-mind').textContent=(dl>=0?'+':'')+pc(dl).replace(/^-?/,function(m){return dl<0?'-':''});$('al-maxd').textContent=(dh>=0?'+':'')+pc(dh).replace(/^-?/,function(m){return dh<0?'-':''});D.lo=lo;D.hi=hi}
+function snap(v){var d=(v/D.p-1)*100;var sn=Math.abs(d)<10?Math.round(d*4)/4:Math.round(d*2)/2;var r=D.p*(1+sn/100);return r>0?r:v}
+band.addEventListener('pointerdown',function(e){var P=plan;if(!P||P.range.low==null||P.range.high==null||e.button)return;e.preventDefault();var V=P.view,lo=P.range.low,hi=P.range.high;
+ D={mode:e.target.classList.contains('hl')?'l':e.target.classList.contains('hr')?'r':'b',x0:e.clientX,w:strip.getBoundingClientRect().width,lo0:lo,hi0:hi,lo:lo,hi:hi,bl:V.bandLeftPct,k:V.bandWidthPct/Math.log(hi/lo),p:P.price1Per0};
+ if(ctl)ctl.abort();seq++;band.classList.add('drag');try{band.setPointerCapture(e.pointerId)}catch(_){}});
+band.addEventListener('pointermove',function(e){if(!D)return;var dln=((e.clientX-D.x0)/D.w*100)/D.k,lo=D.lo0,hi=D.hi0;
+ if(D.mode==='l')lo=snap(D.lo0*Math.exp(dln));else if(D.mode==='r')hi=snap(D.hi0*Math.exp(dln));else{lo=snap(D.lo0*Math.exp(dln));hi=lo*(D.hi0/D.lo0)}
+ if(D.mode==='l')lo=Math.min(lo,hi*0.999);if(D.mode==='r')hi=Math.max(hi,lo*1.001);if(!(lo>0)||!(hi>lo))return;setV(lo,hi)});
+function end(){if(!D)return;band.classList.remove('drag');var d=D;D=null;if(d.lo===d.lo0&&d.hi===d.hi0){load();return}st.mode='custom';st.min=String(d.lo);st.max=String(d.hi);load()}
+band.addEventListener('pointerup',end);band.addEventListener('pointercancel',end)})();
 function custom(){st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');later()}
 $('al-min').addEventListener('input',custom);$('al-max').addEventListener('input',custom);
 r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)return;

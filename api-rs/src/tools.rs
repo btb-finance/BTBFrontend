@@ -27,6 +27,10 @@ pub fn definitions() -> Vec<Value> {
     more.extend(crate::swap::definitions(&read));
     more.extend(crate::signlink::definitions(&read));
     more.extend(crate::builders::definitions());
+    {
+        let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
+        more.extend(crate::autotools::definitions(&read, &w));
+    }
     more.extend(crate::portfolio::definitions(&read));
     more.extend(crate::overview::definitions(&read));
     more.extend(crate::rwa::definitions(&read));
@@ -293,7 +297,7 @@ pub fn has(name: &str) -> bool {
             | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "wallet_activity" | "btb_rewards"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
-            | "build_swap" | "build_add_liquidity" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
+            | "build_swap" | "build_add_liquidity" | "build_zap_liquidity" | "smart_lps" | "auto_manage_status" | "auto_manage_setup" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
     )
 }
 
@@ -622,6 +626,10 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         }
         "build_swap" => crate::builders::build_swap(args, ctx).await,
         "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
+        "build_zap_liquidity" => crate::autotools::zap(args, ctx).await,
+        "auto_manage_status" => crate::autotools::status(args, ctx).await,
+        "auto_manage_setup" => crate::autotools::setup(args),
+        "smart_lps" => crate::autotools::smart_lps(args, ctx).await,
         "build_lend" => crate::builders::build_lend(args, ctx).await,
         "build_withdraw" => crate::builders::build_withdraw(args, ctx).await,
         "build_vault_deposit" => crate::builders::build_vault_deposit(args, ctx).await,

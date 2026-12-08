@@ -27,6 +27,7 @@ mod lp_manage;
 mod earn_page;
 mod allocate_page;
 mod scan_page;
+mod smartlps_page;
 mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
@@ -56,6 +57,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/portfolio/{w}", get(portfolio_page::wallet_page))
         .route("/portfolio/{w}/data", get(portfolio_page::wallet_data))
         .route("/portfolio/{w}/do", get(portfolio_page::do_action))
+        .route("/search/live", get(search_live))
         .route("/pools", get(pools_page))
         .route("/pools/lp/plan", get(pool_lp::lp_plan))
         .route("/pools/lp/build", get(pool_lp::lp_build))
@@ -78,6 +80,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/share", get(ask::share_state).post(ask::share))
         .route("/ask/s/{id}", get(ask::shared_page))
         .route("/ask/s/{id}/data", get(ask::shared_data))
+        .route("/smart-lps", get(smartlps_page::smart_lps))
+        .route("/smart-lps/data", get(smartlps_page::data))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/allocate", get(allocate_page::allocate))
@@ -108,11 +112,26 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/rwa", get(rwa_page))
         .route("/protocols", get(|| async { redirect("/data#protocols") }))
         .route("/call", get(|| async { redirect("/try") }))
+        // Old app paths: the pages that moved or were folded into others, so no old link or search result dead ends.
+        .route("/agents", get(|| async { redirect("/docs") }))
+        .route("/agents/docs", get(|| async { redirect("/docs") }))
+        .route("/agents/protocols", get(|| async { redirect("/data#protocols") }))
+        .route("/agents/protocols/{slug}", get(|| async { redirect("/data#protocols") }))
+        .route("/agents/playground", get(|| async { redirect("/try") }))
+        .route("/vs", get(|| async { redirect("/") }))
+        .route("/vs/{slug}", get(|| async { redirect("/") }))
+        .route("/bridge", get(|| async { redirect("/swap/bridge") }))
+        .route("/home", get(|| async { redirect("/portfolio") }))
+        .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
+        .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
+        .route("/icon.png", get(|| async { png(LOGO_192) }))
+        .route("/apple-icon.png", get(|| async { png(LOGO_192) }))
+        .route("/opengraph-image", get(|| async { png(LOGO_512) }))
 }
 
 // ---- calling the API ----
 
-/// One API tool call, the way /api/mcp answers it: Rust tools here, the others from the TypeScript connector.
+/// One API tool call, the way /api/mcp answers it.
 async fn api(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, String> {
     let started = Instant::now();
     let r = api_uncounted(app, tool, args).await;
@@ -124,16 +143,7 @@ async fn api_uncounted(app: &App, tool: &str, args: Map<String, Value>) -> Resul
     if tools::has(tool) {
         return crate::run_tool(app, tool, &args).await.map_err(|e| e.0.trim_start_matches("Input validation error: ").to_string());
     }
-    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": tool, "arguments": args } });
-    let v = crate::upstream_rpc(app, &msg).await.map_err(|e| format!("could not reach the API ({e})"))?;
-    if let Some(e) = v.get("error") {
-        return Err(e["message"].as_str().unwrap_or("the API refused").to_string());
-    }
-    let text = v["result"]["content"][0]["text"].as_str().unwrap_or("");
-    if v["result"]["isError"] == true {
-        return Err(text.trim_matches('"').to_string());
-    }
-    Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text)))
+    Err(format!("unknown tool {tool}"))
 }
 
 fn args(pairs: &[(&str, Value)]) -> Map<String, Value> {
@@ -259,12 +269,14 @@ fn build_id() -> &'static str {
 }
 
 async fn service_worker() -> Response {
-    const JS: &str = r#"const V='btb-v1';
+    const JS: &str = r#"const V='btb-v2',I='btb-img';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.add('/offline')));self.skipWaiting()});
-self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
-self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
-if(r.mode==='navigate'){e.respondWith(fetch(r).catch(()=>caches.match('/offline')));return}
-if(/^\/(logo|favicon)/.test(u.pathname)){e.respondWith(caches.match(r).then(m=>m||fetch(r).then(x=>{const y=x.clone();caches.open(V).then(c=>c.put(r,y));return x})))}});"#;
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V&&x!==I).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
+async function trim(){const c=await caches.open(I),k=await c.keys();if(k.length>1500)for(const r of k.slice(0,k.length-1200))await c.delete(r)}
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);
+if(r.destination==='image'&&u.origin!==location.origin||/^\/(logo|favicon)/.test(u.pathname)||/^\/logo\//.test(u.pathname)){e.respondWith(caches.open(I).then(async c=>{const m=await c.match(r);const f=fetch(r).then(x=>{if(x&&(x.ok||x.type==='opaque')){c.put(r,x.clone());if(Math.random()<.02)trim()}return x}).catch(()=>m);return m||f}));return}
+if(u.origin!==location.origin)return;
+if(r.mode==='navigate'){e.respondWith(fetch(r).catch(()=>caches.match('/offline')))}});"#;
     (StatusCode::OK, [("content-type", "application/javascript"), ("cache-control", "no-cache"), ("service-worker-allowed", "/")], JS).into_response()
 }
 
@@ -402,13 +414,13 @@ pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:
 .addcard label{display:flex;flex-direction:column;gap:8px;font-size:12px;color:var(--mute)}
 .fake{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:8px 12px;color:var(--text);font-size:13.5px;word-break:break-all}
 .fakebtn{align-self:flex-start;background:var(--text);color:var(--bg);border-radius:10px;padding:8px 16px;font-weight:600;font-size:13.5px}
-.chat{background:#0C0F15;border:1px solid var(--line2);border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.02)}
+.chat{background:var(--card);border:1px solid var(--line2);border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.28)}
 .chatbar{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--soft)}
-.chatbar .dots{display:flex;gap:8px}.chatbar .dots i{width:10px;height:10px;border-radius:50%;background:#2B3446;display:block}
+.chatbar .dots{display:flex;gap:8px}.chatbar .dots i{width:10px;height:10px;border-radius:50%;background:var(--line2);display:block}
 .chatbar .conn{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:12px;color:var(--green)}
 .msgs{padding:24px 20px;min-height:300px;display:flex;flex-direction:column;gap:12px}
 .msg{max-width:85%;padding:12px 16px;border-radius:16px;font-size:14.5px;line-height:1.55}
-.msg.me{align-self:flex-end;background:#232B3A;color:var(--text);border-bottom-right-radius:6px}
+.msg.me{align-self:flex-end;background:var(--card2);color:var(--text);border-bottom-right-radius:6px}
 .msg.ai{align-self:flex-start;background:transparent;color:var(--text);padding-left:0;max-width:95%}
 .toolchip{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
 .spin{width:10px;height:10px;border-radius:50%;background:var(--green)}
@@ -482,7 +494,62 @@ body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-ri
 .tabbar{display:none}
 nav.tabbar{overflow:visible!important;order:0!important;width:auto!important;flex-wrap:nowrap}
 @media (min-width:821px) and (max-width:1500px){th.vol,td.vol{display:none}}
-@media (min-width:821px){.sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:11px;font-weight:700;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+header .hlogo{order:-2;display:inline-flex;flex:none;width:36px;height:36px;border-radius:50%;overflow:hidden;margin-right:4px}header .hlogo img{width:100%;height:100%;object-fit:cover;display:block}
+@media (min-width:1001px){header .hlogo{position:fixed;left:16px;top:14px;z-index:8;margin:0}header nav{padding-top:68px!important}html[data-rail] header .hlogo{left:18px}}
+header .wal{order:7!important;height:44px;padding:4px 12px 4px 4px;border-radius:999px;gap:10px;background:var(--card)}header .wal.off{padding:0 20px}header .wal .av{width:36px;height:36px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#1a1a1f;font-weight:700;font-size:15px;font-family:"JetBrains Mono",ui-monospace,monospace}header .wal .wt{color:var(--text);font-size:14px;font-family:"JetBrains Mono",ui-monospace,monospace}header .wal svg{color:var(--mute)}
+header .nw{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 20px 0 4px;border:1px solid var(--line2);border-radius:999px;background:var(--card);font-size:17px;font-weight:700}header .nw::before{content:"$";width:36px;height:36px;border-radius:50%;background:#2d7ad6;color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:18px;font-weight:700}header .nw[hidden]{display:none}header .nw{order:7!important}
+header .hbar{order:6;display:inline-flex;align-items:center;gap:2px;height:44px;padding:2px;border:1px solid var(--line2);border-radius:999px;background:var(--card);flex:none}
+header .hbar .hb{order:0!important;height:38px;border:0;background:none;border-radius:999px;box-shadow:none}
+header .nw{height:44px;padding:0 16px 0 3px;font-size:15px;gap:8px}header .nw::before{width:36px;height:36px;font-size:16px}
+header .hbar .hb{min-width:38px;padding:0 8px}header .hbar .hb:hover{background:var(--card2)}
+header .wal{order:8!important;height:44px;padding:3px 10px 3px 3px;gap:6px;border:1px solid var(--line2);border-radius:999px;background:var(--card)}header .wal .av{width:36px;height:36px}header .wal.off{padding:0 18px}
+header .hbar .nw+.hb{margin-left:0}
+.hsp{position:fixed;top:64px;right:max(8px,calc((100vw - 2200px)/2));z-index:85;width:min(460px,calc(100vw - 16px));background:var(--card2);border:1px solid var(--line2);border-radius:18px;box-shadow:0 18px 48px rgba(0,0,0,.45);padding:8px}.hsp[hidden]{display:none}
+.hsp input{width:100%;height:46px;padding:0 16px;border-radius:12px;background:var(--card);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:15px;-webkit-appearance:none;appearance:none}.hsp input::placeholder{color:var(--mute)}.hsp input:focus{outline:0;border-color:var(--text)}.hsp input::-webkit-search-cancel-button{display:none}
+.hsr{margin-top:6px;max-height:min(60vh,520px);overflow:auto}.hsr[hidden]{display:none}
+.hsr a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--text)}.hsr a:hover,.hsr a.on{background:var(--card)}.hsr .hl{min-width:0;flex:1}.hsr .hl b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hl i{display:block;font-style:normal;color:var(--mute);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hr{text-align:right;flex:none}.hsr .hr b{display:block;font-size:14px}.hsr .hr i{display:block;font-style:normal;color:var(--mute);font-size:12px}.hsr .hm{padding:12px;color:var(--mute);font-size:14px}.hsr .hmore{justify-content:center;color:var(--soft);font-weight:600}
+.hsr .tl2{position:relative;width:26px;height:26px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--card2)}.hsr .tl2+.tl2{margin-left:-10px}.hsr .tl2 em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.hsr .tl2 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}.hsr .pl2{display:inline-flex;flex:none}
+@media (max-width:640px){.hsp{top:58px;right:8px}}
+/* No dead space under the content: a slim footer, one line of links. */
+footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!important;gap:4px 20px!important;font-size:12.5px}
+@media (max-width:1000px){footer{margin-top:16px!important;padding-top:8px!important;padding-bottom:8px!important;gap:2px 16px!important}footer>span{display:none}footer a{display:inline-flex;align-items:center;min-height:28px}}
+/* Add LP opens on top of the page: a panel from the right with a dimmed page behind it. */
+.drw{position:fixed;inset:0;z-index:95}.drw[hidden]{display:none}
+.drb{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:drfade .2s ease both}
+.drp{position:absolute;top:12px;right:12px;bottom:12px;width:min(760px,calc(100vw - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:22px;box-shadow:0 24px 80px rgba(0,0,0,.5);overflow:hidden;animation:drin .26s cubic-bezier(.2,.8,.2,1) both}
+.drp iframe{display:block;width:100%;height:100%;border:0;background:var(--bg)}
+.drx{position:absolute;top:14px;right:14px;z-index:2;width:40px;height:40px;border-radius:50%;border:0;background:var(--card2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}.drx:hover{background:var(--line2)}
+@keyframes drin{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}@keyframes drfade{from{opacity:0}to{opacity:1}}
+@media (max-width:640px){.drp{inset:0;width:100%;border-radius:0;border:0}}
+html.embed header,html.embed nav.tabbar,html.embed footer{display:none!important}html.embed .shell{padding-left:0!important;min-height:0}html.embed body{padding-bottom:0!important}html.embed main{padding-top:24px;padding-bottom:24px;max-width:none}
+@media (max-width:640px){header{flex-wrap:nowrap!important;gap:8px!important;padding-left:12px!important;padding-right:12px!important}header .sp{flex:1 1 0!important;min-width:0}header .hbar{height:38px!important}header .hbar .hb{min-width:34px!important;width:34px;height:34px!important;padding:0!important}header .nw{height:38px!important;padding:0 12px!important;font-size:14px!important;gap:0!important}header .nw::before{display:none!important}header .wal{height:38px!important;padding:3px!important;gap:0!important}header .wal svg{display:none}header .wal .av{width:30px!important;height:30px!important}header .wal.off{padding:0 14px!important}}
+/* Sidebar: brand row with the collapse button, collapsible groups with chevrons, a profile card at the bottom. */
+@media (min-width:1001px){
+header .hlogo{display:none!important}header nav{padding-top:16px!important;gap:0;scrollbar-width:thin}
+header nav .nbrand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 16px 6px}
+header nav .nbl{display:flex;align-items:center;gap:10px;padding:0!important;background:none!important;border-radius:0!important;min-width:0}header nav .nbl img{width:34px;height:34px;border-radius:50%;flex:none}header nav .nbl b{font-size:18px;font-weight:700;letter-spacing:-.02em;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header nav .nbrand .nrail{width:34px;height:34px!important;min-width:34px;padding:0!important;justify-content:center;border:1px solid var(--line2);border-radius:10px;background:var(--card);color:var(--soft);flex:none}
+header nav .nbrand .nrail:hover{background:var(--card2)}header nav .nbrand .nrail span{display:none}
+header nav a{padding:11px 14px;font-size:15px;font-weight:500;gap:14px}header nav a svg{width:20px;height:20px}
+header nav .ng{gap:2px;margin-bottom:8px}header nav .ng:first-of-type{margin-top:0}
+header nav .nt{display:flex;align-items:center;justify-content:flex-start!important;gap:8px;width:100%;padding:10px 14px 6px;background:none;border:0;color:var(--mute);font:inherit;font-size:13.5px;font-weight:500;cursor:pointer;text-align:left}header nav .nt:hover{color:var(--text)}header nav .nt svg{transition:transform .18s;flex:none}
+header nav .ng.shut .nt svg{transform:rotate(-90deg)}header nav .ng.shut>a{display:none}
+header nav .nbot{margin-top:auto;border-top:0;padding-top:8px}header nav .nbot .nt{display:none}
+header nav .nprof{display:flex;align-items:center;gap:12px;width:100%;margin-top:8px;padding:10px;border:1px solid var(--line2);border-radius:14px;background:var(--card);color:var(--text);font:inherit;text-align:left;cursor:pointer;height:auto!important}
+header nav .nprof:hover{background:var(--card2)}header nav .nprof .av{width:38px;height:38px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex:none;background:var(--card2);color:#1a1a1f;font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace}
+header nav .nprof .npt{min-width:0;display:block}header nav .nprof .npt b{display:block;font-size:14.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}header nav .nprof .npt i{display:block;font-style:normal;color:var(--mute);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html[data-rail] header nav .nbrand{flex-direction:column;gap:10px;padding:2px 0 12px;align-items:center}html[data-rail] header nav .nbl b{display:none}html[data-rail] header nav .nbrand .nrail svg{transform:rotate(180deg)}
+html[data-rail] header nav .nt{display:none}html[data-rail] header nav .ng.shut>a{display:flex}html[data-rail] header nav a{padding:11px 0}
+html[data-rail] header nav .nprof{padding:6px;justify-content:center}html[data-rail] header nav .nprof .npt{display:none}
+}
+/* No dead gaps: the space between neighbouring links and buttons belongs to them, so a click there still lands. */
+header nav a,header nav .nrail,.dtabs a,.chips2 button,.slc a,.dnav a,td.acts .btn,.sheetbox a,nav.tabbar a,nav.tabbar button{position:relative}
+header nav a:not(:first-child)::before,header nav .nrail::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:2px}
+.dtabs a::before,.chips2 button::before,.slc a::before,td.acts .btn::before{content:"";position:absolute;inset:-4px}
+.sheetbox a::before,nav.tabbar a::before,nav.tabbar button::before{content:"";position:absolute;inset:-2px}
+.tabbar .sheet a{position:relative}.tabbar .sheet a::before{content:"";position:absolute;inset:-4px}
+.sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:11px;font-weight:700;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+@media (min-width:821px){
 td.acts{white-space:nowrap}td.acts .btn{height:32px;padding:0 12px;font-size:13px;border-radius:10px;margin-right:8px}td.acts .btn:last-child{margin-right:0}}
 @media (min-width:1001px){.shell{padding-left:232px}.tabbar{display:none!important}
 header nav{scrollbar-width:none;position:fixed;left:0;top:0;bottom:0;width:232px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:2px;padding:16px 12px;overflow-y:auto;background:var(--bg);border-right:1px solid var(--line);z-index:7;order:0!important}
@@ -541,7 +608,7 @@ header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}heade
 html[data-theme=light]{--bg:#F7F8FA;--bg2:#EEF0F4;--card:#FFFFFF;--card2:#F2F4F7;--line:#E6E9EE;--line2:#D6DBE3;--text:#14171C;--soft:#434B58;--mute:#6A7585;--gold:#3358D6;--gold2:#3358D6;--blue:#3358D6;--green:#0E8F66;--red:#C4452A;color-scheme:light;background:#F7F8FA}
 html[data-theme=light] header{background:rgba(255,255,255,.94)}html[data-theme=light] .tabbar{background:rgba(255,255,255,.96)}html[data-theme=light] body{background:var(--bg)}
 html[data-theme=light] .sheetbox{box-shadow:0 18px 48px rgba(20,23,28,.18)}
-@media (max-width:640px){header .wal{order:-1}header .nw{order:0;font-size:14px}header nav{display:none}.sheetbox{top:58px;right:8px}}
+@media (max-width:640px){header .hbar{height:40px}header .hbar .hb{height:34px}header .nw{height:40px}header .nw::before{width:32px;height:32px}header .wal{height:40px}header .wal .av{width:32px;height:32px}header nav{display:none}.sheetbox{top:58px;right:8px}}
 .sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (max-width:900px){.hero h1{font-size:36px}.hero{padding:44px 0 24px}.steps,.qs,.cards,.plans,.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 /* calm theme: neutral surfaces, one accent, no red brand */
@@ -564,33 +631,66 @@ th{font-size:12.5px;font-weight:500;color:var(--mute)}
 .filters select{flex:0 1 auto;min-width:80px;width:auto;height:42px;padding:0 8px}
 .filters .chk{flex:none;width:auto;justify-content:flex-start;height:42px;min-height:42px;padding:0 4px;gap:6px;font-size:14px;white-space:nowrap;background:none;border:0}.filters .chk input{margin:0}
 .filters button.go{flex:none;width:auto;height:42px;padding:0 16px;font-size:14px}}
+/* Filters: every control the same height, font and chevron; the two checkboxes are toggle chips. */
+.filters input[name=q],.filters .pfb,.filters select{height:44px!important;min-height:44px;font-family:Inter,system-ui,sans-serif!important;font-size:14.5px!important;font-weight:500;color:var(--text);background-color:var(--card);border:1px solid var(--line2);border-radius:12px;padding:0 14px;letter-spacing:0}
+.filters input[name=q]::placeholder{color:var(--mute);font-family:Inter,system-ui,sans-serif;font-weight:400}
+.filters select{-webkit-appearance:none;appearance:none;padding-right:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b93a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;cursor:pointer;text-overflow:ellipsis}
+.filters .pfb{gap:10px}.filters .pfb svg{color:var(--mute);flex:none}
+.filters input[name=q]:hover,.filters .pfb:hover,.filters select:hover{border-color:var(--mute)}
+.filters input[name=q]:focus,.filters select:focus,.filters .pfb:focus-visible{outline:0;border-color:var(--text)}
+.filters .chk{position:relative;display:inline-flex;align-items:center;justify-content:center;height:44px!important;min-height:44px;padding:0 16px!important;border:1px solid var(--line2)!important;border-radius:12px!important;background:var(--card)!important;color:var(--soft);font-size:14.5px;font-weight:500;gap:0!important;cursor:pointer;user-select:none;white-space:nowrap}
+.filters .chk input{position:absolute;opacity:0;width:0!important;height:0!important;margin:0;pointer-events:none}
+.filters .chk:hover{border-color:var(--mute)!important}
+.filters .chk:has(input:checked){background:var(--text)!important;color:var(--bg);border-color:transparent!important;font-weight:600}
+.filters button.go{height:44px!important;border-radius:12px;padding:0 22px;font-size:14.5px;font-weight:600}
+@media (min-width:1001px){.filters{gap:8px;flex-wrap:wrap!important}.filters>input[name=q]{height:44px;flex:1 1 120px;min-width:110px}.filters button.go{width:44px;padding:0;font-size:0!important;flex:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center}.filters select,.filters .pf{flex:none!important}.filters .pfb{width:auto;min-width:0}.filters .pfb{padding:0 12px 0 14px}.filters select{height:44px;padding:0 36px 0 14px}.filters .chk{padding:0 14px!important}}
+
 
 "#;
 
 /// Copy buttons on code blocks.
-const THEME_JS: &str = r#"<script>try{if(localStorage.getItem("btb-theme")==="light")document.documentElement.setAttribute("data-theme","light");if(localStorage.getItem("btb-rail")==="1")document.documentElement.setAttribute("data-rail","")}catch(e){}</script>"#;
+const THEME_JS: &str = r#"<script>try{if(window.top!==window&&/[?&]embed=1/.test(location.search))document.documentElement.classList.add("embed")}catch(e){}try{if(localStorage.getItem("btb-theme")==="light")document.documentElement.setAttribute("data-theme","light");if(localStorage.getItem("btb-rail")==="1")document.documentElement.setAttribute("data-rail","")}catch(e){}</script>"#;
 
-const SITE_JS: &str = r#"(()=>{const seen=new Set();const go=e=>{const a=e.target.closest&&e.target.closest('a[href^="/"]');if(!a||a.target||seen.has(a.href)||a.href.includes('/sign/')||a.href.includes('/api/'))return;seen.add(a.href);const l=document.createElement('link');l.rel='prefetch';l.href=a.href;document.head.appendChild(l)};document.addEventListener('mouseover',go,{passive:true});document.addEventListener('touchstart',go,{passive:true})})();document.addEventListener('click',e=>{const rb=e.target.closest&&e.target.closest('.nrail');if(rb){const on=document.documentElement.toggleAttribute('data-rail');try{localStorage.setItem('btb-rail',on?'1':'0')}catch(_){}return}const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=__label;(()=>{const cache=new Map(),TTL=60000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
-async function load(u,force){const k=key(u),c=cache.get(k);if(c&&!force&&Date.now()-c.at<TTL)return c;const r=await fetch(u.href,{credentials:'same-origin'});if(!r.ok||!/text\/html/.test(r.headers.get('content-type')||''))throw 0;const e={html:await r.text(),at:Date.now(),url:new URL(r.url)};cache.set(k,e);return e}
+const SITE_JS: &str = r#"window.__ng=()=>{let st={};try{st=JSON.parse(localStorage.getItem('btb-ng')||'{}')}catch(_){}document.querySelectorAll('header nav .ng[data-g]').forEach(g=>g.classList.toggle('shut',!!st[g.dataset.g]))};window.__ng();
+document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('header nav .nt');if(!t)return;const g=t.parentElement;g.classList.toggle('shut');let st={};try{st=JSON.parse(localStorage.getItem('btb-ng')||'{}')}catch(_){}st[g.dataset.g]=g.classList.contains('shut');try{localStorage.setItem('btb-ng',JSON.stringify(st))}catch(_){}});
+document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#nprof')){const w=document.getElementById('walletbtn');if(w)w.click()}});(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||window.top!==window)return;const close=()=>{w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow=''};
+document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}if(u.origin!==location.origin||!/^\/pools\/[^\/]+\/[^\/]+\/add\/?$/.test(u.pathname))return;e.preventDefault();e.stopPropagation();u.searchParams.set('embed','1');f.src=u.pathname+u.search+u.hash;w.hidden=false;document.documentElement.style.overflow='hidden'},true);
+document.getElementById('drx').addEventListener('click',close);document.getElementById('drb').addEventListener('click',close);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)close()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
+(()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn');if(!i||!r||!P||!B)return;const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true;r.hidden=true};B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&!document.activeElement.isContentEditable){e.preventDefault();openP()}});let t=0,c=null,cur=-1;const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const lg=(l,sym)=>{const u=l&&String(l).indexOf('https://')===0?'<img src="'+esc(l)+'" alt="" loading="lazy" onerror="this.remove()">':'';return '<span class="tl2"><em>'+esc(String(sym||'?').charAt(0).toUpperCase())+'</em>'+u+'</span>'};
+function paint(d,q){const ps=d.pools||[];if(!ps.length){r.innerHTML='<div class="hm">'+(d.error?esc(d.error):'No pools match "'+esc(q)+'"')+'</div>';r.hidden=false;return}
+ r.innerHTML=ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b><i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span><span class="hr"><b>'+esc(p.apr)+' APR</b><i>'+esc(p.tvl)+' TVL</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'');r.hidden=false;cur=-1}
+function run(){const q=i.value.trim();if(!q){r.hidden=true;r.innerHTML='';return}if(c)c.abort();c=new AbortController();fetch('/search/live?q='+encodeURIComponent(q),{signal:c.signal,cache:'no-store'}).then(x=>x.json()).then(d=>{if(i.value.trim()===q)paint(d,q)}).catch(()=>{})}
+i.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(run,90)});
+
+i.addEventListener('keydown',e=>{const a=[...r.querySelectorAll('a')];if(e.key==='Escape'){closeP();B.focus();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!a.length)return;e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:-1)+a.length)%a.length;a.forEach((x,k)=>x.classList.toggle('on',k===cur));a[cur].scrollIntoView({block:'nearest'});return}
+ if(e.key==='Enter'){e.preventDefault();if(cur>=0&&a[cur]){a[cur].click();return}const q=i.value.trim();r.hidden=true;location.href=q?'/pools?q='+encodeURIComponent(q):'/pools'}});
+document.addEventListener('click',e=>{if(!e.target.closest('#hs,#hsbtn'))closeP()});
+r.addEventListener('click',e=>{if(e.target.closest('a'))setTimeout(()=>{closeP();i.value=''},50)});})();(()=>{const seen=new Set();const go=e=>{const a=e.target.closest&&e.target.closest('a[href^="/"]');if(!a||a.target||seen.has(a.href)||a.href.includes('/sign/')||a.href.includes('/api/'))return;seen.add(a.href);const l=document.createElement('link');l.rel='prefetch';l.href=a.href;document.head.appendChild(l)};document.addEventListener('mouseover',go,{passive:true});document.addEventListener('touchstart',go,{passive:true})})();document.addEventListener('click',e=>{const rb=e.target.closest&&e.target.closest('.nrail');if(rb){const on=document.documentElement.toggleAttribute('data-rail');try{localStorage.setItem('btb-rail',on?'1':'0')}catch(_){}return}const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=__label;(()=>{const cache=new Map(),TTL=20000,MAXAGE=600000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
+async function pull(u){const k=key(u);const r=await fetch(u.href,{credentials:'same-origin'});if(!r.ok||!/text\/html/.test(r.headers.get('content-type')||''))throw 0;const e={html:await r.text(),at:Date.now(),url:new URL(r.url)};cache.set(k,e);warm(e);return e}
+async function load(u,force){const k=key(u),c=cache.get(k),age=c?Date.now()-c.at:0;if(c&&!force&&age<MAXAGE){if(age>TTL&&!c.busy){c.busy=1;pull(u).catch(()=>{c.busy=0})}return c}return pull(u)}
+function warm(e){try{const d=new DOMParser().parseFromString(e.html,'text/html');d.querySelectorAll('[data-u]').forEach(n=>{const x=n.getAttribute('data-u');if(x&&x[0]==='/')fetch(x,{credentials:'same-origin'}).catch(()=>{})});let n=0;d.querySelectorAll('img[src^="https://"]').forEach(i=>{if(n++<80){const m=new Image();m.src=i.getAttribute('src')}})}catch(_){}}
 function run(code){const s=document.createElement('script');s.textContent=code;document.body.appendChild(s);s.remove()}
-function swap(e){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;{const bm=d.querySelector('meta[name=btb-build]'),cm=document.querySelector('meta[name=btb-build]');if(bm&&cm&&bm.content!==cm.content)throw 0}document.title=d.title;for(const sel of ['header nav','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.innerHTML=m.innerHTML;cur.querySelectorAll('script').forEach(o=>run(o.textContent));window.__label&&window.__label();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0)}
+function swap(e){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;{const bm=d.querySelector('meta[name=btb-build]'),cm=document.querySelector('meta[name=btb-build]');if(bm&&cm&&bm.content!==cm.content)throw 0}document.title=d.title;for(const sel of ['header nav','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.innerHTML=m.innerHTML;cur.querySelectorAll('script').forEach(o=>run(o.textContent));window.__label&&window.__label();window.__ng&&window.__ng();window.__np&&window.__np();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0)}
 async function go(u,push){document.documentElement.classList.add('nav');try{const e=await load(u,false);swap(e);if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash)}catch(_){location.href=u.href;return}document.documentElement.classList.remove('nav')}
 const pre=a=>{try{const u=new URL(a.href,location.href);if(!skip(u)&&!cache.has(key(u)))load(u).catch(()=>{})}catch(_){}};
 addEventListener('click',ev=>{if(ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;const a=ev.target.closest&&ev.target.closest('a[href]');if(!a||a.target||a.hasAttribute('download'))return;const u=new URL(a.href,location.href);if(skip(u)||(u.pathname===location.pathname&&u.search===location.search&&u.hash))return;ev.preventDefault();go(u,true)});
 addEventListener('submit',ev=>{const f=ev.target;if(ev.defaultPrevented||(f.method||'get').toLowerCase()!=='get')return;const u=new URL(f.getAttribute('action')||location.pathname,location.href);if(skip(u))return;const q=new URLSearchParams(new FormData(f));q.forEach((v,k)=>{if(v==='')q.delete(k)});u.search=q.toString();ev.preventDefault();go(u,true)});
 addEventListener('popstate',()=>go(new URL(location.href),false));
 ['pointerdown','touchstart','mouseover','focusin'].forEach(t=>addEventListener(t,e=>{const a=e.target.closest&&e.target.closest('a[href]');if(a)pre(a)},{passive:true}));
-addEventListener('load',()=>{const idle=window.requestIdleCallback||(f=>setTimeout(f,800));idle(()=>['/portfolio','/pools','/swap','/mine','/dexes'].forEach((p,i)=>setTimeout(()=>pre({href:p}),i*400)))});
+const warmAll=()=>{const ps=[...new Set([...document.querySelectorAll('header nav a[href^="/"],nav.tabbar a[href^="/"]')].map(a=>a.getAttribute('href').split('#')[0]).concat(['/portfolio','/pools','/swap','/earn','/mine','/ask','/smart-lps','/dexes','/rwa','/data']))];ps.forEach((p,i)=>setTimeout(()=>{try{const u=new URL(p,location.href);if(skip(u))return;const c=cache.get(key(u));if(!c||Date.now()-c.at>TTL)pull(u).catch(()=>{})}catch(_){}},i*150))};
+addEventListener('load',()=>{const idle=window.requestIdleCallback||(f=>setTimeout(f,300));idle(()=>{warmAll();setInterval(()=>{if(!document.hidden)warmAll()},240000)})});
 window.__go=p=>go(new URL(p,location.href),true);history.replaceState({},'',location.href)})();(()=>{const $=i=>document.getElementById(i);const wb=$('walletbtn'),tb=$('themebtn'),bb=$('bellbtn'),bg=$('bellbadge'),nf=$('notifs'),wm=$('walletmenu');if(!wb)return;
 const cw=()=>{const m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
-function paintW(){const w=cw();wb.textContent=w?sh(w):'Connect';wb.classList.toggle('off',!w)}
+function np(){const w=cw(),n=$('npn'),i=$('npi'),a=$('npav');if(!n)return;if(w){const h=parseInt(w.slice(2,6),16)%360;a.textContent=w.slice(2,3).toUpperCase();a.style.background='linear-gradient(135deg,hsl('+h+' 78% 62%),hsl('+((h+70)%360)+' 85% 62%))';n.textContent=sh(w);const nw=$('networth');i.textContent=nw&&nw.textContent?nw.textContent+' net worth':'Connected'}else{a.textContent='?';a.style.background='';n.textContent='Connect wallet';i.textContent='Not connected'}}window.__np=np;
+function paintW(){np();const w=cw();if(w){const h=parseInt(w.slice(2,6),16)%360,h2=(h+70)%360;wb.title=w;wb.innerHTML='<span class="av" style="background:linear-gradient(135deg,hsl('+h+' 78% 62%),hsl('+h2+' 85% 62%))">'+w.slice(2,3).toUpperCase()+'</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
 const go=p=>window.__go?window.__go(p):(location.href=p);
 async function connect(){try{const e=window.ethereum;if(!e){go('/portfolio?change=1');return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
 function menu(){wm.innerHTML='<a href="/portfolio">Portfolio</a><button type="button" data-a="change">Change wallet</button><button type="button" data-a="off">Disconnect</button>';wm.hidden=!wm.hidden;nf.hidden=true}
 wb.onclick=()=>cw()?menu():connect();
 wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){wm.hidden=true;if(a.dataset.a==='change')connect();else{document.cookie='btb_wallet=; path=/; max-age=0';paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>{const de=document.documentElement,l=de.getAttribute('data-theme')==='light';if(l)de.removeAttribute('data-theme');else de.setAttribute('data-theme','light');try{localStorage.setItem('btb-theme',l?'dark':'light')}catch(_){}};
-async function bell(){try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(c<0)setTimeout(bell,6000)}catch(_){}}
+async function bell(){try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}np();nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(c<0)setTimeout(bell,6000)}catch(_){}}
 bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true};nf.onclick=e=>{if(e.target.closest('a'))nf.hidden=true};
 addEventListener('click',e=>{if(!e.target.closest('#notifs,#bellbtn'))nf.hidden=true;if(!e.target.closest('#walletmenu,#walletbtn'))wm.hidden=true},true);
 paintW();bell();setInterval(bell,60000)})();"#;
@@ -600,7 +700,6 @@ struct Page<'a> {
     nav: &'a str,
     wallet: Option<&'a str>,
     tools: Vec<&'a str>,
-    started: Instant,
     refresh: Option<u32>,
     extra_js: Option<&'a str>,
 }
@@ -619,6 +718,7 @@ fn nav_svg(id: &str) -> String {
         "data" => r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#,
         "scan" => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
         "allocate" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#,
+        "smart-lps" => r#"<path d="M12 2l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 14.8 7 17.4l1.1-5.6L4 7.9l5.6-.7z"/>"#,
         "try" => r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#,
         "pricing" => r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#,
         "docs" => r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>"#,
@@ -630,16 +730,18 @@ fn nav_svg(id: &str) -> String {
 
 impl<'a> Page<'a> {
     fn new(title: &'a str, nav: &'a str, wallet: Option<&'a str>) -> Self {
-        Page { title, nav, wallet, tools: vec![], started: Instant::now(), refresh: None, extra_js: None }
+        Page { title, nav, wallet, tools: vec![], refresh: None, extra_js: None }
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}" title="{label}"{}>{}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" }, nav_svg(id));
-        let group = |title: &str, items: &[String], bottom: bool| format!(r#"<div class="ng{}"><div class="nt">{title}</div>{}</div>"#, if bottom { " nbot" } else { "" }, items.join(""));
+        let group = |title: &str, items: &[String], bottom: bool| format!(r#"<div class="ng{}" data-g="{title}"><button type="button" class="nt"><span>{title}</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>{}</div>"#, if bottom { " nbot" } else { "" }, items.join(""));
+        let brand = r#"<div class="nbrand"><a class="nbl" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt=""><b>BTB Finance</b></a><button type="button" class="nrail" aria-label="Collapse the menu" title="Collapse the menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg></button></div>"#;
         let nav = [
+            brand.to_string(),
             group("Use", &[link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/earn", "Earn", "earn"), link("/mine", "Mine", "mine"), link("/ask", "Ask", "ask")], false),
-            group("Explore", &[link("/scan", "Scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
+            group("Explore", &[link("/scan", "Scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/smart-lps", "Smart LPs", "smart-lps"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
             group("Build", &[link("/try", "Try it", "try"), link("/docs", "Docs", "docs"), link("/pricing", "Pricing", "pricing")], false),
-            format!(r#"<div class="ng nbot">{}<button type="button" class="nrail" aria-label="Collapse the menu" title="Collapse the menu"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg><span>Collapse</span></button></div>"#, link("/account", "Account", "account")),
+            format!(r#"<div class="ng nbot">{}<button type="button" class="nprof" id="nprof" title="Wallet"><span class="av" id="npav">?</span><span class="npt"><b id="npn">Connect wallet</b><i id="npi">Not connected</i></span></button></div>"#, link("/account", "Account", "account")),
         ].join("");
         let _ = self.wallet;
         let theme_js = THEME_JS;
@@ -669,15 +771,11 @@ impl<'a> Page<'a> {
             sheet("/#add", "Add AI", "", ic(r#"<path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17v4M17 19h4"/>"#)),
         );
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
-        let tools = if self.tools.is_empty() { "none".to_string() } else { self.tools.join(", ") };
         let build = build_id();
         let extra = self.extra_js.map(|j| format!("<script data-page>{}{j}</script>", swap_page::RUN_JS)).unwrap_or_default();
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}{CSS}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div></header><main>{body}</main><footer><span>BTB Finance: DeFi data for people and their AI.</span><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><span class="hide">Tools on this page: {}</span><span style="margin-left:auto">served in {} ms · {}</span></footer></div>{tabbar}<script>{SITE_JS}</script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Inter+Tight:wght@600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}{CSS}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb" id="hsbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="search" hidden><input id="hsq" type="search" placeholder="Search pools and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><div class="hsr" id="hsr" hidden></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><aside class="drp" role="dialog" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></aside></div>{tabbar}<script>{SITE_JS}</script>{extra}</body></html>"#,
             esc(self.title),
-            esc(&tools),
-            self.started.elapsed().as_millis(),
-            "MCP and REST",
         )
     }
 }
@@ -1476,6 +1574,34 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
     }).collect()
 }
 
+/// `/search/live?q=`: the best pools matching what is typed so far, for the header search box. Answers from the warm pool
+/// snapshot, so every keystroke is a few milliseconds.
+async fn search_live(State(app): State<App>, Query(qm): Q) -> Response {
+    let q = q(&qm, "q").to_string();
+    let reply = |v: Value| (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response();
+    if q.is_empty() || q.len() > 60 {
+        return reply(json!({ "pools": [], "total": 0 }));
+    }
+    let r = api_uncounted(&app, "search_pools", args(&[("query", json!(q)), ("limit", json!(50))])).await;
+    match r {
+        Ok(v) => {
+            // Names that start with what was typed come first, then names that contain it, then the rest; biggest pools first within each.
+            let ql = q.to_lowercase();
+            let mut all: Vec<Value> = v["pools"].as_array().cloned().unwrap_or_default();
+            let rank = |p: &Value| -> u8 {
+                let pair = s(p, "pair").to_lowercase();
+                if pair.split(['-', '/']).any(|t| t.trim_start_matches(|c: char| !c.is_alphanumeric()).starts_with(&ql)) { 0 } else if pair.contains(&ql) { 1 } else { 2 }
+            };
+            all.sort_by_key(|p| rank(p));
+            let pools: Vec<Value> = all.iter().take(8).map(|p| json!({
+                "pair": p["pair"], "chain": p["chain"], "dex": p["dex"], "tvl": usd_v(&p["tvlUsd"]), "apr": pct(&p["aprPct"]), "href": pool_href(s(p, "key")), "logos": p["tokenLogos"], "risk": p["risk"],
+            })).collect();
+            reply(json!({ "pools": pools, "total": v["matches"] }))
+        }
+        Err(e) => reply(json!({ "pools": [], "total": 0, "error": e })),
+    }
+}
+
 async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
     let mut pg = Page::new("Pools", "pools", None);
     let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
@@ -1505,7 +1631,7 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
     let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
     let mut body = format!(
         r#"<section class="bar"><h1 class="sr">{}</h1>
-<form class="filters" action="/pools" method="get"><input name="q" value="{}" placeholder="Search a token or pair: ETH USDC" style="flex:1 1 240px">{}{}{}{}{}<label class="chk" title="Stable pairs only"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable</label><label class="chk" title="Real world assets only"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">RWA</label><button class="go">Search</button></form></section>"#,
+<form class="filters" action="/pools" method="get"><input type="hidden" name="q" value="{}">{}{}{}{}{}<label class="chk" title="Stable pairs only"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable</label><label class="chk" title="Real world assets only"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">RWA</label></form></section>"#,
         if rwa { "Real world asset pools" } else { "Pools" },
         esc(&query), picker::field("chain", &chain, &chain_opts, "Chain"), picker::field("dex", &dex, &dex_opts, "DEX"), select("sort", &sort, &sorts), select("risk", &risk, &risks), select("min", &min_cur, &mins),
         if stable { " checked" } else { "" }, if rwa { " checked" } else { "" }

@@ -1,0 +1,303 @@
+//! Auto-management tools (what a wallet has under BTB auto-management, what it costs, how to turn it on) and the one-token
+//! zap into a liquidity position. These were the last tools the old app answered; the stored data is read from Convex,
+//! which stays for now.
+
+use crate::signlink::with_sign_link;
+use crate::tools::{bad, opt_str, Ctx, ToolError};
+use serde_json::{json, Map, Value};
+
+/// BTB is priced at this many USD for auto-rebalance charges, for now (convex/autoRebalanceConfig.ts).
+const BTB_USD: f64 = 0.00003;
+const FREE_ACTIONS: u64 = 10;
+const INTERVALS: [u64; 6] = [5, 15, 30, 60, 240, 1440];
+/// What one rebalance costs in USD, per chain.
+const REBALANCE_USD: [(i64, &str, f64); 2] = [(8453, "Base", 0.1), (4663, "Robinhood Chain", 0.5)];
+/// The wallet's own tolerance on the swap rate: covers slippage and the price moving before signing.
+const RATE_MARGIN: f64 = 0.015;
+
+fn interval_label(min: u64) -> String {
+    if min < 60 { format!("{min} min") } else if min < 1440 { format!("{} h", min / 60) } else { format!("{} day", min / 1440) }
+}
+
+fn daily_check_btb(min: u64) -> u64 {
+    (1440.0 / min as f64).round() as u64
+}
+
+fn rebalance_btb(usd: f64) -> u64 {
+    (usd / BTB_USD).round() as u64
+}
+
+fn is_addr(a: &str) -> bool {
+    a.len() == 42 && a.starts_with("0x") && a[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// Convex answers every number as a float; whole ones are shown as integers (8453, not 8453.0).
+fn tidy(v: &mut Value) {
+    match v {
+        Value::Number(n) => {
+            if let Some(f) = n.as_f64().filter(|f| f.fract() == 0.0 && f.abs() < 9e15 && !n.is_i64() && !n.is_u64()) {
+                *v = json!(f as i64);
+            }
+        }
+        Value::Array(a) => a.iter_mut().for_each(tidy),
+        Value::Object(m) => m.values_mut().for_each(tidy),
+        _ => {}
+    }
+}
+
+fn iso(ms: &Value) -> Value {
+    match ms.as_i64().filter(|t| *t > 0).and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis) {
+        Some(d) => json!(d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        None => Value::Null,
+    }
+}
+
+/// `auto_manage_status`: the positions a wallet has under auto-management, from the same Convex query the old app used.
+pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let address = opt_str(a, "address")?.ok_or_else(|| bad("address is required"))?;
+    if !is_addr(address.trim()) {
+        return Err(bad("address must be a 0x wallet address."));
+    }
+    let address = address.trim().to_lowercase();
+    let r: Value = ctx
+        .http
+        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
+        .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": address }, "format": "json" }))
+        .timeout(std::time::Duration::from_secs(12))
+        .send()
+        .await
+        .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?;
+    let v = &r["value"];
+    if r["status"].as_str() != Some("success") {
+        return Err(ToolError("Auto-management data is not available right now.".into()));
+    }
+    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    let positions: Vec<Value> = jobs
+        .iter()
+        .map(|j| {
+            let every = j["intervalMin"].as_u64().unwrap_or(60);
+            json!({
+                "label": j["label"], "chainId": j["chainId"], "tokenId": j["tokenId"], "positionManager": j["positionManager"], "staked": j["gauge"].as_str().map(|g| !g.is_empty()).unwrap_or(false),
+                "active": j["active"], "status": j["status"], "note": j["note"], "lastInRange": j["lastInRange"],
+                "checkEvery": interval_label(every), "checkBtbPerDay": daily_check_btb(every),
+                "lastCheckedAt": iso(&j["lastCheckedAt"]), "lastRebalancedAt": iso(&j["lastRebalancedAt"]), "nextCheckAt": iso(&j["nextCheckAt"]),
+                "checks": j["checks"], "rebalances": j["rebalances"], "compound": j["compound"], "compounds": j["compounds"], "spentBtb": j["spentBtb"], "rebalanceBtb": j["rebalanceBtb"],
+            })
+        })
+        .collect();
+    let note = if jobs.is_empty() { "No auto-managed positions. See auto_manage_setup." } else { "Pause, stop or change the check interval on btb.finance (Portfolio) after signing in with the wallet." };
+    let mut out = json!({ "address": address, "btbBalance": v["balance"], "freeActionsLeft": v["freeActions"], "positions": positions, "manageLink": "https://btb.finance/portfolio", "note": note });
+    tidy(&mut out);
+    Ok(out)
+}
+
+/// `auto_manage_setup`: how it works, what it costs, and where to turn it on.
+pub fn setup(a: &Map<String, Value>) -> Result<Value, ToolError> {
+    let want = opt_str(a, "chain")?.map(|c| c.to_lowercase().replace([' ', '-', '_'], ""));
+    let chains: Vec<Value> = REBALANCE_USD
+        .iter()
+        .filter(|(_, name, _)| want.as_ref().map(|w| name.to_lowercase().replace(' ', "") == *w || w.starts_with(&name.to_lowercase().replace(' ', "")[..4.min(name.len())])).unwrap_or(true))
+        .map(|(id, name, usd)| json!({ "chainId": id, "chain": name, "rebalanceUsd": usd, "rebalanceBtb": rebalance_btb(*usd), "compoundBtb": rebalance_btb(*usd) }))
+        .collect();
+    let chains_v = if chains.is_empty() { json!(format!("Auto-management runs on Base and Robinhood Chain; not on {}.", opt_str(a, "chain")?.unwrap_or_default())) } else { json!(chains) };
+    Ok(json!({
+        "what": "The position sits in a BTB smart wallet that you own. The BTB agent checks it on your schedule; when price leaves the range it moves the liquidity to a new range around the current price, and it can compound earned fees. The agent can only run the wallet's approved actions (rebalance, compound, stake) and only ever sends tokens back to you; withdrawing is yours alone.",
+        "chains": chains_v,
+        "checks": { "btbPerCheck": 1, "intervals": INTERVALS.iter().map(|m| json!({ "every": interval_label(*m), "btbPerDay": daily_check_btb(*m) })).collect::<Vec<_>>() },
+        "freeTrial": format!("The first {FREE_ACTIONS} rebalances and compounds per owner are free, and checks are free while any are left."),
+        "btbUsd": BTB_USD,
+        "steps": ["Open the link and connect your wallet.", "Pick a position (or add one first with add_liquidity_link) and choose Auto-manage.", "Pick the check interval and whether to compound fees, then sign the wallet setup in your wallet.", "Check on it any time with auto_manage_status."],
+        "link": "https://btb.finance/portfolio",
+    }))
+}
+
+fn fmt6(n: f64) -> String {
+    let s = format!("{:.6}", (n * 1e6).floor() / 1e6);
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+fn num_of(v: &Value) -> f64 {
+    v.as_str().map(|s| s.replace(',', "")).and_then(|s| s.parse().ok()).or_else(|| v.as_f64()).unwrap_or(0.0)
+}
+
+/// The two deposit sides of an add liquidity result: (symbol, address, amount).
+fn sides(d: &Value) -> Vec<(String, String, f64)> {
+    d["deposit"].as_object().map(|m| m.iter().map(|(sym, v)| (sym.clone(), v["address"].as_str().unwrap_or("").to_string(), num_of(&v["amount"]))).collect()).unwrap_or_default()
+}
+
+/// `build_zap_liquidity`: open a position from one token. The right share is swapped into the pool's other token first, both
+/// built as one list of steps. The split comes from the deposit math for the range and a live swap rate with a margin.
+pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?;
+    let token = opt_str(a, "token")?.ok_or_else(|| bad("token is required: the token you hold and want to start from"))?;
+    let amount = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
+    let total: f64 = amount.parse().map_err(|_| bad("amount must be a number."))?;
+    if !(total > 0.0) {
+        return Err(bad("amount must be above zero."));
+    }
+    let with = |amount: String, token: &str| -> Map<String, Value> {
+        let mut m = a.clone();
+        m.insert("amount".into(), json!(amount));
+        m.insert("token".into(), json!(token));
+        m
+    };
+    // 1. What the whole amount would need of the other token in this range: the deposit ratio.
+    let probe = crate::builders::build_add_liquidity(&with(amount.clone(), &token), ctx).await?;
+    let s = sides(&probe);
+    if s.len() != 2 {
+        return Err(ToolError("Could not read the deposit sides of this pool.".into()));
+    }
+    let want = token.trim().to_lowercase();
+    let mi = if want == s[0].1.to_lowercase() || want == s[0].0.to_lowercase() { 0 } else { 1 };
+    let (mine, other) = (&s[mi], &s[1 - mi]);
+    let other_per_mine = other.2 / total;
+    if !(other_per_mine > 0.0) {
+        let mut r = probe.clone();
+        r["zap"] = json!({ "swapped": null, "note": "The range only takes this token: deposited as is, no swap." });
+        return Ok(r);
+    }
+    let chain = probe["chainId"].as_i64().unwrap_or(0).to_string();
+    let swap_args = |amt: f64| -> Map<String, Value> {
+        let mut m = Map::new();
+        for (k, v) in [("chain", json!(chain)), ("tokenIn", json!(mine.1)), ("tokenOut", json!(other.1)), ("amount", json!(fmt6(amt))), ("wallet", json!(wallet))] {
+            m.insert(k.into(), v);
+        }
+        if let Some(b) = a.get("slippageBps") {
+            m.insert("slippageBps".into(), b.clone());
+        }
+        m
+    };
+    // 2. A live rate for the swap: half the amount as a sample, with a margin.
+    let sample = crate::builders::build_swap(&swap_args(total / 2.0), ctx).await?;
+    let rate = num_of(&sample["quote"]["amountOut"]) / (total / 2.0) * (1.0 - RATE_MARGIN);
+    if !(rate > 0.0) {
+        return Err(ToolError(format!("No swap route from {} to {} on this chain.", mine.0, other.0)));
+    }
+    // 3. Keep x, swap the rest: x * otherPerMine = (total - x) * rate.
+    let keep = total * rate / (other_per_mine + rate);
+    let swap_amount = total - keep;
+    let swap = crate::builders::build_swap(&swap_args(swap_amount), ctx).await?;
+    let deposit = crate::builders::build_add_liquidity(&with(fmt6(keep), &mine.1), ctx).await?;
+    // 4. One list of steps: the swap (with its approval), then the deposit (with its approvals).
+    let st: Vec<Value> = swap["transactions"].as_array().cloned().unwrap_or_default();
+    let dt: Vec<Value> = deposit["transactions"].as_array().cloned().unwrap_or_default();
+    let n_swap = st.len();
+    let mut txs: Vec<Value> = st.into_iter().chain(dt).collect();
+    for (i, t) in txs.iter_mut().enumerate() {
+        t["step"] = json!(i + 1);
+    }
+    let ds = sides(&deposit);
+    let need_other = ds.iter().find(|x| x.1.eq_ignore_ascii_case(&other.1)).map(|x| x.2).unwrap_or(0.0);
+    let swap_out = num_of(&swap["quote"]["amountOut"]);
+    let n = txs.len();
+    let sims: Vec<Option<Value>> = (0..n)
+        .map(|i| if i + 1 == n_swap { Some(swap["simulation"].clone()) } else if i + 1 == n { Some(json!({ "status": "skipped", "reason": "Runs once the swap and approvals before it are on chain." })) } else { None })
+        .collect();
+    let r = json!({
+        "pool": deposit["pool"], "pair": deposit["pair"], "dex": deposit["dex"], "chainId": deposit["chainId"], "wallet": wallet,
+        "zap": {
+            "from": format!("{amount} {}", mine.0),
+            "swap": format!("{} {} for about {} {}", fmt6(swap_amount), mine.0, swap["quote"]["amountOut"].as_str().unwrap_or(""), other.0),
+            "deposit": deposit["deposit"],
+            "leftoverAbout": format!("{:.3} {} (the safety margin, stays in the wallet)", (swap_out - need_other).max(0.0), other.0),
+            "swapPriceImpactPct": swap["quote"]["priceImpactPct"],
+        },
+        "range": deposit["range"],
+        "simulation": swap["simulation"],
+        "warnings": swap["warnings"],
+        "transactions": txs,
+        "afterwards": deposit["afterwards"],
+        "notes": ["Sign the steps in order: the swap first, then the approvals and the deposit.", "Nothing was signed or sent. Not financial advice."],
+    });
+    let title = format!("Add liquidity to {} from {}", deposit["pair"].as_str().unwrap_or("the pool"), mine.0);
+    Ok(with_sign_link(r, &title, &wallet, &sims, None))
+}
+
+/// `smart_lps`: the LPs who stayed in range and beat just holding, across every pool the daily job tracks, best first.
+/// The ranking is stored in Convex (written by its daily job); pool names and the Add LP link come from the pool snapshot.
+pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(40).clamp(1, 100) as usize;
+    let chain = match opt_str(a, "chain")? {
+        Some(c) => Some(crate::lite::token_chain_id(&c).ok_or_else(|| bad(format!("Unknown chain \"{c}\".")))?),
+        None => None,
+    };
+    let r: Value = ctx
+        .http
+        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
+        .json(&json!({ "path": "smartLps:top", "args": { "limit": 200 }, "format": "json" }))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| ToolError(format!("Could not read smart LPs: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ToolError(format!("Could not read smart LPs: {e}")))?;
+    if r["status"].as_str() != Some("success") {
+        return Err(ToolError("Smart LP data is not available right now.".into()));
+    }
+    let mut rows: Vec<Value> = Vec::new();
+    for lp in r["value"]["lps"].as_array().cloned().unwrap_or_default() {
+        let cid = lp["chainId"].as_f64().unwrap_or(0.0) as i64;
+        if chain.is_some_and(|c| c != cid) {
+            continue;
+        }
+        let pool = lp["pool"].as_str().unwrap_or("").to_lowercase();
+        let Some(p) = ctx.snap.pools.iter().find(|p| p.chain_id.map(|x| x as i64) == Some(cid) && p.id.eq_ignore_ascii_case(&pool)) else { continue };
+        let owner = lp["owner"].as_str().unwrap_or("");
+        let (low, high) = (lp["lowPct"].as_f64().unwrap_or(0.0), lp["highPct"].as_f64().unwrap_or(0.0));
+        rows.push(json!({
+            "pool": crate::pools::pool_key(p), "pair": p.pair, "dex": p.dex.clone().unwrap_or_else(|| p.project.clone()), "chain": p.chain, "chainId": cid,
+            "netPct": lp["netPct"], "netApr": lp["netApr"], "feeAprPct": lp["feeApr"], "lowPct": low, "highPct": high, "days": lp["days"].as_f64().map(|d| d.round()),
+            "inRangePct": lp["inRangePct"], "nowInRange": lp["nowInRange"], "valueUsd": lp["valueUsd"],
+            "owner": if owner.len() > 10 { format!("{}...{}", &owner[..6], &owner[owner.len() - 4..]) } else { owner.to_string() },
+            "halfWidthPct": ((low.abs() + high.abs()) / 2.0 * 10.0).round() / 10.0,
+            "canAddOnBtb": crate::pools::addable(p),
+        }));
+        if rows.len() >= limit {
+            break;
+        }
+    }
+    let mut out = json!({
+        "updatedAt": iso(&r["value"]["updatedAt"]), "count": rows.len(), "lps": rows,
+        "note": "Smart LPs stayed in range and beat just holding the two tokens. halfWidthPct is a range around the price to copy: pass it as rangePct to build_add_liquidity.",
+    });
+    tidy(&mut out);
+    Ok(out)
+}
+
+pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
+    let addr = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
+    let mut zap_props = json!({
+        "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\"), or its address or id." },
+        "chain": { "type": "string", "description": "Chain, when pool is a bare address or id." },
+        "wallet": addr.clone(),
+        "token": { "type": "string", "description": "The token you hold and want to start from: one of the pool's two tokens (address or symbol)." },
+        "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The right share is swapped into the other token." },
+        "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %. null = full range. Default 5." },
+        "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
+    });
+    let _ = &mut zap_props;
+    vec![
+        json!({ "name": "smart_lps", "title": "Smart LPs",
+            "description": "The liquidity providers who stayed in range and beat just holding the two tokens, across every pool BTB tracks, best first, with the range they used (percent below and above the price) and how to copy it. Read-only.",
+            "inputSchema": { "type": "object", "properties": {
+                "chain": { "type": "string", "description": "Only this chain (name or id)." },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return. Default 40." } } },
+            "annotations": read.clone() }),
+        json!({ "name": "auto_manage_status", "title": "Auto-managed positions",
+            "description": "The LP positions a wallet has under BTB auto-management (automatic range resets and fee compounding): status, last in-range check, rebalances, costs and BTB balance. Read-only, public data.",
+            "inputSchema": { "type": "object", "properties": { "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The owner wallet address." } }, "required": ["address"] },
+            "annotations": read.clone() }),
+        json!({ "name": "auto_manage_setup", "title": "Turn on auto-management",
+            "description": "How BTB auto-management works, what it costs on each chain, and the link where the user turns it on for a position with their own wallet.",
+            "inputSchema": { "type": "object", "properties": { "chain": { "type": "string", "description": "Chain name, to see its costs only." } } },
+            "annotations": read.clone() }),
+        json!({ "name": "build_zap_liquidity", "title": "Add liquidity from one token (unsigned)",
+            "description": "Open a concentrated liquidity position starting from one token: the right share is swapped into the pool's other token first, then the position is opened, built together as one list of steps with one sign link. Nothing is signed or sent.",
+            "inputSchema": { "type": "object", "properties": zap_props, "required": ["pool", "wallet", "token", "amount"] },
+            "annotations": write.clone() }),
+    ]
+}

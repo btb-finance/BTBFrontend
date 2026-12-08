@@ -15,3 +15,8 @@ body:has(#ask){padding-bottom:0!important}
 .ask .top{flex-wrap:wrap}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
 .note3{color:var(--mute);font-size:12px;text-align:center;padding:0 0 8px}
 .m .by{margin-top:12px;color:var(--mute);font-size:12.5px}
+/* Space by turn: everything that belongs to one message sits close to it (8px), the room goes between turns (40px). */
+.msgs{gap:8px}
+.msgs>.plan,.msgs>.appr,.msgs>.cht,.msgs>.think,.msgs>.ran,.msgs>details{margin-top:0;margin-bottom:0}
+.msgs>.m.u{margin-top:32px}.msgs>.m.u:first-child{margin-top:0}
+.msgs .m .by{margin-top:8px}

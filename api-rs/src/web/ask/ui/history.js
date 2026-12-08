@@ -11,3 +11,11 @@ $('ask-hist').addEventListener('click',async function(e){if(e.target===$('ask-hi
  if(o){await loadChat(o.dataset.id);$('ask-hist').hidden=true}
  else if(x){await post('/ask/chat/delete',{id:x.dataset.del});if(x.dataset.del===chatId)newChat();openHist()}});
 $('ask-del-all').addEventListener('click',async function(){if(!confirm('Delete all your saved chats?'))return;await post('/ask/chat/delete',{all:true});newChat();openHist()});
+
+// The chat list that stays open at the left on wide screens.
+async function paintSide(){var j=await chats();var l=$('side-list');if(!l||!j)return;
+ l.innerHTML=j.chats.length?j.chats.map(function(c){return '<div class="hrow'+(c.id===chatId?' on':'')+'"><button type="button" class="o" data-id="'+esc(c.id)+'"><b>'+esc(c.title)+'</b><i>'+esc(ago(c.updated))+'</i></button><button type="button" class="x" data-del="'+esc(c.id)+'" aria-label="Delete chat">&times;</button></div>'}).join(''):'<div class="muted" style="padding:12px">No saved chats yet.</div>'}
+if($('ask-side')){$('side-new').addEventListener('click',function(){newChat();paintSide()});
+ $('side-list').addEventListener('click',async function(e){var o=e.target.closest('[data-id]'),x=e.target.closest('[data-del]');
+  if(o){await loadChat(o.dataset.id);paintSide()}
+  else if(x){await post('/ask/chat/delete',{id:x.dataset.del});if(x.dataset.del===chatId)newChat();paintSide()}})}

@@ -2,7 +2,7 @@
 (async function(){var j=await chats();stored=!!(j&&j.stored);
  if(stored){$('ask-hist-btn').hidden=false;$('ask-menu').querySelector('[data-a=hist]').hidden=false;$('ask-menu').querySelector('[data-a=share]').hidden=false;$('ask-share-btn').hidden=false;$('ask-note').textContent='Chats are saved on BTB for 90 days. Delete them any time in History. Free models may log questions: do not paste private keys.';
   var last='';try{last=localStorage.getItem('btb-ask-chat')||''}catch(e){}
-  var ok=last?await loadChat(last):false;if(!ok&&j.chats.length)await loadChat(j.chats[0].id)}
+  var ok=last?await loadChat(last):false;if(!ok&&j.chats.length)await loadChat(j.chats[0].id);paintSide()}
  else{try{hist=JSON.parse(sessionStorage.getItem(KEY)||'[]')}catch(e){hist=[]}show(hist);$('ask-note').textContent='Chats stay in this tab only. Free models may log questions: do not paste private keys.'}})();
 fetch('/ask/models',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){models=j.models||[];var s=$('ask-model'),saved='';try{saved=localStorage.getItem('btb-ask-model')||''}catch(e){}
  s.innerHTML=models.map(function(m){return '<option value="'+esc(m.id)+'">'+esc(m.name)+'</option>'}).join('');
@@ -23,7 +23,7 @@ async function ask(text){if(busy||!text.trim())return;setBusy(true);add('user',e
     else if(e.t==='progress'&&livePlan){livePlan.set(e.i,e.state,e.note);w.scrollIntoView({block:'end'});var b=livePlan.el.querySelector('.pstop');if(b)b.addEventListener('click',function(){ctl&&ctl.abort()})}
     else if(e.t==='chart'){var ch=chartEl(e.chart);ch.classList.add('live');$('ask-msgs').insertBefore(ch,w)}
     else if(e.t==='card'){var ca=approvalEl(e.card);ca.classList.add('live');$('ask-msgs').insertBefore(ca,w)}
-    else if(e.t==='done'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',render(e.reply),e.steps,e.extra);ring(e.extra&&e.extra.context?e.extra.context.pct:0);hist.push({role:'user',content:text},{role:'assistant',content:e.reply,steps:e.steps,extra:e.extra});save()}
+    else if(e.t==='done'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',render(e.reply),e.steps,e.extra);ring(e.extra&&e.extra.context?e.extra.context.pct:0);hist.push({role:'user',content:text},{role:'assistant',content:e.reply,steps:e.steps,extra:e.extra});save();if(stored)paintSide()}
     else if(e.t==='error'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',esc(e.message))}}}
   if(!done){endThink();add('assistant','The agent could not answer just now. Try again.')}
  }catch(e){endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',e&&e.name==='AbortError'?'Stopped.':'The agent could not answer just now. Try again.')}

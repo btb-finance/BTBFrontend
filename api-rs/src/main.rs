@@ -11,6 +11,7 @@
 
 mod activity;
 mod aero;
+mod autotools;
 mod builders;
 mod iso;
 mod logos;
@@ -126,7 +127,6 @@ const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, 
 struct App {
     snap: snapshot::Shared,
     http: reqwest::Client,
-    upstream: String,
     convex: String,
     index: store::Index,
     rates: rates::Feed,
@@ -136,8 +136,6 @@ struct App {
     tokens: swap::Catalog,
     /// Anonymous REST calls per IP per minute, counted here instead of in Convex.
     limits: Arc<std::sync::Mutex<HashMap<String, (u64, u32)>>>,
-    /// The upstream connector's tools/list, kept for 10 minutes.
-    upstream_tools: Arc<RwLock<Option<(std::time::Instant, Vec<Value>)>>>,
 }
 
 /// Flux allows 20 environment variables per app and 400 characters per value, so the rest arrive bundled: BTB_ENV_1,
@@ -197,11 +195,10 @@ async fn run() {
         return;
     }
     let convex = std::env::var("CONVEX_URL").unwrap_or_else(|_| "https://grateful-oyster-780.convex.cloud".into());
-    let upstream = std::env::var("UPSTREAM_URL").unwrap_or_else(|_| "https://btb.finance".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
     let http = reqwest::Client::builder().user_agent("btb-api/0.1").build().expect("http client");
     rpcpool::start(http.clone());
-    let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), upstream, convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), upstream_tools: Arc::new(RwLock::new(None)) };
+    let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
     prices::start(http.clone(), app.snap.clone());
     psx::init(&app).await;
     // Old minute windows are dropped every few minutes so the table stays small.
@@ -310,6 +307,23 @@ async fn run() {
     let router = psx::by_host(router, web_site, edge_site);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     tracing::info!(port, "btb-api listening");
+    // Keep the slow-to-build answers warm, so nobody ever waits for a cold page: the home page (built from live tool answers),
+    // the pool and DEX pages, the swap token lists and the Smart LPs and Mine data. Every 45 seconds, for each public host.
+    {
+        let http = app.http.clone();
+        let hosts: Vec<String> = std::env::var("WARM_HOSTS").unwrap_or_else(|_| format!("mcp.btb.finance,btb.finance,localhost:{port}")).split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            loop {
+                for host in &hosts {
+                    for path in ["/", "/pools", "/dexes", "/rwa", "/data", "/smart-lps/data", "/mine/data", "/earn/data", "/swap/catalog?chain=ethereum", "/swap/catalog?chain=base", "/swap/catalog?chain=robinhood"] {
+                        let _ = http.get(format!("http://127.0.0.1:{port}{path}")).header("host", host).timeout(Duration::from_secs(60)).send().await;
+                    }
+                }
+                tokio::time::sleep(Duration::from_secs(45)).await;
+            }
+        });
+    }
     axum::serve(listener, router).await.expect("serve");
 }
 
@@ -579,15 +593,15 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 }
 
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
-/// Calls with an API key go to btb.finance, where keys live (Convex), so this server holds no secrets.
-async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, method: axum::http::Method, uri: axum::http::Uri) -> Response {
+/// Calls with a BTB account key are paid from the account's balance; any other key is refused.
+async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, _method: axum::http::Method, uri: axum::http::Uri) -> Response {
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_")) {
         let url = format!("{}{}", base_url(&headers), uri.path().to_string());
         return rest_keyed(app, &key, tool, rename, path, q, body, &url, &ua).await;
     }
     if has_api_key(&headers, &q) {
-        return forward_rest(State(app), method, uri, headers, body.unwrap_or_default()).await;
+        return rest_error(StatusCode::UNAUTHORIZED, "invalid_api_key", "This API key is not recognised. Create a key on your BTB account page.");
     }
     let url = format!("{}{}", base_url(&headers), uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
     // Paid with x402: no rate limit; charged only when the tool answered.
@@ -738,26 +752,9 @@ fn rest_routes(r: Router<App>) -> Router<App> {
 }
 
 /// Anything not moved yet: the same request to the TypeScript server, answer passed through.
-async fn forward_rest(State(app): State<App>, method: axum::http::Method, uri: axum::http::Uri, headers: HeaderMap, body: Bytes) -> Response {
-    let path = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
-    if !path.starts_with("/api/") && !path.starts_with("/llms.txt") {
-        return rest_error(StatusCode::NOT_FOUND, "not_found", "This server answers /api/mcp, /api/v1 and /health.");
-    }
-    let mut req = app.http.request(method, format!("{}{}", app.upstream, path)).timeout(Duration::from_secs(30)).body(body);
-    for h in ["content-type", "accept", "authorization", "x-api-key", "cf-connecting-ip", "x-forwarded-for"] {
-        if let Some(v) = headers.get(h) {
-            req = req.header(h, v);
-        }
-    }
-    match req.send().await {
-        Ok(r) => {
-            let status = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
-            let ct = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("application/json").to_string();
-            let bytes = r.bytes().await.unwrap_or_default();
-            (status, [("content-type", ct)], bytes).into_response()
-        }
-        Err(e) => rest_error(StatusCode::BAD_GATEWAY, "upstream_unavailable", &format!("Could not reach the BTB connector: {e}")),
-    }
+async fn forward_rest(uri: axum::http::Uri) -> Response {
+    let _ = uri;
+    rest_error(StatusCode::NOT_FOUND, "not_found", "Not found. This server answers /api/mcp, /api/v1 and the btb.finance pages.")
 }
 
 // ---- MCP (JSON-RPC over POST, JSON responses) ----
@@ -785,44 +782,6 @@ fn text_content(v: &Value, is_error: bool) -> Value {
     r
 }
 
-/// One JSON-RPC message from the upstream connector (it may answer as JSON or as one Server-Sent Event).
-async fn upstream_rpc(app: &App, msg: &Value) -> Result<Value, String> {
-    let r = app
-        .http
-        .post(format!("{}/api/mcp", app.upstream))
-        .header("content-type", "application/json")
-        .header("accept", "application/json, text/event-stream")
-        .json(msg)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    let text = r.text().await.map_err(|e| e.to_string())?;
-    let body = if text.trim_start().starts_with('{') {
-        text
-    } else {
-        text.lines().filter_map(|l| l.strip_prefix("data:")).map(str::trim).filter(|l| !l.is_empty()).last().unwrap_or("").to_string()
-    };
-    serde_json::from_str(&body).map_err(|e| format!("bad upstream answer: {e}"))
-}
-
-pub(crate) async fn upstream_tools(app: &App) -> Vec<Value> {
-    if let Some((at, tools)) = app.upstream_tools.read().await.as_ref() && at.elapsed() < Duration::from_mins(10) {
-        return tools.clone();
-    }
-    let msg = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} });
-    match upstream_rpc(app, &msg).await {
-        Ok(v) => {
-            let tools = v["result"]["tools"].as_array().cloned().unwrap_or_default();
-            *app.upstream_tools.write().await = Some((std::time::Instant::now(), tools.clone()));
-            tools
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "upstream tools/list failed");
-            app.upstream_tools.read().await.as_ref().map(|(_, t)| t.clone()).unwrap_or_default()
-        }
-    }
-}
 
 async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
     let id = msg.get("id").cloned();
@@ -838,9 +797,7 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
         })),
         "ping" => rpc_result(&id, json!({})),
         "tools/list" => {
-            let mut list = tools::definitions();
-            list.extend(upstream_tools(app).await.into_iter().filter(|t| !tools::has(t["name"].as_str().unwrap_or(""))));
-            rpc_result(&id, json!({ "tools": list }))
+            rpc_result(&id, json!({ "tools": tools::definitions() }))
         }
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or("").to_string();
@@ -851,10 +808,7 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
                     Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(m), true)),
                 }
             } else {
-                match upstream_rpc(app, &msg).await {
-                    Ok(v) => v,
-                    Err(e) => rpc_error(&id, -32603, &format!("Could not reach the BTB connector: {e}")),
-                }
+                rpc_error(&id, -32602, &format!("Unknown tool: {name}"))
             }
         }
         _ => rpc_error(&id, -32601, &format!("Method not found: {method}")),
