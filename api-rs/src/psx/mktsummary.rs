@@ -15,6 +15,9 @@ pub struct SummaryBar {
     pub close: f64,
     pub volume: Option<f64>,
     pub ldcp: Option<f64>,
+    /// The company name and PSX sector code the file carries on every line.
+    pub name: String,
+    pub sector_code: String,
 }
 
 fn iso_date(raw: &str) -> Option<String> {
@@ -48,7 +51,7 @@ pub fn parse(text: &str) -> Vec<SummaryBar> {
             }
             let close = num(Some(f[7])).filter(|c| *c > 0.0)?;
             let volume = num(Some(f[8])).filter(|v| *v > 0.0)?;
-            Some(SummaryBar { symbol, trade_date, open: pos(num(Some(f[4]))), high: pos(num(Some(f[5]))), low: pos(num(Some(f[6]))), close, volume: Some(volume), ldcp: pos(num(Some(f[9]))) })
+            Some(SummaryBar { symbol, trade_date, open: pos(num(Some(f[4]))), high: pos(num(Some(f[5]))), low: pos(num(Some(f[6]))), close, volume: Some(volume), ldcp: pos(num(Some(f[9]))), name: f[3].trim().to_string(), sector_code: f[2].trim().to_string() })
         })
         .collect()
 }

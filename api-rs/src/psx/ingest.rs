@@ -1471,6 +1471,37 @@ pub async fn financials_refresh(http: &reqwest::Client, symbols: Option<Vec<Stri
     stats
 }
 
+/// Companies the daily summary file lists that the store does not know yet: nothing else discovers new symbols, so a company
+/// missing from the first import would stay missing (its price history refused as "not found"). The sector comes from the
+/// companies already known on the same PSX sector code; the company page jobs fill in the rest of the profile later.
+pub async fn add_unknown_companies(bars: &[mktsummary::SummaryBar]) -> usize {
+    let mut by_code: HashMap<String, HashMap<(String, String), usize>> = HashMap::new();
+    for b in bars {
+        if let Some(c) = store::get("companies", &b.symbol) {
+            let (id, name) = (fstr(&c, "sector_id").unwrap_or("").to_string(), fstr(&c, "sector_name").unwrap_or("").to_string());
+            if !id.is_empty() && id != "unknown" && !b.sector_code.is_empty() {
+                *by_code.entry(b.sector_code.clone()).or_default().entry((id, name)).or_default() += 1;
+            }
+        }
+    }
+    let mut added = 0;
+    let mut seen: HashSet<String> = HashSet::new();
+    for b in bars {
+        if b.symbol.is_empty() || !seen.insert(b.symbol.clone()) || store::get("companies", &b.symbol).is_some() {
+            continue;
+        }
+        let sector = by_code.get(&b.sector_code).and_then(|m| m.iter().max_by_key(|(_, n)| **n).map(|(k, _)| k.clone()));
+        let mut a = json!({"symbol": b.symbol, "name": if b.name.is_empty() { Value::Null } else { json!(b.name) }, "listing_status": "listed", "retrieved_at": now_iso()});
+        if let Some((id, name)) = sector {
+            a["sector_id"] = json!(id);
+            a["sector_name"] = json!(name);
+        }
+        upsert_company(&a).await;
+        added += 1;
+    }
+    added
+}
+
 /// Every symbol's full session from PSX's daily market summary download.
 pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, recompute: bool) -> Value {
     let date = date.unwrap_or_else(calendar::today);
@@ -1494,9 +1525,10 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
         Err(e) => return json!({"error": e}),
     };
     let bars = mktsummary::parse(&text);
+    let companies_added = add_unknown_companies(&bars).await;
     let rows: Vec<Value> = bars.iter().map(|r| json!({"symbol": r.symbol, "trade_date": r.trade_date, "open": n(r.open), "high": n(r.high), "low": n(r.low), "close": r.close, "volume": n(r.volume), "ldcp": n(r.ldcp), "source": "psx-mkt-summary"})).collect();
     push_in_batches(&rows, async |c| push_daily_prices(c).await).await;
-    let mut out = json!({"date": date, "bars": rows.len(), "chunks": rows.len().div_ceil(150)});
+    let mut out = json!({"date": date, "bars": rows.len(), "chunks": rows.len().div_ceil(150), "companies_added": companies_added});
     // Liquidity, drawdowns and 52 week ranges read these bars: refresh the screener now that they landed.
     if recompute {
         out["recomputed"] = recompute_screener_batch().await;
@@ -2058,6 +2090,20 @@ mod tests {
         assert_eq!(store::get("quotes", "ZZQ1").unwrap()["change_pct"], json!(0.03));
         assert!(!upsert_quote_row(&quote("ZZQ1", json!(-1.0), Value::Null, Value::Null)).await);
         assert_eq!(store::get("quotes", "ZZQ1").unwrap()["price"], json!(101.0));
+    }
+
+    #[tokio::test]
+    async fn unknown_symbols_in_the_summary_become_companies() {
+        let bar = |sym: &str, name: &str, code: &str| mktsummary::SummaryBar { symbol: sym.into(), trade_date: "2026-12-08".into(), open: None, high: None, low: None, close: 10.0, volume: Some(100.0), ldcp: Some(9.5), name: name.into(), sector_code: code.into() };
+        upsert_company(&json!({"symbol": "ZZK1", "name": "Known Cement Limited", "retrieved_at": "2026-12-04T00:00:00.000Z", "sector_id": "cement", "sector_name": "Cement"})).await;
+        let bars = vec![bar("ZZK1", "Known Cement Limited", "0804"), bar("ZZK2", "New Cement Limited", "0804"), bar("ZZK2", "New Cement Limited", "0804"), bar("ZZK3", "Other Co", "9999")];
+        assert_eq!(add_unknown_companies(&bars).await, 2, "known symbols and repeats are not added again");
+        let c = store::get("companies", "ZZK2").unwrap();
+        assert_eq!(c["name"], "New Cement Limited");
+        assert_eq!(c["listing_status"], "listed");
+        assert_eq!(c["sector_id"], "cement", "the sector follows the sector code of a known company");
+        assert!(store::get("companies", "ZZK3").is_some());
+        assert_eq!(add_unknown_companies(&bars).await, 0);
     }
 
     #[tokio::test]
