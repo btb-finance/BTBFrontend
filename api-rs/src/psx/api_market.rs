@@ -179,6 +179,46 @@ fn index_view() -> Arc<IndexView> {
 // JSON shapes
 // ---------------------------------------------------------------------------
 
+/// Each bar's change against the exchange's own previous close (`ldcp`, from the daily summary), else against the previous bar when
+/// that is the previous trading session. `session_gap` marks a bar whose previous session is not stored, so the change is not
+/// measured against an old price; the gaps are also listed on their own.
+fn annotate_changes(data: &mut [Value], src: &[Value]) -> Vec<Value> {
+    let mut gaps = Vec::new();
+    for i in 0..data.len() {
+        let date = src[i].get("trade_date").and_then(|d| d.as_str()).unwrap_or("").to_string();
+        let close = num(&src[i], "close");
+        let ldcp = num(&src[i], "ldcp").filter(|l| *l > 0.0);
+        let mut contiguous = None;
+        let mut prev_bar_close = None;
+        if i > 0 {
+            let pd = src[i - 1].get("trade_date").and_then(|d| d.as_str()).unwrap_or("");
+            contiguous = Some(calendar::previous_trading_day(&date) == pd);
+            if contiguous == Some(true) {
+                prev_bar_close = num(&src[i - 1], "close");
+            } else {
+                let mut missing = 0;
+                let mut x = calendar::next_trading_day(pd);
+                while x.as_str() < date.as_str() && missing < 500 {
+                    missing += 1;
+                    x = calendar::next_trading_day(&x);
+                }
+                gaps.push(json!({"after": pd, "before": date, "missing_sessions": missing}));
+            }
+        }
+        let prev = ldcp.or(prev_bar_close);
+        let change = match (close, prev) {
+            (Some(c), Some(p)) if p > 0.0 => jn(js_round((c / p - 1.0) * 10000.0) / 100.0),
+            _ => Value::Null,
+        };
+        if let Some(m) = data[i].as_object_mut() {
+            m.insert("previous_close".into(), prev.map(jn).unwrap_or(Value::Null));
+            m.insert("change_pct".into(), change);
+            m.insert("session_gap".into(), contiguous.map(|c| json!(!c)).unwrap_or(Value::Null));
+        }
+    }
+    gaps
+}
+
 fn price_json(p: &Value) -> Value {
     Obj::new()
         .raw("date", p, "trade_date")
@@ -189,6 +229,7 @@ fn price_json(p: &Value) -> Value {
         .raw("volume", p, "volume")
         .nn("value_traded", p, "value_traded")
         .nn("adjusted_close", p, "adjusted_close")
+        .nn("ldcp", p, "ldcp")
         .raw("source", p, "source")
         .nn("retrieved_at", p, "retrieved_at")
         .done()
@@ -681,6 +722,7 @@ fn price_rows(symbol: &str, from: Option<&str>, to: Option<&str>, limit: usize) 
             match (from, to) {
                 (Some(f), Some(t)) => d >= f && d <= t,
                 (Some(f), None) => d >= f,
+                (None, Some(t)) => d <= t,
                 _ => true,
             }
         })
@@ -780,9 +822,12 @@ pub fn get_price_history(symbol: &str, date_from: Option<&str>, date_to: Option<
         }
         _ => Value::Null,
     };
+    let mut data: Vec<Value> = rows.iter().map(price_json).collect();
+    let history_gaps = annotate_changes(&mut data, &rows);
     Ok(json!({
         "symbol": sym,
-        "data": rows.iter().map(price_json).collect::<Vec<_>>(),
+        "data": data,
+        "history_gaps": history_gaps,
         "count": rows.len(),
         "range": range.map(Value::String).unwrap_or(Value::Null),
         "window": window,
@@ -1540,6 +1585,32 @@ fn sector_sub(rest: &str) -> Res {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn change_is_measured_against_the_real_previous_session() {
+        let src = vec![
+            json!({"trade_date": "2026-11-06", "close": 100.0}),
+            json!({"trade_date": "2026-12-07", "close": 220.0}),
+            json!({"trade_date": "2026-12-08", "close": 231.0, "ldcp": 220.0}),
+        ];
+        let mut data: Vec<Value> = src.iter().map(|_| json!({})).collect();
+        let gaps = annotate_changes(&mut data, &src);
+        // Dec 7 sits after a hole: no change is claimed against the old Nov 6 bar.
+        assert_eq!(data[1]["session_gap"], json!(true));
+        assert_eq!(data[1]["change_pct"], Value::Null);
+        assert_eq!(gaps.len(), 1);
+        assert_eq!(gaps[0]["after"], json!("2026-11-06"));
+        assert!(gaps[0]["missing_sessions"].as_u64().unwrap() > 10);
+        // Dec 8 follows Dec 7: 5% against the exchange's own previous close.
+        assert_eq!(data[2]["session_gap"], json!(false));
+        assert_eq!(data[2]["change_pct"].as_f64(), Some(5.0));
+        // A bar after a hole still gets a change when the summary file carried its previous close.
+        let src2 = vec![json!({"trade_date": "2026-11-06", "close": 100.0}), json!({"trade_date": "2026-12-07", "close": 105.0, "ldcp": 100.0})];
+        let mut d2: Vec<Value> = src2.iter().map(|_| json!({})).collect();
+        annotate_changes(&mut d2, &src2);
+        assert_eq!(d2[1]["change_pct"].as_f64(), Some(5.0));
+        assert_eq!(d2[1]["session_gap"], json!(true));
+    }
+
     use super::*;
 
     #[tokio::test]

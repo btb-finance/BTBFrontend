@@ -397,7 +397,7 @@ pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:
 .ais.left{justify-content:flex-start}
 .hero-r{position:relative}
 .hero-r .glow{position:absolute;inset:-30px 0;background:radial-gradient(closest-side,rgba(124,155,255,.22),transparent 70%),radial-gradient(closest-side at 70% 80%,rgba(110,168,255,.16),transparent 70%);z-index:0}
-.hero-r .chat{position:relative;z-index:1}
+.hero-r .chat{position:relative;z-index:1}.hero-r .msgs{height:clamp(280px,calc(100vh - 350px),400px);min-height:0;overflow-y:auto;scrollbar-width:none;justify-content:flex-start}.hero-r .msgs::-webkit-scrollbar{display:none}
 .trust{display:flex;flex-wrap:wrap;gap:8px 16px;margin-top:16px;color:var(--soft);font-size:13.5px}.trust span{color:var(--soft)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0 0}
 .stats>div{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px;display:flex;flex-direction:column;gap:4px}
@@ -421,7 +421,7 @@ pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:
 .msgs{padding:24px 20px;min-height:300px;display:flex;flex-direction:column;gap:12px}
 .msg{max-width:85%;padding:12px 16px;border-radius:16px;font-size:14.5px;line-height:1.55}
 .msg.me{align-self:flex-end;background:var(--card2);color:var(--text);border-bottom-right-radius:6px}
-.msg.ai{align-self:flex-start;background:transparent;color:var(--text);padding-left:0;max-width:95%}
+.msg.ai{align-self:flex-start;background:transparent;color:var(--text);padding-left:0;max-width:95%;white-space:pre-line}
 .toolchip{align-self:flex-start;display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--soft);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:4px 12px}
 .spin{width:10px;height:10px;border-radius:50%;background:var(--green)}
 .spin.on{background:transparent;border:2px solid var(--line2);border-top-color:var(--gold);animation:sp .8s linear infinite}
@@ -1108,13 +1108,13 @@ const DATASETS: &[Dataset] = &[
 const HOME_JS: &str = r#"(()=>{const box=document.getElementById('msgs'),typing=document.getElementById('typing'),data=document.getElementById('convo');if(!box||!data)return;
 const C=JSON.parse(data.textContent);if(!C.length||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
 const sleep=t=>new Promise(r=>setTimeout(r,t));const el=(c,t)=>{const d=document.createElement('div');d.className=c;if(t!=null)d.textContent=t;return d};
-let i=0;(async function loop(){for(;;){const c=C[i%C.length];i++;box.innerHTML='';
+let i=0;const down=()=>box.scrollTo({top:box.scrollHeight,behavior:'smooth'});(async function loop(){for(;;){const c=C[i%C.length];if(i%C.length===0)box.innerHTML='';i++;
 typing.textContent='';for(const ch of c.q){typing.textContent+=ch;await sleep(28)}await sleep(350);typing.textContent='Ask anything about DeFi…';
-box.appendChild(el('msg me',c.q));await sleep(450);
-const chip=el('toolchip');chip.innerHTML='<span class="spin on"></span>Using BTB Finance · <span class="mono"></span>';chip.querySelector('.mono').textContent=c.tool;box.appendChild(chip);await sleep(1300);
+box.appendChild(el('msg me',c.q));down();await sleep(450);
+const chip=el('toolchip');chip.innerHTML='<span class="spin on"></span>Using BTB Finance · <span class="mono"></span>';chip.querySelector('.mono').textContent=c.tool;box.appendChild(chip);down();await sleep(1300);
 chip.firstChild.className='spin';chip.childNodes[1].textContent='Used BTB Finance · ';
-const ai=el('msg ai','');box.appendChild(ai);const words=c.a.split(' ');for(const w of words){ai.textContent+=(ai.textContent?' ':'')+w;await sleep(45)}
-await sleep(4200)}})()})();"#;
+const ai=el('msg ai','');box.appendChild(ai);const words=c.a.split(' ');for(const w of words){ai.textContent+=(ai.textContent?' ':'')+w;down();await sleep(45)}
+await sleep(i%C.length===0?6000:3200)}})()})();"#;
 
 /// One-click install links for the AI apps, carrying this server's MCP address.
 fn install_links(mcp: &str) -> (String, String, String) {
@@ -1182,6 +1182,7 @@ async fn build_home(app: &App, base: &str) -> String {
 
     // The conversation the hero plays (HOME_JS), with live answers; static without JavaScript.
     let convo: Vec<Value> = [
+        ("BTB's market cap is $30K today. What does my $100 become at $1M, $10M, $100M and $1B?", "token_price", Some(cap_scenario(30_000.0, 100.0, &[(1e6, "$1 million"), (1e7, "$10 million"), (1e8, "$100 million"), (1e9, "$1 billion")]))),
         ("Where can I borrow USDC against my ETH the cheapest?", "borrow_options", ans_borrow),
         ("Where do I earn the most on my USDC on Base, safely?", "compare_yield", ans_yield),
         ("Which tokenized NVIDIA stocks exist, and who issues them?", "rwa_tokens", ans_rwa),
@@ -1284,6 +1285,22 @@ fn thousands(n: u64) -> String {
 /// "2026-12-06T07:28:41.584Z" -> "6 Dec, 07:28 UTC"; anything else is returned unchanged.
 fn nice_time(iso: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(iso).map(|t| t.with_timezone(&chrono::Utc).format("%-d %b, %H:%M UTC").to_string()).unwrap_or_else(|_| iso.to_string())
+}
+
+/// What an investment becomes if a token's market cap grows from `cap` to each target: the plain multiple math, one line per target.
+fn cap_scenario(cap: f64, invest: f64, targets: &[(f64, &str)]) -> String {
+    let money = |x: f64| format!("${}", thousands(x.round().max(0.0) as u64));
+    let mut lines = vec![format!("If the market cap grows from {} to:", money(cap))];
+    for (t, label) in targets {
+        let x = t / cap;
+        lines.push(format!("{label}: {}x, so {} becomes {}", thousands(x.round() as u64), money(invest), money(invest * x)));
+    }
+    if let Some((t, _)) = targets.last() {
+        let x = t / cap;
+        lines.push(format!("At the top that is {} of profit on {}.", money(invest * x - invest), money(invest)));
+    }
+    lines.push("Plain math, not a prediction: it assumes your share of the supply stays the same.".to_string());
+    lines.join("\n")
 }
 
 fn pct_plain(x: f64) -> String {
@@ -1797,4 +1814,15 @@ async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
         }
     }
     ok(pg.render(&body), "public, max-age=300")
+}
+
+#[cfg(test)]
+mod scenario_tests {
+    #[test]
+    fn market_cap_scenario_math() {
+        let t = super::cap_scenario(30_000.0, 100.0, &[(1e6, "$1 million"), (1e9, "$1 billion")]);
+        assert!(t.contains("$1 million: 33x, so $100 becomes $3,333"), "{t}");
+        assert!(t.contains("$1 billion: 33,333x, so $100 becomes $3,333,333"), "{t}");
+        assert!(t.contains("$3,333,233 of profit"), "{t}");
+    }
 }

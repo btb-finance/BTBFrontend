@@ -399,6 +399,7 @@ pub async fn push_daily_prices(rows: &[Value]) -> Value {
             "low": field(row, "low"),
             "close": close,
             "volume": field(row, "volume"),
+            "ldcp": keep(&field(row, "ldcp"), ex.and_then(|e| e.get("ldcp"))),
             "value_traded": keep(&Value::Null, ex.and_then(|e| e.get("value_traded"))),
             "adjusted_close": keep(&Value::Null, ex.and_then(|e| e.get("adjusted_close"))),
             "source": row.get("source").and_then(|x| x.as_str()).unwrap_or("psx"),
@@ -1493,7 +1494,7 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
         Err(e) => return json!({"error": e}),
     };
     let bars = mktsummary::parse(&text);
-    let rows: Vec<Value> = bars.iter().map(|r| json!({"symbol": r.symbol, "trade_date": r.trade_date, "open": n(r.open), "high": n(r.high), "low": n(r.low), "close": r.close, "volume": n(r.volume), "source": "psx-mkt-summary"})).collect();
+    let rows: Vec<Value> = bars.iter().map(|r| json!({"symbol": r.symbol, "trade_date": r.trade_date, "open": n(r.open), "high": n(r.high), "low": n(r.low), "close": r.close, "volume": n(r.volume), "ldcp": n(r.ldcp), "source": "psx-mkt-summary"})).collect();
     push_in_batches(&rows, async |c| push_daily_prices(c).await).await;
     let mut out = json!({"date": date, "bars": rows.len(), "chunks": rows.len().div_ceil(150)});
     // Liquidity, drawdowns and 52 week ranges read these bars: refresh the screener now that they landed.
@@ -1502,6 +1503,46 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
     }
     set_freshness("prices_mkt_summary", "fresh", Some(&date), Some(&now_iso())).await;
     out
+}
+
+/// A few liquid symbols that trade every session: a trading day where none of them has a bar is a day nothing was recorded.
+const PROBE_SYMBOLS: &[&str] = &["OGDC", "HBL", "LUCK", "ENGRO", "PPL", "UBL"];
+
+/// Trading sessions in the last `days` days (today excluded until its file is due) with no bars stored, oldest first.
+pub fn missing_sessions(days: i64) -> Vec<String> {
+    let today = calendar::today();
+    let mut d = calendar::add_days(&today, -days);
+    let mut out = Vec::new();
+    while d.as_str() < today.as_str() {
+        if calendar::is_trading_day(&d) && !PROBE_SYMBOLS.iter().any(|s| store::get("daily_prices", &format!("{s}|{d}")).is_some()) {
+            out.push(d.clone());
+        }
+        d = calendar::add_days(&d, 1);
+    }
+    out
+}
+
+/// Fills every missed session of the last `days` days from PSX's daily market summary files, then refreshes the screener.
+/// A day PSX has not published (404) is left for the next run. Runs daily and once at start, so a missed close heals itself.
+pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64) -> Value {
+    let missing = missing_sessions(days.clamp(1, 120));
+    let mut filled = Vec::new();
+    let mut absent = Vec::new();
+    for (i, date) in missing.iter().enumerate() {
+        if i > 0 {
+            sleep_ms(1000).await;
+        }
+        let r = market_summary_day(http, Some(date.clone()), i == missing.len() - 1).await;
+        if r.get("bars").is_some() {
+            filled.push(date.clone());
+        } else {
+            absent.push(date.clone());
+        }
+    }
+    if !filled.is_empty() {
+        tracing::info!(filled = filled.len(), "psx ingest: market summary catch-up filled missed sessions");
+    }
+    json!({"checked_days": days, "missing": missing.len(), "filled": filled, "not_published": absent})
 }
 
 /// Every session from `from` to `to`, one day at a time (a second apart); the last one refreshes the screener.
@@ -1812,6 +1853,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "announcementsRefresh" => announcements_refresh(http, usize_arg("pages")).await,
         "financialsRefresh" => financials_refresh(http, arg_strs(args, "symbols"), usize_arg("limit"), usize_arg("scanFilings")).await,
         "marketSummaryDay" => market_summary_day(http, arg_str(args, "date"), arg_bool(args, "recompute")).await,
+        "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45)).await,
         "marketSummaryBackfill" => {
             let (Some(from), Some(to)) = (arg_str(args, "from"), arg_str(args, "to")) else { return Err("marketSummaryBackfill needs from and to".into()) };
             market_summary_backfill(http, &from, &to).await
@@ -1865,6 +1907,7 @@ const MONDAY: &[u32] = &[1];
 const JOBS: &[Job] = &[
     Job { name: "prices from company pages (after close)", func: "companyQuotesRefresh", sched: Sched::At { hour: 11, minute: 0, days: WEEKDAYS }, args: "{}", psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
+    Job { name: "market summary catch-up", func: "marketSummaryCatchUp", sched: Sched::At { hour: 12, minute: 0, days: WEEKDAYS }, args: r#"{"days":45}"#, psx: true },
     Job { name: "sector list", func: "sectorsRefresh", sched: Sched::At { hour: 12, minute: 15, days: WEEKDAYS }, args: "{}", psx: false },
     Job { name: "company pages (staleness frontier)", func: "companiesRefresh", sched: Sched::At { hour: 12, minute: 30, days: WEEKDAYS }, args: r#"{"limit":60}"#, psx: true },
     Job { name: "announcements listing", func: "announcementsRefresh", sched: Sched::At { hour: 13, minute: 0, days: WEEKDAYS }, args: r#"{"pages":6}"#, psx: true },
@@ -1928,6 +1971,10 @@ async fn run_scheduled(http: reqwest::Client, name: &'static str, func: &'static
 }
 
 /// Starts the collectors' scheduler (one background task) when PSX_INGEST=1.
+fn once_http_catch_up_due() -> bool {
+    store::count("daily_prices") > 0
+}
+
 pub fn start(http: reqwest::Client) {
     if std::env::var("PSX_INGEST").as_deref() != Ok("1") {
         tracing::info!("psx ingest: scheduler off (set PSX_INGEST=1 to run the collectors)");
@@ -1941,6 +1988,10 @@ pub fn start(http: reqwest::Client) {
             tokio::time::sleep(Duration::from_secs(60)).await;
             if store::count("companies") == 0 {
                 return;
+            }
+            // Heal any session missed while the collectors were off.
+            if once_http_catch_up_due() {
+                run_scheduled(once_http.clone(), "market summary catch-up (start)", "marketSummaryCatchUp", r#"{"days":60}"#, true).await;
             }
             for (dataset, func, args) in ONCE {
                 if store::get("dataset_freshness", dataset).is_none() {
