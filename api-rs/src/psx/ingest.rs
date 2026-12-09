@@ -1534,6 +1534,7 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
         out["recomputed"] = recompute_screener_batch().await;
     }
     set_freshness("prices_mkt_summary", "fresh", Some(&date), Some(&now_iso())).await;
+    store::put("dataset_freshness", vec![json!({"dataset": "eod_last_file", "status": "fresh", "session": date, "bars": rows.len(), "loaded_at": now_iso(), "updated_at": date, "retrieved_at": now_iso()})]).await;
     out
 }
 
@@ -1559,8 +1560,13 @@ pub fn missing_sessions(days: i64) -> Vec<String> {
 
 /// Fills every missed session of the last `days` days from PSX's daily market summary files, then refreshes the screener.
 /// A day PSX has not published (404) is left for the next run. Runs daily and once at start, so a missed close heals itself.
-pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64) -> Value {
-    let missing = missing_sessions(days.clamp(1, 120));
+pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64, max: usize) -> Value {
+    let mut missing = missing_sessions(days.clamp(1, 2200));
+    // Newest first, at most `max` per run: the sessions a scanner reads most come first, and a long rebuild of the history
+    // (the old price feed left most bars without open, high, low) is spread over many runs instead of holding the line for hours.
+    missing.reverse();
+    let total_missing = missing.len();
+    missing.truncate(max.max(1));
     let mut filled = Vec::new();
     let mut absent = Vec::new();
     for (i, date) in missing.iter().enumerate() {
@@ -1575,9 +1581,9 @@ pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64) -> Value
         }
     }
     if !filled.is_empty() {
-        tracing::info!(filled = filled.len(), "psx ingest: market summary catch-up filled missed sessions");
+        tracing::info!(filled = filled.len(), still_missing = total_missing.saturating_sub(filled.len()), "psx ingest: market summary catch-up filled sessions");
     }
-    json!({"checked_days": days, "missing": missing.len(), "filled": filled, "not_published": absent})
+    json!({"checked_days": days, "missing": total_missing, "filled": filled, "not_published": absent, "left": total_missing.saturating_sub(filled.len() + absent.len())})
 }
 
 /// Every session from `from` to `to`, one day at a time (a second apart); the last one refreshes the screener.
@@ -1888,7 +1894,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "announcementsRefresh" => announcements_refresh(http, usize_arg("pages")).await,
         "financialsRefresh" => financials_refresh(http, arg_strs(args, "symbols"), usize_arg("limit"), usize_arg("scanFilings")).await,
         "marketSummaryDay" => market_summary_day(http, arg_str(args, "date"), arg_bool(args, "recompute")).await,
-        "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45)).await,
+        "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45), arg_u64(args, "max").map(|m| m as usize).unwrap_or(120)).await,
         "marketSummaryBackfill" => {
             let (Some(from), Some(to)) = (arg_str(args, "from"), arg_str(args, "to")) else { return Err("marketSummaryBackfill needs from and to".into()) };
             market_summary_backfill(http, &from, &to).await
@@ -1942,6 +1948,7 @@ const MONDAY: &[u32] = &[1];
 const JOBS: &[Job] = &[
     Job { name: "prices from company pages (after close)", func: "companyQuotesRefresh", sched: Sched::At { hour: 11, minute: 0, days: WEEKDAYS }, args: "{}", psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
+    Job { name: "market summary history rebuild", func: "marketSummaryCatchUp", sched: Sched::Every(20), args: r#"{"days":2200,"max":150}"#, psx: true },
     Job { name: "market summary catch-up", func: "marketSummaryCatchUp", sched: Sched::At { hour: 12, minute: 0, days: WEEKDAYS }, args: r#"{"days":45}"#, psx: true },
     Job { name: "sector list", func: "sectorsRefresh", sched: Sched::At { hour: 12, minute: 15, days: WEEKDAYS }, args: "{}", psx: false },
     Job { name: "company pages (staleness frontier)", func: "companiesRefresh", sched: Sched::At { hour: 12, minute: 30, days: WEEKDAYS }, args: r#"{"limit":60}"#, psx: true },
@@ -2024,6 +2031,9 @@ pub fn start(http: reqwest::Client) {
             if store::count("companies") == 0 {
                 return;
             }
+            // Every symbol in the latest end of day file becomes a company if it is not one yet (the file lists all that traded).
+            let last = calendar::last_trading_day(&calendar::today());
+            let _ = run_job(&once_http, "marketSummaryDay", &json!({"date": last, "recompute": false})).await;
             // Heal any session missed while the collectors were off.
             if once_http_catch_up_due() {
                 run_scheduled(once_http.clone(), "market summary catch-up (start)", "marketSummaryCatchUp", r#"{"days":120}"#, true).await;

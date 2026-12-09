@@ -1507,16 +1507,25 @@ fn respond(h: &HeaderMap, cache: Cache, r: Res) -> Response {
 
 // ---- End of day data for scanners: one call for every stock, one session for every stock, and when the day is final ----
 
-/// Listed ordinary shares (what a scanner screens), sorted by symbol.
-fn scan_symbols() -> Vec<String> {
-    let mut v: Vec<String> = store::all("companies")
+/// The instruments a scanner screens: `listed` (default) is every listed instrument, `equities` only the ordinary shares PSX Lens
+/// treats as eligible (no rights, ETFs, bonds or other kinds). Each comes with its kind. Sorted by symbol.
+fn scan_symbols(scope: &str) -> Vec<(String, String)> {
+    let mut v: Vec<(String, String)> = store::all("companies")
         .iter()
-        .filter(|c| c.get("eligible").and_then(|x| x.as_bool()) == Some(true) && text(c, "listing_status") == Some("listed"))
-        .filter_map(|c| text(c, "symbol").map(String::from))
+        .filter(|c| text(c, "listing_status") == Some("listed"))
+        .filter(|c| scope != "equities" || c.get("eligible").and_then(|x| x.as_bool()) == Some(true))
+        .filter_map(|c| Some((text(c, "symbol")?.to_string(), text(c, "instrument_kind").unwrap_or("ordinary").to_string())))
         .collect();
     v.sort();
-    v.dedup();
+    v.dedup_by(|a, b| a.0 == b.0);
     v
+}
+
+/// A candle a scanner can use: every field present, prices above zero, high and low really bounding the open and close.
+fn candle_ok(r: &Value) -> bool {
+    let (Some(o), Some(h), Some(l), Some(c), Some(v)) = (num(r, "open"), num(r, "high"), num(r, "low"), num(r, "close"), num(r, "volume")) else { return false };
+    let eps = 1e-9;
+    o > 0.0 && h > 0.0 && l > 0.0 && c > 0.0 && v > 0.0 && h + eps >= l && h + eps >= o.max(c) && l <= o.min(c) + eps
 }
 
 /// One symbol's candles as parallel arrays: the compact shape for a download of every stock.
@@ -1533,78 +1542,107 @@ fn eod_session() -> String {
 }
 
 /// `/v1/eod/status`: is the final data for the latest session in yet. `final` turns true once PSX's end of day file for that
-/// session has been loaded; until then the day's bar (if any) is provisional and must not be used for indicators.
+/// session has been loaded completely: that file lists every symbol that traded, so the session is whole (`bars_in_final_file`
+/// says how many). A stock that did not trade has no bar on that day.
 pub fn eod_status() -> Res {
     let session = eod_session();
     let fresh = store::get("dataset_freshness", "prices_mkt_summary");
     let loaded_through = fresh.as_ref().and_then(|f| text(f, "updated_at").map(String::from)).unwrap_or_default();
-    let loaded_at = fresh.as_ref().and_then(|f| text(f, "retrieved_at").map(String::from));
+    let file = store::get("dataset_freshness", "eod_last_file");
     let status = calendar::status();
     let closed = status["state"] != "open";
     let is_final = !loaded_through.is_empty() && loaded_through.as_str() >= session.as_str() && closed;
-    let symbols = scan_symbols();
-    let with_bar = symbols.iter().filter(|s| store::get("daily_prices", &format!("{s}|{session}")).is_some()).count();
+    let file_for_session = file.as_ref().filter(|f| text(f, "session") == Some(session.as_str()));
+    let symbols = scan_symbols("equities");
+    let with_bar = symbols.iter().filter(|(s, _)| store::get("daily_prices", &format!("{s}|{session}")).is_some()).count();
     Ok(json!({
         "session": session,
         "final": is_final,
-        "final_loaded_at": if is_final { loaded_at.map(Value::String).unwrap_or(Value::Null) } else { Value::Null },
+        "final_loaded_at": if is_final { file_for_session.and_then(|f| f.get("loaded_at").cloned()).unwrap_or(Value::Null) } else { Value::Null },
+        "bars_in_final_file": if is_final { file_for_session.and_then(|f| f.get("bars").cloned()).unwrap_or(Value::Null) } else { Value::Null },
         "market_state": status["state"],
-        "stocks_expected": symbols.len(),
-        "stocks_with_bar": with_bar,
+        "equities_expected": symbols.len(),
+        "equities_with_bar": with_bar,
         "last_final_session": if loaded_through.is_empty() { Value::Null } else { json!(loaded_through) },
         "expected_final_after": "16:30 Asia/Karachi on trading days (the market closes at 15:30; PSX publishes its end of day file after that)",
-        "how_to_use": "Fetch the day's bars once `final` is true. A session with final=false may carry a provisional bar from the company pages; do not calculate indicators on it.",
+        "final_means": "PSX's end of day file for this session was loaded completely. It lists every symbol that traded; a symbol that did not trade has no bar. Before final=true any bar for the session is provisional (from the company pages) and must not be used for indicators.",
     }))
 }
 
-/// `/v1/eod/day/{date}`: every stock's bar for one session in one call.
-pub fn eod_day(date: &str) -> Res {
+/// `/v1/eod/day/{date}`: every symbol's bar for one session in one call, with its previous close and change.
+pub fn eod_day(date: &str, scope: &str) -> Res {
     let d = date10(date);
     if d.len() != 10 || !Regex::new(r"^\d{4}-\d{2}-\d{2}$").map(|r| r.is_match(&d)).unwrap_or(false) {
         return Err(err(ApiErrorCode::InvalidRequest, "date must look like 2026-12-08", None));
     }
     let mut rows: Vec<Value> = Vec::new();
-    for sym in scan_symbols() {
+    for (sym, kind) in scan_symbols(scope) {
         let Some(b) = store::get("daily_prices", &format!("{sym}|{d}")) else { continue };
         // The exchange's own previous close when the file carried it, else the previous session's close.
         let prev_bar = store::get("daily_prices", &format!("{sym}|{}", previous_trading_day(&d))).and_then(|p| num(&p, "close"));
         let (close, ldcp) = (num(&b, "close"), num(&b, "ldcp").filter(|l| *l > 0.0).or(prev_bar));
         rows.push(json!({
-            "symbol": sym, "date": d, "open": g(&b, "open"), "high": g(&b, "high"), "low": g(&b, "low"), "close": g(&b, "close"), "volume": g(&b, "volume"),
+            "symbol": sym, "kind": kind, "date": d, "open": g(&b, "open"), "high": g(&b, "high"), "low": g(&b, "low"), "close": g(&b, "close"), "volume": g(&b, "volume"),
             "previous_close": ldcp.map(jn).unwrap_or(Value::Null),
             "change_pct": match (close, ldcp) { (Some(c), Some(l)) => jn(js_round((c / l - 1.0) * 10000.0) / 100.0), _ => Value::Null },
-            "source": g(&b, "source"),
+            "complete": candle_ok(&b), "source": g(&b, "source"),
         }));
     }
-    Ok(json!({ "date": d, "count": rows.len(), "final": d.as_str() < eod_session().as_str() || eod_status().map(|s| s["final"] == true).unwrap_or(false), "data": rows }))
+    let st = eod_status().unwrap_or(Value::Null);
+    let is_final = d.as_str() < st["session"].as_str().unwrap_or("") || (st["session"] == json!(d) && st["final"] == json!(true));
+    Ok(json!({ "date": d, "universe": scope, "count": rows.len(), "final": is_final, "data": rows }))
 }
 
-/// `/v1/eod/bulk`: the last `limit` candles (default 250) of every listed share, in one call, as parallel arrays per symbol.
-pub fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>) -> Res {
+static BULK_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> = LazyLock::new(Default::default);
+
+/// `/v1/eod/bulk`: the last `limit` (default 250) complete candles of every listed instrument, in one call, as parallel arrays
+/// per symbol. With `complete=true` (default) a candle with a missing field or an impossible high or low is skipped and an older
+/// one takes its place, so each symbol gets `limit` usable candles wherever its history has that many.
+pub fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>, scope: &str, complete: bool) -> Res {
     let limit = clamp(limit, 250.0, 1.0, 1500.0);
-    let list: Vec<String> = match symbols.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(raw) => raw.split(',').filter_map(render::normalize_symbol).collect(),
-        None => scan_symbols(),
+    let loaded = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| text(&f, "retrieved_at").map(String::from)).unwrap_or_default();
+    let key = format!("{}|{limit}|{}|{}|{scope}|{complete}|{loaded}", symbols.unwrap_or(""), from.unwrap_or(""), to.unwrap_or(""));
+    if let Some((at, v)) = BULK_CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(600) {
+        return Ok(v.clone());
+    }
+    let list: Vec<(String, String)> = match symbols.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => raw.split(',').filter_map(render::normalize_symbol).map(|s| (s, String::new())).collect(),
+        None => scan_symbols(scope),
     };
+    let session = eod_session();
     let mut data = Map::new();
-    let mut thin: Vec<String> = Vec::new();
-    for sym in &list {
-        let rows = price_rows(sym, from, to, limit);
-        if rows.is_empty() {
+    let (mut thin, mut no_bar, mut skipped_total) = (Vec::<String>::new(), Vec::<String>::new(), 0usize);
+    for (sym, _) in &list {
+        let all = price_rows(sym, from, to, 5000);
+        if all.is_empty() {
             continue;
         }
-        if rows.len() < limit.min(250) {
+        let good: Vec<Arc<Value>> = if complete { all.iter().filter(|r| candle_ok(r)).cloned().collect() } else { all.clone() };
+        skipped_total += all.len() - good.len();
+        let start = good.len().saturating_sub(limit);
+        let take = &good[start..];
+        if take.is_empty() {
+            continue;
+        }
+        if take.len() < limit {
             thin.push(sym.clone());
         }
-        data.insert(sym.clone(), columns(&rows));
+        if !all.iter().any(|r| text(r, "trade_date") == Some(session.as_str())) {
+            no_bar.push(sym.clone());
+        }
+        data.insert(sym.clone(), columns(take));
     }
     let status = eod_status().unwrap_or(Value::Null);
-    Ok(json!({
-        "symbols": data.len(), "candles_per_symbol": limit as u64, "order": "oldest_first", "adjusted": false,
+    let out = json!({
+        "symbols": data.len(), "universe": if symbols.is_some() { "requested" } else { scope }, "candles_per_symbol": limit as u64, "order": "oldest_first", "adjusted": false, "complete_candles_only": complete,
         "session": status["session"], "final": status["final"],
-        "fewer_candles_than_asked": thin, "data": data,
-        "note": "Raw prices as traded. Columns line up by index. Use /v1/eod/status to know when the day's data is final.",
-    }))
+        "fewer_candles_than_asked": thin, "no_bar_on_session": no_bar, "incomplete_candles_skipped": skipped_total, "data": data,
+        "note": "Raw prices as traded. Columns line up by index. A symbol has a bar only on days it traded. Use /v1/eod/status to know when the day's data is final.",
+    });
+    let mut cache = BULK_CACHE.lock().unwrap();
+    cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
+    cache.insert(key, (Instant::now(), out.clone()));
+    Ok(out)
 }
 
 type Q = Query<HashMap<String, String>>;
@@ -1626,8 +1664,8 @@ pub fn routes() -> Router<crate::App> {
     Router::new()
         .route("/v1/market/status", get(|h: HeaderMap| async move { respond(&h, Cache::Status, market_status()) }))
         .route("/v1/eod/status", get(|h: HeaderMap| async move { respond(&h, Cache::Status, eod_status()) }))
-        .route("/v1/eod/day/{date}", get(|h: HeaderMap, Path(d): Path<String>| async move { respond(&h, Cache::Reference, eod_day(&d)) }))
-        .route("/v1/eod/bulk", get(|h: HeaderMap, Query(q): Q| async move { respond(&h, Cache::Reference, eod_bulk(str_param(&q, "symbols"), num_param(&q, "limit"), str_param(&q, "date_from"), str_param(&q, "date_to"))) }))
+        .route("/v1/eod/day/{date}", get(|h: HeaderMap, Path(d): Path<String>, Query(q): Q| async move { respond(&h, Cache::Reference, eod_day(&d, str_param(&q, "scope").unwrap_or("listed"))) }))
+        .route("/v1/eod/bulk", get(|h: HeaderMap, Query(q): Q| async move { respond(&h, Cache::Reference, eod_bulk(str_param(&q, "symbols"), num_param(&q, "limit"), str_param(&q, "date_from"), str_param(&q, "date_to"), str_param(&q, "scope").unwrap_or("listed"), str_param(&q, "complete").map(|v| v != "false").unwrap_or(true))) }))
         .route("/v1/market/wrap", get(|h: HeaderMap| async move { respond(&h, Cache::Reference, market_wrap(None)) }))
         .route("/v1/market/wrap/{*date}", get(|h: HeaderMap, Path(d): Path<String>| async move { respond(&h, Cache::Reference, market_wrap(Some(&d))) }))
         .route("/v1/market/wraps", get(|h: HeaderMap, Query(q): Q| async move { respond(&h, Cache::Reference, market_wraps(num_param(&q, "limit"))) }))
@@ -1792,17 +1830,36 @@ mod tests {
             json!({"symbol": "ZZE1", "trade_date": "2026-11-03", "open": 100, "high": 111, "low": 99, "close": 110, "volume": 20, "ldcp": 100, "source": "psx"}),
             json!({"symbol": "ZZE1", "trade_date": "2026-11-04", "open": 110, "high": null, "low": null, "close": 105, "volume": 30, "ldcp": 110, "source": "psx"}),
         ]).await;
-        let b = eod_bulk(Some("ZZE1"), Some(2.0), None, None).unwrap();
+        let b = eod_bulk(Some("ZZE1"), Some(2.0), None, None, "listed", false).unwrap();
         assert_eq!(b["symbols"], json!(1));
         assert_eq!(b["data"]["ZZE1"]["close"], json!([110, 105]));
         assert_eq!(b["data"]["ZZE1"]["date"], json!(["2026-11-03", "2026-11-04"]));
         assert_eq!(b["data"]["ZZE1"]["high"][1], Value::Null, "a high the feed did not publish stays null");
-        let d = eod_day("2026-11-03").unwrap();
+        let d = eod_day("2026-11-03", "listed").unwrap();
         let row = d["data"].as_array().unwrap().iter().find(|r| r["symbol"] == "ZZE1").unwrap();
         assert_eq!(row["close"], json!(110));
         assert_eq!(row["change_pct"].as_f64(), Some(10.0));
-        assert!(eod_day("03-11-2026").is_err());
+        assert!(eod_day("03-11-2026", "listed").is_err());
         let st = eod_status().unwrap();
-        assert!(st["session"].as_str().unwrap().len() == 10 && st["final"].is_boolean() && st["stocks_expected"].as_u64().unwrap() >= 1);
+        assert!(st["session"].as_str().unwrap().len() == 10 && st["final"].is_boolean() && st["equities_expected"].as_u64().unwrap() >= 1);
+    }
+
+    #[tokio::test]
+    async fn bulk_returns_complete_valid_candles_and_reaches_back_for_them() {
+        store::put("companies", vec![json!({"symbol": "ZZE2", "name": "Eod Two", "eligible": true, "listing_status": "listed"})]).await;
+        let bar = |d: &str, o: Value, h: Value, l: Value, c: f64| json!({"symbol": "ZZE2", "trade_date": d, "open": o, "high": h, "low": l, "close": c, "volume": 10, "source": "psx"});
+        store::put("daily_prices", vec![
+            bar("2026-10-01", json!(10), json!(12), json!(9), 11.0),
+            bar("2026-10-02", Value::Null, Value::Null, Value::Null, 11.5),
+            bar("2026-10-05", json!(11), json!(10), json!(9), 12.0),
+            bar("2026-10-06", json!(12), json!(13), json!(11), 12.5),
+            bar("2026-10-07", json!(12.5), json!(14), json!(12), 13.0),
+        ]).await;
+        assert!(!candle_ok(&json!({"open": 11, "high": 10, "low": 9, "close": 12, "volume": 10})), "a high under the close is not a candle");
+        let b = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", true).unwrap();
+        assert_eq!(b["data"]["ZZE2"]["date"], json!(["2026-10-01", "2026-10-06", "2026-10-07"]), "two broken candles skipped, an older good one fills in");
+        assert_eq!(b["incomplete_candles_skipped"], json!(2));
+        let raw = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", false).unwrap();
+        assert_eq!(raw["data"]["ZZE2"]["date"], json!(["2026-10-05", "2026-10-06", "2026-10-07"]));
     }
 }
