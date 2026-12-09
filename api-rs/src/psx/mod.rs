@@ -49,7 +49,51 @@ pub async fn init(app: &crate::App) {
     }
     let _ = HTTP.set(app.http.clone());
     api_stocks::set_discover_hook(discover);
+    seed_dividends().await;
     ingest::start(app.http.clone());
+}
+
+/// The dividends and corporate actions PSX Lens recorded up to 2026-09-08 (from its old database), kept with the program. PSX's own
+/// payouts listing stopped answering in late August 2026, so without them every dividend figure (trailing dividends per share,
+/// yields, five year history) comes back empty. Loaded once, when the dividends table is empty or nearly empty; the collectors
+/// add new payouts on top. Rows already stored are kept (a payout is only written when its key is not there yet).
+const DIVIDEND_SEED: &str = include_str!("../../data/psx_dividends.sql");
+
+async fn seed_dividends() {
+    if store::count("dividends") >= 200 {
+        return;
+    }
+    let (mut dividends, mut actions) = (Vec::new(), Vec::new());
+    for line in DIVIDEND_SEED.lines() {
+        let Some((table, doc)) = store::parse_d1_line(line) else { continue };
+        let key = store::key_of(&table, &doc);
+        if key.as_deref().is_some_and(|k| store::get(&table, k).is_some()) {
+            continue;
+        }
+        match table.as_str() {
+            "dividends" => dividends.push(doc),
+            "corporate_actions" => actions.push(doc),
+            _ => {}
+        }
+    }
+    let (d, a) = (store::put("dividends", dividends).await, store::put("corporate_actions", actions).await);
+    tracing::info!(dividends = d, corporate_actions = a, "psx: seeded dividends from the bundled copy");
+}
+
+#[cfg(test)]
+mod seed_tests {
+    #[test]
+    fn the_bundled_seed_parses() {
+        let (mut d, mut a, mut other) = (0, 0, 0);
+        for line in super::DIVIDEND_SEED.lines() {
+            match super::store::parse_d1_line(line) {
+                Some((t, doc)) if t == "dividends" && super::store::key_of(&t, &doc).is_some() => d += 1,
+                Some((t, doc)) if t == "corporate_actions" && super::store::key_of(&t, &doc).is_some() => a += 1,
+                _ => other += 1,
+            }
+        }
+        assert_eq!((d, a, other), (631, 7, 0));
+    }
 }
 
 /// Which PSX Lens site a request is for, by its host.
