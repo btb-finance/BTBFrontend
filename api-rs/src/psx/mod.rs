@@ -50,7 +50,57 @@ pub async fn init(app: &crate::App) {
     let _ = HTTP.set(app.http.clone());
     api_stocks::set_discover_hook(discover);
     seed_dividends().await;
+    tokio::spawn(seed_market());
     ingest::start(app.http.clone());
+}
+
+/// PSX Lens's market data from before it moved here (price history from 2024, companies, announcements, financials, news,
+/// index history), bundled with the program: no account data, only public market tables. If the live store is missing any of it,
+/// it is filled in once at start, in the background. Rows already stored are never overwritten (what the collectors wrote
+/// since is newer), and a marker row stops it running again.
+const MARKET_SEED: &[u8] = include_bytes!("../../data/psx_market_seed.sql.gz");
+const MARKET_SEED_KEY: &str = "seed_market_v1";
+
+async fn seed_market() {
+    if store::get("dataset_freshness", MARKET_SEED_KEY).is_some() {
+        return;
+    }
+    let started = std::time::Instant::now();
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<(String, Vec<serde_json::Value>)>(4);
+    // Read and parse on a blocking thread, handing over batches of new rows.
+    let reader = tokio::task::spawn_blocking(move || {
+        use std::io::BufRead;
+        let lines = std::io::BufReader::with_capacity(1 << 20, flate2::read::GzDecoder::new(MARKET_SEED)).lines();
+        let mut batches: std::collections::HashMap<String, Vec<serde_json::Value>> = std::collections::HashMap::new();
+        for line in lines.map_while(Result::ok) {
+            let Some((table, doc)) = store::parse_d1_line(&line) else { continue };
+            let Some(key) = store::key_of(&table, &doc) else { continue };
+            if store::get(&table, &key).is_some() {
+                continue;
+            }
+            let b = batches.entry(table.clone()).or_default();
+            b.push(doc);
+            if b.len() >= 5000 && tx.blocking_send((table.clone(), std::mem::take(b))).is_err() {
+                return;
+            }
+        }
+        for (table, docs) in batches {
+            if !docs.is_empty() && tx.blocking_send((table, docs)).is_err() {
+                return;
+            }
+        }
+    });
+    let mut added: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    while let Some((table, docs)) = rx.recv().await {
+        *added.entry(table.clone()).or_default() += store::put(&table, docs).await;
+    }
+    let _ = reader.await;
+    store::put("dataset_freshness", vec![serde_json::json!({ "dataset": MARKET_SEED_KEY, "status": "fresh", "updated_at": chrono::Utc::now().to_rfc3339(), "retrieved_at": chrono::Utc::now().to_rfc3339(), "note": "bundled market data loaded once" })]).await;
+    tracing::info!(secs = started.elapsed().as_secs(), added = ?added, "psx: loaded the bundled market data");
+    // Liquidity, drawdowns and 52 week ranges read the history that just arrived.
+    if added.get("daily_prices").copied().unwrap_or(0) > 0 {
+        let _ = ingest::recompute_screener_batch().await;
+    }
 }
 
 /// The dividends and corporate actions PSX Lens recorded up to 2026-09-08 (from its old database), kept with the program. PSX's own
@@ -82,6 +132,22 @@ async fn seed_dividends() {
 
 #[cfg(test)]
 mod seed_tests {
+    #[test]
+    fn the_market_seed_parses_and_has_no_accounts() {
+        use std::io::BufRead;
+        let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+        for line in std::io::BufReader::new(flate2::read::GzDecoder::new(super::MARKET_SEED)).lines().map_while(Result::ok) {
+            let (t, doc) = super::store::parse_d1_line(&line).expect("every line parses");
+            assert!(super::store::key_of(&t, &doc).is_some(), "{t} row has a key");
+            *counts.entry(t).or_default() += 1;
+        }
+        assert_eq!(counts["daily_prices"], 535_668);
+        assert_eq!(counts["companies"], 809);
+        for secret in ["users", "sessions", "api_keys", "linked_accounts", "portfolios", "portfolio_transactions", "oauth_codes"] {
+            assert!(!counts.contains_key(secret), "{secret} must not be bundled");
+        }
+    }
+
     #[test]
     fn the_bundled_seed_parses() {
         let (mut d, mut a, mut other) = (0, 0, 0);
