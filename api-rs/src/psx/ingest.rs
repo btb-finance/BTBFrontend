@@ -1533,8 +1533,12 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
     if recompute {
         out["recomputed"] = recompute_screener_batch().await;
     }
-    set_freshness("prices_mkt_summary", "fresh", Some(&date), Some(&now_iso())).await;
-    store::put("dataset_freshness", vec![json!({"dataset": "eod_last_file", "status": "fresh", "session": date, "bars": rows.len(), "loaded_at": now_iso(), "updated_at": date, "retrieved_at": now_iso()})]).await;
+    // "Loaded through" only ever moves forward: filling an older session (the history rebuild) must not make the data look old.
+    let newest = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| fstr(&f, "updated_at").map(String::from)).unwrap_or_default();
+    if date.as_str() >= newest.as_str() {
+        set_freshness("prices_mkt_summary", "fresh", Some(&date), Some(&now_iso())).await;
+        store::put("dataset_freshness", vec![json!({"dataset": "eod_last_file", "status": "fresh", "session": date, "bars": rows.len(), "loaded_at": now_iso(), "updated_at": date, "retrieved_at": now_iso()})]).await;
+    }
     out
 }
 
