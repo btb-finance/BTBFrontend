@@ -1540,13 +1540,16 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
 /// A few liquid symbols that trade every session: a trading day where none of them has a bar is a day nothing was recorded.
 const PROBE_SYMBOLS: &[&str] = &["OGDC", "HBL", "LUCK", "ENGRO", "PPL", "UBL"];
 
-/// Trading sessions in the last `days` days (today excluded until its file is due) with no bars stored, oldest first.
+/// Trading sessions in the last `days` days (today excluded until its file is due) with no final bars stored, oldest first.
 pub fn missing_sessions(days: i64) -> Vec<String> {
     let today = calendar::today();
     let mut d = calendar::add_days(&today, -days);
     let mut out = Vec::new();
     while d.as_str() < today.as_str() {
-        if calendar::is_trading_day(&d) && !PROBE_SYMBOLS.iter().any(|s| store::get("daily_prices", &format!("{s}|{d}")).is_some()) {
+        // A session is settled once PSX's end of day file has been loaded for it (its bars say so in `source`); a day with no bars,
+        // or only provisional ones from the company pages, is fetched.
+        let settled = PROBE_SYMBOLS.iter().any(|s| store::get("daily_prices", &format!("{s}|{d}")).is_some_and(|b| b["source"].as_str() == Some("psx-mkt-summary")));
+        if calendar::is_trading_day(&d) && !settled {
             out.push(d.clone());
         }
         d = calendar::add_days(&d, 1);
