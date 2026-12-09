@@ -55,7 +55,7 @@ fn render(r: &Value, chain: &str) -> String {
         let copy = if l["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add?range={}">Copy range</a>"#, l["halfWidthPct"].as_f64().unwrap_or(5.0).max(0.1)) } else { String::new() };
         h.push_str(&format!(
             r#"<div class="slr"><div class="l"><a href="{href}"><b>{}</b></a> <span class="muted">{} · {}</span><div class="m">{}</div><div class="m">{}</div></div><div class="r"><div class="v {}">{}</div><div class="k">vs hold</div></div>{copy}</div>"#,
-            esc(s(l, "pair")), esc(s(l, "dex")), esc(s(l, "chain")), esc(&meta), esc(&sub), if net >= 0.0 { "up" } else { "down" }, signed(net)
+            esc(s(l, "pair")), esc(&shown_dex(s(l, "dex"))), esc(s(l, "chain")), esc(&meta), esc(&sub), if net >= 0.0 { "up" } else { "down" }, signed(net)
         ));
     }
     h.push_str("</div>");

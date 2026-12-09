@@ -34,7 +34,7 @@ const MANUAL: &[Section] = &[
     Section { group: "Start here", id: "chains-dexes", title: "Supported chains and DEXes", summary: "Where you can add, manage and swap.", body: r##"
 <table><thead><tr><th>Action</th><th>Where</th></tr></thead><tbody>
 <tr><td>Browse pools and risk</td><td>50+ chains, with live prices for pools that have $10K or more in liquidity.</td></tr>
-<tr><td>Add and manage liquidity</td><td>Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga), Aerodrome and Slipstream, UP and Ramses, on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc.</td></tr>
+<tr><td>Add and manage liquidity</td><td>Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga), Aero (formerly Aerodrome) and Slipstream, UP and Ramses, on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc.</td></tr>
 <tr><td>Swap</td><td>KyberSwap on EVM chains, Jupiter on Solana.</td></tr>
 <tr><td>Bridge</td><td>LI.FI, from one chain to another in one signature.</td></tr>
 </tbody></table>
@@ -74,7 +74,7 @@ const MANUAL: &[Section] = &[
     Section { group: "Swap and tokens", id: "scan", title: "Scan a token", summary: "A free safety check.", body: r##"
 <p>Paste a token name or address in <a href="/scan">Scan</a>. The check looks for honeypots, taxes and what the owner can do, and shows the newest full scan if one ran in the last 24 hours. A clean result lowers the risk, it does not remove it.</p>"## },
     Section { group: "Swap and tokens", id: "allocate", title: "Allocate", summary: "Where staked AERO earns the most.", body: r##"
-<p><a href="/allocate">Allocate</a> ranks Aerodrome gauges for an amount of sAERO, or for the sAERO in your wallet, and shows the best split with the APR and dollars per day for each. The allocation itself is made on Aerodrome.</p>"## },
+<p><a href="/allocate">Allocate</a> ranks Aero gauges for an amount of sAERO, or for the sAERO in your wallet, and shows the best split with the APR and dollars per day for each. The allocation itself is made on Aerodrome.</p>"## },
     Section { group: "BTB", id: "mine", title: "Weekly payout and mining", summary: "BTB shared with the people who use the app.", body: r##"
 <p>BTB shares the revenue from its fees with the people who use the app. Points earned during a week set your share of that week's pot, and the pot is paid in BTB every Friday. The <a href="/mine">Mine</a> page shows the current pot, when it pays, your points and your estimated share.</p>
 <p>Mining BTB is not open yet.</p>"## },

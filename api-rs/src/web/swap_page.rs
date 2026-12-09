@@ -39,6 +39,9 @@ pub(super) const STYLE: &str = r#"<style>
 .warnbox{max-width:520px;margin:8px 0}
 .trk{display:flex;gap:8px;max-width:520px;margin-top:24px}.trk input{flex:1;min-width:0}
 @keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:10px;animation:pfp 1.2s ease-in-out infinite}
+/* The token sheet keeps one size, so the search box stays put whatever the list holds; on desktop it sits in the middle. */
+#sw-sheet .pk{height:min(640px,82vh)}#sw-sheet #sw-list{flex:1;min-height:0}
+@media (min-width:1001px){#sw-sheet{align-items:center}#sw-sheet .pk{border-radius:18px}.swapbox{margin-top:56px}.dtabs{margin-top:48px}}
 @media (min-width:641px){.swapbox,.qcard,.trk,.warnbox,.dtabs{margin-left:auto;margin-right:auto}.dtabs{max-width:520px}}
 .tkb .ti{width:24px;height:24px;margin-right:8px;vertical-align:middle;position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:var(--card2);overflow:hidden}.tkb .ti em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.tkb .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 @media (max-width:640px){.swapbox,.qcard,.trk,.warnbox{max-width:none}.dtabs{margin-top:12px}}

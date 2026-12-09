@@ -27,6 +27,7 @@ mod lp_manage;
 mod earn_page;
 mod allocate_page;
 mod scan_page;
+mod overview_page;
 mod smartlps_page;
 mod legal;
 
@@ -80,6 +81,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/share", get(ask::share_state).post(ask::share))
         .route("/ask/s/{id}", get(ask::shared_page))
         .route("/ask/s/{id}/data", get(ask::shared_data))
+        .route("/overview", get(overview_page::overview))
+        .route("/overview/data", get(overview_page::data))
         .route("/smart-lps", get(smartlps_page::smart_lps))
         .route("/smart-lps/data", get(smartlps_page::data))
         .route("/scan", get(scan_page::scan))
@@ -121,7 +124,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/vs", get(|| async { redirect("/") }))
         .route("/vs/{slug}", get(|| async { redirect("/") }))
         .route("/bridge", get(|| async { redirect("/swap/bridge") }))
-        .route("/home", get(|| async { redirect("/portfolio") }))
+        .route("/home", get(|| async { redirect("/overview") }))
         .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
         .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
         .route("/icon.png", get(|| async { png(LOGO_192) }))
@@ -158,11 +161,26 @@ fn cookie_wallet(h: &HeaderMap) -> Option<String> {
     let w = c.split(';').filter_map(|p| p.trim().strip_prefix("btb_wallet=")).next()?.to_string();
     is_wallet(&w).then_some(w)
 }
+/// The Solana wallet this browser connected (cookie `btb_sol`), or a Solana address saved in the single wallet cookie from
+/// before two wallets could be connected.
+fn cookie_sol(h: &HeaderMap) -> Option<String> {
+    let c = h.get("cookie")?.to_str().ok()?;
+    let get = |name: &str| c.split(';').filter_map(|p| p.trim().strip_prefix(name)).next().map(str::to_string);
+    get("btb_sol=").filter(|w| crate::solana::is_address(w)).or_else(|| get("btb_wallet=").filter(|w| crate::solana::is_address(w)))
+}
 fn is_evm(w: &str) -> bool {
     w.len() == 42 && w.starts_with("0x") && w[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 fn is_wallet(w: &str) -> bool {
     is_evm(w) || crate::solana::is_address(w)
+}
+
+/// Aerodrome is called Aero now: what people see says Aero. Names used to match or filter (the stored `dex`) stay as they are.
+pub(crate) fn shown_dex(name: &str) -> String {
+    match name.strip_prefix("Aerodrome") {
+        Some(rest) => format!("Aero{rest}"),
+        None => name.to_string(),
+    }
 }
 
 fn redirect(to: &str) -> Response {
@@ -542,6 +560,7 @@ html[data-rail] header nav .nbrand{flex-direction:column;gap:10px;padding:2px 0 
 html[data-rail] header nav .nt{display:none}html[data-rail] header nav .ng.shut>a{display:flex}html[data-rail] header nav a{padding:11px 0}
 html[data-rail] header nav .nprof{padding:6px;justify-content:center}html[data-rail] header nav .nprof .npt{display:none}
 }
+#walletmenu{width:min(340px,calc(100vw - 16px))}#walletmenu .wrow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:10px}#walletmenu .wrow>span{flex:1 1 auto;min-width:0}#walletmenu .wrow b{display:block;font-size:14px;font-weight:600}#walletmenu .wrow i{display:block;font-style:normal;color:var(--mute);font-size:12.5px;font-family:"JetBrains Mono",ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#walletmenu .wrow button{display:inline-flex;width:auto;flex:none;height:30px;padding:0 12px;font-size:12.5px;border:1px solid var(--line2);border-radius:999px;align-items:center;justify-content:center}#walletmenu .wnote{padding:12px;color:var(--mute);font-size:13.5px}
 /* No dead gaps: the space between neighbouring links and buttons belongs to them, so a click there still lands. */
 header nav a,header nav .nrail,.dtabs a,.chips2 button,.slc a,.dnav a,td.acts .btn,.sheetbox a,nav.tabbar a,nav.tabbar button{position:relative}
 header nav a:not(:first-child)::before,header nav .nrail::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:2px}
@@ -681,14 +700,27 @@ addEventListener('popstate',()=>go(new URL(location.href),false));
 const warmAll=()=>{const ps=[...new Set([...document.querySelectorAll('header nav a[href^="/"],nav.tabbar a[href^="/"]')].map(a=>a.getAttribute('href').split('#')[0]).concat(['/portfolio','/pools','/swap','/earn','/mine','/ask','/smart-lps','/dexes','/rwa','/data']))];ps.forEach((p,i)=>setTimeout(()=>{try{const u=new URL(p,location.href);if(skip(u))return;const c=cache.get(key(u));if(!c||Date.now()-c.at>TTL)pull(u).catch(()=>{})}catch(_){}},i*150))};
 addEventListener('load',()=>{const idle=window.requestIdleCallback||(f=>setTimeout(f,300));idle(()=>{warmAll();setInterval(()=>{if(!document.hidden)warmAll()},240000)})});
 window.__go=p=>go(new URL(p,location.href),true);history.replaceState({},'',location.href)})();(()=>{const $=i=>document.getElementById(i);const wb=$('walletbtn'),tb=$('themebtn'),bb=$('bellbtn'),bg=$('bellbadge'),nf=$('notifs'),wm=$('walletmenu');if(!wb)return;
-const cw=()=>{const m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
-function np(){const w=cw(),n=$('npn'),i=$('npi'),a=$('npav');if(!n)return;if(w){const h=parseInt(w.slice(2,6),16)%360;a.textContent=w.slice(2,3).toUpperCase();a.style.background='linear-gradient(135deg,hsl('+h+' 78% 62%),hsl('+((h+70)%360)+' 85% 62%))';n.textContent=sh(w);const nw=$('networth');i.textContent=nw&&nw.textContent?nw.textContent+' net worth':'Connected'}else{a.textContent='?';a.style.background='';n.textContent='Connect wallet';i.textContent='Not connected'}}window.__np=np;
-function paintW(){np();const w=cw();if(w){const h=parseInt(w.slice(2,6),16)%360,h2=(h+70)%360;wb.title=w;wb.innerHTML='<span class="av" style="background:linear-gradient(135deg,hsl('+h+' 78% 62%),hsl('+h2+' 85% 62%))">'+w.slice(2,3).toUpperCase()+'</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
+const ck=n=>{const m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};
+const isSol=a=>/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
+{const l=ck('btb_wallet');if(isSol(l)){document.cookie='btb_sol='+l+'; path=/; max-age=31536000; SameSite=Lax';document.cookie='btb_wallet=; path=/; max-age=0'}}
+const cw=()=>{const m=ck('btb_wallet');return /^0x[0-9a-fA-F]{40}$/.test(m)?m:''};
+const cs=()=>{const m=ck('btb_sol');return isSol(m)?m:''};
+const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
+const hue=a=>{let x=0;for(let i=0;i<a.length;i++)x=(x*31+a.charCodeAt(i))%360;return x};
+const avs=a=>'linear-gradient(135deg,hsl('+hue(a)+' 78% 62%),hsl('+((hue(a)+70)%360)+' 85% 62%))';
+const prim=()=>cw()||cs();
+const letter=a=>cw()===a?a.slice(2,3).toUpperCase():'S';
+function np(){const w=prim(),n=$('npn'),i=$('npi'),a=$('npav');if(!n)return;if(w){a.textContent=letter(w);a.style.background=avs(w);n.textContent=sh(w);const nw=$('networth');i.textContent=(nw&&nw.textContent?nw.textContent+' net worth':'Connected')+(cw()&&cs()?' · 2 wallets':'')}else{a.textContent='?';a.style.background='';n.textContent='Connect wallet';i.textContent='Not connected'}}window.__np=np;
+function paintW(){np();const w=prim();if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+avs(w)+'">'+letter(w)+'</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
 const go=p=>window.__go?window.__go(p):(location.href=p);
-async function connect(){try{const e=window.ethereum;if(!e){go('/portfolio?change=1');return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
-function menu(){wm.innerHTML='<a href="/portfolio">Portfolio</a><button type="button" data-a="change">Change wallet</button><button type="button" data-a="off">Disconnect</button>';wm.hidden=!wm.hidden;nf.hidden=true}
-wb.onclick=()=>cw()?menu():connect();
-wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){wm.hidden=true;if(a.dataset.a==='change')connect();else{document.cookie='btb_wallet=; path=/; max-age=0';paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
+async function connectEth(){try{const e=window.ethereum;if(!e){wm.innerHTML='<div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a>';wm.hidden=false;return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
+function solProvider(){return (window.phantom&&window.phantom.solana)||window.solflare||(window.backpack&&window.backpack.solana)||window.solana||null}
+async function connectSol(){try{const p=solProvider();if(!p){wm.innerHTML='<div class="wnote">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then try again.</div><a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer">Get Phantom</a>';wm.hidden=false;return}const r=await p.connect();const pk=String((r&&r.publicKey)||p.publicKey||'');if(!isSol(pk))return;document.cookie='btb_sol='+pk+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+pk)}catch(_){}}
+function menu(){const e=cw(),s=cs();wm.innerHTML='<a href="/portfolio">Portfolio</a>'
+ +(e?'<div class="wrow"><span><b>Ethereum</b><i>'+sh(e)+'</i></span><button type="button" data-a="eth-change">Change</button><button type="button" data-a="eth-off">Disconnect</button></div>':'<button type="button" data-a="eth-connect">Connect Ethereum wallet</button>')
+ +(s?'<div class="wrow"><span><b>Solana</b><i>'+sh(s)+'</i></span><button type="button" data-a="sol-change">Change</button><button type="button" data-a="sol-off">Disconnect</button></div>':'<button type="button" data-a="sol-connect">Connect Solana wallet</button>');wm.hidden=!wm.hidden;nf.hidden=true}
+wb.onclick=()=>menu();
+wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='eth-off'||k==='sol-off'){document.cookie=(k==='eth-off'?'btb_wallet':'btb_sol')+'=; path=/; max-age=0';if(k==='sol-off'){try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}}paintW();bell();go(cw()||cs()?'/portfolio':'/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>{const de=document.documentElement,l=de.getAttribute('data-theme')==='light';if(l)de.removeAttribute('data-theme');else de.setAttribute('data-theme','light');try{localStorage.setItem('btb-theme',l?'dark':'light')}catch(_){}};
 async function bell(){try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}np();nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(c<0)setTimeout(bell,6000)}catch(_){}}
 bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true};nf.onclick=e=>{if(e.target.closest('a'))nf.hidden=true};
@@ -707,6 +739,7 @@ struct Page<'a> {
 /// The icon shown beside a menu item in the desktop sidebar.
 fn nav_svg(id: &str) -> String {
     let d = match id {
+        "overview" => r#"<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>"#,
         "portfolio" => r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#,
         "pools" => r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#,
         "swap" => r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#,
@@ -738,7 +771,7 @@ impl<'a> Page<'a> {
         let brand = r#"<div class="nbrand"><a class="nbl" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt=""><b>BTB Finance</b></a><button type="button" class="nrail" aria-label="Collapse the menu" title="Collapse the menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg></button></div>"#;
         let nav = [
             brand.to_string(),
-            group("Use", &[link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/earn", "Earn", "earn"), link("/mine", "Mine", "mine"), link("/ask", "Ask", "ask")], false),
+            group("Use", &[link("/overview", "Overview", "overview"), link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/earn", "Earn", "earn"), link("/mine", "Mine", "mine"), link("/ask", "Ask", "ask")], false),
             group("Explore", &[link("/scan", "Scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/smart-lps", "Smart LPs", "smart-lps"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
             group("Build", &[link("/try", "Try it", "try"), link("/docs", "Docs", "docs"), link("/pricing", "Pricing", "pricing")], false),
             format!(r#"<div class="ng nbot">{}<button type="button" class="nprof" id="nprof" title="Wallet"><span class="av" id="npav">?</span><span class="npt"><b id="npn">Connect wallet</b><i id="npi">Not connected</i></span></button></div>"#, link("/account", "Account", "account")),
@@ -747,10 +780,10 @@ impl<'a> Page<'a> {
         let theme_js = THEME_JS;
         let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
         let tab = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" });
-        let more_on = ["earn", "allocate", "scan", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
+        let more_on = ["overview", "earn", "allocate", "scan", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
         let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
         let tabbar = format!(
-            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
             tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
             tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
             tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
@@ -764,6 +797,7 @@ impl<'a> Page<'a> {
             sheet("/dexes", "DEXes", "dexes", ic(r#"<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>"#)),
             sheet("/data", "Data", "data", ic(r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#)),
             sheet("/rwa", "RWA", "rwa", ic(r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#)),
+            sheet("/overview", "Overview", "overview", ic(r#"<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>"#)),
             sheet("/try", "Try it", "try", ic(r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#)),
             sheet("/pricing", "Pricing", "pricing", ic(r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#)),
             sheet("/docs", "Docs", "docs", ic(r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>"#)),
@@ -1582,7 +1616,7 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
         let conf = match s(p, "aprConfidence") { "low" => r#" <span class="muted" title="Few days measured">*</span>"#, _ => "" };
         format!(
             r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:12px">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
-            pair_logos(p), pool_href(s(p, "key")), esc(s(p, "pair")), mini(p["chainLogo"].as_str()), esc(s(p, "chain")), mini(p["dexLogo"].as_str()), esc(s(p, "dex")),
+            pair_logos(p), pool_href(s(p, "key")), esc(s(p, "pair")), mini(p["chainLogo"].as_str()), esc(s(p, "chain")), mini(p["dexLogo"].as_str()), esc(&shown_dex(s(p, "dex"))),
             p["feePct"].as_f64().map(|f| format!(" · {}% fee", pct_plain(f))).unwrap_or_default(),
             pct(&p["aprPct"]), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
             p["vsHoldPct"].as_f64().map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into()),
@@ -1641,7 +1675,7 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
     let mut chain_opts = vec![(String::new(), "All chains".to_string())];
     chain_opts.extend(chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default().iter().map(|c| (s(c, "chain").to_string(), format!("{} ({})", s(c, "chain"), c["all"]["pools"]))));
     let mut dex_opts = vec![(String::new(), "All DEXes".to_string())];
-    dex_opts.extend(dexes.as_ref().ok().and_then(|d| d["dexes"].as_array().cloned()).unwrap_or_default().iter().take(40).map(|d| (s(d, "dex").to_string(), format!("{} ({})", s(d, "dex"), d["pools"]))));
+    dex_opts.extend(dexes.as_ref().ok().and_then(|d| d["dexes"].as_array().cloned()).unwrap_or_default().iter().take(40).map(|d| (s(d, "dex").to_string(), format!("{} ({})", shown_dex(s(d, "dex")), d["pools"]))));
     let sorts: Vec<(String, String)> = [("fees", "Fees, 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume, 24h")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let risks: Vec<(String, String)> = [("", "Any risk"), ("A", "A only"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let mins: Vec<(String, String)> = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("10000", "TVL $10K+"), ("0", "Any TVL")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
@@ -1701,7 +1735,7 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let mut body = format!(
         r#"<section class="bar"><a class="muted" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} fee · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn" href="/try?tool=pool_details&amp;args={}">Same data as JSON</a></div></section>
 <div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:12px">score {}</div></div></div>"#,
-        esc(&title), risk_badge(s(&d, "risk")), esc(s(&d, "dex")), d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_else(|| "n/a".into()), esc(&short(s(&d, "poolAddressOrId"))),
+        esc(&title), risk_badge(s(&d, "risk")), esc(&shown_dex(s(&d, "dex"))), d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_else(|| "n/a".into()), esc(&short(s(&d, "poolAddressOrId"))),
         esc(&add), esc(&urlenc(&json!({ "pool": key }).to_string())),
         pct(&d["aprPct"]), esc(s(&d, "aprKind")), usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), usd_v(&d["volume24hUsd"]), esc(s(&d, "risk")), d["riskScore"]
     );
@@ -1761,7 +1795,7 @@ async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
                 let top = &d["topPool"];
                 let dexq = format!("/pools?{}", qs(&[("dex", s(d, "dex").to_string()), ("chain", chain.clone())]));
                 format!(r#"<tr><td><a href="{}"><b>{}</b></a><div class="muted" style="font-size:12px">{}</div></td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n up">{}</td><td class="n">{}</td><td class="hide">{}</td></tr>"#,
-                    esc(&dexq), esc(s(d, "dex")), esc(&d["chains"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")),
+                    esc(&dexq), esc(&shown_dex(s(d, "dex"))), esc(&d["chains"].as_array().into_iter().flatten().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")),
                     d["pools"], usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), pct(&d["feeAprPct"]), pct(&d["medianAprPct"]),
                     if top.is_object() { format!(r#"<a href="{}">{}</a> <span class="muted">{}</span>"#, pool_href(s(top, "key")), esc(s(top, "pair")), usd_v(&top["fees24hUsd"])) } else { String::new() })
             }).collect();

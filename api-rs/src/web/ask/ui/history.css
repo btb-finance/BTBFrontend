@@ -12,7 +12,8 @@
 .macts{margin-top:8px;display:flex;gap:4px}.macts .mcp{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border-radius:999px;background:none;border:0;color:var(--mute);font:inherit;font-size:13px;cursor:pointer}.macts .mcp:hover{background:var(--card2);color:var(--text)}
 .ask .top .acts #ask-share-btn{display:inline-flex;align-items:center;gap:8px}
 .aside{display:none}
-@media (min-width:1500px){
+@media (min-width:1280px){
+ .ask{margin-left:max(296px,calc((100% - 760px)/2));margin-right:auto}
  .aside{display:flex;flex-direction:column;position:fixed;left:calc(232px + 24px);top:76px;bottom:16px;width:272px;background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;z-index:3}
  html[data-rail] .aside{left:calc(72px + 24px)}
  .aside .ash{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 12px 8px 16px}.aside .ash b{font-size:15px;font-weight:600}.aside .ash button{height:32px;padding:0 12px;border-radius:999px;background:var(--text);color:var(--bg);border:0;font:inherit;font-size:13px;font-weight:600;cursor:pointer}

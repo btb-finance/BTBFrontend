@@ -22,7 +22,10 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     }
     // A wallet this browser connected before goes straight to its page, unless the person asked to change it.
     if q(&qm, "change").is_empty() {
-        if let Some(w) = cookie_wallet(&h) {
+        if cookie_wallet(&h).filter(|w| is_evm(w)).is_some() && cookie_sol(&h).is_some() {
+            return redirect("/portfolio/all");
+        }
+        if let Some(w) = cookie_wallet(&h).filter(|w| is_evm(w)).or_else(|| cookie_sol(&h)) {
             return redirect(&format!("/portfolio/{w}"));
         }
     }
@@ -80,7 +83,7 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" · #{}", esc(t))).unwrap_or_default();
     let mut h = format!(
         r#"<div class="lp"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>"#,
-        esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(s(p, "dex")), esc(s(p, "chain"))
+        esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain"))
     );
     // Price range, with the current price marked on it.
     let pr = &p["price"];
@@ -140,24 +143,70 @@ fn current_view(app: &App, wallet: &str) -> (&'static str, String) {
 
 /// `/portfolio/{wallet}`: answers at once. A wallet already read comes out complete; otherwise the page shows what is in
 /// and fills the rest in by itself.
-pub async fn wallet_page(State(app): State<App>, Path(wallet): Path<String>) -> Response {
+pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>) -> Response {
     let mut pg = Page::new("Portfolio", "portfolio", Some(&wallet));
-    if !is_wallet(&wallet) {
+    if wallet == "all" && !(cookie_wallet(&h).filter(|w| is_evm(w)).is_some() && cookie_sol(&h).is_some()) {
+        return redirect("/portfolio");
+    }
+    if !is_wallet(&wallet) && wallet != "all" {
         return bad(pg.render(&format!(r#"<section class="bar"><h1>Not a wallet address</h1></section>{}<a class="btn" href="/portfolio?change=1">Try again</a>"#, note("Use an EVM address (0x, 42 characters) or a Solana address.", true))));
     }
     pg.tools.push("wallet_overview");
-    let (state, inner) = current_view(&app, &wallet);
+    let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     let js = r#"(function(){var el=document.getElementById('pf');if(!el||el.dataset.state==='ready')return;var w=el.dataset.w;function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}setTimeout(poll,1200)})();"#;
     pg.extra_js = Some(js);
-    ok(pg.render(&format!(r#"<div id="pf" data-w="{}" data-state="{state}">{inner}</div>"#, esc(&wallet))), "no-store")
+    ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
+}
+
+/// With an Ethereum and a Solana wallet both connected: tabs for All (the two together), Ethereum and Solana.
+fn wallet_switcher(h: &HeaderMap, current: &str) -> String {
+    let (Some(e), Some(sol)) = (cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)) else { return String::new() };
+    let short = |w: &str| format!("{}...{}", &w[..6.min(w.len())], &w[w.len().saturating_sub(4)..]);
+    let tab = |label: &str, href: &str, sub: &str, on: bool| format!(r#"<a class="wtab{}" href="{href}"><b>{label}</b><span>{}</span></a>"#, if on { " on" } else { "" }, esc(sub));
+    format!(
+        r#"<style>.wsw{{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}}.wtab{{display:flex;align-items:baseline;gap:8px;padding:8px 16px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}}.wtab b{{font-weight:600}}.wtab span{{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;color:var(--mute)}}.wtab.on{{background:var(--card2);color:var(--text)}}</style><div class="wsw">{}{}{}</div>"#,
+        tab("All", "/portfolio/all", "2 wallets", current == "all"),
+        tab("Ethereum", &format!("/portfolio/{e}"), &short(&e), current.eq_ignore_ascii_case(&e)),
+        tab("Solana", &format!("/portfolio/{sol}"), &short(&sol), current == sol)
+    )
+}
+
+/// Both wallets as one: the totals added together and the positions, protocols and tokens of both in one list, best first.
+fn merge_overviews(evm: &Value, sol: &Value) -> Value {
+    let mut m = evm.clone();
+    m["netWorthUsd"] = json!(num(&evm["netWorthUsd"]) + num(&sol["netWorthUsd"]));
+    for k in ["protocolsUsd", "liquidityPoolsUsd", "walletUsd", "uncollectedFeesUsd", "stakingRewardsUsd", "debtUsd"] {
+        m["breakdown"][k] = json!(num(&evm["breakdown"][k]) + num(&sol["breakdown"][k]));
+    }
+    for k in ["liquidityPools", "protocols", "walletTokens"] {
+        let mut v: Vec<Value> = evm["holdings"][k].as_array().cloned().unwrap_or_default();
+        v.extend(sol["holdings"][k].as_array().cloned().unwrap_or_default());
+        v.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
+        m["holdings"][k] = json!(v);
+    }
+    m
+}
+
+/// The "All" tab: both wallets read from the wallet cache; a skeleton until both are in.
+fn combined_view(app: &App, h: &HeaderMap) -> (&'static str, String) {
+    let (Some(e), Some(sol)) = (cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)) else { return ("loading", render_partial("all", &Value::Null)) };
+    let ready = |w: &str| match crate::walletcache::peek(app, "wallet_overview", &args(&[("wallet", json!(w))])) {
+        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(o),
+        _ => None,
+    };
+    match (ready(&e), ready(&sol)) {
+        // The links on "Could earn more" are for the Ethereum wallet; the Solana overview adds only its totals and holdings.
+        (Some(a), Some(b)) => ("ready", render_overview(&e, &merge_overviews(&a, &b), false)),
+        _ => ("loading", render_partial("all", &Value::Null)),
+    }
 }
 
 /// `/portfolio/{wallet}/data`: the same body as an HTML fragment, for the page to poll while it is still filling in.
-pub async fn wallet_data(State(app): State<App>, Path(wallet): Path<String>) -> Response {
-    if !is_wallet(&wallet) {
+pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>) -> Response {
+    if !is_wallet(&wallet) && wallet != "all" {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    let (state, inner) = current_view(&app, &wallet);
+    let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store"), ("x-pf", state)], inner).into_response()
 }
 
@@ -196,11 +245,20 @@ pub async fn notifications(State(app): State<App>, h: HeaderMap, Query(qm): Q) -
         let (n, html) = notifications_html(&sample_overview(), true);
         return respond(n as i64, html, Some(num(&sample_overview()["netWorthUsd"])));
     }
-    let Some(wallet) = cookie_wallet(&h) else { return respond(0, r#"<div class="empty">Connect a wallet to get alerts about your positions.</div>"#.into(), None) };
+    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)).or_else(|| cookie_sol(&h)) else { return respond(0, r#"<div class="empty">Connect a wallet to get alerts about your positions.</div>"#.into(), None) };
+    // With an Ethereum wallet as the main one, a connected Solana wallet adds its worth to the total.
+    let sol_worth = if is_evm(&wallet) {
+        cookie_sol(&h).and_then(|sw| match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(sw))])) {
+            crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(num(&o["netWorthUsd"])),
+            _ => None,
+        })
+    } else {
+        None
+    };
     match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(wallet))])) {
         crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => {
             let (n, html) = notifications_html(&o, false);
-            respond(n as i64, html, Some(num(&o["netWorthUsd"])))
+            respond(n as i64, html, Some(num(&o["netWorthUsd"]) + sol_worth.unwrap_or(0.0)))
         }
         _ => respond(-1, r#"<div class="empty">Reading your wallet...</div>"#.into(), None),
     }
@@ -264,7 +322,7 @@ fn alert_html(w: &Value, demo: bool) -> String {
     let (title, sub, btn) = match s(w, "type") {
         "lp_out_of_range" => (
             format!("<b>{}</b> is out of range", esc(s(w, "pair"))),
-            format!("{} on {} · {} not earning fees{}", esc(s(w, "dex")), esc(s(w, "chain")), dollars(num(&w["valueUsd"])), if w["autoManaged"].as_bool() == Some(true) { " · auto-management will move it" } else { "" }),
+            format!("{} on {} · {} not earning fees{}", esc(&shown_dex(s(w, "dex"))), esc(s(w, "chain")), dollars(num(&w["valueUsd"])), if w["autoManaged"].as_bool() == Some(true) { " · auto-management will move it" } else { "" }),
             action(if w["autoManaged"].as_bool() == Some(true) { "View" } else { "Manage" }, w["manageLink"].as_str()),
         ),
         "aave_health" => (
@@ -300,7 +358,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     // Where idle money could earn more, with the action one tap away.
     let opps = o["opportunities"].as_array().cloned().unwrap_or_default();
     if !opps.is_empty() {
-        body.push_str(r#"<div class="pfh"><h2>Could earn more</h2></div>"#);
+        body.push_str(r#"<div class="pfh" id="earnmore"><h2>Could earn more</h2></div>"#);
         for p in opps.iter().take(8) {
             let go = if demo { Some("/portfolio".to_string()) } else { do_link(wallet, &p["act"]) };
             let btn = go.map(|l| format!(r#"<a class="btn go" href="{}">Do this</a>"#, esc(&l))).unwrap_or_default();
@@ -312,7 +370,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
 
     // Liquidity positions.
     let lps = o["holdings"]["liquidityPools"].as_array().cloned().unwrap_or_default();
-    body.push_str(r#"<div class="pfh"><h2>Liquidity positions</h2><a class="btn go" href="/pools">Add liquidity</a></div>"#);
+    body.push_str(r#"<div class="pfh" id="lps"><h2>Liquidity positions</h2><a class="btn go" href="/pools">Add liquidity</a></div>"#);
     if lps.is_empty() {
         body.push_str(r#"<div class="pad muted">No liquidity positions</div>"#);
     } else {
@@ -403,6 +461,18 @@ pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn two_wallets_become_one_overview() {
+        let evm = json!({ "netWorthUsd": 7.0, "breakdown": { "protocolsUsd": 3.0, "liquidityPoolsUsd": 0.0, "walletUsd": 4.0 }, "holdings": { "liquidityPools": [], "protocols": [{ "protocol": "Circle", "usd": 2.5 }], "walletTokens": [{ "symbol": "ETH", "usd": 4.0 }] } });
+        let sol = json!({ "netWorthUsd": 10.0, "breakdown": { "protocolsUsd": 6.0, "liquidityPoolsUsd": 1.0, "walletUsd": 3.0 }, "holdings": { "liquidityPools": [], "protocols": [{ "protocol": "Kamino", "usd": 6.0 }], "walletTokens": [{ "symbol": "SOL", "usd": 3.0 }] } });
+        let m = super::merge_overviews(&evm, &sol);
+        assert_eq!(num(&m["netWorthUsd"]), 17.0);
+        assert_eq!(num(&m["breakdown"]["protocolsUsd"]), 9.0);
+        assert_eq!(num(&m["breakdown"]["walletUsd"]), 7.0);
+        assert_eq!(s(&m["holdings"]["protocols"][0], "protocol"), "Kamino", "best first across both wallets");
+        assert_eq!(m["holdings"]["walletTokens"].as_array().unwrap().len(), 2);
+    }
+
     use super::*;
 
     #[test]

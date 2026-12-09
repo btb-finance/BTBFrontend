@@ -265,11 +265,11 @@ pub fn definitions() -> Vec<Value> {
         json!({
             "name": "compare_yield",
             "title": "Compare every way to earn on a token",
-            "description": "Every place to earn on a token, side by side: lending (Aave V3 read from its contracts, Compound, Fluid, Euler, Spark, Moonwell, Venus), Morpho vaults (only vaults Morpho lists, with address and curator), savings, ETH staking, and BTB's liquidity pools. Ranked by base yield (paid in the token itself), with rewards shown apart, 1-day and 7-day rates, a stability flag, TVL, the contract to deposit into, and which tool builds the deposit. From BTB's own index, refreshed every 30 to 60 minutes.",
+            "description": "Every place to earn on a token, side by side: lending (Aave V3 read from its contracts, Compound, Fluid, Euler, Spark, Moonwell, Venus), Morpho vaults (only vaults Morpho lists, with address and curator), Yearn vaults, Pendle fixed rates, Kamino and Jupiter Lend on Solana, savings, ETH staking, and BTB's liquidity pools. Ranked by base yield (paid in the token itself), with rewards shown apart, 1-day and 7-day rates, a stability flag, TVL, the contract to deposit into, and which tool builds the deposit. From BTB's own index, refreshed every 30 to 60 minutes.",
             "inputSchema": { "type": "object", "properties": {
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"ETH\" (includes staking), \"WBTC\"." },
                 "chain": { "type": "string", "description": CHAIN_DESC },
-                "kinds": { "type": "array", "items": { "type": "string", "enum": ["lend", "vault", "savings", "stake", "lp"] }, "description": "Only these kinds. Default all." },
+                "kinds": { "type": "array", "items": { "type": "string", "enum": ["lend", "vault", "savings", "stake", "lp", "fixed"] }, "description": "Only these kinds (fixed is Pendle fixed rates; vault includes Morpho and Yearn). Default all." },
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Skip smaller markets. Default 1000000." },
                 "stableOnly": { "type": "boolean", "description": "Only markets whose rate has been steady (1 day vs 7 days, or now vs 30 days)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." }

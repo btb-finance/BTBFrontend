@@ -125,6 +125,55 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             }
         }
     }
+    // Yearn vaults (from DefiLlama's feed; they have no contract in BTB's index) and Pendle fixed rates (from Pendle's own API).
+    if !by_address && (want_kind("vault") || want_kind("fixed")) {
+        if want_kind("vault") {
+            if let Ok(feed) = ctx.rates.rows_pub(ctx.http).await {
+                for p in feed.iter() {
+                    if p["project"].as_str() != Some("yearn-finance") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl || !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
+                        continue;
+                    }
+                    let chain_name = p["chain"].as_str().unwrap_or("").replace("OP Mainnet", "Optimism");
+                    if chain.as_ref().is_some_and(|c| *c != chain_key(&chain_name)) {
+                        continue;
+                    }
+                    let base = p["apyBase"].as_f64().or_else(|| p["apy"].as_f64()).unwrap_or(0.0);
+                    let steady_now = steady(base, None, p["apyMean30d"].as_f64());
+                    if stable_only && steady_now == Some(false) {
+                        continue;
+                    }
+                    rows.push((base, json!({
+                        "kind": "vault", "protocol": "Yearn", "name": format!("Yearn {} vault", p["symbol"].as_str().unwrap_or("")), "chain": chain_name,
+                        "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
+                        "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
+                        "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
+                        "url": "https://yearn.fi/vaults", "howToDeposit": "On Yearn's own app; BTB does not build Yearn deposits yet.", "source": "DefiLlama",
+                    })));
+                }
+            }
+        }
+        if want_kind("fixed") {
+            let mut pa = Map::new();
+            pa.insert("token".into(), json!(token));
+            if let Some(c) = &chain {
+                pa.insert("chain".into(), json!(c));
+            }
+            pa.insert("minLiquidityUsd".into(), json!(min_tvl.min(500_000.0)));
+            if let Ok(pm) = crate::pendle::pendle_markets(&pa, ctx.http).await {
+                for m in pm["markets"].as_array().cloned().unwrap_or_default() {
+                    let fixed = m["fixedApyPct"].as_f64().unwrap_or(0.0);
+                    let slug = crate::pools::chain_key(m["chain"].as_str().unwrap_or(""));
+                    rows.push((fixed, json!({
+                        "kind": "fixed", "protocol": "Pendle", "name": format!("{} fixed until {}", m["name"].as_str().unwrap_or(""), m["maturity"].as_str().unwrap_or("")), "chain": m["chain"],
+                        "token": token.to_uppercase(), "baseApyPct": num(round2(fixed)), "rewardApyPct": 0, "totalApyPct": num(round2(fixed)),
+                        "steady": true, "tvlUsd": m["liquidityUsd"], "maturity": m["maturity"],
+                        "url": format!("https://app.pendle.finance/trade/markets/{}/swap?chain={}", m["market"].as_str().unwrap_or(""), slug),
+                        "howToDeposit": "On Pendle's own app; the rate is fixed if held to maturity.", "source": "Pendle",
+                    })));
+                }
+            }
+        }
+    }
     // Liquidity pools holding the token, from the warm snapshot.
     if want_kind("lp") && !by_address {
         for p in &ctx.snap.pools {

@@ -14,7 +14,7 @@ pub(super) fn step_label(tool: &str) -> String {
         "compare_yield" => "Compared yields", "lending_rates" => "Checked lending rates", "staking_rates" => "Checked staking rates",
         "quick_token_check" => "Checked the token", "wallet_tokens" => "Checked your tokens", "wallet_overview" => "Read your wallet",
         "wallet_portfolio" => "Read your protocols", "tx_status" => "Checked the transaction", "token_price" => "Read the price",
-        "pool_price" => "Read the pool price", "aero_allocate" => "Ranked Aerodrome gauges",
+        "pool_price" => "Read the pool price", "aero_allocate" => "Ranked Aero gauges",
         other => return other.replace('_', " "),
     }.to_string()
 }
