@@ -26,7 +26,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     mkdir -p src && printf 'fn main() {}\n' > src/main.rs \
  && (cargo build --release --locked || cargo build --release) \
- && rm -rf src target/release/btb-api target/release/deps/btb_api* target/release/.fingerprint/btb-api-*
+ && rm -rf src target/release/btb-api target/release/btb-api.d target/release/build/btb-api target/release/deps/btb_api* target/release/.fingerprint/btb-api-*
 
 # 2. Application layer: only btb-api itself compiles when src/, data/, or assets/ change.
 # Any compiler warning fails the image build, so the code stays warning-free.
@@ -38,7 +38,8 @@ COPY data ./data
 COPY assets ./assets
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    cargo build --release --locked || cargo build --release
+    touch src/main.rs \
+ && (cargo build --release --locked || cargo build --release)
 
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl && rm -rf /var/lib/apt/lists/* \
