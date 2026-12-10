@@ -1521,11 +1521,14 @@ fn scan_symbols(scope: &str) -> Vec<(String, String)> {
     v
 }
 
-/// A candle a scanner can use: every field present, prices above zero, high and low really bounding the open and close.
+/// A candle a scanner can use: every field present, prices above zero, high and low really bounding the open and close
+/// (or PSX retained the previous close `ldcp` under Chapter 19, Clause 19.1(a) while `open` is inside `[low, high]`).
 fn candle_ok(r: &Value) -> bool {
     let (Some(o), Some(h), Some(l), Some(c), Some(v)) = (num(r, "open"), num(r, "high"), num(r, "low"), num(r, "close"), num(r, "volume")) else { return false };
     let eps = 1e-9;
-    o > 0.0 && h > 0.0 && l > 0.0 && c > 0.0 && v > 0.0 && h + eps >= l && h + eps >= o.max(c) && l <= o.min(c) + eps
+    let carry_forward = num(r, "ldcp").is_some_and(|ldcp| ldcp > 0.0 && (c - ldcp).abs() <= eps);
+    let close_in_range = (h + eps >= c && l <= c + eps) || carry_forward;
+    o > 0.0 && h > 0.0 && l > 0.0 && c > 0.0 && v > 0.0 && h + eps >= l && h + eps >= o && l <= o + eps && close_in_range
 }
 
 /// One symbol's candles as parallel arrays: the compact shape for a download of every stock.
@@ -1856,6 +1859,8 @@ mod tests {
             bar("2026-10-07", json!(12.5), json!(14), json!(12), 13.0),
         ]).await;
         assert!(!candle_ok(&json!({"open": 11, "high": 10, "low": 9, "close": 12, "volume": 10})), "a high under the close is not a candle");
+        assert!(candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 32.48, "volume": 809})), "PSX 19.1(a) carry-forward close == ldcp is valid");
+        assert!(!candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 31.0, "volume": 809})), "close outside range without carry-forward is invalid");
         let b = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", true).unwrap();
         assert_eq!(b["data"]["ZZE2"]["date"], json!(["2026-10-01", "2026-10-06", "2026-10-07"]), "two broken candles skipped, an older good one fills in");
         assert_eq!(b["incomplete_candles_skipped"], json!(2));

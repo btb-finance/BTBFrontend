@@ -618,6 +618,8 @@ pub struct ParsedCompany {
     pub symbol: String,
     pub name: Option<String>,
     pub marker: Option<String>,
+    pub listing_status: Option<String>,
+    pub market_classification: Option<String>,
     pub sector: Option<String>,
     pub price: Option<f64>,
     pub change: Option<f64>,
@@ -797,6 +799,16 @@ pub fn parse_company(symbol: &str, html: &str) -> ParsedCompany {
     let flat = clean(before);
     let raw_name = if flat.is_empty() { first_match(html, &NAME_SIMPLE) } else { Some(flat) };
     let marker = tags.iter().find(|t| MARKER_TAG.is_match(t)).cloned().or_else(|| raw_name.as_deref().and_then(|n| MARKER_END.captures(n).map(|c| c[1].to_string())));
+    let listing_status = tags.iter().find_map(|t| match t.as_str() {
+        "DELISTED" => Some("delisted".to_string()),
+        "SUSPENDED" => Some("suspended".to_string()),
+        _ => None,
+    });
+    let market_classification = tags.iter().find_map(|t| match t.as_str() {
+        "NON-COMPLIANT" | "DEFAULTER" | "DEFAULTERS" => Some("non-compliant".to_string()),
+        "WINDING-UP" | "WINDING UP" => Some("winding-up".to_string()),
+        _ => None,
+    });
     let name = raw_name.map(|n| MARKER_END.replace(&n, "").trim().to_string());
     let stats = parse_stats(html);
     let st = |k: &str| to_number(stats.get(k).map(|s| s.as_str()));
@@ -819,6 +831,8 @@ pub fn parse_company(symbol: &str, html: &str) -> ParsedCompany {
         symbol: symbol.to_uppercase(),
         name,
         marker,
+        listing_status,
+        market_classification,
         sector: first_match(html, &SECTOR),
         price: first_match(html, &CLOSE).and_then(|s| num(&s)),
         change: first_match(html, &CHANGE_V).and_then(|s| num(&s)),
@@ -1079,6 +1093,20 @@ mod tests {
         assert_eq!(slugify("Oil & Gas Marketing"), "oil-gas-marketing");
         assert_eq!(period_type_from_label("2025"), "annual");
         assert_eq!(period_type_from_label("Q1 2026"), "quarter");
+    }
+
+    #[test]
+    fn status_badges() {
+        let html_wu = r#"<div class="quote__name">Crescent Jute Products Limited<div class="tag tag--skim tag--def">WINDING-UP</div><div class="quote__sector">JUTE</div>"#;
+        let wu = parse_company("CJPL", html_wu);
+        assert_eq!(wu.listing_status, None);
+        assert_eq!(wu.market_classification.as_deref(), Some("winding-up"));
+        let html_nc = r#"<div class="quote__name">Suhail Jute Mills Limited<div class="tag tag--skim tag--def">NON-COMPLIANT</div><div class="quote__sector">JUTE</div>"#;
+        let nc = parse_company("SUHJ", html_nc);
+        assert_eq!(nc.listing_status, None);
+        assert_eq!(nc.market_classification.as_deref(), Some("non-compliant"));
+        let html_su = r#"<div class="quote__name">Some Co<div class="tag">SUSPENDED</div><div class="quote__sector">TEXTILE</div>"#;
+        assert_eq!(parse_company("TEST", html_su).listing_status.as_deref(), Some("suspended"));
     }
 }
 

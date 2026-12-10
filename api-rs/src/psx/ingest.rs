@@ -541,6 +541,7 @@ pub async fn push_corporate_actions(rows: &[Value]) -> Value {
 
 static STATUS_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(DELISTED|NON-COMPLIANT|CHANGED|SUSPENDED)$").expect("re"));
 static LOOKS_INSTRUMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)R1$|R2$|R3$|CPS$|PRS$|GEM").expect("re"));
+static DEBT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^P\d{2}(GHS|VRR|FRR)|TFC\d*$").expect("re"));
 static RIGHT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"R1$|R2$|R3$|PRS$").expect("re"));
 static RIGHT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)RIGHT\b").expect("re"));
 
@@ -562,6 +563,8 @@ fn classify(symbol: &str, name: Option<&str>, status: &str) -> (&'static str, bo
         "etf"
     } else if RIGHT_SYMBOL.is_match(symbol) || RIGHT_NAME.is_match(nm) {
         "right"
+    } else if DEBT_SYMBOL.is_match(symbol) {
+        "debt"
     } else if looks {
         "other"
     } else {
@@ -1096,7 +1099,7 @@ pub fn quote_from_company_page(symbol: &str, p: &parse::ParsedCompany, sector_na
         let hhmm: String = as_of.chars().skip(11).take(5).collect();
         let closed = day < calendar::today() || hhmm.as_str() >= "15:30";
         if closed && validate::daily_price_ok(symbol, Some(price), p.volume) {
-            bar = Some(json!({"symbol": symbol, "trade_date": day, "open": n(p.open), "high": n(p.high), "low": n(p.low), "close": price, "volume": n(p.volume), "source": "psx-company-page"}));
+            bar = Some(json!({"symbol": symbol, "trade_date": day, "open": n(p.open), "high": n(p.high), "low": n(p.low), "close": price, "volume": n(p.volume), "ldcp": n(p.ldcp), "source": "psx-company-page"}));
         }
     }
     (quote, bar)
@@ -1146,6 +1149,14 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
             }
         }
         let parsed = parse::parse_company(&symbol, &html);
+        if parsed.listing_status.is_some() || parsed.market_classification.is_some() {
+            let cur = store::get("companies", &symbol);
+            let status_diff = parsed.listing_status.is_some() && cur.as_deref().and_then(|c| fstr(c, "listing_status")) != parsed.listing_status.as_deref();
+            let cls_diff = parsed.market_classification.is_some() && cur.as_deref().and_then(|c| fstr(c, "market_classification")) != parsed.market_classification.as_deref();
+            if status_diff || cls_diff {
+                upsert_company(&json!({"symbol": symbol, "listing_status": sv(parsed.listing_status.as_deref()), "market_classification": sv(parsed.market_classification.as_deref()), "retrieved_at": now_iso()})).await;
+            }
+        }
         let (quote, bar) = quote_from_company_page(&symbol, &parsed, parsed.sector.as_deref());
         let r = apply_company_quote(&quote, bar.as_ref()).await;
         if r["quote"].as_bool() == Some(true) {
@@ -1233,7 +1244,7 @@ pub async fn companies_refresh(http: &reqwest::Client, limit: Option<usize>, sym
             "symbol": symbol,
             "name": parsed.name.clone().or(entry.name.clone()).unwrap_or(symbol.clone()),
             "sector_id": sv(sector_id.as_deref()), "sector_name": sv(sector_name.as_deref()),
-            "listing_status": "listed", "listing_date": null, "delisting_date": null, "market_classification": null,
+            "listing_status": sv(parsed.listing_status.as_deref()), "listing_date": null, "delisting_date": null, "market_classification": sv(parsed.market_classification.as_deref()),
             "shares_outstanding": n(parsed.shares), "free_float": n(parsed.free_float), "paid_up_capital": null, "par_value": 10.0,
             "description": sv(parsed.profile.description.as_deref()), "website": sv(parsed.profile.website.as_deref()),
             "address": sv(parsed.profile.address.as_deref()), "auditor": sv(parsed.profile.auditor.as_deref()),
@@ -2141,6 +2152,10 @@ mod tests {
         assert_eq!(store::get("companies", "ZZETF").unwrap()["instrument_kind"], "etf");
         upsert_company(&base("ZZC4", "ZZC4")).await;
         assert_eq!(store::get("companies", "ZZC4").unwrap()["instrument_kind"], "other");
+        upsert_company(&base("P01GHS150427", "1 Year GHS")).await;
+        assert_eq!((store::get("companies", "P01GHS150427").unwrap()["instrument_kind"].as_str(), store::get("companies", "P01GHS150427").unwrap()["eligible"].as_bool()), (Some("debt"), Some(false)));
+        upsert_company(&base("SNBLTFC3", "Soneri Bank TFC")).await;
+        assert_eq!((store::get("companies", "SNBLTFC3").unwrap()["instrument_kind"].as_str(), store::get("companies", "SNBLTFC3").unwrap()["eligible"].as_bool()), (Some("debt"), Some(false)));
         // A later write without a name keeps the stored one and the kse100 flag.
         upsert_company(&json!({"symbol": "ZZC2", "name": null, "retrieved_at": "2026-12-05T00:00:00.000Z"})).await;
         assert_eq!(store::get("companies", "ZZC2").unwrap()["name"], "Bar Industries Limited");
