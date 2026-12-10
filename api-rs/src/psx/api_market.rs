@@ -1507,13 +1507,20 @@ fn respond(h: &HeaderMap, cache: Cache, r: Res) -> Response {
 
 // ---- End of day data for scanners: one call for every stock, one session for every stock, and when the day is final ----
 
-/// The instruments a scanner screens: `listed` (default) is every listed instrument, `equities` only the ordinary shares PSX Lens
-/// treats as eligible (no rights, ETFs, bonds or other kinds). Each comes with its kind. Sorted by symbol.
+/// The instruments a scanner screens:
+/// - `listed` (default): every listed instrument regardless of kind
+/// - `equities`: ordinary listed shares only (`eligible == true`)
+/// - `scanner` (alias `tradeable`): ordinary shares, ETFs, GEM Board companies, and preference shares
+///   (excludes debt/Sukuk/TFCs/T-Bills, rights, placeholder shells, and delisted/suspended listings).
 fn scan_symbols(scope: &str) -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = store::all("companies")
         .iter()
         .filter(|c| text(c, "listing_status") == Some("listed"))
-        .filter(|c| scope != "equities" || c.get("eligible").and_then(|x| x.as_bool()) == Some(true))
+        .filter(|c| match scope {
+            "equities" => c.get("eligible").and_then(|x| x.as_bool()) == Some(true),
+            "scanner" | "tradeable" => matches!(text(c, "instrument_kind").unwrap_or("ordinary"), "ordinary" | "etf" | "gem" | "preference"),
+            _ => true,
+        })
         .filter_map(|c| Some((text(c, "symbol")?.to_string(), text(c, "instrument_kind").unwrap_or("ordinary").to_string())))
         .collect();
     v.sort();
@@ -1523,10 +1530,12 @@ fn scan_symbols(scope: &str) -> Vec<(String, String)> {
 
 /// A candle a scanner can use: every field present, prices above zero, high and low really bounding the open and close
 /// (or PSX retained the previous close `ldcp` under Chapter 19, Clause 19.1(a) while `open` is inside `[low, high]`).
-fn candle_ok(r: &Value) -> bool {
+/// When a historical row has no stored `ldcp`, falls back to `prev_close` (the prior trading session's close).
+fn candle_ok(r: &Value, prev_close: Option<f64>) -> bool {
     let (Some(o), Some(h), Some(l), Some(c), Some(v)) = (num(r, "open"), num(r, "high"), num(r, "low"), num(r, "close"), num(r, "volume")) else { return false };
     let eps = 1e-9;
-    let carry_forward = num(r, "ldcp").is_some_and(|ldcp| ldcp > 0.0 && (c - ldcp).abs() <= eps);
+    let ref_close = num(r, "ldcp").filter(|x| *x > 0.0).or_else(|| prev_close.filter(|x| *x > 0.0));
+    let carry_forward = ref_close.is_some_and(|ldcp| (c - ldcp).abs() <= eps);
     let close_in_range = (h + eps >= c && l <= c + eps) || carry_forward;
     o > 0.0 && h > 0.0 && l > 0.0 && c > 0.0 && v > 0.0 && h + eps >= l && h + eps >= o && l <= o + eps && close_in_range
 }
@@ -1592,7 +1601,7 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
             "symbol": sym, "kind": kind, "date": d, "open": g(&b, "open"), "high": g(&b, "high"), "low": g(&b, "low"), "close": g(&b, "close"), "volume": g(&b, "volume"),
             "previous_close": ldcp.map(jn).unwrap_or(Value::Null),
             "change_pct": match (close, ldcp) { (Some(c), Some(l)) => jn(js_round((c / l - 1.0) * 10000.0) / 100.0), _ => Value::Null },
-            "complete": candle_ok(&b), "source": g(&b, "source"),
+            "complete": candle_ok(&b, ldcp), "source": g(&b, "source"),
         }));
     }
     let st = eod_status().unwrap_or(Value::Null);
@@ -1663,7 +1672,21 @@ pub fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, t
         if all.is_empty() {
             continue;
         }
-        let good: Vec<Arc<Value>> = if complete { all.iter().filter(|r| candle_ok(r)).cloned().collect() } else { all.clone() };
+        let good: Vec<Arc<Value>> = if complete {
+            let mut prev_close: Option<f64> = None;
+            let mut out = Vec::with_capacity(all.len());
+            for r in &all {
+                if candle_ok(r, prev_close) {
+                    out.push(r.clone());
+                }
+                if let Some(c) = num(r, "close").filter(|c| *c > 0.0) {
+                    prev_close = Some(c);
+                }
+            }
+            out
+        } else {
+            all.clone()
+        };
         skipped_total += all.len() - good.len();
         let start = good.len().saturating_sub(limit);
         let take = &good[start..];
@@ -1901,13 +1924,32 @@ mod tests {
             bar("2026-10-06", json!(12), json!(13), json!(11), 12.5),
             bar("2026-10-07", json!(12.5), json!(14), json!(12), 13.0),
         ]).await;
-        assert!(!candle_ok(&json!({"open": 11, "high": 10, "low": 9, "close": 12, "volume": 10})), "a high under the close is not a candle");
-        assert!(candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 32.48, "volume": 809})), "PSX 19.1(a) carry-forward close == ldcp is valid");
-        assert!(!candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 31.0, "volume": 809})), "close outside range without carry-forward is invalid");
+        assert!(!candle_ok(&json!({"open": 11, "high": 10, "low": 9, "close": 12, "volume": 10}), None), "a high under the close is not a candle");
+        assert!(candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 32.48, "volume": 809}), None), "PSX 19.1(a) carry-forward close == ldcp is valid");
+        assert!(candle_ok(&json!({"open": 808.01, "high": 808.1, "low": 808.01, "close": 812.69, "volume": 7}), Some(812.69)), "PSX 19.1(a) carry-forward falls back to prior session close when ldcp absent");
+        assert!(!candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 31.0, "volume": 809}), Some(32.48)), "explicit ldcp takes precedence over prev_close");
         let b = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", true).unwrap();
         assert_eq!(b["data"]["ZZE2"]["date"], json!(["2026-10-01", "2026-10-06", "2026-10-07"]), "two broken candles skipped, an older good one fills in");
         assert_eq!(b["incomplete_candles_skipped"], json!(2));
         let raw = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", false).unwrap();
         assert_eq!(raw["data"]["ZZE2"]["date"], json!(["2026-10-05", "2026-10-06", "2026-10-07"]));
+
+        // scope=scanner includes ordinary, etf, gem, preference and excludes debt, right, other, delisted.
+        store::put("companies", vec![
+            json!({"symbol": "ZZSCORD", "name": "Ord Co", "listing_status": "listed", "instrument_kind": "ordinary", "eligible": true}),
+            json!({"symbol": "ZZSCETF", "name": "Etf Co", "listing_status": "listed", "instrument_kind": "etf", "eligible": false}),
+            json!({"symbol": "ZZSCGEM", "name": "Gem Co", "listing_status": "listed", "instrument_kind": "gem", "eligible": false}),
+            json!({"symbol": "ZZSCPRF", "name": "Pref Co", "listing_status": "listed", "instrument_kind": "preference", "eligible": false}),
+            json!({"symbol": "ZZSCDBT", "name": "Debt Co", "listing_status": "listed", "instrument_kind": "debt", "eligible": false}),
+            json!({"symbol": "ZZSCRGT", "name": "Right Co", "listing_status": "listed", "instrument_kind": "right", "eligible": false}),
+            json!({"symbol": "ZZSCDEL", "name": "Delisted Co", "listing_status": "delisted", "instrument_kind": "ordinary", "eligible": false}),
+        ]).await;
+        let scanner_syms: std::collections::HashSet<String> = scan_symbols("scanner").into_iter().map(|(s, _)| s).collect();
+        for want in ["ZZSCORD", "ZZSCETF", "ZZSCGEM", "ZZSCPRF"] {
+            assert!(scanner_syms.contains(want), "scope=scanner should include {want}");
+        }
+        for drop in ["ZZSCDBT", "ZZSCRGT", "ZZSCDEL"] {
+            assert!(!scanner_syms.contains(drop), "scope=scanner should exclude {drop}");
+        }
     }
 }

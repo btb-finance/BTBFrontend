@@ -540,10 +540,12 @@ pub async fn push_corporate_actions(rows: &[Value]) -> Value {
 // ---------------------------------------------------------------------------
 
 static STATUS_TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(DELISTED|NON-COMPLIANT|CHANGED|SUSPENDED)$").expect("re"));
-static LOOKS_INSTRUMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)R1$|R2$|R3$|CPS$|PRS$|GEM").expect("re"));
-static DEBT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^P\d{2}(GHS|VRR|FRR)|TFC\d*$").expect("re"));
-static RIGHT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"R1$|R2$|R3$|PRS$").expect("re"));
-static RIGHT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)RIGHT\b").expect("re"));
+static DEBT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^PK?\d{2}[A-Z]{2,4}\d{6}$|TFC\d*$|SUKUK\d*$|SC\d+$|[A-Z]{3,}SC$|GB\d+$").expect("re"));
+static DEBT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(SUKUK|TFC|T-BILL|TREASURY\s+BILL|PIB|IJARA|GENDER\s+BOND|TERM\s+FINANCE)\b").expect("re"));
+static PREF_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:CPS|PRS|PS)$").expect("re"));
+static GEM_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^GEM").expect("re"));
+static RIGHT_SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)R\d$").expect("re"));
+static RIGHT_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bRIGHT\b").expect("re"));
 
 /// PSX glues status markers onto the name ("... LimitedDELISTED"): the marker becomes the status, the name stays clean.
 fn split_status(name: Option<String>, status: String) -> (Option<String>, String) {
@@ -555,17 +557,22 @@ fn split_status(name: Option<String>, status: String) -> (Option<String>, String
     (name, status)
 }
 
-/// (instrument_kind, eligible): rights, GEM board and placeholder shells are not ordinary listed equities.
+/// (instrument_kind, eligible): classifies ETFs, debt/Sukuk/TFCs/T-Bills, rights, GEM board, preference shares,
+/// placeholder shells, and ordinary shares. `eligible` is true only for listed ordinary shares.
 fn classify(symbol: &str, name: Option<&str>, status: &str) -> (&'static str, bool) {
     let nm = name.unwrap_or("");
-    let looks = LOOKS_INSTRUMENT.is_match(symbol) || nm.is_empty() || nm.split_whitespace().collect::<String>() == symbol || RIGHT_NAME.is_match(nm);
+    let placeholder = nm.is_empty() || nm.split_whitespace().collect::<String>() == symbol;
     let kind = if symbol.ends_with("ETF") {
         "etf"
+    } else if DEBT_SYMBOL.is_match(symbol) || DEBT_NAME.is_match(nm) {
+        "debt"
     } else if RIGHT_SYMBOL.is_match(symbol) || RIGHT_NAME.is_match(nm) {
         "right"
-    } else if DEBT_SYMBOL.is_match(symbol) {
-        "debt"
-    } else if looks {
+    } else if GEM_SYMBOL.is_match(symbol) {
+        "gem"
+    } else if PREF_SYMBOL.is_match(symbol) {
+        "preference"
+    } else if placeholder {
         "other"
     } else {
         "ordinary"
@@ -2154,8 +2161,24 @@ mod tests {
         assert_eq!(store::get("companies", "ZZC4").unwrap()["instrument_kind"], "other");
         upsert_company(&base("P01GHS150427", "1 Year GHS")).await;
         assert_eq!((store::get("companies", "P01GHS150427").unwrap()["instrument_kind"].as_str(), store::get("companies", "P01GHS150427").unwrap()["eligible"].as_bool()), (Some("debt"), Some(false)));
+        upsert_company(&base("P01GIS210127", "1 Year GIS")).await;
+        assert_eq!(store::get("companies", "P01GIS210127").unwrap()["instrument_kind"], "debt");
+        upsert_company(&base("PK03TB010623", "3M T-Bill")).await;
+        assert_eq!(store::get("companies", "PK03TB010623").unwrap()["instrument_kind"], "debt");
         upsert_company(&base("SNBLTFC3", "Soneri Bank TFC")).await;
         assert_eq!((store::get("companies", "SNBLTFC3").unwrap()["instrument_kind"].as_str(), store::get("companies", "SNBLTFC3").unwrap()["eligible"].as_bool()), (Some("debt"), Some(false)));
+        upsert_company(&base("KELSC5", "K-Electric Sukuk 5")).await;
+        assert_eq!(store::get("companies", "KELSC5").unwrap()["instrument_kind"], "debt");
+        upsert_company(&base("PNSC", "Pakistan National Shipping Corp")).await;
+        assert_eq!((store::get("companies", "PNSC").unwrap()["instrument_kind"].as_str(), store::get("companies", "PNSC").unwrap()["eligible"].as_bool()), (Some("ordinary"), Some(true)));
+        upsert_company(&base("GEMMEL", "Mughal Energy Limited")).await;
+        assert_eq!((store::get("companies", "GEMMEL").unwrap()["instrument_kind"].as_str(), store::get("companies", "GEMMEL").unwrap()["eligible"].as_bool()), (Some("gem"), Some(false)));
+        upsert_company(&base("GCWLPRS", "Ghani Chemical Preference")).await;
+        assert_eq!((store::get("companies", "GCWLPRS").unwrap()["instrument_kind"].as_str(), store::get("companies", "GCWLPRS").unwrap()["eligible"].as_bool()), (Some("preference"), Some(false)));
+        upsert_company(&base("CLCPS", "Chenab Limited Preference")).await;
+        assert_eq!(store::get("companies", "CLCPS").unwrap()["instrument_kind"], "preference");
+        upsert_company(&base("AMBLR4", "Apna Microfinance Right 4")).await;
+        assert_eq!(store::get("companies", "AMBLR4").unwrap()["instrument_kind"], "right");
         // A later write without a name keeps the stored one and the kse100 flag.
         upsert_company(&json!({"symbol": "ZZC2", "name": null, "retrieved_at": "2026-12-05T00:00:00.000Z"})).await;
         assert_eq!(store::get("companies", "ZZC2").unwrap()["name"], "Bar Industries Limited");

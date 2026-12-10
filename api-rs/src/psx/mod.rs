@@ -49,6 +49,10 @@ pub async fn init(app: &crate::App) {
     }
     let _ = HTTP.set(app.http.clone());
     api_stocks::set_discover_hook(discover);
+    let classified = ingest::classify_companies().await;
+    if classified["fixed"].as_u64().unwrap_or(0) > 0 {
+        tracing::info!(fixed = %classified["fixed"], "psx: reclassified stored companies on startup");
+    }
     seed_dividends().await;
     tokio::spawn(seed_market());
     ingest::start(app.http.clone());
@@ -97,6 +101,9 @@ async fn seed_market() {
     let _ = reader.await;
     store::put("dataset_freshness", vec![serde_json::json!({ "dataset": MARKET_SEED_KEY, "status": "fresh", "updated_at": chrono::Utc::now().to_rfc3339(), "retrieved_at": chrono::Utc::now().to_rfc3339(), "note": "bundled market data loaded once" })]).await;
     tracing::info!(secs = started.elapsed().as_secs(), added = ?added, "psx: loaded the bundled market data");
+    if added.get("companies").copied().unwrap_or(0) > 0 {
+        let _ = ingest::classify_companies().await;
+    }
     // Liquidity, drawdowns and 52 week ranges read the history that just arrived.
     if added.get("daily_prices").copied().unwrap_or(0) > 0 {
         let _ = ingest::recompute_screener_batch().await;
