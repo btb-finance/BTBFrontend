@@ -1567,6 +1567,8 @@ pub fn eod_status() -> Res {
     let file_for_session = file.as_ref().filter(|f| text(f, "session") == Some(session.as_str()));
     let symbols = scan_symbols("equities");
     let with_bar = symbols.iter().filter(|(s, _)| store::get("daily_prices", &format!("{s}|{session}")).is_some()).count();
+    let scanner_syms = scan_symbols("scanner");
+    let scanner_with_bar = scanner_syms.iter().filter(|(s, _)| store::get("daily_prices", &format!("{s}|{session}")).is_some()).count();
     Ok(json!({
         "session": session,
         "final": is_final,
@@ -1575,6 +1577,8 @@ pub fn eod_status() -> Res {
         "market_state": status["state"],
         "equities_expected": symbols.len(),
         "equities_with_bar": with_bar,
+        "scanner_expected": scanner_syms.len(),
+        "scanner_with_bar": scanner_with_bar,
         "last_final_session": if loaded_through.is_empty() { Value::Null } else { json!(loaded_through) },
         "expected_final_after": "16:30 Asia/Karachi on trading days (the market closes at 15:30; PSX publishes its end of day file after that)",
         "final_means": "PSX's end of day file for this session was loaded completely. It lists every symbol that traded; a symbol that did not trade has no bar. Before final=true any bar for the session is provisional (from the company pages) and must not be used for indicators.",

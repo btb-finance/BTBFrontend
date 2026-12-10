@@ -64,11 +64,12 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
 
 - Quotes are DELAYED (status "delayed"), read from PSX company pages once per
   session. Never present them as live. "stale" means older than ~3 days.
-- Daily prices come from three sources: PSX's EOD feed until 2026-08-28, its daily
-  market summary files from then to 2026-11-06, and summary files plus company pages
-  since. A session missing for one symbol is listed in its history_gap; when
-  history_gap.stale is true, trend/momentum are "unknown" and RSI etc. describe
-  the last stored bar, not today. Say so rather than calling a stock overbought.
+- Daily prices come from PSX's official daily Market Summary closing files
+  (source "psx-mkt-summary", full OHLCV + official carry-forward closes), with
+  provisional company-page quotes during open sessions before final=true. A session
+  missing for one symbol is listed in its history_gap; when history_gap.stale is
+  true, trend/momentum are "unknown" and RSI etc. describe the last stored bar,
+  not today. Say so rather than calling a stock overbought.
 - Dividends: PSX's payouts listing has been unreachable since late August 2026.
   Since November 2026 payouts are recorded on their ex-date from PSX's XD marker
   (amount implied from the reference price). Payouts that went ex in between are

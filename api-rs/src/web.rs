@@ -1074,7 +1074,7 @@ document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#np
 document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}if(u.origin!==location.origin||!/^\/pools\/[^\/]+\/[^\/]+\/add\/?$/.test(u.pathname))return;e.preventDefault();e.stopPropagation();u.searchParams.set('embed','1');f.src=u.pathname+u.search+u.hash;w.hidden=false;document.documentElement.style.overflow='hidden'},true);
 document.getElementById('drx').addEventListener('click',close);document.getElementById('drb').addEventListener('click',close);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)close()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
 (()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn');if(!i||!r||!P||!B)return;const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true;r.hidden=true};B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&!document.activeElement.isContentEditable){e.preventDefault();openP()}});let t=0,c=null,cur=-1;const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
-const lg=(l,sym)=>{const u=l&&String(l).indexOf('https://')===0?'<img src="'+esc(l)+'" alt="" loading="lazy" onerror="this.remove()">':'';return '<span class="tl2"><em>'+esc(String(sym||'?').charAt(0).toUpperCase())+'</em>'+u+'</span>'};
+const lg=(l,sym)=>{const s=String(l||''),u=s.indexOf('https://')===0||s.indexOf('/logo/')===0?'<img src="'+esc(s)+'" alt="" loading="lazy" onerror="this.remove()">':'';return '<span class="tl2"><em>'+esc(String(sym||'?').charAt(0).toUpperCase())+'</em>'+u+'</span>'};
 function paint(d,q){const ps=d.pools||[];if(!ps.length){r.innerHTML='<div class="hm">'+(d.error?esc(d.error):'No pools match "'+esc(q)+'"')+'</div>';r.hidden=false;return}
  r.innerHTML=ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b><i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span><span class="hr"><b>'+esc(p.apr)+' APR</b><i>'+esc(p.tvl)+' TVL</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'');r.hidden=false;cur=-1}
 function run(){const q=i.value.trim();if(!q){r.hidden=true;r.innerHTML='';return}if(c)c.abort();c=new AbortController();fetch('/search/live?q='+encodeURIComponent(q),{signal:c.signal,cache:'no-store'}).then(x=>x.json()).then(d=>{if(i.value.trim()===q)paint(d,q)}).catch(()=>{})}
@@ -2761,7 +2761,7 @@ fn pair_logos(p: &Value) -> String {
     let logos = p["tokenLogos"].as_array();
     let one = |i: usize| -> String {
         let letter = names.get(i).and_then(|n| n.chars().next()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
-        let img = logos.and_then(|l| l.get(i)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://")).map(|u| format!(r#"<img src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
+        let img = logos.and_then(|l| l.get(i)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://") || u.starts_with("/logo/")).map(|u| format!(r#"<img src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
         format!(r#"<span class="tli"><em>{}</em>{img}</span>"#, esc(&letter))
     };
     format!(r#"<span class="pl">{}{}</span>"#, one(0), one(1))
@@ -2769,7 +2769,7 @@ fn pair_logos(p: &Value) -> String {
 
 /// A 14px logo for the chain or DEX line (nothing when unknown or it fails to load).
 fn mini(url: Option<&str>) -> String {
-    match url.filter(|u| u.starts_with("https://")) {
+    match url.filter(|u| u.starts_with("https://") || u.starts_with("/logo/")) {
         Some(u) => format!(r#"<img class="mi" src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u)),
         None => String::new(),
     }

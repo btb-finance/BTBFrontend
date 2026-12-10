@@ -396,7 +396,7 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
     Ok(json!({ "chainId": chain_id, "tokens": [], "note": format!("No token \"{q}\" found on chain {chain_id}. Do not guess an address; ask for the contract address.") }))
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     s.bytes()
         .map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
         .collect()

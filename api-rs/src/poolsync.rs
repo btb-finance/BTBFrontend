@@ -1029,7 +1029,12 @@ pub fn logo_lookup(chain: i64, addr: &str) -> Option<(Option<String>, i64)> {
 }
 
 pub fn logo_store(chain: i64, addr: &str, logo: Option<String>, at: i64) {
-    logo_cache().lock().unwrap().insert(format!("{chain}:{}", addr.to_lowercase()), (logo, at));
+    let mut c = logo_cache().lock().unwrap();
+    let k = format!("{chain}:{}", addr.to_lowercase());
+    if logo.is_none() && matches!(c.get(&k), Some((Some(_), _))) {
+        return;
+    }
+    c.insert(k, (logo, at));
 }
 
 /// Saves the logo cache to disk.
@@ -1092,7 +1097,9 @@ async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: 
             }
             let mut c = logo_cache().lock().unwrap();
             for (cid, a) in batch {
-                c.insert(format!("{cid}:{a}"), (got.get(a).cloned(), now));
+                if let Some(u) = got.get(a) {
+                    c.insert(format!("{cid}:{a}"), (Some(u.clone()), now));
+                }
             }
         }
     }
@@ -1106,7 +1113,9 @@ async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: 
                 let Some(cid) = chain_of(p) else { continue };
                 for t in p["underlyingTokens"].as_array().into_iter().flatten().filter_map(|x| x.as_str()) {
                     let a = t.to_lowercase();
-                    if is_addr(&a) && !c.contains_key(&format!("{cid}:{a}")) && seen.insert((cid, a.clone())) { by.entry(cid).or_default().push(a); }
+                    let k = format!("{cid}:{a}");
+                    let fresh = match c.get(&k) { Some((Some(_), _)) => true, Some((None, at)) => now - at < 7 * 86_400, None => false };
+                    if is_addr(&a) && !fresh && seen.insert((cid, a.clone())) { by.entry(cid).or_default().push(a); }
                 }
             }
         }
@@ -1118,10 +1127,14 @@ async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: 
             if budget == 0 { break; }
         }
     }
-    let c = logo_cache().lock().unwrap();
     for p in pools.iter_mut() {
         let Some(cid) = chain_of(p) else { continue };
-        let logos: Vec<Value> = p["underlyingTokens"].as_array().into_iter().flatten().map(|t| t.as_str().and_then(|a| c.get(&format!("{cid}:{}", a.to_lowercase())).and_then(|x| x.0.clone())).map(Value::from).unwrap_or(Value::Null)).collect();
+        let logos: Vec<Value> = p["underlyingTokens"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|t| t.as_str().and_then(|a| crate::tokens::logo(cid, a)).map(Value::from).unwrap_or(Value::Null))
+            .collect();
         if logos.iter().any(|l| !l.is_null()) { p["tokenLogos"] = json!(logos); }
     }
 }

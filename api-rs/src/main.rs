@@ -737,6 +737,10 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/staking", "staking_rates", &[]);
     let r = route_tool!(r, "/api/v1/tx/{chain}/{hash}", "tx_status", &[]);
     let r = route_tool!(r, "/api/v1/tokens/find", "find_token", &[("q", "query")]);
+    let r = r
+        .route("/api/v1/tokens/popular", get(api_tokens_popular))
+        .route("/api/v1/tokens/catalog", get(api_tokens_catalog))
+        .route("/api/v1/bridge/chains", get(api_bridge_chains));
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
@@ -938,6 +942,63 @@ async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
         steps.sort_by_key(|s| s.0);
     }
     json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))
+}
+
+/// GET /api/v1/tokens/popular?chain=base&limit=20: liquidity-ranked popular tokens on a chain with unified logos.
+async fn api_tokens_popular(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let chain = q.get("chain").map(String::as_str).unwrap_or("base");
+    let Some(id) = lite::token_chain_id(chain) else {
+        return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], json!({ "error": format!("Unknown chain: {chain}") }).to_string()).into_response();
+    };
+    let limit = q.get("limit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(20).clamp(1, 100);
+    let snap = app.snap.read().await.clone();
+    let (popular, tokens) = tokens::catalog_for_chain(&app.http, snap.as_deref(), id, limit).await;
+    (
+        StatusCode::OK,
+        [("content-type", "application/json"), ("cache-control", "public, max-age=300"), ("access-control-allow-origin", "*")],
+        json!({ "chain": chain, "chainId": id, "count": popular.len(), "tokensCount": tokens.len(), "popular": popular }).to_string(),
+    )
+        .into_response()
+}
+
+/// GET /api/v1/tokens/catalog?chain=base: full liquidity-ranked token catalog + popular tokens with unified logos.
+async fn api_tokens_catalog(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let chain = q.get("chain").map(String::as_str).unwrap_or("base");
+    let Some(id) = lite::token_chain_id(chain) else {
+        return (StatusCode::BAD_REQUEST, [("content-type", "application/json")], json!({ "error": format!("Unknown chain: {chain}") }).to_string()).into_response();
+    };
+    let limit = q.get("popularLimit").and_then(|s| s.parse::<usize>().ok()).unwrap_or(8).clamp(1, 100);
+    let snap = app.snap.read().await.clone();
+    let (popular, tokens) = tokens::catalog_for_chain(&app.http, snap.as_deref(), id, limit).await;
+    (
+        StatusCode::OK,
+        [("content-type", "application/json"), ("cache-control", "public, max-age=300"), ("access-control-allow-origin", "*")],
+        json!({ "chain": chain, "chainId": id, "popular": popular, "tokens": tokens }).to_string(),
+    )
+        .into_response()
+}
+
+/// GET /api/v1/bridge/chains: every mainnet EVM chain supported by LI.FI bridging.
+async fn api_bridge_chains(State(app): State<App>) -> Response {
+    let list = builders::lifi_chains(&app.http).await;
+    let chains: Vec<Value> = list
+        .iter()
+        .map(|c| {
+            json!({
+                "id": c.id,
+                "key": c.key,
+                "name": c.name,
+                "nativeSymbol": c.native_symbol,
+                "logo": logos::chain_logo_path(&c.name),
+            })
+        })
+        .collect();
+    (
+        StatusCode::OK,
+        [("content-type", "application/json"), ("cache-control", "public, max-age=3600"), ("access-control-allow-origin", "*")],
+        json!({ "count": chains.len(), "chains": chains }).to_string(),
+    )
+        .into_response()
 }
 
 /// GET /api/v1/sign/fresh/{token}/{step}: a swap step rebuilt at the current price just before it is signed (quotes

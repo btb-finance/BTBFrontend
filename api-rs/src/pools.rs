@@ -503,13 +503,29 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     m.insert("key".into(), json!(pool_key(p)));
     m.insert("pair".into(), json!(p.pair));
     if let Some(l) = p.token_logos.as_ref().filter(|l| l.iter().any(|x| x.is_some())) {
-        m.insert("tokenLogos".into(), json!(l));
+        let cid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
+        let proxied: Vec<Option<String>> = l
+            .iter()
+            .enumerate()
+            .map(|(i, u)| {
+                let u = u.as_ref()?;
+                if let (Some(c), Some(a)) = (cid, p.underlying_tokens.as_ref().and_then(|ts| ts.get(i)))
+                    && a.len() == 42
+                    && a.starts_with("0x")
+                {
+                    Some(crate::logos::token_logo_path(c, a))
+                } else {
+                    Some(u.clone())
+                }
+            })
+            .collect();
+        m.insert("tokenLogos".into(), json!(proxied));
     }
     if let Some(l) = &p.dex_logo {
         m.insert("dexLogo".into(), json!(l));
     }
-    if let Some(l) = &p.chain_logo {
-        m.insert("chainLogo".into(), json!(l));
+    if p.chain_logo.is_some() {
+        m.insert("chainLogo".into(), json!(crate::logos::chain_logo_path(&p.chain)));
     }
     m.insert("chain".into(), json!(p.chain));
     m.insert("dex".into(), json!(dex));

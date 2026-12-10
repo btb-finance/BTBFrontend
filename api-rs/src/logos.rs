@@ -1,15 +1,27 @@
-//! Token, chain and DEX logos as an API. A token's logo is looked up once (the pool sync's GeckoTerminal cache, the LI.FI list,
-//! then DEX Screener, which has an image for almost every token that trades) and saved to disk, so the next ask is instant.
+//! Token and chain logos as an API.
 //!
-//!   GET /api/v1/logos/token?chain=base&address=0xa,0xb   JSON: { chain, logos: { "0xa": "https://..." | null } }
-//!   GET /logo/token/{chain}/{address}                    redirect to the image (for an <img src>), 404 if none
-//!   GET /logo/chain/{chain}                              redirect to the chain's icon
+//! A token's upstream logo URL is looked up once (the pool sync's GeckoTerminal cache, the LI.FI list,
+//! then DEX Screener) and remembered on disk. When `/logo/token/{chain}/{address}` or `/logo/chain/{chain}`
+//! is requested, the image is fetched once, resized to <=64x64, compressed to a few KB (WebP / JPEG / SVG),
+//! cached in memory and on disk, and served directly with immutable cache headers.
+//!
+//!   GET /api/v1/logos/token?chain=base&address=0xa,0xb   JSON: { chain, logos: { "0xa": "/logo/token/..." | null } }
+//!   GET /logo/token/{chain}/{address}                    compressed image bytes (few KB), 404 if none
+//!   GET /logo/chain/{chain}                              compressed chain icon bytes (few KB), 404 if none
 
 use super::*;
 use axum::extract::{Path, Query, State};
-use axum::response::Redirect;
+use bytes::Bytes;
+use image::imageops::FilterType;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+
+const BTB_LOGO_PNG: &[u8] = include_bytes!("../assets/logo-192.png");
+const MAX_UPSTREAM_BYTES: usize = 5 * 1024 * 1024;
+const MAX_SVG_BYTES: usize = 32 * 1024;
+const MAX_MEM_ENTRIES: usize = 4096;
+const TARGET_SIZE: u32 = 64;
 
 /// DEX Screener's chain slug for a chain id.
 fn ds_slug(chain: i64) -> Option<&'static str> {
@@ -25,8 +37,19 @@ fn is_addr(a: &str) -> bool {
     a.len() == 42 && a.starts_with("0x") && a[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
-/// The logo of each address on a chain, `None` where nobody has one. Unknown ones are asked from DEX Screener (30 per call)
-/// and remembered, found or not (a miss is asked again after a week).
+/// Relative API path for a compressed token logo.
+pub fn token_logo_path(chain: i64, address: &str) -> String {
+    format!("/logo/token/{chain}/{}", address.to_lowercase())
+}
+
+/// Relative API path for a compressed chain logo.
+pub fn chain_logo_path(chain: &str) -> String {
+    let k: String = chain.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    format!("/logo/chain/{k}")
+}
+
+/// The upstream logo URL of each address on a chain, `None` where nobody has one. Unknown ones are asked
+/// from DEX Screener (30 per call) and remembered, found or not (a miss is asked again after a week).
 pub async fn token_logos(http: &reqwest::Client, chain: i64, addrs: &[String]) -> HashMap<String, Option<String>> {
     let now = chrono::Utc::now().timestamp();
     let mut out: HashMap<String, Option<String>> = HashMap::new();
@@ -79,31 +102,251 @@ fn reply(v: Value) -> Response {
 }
 
 fn chain_id(name: &str) -> Option<i64> {
-    crate::lite::token_chain_id(name)
+    crate::lite::token_chain_id(name).or_else(|| name.trim().parse::<i64>().ok().filter(|n| *n > 0))
+}
+
+#[derive(Clone)]
+struct CachedImg {
+    mime: &'static str,
+    bytes: Bytes,
+}
+
+fn mem_cache() -> &'static Mutex<HashMap<String, CachedImg>> {
+    static C: OnceLock<Mutex<HashMap<String, CachedImg>>> = OnceLock::new();
+    C.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn cache_dir() -> std::path::PathBuf {
+    crate::persist::data_dir().join("btb-logos")
+}
+
+fn ext_for_mime(mime: &str) -> &'static str {
+    match mime {
+        "image/webp" => "webp",
+        "image/jpeg" => "jpg",
+        "image/svg+xml" => "svg",
+        _ => "bin",
+    }
+}
+
+fn load_cached(key: &str) -> Option<CachedImg> {
+    if let Some(hit) = mem_cache().lock().unwrap().get(key).cloned() {
+        return Some(hit);
+    }
+    let dir = cache_dir();
+    for (ext, mime) in [("webp", "image/webp"), ("jpg", "image/jpeg"), ("svg", "image/svg+xml")] {
+        let p = dir.join(format!("{key}.{ext}"));
+        if let Ok(raw) = std::fs::read(&p) && !raw.is_empty() {
+            let img = CachedImg { mime, bytes: Bytes::from(raw) };
+            store_mem(key, img.clone());
+            return Some(img);
+        }
+    }
+    None
+}
+
+fn store_mem(key: &str, img: CachedImg) {
+    let mut c = mem_cache().lock().unwrap();
+    if c.len() >= MAX_MEM_ENTRIES {
+        c.clear();
+    }
+    c.insert(key.to_string(), img);
+}
+
+fn store_cached(key: &str, img: &CachedImg) {
+    store_mem(key, img.clone());
+    let dir = cache_dir();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let ext = ext_for_mime(img.mime);
+        let p = dir.join(format!("{key}.{ext}"));
+        let tmp = dir.join(format!("{key}.{ext}.tmp"));
+        if std::fs::write(&tmp, &img.bytes).is_ok() {
+            let _ = std::fs::rename(tmp, p);
+        }
+    }
+}
+
+fn encode_webp(rgba: &image::RgbaImage) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut out)
+        .encode(rgba.as_raw(), rgba.width(), rgba.height(), image::ExtendedColorType::Rgba8)
+        .ok()?;
+    Some(out)
+}
+
+fn encode_jpeg(rgba: &image::RgbaImage, quality: u8) -> Option<Vec<u8>> {
+    let rgb = image::DynamicImage::ImageRgba8(rgba.clone()).to_rgb8();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)
+        .encode_image(&rgb)
+        .ok()?;
+    Some(out)
+}
+
+fn posterize_rgb(rgba: &mut image::RgbaImage, mask: u8) {
+    for p in rgba.pixels_mut() {
+        if p[3] < 8 {
+            p[0] = 0;
+            p[1] = 0;
+            p[2] = 0;
+            p[3] = 0;
+        } else {
+            p[0] &= mask;
+            p[1] &= mask;
+            p[2] &= mask;
+            if p[3] > 248 {
+                p[3] = 255;
+            }
+        }
+    }
+}
+
+/// Resize any raster logo to <=64x64 and compress aggressively so it is only a few KB.
+fn compress_image(raw: &[u8], content_type: Option<&str>) -> Option<CachedImg> {
+    let ct = content_type.unwrap_or("").to_lowercase();
+    let head = std::str::from_utf8(&raw[..raw.len().min(512)]).unwrap_or("").trim_start();
+    if (ct.contains("svg") || head.starts_with("<svg") || (head.starts_with("<?xml") && head.contains("<svg"))) && raw.len() <= MAX_SVG_BYTES {
+        return Some(CachedImg { mime: "image/svg+xml", bytes: Bytes::copy_from_slice(raw) });
+    }
+    let img = image::load_from_memory(raw).ok()?;
+    let small = if img.width() > TARGET_SIZE || img.height() > TARGET_SIZE {
+        img.resize(TARGET_SIZE, TARGET_SIZE, FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let mut rgba = small.to_rgba8();
+    let opaque = rgba.pixels().all(|p| p[3] >= 250);
+    if opaque {
+        let webp = encode_webp(&rgba);
+        let jpg = encode_jpeg(&rgba, 72);
+        return match (webp, jpg) {
+            (Some(w), Some(j)) if w.len() <= j.len() => Some(CachedImg { mime: "image/webp", bytes: Bytes::from(w) }),
+            (_, Some(j)) => Some(CachedImg { mime: "image/jpeg", bytes: Bytes::from(j) }),
+            (Some(w), None) => Some(CachedImg { mime: "image/webp", bytes: Bytes::from(w) }),
+            (None, None) => None,
+        };
+    }
+    // Transparent logo: lossless WebP first; if > 5 KB, quantize RGB (5-bit) and if still > 6 KB shrink to 48px.
+    let mut best = encode_webp(&rgba)?;
+    if best.len() > 5_000 {
+        posterize_rgb(&mut rgba, 0xF8);
+        if let Some(q) = encode_webp(&rgba) && q.len() < best.len() {
+            best = q;
+        }
+    }
+    if best.len() > 6_000 && (rgba.width() > 48 || rgba.height() > 48) {
+        let mut tiny = image::DynamicImage::ImageRgba8(rgba).resize(48, 48, FilterType::Lanczos3).to_rgba8();
+        posterize_rgb(&mut tiny, 0xF0);
+        if let Some(q) = encode_webp(&tiny) && q.len() < best.len() {
+            best = q;
+        }
+    }
+    Some(CachedImg { mime: "image/webp", bytes: Bytes::from(best) })
+}
+
+async fn fetch_and_compress(http: &reqwest::Client, key: &str, url: &str) -> Option<CachedImg> {
+    if let Some(hit) = load_cached(key) {
+        return Some(hit);
+    }
+    let resp = http
+        .get(url)
+        .header("user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .header("accept", "image/webp,image/png,image/jpeg,image/svg+xml,image/*,*/*;q=0.8")
+        .timeout(Duration::from_secs(10))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        return None;
+    }
+    let ct = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+    if let Some(len) = resp.content_length() && len as usize > MAX_UPSTREAM_BYTES {
+        return None;
+    }
+    let raw = resp.bytes().await.ok()?;
+    if raw.is_empty() || raw.len() > MAX_UPSTREAM_BYTES {
+        return None;
+    }
+    let compressed = tokio::task::spawn_blocking(move || compress_image(&raw, ct.as_deref())).await.ok()??;
+    store_cached(key, &compressed);
+    Some(compressed)
+}
+
+fn img_response(img: CachedImg) -> Response {
+    (
+        StatusCode::OK,
+        [
+            ("content-type", img.mime),
+            ("cache-control", "public, max-age=604800, immutable"),
+            ("access-control-allow-origin", "*"),
+        ],
+        img.bytes,
+    )
+        .into_response()
 }
 
 /// `GET /api/v1/logos/token?chain=base&address=0xa,0xb`: up to 100 addresses.
+/// Returns compressed API logo paths (`/logo/token/{chainId}/{address}`) where a logo exists, or `null`.
 pub async fn api_token_logos(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
     let chain = q.get("chain").map(|s| s.as_str()).unwrap_or("");
     let Some(id) = chain_id(chain) else { return (StatusCode::BAD_REQUEST, "Unknown chain.").into_response() };
     let addrs: Vec<String> = q.get("address").or_else(|| q.get("addresses")).map(|s| s.split(',').map(|a| a.trim().to_string()).filter(|a| !a.is_empty()).take(100).collect()).unwrap_or_default();
     let got = token_logos(&app.http, id, &addrs).await;
-    let logos: Map<String, Value> = got.into_iter().map(|(a, l)| (a, l.map(Value::from).unwrap_or(Value::Null))).collect();
+    let logos: Map<String, Value> = got
+        .into_iter()
+        .map(|(a, l)| {
+            let v = l.map(|_| Value::from(token_logo_path(id, &a))).unwrap_or(Value::Null);
+            (a, v)
+        })
+        .collect();
     reply(json!({ "chain": chain, "chainId": id, "logos": logos }))
 }
 
-/// `GET /logo/token/{chain}/{address}`: the image itself, as a redirect.
+/// `GET /logo/token/{chain}/{address}`: resized & compressed token logo (few KB).
 pub async fn token_logo_redirect(State(app): State<App>, Path((chain, address)): Path<(String, String)>) -> Response {
     let Some(id) = chain_id(&chain) else { return StatusCode::NOT_FOUND.into_response() };
-    match token_logos(&app.http, id, &[address.clone()]).await.remove(&address.to_lowercase()).flatten() {
-        Some(u) => ([("cache-control", "public, max-age=86400")], Redirect::temporary(&u)).into_response(),
-        None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=3600")], "No logo.").into_response(),
+    let addr = address.to_lowercase();
+    if !is_addr(&addr) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let key = format!("t_{id}_{addr}");
+    if let Some(hit) = load_cached(&key) {
+        return img_response(hit);
+    }
+    if crate::btb::is_btb_family(&addr) {
+        let compressed = tokio::task::spawn_blocking(|| compress_image(BTB_LOGO_PNG, Some("image/png"))).await.ok().flatten();
+        if let Some(img) = compressed {
+            store_cached(&key, &img);
+            return img_response(img);
+        }
+    }
+    let Some(upstream) = token_logos(&app.http, id, std::slice::from_ref(&addr)).await.remove(&addr).flatten() else {
+        return (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=3600")], "No logo.").into_response();
+    };
+    match fetch_and_compress(&app.http, &key, &upstream).await {
+        Some(img) => img_response(img),
+        None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),
     }
 }
 
-/// `GET /logo/chain/{chain}`: the chain's icon, as a redirect.
-pub async fn chain_logo_redirect(Path(chain): Path<String>) -> Response {
+/// `GET /logo/chain/{chain}`: resized & compressed chain icon (few KB).
+pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<String>) -> Response {
     let k: String = chain.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect();
-    let k = match k.as_str() { "bsc" | "bnb" | "bnbchain" => "binance".to_string(), "robinhoodchain" => "robinhood".to_string(), _ => k };
-    ([("cache-control", "public, max-age=86400")], Redirect::temporary(&format!("https://icons.llamao.fi/icons/chains/rsz_{k}?w=64&h=64"))).into_response()
+    if k.is_empty() || k.len() > 32 {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let k = match k.as_str() {
+        "bsc" | "bnb" | "bnbchain" => "binance".to_string(),
+        "robinhoodchain" => "robinhood".to_string(),
+        _ => k,
+    };
+    let key = format!("c_{k}");
+    if let Some(hit) = load_cached(&key) {
+        return img_response(hit);
+    }
+    let url = format!("https://icons.llamao.fi/icons/chains/rsz_{k}?w=64&h=64");
+    match fetch_and_compress(&app.http, &key, &url).await {
+        Some(img) => img_response(img),
+        None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),
+    }
 }

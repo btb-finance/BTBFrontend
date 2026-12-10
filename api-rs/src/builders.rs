@@ -646,15 +646,226 @@ pub async fn build_vault_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resu
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
 
-// ---- build_bridge (LI.FI) ----
+// ---- build_bridge (LI.FI — all mainnet EVM chains) ----
 
-fn chain_name(id: i64) -> String {
-    match id {
-        1 => "Ethereum", 8453 => "Base", 56 => "BNB Chain", 42161 => "Arbitrum", 10 => "Optimism", 137 => "Polygon", 130 => "Unichain",
-        4663 => "Robinhood Chain", 43114 => "Avalanche", 59144 => "Linea",
-        _ => return format!("chain {id}"),
+#[derive(Clone, Debug)]
+pub struct LifiChain {
+    pub id: i64,
+    pub key: String,
+    pub name: String,
+    pub native_symbol: String,
+    pub native_decimals: u32,
+    pub rpc_urls: Vec<String>,
+}
+
+fn norm_chain_str(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+fn lifi_fallback_chains() -> Vec<LifiChain> {
+    [
+        (8453, "bas", "Base", "ETH", 18),
+        (1, "eth", "Ethereum", "ETH", 18),
+        (42161, "arb", "Arbitrum", "ETH", 18),
+        (10, "opt", "OP Mainnet", "ETH", 18),
+        (137, "pol", "Polygon", "POL", 18),
+        (56, "bsc", "BNB Chain", "BNB", 18),
+        (43114, "ava", "Avalanche", "AVAX", 18),
+        (4663, "out", "Robinhood Chain", "ETH", 18),
+        (59144, "lna", "Linea", "ETH", 18),
+        (130, "uni", "Unichain", "ETH", 18),
+        (146, "son", "Sonic", "S", 18),
+        (80094, "ber", "Berachain", "BERA", 18),
+        (999, "hyp", "HyperEVM", "HYPE", 18),
+        (143, "mon", "Monad", "MON", 18),
+        (57073, "ink", "Ink", "ETH", 18),
+        (534352, "scl", "Scroll", "ETH", 18),
+        (324, "era", "zkSync", "ETH", 18),
+        (5000, "mnt", "Mantle", "MNT", 18),
+        (100, "dai", "Gnosis", "xDAI", 18),
+    ]
+    .into_iter()
+    .map(|(id, key, name, native, dec)| LifiChain {
+        id,
+        key: key.into(),
+        name: name.into(),
+        native_symbol: native.into(),
+        native_decimals: dec,
+        rpc_urls: Vec::new(),
+    })
+    .collect()
+}
+
+/// Every mainnet EVM chain LI.FI supports (cached 6 hours, popular chains pinned first).
+pub async fn lifi_chains(http: &reqwest::Client) -> Vec<LifiChain> {
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
+    static CACHE: OnceLock<Mutex<Option<(Instant, Vec<LifiChain>)>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(None));
+    if let Some((at, list)) = lock.lock().unwrap().as_ref()
+        && at.elapsed() < Duration::from_secs(6 * 3600)
+        && !list.is_empty()
+    {
+        return list.clone();
     }
-    .to_string()
+    let mut out = Vec::new();
+    if let Ok(r) = http
+        .get("https://li.quest/v1/chains?chainTypes=EVM")
+        .header("user-agent", "Mozilla/5.0")
+        .timeout(Duration::from_secs(12))
+        .send()
+        .await
+        && r.status().is_success()
+        && let Ok(v) = r.json::<Value>().await
+    {
+        for c in v["chains"].as_array().into_iter().flatten() {
+            if c["mainnet"].as_bool() == Some(false) {
+                continue;
+            }
+            let Some(id) = c["id"].as_i64().filter(|x| *x > 0) else { continue };
+            let key = c["key"].as_str().unwrap_or("").to_lowercase();
+            let mut name = c["name"].as_str().unwrap_or("").to_string();
+            if id == 56 && name == "BSC" {
+                name = "BNB Chain".into();
+            } else if id == 10 && name == "OP Mainnet" {
+                name = "Optimism".into();
+            }
+            if name.is_empty() {
+                name = format!("Chain {id}");
+            }
+            let native_symbol = c["nativeToken"]["symbol"].as_str().unwrap_or("ETH").to_string();
+            let native_decimals = c["nativeToken"]["decimals"].as_u64().unwrap_or(18) as u32;
+            let rpc_urls: Vec<String> = c["metamask"]["rpcUrls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|u| u.as_str())
+                .filter(|u| u.starts_with("https://") && !u.contains("${"))
+                .take(3)
+                .map(String::from)
+                .collect();
+            out.push(LifiChain { id, key, name, native_symbol, native_decimals, rpc_urls });
+        }
+    }
+    if out.is_empty() {
+        return lifi_fallback_chains();
+    }
+    const PINNED: &[i64] = &[8453, 1, 42161, 10, 137, 56, 43114, 4663, 59144, 130, 146, 80094, 999, 143, 57073, 534352, 324, 5000, 100];
+    out.sort_by(|a, b| {
+        let pa = PINNED.iter().position(|&x| x == a.id).unwrap_or(usize::MAX);
+        let pb = PINNED.iter().position(|&x| x == b.id).unwrap_or(usize::MAX);
+        pa.cmp(&pb).then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    *lock.lock().unwrap() = Some((Instant::now(), out.clone()));
+    out
+}
+
+/// Resolve any LI.FI EVM chain by numeric ID, LI.FI short key (`scl`, `era`, `mnt`, ...), or name (`scroll`, `zksync`, `base`, ...).
+pub async fn resolve_lifi_chain(http: &reqwest::Client, input: &str) -> Option<LifiChain> {
+    let chains = lifi_chains(http).await;
+    let trimmed = input.trim();
+    if let Ok(id) = trimmed.parse::<i64>() {
+        if let Some(c) = chains.iter().find(|c| c.id == id) {
+            return Some(c.clone());
+        }
+    }
+    if let Some(id) = token_chain_id(trimmed) {
+        if let Some(c) = chains.iter().find(|c| c.id == id) {
+            return Some(c.clone());
+        }
+    }
+    let norm = norm_chain_str(trimmed);
+    let alias = match norm.as_str() {
+        "bnb" | "bnbchain" | "bsc" => "bsc",
+        "op" | "opmainnet" | "optimism" => "optimism",
+        "matic" | "polygon" | "pol" => "polygon",
+        "robinhood" | "robinhoodchain" => "robinhoodchain",
+        "avax" | "avalanche" => "avalanche",
+        "arb" | "arbitrum" | "arbitrumone" => "arbitrum",
+        "zksyncera" | "zksync" => "zksync",
+        "world" | "worldchain" => "worldchain",
+        "xdai" | "gnosis" | "gnosischain" => "gnosis",
+        other => other,
+    };
+    chains
+        .iter()
+        .find(|c| c.key == norm || norm_chain_str(&c.name) == norm || norm_chain_str(&c.name) == alias || c.key == alias)
+        .cloned()
+}
+
+async fn bridge_rpc_post(http: &reqwest::Client, chain: &LifiChain, body: &Value) -> Result<Value, String> {
+    if crate::rpcpool::has_chain(chain.id) {
+        return crate::rpcpool::post(http, chain.id, body, Duration::from_secs(12)).await;
+    }
+    for url in &chain.rpc_urls {
+        if let Ok(r) = http.post(url).json(body).timeout(Duration::from_secs(8)).send().await
+            && r.status().is_success()
+            && let Ok(v) = r.json::<Value>().await
+            && v.get("result").is_some()
+        {
+            return Ok(v);
+        }
+    }
+    Err(format!("No RPC available for {}", chain.name))
+}
+
+async fn bridge_eth_call(http: &reqwest::Client, chain: &LifiChain, to: &str, data: &str) -> Result<String, String> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] });
+    let v = bridge_rpc_post(http, chain, &body).await?;
+    v["result"].as_str().map(String::from).ok_or_else(|| "missing eth_call result".into())
+}
+
+async fn lifi_token_lookup(http: &reqwest::Client, chain_id: i64, q: &str) -> Option<(String, u32)> {
+    let url = format!("https://li.quest/v1/token?chain={chain_id}&token={}", swap::urlencode(q));
+    let r = http.get(url).timeout(Duration::from_secs(8)).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let t: Value = r.json().await.ok()?;
+    let addr = t["address"].as_str()?;
+    let dec = t["decimals"].as_u64().unwrap_or(18) as u32;
+    if is_addr(addr) { Some((addr.to_lowercase(), dec)) } else { None }
+}
+
+async fn lifi_resolve_token(
+    http: &reqwest::Client,
+    tokens: &swap::Catalog,
+    chain: &LifiChain,
+    raw: &str,
+) -> Result<(String, u32), ToolError> {
+    const ZERO: &str = "0x0000000000000000000000000000000000000000";
+    let t = raw.trim();
+    let tl = t.to_lowercase();
+    let nat = chain.native_symbol.to_lowercase();
+    if tl == "native"
+        || tl == ZERO
+        || tl == "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        || tl == nat
+        || (tl == "eth" && nat == "eth")
+        || (tl == "matic" && nat == "pol")
+    {
+        return Ok((ZERO.to_string(), chain.native_decimals));
+    }
+    if is_addr(t) {
+        if let Some((a, dec)) = lifi_token_lookup(http, chain.id, t).await {
+            return Ok((a, dec));
+        }
+        let dec = bridge_eth_call(http, chain, t, "0x313ce567").await.map(|h| hex_u128(&h) as u32).unwrap_or(18);
+        return Ok((tl, dec));
+    }
+    if let Some((a, dec)) = lifi_token_lookup(http, chain.id, t).await {
+        return Ok((a, dec));
+    }
+    let cs = chain.id.to_string();
+    let resolved = swap::resolve_token(http, tokens, t, &cs).await?;
+    if matches!(resolved.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
+        return Ok((ZERO.to_string(), chain.native_decimals));
+    }
+    if is_addr(&resolved) {
+        let dec = bridge_eth_call(http, chain, &resolved, "0x313ce567").await.map(|h| hex_u128(&h) as u32).unwrap_or(18);
+        return Ok((resolved.to_lowercase(), dec));
+    }
+    Err(ToolError(format!("Could not find token \"{t}\" on {}.", chain.name)))
 }
 
 pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -665,28 +876,30 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let tout = opt_str(a, "tokenOut")?.ok_or_else(|| bad("tokenOut is required"))?;
     let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
     let wallet = wallet_arg(a)?;
-    let (Some(from), Some(to)) = (token_chain_id(&from_in), token_chain_id(&to_in)) else {
-        return Err(ToolError("Unknown chain. Use names like base, ethereum, arbitrum, optimism, polygon, bnb, unichain, robinhood.".into()));
+    let (from_c, to_c) = futures::join!(resolve_lifi_chain(http, &from_in), resolve_lifi_chain(http, &to_in));
+    let (Some(from_c), Some(to_c)) = (from_c, to_c) else {
+        return Err(ToolError("Unknown chain. Use any LI.FI EVM chain name, key, or numeric chain ID (e.g. base, ethereum, arbitrum, scroll, zksync, mantle, sonic, berachain).".into()));
     };
+    let (from, to) = (from_c.id, to_c.id);
     if from == to {
         return Err(ToolError("Same chain: use build_swap instead.".into()));
     }
     const ZERO: &str = "0x0000000000000000000000000000000000000000";
-    // Symbols are looked up on each side's own chain ("USDC" on Base, "USDG" on Robinhood Chain).
-    let (fs, ts) = (from.to_string(), to.to_string());
-    let (rin, rout) = futures::join!(swap::resolve_token(http, ctx.tokens, &tin, &fs), swap::resolve_token(http, ctx.tokens, &tout, &ts));
-    let (rin, rout) = (rin.map_err(|e| ToolError(format!("tokenIn: {}", e.0)))?, rout.map_err(|e| ToolError(format!("tokenOut on {}: {}", chain_name(to), e.0)))?);
-    let tok = |t: &str| if matches!(t.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") { Some(ZERO.to_string()) } else if is_addr(t) { Some(t.to_lowercase()) } else { None };
-    let (Some(token_in), Some(token_out)) = (tok(&rin), tok(&rout)) else {
-        return Err(ToolError("tokenIn and tokenOut must be \"ETH\" (the native coin), a symbol, or a token address on their own chains.".into()));
-    };
+    let (rin, rout) = futures::join!(
+        lifi_resolve_token(http, ctx.tokens, &from_c, &tin),
+        lifi_resolve_token(http, ctx.tokens, &to_c, &tout)
+    );
+    let (token_in, dec) = rin.map_err(|e| ToolError(format!("tokenIn on {}: {}", from_c.name, e.0)))?;
+    let (token_out, _) = rout.map_err(|e| ToolError(format!("tokenOut on {}: {}", to_c.name, e.0)))?;
     let slippage = a.get("slippageBps").and_then(|v| v.as_f64()).unwrap_or(100.0).clamp(10.0, 3000.0);
-    let dec = if token_in == ZERO { 18 } else { decimals(http, from, &token_in).await? };
     let raw = if amount_in == "max" {
         if token_in == ZERO {
             return Err(ToolError("\"max\" is for tokens: the native coin also pays gas, so give an amount.".into()));
         }
-        let b = balance_of(http, from, &token_in, &wallet).await?;
+        let b = bridge_eth_call(http, &from_c, &token_in, &format!("0x70a08231{}", pad_addr(&wallet)))
+            .await
+            .map(|h| hex_u128(&h))
+            .map_err(|_| ToolError(format!("Could not read wallet balance on {}; pass an explicit amount.", from_c.name)))?;
         if b == 0 {
             return Err(ToolError("The wallet holds none of tokenIn on this chain.".into()));
         }
@@ -718,18 +931,30 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let human = units(raw, dec);
     let approval = q["estimate"]["approvalAddress"].as_str().unwrap_or("").to_string();
     let mut calls = Vec::new();
-    let balance_ok;
-    let bal_in: u128;
+    let mut balance_ok = true;
+    let mut bal_in: Option<u128> = None;
     if token_in != ZERO {
-        let (allow, bal) = futures::join!(allowance(http, from, &token_in, &wallet, &approval), balance_of(http, from, &token_in, &wallet));
-        bal_in = bal?;
-        balance_ok = bal_in >= raw;
-        if allow? < raw {
+        let allow_data = format!("0xdd62ed3e{}{}", pad_addr(&wallet), pad_addr(&approval));
+        let bal_data = format!("0x70a08231{}", pad_addr(&wallet));
+        let (allow, bal) = futures::join!(
+            bridge_eth_call(http, &from_c, &token_in, &allow_data),
+            bridge_eth_call(http, &from_c, &token_in, &bal_data)
+        );
+        if let Ok(bh) = bal {
+            let b = hex_u128(&bh);
+            bal_in = Some(b);
+            balance_ok = b >= raw;
+        }
+        let need_approve = allow.map(|ah| hex_u128(&ah) < raw).unwrap_or(true);
+        if need_approve && is_addr(&approval) {
             calls.push(Call { to: token_in.clone(), data: approve_data(&approval, raw), value: 0, gas: None, label: format!("Approve exactly {human} {from_sym} for the LI.FI router") });
         }
-    } else {
-        bal_in = native_balance(http, from, &wallet).await;
-        balance_ok = bal_in >= raw;
+    } else if let Ok(v) = bridge_rpc_post(http, &from_c, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [wallet, "latest"] })).await {
+        if let Some(bh) = v["result"].as_str() {
+            let b = hex_u128(bh);
+            bal_in = Some(b);
+            balance_ok = b >= raw;
+        }
     }
     let out = format_units(q["estimate"]["toAmount"].as_str().unwrap_or("0"), to_dec);
     let min = format_units(q["estimate"]["toAmountMin"].as_str().unwrap_or("0"), to_dec);
@@ -743,11 +968,13 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         let rounded: f64 = s.parse().unwrap_or(v);
         crate::pools::num_text(rounded)
     };
-    calls.push(Call { to: tx_to.clone(), data: tx_data.clone(), value: tx_value, gas: None, label: format!("Bridge {human} {from_sym} to about {out_short} {to_sym} on {} (via {})", chain_name(to), q["tool"].as_str().unwrap_or("")) });
+    calls.push(Call { to: tx_to.clone(), data: tx_data.clone(), value: tx_value, gas: None, label: format!("Bridge {human} {from_sym} to about {out_short} {to_sym} on {} (via {})", to_c.name, q["tool"].as_str().unwrap_or("")) });
     let sim = if !balance_ok {
         json!({ "status": "skipped", "reason": format!("The wallet holds less than {human} {from_sym}.") })
-    } else {
+    } else if crate::rpcpool::has_chain(from) {
         flow(http, from, &wallet, &calls).await
+    } else {
+        json!({ "status": "skipped", "reason": format!("Dry run simulation is not configured for {}.", from_c.name) })
     };
     let usd = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).map(|x| js_round(x * 100.0) / 100.0);
     let in_usd = usd(&q["estimate"]["fromAmountUSD"]);
@@ -765,8 +992,8 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let r = json!({
         "chainId": from, "toChainId": to, "wallet": wallet,
         "quote": {
-            "send": format!("{human} {from_sym} on {}", chain_name(from)), "receive": format!("{out} {to_sym}"), "receiveAtLeast": format!("{min} {to_sym}"),
-            "onChain": chain_name(to), "route": q["tool"], "sendUsd": in_usd.map(num), "receiveUsd": out_usd.map(num),
+            "send": format!("{human} {from_sym} on {}", from_c.name), "receive": format!("{out} {to_sym}"), "receiveAtLeast": format!("{min} {to_sym}"),
+            "onChain": to_c.name, "route": q["tool"], "sendUsd": in_usd.map(num), "receiveUsd": out_usd.map(num),
             "feesUsd": num(js_round(fees * 100.0) / 100.0), "gasUsd": num(js_round(gas * 100.0) / 100.0),
             "estimatedSeconds": q["estimate"]["executionDuration"].clone(),
             "eta": match q["estimate"]["executionDuration"].as_f64().unwrap_or(0.0) { d if d < 60.0 => "under a minute once the source transaction confirms".to_string(), d if d < 3600.0 => format!("about {} minutes", (d / 60.0).round()), d => format!("about {} hours", (d / 3600.0).round()) },
@@ -774,7 +1001,7 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
             "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
         },
-        "balanceOk": balance_ok, "balanceIn": units(bal_in, dec), "simulation": sim, "warnings": warnings,
+        "balanceOk": balance_ok, "balanceIn": bal_in.map(|b| units(b, dec)), "simulation": sim, "warnings": warnings,
         "transactions": tx_out(&calls, from, &wallet),
         "notes": [
             "Sign on the source chain; the tokens arrive in the same wallet on the destination chain, usually within the estimated time.",
@@ -782,7 +1009,7 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
-    let title = format!("Send {human} {from_sym} on {} to {} as {to_sym}", chain_name(from), chain_name(to));
+    let title = format!("Send {human} {from_sym} on {} to {} as {to_sym}", from_c.name, to_c.name);
     let sims = last_sim(n, &r["simulation"]);
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
@@ -843,9 +1070,9 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the token, or \"max\" for everything." }
             }, "required": ["chain", "vault", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_bridge", "title": "Swap across chains (ready to sign)",
-            "description": "Sell a token on one chain and receive any token on another chain (e.g. USDC on Base to ETH on Ethereum), through LI.FI's best bridge and DEX route: an exact approval if needed, then the bridge transaction, as ONE signLink, with what arrives (and the minimum), fees, gas, the estimated time and a dry run. Tokens arrive in the same wallet. Use find_token for each token on its own chain first.",
+            "description": "Sell a token on one chain and receive any token on another chain across all ~60 EVM chains LI.FI supports (e.g. Base, Ethereum, Arbitrum, Optimism, Polygon, BNB, Avalanche, Scroll, zkSync, Mantle, Sonic, Berachain, Monad, Ink, Robinhood Chain, etc.): an exact approval if needed, then the bridge transaction, as ONE signLink, with what arrives (and the minimum), fees, gas, the estimated time and a dry run. Tokens arrive in the same wallet.",
             "inputSchema": { "type": "object", "properties": {
-                "fromChain": { "type": "string", "description": "Chain the tokens leave, e.g. \"base\"." }, "toChain": { "type": "string", "description": "Chain they arrive on, e.g. \"ethereum\"." },
+                "fromChain": { "type": "string", "description": "Any LI.FI EVM chain name, key, or chain ID (e.g. \"base\", \"scroll\", \"zksync\", \"5000\")." }, "toChain": { "type": "string", "description": "Any LI.FI EVM chain name, key, or chain ID (e.g. \"ethereum\", \"mantle\", \"sonic\")." },
                 "tokenIn": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on fromChain (\"USDC\"), or the token address there." },
                 "tokenOut": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on toChain (\"USDC\", \"USDG\" on Robinhood Chain), or the token address there." },
                 "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of tokenIn, or \"max\" for the whole balance of a token." },

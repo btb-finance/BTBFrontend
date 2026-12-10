@@ -5,8 +5,12 @@ use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{de::DeserializeOwned, Serialize};
 use std::io::{Read, Write};
 
+pub fn data_dir() -> std::path::PathBuf {
+    std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir())
+}
+
 fn path(name: &str) -> std::path::PathBuf {
-    std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join(format!("btb-{name}.json.gz"))
+    data_dir().join(format!("btb-{name}.json.gz"))
 }
 
 pub fn save<T: Serialize>(name: &str, v: &T) {

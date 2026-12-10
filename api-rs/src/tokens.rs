@@ -28,13 +28,16 @@ fn logos() -> &'static Mutex<HashMap<(i64, String), String>> {
     L.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// The logo address of a token, when the list had one.
+/// Unified token logo lookup: BTB mark, LI.FI cache, then disk-persisted GeckoTerminal/DEX Screener cache.
 pub fn logo(chain: i64, address: &str) -> Option<String> {
     // BTB's own tokens carry the BTB mark.
     if crate::btb::is_btb_family(address) {
         return Some("https://mcp.btb.finance/logo-512.png".to_string());
     }
-    logos().lock().unwrap().get(&(chain, address.to_lowercase())).cloned()
+    if let Some(u) = logos().lock().unwrap().get(&(chain, address.to_lowercase())).cloned() {
+        return Some(u);
+    }
+    crate::poolsync::logo_lookup(chain, address).and_then(|(u, _)| u)
 }
 fn lists() -> &'static Mutex<HashMap<i64, (Instant, List)>> {
     static L: OnceLock<Mutex<HashMap<i64, (Instant, List)>>> = OnceLock::new();
@@ -55,7 +58,9 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
                 }
                 let (Some(a), Some(s), Some(d)) = (t["address"].as_str(), t["symbol"].as_str(), t["decimals"].as_u64()) else { continue };
                 if let Some(l) = t["logoURI"].as_str().filter(|l| l.starts_with("https://")) {
-                    logos().lock().unwrap().insert((chain, a.to_lowercase()), l.to_string());
+                    let al = a.to_lowercase();
+                    logos().lock().unwrap().insert((chain, al.clone()), l.to_string());
+                    crate::poolsync::logo_store(chain, &al, Some(l.to_string()), chrono::Utc::now().timestamp());
                 }
                 out.push(Tok {
                     address: a.to_lowercase(),
@@ -86,6 +91,130 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
         lists().lock().unwrap().insert(chain, (Instant::now(), l.clone()));
     }
     l
+}
+
+/// Unified liquidity-ranked token catalog for a chain: merges LI.FI tokens with our indexed pools,
+/// attaches unified logos + pool `liquidityUsd`, ranks by BTB family -> highest pool liquidity -> priced -> symbol
+/// (so spam tokens sink to the bottom), and returns `(popular, all_tokens)`.
+pub async fn catalog_for_chain(
+    http: &reqwest::Client,
+    snap: Option<&crate::snapshot::Snapshot>,
+    chain_id: i64,
+    popular_limit: usize,
+) -> (Vec<Value>, Vec<Value>) {
+    let list = token_list(http, chain_id).await;
+    let mut tvl_by_addr: HashMap<String, f64> = HashMap::new();
+    if let Some(snap) = snap {
+        for p in &snap.pools {
+            let pid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
+            if pid != Some(chain_id) {
+                continue;
+            }
+            let tvl = p.tvl_usd.filter(|x| x.is_finite() && *x > 0.0).unwrap_or(0.0);
+            if tvl <= 0.0 {
+                continue;
+            }
+            for raw in p.underlying_tokens.iter().flatten() {
+                let al = raw.to_lowercase();
+                if al.len() == 42 && al.starts_with("0x") {
+                    *tvl_by_addr.entry(al).or_insert(0.0) += tvl;
+                }
+            }
+        }
+    }
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::with_capacity(list.len() + 64);
+    let mut toks: Vec<(f64, bool, Value)> = list
+        .iter()
+        .map(|t| {
+            let al = t.address.to_lowercase();
+            let tvl = tvl_by_addr.get(&al).copied().unwrap_or(0.0);
+            seen.insert(al);
+            (
+                tvl,
+                t.price.is_some(),
+                json!({
+                    "symbol": t.symbol,
+                    "name": t.name,
+                    "address": t.address,
+                    "priceUsd": t.price,
+                    "liquidityUsd": (tvl > 0.0).then_some(tvl),
+                    "logo": logo(chain_id, &t.address).map(|_| crate::logos::token_logo_path(chain_id, &t.address)),
+                }),
+            )
+        })
+        .collect();
+    if let Some(snap) = snap {
+        let now = chrono::Utc::now().timestamp();
+        for p in &snap.pools {
+            let pid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
+            if pid != Some(chain_id) {
+                continue;
+            }
+            let Some(addrs) = p.underlying_tokens.as_ref() else { continue };
+            let syms: Vec<&str> = p.pair.split(['-', '/']).map(str::trim).filter(|s| !s.is_empty()).collect();
+            for (i, raw) in addrs.iter().enumerate() {
+                let al = raw.to_lowercase();
+                if al.len() != 42 || !al.starts_with("0x") || !seen.insert(al.clone()) {
+                    continue;
+                }
+                let sym = syms.get(i).copied().filter(|s| !s.is_empty()).unwrap_or("");
+                if sym.is_empty() {
+                    continue;
+                }
+                let plogo = p
+                    .token_logos
+                    .as_ref()
+                    .and_then(|ls| ls.get(i))
+                    .and_then(|v| v.as_ref())
+                    .filter(|u| u.starts_with("https://"))
+                    .cloned();
+                if let Some(ref u) = plogo {
+                    crate::poolsync::logo_store(chain_id, &al, Some(u.clone()), now);
+                }
+                let l = logo(chain_id, &al).or(plogo).map(|_| crate::logos::token_logo_path(chain_id, &al));
+                let tvl = tvl_by_addr.get(&al).copied().unwrap_or(0.0);
+                toks.push((
+                    tvl,
+                    false,
+                    json!({
+                        "symbol": sym,
+                        "name": sym,
+                        "address": al,
+                        "priceUsd": Value::Null,
+                        "liquidityUsd": (tvl > 0.0).then_some(tvl),
+                        "logo": l,
+                    }),
+                ));
+            }
+        }
+    }
+    let key = |v: &Value| v["symbol"].as_str().unwrap_or("").trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let own = |v: &Value| v["address"].as_str().map(crate::btb::is_btb_family).unwrap_or(false);
+    let any_priced = toks.iter().any(|(tvl, priced, _)| *priced && *tvl > 0.0);
+    // Rank: BTB family -> priced tokens with pool liquidity -> other priced tokens -> unpriced pool tokens -> symbol.
+    // On chains without LI.FI prices (e.g. Robinhood), pool liquidity alone drives the ranking.
+    toks.sort_by(|a, b| {
+        let tier = |x: &(f64, bool, Value)| -> u8 {
+            if own(&x.2) { 3 }
+            else if x.1 && x.0 > 0.0 { 2 }
+            else if (!any_priced && x.0 > 0.0) || x.1 { 1 }
+            else { 0 }
+        };
+        tier(b)
+            .cmp(&tier(a))
+            .then_with(|| b.0.total_cmp(&a.0))
+            .then_with(|| key(&a.2).cmp(&key(&b.2)))
+    });
+    let mut pop_syms: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let popular: Vec<Value> = toks
+        .iter()
+        .filter(|(tvl, priced, v)| own(v) || (*tvl > 0.0 && (*priced || !any_priced)))
+        .filter(|(_, _, v)| pop_syms.insert(v["symbol"].as_str().unwrap_or("").to_uppercase()))
+        .take(popular_limit.clamp(1, 100))
+        .map(|(_, _, v)| v.clone())
+        .collect();
+    let tokens: Vec<Value> = toks.into_iter().take(1500).map(|x| x.2).collect();
+    (popular, tokens)
 }
 
 async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {

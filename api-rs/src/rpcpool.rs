@@ -284,6 +284,11 @@ pub fn chains() -> Vec<i64> {
     v
 }
 
+/// Whether the pool has configured RPC nodes for `chain`.
+pub fn has_chain(chain: i64) -> bool {
+    candidates().contains_key(&chain)
+}
+
 /// The pool's current view for debugging (the live ranking test prints it): per chain, nodes in ranked order.
 #[cfg(test)]
 pub fn status() -> Value {
