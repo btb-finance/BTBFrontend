@@ -215,6 +215,9 @@ console.log(d.trailing_yield_pct, d.five_year.years_covered);
       <a class="ep" href="/v1/market/board"><div class="p"><span class="m">GET</span><code>/v1/market/board</code></div><p>Indices, breadth (untraded counted apart), movers and sector tone.</p></a>
       <a class="ep" href="/v1/sectors/board"><div class="p"><span class="m">GET</span><code>/v1/sectors/board</code></div><p>Every sector's median change, P/E and yield, with constituents.</p></a>
       <a class="ep" href="/v1/prices/ENGROH?limit=10"><div class="p"><span class="m">GET</span><code>/v1/prices/{sym}?range=1Y</code></div><p>Daily bars for a named window, with its own high, low and change. <code>limit</code> keeps the latest N.</p></a>
+      <a class="ep" href="/v1/eod/status"><div class="p"><span class="m">GET</span><code>/v1/eod/status</code></div><p>Whether the latest session's official PSX end-of-day file is loaded and final.</p></a>
+      <a class="ep" href="/v1/eod/bulk?scope=scanner&limit=250"><div class="p"><span class="m">GET</span><code>/v1/eod/bulk?scope=scanner&amp;limit=250</code></div><p>Whole-market OHLCV history in one call as parallel arrays. Scopes: <code>scanner</code>, <code>equities</code>, <code>listed</code>.</p></a>
+      <a class="ep" href="/v1/eod/day/2026-12-09?scope=scanner"><div class="p"><span class="m">GET</span><code>/v1/eod/day/{date}?scope=scanner</code></div><p>Every traded symbol's bar for one session with <code>kind</code>, <code>previous_close</code>, <code>change_pct</code> and <code>complete</code>.</p></a>
     </div>
     <div class="group"><h3>Income</h3>
       <a class="ep" href="/v1/dividends/HUBC"><div class="p"><span class="m">GET</span><code>/v1/dividends/{sym}</code></div><p>History by fiscal year, trailing DPS and yield, and the window it covers.</p></a>
@@ -258,13 +261,13 @@ console.log(d.trailing_yield_pct, d.five_year.years_covered);
   <h2>What we will not hide</h2>
   <p class="sub">Each of these is also stated in the responses themselves, so an agent reading the JSON gets the same caveat you do.</p>
   <div class="limits">
-    <div class="limit now"><h4><span class="dot"></span>Daily prices have a gap</h4><p>PSX closed its end-of-day feed on 28 August 2026. Bars resumed in November from company pages, after each close. Indicators say <code>history_gap</code> when they rest on old bars.</p></div>
-    <div class="limit now"><h4><span class="dot"></span>New payouts may be missing</h4><p>PSX's payouts listing has been unreachable since late August 2026. <code>/v1/freshness</code> shows the latest payout we hold; yields after that date understate.</p></div>
+    <div class="limit"><h4><span class="dot"></span>Daily prices come from three sources</h4><p>PSX's EOD feed until 28 August 2026, its daily market summary files from then to 6 November, and summary files plus company pages since. A session missing for one symbol is listed in its <code>history_gap</code>.</p></div>
+    <div class="limit now"><h4><span class="dot"></span>Some payouts may be missing</h4><p>PSX's payouts listing has been unreachable since late August 2026. Since November each payout is recorded on its ex-date from PSX's XD marker; payouts that went ex in between are missing, so trailing yields can understate.</p></div>
     <div class="limit"><h4><span class="dot"></span>Quotes are delayed</h4><p>Read from PSX once per session and labelled <code>delayed</code>. Never live.</p></div>
     <div class="limit"><h4><span class="dot"></span>Dividend history is short</h4><p>It starts in November 2024. Five-year figures count only covered years and report <code>years_covered</code>.</p></div>
     <div class="limit"><h4><span class="dot"></span>Prices are not adjusted</h4><p>A 30% bonus issue leaves a ~23% step in the chart that is not a fall.</p></div>
     <div class="limit"><h4><span class="dot"></span>No balance sheet</h4><p>ROE, price to book and debt to equity are absent for every company: PSX publishes those lines only inside filing PDFs.</p></div>
-    <div class="limit"><h4><span class="dot"></span>No Shariah screen or index history</h4><p>KSE-100 membership and current index levels only.</p></div>
+    <div class="limit"><h4><span class="dot"></span>Shariah screen is incomplete</h4><p>The <code>shariah</code> filter follows KMI All Share membership, which is not fully loaded yet. Index levels and history are available at <code>/v1/indices/{id}</code>.</p></div>
     <div class="limit"><h4><span class="dot"></span>Blank means unknown</h4><p>A null is never a zero, and <code>coverage: "unknown"</code> means we could not reach PSX for that symbol.</p></div>
   </div>
 </section>

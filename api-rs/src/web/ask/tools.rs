@@ -40,6 +40,7 @@ pub(super) async fn model_tools(_app: &App, wallet: bool) -> Vec<Value> {
     let defs = crate::tools::definitions();
     let mut list = to_model_tools(defs, wallet);
     list.push(plan::tool_def());
+    list.push(charts::tool_def());
     list
 }
 

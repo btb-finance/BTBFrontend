@@ -638,13 +638,14 @@ async fn sitemap() -> Response {
         }
     }
     if let Some(s) = scr {
+        static BAD_SITEMAP_SYM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"(?i)(R\d|CPS|PRS|PS|TFC\d*|SUKUK\d*|SC\d+|GB\d+)$|^PK?\d{2}[A-Z]{2,4}\d{6}$|[A-Z]{3,}SC$").unwrap()
+        });
         let rows = if s.at("matches").is_array() { s.at("matches") } else { s.at("data") };
-        let bad = regex::Regex::new(r"(?i)(R1|R2|R3|CPS|PRS)$").ok();
-        let mut syms: Vec<&str> = rows.rows().iter().map(|r| r.at("symbol").st()).filter(|s| !s.is_empty()).collect();
-        syms.retain(|s| bad.as_ref().map(|b| !b.is_match(s)).unwrap_or(true));
         for r in rows.rows() {
             let sy = r.at("symbol").st();
-            if sy.is_empty() || !syms.contains(&sy) {
+            let kind = r.at("instrument_kind").st();
+            if sy.is_empty() || (!kind.is_empty() && !matches!(kind, "ordinary" | "etf" | "gem")) || BAD_SITEMAP_SYM.is_match(sy) {
                 continue;
             }
             urls.push((format!("/stocks/{sy}"), "daily", "0.8"));

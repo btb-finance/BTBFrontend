@@ -33,6 +33,13 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
 - GET /v1/announcements/{SYM} - PSX company filings (source_type "filing", not press)
 - GET /v1/prices/{SYM}?limit=N | ?range=1M|3M|6M|YTD|1Y|5Y|MAX | ?date_from=&date_to=
   daily bars, returned OLDEST FIRST; limit keeps the most recent N sessions
+- GET /v1/eod/status - whether the latest session's official PSX end-of-day file is final
+- GET /v1/eod/day/{YYYY-MM-DD}?scope=scanner|equities|listed - every traded symbol's bar
+  for one session with kind, previous_close, change_pct, complete, and source
+- GET /v1/eod/bulk?scope=scanner|equities|listed&limit=250&complete=true - whole-market
+  OHLCV history in one call as parallel arrays per symbol (up to 1500 bars/symbol, oldest first).
+  scope=scanner covers listed ordinary shares, ETFs, GEM Board, and preference shares while
+  excluding debt/Sukuk/TFCs/T-Bills/rights. Official PSX Rule 19.1(a) carry-forward closes are preserved.
 - GET /v1/stocks/{SYM}/technicals - indicator state labels (never buy/sell calls)
 - GET /v1/stocks/{SYM}/analytics - 5d/20d drawdowns, 30-day liquidity
 - GET /v1/screener - whole-market filter. Params: dividend_yield_min, pe_min,
@@ -57,12 +64,14 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
 
 - Quotes are DELAYED (status "delayed"), read from PSX company pages once per
   session. Never present them as live. "stale" means older than ~3 days.
-- Daily price GAP: PSX closed its end-of-day feed on 2026-08-28; bars resume from
-  November 2026. Indicators built on bars carry history_gap; when
+- Daily prices come from three sources: PSX's EOD feed until 2026-08-28, its daily
+  market summary files from then to 2026-11-06, and summary files plus company pages
+  since. A session missing for one symbol is listed in its history_gap; when
   history_gap.stale is true, trend/momentum are "unknown" and RSI etc. describe
   the last stored bar, not today. Say so rather than calling a stock overbought.
 - Dividends: PSX's payouts listing has been unreachable since late August 2026.
-  Payouts declared after /v1/freshness -> dividends.latest_announcement are
+  Since November 2026 payouts are recorded on their ex-date from PSX's XD marker
+  (amount implied from the reference price). Payouts that went ex in between are
   missing, so trailing yields can understate.
 - Dividend history starts 2024-11-04. Five-year figures divide by years_covered;
   "paid 2 of 2 covered years" is a short record, not an unreliable payer.
@@ -70,7 +79,8 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
   history before ranking by yield.
 - Prices are NOT adjusted for bonus issues or splits (adjusted: false).
 - No balance sheet: ROE, P/B, debt/equity are absent for every company.
-- No Shariah screen and no index history; index levels are current only.
+- Shariah screen is incomplete: shariah=true follows KMI All Share membership, which
+  is not fully loaded. Index levels and history: GET /v1/indices/{id}.
 - P/E uses trailing-12-month EPS (four consecutive quarters, else latest annual
   plus year-to-date change, else latest annual).
 - null = unknown, never zero. coverage "unknown" = PSX unreachable for that symbol.
@@ -81,7 +91,7 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
 ## Pagination and limits
 
 Responses carry total and next_cursor; pass cursor back. limit=1 reads total cheaply.
-Bounded by design: there is no bulk dump. Please keep request rates modest.
+For whole-market EOD OHLCV downloads, use /v1/eod/bulk?scope=scanner&limit=250 instead of looping per symbol. Please keep request rates modest.
 
 ## Not advice
 

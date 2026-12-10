@@ -39,6 +39,7 @@ tower-http = { version = "0.7", features = ["cors", "compression-gzip", "compres
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ab_glyph = "0.2.32"
+qrcode = { version = "0.14", default-features = false }
 
 [lints.cargo]
 unused_dependencies = "warn"

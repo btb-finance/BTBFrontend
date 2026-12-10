@@ -28,6 +28,12 @@ pub fn page_url(token: &str) -> String {
     format!("{}/sign/{token}", base.trim_end_matches('/'))
 }
 
+/// Scannable SVG QR code for a sign link so users on desktop can scan and sign on mobile.
+pub fn qr_url(token: &str) -> String {
+    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into());
+    format!("{}/sign/{token}/qr.svg", base.trim_end_matches('/'))
+}
+
 /// The sealed token in any form of link: .../sign/{token}, ...#{token}, or the token itself.
 pub fn token_of(link: &str) -> &str {
     let l = link.trim();
@@ -105,7 +111,8 @@ pub fn with_solana_sign_link(mut r: Value, title: &str, wallet: &str, label: &st
     if let Some((url, _)) = seal_solana(title, wallet, vec![step]) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
-        r["signLinkNote"] = json!("For a person: give them this link. It opens BTB's sign page, where they connect a Solana wallet (Phantom, Solflare, Backpack), and it builds a fresh transaction when they sign. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you whether it confirmed.");
+        r["signQrUrl"] = json!(qr_url(token_of(&url)));
+        r["signLinkNote"] = json!("For a person: give them this clickable signLink AND show a scannable QR code so they can scan and sign on mobile (render signQrUrl as an image `![Scan to sign](signQrUrl)`, or generate a QR code for signLink if your client blocks external images). It opens BTB's sign page, where they connect a Solana wallet (Phantom, Solflare, Backpack), and it builds a fresh transaction when they sign. Valid 15 minutes, only for this wallet. Afterwards, sign_status with this link tells you whether it confirmed.");
     }
     r
 }
@@ -191,7 +198,8 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
     if let Some((url, _id)) = seal_with_fee(title, chain_id, wallet, steps, fee.as_deref()) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
-        r["signLinkNote"] = json!("For a person: give them this link. It opens BTB's sign page with these steps to sign in their own wallet, in order, each dry run again when it opens. Valid 15 minutes, only for this wallet; a Safe (multisig) can queue it in the Safe and sign later. Afterwards, sign_status with this link tells you what they signed; no need to ask them for hashes.");
+        r["signQrUrl"] = json!(qr_url(token_of(&url)));
+        r["signLinkNote"] = json!("For a person: give them this clickable signLink AND show a scannable QR code so they can scan and sign on mobile (render signQrUrl as an image `![Scan to sign](signQrUrl)`, or generate a QR code for signLink if your client blocks external images). It opens BTB's sign page with these steps to sign in their own wallet, in order, each dry run again when it opens. Valid 15 minutes, only for this wallet; a Safe (multisig) can queue it in the Safe and sign later. Afterwards, sign_status with this link tells you what they signed; no need to ask them for hashes.");
     }
     r
 }

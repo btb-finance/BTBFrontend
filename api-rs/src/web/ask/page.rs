@@ -27,20 +27,20 @@ fn svg(d: &str) -> String {
 pub async fn page(State(_app): State<App>) -> Response {
     let mut pg = Page::new("Ask", "ask", None);
     pg.extra_js = Some(js());
-    let sug = |icon: &str, q: &str| format!(r#"<button type="button" data-q="{}">{}{}</button>"#, esc(q), svg(icon), esc(q));
+    let sug = |icon: &str, title: &str, sub: &str, q: &str| {
+        format!(r#"<button type="button" data-q="{}">{}<span><b>{}</b><small>{}</small></span></button>"#, esc(q), svg(icon), esc(title), esc(sub))
+    };
     let suggestions = [
-        sug(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#, "Best pool for $1,000 of USDC on Base"),
-        sug(r#"<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>"#, "Compare LP range widths for WETH USDC on Base"),
-        sug(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#, "Is this token safe to buy?"),
-        sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "What do my positions earn?"),
-        sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Swap 10 USDC to ETH on Base"),
-        sug(r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#, "Where can I earn the most on USDC?"),
+        sug(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#, "Top USDC pool", "Best pool for $1,000 on Base", "Best pool for $1,000 of USDC on Base"),
+        sug(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#, "Check a token", "Safety, taxes & liquidity", "Is this token safe to buy?"),
+        sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "My positions", "What my LPs & loans earn", "What do my positions earn?"),
+        sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Swap or earn", "Best USDC route & yield", "Where can I earn the most on USDC?"),
     ].join("");
     let mic20 = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#).replace(r#"width="18" height="18""#, r#"width="22" height="22""#);
     let send = svg(r#"<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>"#);
     let mic = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#);
     let body = format!(
-        r#"<style>{}</style><aside class="aside" id="ask-side" aria-label="Your chats"><div class="ash"><b>Chats</b><button type="button" id="side-new">New chat</button></div><div class="asl" id="side-list"></div></aside><div class="ask home" id="ask"><div class="top"><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share</button></div></div>
+        r#"<style>{}</style><aside class="aside" id="ask-side" aria-label="Your chats"><div class="ash"><b>Chats</b><button type="button" id="side-new">New chat</button></div><div class="asl" id="side-list"></div></aside><div class="ask home" id="ask"><div class="top"><button type="button" class="exit" id="ask-exit" aria-label="Back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Back</button><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share</button></div></div>
 <div class="abody" id="ask-body"><div class="hero"><h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p><div class="sug" id="ask-sug">{suggestions}</div></div>
 <div class="msgs" id="ask-msgs"></div></div>
 <div class="inp"><form class="comp" id="ask-form"><textarea id="ask-in" rows="1" placeholder="Ask about pools, swaps, tokens" autocomplete="off"></textarea>
@@ -48,7 +48,7 @@ pub async fn page(State(_app): State<App>) -> Response {
 <div class="cmenu" id="ask-menu" hidden role="menu"><button type="button" data-a="new">New chat</button><button type="button" data-a="hist" hidden>History</button><button type="button" data-a="share" hidden>Share chat</button><button type="button" data-a="wallet">Connect a wallet</button></div>
 <button type="button" class="chip" id="chip-plan" aria-pressed="false" title="Show a plan first for bigger jobs">{}<span>Plan</span></button>
 <button type="button" class="chip on" id="chip-wallet" aria-pressed="true" title="Let the agent use your connected wallet">{}<span>My wallet</span></button>
-<label class="mdl">{}<select id="ask-model" aria-label="Model"></select></label><span class="sp"></span>
+<input type="hidden" id="ask-model" value=""><button type="button" class="mdl" id="ask-mdl-btn" aria-haspopup="listbox" aria-expanded="false">{}<span id="ask-mdl-lbl">Auto</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="mmenu" id="ask-mdl-menu" hidden role="listbox" aria-label="Model"></div><span class="sp"></span>
 <span class="ring" id="ask-ring" title="How much of the model's memory this chat has used"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle class="b" cx="11" cy="11" r="8"/><circle class="v" cx="11" cy="11" r="8"/></svg><b>0%</b></span>
 <button type="button" class="cmic" id="ask-mic" aria-label="Dictate">{mic}</button><button type="submit" class="csend" id="ask-go" aria-label="Send"></button></div><div class="vbar" id="ask-vbar" hidden><button type="button" class="vmic" id="vox-stop" aria-label="Stop listening">{mic20}</button><div class="vtxt"><b>Listening...</b><span id="vox-time">0:00</span></div><div class="vwave" id="vox-wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><button type="button" class="vx" id="vox-cancel" aria-label="Cancel">&times;</button><button type="button" class="vsend" id="vox-send" aria-label="Send">{send}</button></div></form></div>
 <div class="note3" id="ask-note"></div></div>

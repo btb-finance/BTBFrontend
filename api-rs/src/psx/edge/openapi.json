@@ -1220,6 +1220,140 @@
         ]
       }
     },
+    "/v1/eod/status": {
+      "get": {
+        "operationId": "get_eod_status",
+        "summary": "Check whether the latest PSX session's official end-of-day closing file is loaded and final.",
+        "responses": {
+          "200": {
+            "description": "session finality status and bar counts"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/eod/day/{date}": {
+      "get": {
+        "operationId": "get_eod_day",
+        "summary": "Every traded symbol's EOD OHLCV bar for one session with kind, previous_close, change_pct, and complete flag.",
+        "parameters": [
+          {
+            "name": "date",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "date"
+            },
+            "example": "2026-12-09"
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Universe filter: scanner (ordinary, ETFs, GEM Board, preference — excludes debt/Sukuk/TFCs/rights), equities (ordinary only), or listed (default, all listed instruments).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "listed",
+                "equities",
+                "scanner",
+                "tradeable"
+              ],
+              "default": "listed"
+            },
+            "example": "scanner"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "all traded bars for the session"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
+    "/v1/eod/bulk": {
+      "get": {
+        "operationId": "get_eod_bulk",
+        "summary": "Whole-market EOD OHLCV history in one call as parallel arrays per symbol (oldest first). Preserves official PSX Rule 19.1(a) carry-forward closes.",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Universe filter: scanner (ordinary, ETFs, GEM Board, preference — excludes debt/Sukuk/TFCs/rights), equities (ordinary only), or listed (default, all listed instruments).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "listed",
+                "equities",
+                "scanner",
+                "tradeable"
+              ],
+              "default": "listed"
+            },
+            "example": "scanner"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Candles per symbol (1–1500, default 250).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1500,
+              "default": 250
+            },
+            "example": 250
+          },
+          {
+            "name": "complete",
+            "in": "query",
+            "description": "When true (default), skips incomplete OHLCV rows and reaches further back to fill limit complete candles. Pass false for raw stored rows.",
+            "schema": {
+              "type": "boolean",
+              "default": true
+            }
+          },
+          {
+            "name": "symbols",
+            "in": "query",
+            "description": "Optional comma-separated ticker list (overrides scope).",
+            "schema": {
+              "type": "string"
+            },
+            "example": "OGDC,LUCK,MEBL"
+          },
+          {
+            "name": "date_from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "date_to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "parallel OHLCV arrays keyed by symbol"
+          }
+        },
+        "tags": [
+          "market"
+        ]
+      }
+    },
     "/v1/prices": {
       "get": {
         "operationId": "get_bulk_prices",

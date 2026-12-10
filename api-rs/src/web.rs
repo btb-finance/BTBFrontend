@@ -57,6 +57,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/docs", get(docs_page::docs))
         .route("/sign", get(|| async { page_only(sign_redirect()) }))
         .route("/sign/{token}", get(sign))
+        .route("/sign/{token}/qr.svg", get(sign_qr))
         // Links from the first version: sign links keep working, the old app pages go to the data pages.
         .route("/s", get(|| async { page_only(sign_redirect()) }))
         .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect(&format!("/sign/{t}")) }))
@@ -421,7 +422,7 @@ footer a{color:var(--soft)}
 .cards h3 a{color:var(--text)}
 .ico{width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:rgba(110,168,255,.12);color:var(--blue);font-family:"JetBrains Mono",monospace;font-weight:700;font-size:13px}
 .tag{display:inline-block;font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--soft);background:var(--bg2);border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:0 4px 4px 0}
-pre.code{margin:0;background:#07090D;border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-size:12.5px;color:#C9D1DA;white-space:pre}
+pre.code{margin:0;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:16px;overflow-x:auto;font-size:12.5px;color:var(--text);white-space:pre}
 .plans{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:16px 0}
 .plans>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px 20px;display:flex;flex-direction:column;gap:12px}
 .plans .price{font-family:"JetBrains Mono",monospace;font-size:24px;font-weight:600}
@@ -529,8 +530,7 @@ pre.code{padding-right:78px}
 .cta .ctalogo{width:176px;height:176px;margin:0 auto 14px;display:block;border-radius:50%;object-fit:cover;mix-blend-mode:lighten;-webkit-mask-image:radial-gradient(circle,#000 54%,transparent 74%);mask-image:radial-gradient(circle,#000 54%,transparent 74%);filter:drop-shadow(0 14px 36px rgba(124,155,255,.28))}
 .bcard .art3d{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-top:auto;display:block;border:1px solid rgba(255,255,255,.07);box-shadow:0 16px 40px rgba(0,0,0,.35)}
 /* ---- Rewritten Home Page (.hm-*) ---- */
-.hm-wrap{display:flex;flex-direction:column;gap:84px;padding:12px 0 40px}
-.hm-eyebrow{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;font-family:"JetBrains Mono",monospace;font-size:11.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--gold);background:rgba(124,155,255,.09);border:1px solid rgba(124,155,255,.24);border-radius:999px;padding:6px 14px}
+.hm-wrap{display:flex;flex-direction:column;gap:84px;padding:12px 0 40px;overflow-x:clip}
 .hm-head{display:flex;flex-direction:column;gap:12px;max-width:760px;margin-bottom:28px}
 .hm-head h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(30px,3.4vw,44px);line-height:1.06;letter-spacing:-.03em;margin:0;color:var(--text)}
 .hm-head p{font-size:16.5px;line-height:1.6;color:var(--soft);margin:0}
@@ -554,7 +554,7 @@ pre.code{padding-right:78px}
 .hm-tab.on{background:var(--card2);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.3)}
 .hm-termstatus{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--green);font-family:"JetBrains Mono",monospace}
 .hm-jsonpane{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-height:368px;justify-content:space-between}
-.hm-jsonpane pre{margin:0;background:#080A0E;border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:12.5px;line-height:1.55;color:#D4DCE8;overflow-x:auto}
+.hm-jsonpane pre{margin:0;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:12.5px;line-height:1.55;color:var(--text);overflow-x:auto}
 .hm-jsonmeta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);font-family:"JetBrains Mono",monospace}
 .hm-jsonmeta b{color:var(--green);font-weight:600}
 .hm-telem{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:-44px}
@@ -606,14 +606,65 @@ pre.code{padding-right:78px}
 .hm-faqcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 24px}
 .hm-faqcard h3{font-size:16px;font-weight:600;margin:0 0 8px;color:var(--text)}
 .hm-faqcard p{font-size:14px;line-height:1.6;color:var(--soft);margin:0}
-html[data-theme=light] .hm-hero::before{opacity:.14}
-html[data-theme=light] .hm-term{background:rgba(255,255,255,.92);box-shadow:0 20px 60px rgba(20,23,28,.12)}
-html[data-theme=light] .hm-termbar{background:rgba(242,244,247,.9)}
-html[data-theme=light] .hm-endbar{background:rgba(255,255,255,.9)}
+html[data-theme=light] .hm-hero::before{display:none}
+html[data-theme=light] .hm-term{background:var(--card);border-color:var(--line);box-shadow:0 8px 24px rgba(20,23,28,.07)}
+html[data-theme=light] .hm-termbar{background:var(--bg2)}
+html[data-theme=light] .hm-endbar{background:var(--card)}
 html[data-theme=light] .hm-tcard{background:var(--card)}
-html[data-theme=light] .hm-hero h1 em{background:none;color:var(--gold)}
-@media (max-width:1020px){.hm-hero,.hm-stack-grid,.hm-pillars,.hm-live-grid,.hm-conn-grid{grid-template-columns:minmax(0,1fr)}.hm-telem{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-24px}.hm-matrix{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:640px){.hm-wrap{gap:56px}.hm-telem,.hm-matrix,.hm-faqgrid,.hm-potgrid{grid-template-columns:minmax(0,1fr)}.hm-brow{grid-template-columns:96px minmax(0,1fr) 64px}.hm-crow{grid-template-columns:minmax(0,1fr)}}
+html[data-theme=light] .hm-pcard img,html[data-theme=light] .hm-artcard img{border-color:var(--line);box-shadow:0 6px 20px rgba(20,23,28,.08)}
+html[data-theme=light] .cta{background:var(--card);border:1px solid var(--line);box-shadow:none}
+html[data-theme=light] .cta h2{color:var(--text);text-shadow:none}
+html[data-theme=light] .cta p{color:var(--soft)!important}
+html[data-theme=light] .cta .btn.go{background:var(--text);color:var(--bg)}
+html[data-theme=light] .cta .btn:not(.go){background:var(--bg2);color:var(--text);border-color:var(--line2)}
+html[data-theme=light] .cta .btn:not(.go):hover{background:var(--card2);border-color:var(--line2)}
+@media (max-width:1020px){.hm-hero,.hm-stack-grid,.hm-pillars,.hm-live-grid,.hm-conn-grid{grid-template-columns:minmax(0,1fr)}.hm-telem{grid-template-columns:repeat(2,minmax(0,1fr));margin-top:-16px}.hm-matrix{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){
+  .hm-wrap{gap:36px;padding:0 0 24px}
+  .hm-hero{padding:8px 0 0;gap:14px}
+  .hm-hero::before{inset:-8px 0 0 0;opacity:.22}
+  .hm-hero-l{gap:10px}
+  .hm-hero h1{font-size:26px;line-height:1.08;letter-spacing:-.025em}
+  .hm-sub{font-size:13.5px;line-height:1.48}
+  .hm-ctas{gap:8px}
+  .hm-ctas .btn{flex:1 1 110px;height:36px;min-height:36px;padding:0 12px;font-size:13px;justify-content:center}
+  .hm-endbar{padding:6px 8px;gap:6px;border-radius:10px}
+  .hm-endbar code{min-width:0;font-size:11.5px}
+  .hm-endbar button{height:28px;min-height:28px;padding:0 10px;font-size:11.5px}
+  .hm-term{border-radius:16px}
+  .hm-termbar{flex-wrap:wrap;padding:10px 12px;gap:6px}
+  .hm-termstatus{margin-left:0;font-size:11px}
+  .hm-jsonpane{padding:12px;min-height:0;gap:10px}
+  .hm-jsonpane pre{padding:10px 12px;font-size:11.5px;line-height:1.5}
+  .hm-jsonmeta{font-size:11px}
+  .hm-head{margin-bottom:18px;gap:8px}
+  .hm-head h2{font-size:25px;line-height:1.1}
+  .hm-head p{font-size:14.5px;line-height:1.55}
+  .hm-telem{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:-12px}
+  .hm-tcard{padding:14px;border-radius:14px}
+  .hm-tcard b{font-size:20px}
+  .hm-tcard span{font-size:12.5px}
+  .hm-tcard small{font-size:11px}
+  .hm-compare,.hm-artcard,.hm-pcard,.hm-lcard{padding:18px 16px;border-radius:16px;gap:14px}
+  .hm-pcard h3{font-size:22px}
+  .hm-pcard p{font-size:14px}
+  .hm-lcard h3{font-size:20px}
+  .hm-crow{grid-template-columns:minmax(0,1fr);gap:8px;padding:12px}
+  .hm-cbadge{justify-self:start}
+  .hm-artcap{flex-wrap:wrap;gap:4px 12px;font-size:11.5px}
+  .hm-brow{grid-template-columns:84px minmax(0,1fr) 56px;gap:8px;font-size:12.5px}
+  .hm-brow .val{font-size:12px}
+  .hm-potgrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .hm-potbox{padding:12px;border-radius:12px}
+  .hm-potbox .v{font-size:18px}
+  .hm-wkchart{height:104px;gap:5px;padding:12px 8px 8px}
+  .hm-wkcol span{font-size:9.5px}
+  .hm-matrix,.hm-faqgrid{grid-template-columns:minmax(0,1fr);gap:12px}
+  .hm-mcard,.hm-faqcard{padding:16px;border-radius:14px}
+  .hm-mcard h3{font-size:16.5px}
+  .hm-faqcard h3{font-size:15px}
+  .cta h2{font-size:24px;margin-bottom:14px}
+}
 /* ---- Redesigned Pricing Page (.pr-*) ---- */
 .pr-wrap{display:flex;flex-direction:column;gap:64px;padding:32px 0 40px}
 .pr-hero{display:flex;flex-direction:column;gap:14px;max-width:780px}
@@ -659,53 +710,79 @@ html[data-theme=light] .pr-hero h1 em{background:none;color:var(--gold)}
 html[data-theme=light] .pr-card.hot{background:var(--card);box-shadow:0 16px 40px rgba(20,23,28,.1)}
 html[data-theme=light] .pr-ecard.btb{background:var(--card)}
 @media (max-width:1100px){.pr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-bands{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:720px){.pr-grid,.pr-econ,.pr-bands{grid-template-columns:minmax(0,1fr)}}
-/* ---- Redesigned Interactive Playground (/try, .tr-*) ---- */
-.tr-wrap{display:flex;flex-direction:column;gap:20px;padding:24px 0 40px}
-.tr-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:14px}
-.tr-top h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(28px,3.2vw,40px);line-height:1.08;letter-spacing:-.03em;margin:8px 0 4px}
-.tr-top p{margin:0;color:var(--soft);font-size:15px}
-.tr-presets{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.tr-presets .lbl{font-size:12px;color:var(--mute);font-weight:600;margin-right:4px}
-.tr-preset{height:32px;padding:0 12px;border-radius:999px;font-size:12.5px;font-weight:500;background:var(--card);border:1px solid var(--line2);color:var(--soft);cursor:pointer}
-.tr-preset:hover{border-color:var(--gold);color:var(--text);background:var(--card2)}
-.tr-shell{display:grid;grid-template-columns:280px minmax(0,1fr);gap:16px;align-items:start}
-.tr-side{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px;display:flex;flex-direction:column;gap:10px;position:sticky;top:76px;max-height:calc(100vh - 104px)}
-.tr-search{width:100%;height:38px;border-radius:10px;background:var(--bg2);border:1px solid var(--line2);color:var(--text);padding:0 12px;font-size:13px}
-.tr-list{overflow-y:auto;display:flex;flex-direction:column;gap:4px;padding-right:2px}
-.tr-item{width:100%;height:auto;padding:9px 11px;border-radius:10px;border:1px solid transparent;background:transparent;color:var(--soft);display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;cursor:pointer;font-size:12.5px}
-.tr-item:hover{background:var(--bg2);color:var(--text);transform:none;border-color:var(--line)}
-.tr-item.on{background:rgba(124,155,255,.12);border-color:rgba(124,155,255,.38);color:var(--text)}
-.tr-item .tn{font-family:"JetBrains Mono",monospace;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media (max-width:720px){
+  .pr-wrap{gap:36px;padding:16px 0 28px}
+  .pr-hero h1{font-size:29px;line-height:1.08}
+  .pr-hero p{font-size:15px}
+  .pr-grid,.pr-econ,.pr-bands{grid-template-columns:minmax(0,1fr);gap:12px}
+  .pr-card,.pr-ecard{padding:20px 16px;border-radius:16px;gap:12px}
+  .pr-desc{min-height:0}
+  .pr-price b{font-size:26px}
+  .pr-ecard h3{font-size:19px;flex-wrap:wrap;gap:6px}
+  .pr-erow{font-size:13px;gap:8px}
+  .pr-band{padding:14px;border-radius:14px}
+  .pr-bandhead b{font-size:18px}
+}
+/* ---- Playground (/try, .tr-*) ---- */
+.tr-wrap{display:flex;flex-direction:column;gap:14px;padding:16px 0 32px}
+.tr-top{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:8px 16px}
+.tr-top h1{font-size:24px;line-height:1.15;margin:0}
+.tr-top p{margin:0;color:var(--soft);font-size:14px}
+.tr-presets{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tr-preset{height:32px;padding:0 11px;border-radius:8px;font-size:12.5px;background:var(--card);border:1px solid var(--line);color:var(--soft);cursor:pointer}
+.tr-preset:hover{border-color:var(--line2);color:var(--text);background:var(--card2)}
+.tr-mobpick{display:none}
+.tr-mobpick select{width:100%}
+.tr-shell{display:grid;grid-template-columns:250px minmax(0,1fr);gap:14px;align-items:start}
+.tr-side{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;position:sticky;top:76px;max-height:calc(100vh - 104px)}
+.tr-search{width:100%;height:36px;border-radius:8px;background:var(--bg2);border:1px solid var(--line);color:var(--text);padding:0 10px;font-size:13px}
+.tr-list{overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.tr-item{width:100%;height:auto;padding:7px 9px;border-radius:8px;border:1px solid transparent;background:transparent;color:var(--soft);display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;cursor:pointer;font-size:12.5px}
+.tr-item:hover{background:var(--bg2);color:var(--text);transform:none}
+.tr-item.on{background:var(--card2);border-color:var(--line2);color:var(--text)}
+.tr-item .tn{font-family:"JetBrains Mono",monospace;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tr-item .tp{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--mute);flex:none}
-.tr-item.on .tp{color:var(--gold)}
-.tr-main{display:flex;flex-direction:column;gap:16px;min-width:0}
-.tr-panel{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden}
-.tr-phead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.35)}
-.tr-title{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
-.tr-title code{font-size:18px;font-weight:700;color:var(--text)}
-.tr-desc{padding:12px 20px 0;font-size:14px;color:var(--soft);line-height:1.55;margin:0}
-.tr-body{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
-.tr-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px}
-.tr-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.tr-fld{display:flex;flex-direction:column;gap:5px}
+.tr-main{display:flex;flex-direction:column;gap:14px;min-width:0}
+.tr-panel{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.tr-phead{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 12px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.tr-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-width:0}
+.tr-title code{font-size:15px;font-weight:600;color:var(--text);overflow-wrap:anywhere}
+.tr-desc{padding:10px 16px 0;font-size:13.5px;color:var(--soft);line-height:1.5;margin:0}
+.tr-body{padding:14px 16px;display:flex;flex-direction:column;gap:12px}
+.tr-bar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px}
+.tr-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.tr-fld{display:flex;flex-direction:column;gap:4px;min-width:0}
 .tr-fld label{font-size:12.5px;font-weight:600;color:var(--text);display:flex;align-items:center;gap:6px}
 .tr-fld label em{font-style:normal;color:var(--red);font-size:11px}
 .tr-fld label span{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--mute);font-weight:400;margin-left:auto}
 .tr-fld small{font-size:11.5px;color:var(--mute);line-height:1.35}
-.tr-jsonin{width:100%;min-height:132px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.55;background:#080A0E;border:1px solid var(--line2);border-radius:12px;color:#DCE4F0;padding:14px;resize:vertical}
-.tr-runrow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
-.tr-keyin{flex:1 1 200px;max-width:300px;height:38px;font-family:"JetBrains Mono",monospace;font-size:12px}
-.tr-meta{display:flex;flex-wrap:wrap;gap:10px;align-items:center;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--mute)}
-.tr-status{padding:3px 9px;border-radius:999px;font-weight:600;font-size:11.5px}
-.tr-status.ok{color:var(--green);background:rgba(91,199,158,.12);border:1px solid rgba(91,199,158,.3)}
-.tr-status.err{color:var(--red);background:rgba(229,130,106,.12);border:1px solid rgba(229,130,106,.3)}
-.tr-out{margin:0;background:#080A0E;padding:18px 20px;font-family:"JetBrains Mono",monospace;font-size:12.5px;line-height:1.58;color:#DCE4F0;overflow:auto;max-height:560px;white-space:pre}
-.tr-out .jk{color:#8FA9FF}.tr-out .js{color:#7AD9B3}.tr-out .jn{color:#F2B880}.tr-out .jb{color:#F08C7D}
-.tr-empty{padding:44px 20px;text-align:center;color:var(--mute);font-size:14px}
-html[data-theme=light] .tr-phead{background:var(--bg2)}
-html[data-theme=light] .tr-jsonin,html[data-theme=light] .tr-out{background:#12151C;color:#E6EDF5}
-@media (max-width:960px){.tr-shell{grid-template-columns:minmax(0,1fr)}.tr-side{position:static;max-height:260px}.tr-fields{grid-template-columns:minmax(0,1fr)}}
+.tr-jsonin{width:100%;min-height:120px;font-family:"JetBrains Mono",monospace;font-size:13px;line-height:1.5;background:var(--bg2);border:1px solid var(--line);border-radius:8px;color:var(--text);padding:12px;resize:vertical}
+.tr-runrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tr-keyin{flex:1 1 180px;max-width:280px;height:38px;font-family:"JetBrains Mono",monospace;font-size:12px}
+.tr-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--mute)}
+.tr-status{padding:2px 8px;border-radius:6px;font-weight:600;font-size:11.5px}
+.tr-status.ok{color:var(--green);background:rgba(91,199,158,.12)}
+.tr-status.err{color:var(--red);background:rgba(229,130,106,.12)}
+.tr-out{margin:0;background:var(--bg2);padding:14px 16px;font-family:"JetBrains Mono",monospace;font-size:12px;line-height:1.55;color:var(--text);overflow:auto;max-height:520px;white-space:pre}
+.tr-out .jk{color:var(--gold)}.tr-out .js{color:var(--green)}.tr-out .jn{color:var(--text)}.tr-out .jb{color:var(--red)}
+.tr-empty{padding:28px 16px;text-align:center;color:var(--mute);font-size:13.5px}
+@media (max-width:960px){
+  .tr-shell{grid-template-columns:minmax(0,1fr)}
+  .tr-side{display:none}
+  .tr-mobpick{display:block}
+  .tr-fields{grid-template-columns:minmax(0,1fr)}
+}
+@media (max-width:640px){
+  .tr-wrap{gap:10px;padding:8px 0 24px}
+  .tr-top h1{font-size:21px}
+  .tr-presets{flex-wrap:nowrap;overflow-x:auto;padding-bottom:2px;-webkit-overflow-scrolling:touch}
+  .tr-preset{flex:0 0 auto}
+  .tr-phead,.tr-body{padding:12px}
+  .tr-desc{padding:8px 12px 0;font-size:13px}
+  .tr-runrow .btn.go{flex:1 1 100%;width:100%}
+  .tr-keyin{flex:1 1 100%;max-width:none}
+  .tr-out{padding:12px;font-size:11.5px;max-height:360px}
+}
 /* ---- Redesigned Data Catalog (/data, .dt-*) ---- */
 .dt-wrap{display:flex;flex-direction:column;gap:48px;padding:32px 0 40px}
 .dt-hero{display:flex;flex-direction:column;gap:14px;max-width:820px}
@@ -741,7 +818,28 @@ html[data-theme=light] .tr-jsonin,html[data-theme=light] .tr-out{background:#121
 html[data-theme=light] .dt-hero h1 em{background:none;color:var(--gold)}
 html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(--bg2)}
 @media (max-width:1040px){.dt-stats{grid-template-columns:repeat(3,minmax(0,1fr))}.dt-grid{grid-template-columns:minmax(0,1fr)}.dt-left{border-right:0;border-bottom:1px solid var(--line)}}
-@media (max-width:640px){.dt-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.dt-head,.dt-left,.dt-right{padding:18px 16px}}
+@media (max-width:640px){
+  .dt-wrap{gap:28px;padding:16px 0 28px}
+  .dt-hero h1{font-size:29px;line-height:1.08}
+  .dt-hero p{font-size:14.5px}
+  .dt-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .dt-stat{padding:14px;border-radius:14px}
+  .dt-stat b{font-size:20px}
+  .dt-nav{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px;-webkit-overflow-scrolling:touch}
+  .dt-pill{flex:0 0 auto;padding:7px 12px;font-size:12.5px}
+  .dt-card{border-radius:16px}
+  .dt-head,.dt-left,.dt-right{padding:16px 14px}
+  .dt-head h2{font-size:20px}
+  .dt-tbl,.dt-tbl tbody{display:block;width:100%}
+  .dt-tbl thead{display:none}
+  .dt-tbl tr{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:10px 0;border-bottom:1px solid var(--line)}
+  .dt-tbl tr:last-child{border-bottom:0}
+  .dt-tbl td{padding:0;border:0;font-size:12.5px}
+  .dt-tbl td:nth-child(1){flex:1 1 100%;font-weight:600}
+  .dt-tbl td:nth-child(2){flex:1 1 100%;overflow-wrap:anywhere}
+  .dt-tbl td:nth-child(3){margin-right:auto}
+  .dt-tbl td:nth-child(4){margin-left:auto}
+}
 /* ---- Redesigned Account Console (/account, .ac-*) ---- */
 .ac-wrap{display:flex;flex-direction:column;gap:28px;padding:32px 0 48px}
 .ac-gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:stretch}
@@ -784,7 +882,22 @@ html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(
 .ac-cost.paid{color:var(--text);background:var(--bg2);border:1px solid var(--line2)}
 html[data-theme=light] .ac-chead{background:var(--bg2)}
 @media (max-width:960px){.ac-gate,.ac-grid{grid-template-columns:minmax(0,1fr)}.ac-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:560px){.ac-kpis{grid-template-columns:minmax(0,1fr)}.ac-gcard{padding:24px 20px}}
+@media (max-width:640px){
+  .ac-wrap{gap:18px;padding:16px 0 28px}
+  .ac-gcard{padding:20px 16px;border-radius:16px;gap:14px}
+  .ac-gcard h1{font-size:27px;line-height:1.08}
+  .ac-gcard p{font-size:14.5px}
+  .ac-head h1{font-size:25px}
+  .ac-walpill{max-width:100%;flex-wrap:wrap;border-radius:14px;padding:8px 10px;gap:6px 8px;font-size:12px}
+  .ac-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .ac-kpi{padding:14px;border-radius:14px}
+  .ac-kpi .v{font-size:20px}
+  .ac-card{border-radius:16px}
+  .ac-chead{flex-wrap:wrap;padding:14px 16px;gap:8px}
+  .ac-chead h2{font-size:17px}
+  .ac-cbody{padding:16px;gap:12px}
+  .ac-formrow label,.ac-formrow button,.ac-formrow .btn{flex:1 1 100%;width:100%}
+}
 .cta h2{font-size:34px;margin-bottom:18px;color:#ECEFF4;text-shadow:0 2px 24px rgba(0,0,0,.6)}
 .cta .btn.go{background:#ECEFF4;color:#0B0C0F}
 .cta .btn:not(.go){background:rgba(19,21,25,.72);color:#ECEFF4;border-color:rgba(255,255,255,.18);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
@@ -813,7 +926,7 @@ header .hbar .nw+.hb{margin-left:0}
 .hsr{margin-top:6px;max-height:min(60vh,520px);overflow:auto}.hsr[hidden]{display:none}
 .hsr a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--text)}.hsr a:hover,.hsr a.on{background:var(--card)}.hsr .hl{min-width:0;flex:1}.hsr .hl b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hl i{display:block;font-style:normal;color:var(--mute);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hr{text-align:right;flex:none}.hsr .hr b{display:block;font-size:14px}.hsr .hr i{display:block;font-style:normal;color:var(--mute);font-size:12px}.hsr .hm{padding:12px;color:var(--mute);font-size:14px}.hsr .hmore{justify-content:center;color:var(--soft);font-weight:600}
 .hsr .tl2{position:relative;width:26px;height:26px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--card2)}.hsr .tl2+.tl2{margin-left:-10px}.hsr .tl2 em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.hsr .tl2 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}.hsr .pl2{display:inline-flex;flex:none}
-@media (max-width:640px){.hsp{top:58px;right:8px}}
+@media (max-width:640px){.hsp{top:48px;right:8px}}
 /* No dead space under the content: a slim footer, one line of links. */
 footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!important;gap:4px 20px!important;font-size:12.5px}
 @media (max-width:1000px){footer{margin-top:16px!important;padding-top:8px!important;padding-bottom:8px!important;gap:2px 16px!important}footer>span{display:none}footer a{display:inline-flex;align-items:center;min-height:28px}}
@@ -826,7 +939,7 @@ footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!
 @keyframes drin{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}@keyframes drfade{from{opacity:0}to{opacity:1}}
 @media (max-width:640px){.drp{inset:0;width:100%;border-radius:0;border:0}}
 html.embed header,html.embed nav.tabbar,html.embed footer{display:none!important}html.embed .shell{padding-left:0!important;min-height:0}html.embed body{padding-bottom:0!important}html.embed main{padding-top:24px;padding-bottom:24px;max-width:none}
-@media (max-width:640px){header{flex-wrap:nowrap!important;gap:8px!important;padding-left:12px!important;padding-right:12px!important}header .sp{flex:1 1 0!important;min-width:0}header .hbar{height:38px!important}header .hbar .hb{min-width:34px!important;width:34px;height:34px!important;padding:0!important}header .nw{height:38px!important;padding:0 12px!important;font-size:14px!important;gap:0!important}header .nw::before{display:none!important}header .wal{height:38px!important;padding:3px!important;gap:0!important}header .wal svg{display:none}header .wal .av{width:30px!important;height:30px!important}header .wal.off{padding:0 14px!important}}
+@media (max-width:640px){header{flex-wrap:nowrap!important;min-height:44px!important;height:44px!important;gap:6px!important;padding:4px 10px!important}header a{min-height:0!important}header .hlogo{width:28px!important;height:28px!important;margin-right:2px!important}header .sp{flex:1 1 0!important;min-width:0}header .hbar{height:32px!important}header .hbar .hb{min-width:28px!important;width:28px!important;height:28px!important;min-height:28px!important;padding:0!important}header .nw{height:32px!important;min-height:32px!important;padding:0 10px!important;font-size:13px!important;gap:0!important}header .nw::before{display:none!important}header .wal{height:32px!important;min-height:32px!important;padding:2px!important;gap:0!important}header .wal svg{display:none}header .wal .av{width:26px!important;height:26px!important;font-size:12px!important}header .wal.off{padding:0 11px!important;font-size:12.5px!important}}
 /* Sidebar: brand row with the collapse button, collapsible groups with chevrons, a profile card at the bottom. */
 @media (min-width:1001px){
 header .hlogo{display:none!important}header nav{padding-top:16px!important;gap:0;scrollbar-width:thin}
@@ -1122,6 +1235,48 @@ async fn root_get(State(app): State<App>, h: HeaderMap) -> Response {
 fn sign_redirect() -> String {
     let pg = Page::new("Sign", "", None);
     pg.render(r#"<section class="bar"><h1>Opening...</h1><span class="muted">If nothing happens, this link has nothing to sign in it. Ask whoever sent it for a new one.</span></section><script>if(location.hash.length>1)location.replace('/sign/'+location.hash.slice(1))</script>"#)
+}
+
+/// GET /sign/{token}/qr.svg: scannable SVG QR code for a valid sign link (so users can scan & sign on mobile).
+async fn sign_qr(Path(token): Path<String>, h: HeaderMap) -> Response {
+    if !matches!(crate::signlink::open(&token), crate::signlink::Opened::Ok(_)) {
+        return (StatusCode::NOT_FOUND, "invalid sign link").into_response();
+    }
+    let url = format!("{}/sign/{}", crate::base_url(&h), token);
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::L) else {
+        return (StatusCode::BAD_REQUEST, "link too long for qr").into_response();
+    };
+    let w = code.width();
+    let q = 4usize;
+    let dim = w + q * 2;
+    let mut path = String::with_capacity(w * w * 4);
+    for y in 0..w {
+        let mut x = 0;
+        while x < w {
+            if code[(x, y)] == qrcode::Color::Dark {
+                let start = x;
+                while x < w && code[(x, y)] == qrcode::Color::Dark {
+                    x += 1;
+                }
+                let run = x - start;
+                path.push_str(&format!("M{},{}h{}v1h-{}z", start + q, y + q, run, run));
+            } else {
+                x += 1;
+            }
+        }
+    }
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {dim} {dim}" width="280" height="280" shape-rendering="crispEdges"><rect width="100%" height="100%" fill="#fff"/><path d="{path}" fill="#000"/></svg>"##
+    );
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "image/svg+xml; charset=utf-8"),
+            ("cache-control", "public, max-age=900"),
+        ],
+        svg,
+    )
+        .into_response()
 }
 
 fn hex_u128(v: &Value) -> u128 {
@@ -1576,47 +1731,44 @@ async fn build_home(app: &App, base: &str) -> String {
     // 1. Hero + Live Telemetry
     body.push_str(&format!(
         r#"<section class="hm-hero"><div class="hm-hero-l">
-<div class="hm-eyebrow"><span class="dot"></span>Live across 50+ EVM chains &amp; Solana</div>
-<h1>The on-chain engine for <em>AI and modern apps</em>.</h1>
-<p class="hm-sub">Stop paying for archive RPCs, wallet-tracking subscriptions, custom indexers, and servers burning CPU &amp; GPU. Connect Claude, ChatGPT, or your own app once — get live portfolios, yields, LP math, RWA data, and safe transaction builders in a single call.</p>
-<div class="hm-ctas"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/try">Live playground</a></div>
+<h1>DeFi data for your AI and your apps.</h1>
+<p class="hm-sub">Skip archive RPCs, wallet-tracking APIs, indexers, and analytics servers. Connect Claude, ChatGPT, or your backend once to read wallets, pools, yields, lending, RWAs, and prepared transactions over MCP or REST.</p>
+<div class="hm-ctas"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/try">Try it</a></div>
 <div class="hm-endbar"><span class="lbl">MCP &amp; API</span><code class="mono" id="mcp">{}</code><button type="button" data-copy="mcp">Copy URL</button></div>
 </div><div class="hero-r"><div class="glow"></div>{}</div></section>
 <section class="hm-telem" aria-label="Live coverage">
-<div class="hm-tcard"><b>{npools}</b><span>Indexed liquidity pools</span><small>Wash &amp; spoofed volume filtered out</small></div>
-<div class="hm-tcard"><b>{nprotos}</b><span>Integrated protocols</span><small>DEXes, lending, vaults &amp; liquid staking</small></div>
-<div class="hm-tcard"><b>50+</b><span>EVM chains + Solana</span><small>Zero node keys or RPC quotas to manage</small></div>
-<div class="hm-tcard"><b>{ntools}</b><span>Unified MCP &amp; REST tools</span><small>Identical data for AI agents &amp; backends</small></div>
+<div class="hm-tcard"><b>{npools}</b><span>Liquidity pools</span><small>Wash &amp; spoofed volume filtered out</small></div>
+<div class="hm-tcard"><b>{nprotos}</b><span>Protocols</span><small>DEXes, lending, vaults &amp; staking</small></div>
+<div class="hm-tcard"><b>50+</b><span>Chains</span><small>EVM networks plus Solana</small></div>
+<div class="hm-tcard"><b>{ntools}</b><span>Tools</span><small>Same data on MCP and REST</small></div>
 </section>"#,
         esc(&claude), esc(&base), terminal
     ));
 
     // 2. Replace Your Entire Web3 Infra Stack
-    body.push_str(r#"<section id="apps"><div class="hm-head"><div class="hm-eyebrow">Zero Infrastructure</div><h2>Build DeFi apps without paying the infra tax.</h2><p>Most teams spend thousands every month stitching together node providers, wallet-tracking APIs, subgraph indexers, and background compute workers before shipping a single screen. BTB collapses that entire backend into one fast endpoint.</p></div>
+    body.push_str(r#"<section id="apps"><div class="hm-head"><h2>Use BTB data in your apps instead of running your own stack.</h2><p>Most teams pay for RPC nodes, wallet APIs, subgraphs, and compute servers before shipping a single screen. BTB gives you all of it from one endpoint.</p></div>
 <div class="hm-stack-grid"><div class="hm-compare">
 <div style="display:flex;flex-direction:column;gap:12px">
-<div class="hm-crow"><div><b>No RPC node bills or rate-limit juggling</b><span>50+ EVM chains and Solana are already pooled, health-checked, and cached at the edge.</span></div><span class="hm-cbadge">0 RPCs needed</span></div>
-<div class="hm-crow"><div><b>No separate wallet-tracking subscriptions</b><span>Read multi-chain token balances, concentrated V3/V4 LP tick positions, and lending health in one request.</span></div><span class="hm-cbadge">1-call portfolio</span></div>
-<div class="hm-crow"><div><b>No GPU / CPU servers for analytics math</b><span>LP range backtests, impermanent-loss curves, wash-filtered fee APRs, and risk grades come pre-computed.</span></div><span class="hm-cbadge">Pre-computed</span></div>
-<div class="hm-crow"><div><b>No per-protocol ABI &amp; router headaches</b><span>Build verified swaps, LP deposits, borrows, and claims across chains from a single clean JSON schema.</span></div><span class="hm-cbadge">Ready to sign</span></div>
+<div class="hm-crow"><div><b>No RPC bills or rate-limit juggling</b><span>50+ EVM chains and Solana are pooled, health-checked, and cached for you.</span></div><span class="hm-cbadge">No RPC keys</span></div>
+<div class="hm-crow"><div><b>No separate wallet-tracking APIs</b><span>Read token balances, V3/V4 LP tick positions, and loan health in one request.</span></div><span class="hm-cbadge">One call</span></div>
+<div class="hm-crow"><div><b>No servers for analytics math</b><span>LP range backtests, impermanent-loss curves, fee APRs, and risk grades are pre-computed.</span></div><span class="hm-cbadge">Pre-computed</span></div>
+<div class="hm-crow"><div><b>No per-protocol ABI maintenance</b><span>Build swaps, LP deposits, borrows, and claims from one JSON schema.</span></div><span class="hm-cbadge">Ready to sign</span></div>
 </div>
-<div class="hm-ctas"><a class="btn go" href="/account">Create API key</a><a class="btn" href="/data">Explore datasets</a><a class="btn" href="/pricing">View pricing</a><a class="btn" href="/docs">Read API docs</a></div>
+<div class="hm-ctas"><a class="btn go" href="/account">Create API key</a><a class="btn" href="/data">Datasets</a><a class="btn" href="/pricing">Pricing</a><a class="btn" href="/docs">API docs</a></div>
 </div>
-<div class="hm-artcard"><img src="/home-infra-3d.webp" alt="Your App connects to BTB replacing RPCs, Indexers, Wallet APIs, and CPU/GPU servers" loading="lazy"><div class="hm-artcap"><span>Single REST &amp; MCP gateway</span><span class="mono">JSON · x402 USDC · API Key</span></div></div>
+<div class="hm-artcard"><img src="/home-infra-3d.webp" alt="Your App connects to BTB replacing RPCs, Indexers, Wallet APIs, and CPU/GPU servers" loading="lazy"><div class="hm-artcap"><span>REST &amp; MCP</span><span class="mono">JSON · x402 USDC · API Key</span></div></div>
 </div></section>"#);
 
-    // 3. Two Core Architectural Pillars (3D Labeled Diagrams)
+    // 3. Two Core Pillars
     body.push_str(&format!(
-        r#"<section><div class="hm-head"><div class="hm-eyebrow">Architecture &amp; Safety</div><h2>Every chain read. Every transaction verified.</h2><p>Designed from day one so AI assistants never hallucinate numbers and users never sign a transaction blind.</p></div>
+        r#"<section><div class="hm-head"><h2>Every chain read. Every transaction checked.</h2><p>Numbers come straight from on-chain state, and transactions are simulated before you sign.</p></div>
 <div class="hm-pillars">
-<div class="hm-pcard">{}<h3>One connection reads everything on chain.</h3><p>Point your AI agent or application backend at BTB once. It queries {npools} liquidity pools, {nrwa} tokenized real-world assets, lending markets, wallets, and token contracts — returning source-backed numbers in milliseconds.</p><img src="/home-hub-3d.webp" alt="Your AI connects to BTB for Wallets, Pools, Yields, Borrowing, RWA, and Transactions" loading="lazy"></div>
-<div class="hm-pcard">{}<h3>Simulated on chain. Never signed blind.</h3><p>BTB is strictly non-custodial. Every prepared transaction is dry-run against the live block state, decoded call by call, and summarized into exact token outflows and inflows before you approve it in your own wallet.</p><img src="/home-safety-v2.webp" alt="1. Dry run, 2. Decoded, 3. Pay and get, 4. You sign" loading="lazy"></div>
-</div></section>"#,
-        chip("Unified Data Layer", crate::iso::BLUE),
-        chip("Non-Custodial Execution", crate::iso::GREEN)
+<div class="hm-pcard"><h3>One connection reads everything on chain.</h3><p>Point your AI or app at BTB once to query {npools} liquidity pools, {nrwa} tokenized real-world assets, lending markets, wallets, and token contracts.</p><img src="/home-hub-3d.webp" alt="Your AI connects to BTB for Wallets, Pools, Yields, Borrowing, RWA, and Transactions" loading="lazy"></div>
+<div class="hm-pcard"><h3>Simulated on chain. Never signed blind.</h3><p>BTB never holds keys. Every prepared transaction is dry-run on live state, decoded call by call, and shown as exact balance changes before you sign in your wallet.</p><img src="/home-safety-v2.webp" alt="1. Dry run, 2. Decoded, 3. Pay and get, 4. You sign" loading="lazy"></div>
+</div></section>"#
     ));
 
-    // 4. Live Market Telemetry (Modern horizontal progress bars + weekly BTB pot sparkline — no old SVG towers!)
+    // 4. Live Market Data
     let dex_items = dex_tower_items(dexes.as_ref(), 8);
     let max_dex = dex_items.iter().map(|(_, v, _)| *v).fold(1.0_f64, f64::max);
     let dex_rows: String = dex_items
@@ -1651,57 +1803,52 @@ async fn build_home(app: &App, base: &str) -> String {
         let left = if hours >= 24.0 { format!("{:.0}d {:.0}h", (hours / 24.0).floor(), (hours % 24.0).floor()) } else { format!("{:.0}h", hours.floor()) };
         let pot_fmt = thousands(pot.round().max(0.0) as u64);
         format!(
-            r#"<div class="hm-lcard">{}<h3>BTB distributes real revenue every Friday.</h3><p style="color:var(--soft);margin:0;font-size:14.5px">1% of trading volume in BTB pools flows directly into a weekly reward pot — zero inflation minted. As API &amp; data usage grows, protocol revenue is built to flow back to the BTB community.</p>
+            r#"<div class="hm-lcard"><h3>BTB weekly reward pot</h3><p style="color:var(--soft);margin:0;font-size:14.5px">1% of trading volume in BTB pools goes into a weekly pot paid out every Friday — no new tokens minted.</p>
 <div class="hm-potgrid"><div class="hm-potbox"><div class="k">Current weekly pot</div><div class="v">{pot_fmt} BTB</div></div><div class="hm-potbox"><div class="k">Next Friday payout</div><div class="v">in {left}</div></div></div>
-<div class="hm-wkchart" aria-label="Weekly BTB reward pot history">{bars}</div></div>"#,
-            chip("BTB Flywheel", crate::iso::RED)
+<div class="hm-wkchart" aria-label="Weekly BTB reward pot history">{bars}</div></div>"#
         )
     } else {
-        format!(
-            r#"<div class="hm-lcard">{}<h3>Pay per call or bring an API key.</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Start on the free tier immediately. Scale up with a wallet-backed API key or stream micropayments per request in USDC via HTTP 402 (x402) with zero signup.</p><div class="hm-ctas" style="margin-top:auto"><a class="btn go" href="/pricing">See pricing</a><a class="btn" href="/account">Open account</a></div></div>"#,
-            chip("Flexible Billing", crate::iso::RED)
+        String::from(
+            r#"<div class="hm-lcard"><h3>Pay per call or use an API key</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Start on the free tier right away. Scale with a wallet-backed API key or pay per request in USDC via HTTP 402 (x402).</p><div class="hm-ctas" style="margin-top:auto"><a class="btn go" href="/pricing">Pricing</a><a class="btn" href="/account">Account</a></div></div>"#,
         )
     };
 
     body.push_str(&format!(
-        r#"<section><div class="hm-head"><div class="hm-eyebrow">Live Telemetry</div><h2>Real yield and real fees, straight from the engine.</h2><p>Every figure below is computed live by the same endpoints available to your AI assistant and application backend.</p></div>
+        r#"<section><div class="hm-head"><h2>Live numbers from the API.</h2><p>Calculated by the same endpoints your AI and app call.</p></div>
 <div class="hm-live-grid">
-<div class="hm-lcard">{}<h3>24h LP fee yield by DEX (annualized)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Wash trading and spoofed volume excluded before ranking.</p><div class="hm-bars">{dex_rows}</div><div class="hm-ctas" style="margin-top:auto"><a class="btn" href="/dexes">Explore all DEXes</a><a class="btn" href="/pools">Top pools</a></div></div>
+<div class="hm-lcard"><h3>24h LP fee yield by DEX (annualized)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Wash trading and spoofed volume excluded before ranking.</p><div class="hm-bars">{dex_rows}</div><div class="hm-ctas" style="margin-top:auto"><a class="btn" href="/dexes">All DEXes</a><a class="btn" href="/pools">Top pools</a></div></div>
 {btb_card}
-</div></section>"#,
-        chip("Live DEX Yield", crate::iso::ORANGE)
+</div></section>"#
     ));
 
-    // 5. Drop-In Integration (AI MCP + App REST side-by-side)
+    // 5. Integration (AI MCP + App REST side-by-side)
     let mcp_cfg = format!("{{\n  \"mcpServers\": {{\n    \"btb-finance\": {{\n      \"url\": \"{base}\"\n    }}\n  }}\n}}");
     let rest_cfg = format!(
-        "# 1. Full multi-chain wallet net worth, LPs & loans (0 RPCs)\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'\n\n# 2. Highest-fee verified pools on Base\ncurl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'\n\n# 3. Call any of the {ntools} tools over JSON\ncurl -s '{base}/api/v1/dexes'"
+        "# 1. Multi-chain wallet net worth, LPs & loans\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'\n\n# 2. Highest-fee pools on Base\ncurl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'\n\n# 3. Call any of the {ntools} tools over JSON\ncurl -s '{base}/api/v1/dexes'"
     );
     body.push_str(&format!(
-        r#"<section id="setup"><div class="hm-head"><div class="hm-eyebrow">Drop-In Integration</div><h2>One click for your AI. Three lines for your app.</h2><p>Use the hosted MCP gateway in any AI client, or query clean REST endpoints from TypeScript, Rust, Python, or Go.</p></div>
+        r#"<section id="setup"><div class="hm-head"><h2>One click for your AI. Three lines for your app.</h2><p>Use MCP in Claude, ChatGPT, or Cursor, or call plain REST endpoints from any language.</p></div>
 <div class="hm-conn-grid">
-<div class="hm-lcard">{}<h3>Connect to Claude, ChatGPT &amp; coding agents</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Install with one click or paste the remote MCP server config into Cursor, Claude Desktop, VS Code, or your custom agent framework.</p>
+<div class="hm-lcard"><h3>Connect to Claude, ChatGPT &amp; coding agents</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Install with one click or paste the MCP config into Cursor, Claude Desktop, or VS Code.</p>
 <div class="hm-ctas"><a class="btn go" href="{}">Add to Claude</a><a class="btn" href="/docs#chatgpt">ChatGPT</a><a class="btn" href="{}">Cursor</a><a class="btn" href="{}">VS Code</a><a class="btn" href="/docs">All guides</a></div>
 {}</div>
-<div class="hm-lcard">{}<h3>Query REST JSON from your own app</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Free tier out of the box. Upgrade anytime with a prepaid API key or accountless USDC micropayments (x402) per call.</p>
+<div class="hm-lcard"><h3>Call REST JSON from your own app</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Free tier out of the box. Add a prepaid API key or pay per call in USDC (x402) when you need more.</p>
 <div class="hm-ctas"><a class="btn go" href="/account">Get an API key</a><a class="btn" href="/data">Data catalog</a><a class="btn" href="/pricing">Pricing</a></div>
 {}</div>
 </div></section>"#,
-        chip("For AI Clients (MCP)", crate::iso::MAGENTA),
         esc(&claude), esc(&grok), esc(&vscode),
         code("c-mcp", &mcp_cfg),
-        chip("For App Builders (REST)", crate::iso::CYAN),
         code("c-rest", &rest_cfg)
     ));
 
-    // 6. 6-Domain Capability Matrix (replaces old flat 12-question list)
+    // 6. 6-Domain Capability Matrix
     let domains: &[(&str, &str, &[(&str, &str)])] = &[
-        ("Wallets & Net Worth", "Scan any EVM or Solana address across 50+ chains at once: spot tokens, unclaimed rewards, V3/V4 LP ranges, and active debt.", &[("wallet_overview", "wallet_overview"), ("wallet_positions", "wallet_positions")]),
-        ("LP Analytics & Range Math", "Rank real fee-generating pools with wash volume stripped out, and backtest narrow vs. wide concentrated liquidity ranges.", &[("top_pools", "top_pools"), ("lp_range_sim", "lp_range_sim"), ("aero_allocate", "aero_allocate")]),
-        ("Yield & Borrowing Router", "Compare supply APYs across lending markets and vaults, find the cheapest borrow rates, and monitor liquidation buffers.", &[("compare_yield", "compare_yield"), ("borrow_options", "borrow_options"), ("loan_health", "loan_health")]),
-        ("Tokenized RWAs & Equities", "Track treasuries, money-market funds, gold, and tokenized equities like NVDA with issuer details, minimums, and eligibility.", &[("rwa_tokens", "rwa_tokens"), ("token_price", "token_price")]),
-        ("Token & Contract Safety", "Detect honeypots, hidden transfer taxes, mint authorities, liquidity locks, and decode raw calldata before interacting.", &[("token_safety", "token_safety"), ("explain_tx", "explain_tx")]),
-        ("Non-Custodial Execution", "Prepare swaps, LP deposits, lending actions, and bridge routes dry-run on chain and ready to sign in the user's own wallet.", &[("build_swap", "build_swap"), ("dex_summary", "dex_summary")]),
+        ("Wallets & Net Worth", "Scan any EVM or Solana address across 50+ chains: spot tokens, unclaimed rewards, V3/V4 LP ranges, and active debt.", &[("wallet_overview", "wallet_overview"), ("wallet_positions", "wallet_positions")]),
+        ("LP Analytics & Range Math", "Rank fee-generating pools with wash volume stripped out, and backtest narrow vs. wide concentrated liquidity ranges.", &[("top_pools", "top_pools"), ("lp_range_sim", "lp_range_sim"), ("aero_allocate", "aero_allocate")]),
+        ("Yield & Borrowing", "Compare supply APYs across lending markets and vaults, find cheaper borrow rates, and check liquidation buffers.", &[("compare_yield", "compare_yield"), ("borrow_options", "borrow_options"), ("loan_health", "loan_health")]),
+        ("Tokenized RWAs & Equities", "Track treasuries, money-market funds, gold, and tokenized equities with issuer details, minimums, and eligibility.", &[("rwa_tokens", "rwa_tokens"), ("token_price", "token_price")]),
+        ("Token & Contract Safety", "Check for honeypots, hidden transfer taxes, mint authorities, liquidity locks, and decode raw calldata.", &[("token_safety", "token_safety"), ("explain_tx", "explain_tx")]),
+        ("Transaction Builders", "Prepare swaps, LP deposits, lending actions, and bridges dry-run on chain and ready to sign in your wallet.", &[("build_swap", "build_swap"), ("dex_summary", "dex_summary")]),
     ];
     let mut matrix = String::new();
     for (title, desc, tools) in domains {
@@ -1709,23 +1856,23 @@ async fn build_home(app: &App, base: &str) -> String {
         matrix.push_str(&format!(r#"<div class="hm-mcard"><h3>{}</h3><p>{}</p><div class="hm-mchips">{chips}</div></div>"#, esc(title), esc(desc)));
     }
     body.push_str(&format!(
-        r#"<section><div class="hm-head"><div class="hm-eyebrow">{ntools} Live Capabilities</div><h2>Everything on chain, organized for action.</h2><p>Click any capability below to test it live in your browser with real on-chain parameters.</p></div><div class="hm-matrix">{matrix}</div></section>"#
+        r#"<section><div class="hm-head"><h2>{ntools} tools across DeFi.</h2><p>Click any tool below to test it in your browser.</p></div><div class="hm-matrix">{matrix}</div></section>"#
     ));
 
-    // 7. Modern 2-Column FAQ Grid
-    body.push_str(r#"<section><div class="hm-head"><div class="hm-eyebrow">FAQ</div><h2>Common questions</h2></div>
+    // 7. 2-Column FAQ Grid
+    body.push_str(r#"<section><div class="hm-head"><h2>Common questions</h2></div>
 <div class="hm-faqgrid">
-<div class="hm-faqcard"><h3>Can I power my production app with BTB instead of RPCs and indexers?</h3><p>Yes. BTB handles multi-chain RPC pooling, DEX &amp; lending indexing, wallet position tracking, and heavy analytics math on our infrastructure so your app only makes fast JSON requests.</p></div>
-<div class="hm-faqcard"><h3>Do I need an account or credit card to start?</h3><p>No. You can connect your AI or call the free REST tier immediately. When you scale, top up an API key with your wallet or pay per request automatically in USDC via x402.</p></div>
-<div class="hm-faqcard"><h3>Can an AI agent move funds without my permission?</h3><p>Never. BTB never holds keys or custody. Agents can only simulate and prepare transactions; you inspect the decoded balance changes and sign in your own wallet.</p></div>
-<div class="hm-faqcard"><h3>Which AI platforms and agent SDKs are supported?</h3><p>Claude (web, desktop, mobile), ChatGPT connectors, Cursor, VS Code, Claude Code, Gemini CLI, LangChain, Vercel AI SDK, and any client that speaks MCP or OpenAPI/REST.</p></div>
-<div class="hm-faqcard"><h3>Where is the underlying market data sourced?</h3><p>Directly from on-chain state across 50+ EVM chains and Solana, cross-checked with protocol contracts, DefiLlama, DEX Screener, Morpho, Pendle, Merkl, and Jupiter.</p></div>
-<div class="hm-faqcard"><h3>Does BTB provide financial advice?</h3><p>No. BTB supplies verifiable live market telemetry, risk grades, and transaction simulations. Every financial decision and signature stays 100% yours.</p></div>
+<div class="hm-faqcard"><h3>Can I power my production app with BTB instead of RPCs and indexers?</h3><p>Yes. BTB handles multi-chain RPC pooling, DEX &amp; lending indexing, wallet position tracking, and analytics math so your app only makes JSON requests.</p></div>
+<div class="hm-faqcard"><h3>Do I need an account or credit card to start?</h3><p>No. Connect your AI or call the free REST tier right away. When you scale, top up an API key with your wallet or pay per request in USDC via x402.</p></div>
+<div class="hm-faqcard"><h3>Can an AI move funds without my permission?</h3><p>Never. BTB never holds keys or custody. AI clients can only simulate and prepare transactions; you review the balance changes and sign in your own wallet.</p></div>
+<div class="hm-faqcard"><h3>Which AI clients and SDKs work with it?</h3><p>Claude (web, desktop, mobile), ChatGPT, Cursor, VS Code, Claude Code, Gemini CLI, LangChain, Vercel AI SDK, and anything that speaks MCP or REST.</p></div>
+<div class="hm-faqcard"><h3>Where does the data come from?</h3><p>Directly from on-chain state across 50+ EVM chains and Solana, cross-checked with protocol contracts, DefiLlama, DEX Screener, Morpho, Pendle, Merkl, and Jupiter.</p></div>
+<div class="hm-faqcard"><h3>Does BTB give financial advice?</h3><p>No. BTB returns market data, risk grades, and transaction simulations. Every decision and signature is yours.</p></div>
 </div></section>"#);
 
-    // 8. Signature 3D Closing Banner
+    // 8. Closing Banner
     body.push_str(&format!(
-        r#"<section class="cta"><img class="ctalogo" src="/home-btb-3d.webp" width="176" height="176" alt="BTB Finance" loading="lazy"><h2>One endpoint. Every chain. Zero infra.</h2><p style="color:#C7D0DF;max-width:540px;margin:0 auto 24px;font-size:16px">Connect BTB to your AI assistant in seconds, or grab an API key and ship your next DeFi app without running a single node.</p><div class="ais"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/try">Try live playground</a></div></section>"#,
+        r#"<section class="cta"><img class="ctalogo" src="/home-btb-3d.webp" width="176" height="176" alt="BTB Finance" loading="lazy"><h2>Start using BTB in minutes.</h2><p style="color:#C7D0DF;max-width:540px;margin:0 auto 24px;font-size:16px">Connect BTB to your AI assistant or grab an API key for your app.</p><div class="ais"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/try">Try it</a></div></section>"#,
         esc(&claude)
     ));
 
@@ -1805,10 +1952,9 @@ async fn data(State(app): State<App>, h: HeaderMap) -> Response {
     let mut body = format!(
         r#"<div class="dt-wrap">
 <section class="dt-hero">
-<div class="hm-eyebrow"><span class="dot"></span>Live Data Catalog · {ntools} Unified REST &amp; MCP Tools</div>
-<h1>Every DeFi dataset, <em>pre-indexed and ready</em>.</h1>
-<p>Skip paying for archive RPCs, wallet-tracking APIs, custom subgraphs, and GPU/CPU compute servers. Every dataset below is served identically over REST JSON and MCP, ready for both AI agents and production backends.</p>
-<div class="hm-ctas"><a class="btn go" href="/try">Open live playground</a><a class="btn" href="/account">Get free API key</a><a class="btn" href="/pricing">Pricing &amp; x402</a><a class="btn" href="/api/v1">Raw JSON catalog</a></div>
+<h1>DeFi datasets</h1>
+<p>Every dataset below is available over REST JSON and MCP — {ntools} tools covering pools, wallets, yields, borrowing, RWAs, and token checks.</p>
+<div class="hm-ctas"><a class="btn go" href="/try">Try in playground</a><a class="btn" href="/account">Get API key</a><a class="btn" href="/pricing">Pricing</a><a class="btn" href="/api/v1">Raw JSON</a></div>
 </section>
 <section class="dt-stats" aria-label="Live dataset counts">
 <div class="dt-stat"><b>{pools}</b><span>Liquidity pools</span></div>
@@ -2014,6 +2160,7 @@ function selectTool(name,overrideArgs,autoRun){
   renderForm(t,parsed);
   renderSnippets();
   renderList($('tr-search').value);
+  const sel=$('tr-select');if(sel)sel.value=cur;
   const u=new URL(location.href);u.searchParams.set('tool',cur);u.searchParams.delete('args');history.replaceState(null,'',u);
   if(autoRun)runTool();
 }
@@ -2052,7 +2199,7 @@ async function runTool(){
     $('tr-status').className='tr-status err';$('tr-status').textContent='Network error';$('tr-status').hidden=false;
     lastRaw=String(e);$('tr-out').textContent=lastRaw;$('tr-empty').hidden=true;$('tr-out').hidden=false;
   }finally{
-    btn.disabled=false;btn.textContent='Run tool ▶';
+    btn.disabled=false;btn.textContent='Run';
   }
 }
 
@@ -2063,15 +2210,16 @@ function setOutTab(k){
 }
 
 $('tr-search').addEventListener('input',e=>renderList(e.target.value));
+const trSel=$('tr-select');if(trSel)trSel.addEventListener('change',e=>selectTool(e.target.value,null,false));
 $('tr-run').addEventListener('click',runTool);
 $('tr-json').addEventListener('input',()=>{const a=getArgs();if(a)renderForm(BY[cur],a);renderSnippets()});
 $('tr-json').addEventListener('keydown',e=>{if((e.metaKey||e.ctrlKey)&&e.key==='Enter'){e.preventDefault();runTool()}});
 $('tr-key').addEventListener('input',renderSnippets);
 $('tr-fmt').addEventListener('click',()=>{const a=getArgs();if(a)$('tr-json').value=JSON.stringify(a,null,2)});
 $('tr-reset').addEventListener('click',()=>selectTool(cur,BY[cur].example,false));
-$('tr-copy-out').addEventListener('click',function(){if(!lastRaw)return;navigator.clipboard.writeText(lastRaw);this.textContent='Copied';setTimeout(()=>this.textContent='Copy JSON',1200)});
-$('tr-copy-snip').addEventListener('click',function(){navigator.clipboard.writeText($('tr-snip-code').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy code',1200)});
-$('tr-share').addEventListener('click',function(){const u=new URL(location.href);u.searchParams.set('tool',cur);const a=getArgs();if(a&&Object.keys(a).length)u.searchParams.set('args',JSON.stringify(a));navigator.clipboard.writeText(u.toString());this.textContent='Link copied';setTimeout(()=>this.textContent='Share link',1200)});
+$('tr-copy-out').addEventListener('click',function(){if(!lastRaw)return;navigator.clipboard.writeText(lastRaw);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)});
+$('tr-copy-snip').addEventListener('click',function(){navigator.clipboard.writeText($('tr-snip-code').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)});
+$('tr-share').addEventListener('click',function(){const u=new URL(location.href);u.searchParams.set('tool',cur);const a=getArgs();if(a&&Object.keys(a).length)u.searchParams.set('args',JSON.stringify(a));navigator.clipboard.writeText(u.toString());this.textContent='Copied';setTimeout(()=>this.textContent='Share',1200)});
 
 document.querySelectorAll('[data-inmode]').forEach(b=>b.addEventListener('click',()=>{
   inputMode=b.dataset.inmode;
@@ -2164,28 +2312,39 @@ async fn try_it(State(_app): State<App>, h: HeaderMap, Query(qm): Q) -> Response
         .map(|(lbl, tool, pargs)| format!(r#"<button type="button" class="tr-preset" data-preset="{tool}" data-pargs="{}">{lbl}</button>"#, esc(pargs)))
         .collect();
 
+    let select_opts: String = list
+        .iter()
+        .map(|d| {
+            let n = d["name"].as_str().unwrap_or("");
+            let p = crate::x402::price(n);
+            let ptxt = if p > 0.0 { format!(" (${p:.2})") } else { " (free)".into() };
+            format!(r#"<option value="{n}">{n}{ptxt}</option>"#)
+        })
+        .collect();
+
     pg.extra_js = Some(TRY_JS);
     let body = format!(
         r#"<div class="tr-wrap">
-<section class="tr-top"><div><div class="hm-eyebrow"><span class="dot"></span>Live Engine · 60 Free Runs/Min · Zero Setup</div><h1>Interactive API &amp; MCP Playground</h1><p>Test any of {} live read tools directly in your browser. Zero RPC keys required — inspect real JSON responses and copy ready-to-run code.</p></div><div class="hm-ctas"><a class="btn" href="/docs">Full reference</a><a class="btn go" href="/account">Get API key</a></div></section>
-<div class="tr-presets"><span class="lbl">Quick examples:</span>{preset_html}</div>
+<section class="tr-top"><div><h1>Playground</h1><p>Test any of {} read tools and inspect the JSON response.</p></div><div class="row"><a class="btn" href="/docs">Docs</a><a class="btn go" href="/account">API key</a></div></section>
+<div class="tr-presets">{preset_html}</div>
+<div class="tr-mobpick"><select id="tr-select" aria-label="Select tool">{select_opts}</select></div>
 <div class="tr-shell">
-<aside class="tr-side"><input id="tr-search" class="tr-search" type="search" placeholder="Search tools (e.g. wallet, yield, rwa)…" autocomplete="off"><div id="tr-list" class="tr-list"></div></aside>
+<aside class="tr-side"><input id="tr-search" class="tr-search" type="search" placeholder="Filter tools…" autocomplete="off"><div id="tr-list" class="tr-list"></div></aside>
 <div class="tr-main">
 <section class="tr-panel">
-<div class="tr-phead"><div class="tr-title"><code id="tr-name" class="mono"></code><span id="tr-price" class="pr-badge"></span></div><a id="tr-doclink" class="btn" style="height:32px;font-size:12px" href="/docs">Docs &rarr;</a></div>
+<div class="tr-phead"><div class="tr-title"><code id="tr-name" class="mono"></code><span id="tr-price" class="pr-badge"></span></div><a id="tr-doclink" class="muted" style="font-size:12.5px" href="/docs">Docs &rarr;</a></div>
 <p id="tr-desc" class="tr-desc"></p>
 <div class="tr-body">
-<div class="tr-bar"><div class="hm-tabs"><button type="button" class="hm-tab on" data-inmode="form">Form</button><button type="button" class="hm-tab" data-inmode="json">Raw JSON</button></div><div style="display:flex;gap:8px"><button type="button" id="tr-reset" style="height:32px;font-size:12px">Reset example</button><button type="button" id="tr-fmt" style="height:32px;font-size:12px">Format JSON</button></div></div>
+<div class="tr-bar"><div class="hm-tabs"><button type="button" class="hm-tab on" data-inmode="form">Form</button><button type="button" class="hm-tab" data-inmode="json">JSON</button></div><div class="row"><button type="button" id="tr-reset" style="height:30px;font-size:12px">Reset</button><button type="button" id="tr-fmt" style="height:30px;font-size:12px">Format</button></div></div>
 <div id="tr-fields" class="tr-fields"></div>
 <div id="tr-jsonwrap" hidden><textarea id="tr-json" class="tr-jsonin" spellcheck="false" aria-label="Arguments JSON"></textarea></div>
-<div class="tr-runrow"><button type="button" id="tr-run" class="btn go" style="min-width:136px">Run tool &#9654;</button><input id="tr-key" class="tr-keyin" type="password" placeholder="Optional x-api-key (btb_…)" autocomplete="off"><button type="button" id="tr-share" style="height:38px;font-size:12.5px">Share link</button><span class="muted" style="font-size:12px;margin-left:auto">Tip: <kbd>⌘</kbd>/<kbd>Ctrl</kbd> + <kbd>Enter</kbd></span></div>
+<div class="tr-runrow"><button type="button" id="tr-run" class="btn go" style="min-width:120px">Run</button><input id="tr-key" class="tr-keyin" type="password" placeholder="Optional x-api-key" autocomplete="off"><button type="button" id="tr-share" style="height:38px;font-size:12.5px">Share</button></div>
 </div>
 </section>
 <section class="tr-panel">
-<div class="tr-phead"><div class="hm-tabs"><button type="button" class="hm-tab on" data-outtab="json">Response JSON</button><button type="button" class="hm-tab" data-outtab="code">Code Snippets</button><button type="button" class="hm-tab" data-outtab="schema">Input Schema</button></div><div class="tr-meta"><span id="tr-status" class="tr-status" hidden></span><span id="tr-latency"></span><span id="tr-size"></span><button type="button" id="tr-copy-out" style="height:30px;font-size:12px">Copy JSON</button></div></div>
-<div data-outpane="json"><div id="tr-empty" class="tr-empty">Click <b>Run tool</b> or choose any quick example above to execute a live on-chain query.</div><pre id="tr-out" class="tr-out" hidden></pre></div>
-<div data-outpane="code" hidden><div style="padding:14px 20px 0;display:flex;justify-content:space-between;align-items:center;gap:10px"><div class="hm-tabs"><button type="button" class="hm-tab on" data-sniplang="curl">cURL</button><button type="button" class="hm-tab" data-sniplang="js">JavaScript</button><button type="button" class="hm-tab" data-sniplang="py">Python</button></div><button type="button" id="tr-copy-snip" style="height:30px;font-size:12px">Copy code</button></div><pre id="tr-snip-code" class="tr-out" style="margin-top:12px"></pre></div>
+<div class="tr-phead"><div class="hm-tabs"><button type="button" class="hm-tab on" data-outtab="json">Response</button><button type="button" class="hm-tab" data-outtab="code">Code</button><button type="button" class="hm-tab" data-outtab="schema">Schema</button></div><div class="tr-meta"><span id="tr-status" class="tr-status" hidden></span><span id="tr-latency"></span><span id="tr-size"></span><button type="button" id="tr-copy-out" style="height:30px;font-size:12px">Copy</button></div></div>
+<div data-outpane="json"><div id="tr-empty" class="tr-empty">Click <b>Run</b> or pick an example above.</div><pre id="tr-out" class="tr-out" hidden></pre></div>
+<div data-outpane="code" hidden><div style="padding:12px 16px 0;display:flex;justify-content:space-between;align-items:center;gap:8px"><div class="hm-tabs"><button type="button" class="hm-tab on" data-sniplang="curl">cURL</button><button type="button" class="hm-tab" data-sniplang="js">JS</button><button type="button" class="hm-tab" data-sniplang="py">Python</button></div><button type="button" id="tr-copy-snip" style="height:30px;font-size:12px">Copy</button></div><pre id="tr-snip-code" class="tr-out" style="margin-top:10px"></pre></div>
 <div data-outpane="schema" hidden><pre id="tr-schema-code" class="tr-out"></pre></div>
 </section>
 </div>
@@ -2238,9 +2397,8 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
     // 1. Hero
     body.push_str(
         r#"<section class="pr-hero">
-<div class="hm-eyebrow"><span class="dot"></span>Transparent Usage Pricing · No Monthly Infra Tax</div>
-<h1>Start free. Pay pennies per call — <em>never for RPCs</em>.</h1>
-<p>Every read tool works over REST and MCP with zero signup. Upgrade to 120 free calls/min with a wallet key, or scale with prepaid USDC and gasless x402 micropayments. Failed calls are never charged.</p>
+<h1>Pricing</h1>
+<p>Start free over REST and MCP with no signup. Get 120 free calls/min with a wallet key, or pay per call in USDC with prepaid balance or x402. Failed calls are never charged.</p>
 </section>"#,
     );
 
@@ -2304,7 +2462,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
     // 3. Economics: DIY Web3 Stack vs BTB Finance
     body.push_str(
-        r#"<section><div class="hm-head"><div class="hm-eyebrow">Infra Economics</div><h2>Why pay $1,500+/mo before your first user?</h2><p>Compare running your own multi-chain data pipeline against calling BTB over REST or MCP.</p></div>
+        r#"<section><div class="hm-head"><h2>Running your own stack vs. BTB</h2><p>What it costs to maintain RPCs, indexers, and wallet APIs yourself compared to calling BTB.</p></div>
 <div class="pr-econ">
 <div class="pr-ecard"><h3><span>Building it yourself</span><span class="pr-badge">$900 – $2,700+/mo</span></h3>
 <div class="pr-erow"><span>Archive &amp; multi-chain RPCs (50+ chains + Solana)</span><b>$300 – $1,200/mo</b></div>
@@ -2323,7 +2481,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
     // 4. Live Per-Tool Pricing Schedule (auto-generated from x402::price)
     body.push_str(&format!(
-        r#"<section id="rates"><div class="hm-head"><div class="hm-eyebrow">Exact Per-Call Rates</div><h2>Every tool, priced by depth.</h2><p>Free tier calls cost $0 up to your rate limit. Past the limit — or when using prepaid balance / x402 — each call is billed cleanly at the rate below. Machine-readable feed: <a class="mono" href="/api/v1/pricing">/api/v1/pricing</a>.</p></div>
+        r#"<section id="rates"><div class="hm-head"><h2>Per-call rates</h2><p>Free tier calls cost $0 up to your rate limit. Past the limit, each call is billed at the rate below. JSON feed: <a class="mono" href="/api/v1/pricing">/api/v1/pricing</a>.</p></div>
 <div class="pr-bands">
 <div class="pr-band"><div class="pr-bandhead"><b>$0.00</b><span>Free</span></div><p>Unsigned transaction builders &amp; sign status checks are always free.</p><div class="pr-tools">{}</div></div>
 <div class="pr-band"><div class="pr-bandhead"><b>$0.01</b><span>Standard</span></div><p>Fast market snapshots, pool lists, DEX summaries &amp; token prices.</p><div class="pr-tools">{}</div></div>
@@ -2340,25 +2498,23 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
     // 5. Two Payment Rails: API Key vs x402 v2
     body.push_str(&format!(
-        r#"<section id="start"><div class="hm-head"><div class="hm-eyebrow">Two Ways to Pay</div><h2>Prepaid API key or instant x402 micropayments.</h2><p>Pick whichever fits your app or autonomous agent — both unlock full throughput with zero monthly subscriptions.</p></div>
+        r#"<section id="start"><div class="hm-head"><h2>Two ways to pay</h2><p>Use a prepaid API key or pay per request in USDC with x402 — no monthly subscriptions.</p></div>
 <div class="hm-conn-grid">
-<div class="hm-lcard">{}<h3>1. Prepaid API key (best for apps)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Connect your wallet at <a href="/account">/account</a>, click <b>Make my API key</b>, and top up any amount in USDC. Free up to 120 req/min; overflow deducts automatically from your balance.</p>
+<div class="hm-lcard"><h3>1. Prepaid API key (best for apps)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">Connect your wallet at <a href="/account">/account</a>, click <b>Make my API key</b>, and top up any amount in USDC. Free up to 120 req/min; overflow deducts automatically from your balance.</p>
 {}
 <div class="hm-ctas" style="margin-top:auto"><a class="btn go" href="/account">Create key &amp; top up</a><a class="btn" href="/docs">Auth docs</a></div></div>
-<div class="hm-lcard">{}<h3>2. x402 v2 pay-per-call (best for agents)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">No account or API key required. When a request hits HTTP <span class="mono">402</span>, read the <span class="mono">PAYMENT-REQUIRED</span> header, sign a gasless USDC authorization, and retry with <span class="mono">PAYMENT-SIGNATURE</span>.</p>
+<div class="hm-lcard"><h3>2. x402 v2 pay-per-call (best for agents)</h3><p style="color:var(--soft);margin:0;font-size:14.5px">No account or API key required. When a request hits HTTP <span class="mono">402</span>, read the <span class="mono">PAYMENT-REQUIRED</span> header, sign a gasless USDC authorization, and retry with <span class="mono">PAYMENT-SIGNATURE</span>.</p>
 <div class="pr-chains"><span class="pr-chain">USDC · Base</span><span class="pr-chain">USDC · Polygon</span><span class="pr-chain">USDC · Arbitrum</span><span class="pr-chain">USDC · Solana</span></div>
 {}
 <div class="hm-ctas" style="margin-top:auto"><a class="btn" href="/api/v1/pricing">Inspect x402 schema</a><a class="btn" href="/docs">Integration guide</a></div></div>
 </div></section>"#,
-        chip("Prepaid Key", crate::iso::BLUE),
         code("c-p1", &format!("# Free anonymous call (20 req/min)\ncurl -s '{base}/api/v1/pools?chain=base&limit=3'\n\n# With your wallet API key (120 req/min free + prepaid overflow)\ncurl -s '{base}/api/v1/pools?chain=base' \\\n  -H 'x-api-key: YOUR_API_KEY'")),
-        chip("HTTP 402 · Zero Gas", crate::iso::GREEN),
         code("c-p2", &format!("# Discover accepted chains, USDC contracts & exact tool prices\ncurl -s '{base}/api/v1/pricing'\n\n# Repeat a 402 call with signed payment — failed tools are never settled\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' \\\n  -H 'PAYMENT-SIGNATURE: <base64-x402-payload>'")),
     ));
 
     // 6. Billing FAQ
     body.push_str(
-        r#"<section><div class="hm-head"><div class="hm-eyebrow">Billing FAQ</div><h2>Good to know</h2></div>
+        r#"<section><div class="hm-head"><h2>Good to know</h2></div>
 <div class="hm-faqgrid">
 <div class="hm-faqcard"><h3>Am I ever charged if a tool call fails?</h3><p>No. For both prepaid API keys and x402 payments, settlement only occurs after the tool returns a valid response. Errors and upstream timeouts are never billed.</p></div>
 <div class="hm-faqcard"><h3>Does the payer need gas for x402 USDC calls?</h3><p>No. You only sign an off-chain authorization; the facilitator verifies and settles the USDC transfer on Base, Polygon, Arbitrum, or Solana without requiring native gas.</p></div>
@@ -2460,10 +2616,9 @@ async fn account(h: HeaderMap) -> Response {
 <div id="out" hidden>
 <section class="ac-gate">
 <div class="ac-gcard hero-in">
-<div class="hm-eyebrow"><span class="dot"></span>Passwordless Wallet Auth · Zero Email</div>
-<h1>Your BTB Developer Console.</h1>
-<p>Sign one free off-chain message with your wallet to generate an API key (120 free calls/min), top up USDC for unlimited burst calls, and track real-time REST &amp; MCP usage.</p>
-<div class="hm-ctas" style="margin-top:6px"><button id="signin" class="btn go big">Connect wallet &amp; sign in</button><a class="btn big" href="/pricing">View pricing</a></div>
+<h1>Account &amp; API keys</h1>
+<p>Sign one free off-chain message with your wallet to create an API key (120 free calls/min), top up USDC for overflow calls, and view your usage.</p>
+<div class="hm-ctas" style="margin-top:6px"><button id="signin" class="btn go big">Connect wallet &amp; sign in</button><a class="btn big" href="/pricing">Pricing</a></div>
 <div class="ac-trust"><span>Off-chain signature (0 gas)</span><span>No email or password</span><span>Instant API key</span></div>
 </div>
 <div class="ac-gcard">
@@ -2480,7 +2635,7 @@ async fn account(h: HeaderMap) -> Response {
 
 <div id="in" hidden>
 <div class="ac-head">
-<div><div class="hm-eyebrow"><span class="dot"></span>Connected Developer Console</div><h1>Account &amp; API Keys</h1></div>
+<div><h1>Account &amp; API keys</h1></div>
 <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
 </div>
 

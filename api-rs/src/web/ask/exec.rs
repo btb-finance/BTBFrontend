@@ -44,7 +44,7 @@ pub(super) async fn call(app: &App, name: &str, mut args: Map<String, Value>, wa
     match tokio::time::timeout(std::time::Duration::from_secs(budget), api_uncounted(app, name, args.clone())).await {
         Ok(Ok(v)) => Outcome {
             ok: true,
-            charts: charts::for_tool(name, &args, &v),
+            charts: vec![],
             card: sign::card(name, &v),
             sign_link: v["signLink"].as_str().map(String::from),
             rows: charts::rows_of(&v),

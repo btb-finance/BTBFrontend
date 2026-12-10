@@ -1,5 +1,5 @@
 .ask{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto auto;height:calc(100dvh - 60px - 24px);max-width:760px;margin:0 auto;overflow:hidden}
-@media (max-width:1000px){.ask{height:calc(100dvh - 60px - 72px - env(safe-area-inset-bottom) - 8px)}}
+@media (max-width:1000px){body:has(#ask) nav.tabbar{display:none!important}.ask{height:calc(100dvh - 60px - env(safe-area-inset-bottom))}}
 body:has(#ask) footer{display:none}
 body:has(#ask) main{padding-bottom:0}
 body:has(#ask){padding-bottom:0!important}
@@ -12,7 +12,7 @@ body:has(#ask){padding-bottom:0!important}
 .working{align-self:flex-start;color:var(--mute);font-size:13px}.working i{font-style:normal;display:inline-block;animation:pfp 1.2s ease-in-out infinite}
 .inp{display:block;padding:8px 0 0;background:var(--bg)}
 @media (min-width:1001px){.inp{bottom:0}}
-.ask .top{flex-wrap:wrap}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+.ask .top{flex-wrap:nowrap}.ask .top .exit{display:none;align-items:center;gap:4px;height:32px;min-height:32px;padding:0 10px 0 8px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;flex:none}@media (max-width:1000px){.ask .top .exit{display:inline-flex}}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%;margin-left:auto}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:13px;font-weight:700;cursor:pointer}
 .note3{color:var(--mute);font-size:12px;text-align:center;padding:0 0 8px}
 .m .by{margin-top:12px;color:var(--mute);font-size:12.5px}
 /* Space by turn: everything that belongs to one message sits close to it (8px), the room goes between turns (40px). */
@@ -20,3 +20,4 @@ body:has(#ask){padding-bottom:0!important}
 .msgs>.plan,.msgs>.appr,.msgs>.cht,.msgs>.think,.msgs>.ran,.msgs>details{margin-top:0;margin-bottom:0}
 .msgs>.m.u{margin-top:32px}.msgs>.m.u:first-child{margin-top:0}
 .msgs .m .by{margin-top:8px}
+@media (max-width:640px){.ask{height:calc(100dvh - 44px - env(safe-area-inset-bottom))}.ask .top{padding:6px 0 6px;gap:6px;flex-wrap:nowrap}.ask .top .exit{height:30px;min-height:30px;padding:0 9px 0 6px;font-size:12px}.ask .top .acts{flex-wrap:nowrap;gap:5px}.ask .top .acts button{height:30px;min-height:30px;padding:0 10px;font-size:12px;gap:4px;white-space:nowrap}}

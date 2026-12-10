@@ -102,6 +102,19 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 messages.push(json!({ "role": "tool", "tool_call_id": id, "content": text }));
                 continue;
             }
+            if name == charts::NAME {
+                let text = if charts.len() >= 3 {
+                    "Already showed 3 charts. Continue with your text answer."
+                } else if let Some(ch) = charts::from_args(&args) {
+                    let _ = tx.send(Ev::Chart(ch.clone()));
+                    charts.push(ch);
+                    "Chart shown to the person."
+                } else {
+                    "Chart skipped (needs title, headline, and at least 2 valid numeric items)."
+                };
+                messages.push(json!({ "role": "tool", "tool_call_id": id, "content": text }));
+                continue;
+            }
             let label = step_label(&name);
             let doing = step_doing(&name);
             if !steps.contains(&label) {
