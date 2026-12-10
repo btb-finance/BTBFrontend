@@ -31,6 +31,7 @@ mod overview_page;
 mod smartlps_page;
 mod dev_page;
 mod seo_pages;
+mod sim_nft_page;
 mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
@@ -56,9 +57,16 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/alternatives", get(seo_pages::alternatives_page))
         .route("/compare", get(seo_pages::alternatives_page))
         .route("/vs", get(seo_pages::vs_hub_page))
-        .route("/vs/metrix-finance", get(seo_pages::vs_metrix_page))
         .route("/vs/yield-migration", get(seo_pages::vs_yield_migration_page))
         .route("/vs/summer-fi", get(seo_pages::vs_yield_migration_page))
+        .route("/metrix-finance-alternative", get(|| async { seo_pages::render_lp_competitor("metrix-finance").unwrap() }))
+        .route("/drippy-finance-alternative", get(|| async { seo_pages::render_lp_competitor("drippy-finance").unwrap() }))
+        .route("/revert-finance-alternative", get(|| async { seo_pages::render_lp_competitor("revert-finance").unwrap() }))
+        .route("/vfat-alternative", get(|| async { seo_pages::render_lp_competitor("vfat").unwrap() }))
+        .route("/krystal-alternative", get(|| async { seo_pages::render_lp_competitor("krystal").unwrap() }))
+        .route("/snuggle-alternative", get(|| async { seo_pages::render_lp_competitor("snuggle").unwrap() }))
+        .route("/maxfi-alternative", get(|| async { seo_pages::render_lp_competitor("maxfi").unwrap() }))
+        .route("/hawkfi-alternative", get(|| async { seo_pages::render_lp_competitor("hawkfi").unwrap() }))
         .route("/use-cases/wallet-portfolio-api", get(seo_pages::wallet_portfolio_api_page))
         .route("/use-cases/liquidity-pool-api", get(seo_pages::liquidity_pool_api_page))
         .route("/use-cases/token-logo-api", get(seo_pages::token_logo_api_page))
@@ -117,7 +125,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn", get(earn_page::earn))
         .route("/earn/data", get(earn_page::data))
         .route("/earn/build", get(earn_page::build))
-        .route("/simulate", get(|| async { redirect("/pools") }))
+        .route("/simulate", get(sim_nft_page::simulate_page))
+        .route("/nft", get(sim_nft_page::nft_page))
         .route("/stake", get(|| async { redirect("/earn") }))
         .route("/lp/data", get(lp_manage::data))
         .route("/lp/build", get(lp_manage::build))
@@ -146,7 +155,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/agents/protocols", get(|| async { redirect("/data#protocols") }))
         .route("/agents/protocols/{slug}", get(|| async { redirect("/data#protocols") }))
         .route("/agents/playground", get(|| async { redirect("/try") }))
-        .route("/vs/{slug}", get(|| async { redirect("/vs") }))
+        .route("/vs/{slug}", get(seo_pages::vs_slug_page))
         .route("/bridge", get(|| async { redirect("/swap/bridge") }))
         .route("/home", get(|| async { redirect("/overview") }))
         .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))

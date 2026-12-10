@@ -29,80 +29,247 @@ const STYLE: &str = r#"<style>
 @media (max-width:640px){.seo h1{font-size:23px}}
 </style>"#;
 
+pub struct LpComp {
+    pub slug: &'static str,
+    pub name: &'static str,
+    pub url: &'static str,
+    pub what: &'static str,
+    pub headline: &'static str,
+    pub paid_summary: &'static str,
+    pub checked_on: &'static str,
+    pub rows: &'static [(&'static str, &'static str, &'static str)],
+    pub auto_cut: Option<(&'static str, &'static str)>,
+}
+
+pub const LP_COMPETITORS: &[LpComp] = &[
+    LpComp {
+        slug: "metrix-finance", name: "Metrix Finance", url: "https://metrix.finance",
+        what: "LP simulator and position tracker for Uniswap V3 and V4 and other concentrated liquidity DEXes.",
+        headline: "Why pay Metrix Finance $500 a year for LP tools? BTB is free and pays you.",
+        paid_summary: "Pro at $50/month ($500/year), Elite at $800/year",
+        checked_on: "2026-09-13",
+        rows: &[
+            ("Price", "Pro: $50/mo ($500/yr) · Elite: $800/yr", "$0, forever"),
+            ("LP simulator", "Full depth gated on Pro ($500/yr)", "Free, unlimited (±2% to full range + IL)"),
+            ("Pool discovery", "Pro plan", "Free (wash volume filtered)"),
+            ("Manage positions", "Tracking only — transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
+            ("Wallets", "1 on Free; more on Elite ($800/yr)", "Unlimited"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: None,
+    },
+    LpComp {
+        slug: "drippy-finance", name: "Drippy Finance", url: "https://drippy.finance",
+        what: "A membership bundling an LP terminal with a course, community and coaching.",
+        headline: "Why pay Drippy Finance $799 a year for an LP terminal? BTB is free.",
+        paid_summary: "Monthly at $79/month (listed $99), Annual at $799/year",
+        checked_on: "2026-09-13",
+        rows: &[
+            ("LP terminal", "Paid membership ($799/yr)", "Free, unlimited"),
+            ("Pool discovery", "Membership", "Free"),
+            ("Manage positions", "Analytics only — transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
+            ("Education", "Course and coaching bundled in", "Docs, live simulator, and AI /ask, free"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: None,
+    },
+    LpComp {
+        slug: "revert-finance", name: "Revert Finance", url: "https://revert.finance",
+        what: "LP analytics with paid automation (auto-range, auto-exit, auto-compound) that takes a cut of your position.",
+        headline: "Free Revert Finance alternative: LP analytics & management without the fee cut.",
+        paid_summary: "0.15% of position value or 2% of uncollected fees per automation execution",
+        checked_on: "2026-09-13",
+        rows: &[
+            ("LP analytics", "Free", "Free"),
+            ("Rebalance", "0.15% of position or 2% of fees, every time", "Flat $0.10 on Base / $0.50 on Robinhood, or $0 manual"),
+            ("Simulator & discovery", "Backtests", "Range simulator + cross-DEX pool discovery"),
+            ("Manage positions", "Yes", "Yes, plus gauge & MasterChef staking"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("0.15% of your position or 2% of fees per run", "On a $10,000 position earning $3,000/yr, Revert's percentage cuts grow with your position size, whereas BTB charges a flat $0.10 per rebalance on Base ($0.50 on Robinhood Chain).")),
+    },
+    LpComp {
+        slug: "vfat", name: "vfat", url: "https://vfat.io",
+        what: "A multi-chain yield app whose Sickle smart wallet automates concentrated liquidity: rebalance, harvest, compound and exit.",
+        headline: "vfat alternative: LP auto-rebalance for a flat fee, never a % of your position.",
+        paid_summary: "0.01%–0.05% of position per rebalance, 1.8% of rewards on auto-compound, 0.09% on zap",
+        checked_on: "2026-09-25",
+        rows: &[
+            ("Auto-rebalance", "0.01%–0.05% of the whole position every time", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
+            ("Auto-compound", "1.8% of rewards (0.9% manual)", "Same flat fee — 0% cut of rewards"),
+            ("Swaps on rebalance", "Swaps half the position (pays pool fee + slippage)", "No swap: re-placed one-sided next to price"),
+            ("Custody", "Sickle smart wallet", "Your own auto wallet — only you can withdraw"),
+            ("Stays staked", "Yes", "Yes (Aerodrome, UP, Giga)"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("0.01%–0.05% of your position per rebalance + 1.8% of rewards", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$404/yr on vfat (position cut + 1.8% rewards + swap fees) vs ~$10/yr flat on Base with BTB.")),
+    },
+    LpComp {
+        slug: "krystal", name: "Krystal", url: "https://krystal.app",
+        what: "An LP management app with automation tools and managed vaults across EVM chains and Solana.",
+        headline: "Krystal alternative: LP auto-rebalance without 2% fee cuts or 10% vault fees.",
+        paid_summary: "0.01%–0.05% per auto-rebalance, 2% of LP fees on auto-compound, 10% of rewards in vaults",
+        checked_on: "2026-09-25",
+        rows: &[
+            ("Auto-rebalance", "0.01%–0.05% of position per rebalance", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
+            ("Auto-compound", "2% of LP fees", "Same flat fee — 0% cut of fees"),
+            ("Managed vaults", "10% of rewards", "No vault: your own wallet, 0% cut"),
+            ("Robinhood Chain", "Not listed", "UP, Giga, Alandale & Uniswap V3 supported"),
+            ("LP simulator & API", "Analytics", "Free simulator + 66-tool REST & MCP API"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("0.01%–0.05% per rebalance + 2% of LP fees (10% in vaults)", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$410/yr on Krystal vs ~$10/yr flat on Base with BTB.")),
+    },
+    LpComp {
+        slug: "snuggle", name: "Snuggle", url: "https://www.snuggle.fi",
+        what: "An automated concentrated liquidity vault on Base and Arbitrum that rebalances without swapping.",
+        headline: "Snuggle alternative: swapless LP auto-rebalance without the 15% performance fee.",
+        paid_summary: "15% of all LP fees and staking rewards",
+        checked_on: "2026-09-25",
+        rows: &[
+            ("What you pay", "15% of all fees and rewards earned", "Flat $0.10/rebalance on Base ($0.50 Robinhood), 0% of earnings"),
+            ("Swaps on rebalance", "Swapless", "Swapless: re-placed one-sided next to price"),
+            ("Custody", "Snuggle vault contract", "Your own auto wallet — only you can withdraw"),
+            ("Custom range & interval", "Vault strategy + delay", "Your own range, checks every 5 min to daily"),
+            ("LP simulator & discovery", "No", "Free simulator + wash-filtered discovery"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("15% of your LP earnings", "On a $10,000 position earning $3,000/yr: $450/yr goes to Snuggle's 15% performance fee vs ~$10/yr flat on Base with BTB.")),
+    },
+    LpComp {
+        slug: "maxfi", name: "MaxFi", url: "https://www.maxfi.tech",
+        what: "An automated LP vault built on Snuggle, running on Robinhood Chain, Base and Arbitrum.",
+        headline: "MaxFi alternative: keep 100% of your Robinhood & Base LP earnings instead of paying 15%.",
+        paid_summary: "15% performance fee on LP fees and rewards",
+        checked_on: "2026-09-25",
+        rows: &[
+            ("What you pay", "15% of all LP fees and rewards", "Flat $0.50/rebalance on Robinhood ($0.10 Base), 0% of earnings"),
+            ("Swaps on rebalance", "Swapless", "Swapless: re-placed one-sided next to price"),
+            ("Custody", "MaxFi vault contract", "Your own auto wallet — only you can withdraw"),
+            ("Robinhood Chain", "Uniswap stock pools vs USDG", "UP, Giga, Alandale & Uniswap V3, staked where rewarded"),
+            ("LP simulator & discovery", "No", "Free simulator + wash-filtered discovery"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("15% of your LP earnings", "On a $10,000 position earning $3,000/yr: $450/yr goes to MaxFi's 15% fee vs flat per-rebalance pricing on BTB.")),
+    },
+    LpComp {
+        slug: "hawkfi", name: "HawkFi", url: "https://hawkfi.gitbook.io/whitepaper",
+        what: "LP automation built for Solana (Meteora), formerly Hawksight, now also on Robinhood Chain.",
+        headline: "HawkFi alternative: LP automation without 4%–8% yield cuts.",
+        paid_summary: "4% of fees on Robinhood Chain, 8% of yield on Solana",
+        checked_on: "2026-09-25",
+        rows: &[
+            ("What you pay", "4% of fees on Robinhood, 8% of yield on Solana", "Flat per-rebalance fee, 0% share of earnings"),
+            ("Swaps on rebalance", "Not stated", "Swapless: re-placed one-sided next to price"),
+            ("Custody", "HawkFi program wallet", "Your own auto wallet — only you can withdraw"),
+            ("EVM chains", "Robinhood Chain", "Base & Robinhood Chain (auto) + Ethereum, BNB, Arbitrum"),
+            ("LP simulator & API", "Analytics", "Free simulator + 66-tool REST & MCP API"),
+            ("Revenue share", "None", "Every Friday in BTB"),
+        ],
+        auto_cut: Some(("4% of fees on Robinhood Chain (8% of yield on Solana)", "On a $10,000 position earning $3,000/yr: $120/yr on Robinhood ($240/yr on Solana) with HawkFi vs flat per-rebalance pricing on BTB.")),
+    },
+];
+
+pub fn render_lp_competitor(slug: &str) -> Option<Response> {
+    let c = LP_COMPETITORS.iter().find(|x| x.slug == slug)?;
+    let title = format!("Free {} Alternative — BTB Finance", c.name);
+    let desc = format!("Compare BTB Finance vs {} ({}). Free LP simulator, wash-filtered pool discovery, flat-fee auto-rebalance, 66-tool REST & MCP API, and Friday revenue share.", c.name, c.paid_summary);
+    let canon = format!("/vs/{}", c.slug);
+    let mut pg = Page::new(&title, "pools", None);
+    pg.desc = Some(&desc);
+    pg.canonical = Some(&canon);
+    let mut trs = String::new();
+    for (feat, them, us) in c.rows {
+        trs.push_str(&format!("<tr><td><b>{}</b></td><td>{}</td><td class=\"hi\">{}</td></tr>", esc(feat), esc(them), esc(us)));
+    }
+    let math_block = match c.auto_cut {
+        Some((cut, detail)) => format!("<h2>What {}'s fee cut costs you</h2><p>{} takes <b>{}</b>. {}</p>", esc(c.name), esc(c.name), esc(cut), esc(detail)),
+        None => format!("<h2>What {} costs</h2><p>{} lists <b>{}</b> (checked {}). On BTB Finance, simulating, discovering pools, and managing positions cost $0 forever — and trading fees are shared back to users every Friday.</p>", esc(c.name), esc(c.name), esc(c.paid_summary), esc(c.checked_on)),
+    };
+    let faq = json!({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [
+            { "@type": "Question", "name": format!("Is BTB Finance a cheaper alternative to {}?", c.name),
+              "acceptedAnswer": { "@type": "Answer", "text": format!("Yes. {} charges {}. BTB Finance offers free LP simulation, pool discovery, in-app position management, and flat-fee auto-rebalance ($0.10 on Base, $0.50 on Robinhood Chain) with 0% share of your LP earnings, plus Friday revenue share.", c.name, c.paid_summary) } },
+            { "@type": "Question", "name": format!("How much does {} cost?", c.name),
+              "acceptedAnswer": { "@type": "Answer", "text": format!("{} lists {} (checked {}).", c.name, c.paid_summary, c.checked_on) } },
+            { "@type": "Question", "name": "Does BTB Finance also offer an API and MCP server?",
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes. All 66 BTB Finance tools (pools, range simulation, wallet portfolios, swaps, 59-chain bridging, alerts) are available over REST (/api/v1/*) and MCP (https://mcp.btb.finance/) with a permanent free tier." } }
+        ]
+    });
+    let body = format!(
+        r#"{STYLE}<script type="application/ld+json">{faq}</script><div class="seo">
+<h1>{}</h1>
+<p class="lede">{} BTB Finance gives you free LP simulation, wash-filtered pool discovery, direct position management, and a 66-tool REST + MCP API — with $0 subscriptions and Friday revenue sharing.</p>
+<div class="acts"><a class="btn go" href="/pools">Browse Pools &amp; Simulate Free</a><a class="btn" href="/smart-lps">See Smart LPs</a><a class="btn" href="/developers">API &amp; MCP Docs</a></div>
+
+<h2>{} vs BTB Finance</h2>
+<div class="tbl"><table>
+<thead><tr><th>Feature</th><th>{}</th><th class="hi">BTB Finance</th></tr></thead>
+<tbody>{trs}</tbody>
+</table></div>
+
+{math_block}
+
+<p class="muted" style="font-size:12.5px">Pricing checked at {} on {}. {} is a trademark of its owner and is not affiliated with BTB Finance.</p>
+{}
+</div>"#,
+        esc(c.headline), esc(c.what), esc(c.name), esc(c.name), esc(c.url), esc(c.checked_on), esc(c.name), seo_links()
+    );
+    Some(ok(pg.render(&body), "public, max-age=3600"))
+}
+
+pub async fn vs_slug_page(Path(slug): Path<String>) -> Response {
+    let clean = slug.strip_suffix("-alternative").unwrap_or(&slug);
+    match render_lp_competitor(clean) {
+        Some(r) => r,
+        None => redirect("/vs"),
+    }
+}
+
 fn seo_links() -> &'static str {
     r#"<h2>Compare BTB Finance &amp; API Guides</h2>
 <div class="links">
 <a class="btn" href="/vs">Compare All Tools</a>
-<a class="btn" href="/vs/metrix-finance">BTB vs Metrix Finance ($500/yr)</a>
-<a class="btn" href="/vs/yield-migration">BTB vs Summer.fi / Yield Migration &amp; veAERO</a>
-<a class="btn" href="/alternatives">BTB vs DeBank / Moralis / Zerion API</a>
-<a class="btn" href="/use-cases/wallet-portfolio-api">Wallet Portfolio API</a>
-<a class="btn" href="/use-cases/liquidity-pool-api">Liquidity Pools &amp; APR API</a>
-<a class="btn" href="/use-cases/token-logo-api">Token &amp; Compressed Logo API</a>
-<a class="btn" href="/use-cases/defi-mcp-server">DeFi MCP Server</a>
-<a class="btn go" href="/developers">Interactive OpenAPI Docs</a>
+<a class="btn" href="/vs/metrix-finance">Metrix Finance</a>
+<a class="btn" href="/vs/drippy-finance">Drippy Finance</a>
+<a class="btn" href="/vs/revert-finance">Revert Finance</a>
+<a class="btn" href="/vs/vfat">vfat</a>
+<a class="btn" href="/vs/krystal">Krystal</a>
+<a class="btn" href="/vs/snuggle">Snuggle</a>
+<a class="btn" href="/vs/maxfi">MaxFi</a>
+<a class="btn" href="/vs/hawkfi">HawkFi</a>
+<a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
+<a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>
+<a class="btn go" href="/developers">OpenAPI Docs</a>
 </div>"#
 }
 
 /// `GET /vs`: Hub comparing BTB Finance against paid LP tools, yield optimizers, veAERO tools, and DeFi APIs.
 pub async fn vs_hub_page() -> Response {
     let mut pg = Page::new("Compare BTB Finance vs Paid DeFi Tools & APIs", "developers", None);
-    pg.desc = Some("See how BTB Finance replaces Metrix Finance ($500/yr), Revert Finance, Summer.fi, DeBank Cloud API, Moralis ($149/mo), and Zerion ($149/mo) for free — over web, REST API, and MCP.");
+    pg.desc = Some("See how BTB Finance replaces Metrix Finance ($500/yr), Drippy ($799/yr), Revert, vfat, Krystal, Snuggle (15%), MaxFi, HawkFi, DeBank Cloud API, Moralis ($149/mo), and Zerion ($149/mo) for free.");
     pg.canonical = Some("/vs");
+    let mut cards = String::new();
+    for c in LP_COMPETITORS {
+        cards.push_str(&format!(
+            r#"<div class="card"><b><a href="/vs/{}">BTB vs {} &rarr;</a></b><span>{}</span></div>"#,
+            esc(c.slug), esc(c.name), esc(c.paid_summary)
+        ));
+    }
     let body = format!(
         r#"{STYLE}<div class="seo">
 <h1>Compare BTB Finance vs Paid DeFi Tools &amp; APIs</h1>
-<p class="lede">BTB Finance combines free LP simulation &amp; management, live yield comparison &amp; migration, veAERO vote allocation, and a 66-tool REST + MCP DeFi API — with $0 subscriptions and Friday revenue sharing.</p>
+<p class="lede">BTB Finance replaces paid LP simulators, percentage-cut auto-rebalancers, yield migration tools, veAERO optimizers, and $149+/mo DeFi APIs — with $0 subscriptions and Friday revenue sharing.</p>
+<h2>LP Simulators &amp; Auto-Rebalancers</h2>
+<div class="grid">{cards}</div>
+<h2>DeFi APIs, Yield Migration &amp; MCP</h2>
 <div class="grid">
-<div class="card"><b><a href="/vs/metrix-finance">BTB vs Metrix Finance &amp; Revert &rarr;</a></b><span>Free unlimited Uniswap V3/V4 LP simulator, pool discovery, and 1-tap management vs Metrix's $500–$800/yr plans.</span></div>
-<div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi, DeFi Saver &amp; veAERO Tools &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live, migrate low-yield stables to higher APR, and find top veAERO votes for free.</span></div>
-<div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API for wallets, LP P&amp;L, pools, 2 KB logos, and 59-chain bridging vs $149+/mo plans.</span></div>
-<div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server (66 Tools) &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links for Claude, Cursor, and Gemini.</span></div>
+<div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
+<div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi &amp; veAERO Optimizers &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live and optimize veAERO votes for free.</span></div>
+<div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server (66 Tools) &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
 </div>
-{}
-</div>"#,
-        seo_links()
-    );
-    ok(pg.render(&body), "public, max-age=3600")
-}
-
-/// `GET /vs/metrix-finance`: BTB Finance vs Metrix Finance ($500-$800/yr), Revert Finance, Poolfish, DefiLlama.
-pub async fn vs_metrix_page() -> Response {
-    let mut pg = Page::new("Free Metrix Finance Alternative ($0 vs $500/yr) — LP Simulator & Tracker", "pools", None);
-    pg.desc = Some("Why pay Metrix Finance $500–$800/year for Uniswap V3/V4 LP simulation and tracking? BTB Finance is free forever, manages positions in one place, and shares trading fees every Friday.");
-    pg.canonical = Some("/vs/metrix-finance");
-    let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"Is BTB Finance a free alternative to Metrix Finance?","acceptedAnswer":{{"@type":"Answer","text":"Yes. BTB Finance provides unlimited LP simulation, pool discovery across Uniswap V3/V4, PancakeSwap V3, SushiSwap V3, and Aerodrome, plus in-app position management (add, rebalance, stake, remove) for $0 forever, and shares trading fees every Friday."}}}},{{"@type":"Question","name":"How much does Metrix Finance cost compared to BTB Finance?","acceptedAnswer":{{"@type":"Answer","text":"Metrix Finance charges $50/month ($500/year) for Pro and $800/year for Elite. BTB Finance is $0 forever with unlimited wallets and positions."}}}},{{"@type":"Question","name":"What is the best free alternative to Poolfish and Revert Finance?","acceptedAnswer":{{"@type":"Answer","text":"Poolfish was acquired by Metrix Finance and moved to paid plans, and Revert Finance charges 0.15% of position or 2% of fees for automation. BTB Finance offers free range simulation, wash-filtered pool discovery, and direct LP management."}}}}]}}</script><div class="seo">
-<h1>Why pay Metrix Finance $500 a year for LP tools? BTB is free and pays you.</h1>
-<p class="lede">Metrix Finance is an LP simulator and position tracker for Uniswap V3/V4 and other concentrated liquidity DEXes. BTB Finance does the same job, adds one-tap position management on every supported DEX, charges $0 forever, and sends trading fee revenue back to users every Friday.</p>
-<div class="acts"><a class="btn go" href="/pools">Browse Pools &amp; Simulate Free</a><a class="btn" href="/smart-lps">See Smart LPs</a><a class="btn" href="/developers">LP Simulator API</a></div>
-
-<h2>Metrix Finance vs BTB Finance</h2>
-<div class="tbl"><table>
-<thead><tr><th>Feature</th><th>Metrix Finance</th><th class="hi">BTB Finance</th></tr></thead>
-<tbody>
-<tr><td><b>Price</b></td><td>Pro: $50/mo ($500/yr) · Elite: $800/yr</td><td class="hi">$0, forever</td></tr>
-<tr><td><b>LP simulator</b></td><td>Full depth gated on Pro ($500/yr)</td><td class="hi">Free, unlimited (±2% to full range + IL)</td></tr>
-<tr><td><b>Pool discovery</b></td><td>Pro plan</td><td class="hi">Free (wash volume filtered)</td></tr>
-<tr><td><b>Manage positions</b></td><td>Tracking only — transact elsewhere</td><td class="hi">Add, zap, rebalance, stake &amp; remove in one place</td></tr>
-<tr><td><b>Wallets</b></td><td>1 on Free; more on Elite ($800/yr)</td><td class="hi">Unlimited</td></tr>
-<tr><td><b>API &amp; AI MCP access</b></td><td>No</td><td class="hi">Free REST API + 66-tool MCP server</td></tr>
-<tr><td><b>Revenue share</b></td><td>None</td><td class="hi">Every Friday in BTB</td></tr>
-</tbody>
-</table></div>
-
-<h2>Other free alternatives to Metrix Finance</h2>
-<div class="tbl"><table>
-<thead><tr><th>Tool</th><th>Good for</th><th>Where it stops</th></tr></thead>
-<tbody>
-<tr><td><b>Revert Finance</b></td><td>Uniswap V3 position analytics and backtests</td><td>Automation charges 0.15% of position or 2% of fees per run; no cross-DEX pool discovery</td></tr>
-<tr><td><b>DefiLlama Yields</b></td><td>Wide free yield table across DeFi</td><td>Whole-pool APR only; no concentrated range simulation or position management</td></tr>
-<tr><td><b>Poolfish</b></td><td>Classic free Uniswap V3 calculator</td><td>Acquired by Metrix Finance; users moved to paid Metrix plans</td></tr>
-<tr><td class="hi"><b>BTB Finance</b></td><td class="hi">Simulate any range, discover real-fee pools, and add/manage positions in place</td><td class="hi">In-app LP management on Ethereum, Base, BNB, Arbitrum, Optimism, Polygon &amp; Robinhood Chain; other chains simulate-only</td></tr>
-</tbody>
-</table></div>
-
-<p class="muted" style="font-size:12.5px">Pricing checked against Metrix Finance's public pricing page. Metrix Finance, Revert Finance, Poolfish, and DefiLlama are trademarks of their respective owners and are not affiliated with BTB Finance.</p>
 {}
 </div>"#,
         seo_links()

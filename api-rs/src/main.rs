@@ -778,6 +778,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/auto-manage/setup", "auto_manage_setup", &[]);
     let r = route_tool!(r, "/api/v1/borrow", "borrow_options", &[]);
     let r = route_tool!(r, "/api/v1/pools/range-sim", "lp_range_sim", &[]);
+    let r = route_tool!(r, "/api/v1/simulate", "lp_range_sim", &[]);
     let r = route_tool!(r, "/api/v1/merkl", "merkl_incentives", &[]);
     let r = route_tool!(r, "/api/v1/pendle", "pendle_markets", &[]);
     let r = route_tool!(r, "/api/v1/smart-lps", "smart_lps", &[]);
