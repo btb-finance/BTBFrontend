@@ -204,18 +204,32 @@ pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
     })
 }
 
-/// Numbers as JavaScript prints them (PSX Lens's clients saw 418, not 418.0): whole floats become integers.
-pub fn js_numbers(v: serde_json::Value) -> serde_json::Value {
+/// Numbers as JavaScript prints them (PSX Lens's clients saw 418, not 418.0): whole floats become integers in place.
+pub fn js_numbers_mut(v: &mut serde_json::Value) {
     use serde_json::Value;
     match v {
-        Value::Number(n) if n.is_f64() => match n.as_f64() {
-            Some(f) if f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 => Value::from(f as i64),
-            _ => Value::Number(n),
-        },
-        Value::Array(a) => Value::Array(a.into_iter().map(js_numbers).collect()),
-        Value::Object(m) => Value::Object(m.into_iter().map(|(k, x)| (k, js_numbers(x))).collect()),
-        other => other,
+        Value::Number(n) if n.is_f64() => {
+            if let Some(f) = n.as_f64() && f.is_finite() && f.fract() == 0.0 && f.abs() < 9.0e15 {
+                *v = Value::from(f as i64);
+            }
+        }
+        Value::Array(a) => {
+            for x in a.iter_mut() {
+                js_numbers_mut(x);
+            }
+        }
+        Value::Object(m) => {
+            for (_, x) in m.iter_mut() {
+                js_numbers_mut(x);
+            }
+        }
+        _ => {}
     }
+}
+
+pub fn js_numbers(mut v: serde_json::Value) -> serde_json::Value {
+    js_numbers_mut(&mut v);
+    v
 }
 
 /// PSX Lens account tables of a D1 export and their tables here (columns are named like the doc fields).

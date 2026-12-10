@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS markets (
   source text NOT NULL, updated_at bigint NOT NULL
 );
 CREATE INDEX IF NOT EXISTS markets_asset ON markets (lower(asset_symbol));
+CREATE INDEX IF NOT EXISTS markets_source ON markets (source);
 CREATE TABLE IF NOT EXISTS market_history (
   market_id text NOT NULL, hour bigint NOT NULL, apy_base double precision NOT NULL, apy_reward double precision NOT NULL,
   tvl_usd double precision NOT NULL, PRIMARY KEY (market_id, hour)
@@ -122,25 +123,50 @@ impl Index {
             Ok(t) => t,
             Err(e) => return tracing::warn!(error = %e, "db begin"),
         };
-        let _ = sqlx::query("DELETE FROM markets WHERE source = $1").bind(source).execute(&mut *tx).await;
-        for x in &fresh {
+        let ids: Vec<&str> = fresh.iter().map(|x| x.id.as_str()).collect();
+        let _ = sqlx::query("DELETE FROM markets WHERE source = $1 AND NOT (id = ANY($2))").bind(source).bind(&ids).execute(&mut *tx).await;
+        for chunk in fresh.chunks(1000) {
+            let c_id: Vec<&str> = chunk.iter().map(|x| x.id.as_str()).collect();
+            let c_kind: Vec<&str> = chunk.iter().map(|x| x.kind.as_str()).collect();
+            let c_cid: Vec<i64> = chunk.iter().map(|x| x.chain_id).collect();
+            let c_chain: Vec<&str> = chunk.iter().map(|x| x.chain.as_str()).collect();
+            let c_proto: Vec<&str> = chunk.iter().map(|x| x.protocol.as_str()).collect();
+            let c_name: Vec<&str> = chunk.iter().map(|x| x.name.as_str()).collect();
+            let c_addr: Vec<Option<&str>> = chunk.iter().map(|x| x.address.as_deref()).collect();
+            let c_sym: Vec<&str> = chunk.iter().map(|x| x.asset_symbol.as_str()).collect();
+            let c_aaddr: Vec<Option<&str>> = chunk.iter().map(|x| x.asset_address.as_deref()).collect();
+            let c_cur: Vec<Option<&str>> = chunk.iter().map(|x| x.curator.as_deref()).collect();
+            let c_tvl: Vec<f64> = chunk.iter().map(|x| x.tvl_usd).collect();
+            let c_base: Vec<f64> = chunk.iter().map(|x| x.apy_base).collect();
+            let c_rew: Vec<f64> = chunk.iter().map(|x| x.apy_reward).collect();
+            let c_1d: Vec<Option<f64>> = chunk.iter().map(|x| x.apy_1d).collect();
+            let c_7d: Vec<Option<f64>> = chunk.iter().map(|x| x.apy_7d).collect();
+            let c_30d: Vec<Option<f64>> = chunk.iter().map(|x| x.apy_30d).collect();
+            let c_list: Vec<bool> = chunk.iter().map(|x| x.listed).collect();
+            let c_src: Vec<&str> = chunk.iter().map(|x| x.source.as_str()).collect();
+            let c_upd: Vec<i64> = chunk.iter().map(|x| x.updated_at).collect();
             let _ = sqlx::query(
                 "INSERT INTO markets (id, kind, chain_id, chain, protocol, name, address, asset_symbol, asset_address, curator, tvl_usd, apy_base, apy_reward, apy_1d, apy_7d, apy_30d, listed, source, updated_at)
-                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+                 SELECT * FROM UNNEST($1::text[],$2::text[],$3::bigint[],$4::text[],$5::text[],$6::text[],$7::text[],$8::text[],$9::text[],$10::text[],$11::float8[],$12::float8[],$13::float8[],$14::float8[],$15::float8[],$16::float8[],$17::boolean[],$18::text[],$19::bigint[])
                  ON CONFLICT (id) DO UPDATE SET kind=EXCLUDED.kind, chain_id=EXCLUDED.chain_id, chain=EXCLUDED.chain, protocol=EXCLUDED.protocol, name=EXCLUDED.name,
                  address=EXCLUDED.address, asset_symbol=EXCLUDED.asset_symbol, asset_address=EXCLUDED.asset_address, curator=EXCLUDED.curator, tvl_usd=EXCLUDED.tvl_usd,
                  apy_base=EXCLUDED.apy_base, apy_reward=EXCLUDED.apy_reward, apy_1d=EXCLUDED.apy_1d, apy_7d=EXCLUDED.apy_7d, apy_30d=EXCLUDED.apy_30d,
                  listed=EXCLUDED.listed, source=EXCLUDED.source, updated_at=EXCLUDED.updated_at",
             )
-            .bind(&x.id).bind(&x.kind).bind(x.chain_id).bind(&x.chain).bind(&x.protocol).bind(&x.name).bind(&x.address).bind(&x.asset_symbol)
-            .bind(&x.asset_address).bind(&x.curator).bind(x.tvl_usd).bind(x.apy_base).bind(x.apy_reward).bind(x.apy_1d).bind(x.apy_7d).bind(x.apy_30d)
-            .bind(x.listed).bind(&x.source).bind(x.updated_at)
+            .bind(&c_id).bind(&c_kind).bind(&c_cid).bind(&c_chain).bind(&c_proto).bind(&c_name).bind(&c_addr).bind(&c_sym)
+            .bind(&c_aaddr).bind(&c_cur).bind(&c_tvl).bind(&c_base).bind(&c_rew).bind(&c_1d).bind(&c_7d).bind(&c_30d)
+            .bind(&c_list).bind(&c_src).bind(&c_upd)
             .execute(&mut *tx)
             .await;
-            let _ = sqlx::query("INSERT INTO market_history (market_id, hour, apy_base, apy_reward, tvl_usd) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
-                .bind(&x.id).bind(hour).bind(x.apy_base).bind(x.apy_reward).bind(x.tvl_usd)
-                .execute(&mut *tx)
-                .await;
+            let c_hrs: Vec<i64> = vec![hour; chunk.len()];
+            let _ = sqlx::query(
+                "INSERT INTO market_history (market_id, hour, apy_base, apy_reward, tvl_usd)
+                 SELECT * FROM UNNEST($1::text[],$2::bigint[],$3::float8[],$4::float8[],$5::float8[])
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&c_id).bind(&c_hrs).bind(&c_base).bind(&c_rew).bind(&c_tvl)
+            .execute(&mut *tx)
+            .await;
         }
         if let Err(e) = tx.commit().await {
             tracing::warn!(error = %e, "db commit");

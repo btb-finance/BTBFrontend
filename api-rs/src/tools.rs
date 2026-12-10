@@ -17,8 +17,13 @@ pub fn bad(msg: impl Into<String>) -> ToolError {
 const CHAIN_DESC: &str = "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"robinhood\", 8453. Omit for all chains.";
 const RISK_DESC: &str = "Worst risk grade to include (A safest). Default: all.";
 
-/// tools/list entries: name, title, description, JSON Schema of the arguments, hints.
+/// tools/list entries: name, title, description, JSON Schema of the arguments, hints (memoized once).
 pub fn definitions() -> Vec<Value> {
+    static DEFS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    DEFS.get_or_init(build_definitions).clone()
+}
+
+fn build_definitions() -> Vec<Value> {
     let read = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true });
     let mut more = crate::registry::definitions(&read);
     more.extend(crate::lite::definitions(&read));

@@ -27,9 +27,14 @@ pub struct Opp {
 }
 
 static CACHE: LazyLock<Mutex<Option<(Instant, Arc<Vec<Opp>>)>>> = LazyLock::new(Default::default);
+static REFRESH_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Every live Merkl campaign on BTB's chains, kept 15 minutes.
+/// Every live Merkl campaign on BTB's chains, kept 15 minutes (singleflight so concurrent callers never stampede).
 pub async fn opportunities(http: &reqwest::Client) -> Arc<Vec<Opp>> {
+    if let Some((at, v)) = CACHE.lock().unwrap().as_ref() && at.elapsed() < Duration::from_mins(15) {
+        return v.clone();
+    }
+    let _guard = REFRESH_LOCK.lock().await;
     if let Some((at, v)) = CACHE.lock().unwrap().as_ref() && at.elapsed() < Duration::from_mins(15) {
         return v.clone();
     }

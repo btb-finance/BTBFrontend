@@ -1347,6 +1347,11 @@ pub fn rows() -> Option<(i64, Vec<Value>)> {
     shadow().lock().unwrap().as_ref().map(|(a, r, _)| (*a, r.clone()))
 }
 
+/// Timestamp of the latest in-memory Rust pool build without cloning rows.
+pub fn built_at() -> Option<i64> {
+    shadow().lock().unwrap().as_ref().map(|(a, _, _)| *a)
+}
+
 #[cfg(test)]
 mod extras_test {
     /// Live: what the extra-DEX pass finds on Base with nothing covered yet. cargo test extras_live -- --ignored --nocapture
@@ -1362,14 +1367,14 @@ mod extras_test {
 // ---- the website's Discover snapshot, in the shape Convex's discover.index served ----
 
 /// (built at, index JSON without urls, chain -> gzip file bytes), rebuilt once per pipeline build.
-type Packed = (i64, Value, HashMap<String, Vec<u8>>);
-static PACKED: LazyLock<Mutex<Option<Packed>>> = LazyLock::new(Default::default);
+type Packed = (i64, Value, HashMap<String, bytes::Bytes>);
+static PACKED: LazyLock<Mutex<Option<std::sync::Arc<Packed>>>> = LazyLock::new(Default::default);
 
-fn gz(bytes: &[u8]) -> Vec<u8> {
+fn gz(bytes: &[u8]) -> bytes::Bytes {
     use std::io::Write;
-    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     let _ = e.write_all(bytes);
-    e.finish().unwrap_or_default()
+    bytes::Bytes::from(e.finish().unwrap_or_default())
 }
 
 /// Rounded as the table shows them (convex/discoverStore.ts slim).
@@ -1386,20 +1391,21 @@ fn slim(p: &Value) -> Value {
     p
 }
 
-fn packed() -> Option<Packed> {
+fn packed() -> Option<std::sync::Arc<Packed>> {
+    let cur_built = built_at().unwrap_or(-1);
+    if let Some(p) = PACKED.lock().unwrap().as_ref() && p.0 == cur_built {
+        return Some(std::sync::Arc::clone(p));
+    }
     let (built, rows) = rows().or_else(|| {
         let r = crate::persist::load::<Vec<Value>>("pools")?;
-        Some((0, r))
+        Some((-1, r))
     })?;
-    if let Some(p) = PACKED.lock().unwrap().as_ref() && p.0 == built && built != 0 {
-        return Some(p.clone());
-    }
     let pools: Vec<Value> = rows.iter().map(slim).collect();
     let mut by_chain: indexmap::IndexMap<String, Vec<Value>> = indexmap::IndexMap::new();
     for p in &pools {
         by_chain.entry(p["chain"].as_str().unwrap_or("").to_string()).or_default().push(p.clone());
     }
-    let files: HashMap<String, Vec<u8>> = by_chain.iter().map(|(c, list)| (c.clone(), gz(json!({ "pools": list }).to_string().as_bytes()))).collect();
+    let files: HashMap<String, bytes::Bytes> = by_chain.iter().map(|(c, list)| (c.clone(), gz(json!({ "pools": list }).to_string().as_bytes()))).collect();
     let busy = |p: &Value| p["volume24hUsd"].as_f64().unwrap_or_else(|| f(p, "tvlUsd") / 100.0);
     let mut top = pools.clone();
     top.sort_by(|a, b| busy(b).total_cmp(&busy(a)));
@@ -1408,14 +1414,16 @@ fn packed() -> Option<Packed> {
     let packed_top = format!("gz:{}", base64::engine::general_purpose::STANDARD.encode(gz(json!({ "version": 2, "pools": top, "priceChange": {} }).to_string().as_bytes())));
     let updated = if built > 0 { built * 1000 } else { chrono::Utc::now().timestamp_millis() };
     let index = json!({ "top": packed_top, "total": pools.len(), "updatedAt": updated, "chains": by_chain.iter().map(|(c, l)| json!({ "chain": c, "count": l.len() })).collect::<Vec<_>>() });
-    let p = (built, index, files);
-    *PACKED.lock().unwrap() = Some(p.clone());
+    let p = std::sync::Arc::new((built, index, files));
+    *PACKED.lock().unwrap() = Some(std::sync::Arc::clone(&p));
     Some(p)
 }
 
 /// GET /api/v1/discover/index: the first screen and one URL per chain file, like Convex's discover.index.
 pub fn discover_index(base: &str) -> Option<Value> {
-    let (built, mut index, _) = packed()?;
+    let p = packed()?;
+    let built = p.0.max(0);
+    let mut index = p.1.clone();
     if let Some(chains) = index["chains"].as_array_mut() {
         for c in chains.iter_mut() {
             let name = c["chain"].as_str().unwrap_or("").to_string();
@@ -1426,6 +1434,6 @@ pub fn discover_index(base: &str) -> Option<Value> {
 }
 
 /// GET /api/v1/discover/chain/{chain}: that chain's full pool list, gzip JSON {pools}.
-pub fn discover_chain_file(chain: &str) -> Option<Vec<u8>> {
+pub fn discover_chain_file(chain: &str) -> Option<bytes::Bytes> {
     packed()?.2.get(chain).cloned()
 }

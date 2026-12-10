@@ -118,18 +118,18 @@ pub fn market_cap(quote: &Value, company: &Value) -> Option<f64> {
 
 /// "Q3 2026" -> (2026, 3); labels are fiscal years, as PSX prints them.
 fn quarter_key(label: &str) -> Option<(i64, i64)> {
-    let a = Regex::new(r"(?i)Q([1-4])\D*(\d{4})").expect("re");
-    let b = Regex::new(r"(?i)(\d{4})\D*Q([1-4])").expect("re");
-    if let Some(c) = a.captures(label) {
+    static Q_A: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)Q([1-4])\D*(\d{4})").expect("re"));
+    static Q_B: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)(\d{4})\D*Q([1-4])").expect("re"));
+    if let Some(c) = Q_A.captures(label) {
         return Some((c[2].parse().ok()?, c[1].parse().ok()?));
     }
-    let c = b.captures(label)?;
+    let c = Q_B.captures(label)?;
     Some((c[1].parse().ok()?, c[2].parse().ok()?))
 }
 
 fn annual_year(label: &str) -> Option<i64> {
-    let re = Regex::new(r"\d{4}").expect("re");
-    re.find(label).and_then(|m| m.as_str().parse().ok())
+    static YEAR_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"\d{4}").expect("re"));
+    YEAR_RE.find(label).and_then(|m| m.as_str().parse().ok())
 }
 
 /// Trailing-twelve-month EPS: four consecutive quarters; else latest annual plus this year's quarters minus the same quarters a year earlier; else the latest annual.

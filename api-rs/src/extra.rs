@@ -288,24 +288,33 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
         }
     }
 
-    // Unlisted tokens, per chain.
-    let mut classified = Vec::new();
-    for (chain, list) in lists {
+    // Unlisted tokens, across all chains in parallel.
+    let yb_assets: Vec<String> = yb_rows.iter().map(|r| r.2.clone()).collect();
+    let classified: Vec<_> = join_all(lists.into_iter().filter_map(|(chain, list)| {
         let fresh: Vec<(String, f64, u32)> = list.into_iter().filter(|(a, _, _)| !known.contains(&(chain, a.clone())) && !(chain == 1 && yb_addrs.contains(a)) && a != SAERO).collect();
-        if fresh.is_empty() {
-            continue;
+        (!fresh.is_empty()).then_some((chain, fresh))
+    }).map(|(chain, fresh)| {
+        let yb_assets = yb_assets.clone();
+        async move {
+            let (pairs, vaults) = classify(http, chain, &fresh).await;
+            let mut need: Vec<String> = pairs.iter().flat_map(|p| [p.t0.clone(), p.t1.clone()]).chain(vaults.iter().map(|v| v.asset.clone())).collect();
+            if chain == 1 {
+                need.extend(yb_assets);
+            }
+            need.sort();
+            need.dedup();
+            let meta = metas(http, chain, &need).await;
+            (chain, pairs, vaults, meta)
         }
-        let (pairs, vaults) = classify(http, chain, &fresh).await;
-        let mut need: Vec<String> = pairs.iter().flat_map(|p| [p.t0.clone(), p.t1.clone()]).chain(vaults.iter().map(|v| v.asset.clone())).collect();
-        if chain == 1 {
-            need.extend(yb_rows.iter().map(|r| r.2.clone()));
-        }
-        need.sort();
-        need.dedup();
-        let meta = metas(http, chain, &need).await;
-        classified.push((chain, pairs, vaults, meta));
-    }
-    let yb_meta = if yb_rows.is_empty() { HashMap::new() } else { metas(http, 1, &yb_rows.iter().map(|r| r.2.clone()).collect::<Vec<_>>()).await };
+    }))
+    .await;
+    let yb_meta = if yb_rows.is_empty() {
+        HashMap::new()
+    } else if let Some((_, _, _, m)) = classified.iter().find(|(c, _, _, _)| *c == 1) {
+        m.clone()
+    } else {
+        metas(http, 1, &yb_rows.iter().map(|r| r.2.clone()).collect::<Vec<_>>()).await
+    };
 
     // Prices for everything, in one call.
     let mut keys: Vec<(i64, String)> = vec![(8453, AERO.into()), (1, YB.into())];

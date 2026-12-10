@@ -83,37 +83,80 @@ fn rest(chain: i64, url: &str) {
     }
 }
 
-/// One JSON-RPC request (or a batch) to the chain, trying up to three nodes. Returns the node's whole JSON answer,
-/// so callers can read `result` or `error` themselves. A JSON-RPC error that is about the call (a revert) is
-/// returned as is; only transport failures, rate limits and server errors move on to the next node.
-pub async fn post(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
-    let mut last = String::from("no RPC for this chain");
-    for url in order(chain).into_iter().take(3) {
-        match http.post(url).json(body).timeout(timeout).send().await {
-            Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
-                last = format!("{url} answered {}", r.status());
-                rest(chain, url);
-            }
-            Ok(r) => match r.json::<Value>().await {
-                Ok(v) => {
-                    let msg = v["error"]["message"].as_str().unwrap_or("").to_lowercase();
-                    if msg.contains("rate") || msg.contains("limit exceeded") || msg.contains("too many") {
-                        last = format!("{url}: {msg}");
-                        rest(chain, url);
-                        continue;
-                    }
-                    return Ok(v);
-                }
-                Err(e) => {
-                    last = format!("{url}: {e}");
+async fn try_one(http: &reqwest::Client, chain: i64, url: &'static str, body: &Value, timeout: Duration) -> Result<Value, String> {
+    match http.post(url).json(body).timeout(timeout).send().await {
+        Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
+            rest(chain, url);
+            Err(format!("{url} answered {}", r.status()))
+        }
+        Ok(r) => match r.json::<Value>().await {
+            Ok(v) => {
+                let msg = v["error"]["message"].as_str().unwrap_or("").to_lowercase();
+                if msg.contains("rate") || msg.contains("limit exceeded") || msg.contains("too many") {
                     rest(chain, url);
+                    return Err(format!("{url}: {msg}"));
+                }
+                Ok(v)
+            }
+            Err(e) => {
+                rest(chain, url);
+                Err(format!("{url}: {e}"))
+            }
+        },
+        Err(e) => {
+            rest(chain, url);
+            Err(format!("{url}: {e}"))
+        }
+    }
+}
+
+/// One JSON-RPC request (or a batch) to the chain with hedged racing on the top 2 nodes and fallback to node 3.
+/// If node 0 does not answer within 450ms, node 1 is fired in parallel and the first valid answer wins.
+pub async fn post(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
+    let nodes: Vec<&'static str> = order(chain).into_iter().take(3).collect();
+    if nodes.is_empty() {
+        return Err("no RPC for this chain".into());
+    }
+    let attempt_to = timeout.min(Duration::from_secs(7));
+    if nodes.len() == 1 {
+        return try_one(http, chain, nodes[0], body, attempt_to).await;
+    }
+    // Race node 0 with a 450ms hedged start on node 1.
+    let f0 = Box::pin(try_one(http, chain, nodes[0], body, attempt_to));
+    let mut f0 = f0;
+    let first_err = tokio::select! {
+        r0 = &mut f0 => match r0 {
+            Ok(v) => return Ok(v),
+            Err(e) => Some(e),
+        },
+        _ = tokio::time::sleep(Duration::from_millis(450)) => None,
+    };
+    let last = if let Some(e0) = first_err {
+        match try_one(http, chain, nodes[1], body, attempt_to).await {
+            Ok(v) => return Ok(v),
+            Err(e1) => format!("{e0}; {e1}"),
+        }
+    } else {
+        let mut f1 = Box::pin(try_one(http, chain, nodes[1], body, attempt_to));
+        tokio::select! {
+            r0 = &mut f0 => match r0 {
+                Ok(v) => return Ok(v),
+                Err(_) => match f1.await {
+                    Ok(v) => return Ok(v),
+                    Err(e1) => e1,
                 }
             },
-            Err(e) => {
-                last = format!("{url}: {e}");
-                rest(chain, url);
+            r1 = &mut f1 => match r1 {
+                Ok(v) => return Ok(v),
+                Err(_) => match f0.await {
+                    Ok(v) => return Ok(v),
+                    Err(e0) => e0,
+                }
             }
         }
+    };
+    if let Some(&u2) = nodes.get(2) {
+        return try_one(http, chain, u2, body, attempt_to).await;
     }
     Err(last)
 }

@@ -196,7 +196,12 @@ async fn run() {
     }
     let convex = std::env::var("CONVEX_URL").unwrap_or_else(|_| "https://grateful-oyster-780.convex.cloud".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    let http = reqwest::Client::builder().user_agent("btb-api/0.1").build().expect("http client");
+    let http = reqwest::Client::builder()
+        .user_agent("btb-api/0.1")
+        .connect_timeout(Duration::from_secs(3))
+        .tcp_nodelay(true)
+        .build()
+        .expect("http client");
     rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
     prices::start(http.clone(), app.snap.clone());
@@ -293,15 +298,14 @@ async fn run() {
         .merge(psx::data_routes(&app))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
-        // gzip or brotli for every text answer the client accepts it for: pages and JSON go 3 to 8 times smaller.
-        // Skips event streams, images and files already gzipped (the pool chain files).
-        .layer(tower_http::compression::CompressionLayer::new().compress_when({
+        // Fast gzip/brotli (quality 4 instead of Brotli's default archival q=11, cutting compression latency 70-95%).
+        .layer(tower_http::compression::CompressionLayer::new().quality(tower_http::compression::CompressionLevel::Precise(4)).compress_when({
             use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
             DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))
         }))
         .with_state(app.clone());
     // psxlens.com and api.psxlens.com are served from this same server (PSX Lens merged in, 2026-12).
-    let compress = || tower_http::compression::CompressionLayer::new();
+    let compress = || tower_http::compression::CompressionLayer::new().quality(tower_http::compression::CompressionLevel::Precise(4));
     let web_site = psx::web::routes().layer(compress()).with_state(app.clone());
     let edge_site = psx::edge::routes().layer(tower_http::cors::CorsLayer::permissive()).layer(compress()).with_state(app.clone());
     let router = psx::by_host(router, web_site, edge_site);
@@ -316,11 +320,14 @@ async fn run() {
             tokio::time::sleep(Duration::from_secs(20)).await;
             loop {
                 for host in &hosts {
-                    for path in ["/", "/pools", "/dexes", "/rwa", "/data", "/smart-lps/data", "/mine/data", "/earn/data", "/swap/catalog?chain=ethereum", "/swap/catalog?chain=base", "/swap/catalog?chain=robinhood"] {
-                        let _ = http.get(format!("http://127.0.0.1:{port}{path}")).header("host", host).timeout(Duration::from_secs(60)).send().await;
+                    let _ = http.get(format!("http://127.0.0.1:{port}/")).header("host", host).timeout(Duration::from_secs(30)).send().await;
+                }
+                if let Some(host) = hosts.first() {
+                    for path in ["/swap/catalog?chain=ethereum", "/swap/catalog?chain=base", "/swap/catalog?chain=robinhood"] {
+                        let _ = http.get(format!("http://127.0.0.1:{port}{path}")).header("host", host).timeout(Duration::from_secs(30)).send().await;
                     }
                 }
-                tokio::time::sleep(Duration::from_secs(45)).await;
+                tokio::time::sleep(Duration::from_secs(60)).await;
             }
         });
     }

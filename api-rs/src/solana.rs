@@ -955,7 +955,7 @@ pub async fn shared_coins(http: &reqwest::Client, wallet: &str) -> Result<Vec<Sh
             }
         }
     }
-    let mut out = Vec::new();
+    let mut prepared: Vec<(String, String, Vec<String>, f64, String, String, String)> = Vec::new();
     for (config, d) in configs.into_iter().take(20) {
         let mint = bs58::encode(&d[11..43]).into_string();
         let n = (u32::from_le_bytes(d[76..80].try_into().unwrap()) as usize).min(10);
@@ -976,14 +976,24 @@ pub async fn shared_coins(http: &reqwest::Client, wallet: &str) -> Result<Vec<Sh
         let vault = pda(&[b"creator-vault", &key(&config)], PUMP_PROGRAM);
         let amm_auth = pda(&[b"creator_vault", &key(&config)], PUMP_AMM_PROGRAM);
         let amm_vault = ata(&amm_auth, SOL_MINT, TOKEN_PROGRAM);
-        let r = rpc(http, "getMultipleAccounts", json!([[curve, vault, amm_vault], { "encoding": "base64" }])).await?;
-        let accts = r["value"].as_array().cloned().unwrap_or_default();
-        let raw = |i: usize| accts.get(i).and_then(|a| a["data"][0].as_str()).and_then(|x| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, x).ok()).unwrap_or_default();
-        let c = raw(0);
+        prepared.push((config, mint, holders, share, curve, vault, amm_vault));
+    }
+    if prepared.is_empty() {
+        return Ok(vec![]);
+    }
+    // Up to 20 * 3 = 60 accounts fit in a single Solana getMultipleAccounts RPC (limit 100).
+    let keys: Vec<String> = prepared.iter().flat_map(|p| [p.4.clone(), p.5.clone(), p.6.clone()]).collect();
+    let r = rpc(http, "getMultipleAccounts", json!([keys, { "encoding": "base64" }])).await?;
+    let accts = r["value"].as_array().cloned().unwrap_or_default();
+    let raw = |i: usize| accts.get(i).and_then(|a| a["data"][0].as_str()).and_then(|x| base64::Engine::decode(&base64::engine::general_purpose::STANDARD, x).ok()).unwrap_or_default();
+    let mut out = Vec::with_capacity(prepared.len());
+    for (idx, (config, mint, holders, share, _, _, _)) in prepared.into_iter().enumerate() {
+        let base = idx * 3;
+        let c = raw(base);
         let complete = c.get(48).copied().unwrap_or(0) == 1;
         let bucket = if c.len() >= 133 { u64::from_le_bytes(c[125..133].try_into().unwrap()) } else { 0 };
-        let vault_sol = accts.get(1).and_then(|a| a["lamports"].as_u64()).map(|l| l.saturating_sub(RENT_EMPTY)).unwrap_or(0);
-        let a = raw(2);
+        let vault_sol = accts.get(base + 1).and_then(|a| a["lamports"].as_u64()).map(|l| l.saturating_sub(RENT_EMPTY)).unwrap_or(0);
+        let a = raw(base + 2);
         let amm = if a.len() >= 72 { u64::from_le_bytes(a[64..72].try_into().unwrap()) } else { 0 };
         out.push(SharedCoin { config, mint, shareholders: holders, share, complete, curve_sol: (vault_sol + bucket) as f64 / 1e9, amm_sol: amm as f64 / 1e9, curve_bucket: bucket });
     }

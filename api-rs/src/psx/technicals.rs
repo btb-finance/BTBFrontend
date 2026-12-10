@@ -633,12 +633,29 @@ pub fn compute(prices: &[Arc<Value>], quote: Option<&TechnicalsQuote>, data_stat
     let rsi21 = rsi_at(&closes, 21);
     let stoch = stoch_at(&bars, 14, 3);
 
-    let mut rsi_series = vec![];
+    // O(N) Wilder RSI series (exact match to calling rsi_at(&closes[..end], 14) for every end in 15..=len).
+    let mut rsi_series = Vec::new();
     if closes.len() > 28 {
-        for end in 14..=closes.len() {
-            if let Some(v) = rsi_at(&closes[..end], 14) {
-                rsi_series.push(v);
-            }
+        let n = 14usize;
+        let nf = n as f64;
+        let (mut gains, mut losses) = (0.0, 0.0);
+        for i in 1..=n {
+            let d = closes[i] - closes[i - 1];
+            if d >= 0.0 { gains += d } else { losses -= d }
+        }
+        let mut avg_g = gains / nf;
+        let mut avg_l = losses / nf;
+        let push_rsi = |ag: f64, al: f64, out: &mut Vec<f64>| {
+            out.push(if al < 1e-12 { 100.0 } else { 100.0 - 100.0 / (1.0 + ag / al) });
+        };
+        push_rsi(avg_g, avg_l, &mut rsi_series);
+        for i in n + 1..closes.len() {
+            let d = closes[i] - closes[i - 1];
+            let g = if d > 0.0 { d } else { 0.0 };
+            let l = if d < 0.0 { -d } else { 0.0 };
+            avg_g = (avg_g * (nf - 1.0) + g) / nf;
+            avg_l = (avg_l * (nf - 1.0) + l) / nf;
+            push_rsi(avg_g, avg_l, &mut rsi_series);
         }
     }
     let mut stoch_rsi = None;

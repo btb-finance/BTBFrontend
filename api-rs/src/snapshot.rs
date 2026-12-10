@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
+#[derive(Clone)]
 pub struct Snapshot {
     pub pools: Vec<Pool>,
     /// Unix milliseconds of the snapshot's last refresh.
@@ -103,8 +104,7 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
     Ok(Snapshot { pools, updated_at: index.updated_at, chains })
 }
 
-/// A snapshot from rows the Rust pool pipeline built (poolsync.rs), the same shape Convex's chain files hold.
-pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
+fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
     let mut by_key: IndexMap<String, Pool> = IndexMap::new();
     for r in rows {
         let Ok(p) = serde_json::from_value::<Pool>(r.clone()) else { continue };
@@ -116,12 +116,18 @@ pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updat
             }
         }
     }
-    let mut pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
-    merkl_overlay(http, &mut pools).await;
+    let pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
     let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
     chains.sort();
     chains.dedup();
     Snapshot { pools, updated_at: Some(updated_ms), chains }
+}
+
+/// A snapshot from rows the Rust pool pipeline built (poolsync.rs), the same shape Convex's chain files hold.
+pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
+    let mut snap = build_snapshot(rows, updated_ms);
+    merkl_overlay(http, &mut snap.pools).await;
+    snap
 }
 
 /// Serves the Rust pipeline's pools: the last list saved on disk at start, then each new build. Only when there is no
@@ -129,20 +135,30 @@ pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updat
 pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, every: Duration) {
     tokio::spawn(async move {
         let mut served_at: i64 = 0;
-        if let Some(rows) = crate::persist::load::<Vec<serde_json::Value>>("pools").filter(|r| !r.is_empty()) {
+        let disk = tokio::task::spawn_blocking(|| {
+            let rows = crate::persist::load::<Vec<serde_json::Value>>("pools").filter(|r| !r.is_empty())?;
             let at = std::fs::metadata(std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("btb-pools.json.gz")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
-            let s = from_rows(&http, &rows, at).await;
-            tracing::info!(pools = s.pools.len(), "snapshot loaded from the last Rust build on disk");
-            *state.write().await = Some(Arc::new(s));
+            let snap = build_snapshot(&rows, at);
+            Some((snap, at))
+        }).await.ok().flatten();
+        if let Some((mut s, _)) = disk {
+            tracing::info!(pools = s.pools.len(), "snapshot published immediately from disk");
+            *state.write().await = Some(Arc::new(s.clone()));
             served_at = 1;
+            // Overlay live Merkl rewards asynchronously so requests never wait 12s on startup.
+            let (st2, h2) = (state.clone(), http.clone());
+            tokio::spawn(async move {
+                merkl_overlay(&h2, &mut s.pools).await;
+                *st2.write().await = Some(Arc::new(s));
+            });
         }
         loop {
-            if let Some((built, rows)) = crate::poolsync::rows() {
-                if built != served_at {
-                    let s = from_rows(&http, &rows, built as f64 * 1000.0).await;
+            if let Some(built) = crate::poolsync::built_at() {
+                if built != served_at && let Some((b2, rows)) = crate::poolsync::rows() {
+                    let s = from_rows(&http, &rows, b2 as f64 * 1000.0).await;
                     tracing::info!(pools = s.pools.len(), "snapshot from the Rust pool pipeline");
                     *state.write().await = Some(Arc::new(s));
-                    served_at = built;
+                    served_at = b2;
                 }
                 tokio::time::sleep(every).await;
                 continue;

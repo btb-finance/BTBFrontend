@@ -102,7 +102,7 @@ fn hex_u128(v: &Value) -> u128 {
     if s.len() > 32 { u128::MAX } else { u128::from_str_radix(if s.is_empty() { "0" } else { s }, 16).unwrap_or(0) }
 }
 
-/// True when the wallet ever sent a transaction on the chain or holds its gas coin there; true when unsure.
+/// True when the wallet ever sent a transaction on the chain or holds its gas coin there; false when RPC fails (prevents dead-chain stalls).
 pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (bool, u128) {
     let (n, b) = futures::join!(rpc(http, chain, "eth_getTransactionCount", json!([wallet, "latest"])), rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])));
     match (n, b) {
@@ -110,8 +110,12 @@ pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (bool, u1
             let bal = hex_u128(&b);
             (hex_u128(&n) > 0 || bal > 0, bal)
         }
-        (_, Ok(b)) => (true, hex_u128(&b)),
-        _ => (true, 0),
+        (_, Ok(b)) => {
+            let bal = hex_u128(&b);
+            (bal > 0, bal)
+        }
+        (Ok(n), _) => (hex_u128(&n) > 0, 0),
+        _ => (false, 0),
     }
 }
 
@@ -263,7 +267,15 @@ pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i
 }
 
 pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
-    let per = futures::future::join_all(chains.iter().map(|c| read_chain(http, *c, wallet, search, fresh || chains.len() == 1))).await;
+    let single = chains.len() == 1;
+    let per = futures::future::join_all(chains.iter().map(|&c| async move {
+        let cap = if single || MAIN_CHAINS.contains(&c) { Duration::from_secs(14) } else { Duration::from_secs(7) };
+        match tokio::time::timeout(cap, read_chain(http, c, wallet, search, fresh || single)).await {
+            Ok(v) => v,
+            Err(_) => json!({ "chainId": c, "chain": crate::portfolio::chain_label(c), "tokens": [], "partial": "chain timed out" }),
+        }
+    }))
+    .await;
     let mut tokens: Vec<Value> = per.iter().flat_map(|c| c["tokens"].as_array().cloned().unwrap_or_default()).filter(|t| t["usd"].as_f64().map_or(min_usd <= 0.0, |u| u >= min_usd)).collect();
     tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(-1.0).total_cmp(&a["usd"].as_f64().unwrap_or(-1.0)));
     let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();

@@ -160,34 +160,55 @@ fn as_f64(dec: &str, decimals: u32) -> f64 {
     dec.parse::<f64>().unwrap_or(0.0) / 10f64.powi(decimals as i32)
 }
 
-/// eth_call for many (to, data) pairs on one chain: JSON-RPC batches of 40, one by one when a node refuses batches.
-/// Each answer is the hex result, or None when that call failed.
+/// eth_call for many (to, data) pairs on one chain: JSON-RPC batches of 40 executed in parallel,
+/// falling back to single calls when a node refuses batches.
 async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) -> Result<Vec<Option<String>>, String> {
-    let mut out = vec![None; reqs.len()];
-    for (ci, chunk) in reqs.chunks(40).enumerate() {
+    if reqs.is_empty() {
+        return Ok(vec![]);
+    }
+    let chunk_results = join_all(reqs.chunks(40).enumerate().map(|(ci, chunk)| async move {
         let body: Vec<Value> = chunk
             .iter()
             .enumerate()
             .map(|(i, (to, data))| json!({ "jsonrpc": "2.0", "id": i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
             .collect();
-        let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(15)).await?;
+        let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(12)).await?;
+        let mut part = vec![None; chunk.len()];
         if let Some(arr) = v.as_array() {
             for x in arr {
-                if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) && res.len() > 2 {
-                    out[ci * 40 + i as usize] = Some(res.to_string());
+                if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) && res.len() > 2 && (i as usize) < part.len() {
+                    part[i as usize] = Some(res.to_string());
                 }
             }
         } else {
-            // No batch support: ask one at a time, a few in flight.
             let single = join_all(chunk.iter().map(|(to, data)| async move {
-                let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }), Duration::from_secs(12)).await.ok();
+                let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }), Duration::from_secs(10)).await.ok();
                 r.and_then(|v| v["result"].as_str().filter(|s| s.len() > 2).map(String::from))
             }))
             .await;
             for (i, s) in single.into_iter().enumerate() {
-                out[ci * 40 + i] = s;
+                part[i] = s;
             }
         }
+        Ok::<(usize, Vec<Option<String>>), String>((ci, part))
+    }))
+    .await;
+    let mut out = vec![None; reqs.len()];
+    let mut any_ok = false;
+    let mut last_err = String::new();
+    for res in chunk_results {
+        match res {
+            Ok((ci, part)) => {
+                any_ok = true;
+                for (i, v) in part.into_iter().enumerate() {
+                    out[ci * 40 + i] = v;
+                }
+            }
+            Err(e) => last_err = e,
+        }
+    }
+    if !any_ok {
+        return Err(last_err);
     }
     Ok(out)
 }
@@ -283,25 +304,49 @@ fn u128_hex(dec: &str) -> String {
     digits.iter().rev().map(|d| char::from_digit(*d, 16).unwrap()).collect::<String>().trim_start_matches('0').to_string()
 }
 
-/// DefiLlama prices for (chain, address) pairs, in batches of 80.
+/// DefiLlama prices for (chain, address) pairs, in batches of 80, with a 60s in-memory TTL cache.
 pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
-    // Live prices read from the pools (prices.rs) first; DefiLlama only for tokens with no deep pool.
+    static LLAMA_CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, f64)>>> = std::sync::LazyLock::new(Default::default);
+    // Live prices read from the pools (prices.rs) first; then 60s DefiLlama cache; DefiLlama HTTP only for misses.
     let mut out = crate::prices::usd_of(keys);
-    let ids: Vec<String> = keys.iter().filter(|(c, a)| !out.contains_key(&(*c, a.to_lowercase()))).filter_map(|(c, a)| llama_chain(*c).map(|s| format!("{s}:{a}"))).collect::<HashSet<_>>().into_iter().collect();
-    let pages = join_all(ids.chunks(80).map(|chunk| {
-        let url = format!("https://coins.llama.fi/prices/current/{}", chunk.join(","));
-        async move { http.get(url).timeout(Duration::from_secs(12)).send().await.ok()?.json::<Value>().await.ok() }
-    }))
-    .await;
-    let rev: HashMap<&str, i64> = keys.iter().filter_map(|(c, _)| llama_chain(*c).map(|s| (s, *c))).collect();
-    for p in pages.into_iter().flatten() {
-        for (k, v) in p["coins"].as_object().into_iter().flatten() {
-            // DefiLlama's own confidence: below 0.5 the price is a guess from a thin pool, so it is left out.
-            if v["confidence"].as_f64().is_some_and(|c| c < 0.5) {
-                continue;
+    {
+        let c = LLAMA_CACHE.lock().unwrap();
+        for (ch, a) in keys {
+            let k = (*ch, a.to_lowercase());
+            if !out.contains_key(&k) && let Some((at, px)) = c.get(&k) && at.elapsed() < Duration::from_secs(60) {
+                out.insert(k, *px);
             }
-            if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) && let Some(c) = rev.get(slug) {
-                out.entry((*c, addr.to_lowercase())).or_insert(price);
+        }
+    }
+    let ids: Vec<String> = keys.iter().filter(|(c, a)| !out.contains_key(&(*c, a.to_lowercase()))).filter_map(|(c, a)| llama_chain(*c).map(|s| format!("{s}:{a}"))).collect::<HashSet<_>>().into_iter().collect();
+    if !ids.is_empty() {
+        let pages = join_all(ids.chunks(80).map(|chunk| {
+            let url = format!("https://coins.llama.fi/prices/current/{}", chunk.join(","));
+            async move { http.get(url).timeout(Duration::from_secs(8)).send().await.ok()?.json::<Value>().await.ok() }
+        }))
+        .await;
+        let rev: HashMap<&str, i64> = keys.iter().filter_map(|(c, _)| llama_chain(*c).map(|s| (s, *c))).collect();
+        let now = std::time::Instant::now();
+        let mut cache_updates = Vec::new();
+        for p in pages.into_iter().flatten() {
+            for (k, v) in p["coins"].as_object().into_iter().flatten() {
+                if v["confidence"].as_f64().is_some_and(|c| c < 0.5) {
+                    continue;
+                }
+                if let (Some((slug, addr)), Some(price)) = (k.split_once(':'), v["price"].as_f64()) && let Some(c) = rev.get(slug) {
+                    let key = (*c, addr.to_lowercase());
+                    out.entry(key.clone()).or_insert(price);
+                    cache_updates.push((key, price));
+                }
+            }
+        }
+        if !cache_updates.is_empty() {
+            let mut c = LLAMA_CACHE.lock().unwrap();
+            if c.len() > 20_000 {
+                c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+            }
+            for (k, px) in cache_updates {
+                c.insert(k, (now, px));
             }
         }
     }
@@ -371,37 +416,59 @@ async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
         .collect()
 }
 
-/// Aave V3 on one chain: (supplied USD, borrowed USD, health factor).
+/// Cached global Aave V3 reserve metadata per (chain, pool): (underlying_lower, aToken_lower, decimals, symbol).
+async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(String, String, i32, String)> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Vec<(String, String, i32, String)>)>>> = std::sync::LazyLock::new(Default::default);
+    let key = (chain, pool.to_lowercase());
+    if let Some((at, rows)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(7200) {
+        return rows.clone();
+    }
+    let Ok(l) = crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None).await else { return vec![] };
+    let b = crate::launchpads::unhex(&l);
+    let n = b.get(32..64).map(|x| u128::from_be_bytes(x[16..].try_into().unwrap()) as usize).unwrap_or(0);
+    let reserves: Vec<String> = (0..n.min(80)).filter_map(|i| b.get(64 + i * 32 + 12..64 + i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))).collect();
+    if reserves.is_empty() {
+        return vec![];
+    }
+    let data_calls: Vec<(String, String)> = reserves.iter().map(|r| (pool.to_string(), format!("0x35ea6a75{}", pad_addr(r)))).collect();
+    let rd = calls(http, chain, &data_calls).await.unwrap_or_default();
+    let atokens: Vec<(String, String)> = reserves.iter().zip(rd).filter_map(|(r, d)| d.and_then(|d| word(&d, 8).map(|w| (r.to_lowercase(), format!("0x{}", &w[24..64]).to_lowercase())))).collect();
+    let meta_calls: Vec<(String, String)> = atokens.iter().flat_map(|(_, a)| [(a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string())]).collect();
+    let metas = calls(http, chain, &meta_calls).await.unwrap_or_default();
+    let rows: Vec<(String, String, i32, String)> = atokens
+        .into_iter()
+        .enumerate()
+        .map(|(i, (u, a))| {
+            let dec = metas.get(i * 2).cloned().flatten().map(|h| hex_u128(&h) as i32).unwrap_or(18);
+            let sym = metas.get(i * 2 + 1).cloned().flatten().and_then(|h| crate::swap::decode_string(&h)).unwrap_or_else(|| "?".into());
+            (u, a, dec, sym)
+        })
+        .collect();
+    if !rows.is_empty() {
+        CACHE.lock().unwrap().insert(key, (std::time::Instant::now(), rows.clone()));
+    }
+    rows
+}
+
 /// Aave V3 on one chain: (supplied USD, borrowed USD, health factor, one row per aToken held). Supplies are read from
 /// the aToken balances themselves: getUserAccountData counts only deposits enabled as collateral, so a deposit with
 /// collateral off would otherwise read as nothing (and its aToken as a plain wallet token).
 async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>, Vec<Value>)> {
     let q = format!("0xbf92857c{}", pad_addr(wallet));
-    let (acct, list) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None));
+    let (acct, reserves) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), aave_reserves(http, chain, pool));
     let h = acct.ok()?;
     let usd = |i: usize| word(&h, i).map(word_dec).map(|d| as_f64(&d, 8)).unwrap_or(0.0);
     let (collateral, borrowed) = (usd(0), usd(1));
     let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
-    // Reserves -> aTokens -> the wallet's aToken balances (all in batches).
-    let reserves: Vec<String> = list.ok().map(|l| {
-        let b = crate::launchpads::unhex(&l);
-        let n = b.get(32..64).map(|x| u128::from_be_bytes(x[16..].try_into().unwrap()) as usize).unwrap_or(0);
-        (0..n.min(80)).filter_map(|i| b.get(64 + i * 32 + 12..64 + i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))).collect()
-    }).unwrap_or_default();
-    let data_calls: Vec<(String, String)> = reserves.iter().map(|r| (pool.to_string(), format!("0x35ea6a75{}", pad_addr(r)))).collect();
-    let rd = calls(http, chain, &data_calls).await.unwrap_or_default();
-    let atokens: Vec<(String, String)> = reserves.iter().zip(rd).filter_map(|(r, d)| d.and_then(|d| word(&d, 8).map(|w| (r.clone(), format!("0x{}", &w[24..64]))))).collect();
-    let bal_calls: Vec<(String, String)> = atokens.iter().flat_map(|(_, a)| [(a.clone(), format!("0x70a08231{}", pad_addr(wallet))), (a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string())]).collect();
+    let bal_calls: Vec<(String, String)> = reserves.iter().map(|(_, a, _, _)| (a.clone(), format!("0x70a08231{}", pad_addr(wallet)))).collect();
     let bals = calls(http, chain, &bal_calls).await.unwrap_or_default();
-    let mut held: Vec<(String, String, String, f64)> = Vec::new(); // (underlying, aToken, symbol, amount)
-    for (i, (u, a)) in atokens.iter().enumerate() {
-        let raw = bals.get(i * 3).cloned().flatten().map(|h| hex_u128(&h)).unwrap_or(0);
+    let mut held: Vec<(String, String, String, f64)> = Vec::new();
+    for ((u, a, dec, sym), raw_opt) in reserves.into_iter().zip(bals) {
+        let raw = raw_opt.map(|h| hex_u128(&h)).unwrap_or(0);
         if raw == 0 {
             continue;
         }
-        let dec = bals.get(i * 3 + 1).cloned().flatten().map(|h| hex_u128(&h) as i32).unwrap_or(18);
-        let sym = bals.get(i * 3 + 2).cloned().flatten().and_then(|h| crate::swap::decode_string(&h)).unwrap_or_else(|| "?".into());
-        held.push((u.to_lowercase(), a.to_lowercase(), sym, raw as f64 / 10f64.powi(dec)));
+        held.push((u, a, sym, raw as f64 / 10f64.powi(dec)));
     }
     let px = prices(http, &held.iter().map(|h| (chain, h.0.clone())).collect::<Vec<_>>()).await;
     let mut supplied = 0.0;
@@ -801,38 +868,45 @@ async fn save_memory(ctx: &Ctx<'_>, wallet: &str, updates: Vec<(i64, ChainMemory
             w.insert(*c, mem.clone());
         }
     }
-    if let Some(db) = &ctx.index.db {
-        let _ = sqlx::query(SCHEMA).execute(db).await;
-        for (chain, m) in updates {
-            let held: Vec<&String> = m.held.iter().collect();
+    if let Some(db) = ctx.index.db.clone() {
+        let wallet = wallet.to_string();
+        tokio::spawn(async move {
+            static INIT: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+            let _ = INIT.get_or_init(|| async { let _ = sqlx::query(SCHEMA).execute(&db).await; }).await;
+            let n = updates.len();
+            let wallets: Vec<&str> = vec![wallet.as_str(); n];
+            let chains: Vec<i64> = updates.iter().map(|(c, _)| *c).collect();
+            let nonces: Vec<i64> = updates.iter().map(|(_, m)| m.nonce as i64).collect();
+            let helds: Vec<Value> = updates.iter().map(|(_, m)| json!(m.held.iter().collect::<Vec<_>>())).collect();
+            let aaves: Vec<bool> = updates.iter().map(|(_, m)| m.aave).collect();
+            let scanned: Vec<i64> = updates.iter().map(|(_, m)| m.scanned_at).collect();
+            let lists: Vec<i64> = updates.iter().map(|(_, m)| m.list as i64).collect();
             let _ = sqlx::query(
-                "INSERT INTO wallet_chains (wallet, chain_id, nonce, held, aave, scanned_at, list) VALUES ($1, $2, $3, $4, $5, $6, $7)
-                 ON CONFLICT (wallet, chain_id) DO UPDATE SET nonce = $3, held = $4, aave = $5, scanned_at = $6, list = $7",
+                "INSERT INTO wallet_chains (wallet, chain_id, nonce, held, aave, scanned_at, list)
+                 SELECT * FROM UNNEST($1::text[], $2::bigint[], $3::bigint[], $4::jsonb[], $5::boolean[], $6::bigint[], $7::bigint[])
+                 ON CONFLICT (wallet, chain_id) DO UPDATE SET nonce = EXCLUDED.nonce, held = EXCLUDED.held, aave = EXCLUDED.aave, scanned_at = EXCLUDED.scanned_at, list = EXCLUDED.list",
             )
-            .bind(wallet)
-            .bind(chain)
-            .bind(m.nonce as i64)
-            .bind(json!(held))
-            .bind(m.aave)
-            .bind(m.scanned_at)
-            .bind(m.list as i64)
-            .execute(db)
+            .bind(&wallets)
+            .bind(&chains)
+            .bind(&nonces)
+            .bind(&helds)
+            .bind(&aaves)
+            .bind(&scanned)
+            .bind(&lists)
+            .execute(&db)
             .await;
-        }
+        });
     }
 }
 
 async fn nonce(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<u64> {
-    let url = crate::txstatus::rpc_for(chain)?;
-    let v: Value = http
-        .post(url)
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionCount", "params": [wallet, "latest"] }))
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+    let v = crate::rpcpool::post(
+        http,
+        chain,
+        &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionCount", "params": [wallet, "latest"] }),
+        Duration::from_secs(4),
+    )
+    .await
+    .ok()?;
     u64::from_str_radix(v["result"].as_str()?.trim_prefix("0x"), 16).ok()
 }

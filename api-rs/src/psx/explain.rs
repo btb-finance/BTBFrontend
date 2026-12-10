@@ -864,8 +864,8 @@ pub fn is_ordinary_share(symbol: &str, kind: Option<&str>) -> bool {
             return false;
         }
     }
-    let re = Regex::new(r"(?i)(R[1-9]|CPS|PRS)$").unwrap();
-    !re.is_match(symbol)
+    static NON_ORDINARY_RE: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(r"(?i)(R[1-9]|CPS|PRS)$").unwrap());
+    !NON_ORDINARY_RE.is_match(symbol)
 }
 
 /// PSX's daily limit is the larger of 10% or Rs 1; a bigger move is a corporate action (XD, XB, XR), not trading.

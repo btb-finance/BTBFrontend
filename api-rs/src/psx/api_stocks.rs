@@ -83,17 +83,9 @@ fn clamp_round(x: Option<f64>, default: f64, lo: f64, hi: f64) -> f64 {
     js_round(x.unwrap_or(default)).max(lo).min(hi)
 }
 
-/// Whole-number floats become integers, as JSON.stringify prints them.
+/// Whole-number floats become integers in place, as JSON.stringify prints them.
 fn jsify(v: Value) -> Value {
-    match v {
-        Value::Number(n) => match n.as_f64() {
-            Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 9.0e15 => json!(f as i64),
-            _ => Value::Number(n),
-        },
-        Value::Array(a) => Value::Array(a.into_iter().map(jsify).collect()),
-        Value::Object(m) => Value::Object(m.into_iter().map(|(k, v)| (k, jsify(v))).collect()),
-        o => o,
-    }
+    crate::psx::js_numbers(v)
 }
 
 /// Number.prototype.toFixed (ties away from zero, no negative zero).
@@ -495,9 +487,10 @@ pub fn stock_derived(symbol: &str) -> R {
     let verdict = stock_verdict(&trading, pos52, yr1, yield_pct, sector_yield, pe_v, sector_pe);
 
     let year_start = back(365);
+    static BONUS_RIGHT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)bonus|right").unwrap());
     let mut payouts: Vec<explain::Payout> = divs
         .iter()
-        .filter(|d| num(d, "dps").is_some_and(|x| x > 0.0) && !Regex::new(r"(?i)bonus|right").unwrap().is_match(text(d, "dividend_type").unwrap_or("")))
+        .filter(|d| num(d, "dps").is_some_and(|x| x > 0.0) && !BONUS_RIGHT_RE.is_match(text(d, "dividend_type").unwrap_or("")))
         .map(|d| explain::Payout {
             ex_date: text(d, "ex_date").or(text(d, "book_closure_from")).or(text(d, "announced_date")).unwrap_or("").to_string(),
             dps: num(d, "dps").unwrap_or(0.0),
@@ -2700,8 +2693,9 @@ pub fn research(symbol: &str) -> R {
     let mut peer_median_values: Vec<f64> = Vec::new();
     let mut peers: Vec<Value> = Vec::new();
     if sid.is_some() {
+        static RIGHT_NAME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\(Right|\(PRS|Right\b").unwrap());
         let is_line = |c: &Value| {
-            RE_INSTRUMENT.is_match(text(c, "symbol").unwrap_or("")) || Regex::new(r"(?i)\(Right|\(PRS|Right\b").unwrap().is_match(text(c, "name").unwrap_or(""))
+            RE_INSTRUMENT.is_match(text(c, "symbol").unwrap_or("")) || RIGHT_NAME_RE.is_match(text(c, "name").unwrap_or(""))
         };
         let mut picked: Vec<&Doc> = sector_rows.iter().filter(|c| text(c, "symbol") != Some(sym.as_str()) && !is_line(c) && num(c, "price").is_some()).collect();
         picked.sort_by(|a, b| num(b, "market_cap").unwrap_or(0.0).total_cmp(&num(a, "market_cap").unwrap_or(0.0)));

@@ -1574,16 +1574,20 @@ pub fn eod_status() -> Res {
 
 /// `/v1/eod/day/{date}`: every symbol's bar for one session in one call, with its previous close and change.
 pub fn eod_day(date: &str, scope: &str) -> Res {
+    static ISO_DATE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
     let d = date10(date);
-    if d.len() != 10 || !Regex::new(r"^\d{4}-\d{2}-\d{2}$").map(|r| r.is_match(&d)).unwrap_or(false) {
+    if d.len() != 10 || !ISO_DATE_RE.is_match(&d) {
         return Err(err(ApiErrorCode::InvalidRequest, "date must look like 2026-12-08", None));
     }
+    let prev_d = previous_trading_day(&d);
     let mut rows: Vec<Value> = Vec::new();
     for (sym, kind) in scan_symbols(scope) {
         let Some(b) = store::get("daily_prices", &format!("{sym}|{d}")) else { continue };
         // The exchange's own previous close when the file carried it, else the previous session's close.
-        let prev_bar = store::get("daily_prices", &format!("{sym}|{}", previous_trading_day(&d))).and_then(|p| num(&p, "close"));
-        let (close, ldcp) = (num(&b, "close"), num(&b, "ldcp").filter(|l| *l > 0.0).or(prev_bar));
+        let ldcp = num(&b, "ldcp")
+            .filter(|l| *l > 0.0)
+            .or_else(|| store::get("daily_prices", &format!("{sym}|{prev_d}")).and_then(|p| num(&p, "close")));
+        let close = num(&b, "close");
         rows.push(json!({
             "symbol": sym, "kind": kind, "date": d, "open": g(&b, "open"), "high": g(&b, "high"), "low": g(&b, "low"), "close": g(&b, "close"), "volume": g(&b, "volume"),
             "previous_close": ldcp.map(jn).unwrap_or(Value::Null),
@@ -1597,6 +1601,45 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
 }
 
 static BULK_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> = LazyLock::new(Default::default);
+static BULK_BYTES_CACHE: LazyLock<Mutex<HashMap<String, (Instant, bytes::Bytes)>>> = LazyLock::new(Default::default);
+
+fn respond_bytes(h: &HeaderMap, cache: Cache, body: bytes::Bytes) -> Response {
+    let cc = match cache {
+        Cache::Status => "public, max-age=15, s-maxage=30, stale-while-revalidate=60",
+        Cache::Quote => "public, max-age=30, s-maxage=60, stale-while-revalidate=300",
+        Cache::Reference => "public, max-age=120, s-maxage=300, stale-while-revalidate=3600",
+    };
+    let mut resp = (StatusCode::OK, body).into_response();
+    let hs = resp.headers_mut();
+    hs.insert("content-type", HeaderValue::from_static("application/json"));
+    hs.insert("cache-control", HeaderValue::from_static(cc));
+    if let Ok(v) = HeaderValue::from_str(&request_id(h)) {
+        hs.insert("x-request-id", v);
+    }
+    resp
+}
+
+fn eod_bulk_http(h: &HeaderMap, symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>, scope: &str, complete: bool) -> Response {
+    let lim = clamp(limit, 250.0, 1.0, 1500.0);
+    let loaded = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| text(&f, "retrieved_at").map(String::from)).unwrap_or_default();
+    let key = format!("{}|{lim}|{}|{}|{scope}|{complete}|{loaded}", symbols.unwrap_or(""), from.unwrap_or(""), to.unwrap_or(""));
+    if let Some((at, b)) = BULK_BYTES_CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(600) {
+        return respond_bytes(h, Cache::Reference, b.clone());
+    }
+    match eod_bulk(symbols, limit, from, to, scope, complete) {
+        Ok(v) => {
+            let b = bytes::Bytes::from(crate::psx::js_numbers(v).to_string());
+            let mut c = BULK_BYTES_CACHE.lock().unwrap();
+            c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
+            if c.len() >= 32 {
+                c.clear();
+            }
+            c.insert(key, (Instant::now(), b.clone()));
+            respond_bytes(h, Cache::Reference, b)
+        }
+        Err(e) => respond(h, Cache::Reference, Err(e)),
+    }
+}
 
 /// `/v1/eod/bulk`: the last `limit` (default 250) complete candles of every listed instrument, in one call, as parallel arrays
 /// per symbol. With `complete=true` (default) a candle with a missing field or an impossible high or low is skipped and an older
@@ -1668,7 +1711,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/v1/market/status", get(|h: HeaderMap| async move { respond(&h, Cache::Status, market_status()) }))
         .route("/v1/eod/status", get(|h: HeaderMap| async move { respond(&h, Cache::Status, eod_status()) }))
         .route("/v1/eod/day/{date}", get(|h: HeaderMap, Path(d): Path<String>, Query(q): Q| async move { respond(&h, Cache::Reference, eod_day(&d, str_param(&q, "scope").unwrap_or("listed"))) }))
-        .route("/v1/eod/bulk", get(|h: HeaderMap, Query(q): Q| async move { respond(&h, Cache::Reference, eod_bulk(str_param(&q, "symbols"), num_param(&q, "limit"), str_param(&q, "date_from"), str_param(&q, "date_to"), str_param(&q, "scope").unwrap_or("listed"), str_param(&q, "complete").map(|v| v != "false").unwrap_or(true))) }))
+        .route("/v1/eod/bulk", get(|h: HeaderMap, Query(q): Q| async move { eod_bulk_http(&h, str_param(&q, "symbols"), num_param(&q, "limit"), str_param(&q, "date_from"), str_param(&q, "date_to"), str_param(&q, "scope").unwrap_or("listed"), str_param(&q, "complete").map(|v| v != "false").unwrap_or(true)) }))
         .route("/v1/market/wrap", get(|h: HeaderMap| async move { respond(&h, Cache::Reference, market_wrap(None)) }))
         .route("/v1/market/wrap/{*date}", get(|h: HeaderMap, Path(d): Path<String>| async move { respond(&h, Cache::Reference, market_wrap(Some(&d))) }))
         .route("/v1/market/wraps", get(|h: HeaderMap, Query(q): Q| async move { respond(&h, Cache::Reference, market_wraps(num_param(&q, "limit"))) }))

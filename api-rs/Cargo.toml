@@ -9,7 +9,7 @@ description = "BTB Finance public API for agents (Rust): pool data served warm f
 axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync"] }
 bytes = "1"
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "query", "form", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "query", "form", "http2", "gzip", "brotli"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 flate2 = "1"
@@ -47,6 +47,7 @@ unused_dependencies = "warn"
 lto = true
 codegen-units = 1
 strip = true
+panic = "abort"
 
 [dev-dependencies]
 k256 = { version = "0.13", features = ["ecdsa"] }

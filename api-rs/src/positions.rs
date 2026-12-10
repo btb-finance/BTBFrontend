@@ -509,9 +509,10 @@ async fn gauges(http: &reqwest::Client, chain: i64, source: &str, aero: bool) ->
         let pool_calls: Vec<(String, Vec<u8>)> = (have..n).map(|i| (source.to_string(), call_data(if aero { "allPools(uint256)" } else { "pools(uint256)" }, &[uw(i as u128)]))).collect();
         let pools: Vec<String> = mc(http, chain, &pool_calls).await.into_iter().flatten().map(|b| addr(&b, 0)).collect();
         let gauge_calls: Vec<(String, Vec<u8>)> = pools.iter().map(|p| if aero { (p.clone(), unhex(&selector("gauge()"))) } else { (source.to_string(), call_data("gauges(address)", &[aw(p)])) }).collect();
+        let mut seen_gauges: std::collections::HashSet<String> = list.iter().cloned().collect();
         for g in mc(http, chain, &gauge_calls).await.into_iter().flatten() {
             let a = addr(&g, 0);
-            if a != ZERO && !list.contains(&a) {
+            if a != ZERO && seen_gauges.insert(a.clone()) {
                 list.push(a);
             }
         }
@@ -533,7 +534,7 @@ async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
             _ => None,
         })
         .collect();
-    for (d, voter, aero, reward) in venues {
+    let per_venue = join_all(venues.into_iter().map(|(d, voter, aero, reward)| async move {
         let entries: Vec<(u128, String, bool)> = if d.protocol == "giga-v3" {
             let n = mc(http, chain, &[(GIGA_CHEF.into(), call_data("balanceOf(address)", &[aw(owner)]))]).await;
             let n = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(0).min(100);
@@ -557,7 +558,7 @@ async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
             e
         };
         if entries.is_empty() {
-            continue;
+            return vec![];
         }
         let earned_calls: Vec<(String, Vec<u8>)> = entries
             .iter()
@@ -571,15 +572,18 @@ async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
                 }
             })
             .collect();
-        let earned = mc(http, chain, &earned_calls).await;
         let ids: Vec<u128> = entries.iter().map(|e| e.0).collect();
-        let mut ps = read_positions(http, d, owner, &ids).await;
+        let (earned, mut ps) = futures::join!(mc(http, chain, &earned_calls), read_positions(http, d, owner, &ids));
         for p in ps.iter_mut() {
             if let Some(i) = entries.iter().position(|e| e.0 == p.id) {
                 let e = earned[i].as_ref().map(|b| f(b, 0) / 1e18).unwrap_or(0.0);
                 p.staked = Some(json!({ "in": if d.protocol == "giga-v3" { "farm" } else { "gauge" }, "contract": entries[i].1, "reward": reward, "earned": round_sig(e) }));
             }
         }
+        ps
+    }))
+    .await;
+    for ps in per_venue {
         out.extend(ps);
     }
     out
@@ -933,18 +937,19 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             // NFT index first: which position NFTs each owner holds, in one call, so only those are decoded.
             let indexed: HashMap<String, Option<Vec<(String, u128)>>> = join_all(owners.iter().map(|o| async move { (o.clone(), indexed_nfts(http, c, o).await) })).await.into_iter().collect();
             let v3_and_staked = async {
-                let reads = join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| {
-                    let idx = indexed.get(&o).cloned().flatten();
-                    async move {
-                        let ids = match idx {
-                            Some(list) => list.iter().filter(|(k, _)| k.eq_ignore_ascii_case(d.npm)).map(|(_, id)| *id).collect(),
-                            None => owned_ids(http, c, d.npm, &o).await,
-                        };
-                        read_positions(http, d, &o, &ids).await
-                    }
-                }))
-                .await;
-                let st = join_all(owners.iter().map(|o| staked(http, c, o))).await;
+                let (reads, st) = futures::join!(
+                    join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| {
+                        let idx = indexed.get(&o).cloned().flatten();
+                        async move {
+                            let ids = match idx {
+                                Some(list) => list.iter().filter(|(k, _)| k.eq_ignore_ascii_case(d.npm)).map(|(_, id)| *id).collect(),
+                                None => owned_ids(http, c, d.npm, &o).await,
+                            };
+                            read_positions(http, d, &o, &ids).await
+                        }
+                    })),
+                    join_all(owners.iter().map(|o| staked(http, c, o)))
+                );
                 reads.into_iter().chain(st).flatten().collect::<Vec<Pos>>()
             };
             // Uniswap V4: the wallet only (BTB smart wallets cannot hold V4).

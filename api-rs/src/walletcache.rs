@@ -33,6 +33,7 @@ struct State {
 }
 
 static S: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
+static NOTIFY: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
 
 fn key(tool: &str, args: &Map<String, Value>) -> String {
     let mut a: Vec<(String, String)> = args.iter().filter(|(k, _)| k.as_str() != "fresh").map(|(k, v)| (k.clone(), v.to_string().to_lowercase())).collect();
@@ -73,14 +74,17 @@ fn start(app: crate::App, tool: String, args: Map<String, Value>, k: String) {
     }
     tokio::spawn(async move {
         let r = crate::run_tool_now(&app, &tool, &args).await;
-        let mut s = S.lock().unwrap();
-        s.running.remove(&k);
-        if let Ok(v) = r {
-            if s.done.len() > 20_000 {
-                s.done.retain(|_, e| e.at.elapsed() < FREE_EVERY * 2);
+        {
+            let mut s = S.lock().unwrap();
+            s.running.remove(&k);
+            if let Ok(v) = r {
+                if s.done.len() > 20_000 {
+                    s.done.retain(|_, e| e.at.elapsed() < FREE_EVERY * 2);
+                }
+                s.done.insert(k, Entry { at: Instant::now(), utc: chrono::Utc::now(), value: v });
             }
-            s.done.insert(k, Entry { at: Instant::now(), utc: chrono::Utc::now(), value: v });
         }
+        NOTIFY.notify_waiters();
     });
 }
 
@@ -118,6 +122,7 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
         None
     };
     loop {
+        let notified = NOTIFY.notified();
         let (ready, running) = {
             let s = S.lock().unwrap();
             (s.done.get(&k).map(|e| (e.value.clone(), e.at, e.utc)), s.running.contains(&k))
@@ -128,7 +133,8 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
         if !running {
             break; // it failed: run it here to return its error
         }
-        if Instant::now() >= deadline {
+        let now = Instant::now();
+        if now >= deadline {
             // Still reading positions: answer with balances if they are in.
             let quick = {
                 let s = S.lock().unwrap();
@@ -138,13 +144,14 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
                 v["loading"] = json!(format!("This wallet is being read in full for the first time (all chains and protocols). These are its token balances; ask again in about 30 seconds for {tool} with positions, lending and fees."));
                 return Ok(v);
             }
-            if tool != "wallet_tokens" && Instant::now() < deadline + Duration::from_secs(30) {
-                tokio::time::sleep(Duration::from_millis(300)).await;
-                continue; // give the balances or the full read a little longer
+            let hard = deadline + Duration::from_secs(30);
+            if tool != "wallet_tokens" && now < hard {
+                let _ = tokio::time::timeout(hard.saturating_duration_since(now).min(Duration::from_secs(2)), notified).await;
+                continue;
             }
             return Ok(json!({ "wallet": wallet, "loading": format!("This wallet is being read for the first time across every chain. Ask again in about 30 seconds for {tool}.") }));
         }
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _ = tokio::time::timeout(deadline.saturating_duration_since(now), notified).await;
     }
     crate::run_tool_now(app, tool, &clean).await
 }

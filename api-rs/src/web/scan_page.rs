@@ -118,8 +118,10 @@ pub async fn data(State(app): State<App>, Query(qm): Q) -> Response {
             Err(e) => return super::swap_page::fragment(note(&e, true)),
         }
     }
-    let quick = api(&app, "quick_token_check", args(&[("chain", json!(chain)), ("token", json!(token))])).await;
-    let scan = if solana { None } else { api(&app, "token_safety", args(&[("chain", json!(chain)), ("token", json!(token))])).await.ok() };
+    let (quick, scan) = futures::join!(
+        api(&app, "quick_token_check", args(&[("chain", json!(chain)), ("token", json!(token))])),
+        async { if solana { None } else { api(&app, "token_safety", args(&[("chain", json!(chain)), ("token", json!(token))])).await.ok() } }
+    );
     super::swap_page::fragment(render(&quick, scan.as_ref()))
 }
 
