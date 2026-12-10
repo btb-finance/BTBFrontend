@@ -29,6 +29,8 @@ mod allocate_page;
 mod scan_page;
 mod overview_page;
 mod smartlps_page;
+mod dev_page;
+mod seo_pages;
 mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
@@ -48,6 +50,19 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/home-btb-3d.webp", get(|| async { webp(HOME_BTB_3D) }))
         .route("/home-hub-3d.webp", get(|| async { webp(HOME_HUB_3D) }))
         .route("/home-safety-v2.webp", get(|| async { webp(HOME_SAFETY_V2) }))
+        .route("/developers", get(dev_page::developers_page))
+        .route("/api/docs", get(dev_page::developers_page))
+        .route("/openapi.json", get(dev_page::openapi_json))
+        .route("/alternatives", get(seo_pages::alternatives_page))
+        .route("/compare", get(seo_pages::alternatives_page))
+        .route("/vs", get(seo_pages::vs_hub_page))
+        .route("/vs/metrix-finance", get(seo_pages::vs_metrix_page))
+        .route("/vs/yield-migration", get(seo_pages::vs_yield_migration_page))
+        .route("/vs/summer-fi", get(seo_pages::vs_yield_migration_page))
+        .route("/use-cases/wallet-portfolio-api", get(seo_pages::wallet_portfolio_api_page))
+        .route("/use-cases/liquidity-pool-api", get(seo_pages::liquidity_pool_api_page))
+        .route("/use-cases/token-logo-api", get(seo_pages::token_logo_api_page))
+        .route("/use-cases/defi-mcp-server", get(seo_pages::defi_mcp_server_page))
         .route("/home-infra-3d.webp", get(|| async { webp(HOME_INFRA_3D) }))
         .route("/data", get(data))
         .route("/try", get(try_it))
@@ -78,6 +93,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/risk", get(legal::risk))
         .route("/privacy", get(legal::privacy))
         .route("/llms.txt", get(legal::llms))
+        .route("/llms-full.txt", get(legal::llms_full))
         .route("/robots.txt", get(legal::robots))
         .route("/sitemap.xml", get(legal::sitemap))
         .route("/ask", get(ask::page))
@@ -130,8 +146,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/agents/protocols", get(|| async { redirect("/data#protocols") }))
         .route("/agents/protocols/{slug}", get(|| async { redirect("/data#protocols") }))
         .route("/agents/playground", get(|| async { redirect("/try") }))
-        .route("/vs", get(|| async { redirect("/") }))
-        .route("/vs/{slug}", get(|| async { redirect("/") }))
+        .route("/vs/{slug}", get(|| async { redirect("/vs") }))
         .route("/bridge", get(|| async { redirect("/swap/bridge") }))
         .route("/home", get(|| async { redirect("/overview") }))
         .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
@@ -1129,6 +1144,8 @@ struct Page<'a> {
     tools: Vec<&'a str>,
     refresh: Option<u32>,
     extra_js: Option<&'a str>,
+    desc: Option<&'a str>,
+    canonical: Option<&'a str>,
 }
 
 /// The icon shown beside a menu item in the desktop sidebar.
@@ -1147,6 +1164,7 @@ fn nav_svg(id: &str) -> String {
         "scan" => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
         "allocate" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#,
         "smart-lps" => r#"<path d="M12 2l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 14.8 7 17.4l1.1-5.6L4 7.9l5.6-.7z"/>"#,
+        "developers" => r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#,
         "try" => r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#,
         "pricing" => r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#,
         "docs" => r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>"#,
@@ -1158,7 +1176,7 @@ fn nav_svg(id: &str) -> String {
 
 impl<'a> Page<'a> {
     fn new(title: &'a str, nav: &'a str, wallet: Option<&'a str>) -> Self {
-        Page { title, nav, wallet, tools: vec![], refresh: None, extra_js: None }
+        Page { title, nav, wallet, tools: vec![], refresh: None, extra_js: None, desc: None, canonical: None }
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}" title="{label}"{}>{}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" }, nav_svg(id));
@@ -1168,17 +1186,17 @@ impl<'a> Page<'a> {
             brand.to_string(),
             group("Use", &[link("/overview", "Overview", "overview"), link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/earn", "Earn", "earn"), link("/mine", "Mine", "mine"), link("/ask", "Ask", "ask")], false),
             group("Explore", &[link("/scan", "Scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/smart-lps", "Smart LPs", "smart-lps"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
-            group("Build", &[link("/try", "Try it", "try"), link("/docs", "Docs", "docs"), link("/pricing", "Pricing", "pricing")], false),
+            group("Build", &[link("/developers", "Developers", "developers"), link("/try", "Try it", "try"), link("/docs", "Docs", "docs"), link("/pricing", "Pricing", "pricing")], false),
             format!(r#"<div class="ng nbot">{}<button type="button" class="nprof" id="nprof" title="Wallet"><span class="av" id="npav">?</span><span class="npt"><b id="npn">Connect wallet</b><i id="npi">Not connected</i></span></button></div>"#, link("/account", "Account", "account")),
         ].join("");
         let _ = self.wallet;
         let theme_js = THEME_JS;
         let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
         let tab = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" });
-        let more_on = ["overview", "earn", "allocate", "scan", "dexes", "data", "rwa", "try", "pricing", "docs", "account"].contains(&self.nav);
+        let more_on = ["overview", "earn", "allocate", "scan", "dexes", "data", "rwa", "developers", "try", "pricing", "docs", "account"].contains(&self.nav);
         let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
         let tabbar = format!(
-            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}{}{}</div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
             tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
             tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
             tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
@@ -1193,6 +1211,7 @@ impl<'a> Page<'a> {
             sheet("/data", "Data", "data", ic(r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#)),
             sheet("/rwa", "RWA", "rwa", ic(r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#)),
             sheet("/overview", "Overview", "overview", ic(r#"<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>"#)),
+            sheet("/developers", "Developers", "developers", ic(r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#)),
             sheet("/try", "Try it", "try", ic(r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#)),
             sheet("/pricing", "Pricing", "pricing", ic(r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#)),
             sheet("/docs", "Docs", "docs", ic(r#"<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M8 13h8"/><path d="M8 17h5"/>"#)),
@@ -1202,9 +1221,15 @@ impl<'a> Page<'a> {
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let build = build_id();
         let extra = self.extra_js.map(|j| format!("<script data-page>{}{j}</script>", swap_page::RUN_JS)).unwrap_or_default();
+        let desc = self.desc.unwrap_or("Free multi-chain DeFi API & 66-tool MCP server (alternative to DeBank, Moralis & Zerion): wallet portfolios, LP positions & P&L, liquidity pools, compressed 2 KB token logos, swaps, 59-chain bridge, and unsigned transaction builders.");
+        let canon = self.canonical.map(|p| format!(r#"<link rel="canonical" href="https://btb.finance{p}">"#)).unwrap_or_default();
+        let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and 66-tool MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, 59-chain LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance"}}</script>"#;
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="Add BTB to your AI: live DeFi data across 50+ chains and Solana, wallets, pools, yields, borrowing and tokens, checked and ready to act on."><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript><link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:image" content="/logo-512.png"><meta property="og:title" content="BTB Finance: add BTB to your AI"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb" id="hsbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="search" hidden><input id="hsq" type="search" placeholder="Search pools and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><div class="hsr" id="hsr" hidden></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><aside class="drp" role="dialog" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></aside></div>{tabbar}<script src="/assets/app/{build}/site.js"></script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt">{ld_json}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript><link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb" id="hsbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="search" hidden><input id="hsq" type="search" placeholder="Search pools and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><div class="hsr" id="hsr" hidden></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><aside class="drp" role="dialog" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></aside></div>{tabbar}<script src="/assets/app/{build}/site.js"></script>{extra}</body></html>"#,
             esc(self.title),
+            esc(desc),
+            esc(self.title),
+            esc(desc),
         )
     }
 }
@@ -2580,10 +2605,23 @@ $('calls').textContent=Number(d.last24h.calls||0).toLocaleString('en-US');$('spe
 $('key').textContent=a.hasKey?(a.keyPrefix+'••••••••••••••  (hidden — rotate to create a new key)'):'No API key generated yet';
 $('mk').textContent=a.hasKey?'Rotate API key':'Generate API key';
 $('use').innerHTML=d.usage.length?d.usage.map(u=>'<tr><td><a class="mono" style="font-weight:600" href="/try?tool='+encodeURIComponent(u.tool)+'">'+u.tool+'</a></td><td class="n"><span class="ac-cost '+(u.costUsd?'paid':'free')+'">'+(u.costUsd?usd(u.costUsd):'free')+'</span></td><td class="n muted">'+new Date(u.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No API calls recorded yet. Try one in the playground.</td></tr>';
+const by={};d.usage.forEach(u=>{if(!by[u.tool])by[u.tool]={n:0,c:0};by[u.tool].n++;by[u.tool].c+=Number(u.costUsd||0)});
+const br=Object.entries(by).sort((x,y)=>y[1].n-x[1].n);
+$('bytool').innerHTML=br.length?br.map(([k,v])=>'<tr><td class="mono">'+k+'</td><td class="n">'+v.n+'</td><td class="n">'+usd(v.c)+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No tool usage yet.</td></tr>';
+window.__USAGE=d.usage;
 $('tops').innerHTML=d.topups.length?d.topups.map(t=>'<tr><td class="n" style="color:var(--green);font-weight:600">'+usd(t.usd)+'</td><td>'+chainName(t.chainId)+'</td><td class="mono">'+t.tx.slice(0,14)+'…</td><td class="n muted">'+new Date(t.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="4" class="muted">No USDC top-ups yet.</td></tr>';
 const c=$('chain');c.innerHTML=d.topup.chains.map(x=>'<option value="'+x.chainId+'" data-usdc="'+x.usdc+'">USDC on '+x.chain+'</option>').join('');
 $('payto').textContent=d.topup.payTo;window.PAYTO=d.topup.payTo;
-if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}}
+if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}
+loadAlerts(a.wallet);loadPnl(a.wallet)}
+async function loadAlerts(w){try{const r=await api('/api/v1/alerts?wallet='+encodeURIComponent(w));const rows=r.alerts||[];
+$('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||'All LPs')+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||'Watching')+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:12px">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
+async function loadPnl(w){try{const r=await api('/api/v1/wallets/'+encodeURIComponent(w)+'/pnl');
+$('pnl-val').textContent=usd(r.totalPositionUsd);$('pnl-fees').textContent=usd(r.unclaimedFeesUsd);$('pnl-mo').textContent=usd(r.projectedFees&&r.projectedFees.monthlyUsd);$('pnl-rng').textContent=(r.inRangeCount||0)+' in / '+(r.outOfRangeCount||0)+' out'}catch(_){}}
+async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind').value,target=$('al-target').value.trim(),thresh=$('al-thresh').value.trim(),hook=$('al-hook').value.trim();
+const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}if(hook)body.webhookUrl=hook;
+try{await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});$('al-target').value='';$('al-thresh').value='';say('Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
+function exportCsv(){const u=window.__USAGE||[];if(!u.length){say('No usage rows to export.');return}const csv='tool,cost_usd,timestamp\n'+u.map(x=>x.tool+','+(x.costUsd||0)+','+new Date(x.at*1000).toISOString()).join('\n');const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='btb-api-usage.csv';a.click()}
 async function newKey(){if(!confirm('Generate a new API key? Any existing key will stop working immediately.'))return;try{const r=await api('/api/v1/account/key',{method:'POST'});$('newkey').hidden=false;$('fullkey').textContent=r.key;
 const o=location.origin,k=r.key,b64=x=>btoa(JSON.stringify(x)),enc=encodeURIComponent;
 $('addc').href='https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BTB%20Finance&connectorUrl='+enc(o+'/?key='+k);
@@ -2601,6 +2639,8 @@ say('Transaction sent ('+tx.slice(0,12)+'…). Waiting for confirmation…');for
 say('Still confirming on chain. Paste this transaction hash below in a moment to credit it: '+tx)}catch(e){say(e.code===4001?'Top-up cancelled in your wallet.':e.message,'err')}}
 async function claimTx(){const tx=$('txh').value.trim();if(!tx){say('Paste a 0x transaction hash first.','err');return}try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:Number($('chain').value),tx})});say('Credited '+usd(r.creditedUsd)+' to your balance!','ok');$('txh').value='';load()}catch(e){say(e.message,'err')}}
 $('signin').onclick=signIn;$('mk').onclick=newKey;$('top').onclick=topUp;$('claim').onclick=claimTx;
+if($('al-add'))$('al-add').onclick=addAlert;if($('expcsv'))$('expcsv').onclick=exportCsv;
+document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE'});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
 $('copywal').onclick=function(){navigator.clipboard.writeText($('wallet').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)};
 document.querySelectorAll('[data-amt]').forEach(b=>b.addEventListener('click',()=>{$('amt').value=b.dataset.amt}));
 $('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
@@ -2635,8 +2675,8 @@ async fn account(h: HeaderMap) -> Response {
 
 <div id="in" hidden>
 <div class="ac-head">
-<div><h1>Account &amp; API keys</h1></div>
-<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
+<div><h1>Account &amp; Developer Console</h1></div>
+<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><a class="btn" href="/developers" style="height:34px;font-size:13px">API Reference (66 tools)</a><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
 </div>
 
 <section class="ac-kpis">
@@ -2676,8 +2716,27 @@ async fn account(h: HeaderMap) -> Response {
 </section>
 
 <section class="ac-grid">
-<div class="ac-card"><div class="ac-chead"><h2>Recent API calls</h2><a href="/try" style="font-size:12.5px">Open playground &rarr;</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">Time</th></tr></thead><tbody id="use"></tbody></table></div></div>
-<div class="ac-card"><div class="ac-chead"><h2>USDC top-up history</h2><a href="/pricing" style="font-size:12.5px">Pricing &rarr;</a></div><div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Network</th><th>Transaction</th><th class="n">Time</th></tr></thead><tbody id="tops"></tbody></table></div></div>
+<div class="ac-card"><div class="ac-chead"><h2>Recent API calls</h2><div style="display:flex;gap:10px;align-items:center"><button type="button" id="expcsv" style="height:28px;font-size:12px">Export CSV</button><a href="/try" style="font-size:12.5px">Playground &rarr;</a></div></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">Time</th></tr></thead><tbody id="use"></tbody></table></div></div>
+<div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/developers" style="font-size:12.5px">All 66 endpoints &rarr;</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
+</section>
+
+<section class="ac-grid">
+<div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:12px">Checked every 5 min</span></div>
+<div class="ac-cbody">
+<form class="ac-formrow" onsubmit="return false">
+<select id="al-kind" style="flex:1 1 150px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
+<input id="al-target" placeholder="Token (WETH) or pool key" style="flex:1 1 150px">
+<input id="al-thresh" type="number" step="any" placeholder="Target ($ or %)" style="width:120px">
+<input id="al-hook" placeholder="Webhook URL (optional)" style="flex:1 1 180px">
+<button type="button" id="al-add" class="btn go">Add alert</button>
+</form>
+<div class="scroll"><table><thead><tr><th>Type</th><th>Target</th><th>Status</th><th class="n"></th></tr></thead><tbody id="alerts-list"></tbody></table></div>
+</div></div>
+<div class="ac-card"><div class="ac-chead"><h2>LP P&amp;L &amp; USDC top-ups</h2><a href="/portfolio" style="font-size:12.5px">Portfolio &rarr;</a></div>
+<div class="ac-cbody">
+<div class="ac-kpis" style="margin:0"><div class="ac-kpi"><div class="k">LP Value</div><div class="v" id="pnl-val">$0.00</div></div><div class="ac-kpi"><div class="k">Unclaimed Fees</div><div class="v" id="pnl-fees">$0.00</div></div><div class="ac-kpi"><div class="k">Est. Monthly Fees</div><div class="v" id="pnl-mo">$0.00</div></div><div class="ac-kpi"><div class="k">Range Status</div><div class="v" id="pnl-rng" style="font-size:16px">0 / 0</div></div></div>
+<div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Network</th><th>Transaction</th><th class="n">Time</th></tr></thead><tbody id="tops"></tbody></table></div>
+</div></div>
 </section>
 </div>
 </div>"#,

@@ -177,14 +177,88 @@ pub async fn llms() -> Response {
 }
 
 pub async fn robots() -> Response {
-    text(format!("User-Agent: *\nAllow: /\nDisallow: /checkins\n\nHost: {SITE}\nSitemap: {SITE}/sitemap.xml\n"), "text/plain; charset=utf-8")
+    let body = format!(
+        "User-agent: OAI-SearchBot\nAllow: /\n\n\
+         User-agent: ChatGPT-User\nAllow: /\n\n\
+         User-agent: GPTBot\nAllow: /\n\n\
+         User-agent: PerplexityBot\nAllow: /\n\n\
+         User-agent: Perplexity-User\nAllow: /\n\n\
+         User-agent: ClaudeBot\nAllow: /\n\n\
+         User-agent: Claude-SearchBot\nAllow: /\n\n\
+         User-agent: Claude-Web\nAllow: /\n\n\
+         User-agent: Googlebot\nAllow: /\n\n\
+         User-agent: Google-Extended\nAllow: /\n\n\
+         User-agent: Bingbot\nAllow: /\n\n\
+         User-agent: Applebot\nAllow: /\n\n\
+         User-agent: Meta-ExternalAgent\nAllow: /\n\n\
+         User-agent: DuckAssistBot\nAllow: /\n\n\
+         User-agent: *\nAllow: /\nDisallow: /checkins\n\n\
+         Host: {SITE}\n\
+         Sitemap: {SITE}/sitemap.xml\n"
+    );
+    text(body, "text/plain; charset=utf-8")
+}
+
+/// `GET /llms-full.txt`: complete markdown reference of all 66 BTB Finance MCP + REST tools for AI crawlers.
+pub async fn llms_full() -> Response {
+    let defs = crate::tools::definitions();
+    let mut out = String::from(
+        "# BTB Finance — Full API & MCP Reference (llms-full.txt)\n\n\
+         > Free multi-chain DeFi REST API & 66-tool MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://mcp.btb.finance/account (no credit card or subscription).\n\n\
+         - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://mcp.btb.finance/\n\
+         - REST base: https://mcp.btb.finance/api/v1\n\
+         - OpenAPI 3.0.3 spec: https://mcp.btb.finance/openapi.json\n\
+         - Interactive Swagger Docs: https://mcp.btb.finance/developers\n\
+         - Competitor comparison (DeBank / Moralis / Zerion / Alchemy): https://mcp.btb.finance/alternatives\n\
+         - MCP Server Card: https://mcp.btb.finance/.well-known/mcp/server-card.json\n\n\
+         ## Key Highlights\n\
+         - Multi-chain wallet portfolio, token balances, concentrated LP positions (Uniswap V3/V4, Aerodrome, PancakeSwap), unclaimed fees, and LP P&L across 40+ EVM chains and Solana.\n\
+         - Wash-filtered liquidity pools, measured ±5% range APR, and impermanent loss simulation.\n\
+         - Liquidity-ranked popular tokens and ultra-fast 1-5 KB compressed WebP/JPEG logos (`/logo/token/{chain}/{address}`).\n\
+         - Live swaps (KyberSwap EVM, Jupiter Solana) and cross-chain bridging across all 59 LI.FI mainnet EVM chains, plus 1-click cross-chain `build_bridge_and_zap`.\n\
+         - Live price, pool APR, and LP out-of-range webhook alerts (`POST /api/v1/alerts`).\n\
+         - Every MCP tool is also callable over REST at `GET/POST /api/v1/tools/{name}`.\n\n\
+         ## All Tools (MCP + REST)\n\n"
+    );
+    for d in &defs {
+        let name = d["name"].as_str().unwrap_or("");
+        let title = d["title"].as_str().unwrap_or(name);
+        let desc = d["description"].as_str().unwrap_or("");
+        out.push_str(&format!("### `{name}` — {title}\n- REST: `GET/POST https://mcp.btb.finance/api/v1/tools/{name}`\n- {desc}\n\n"));
+    }
+    text(out, "text/markdown; charset=utf-8")
 }
 
 /// Every page of the new site that is public and static enough to list.
 const SITEMAP: &[(&str, &str, &str)] = &[
-    ("", "daily", "1.0"), ("/pools", "hourly", "0.9"), ("/swap", "daily", "0.8"), ("/earn", "hourly", "0.8"), ("/dexes", "hourly", "0.8"),
-    ("/rwa", "daily", "0.7"), ("/scan", "weekly", "0.6"), ("/allocate", "daily", "0.6"), ("/data", "weekly", "0.7"), ("/docs", "weekly", "0.8"),
-    ("/pricing", "monthly", "0.6"), ("/status", "daily", "0.3"), ("/terms", "monthly", "0.3"), ("/risk", "monthly", "0.3"), ("/privacy", "monthly", "0.3"),
+    ("", "daily", "1.0"),
+    ("/developers", "daily", "0.95"),
+    ("/vs", "weekly", "0.95"),
+    ("/vs/metrix-finance", "weekly", "0.95"),
+    ("/vs/yield-migration", "weekly", "0.95"),
+    ("/alternatives", "weekly", "0.95"),
+    ("/use-cases/wallet-portfolio-api", "weekly", "0.9"),
+    ("/use-cases/liquidity-pool-api", "weekly", "0.9"),
+    ("/use-cases/token-logo-api", "weekly", "0.9"),
+    ("/use-cases/defi-mcp-server", "weekly", "0.9"),
+    ("/pools", "hourly", "0.9"),
+    ("/swap", "daily", "0.85"),
+    ("/swap/bridge", "daily", "0.85"),
+    ("/earn", "hourly", "0.8"),
+    ("/dexes", "hourly", "0.8"),
+    ("/smart-lps", "hourly", "0.8"),
+    ("/rwa", "daily", "0.75"),
+    ("/scan", "weekly", "0.7"),
+    ("/allocate", "daily", "0.7"),
+    ("/data", "weekly", "0.8"),
+    ("/try", "weekly", "0.8"),
+    ("/docs", "weekly", "0.8"),
+    ("/pricing", "monthly", "0.75"),
+    ("/account", "monthly", "0.6"),
+    ("/status", "daily", "0.4"),
+    ("/terms", "monthly", "0.3"),
+    ("/risk", "monthly", "0.3"),
+    ("/privacy", "monthly", "0.3"),
 ];
 
 fn sitemap_xml() -> String {

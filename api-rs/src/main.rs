@@ -11,10 +11,12 @@
 
 mod activity;
 mod aero;
+mod alerts;
 mod autotools;
 mod builders;
 mod iso;
 mod logos;
+mod pnl;
 mod contracts;
 mod extra;
 mod indexers;
@@ -295,6 +297,12 @@ async fn run() {
         .route("/api/v1/sign-status/{id}", get(sign_read))
         .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
+        .route("/.well-known/mcp/server-card.json", get(mcp_server_card))
+        .route("/.well-known/mcp.json", get(mcp_server_card))
+        .route("/.well-known/ai-catalog.json", get(ai_catalog_json))
+        .route("/.well-known/ai-plugin.json", get(ai_plugin_json))
+        .route("/.well-known/agent.json", get(a2a_agent_card))
+        .route("/server.json", get(mcp_registry_server_json))
         .merge(psx::data_routes(&app))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
@@ -331,6 +339,8 @@ async fn run() {
             }
         });
     }
+    // Background price, APR, and LP range alerts evaluator (checks every 5 minutes).
+    alerts::start(app.clone());
     axum::serve(listener, router).await.expect("serve");
 }
 
@@ -560,7 +570,7 @@ fn take_limited(app: &App, id: &str, limit: u32) -> Result<(u32, u64), u64> {
 
 /// A call with a BTB Data key (btb_...): paid from the balance when it covers the price (no rate limit), else free at
 /// the key's rate limit, then 402 with the ways to pay.
-async fn rest_keyed(app: App, key: &str, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, ua: &str) -> Response {
+async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, ua: &str) -> Response {
     q.remove("api_key");
     let Some(acct) = accounts::get_by_key(&app, key).await else {
         return rest_error(StatusCode::UNAUTHORIZED, "bad_key", "Unknown API key. Sign in at /account to see or make yours.");
@@ -601,7 +611,7 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
 /// Calls with a BTB account key are paid from the account's balance; any other key is refused.
-async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, _method: axum::http::Method, uri: axum::http::Uri) -> Response {
+async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, _method: axum::http::Method, uri: axum::http::Uri) -> Response {
     let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_")) {
         let url = format!("{}{}", base_url(&headers), uri.path().to_string());
@@ -648,7 +658,7 @@ async fn rest(app: App, tool: &'static str, rename: &'static [(&'static str, &'s
     r
 }
 
-async fn rest_inner(app: App, tool: &'static str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, ua: &str) -> Response {
+async fn rest_inner(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, ua: &str) -> Response {
     let mut a = rest_args(tool, &q, rename);
     for (k, v) in path {
         let name = rename.iter().find(|(from, _)| *from == k).map(|(_, to)| to.to_string()).unwrap_or(k);
@@ -683,6 +693,10 @@ macro_rules! route_tool {
     }};
 }
 
+pub(crate) fn rest_route_list() -> Vec<(&'static str, &'static str, Vec<(&'static str, &'static str)>)> {
+    REST_ROUTES.lock().unwrap().clone()
+}
+
 /// The REST catalog (each route, its tool, renamed parameters), the MCP address and the limits, for `base`.
 fn rest_catalog(base: &str) -> Value {
     let routes: Vec<Value> = REST_ROUTES.lock().unwrap().iter().map(|(path, tool, rename)| json!({
@@ -693,7 +707,7 @@ fn rest_catalog(base: &str) -> Value {
     json!({
         // The server's root answers MCP (POST); /api/mcp stays for clients set up with it.
         "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": base.to_string(), "mcpAlso": format!("{base}/api/mcp"),
-        "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Tools without a route here are called over MCP (tools/call) at the mcp address.",
+        "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Any MCP tool can also be called directly at GET/POST /api/v1/tools/{name}.",
         "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
         "routes": routes,
         "tools": "MCP tools/list at the mcp address describes every tool and its arguments.",
@@ -740,7 +754,11 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = r
         .route("/api/v1/tokens/popular", get(api_tokens_popular))
         .route("/api/v1/tokens/catalog", get(api_tokens_catalog))
-        .route("/api/v1/bridge/chains", get(api_bridge_chains));
+        .route("/api/v1/bridge/chains", get(api_bridge_chains))
+        .route("/api/v1/alerts", get(api_alerts_list).post(api_alerts_create))
+        .route("/api/v1/alerts/{id}", axum::routing::delete(api_alerts_delete))
+        .route("/api/v1/tools", get(api_tools_list))
+        .route("/api/v1/tools/{name}", get(api_tool_get).post(api_tool_post));
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
@@ -753,12 +771,34 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/wallets/{address}/tokens", "wallet_tokens", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/balance", "token_balance", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/positions", "wallet_positions", &[]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/pnl", "wallet_pnl", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/activity", "wallet_activity", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/loan-health", "loan_health", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/auto-manage", "auto_manage_status", &[]);
+    let r = route_tool!(r, "/api/v1/auto-manage/setup", "auto_manage_setup", &[]);
+    let r = route_tool!(r, "/api/v1/borrow", "borrow_options", &[]);
+    let r = route_tool!(r, "/api/v1/pools/range-sim", "lp_range_sim", &[]);
+    let r = route_tool!(r, "/api/v1/merkl", "merkl_incentives", &[]);
+    let r = route_tool!(r, "/api/v1/pendle", "pendle_markets", &[]);
+    let r = route_tool!(r, "/api/v1/smart-lps", "smart_lps", &[]);
+    let r = route_tool!(r, "/api/v1/aero/allocate", "aero_allocate", &[]);
+    let r = route_tool!(r, "/api/v1/btb/rewards", "btb_rewards", &[]);
+    let r = route_tool!(r, "/api/v1/contracts/{chain}/{address}/abi", "get_abi", &[]);
+    let r = route_tool!(r, "/api/v1/contracts/read", "read_contract", &[]);
+    let r = route_tool!(r, "/api/v1/tx/explain", "explain_tx", &[]);
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
+    let r = route_tool!(r, "/api/v1/build/add-liquidity", "build_add_liquidity", &[]);
+    let r = route_tool!(r, "/api/v1/build/zap-liquidity", "build_zap_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
+    let r = route_tool!(r, "/api/v1/build/borrow", "build_borrow", &[]);
+    let r = route_tool!(r, "/api/v1/build/repay", "build_repay", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-deposit", "build_vault_deposit", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-withdraw", "build_vault_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/bridge", "build_bridge", &[]);
+    let r = route_tool!(r, "/api/v1/build/bridge-and-zap", "build_bridge_and_zap", &[]);
+    let r = route_tool!(r, "/api/v1/build/merkl-claim", "build_merkl_claim", &[]);
+    let r = route_tool!(r, "/api/v1/build/tx", "build_tx", &[]);
     route_tool!(r, "/api/v1/tokens/{chain}/{token}/safety", "token_safety", &[])
 }
 
@@ -787,12 +827,250 @@ fn text_content(v: &Value, is_error: bool) -> Value {
         other => pretty(other),
     };
     let mut r = json!({ "content": [{ "type": "text", "text": text }] });
+    if !is_error && v.is_object() {
+        r["structuredContent"] = v.clone();
+    }
     if is_error {
         r["isError"] = json!(true);
     }
     r
 }
 
+fn mcp_server_info() -> Value {
+    json!({
+        "name": "btb-finance",
+        "title": "BTB Finance",
+        "version": "1.1.0",
+        "websiteUrl": pools::SITE,
+        "icons": [{ "src": "https://mcp.btb.finance/logo.png", "mimeType": "image/png", "sizes": ["192x192"] }],
+    })
+}
+
+fn mcp_capabilities() -> Value {
+    json!({
+        "tools": { "listChanged": false },
+        "prompts": { "listChanged": false },
+        "resources": { "subscribe": false, "listChanged": false },
+    })
+}
+
+fn mcp_prompts_list() -> Value {
+    json!([
+        {
+            "name": "audit-wallet",
+            "title": "Audit wallet portfolio & LP health",
+            "description": "Full wallet audit: token balances, LP positions, out-of-range warnings, unclaimed fees, and projected monthly fee income.",
+            "arguments": [{ "name": "wallet", "description": "0x EVM wallet address", "required": true }]
+        },
+        {
+            "name": "best-yield",
+            "title": "Find best safe yield",
+            "description": "Compare lending, Morpho vaults, Pendle fixed rates, and LP pools for a token across all chains.",
+            "arguments": [
+                { "name": "token", "description": "Token symbol (default USDC)", "required": false },
+                { "name": "amountUsd", "description": "Deposit size in USD (default 1000)", "required": false }
+            ]
+        },
+        {
+            "name": "find-lp-pool",
+            "title": "Find & simulate best LP pool",
+            "description": "Find top liquid, low-risk LP pools on a chain and simulate ±2%, ±5%, and ±20% range widths.",
+            "arguments": [
+                { "name": "chain", "description": "Chain name (e.g. base, arbitrum, robinhood)", "required": false },
+                { "name": "token", "description": "Token to pair (e.g. USDC, WETH)", "required": false },
+                { "name": "amountUsd", "description": "Position size in USD (default 1000)", "required": false }
+            ]
+        },
+        {
+            "name": "token-safety-check",
+            "title": "Check if a token is safe to buy",
+            "description": "Run honeypot, buy/sell tax, liquidity, holder concentration, and contract verification checks.",
+            "arguments": [
+                { "name": "chain", "description": "Chain name (e.g. base, ethereum, solana)", "required": true },
+                { "name": "token", "description": "Token symbol or contract/mint address", "required": true }
+            ]
+        },
+        {
+            "name": "bridge-and-zap",
+            "title": "Bridge across chains & deposit into LP",
+            "description": "Move funds from any of LI.FI's 59 EVM chains directly into a target liquidity pool.",
+            "arguments": [
+                { "name": "fromChain", "description": "Source chain (e.g. arbitrum, scroll, base)", "required": true },
+                { "name": "tokenIn", "description": "Token to bridge (e.g. USDC, ETH)", "required": true },
+                { "name": "amount", "description": "Amount in whole units", "required": true },
+                { "name": "pool", "description": "Target pool key (e.g. base:0x...)", "required": true },
+                { "name": "wallet", "description": "0x wallet address", "required": true }
+            ]
+        }
+    ])
+}
+
+fn mcp_prompt_get(name: &str, args: &Map<String, Value>) -> Option<Value> {
+    let g = |k: &str, def: &str| args.get(k).and_then(|v| v.as_str()).filter(|s| !s.is_empty()).unwrap_or(def).to_string();
+    let (desc, text) = match name {
+        "audit-wallet" => {
+            let w = g("wallet", "<wallet>");
+            ("Wallet audit", format!("Audit wallet {w}: call wallet_overview, wallet_pnl, and loan_health. Summarize total net worth, out-of-range LP positions, unclaimed fees, projected monthly fee income, and any risks."))
+        }
+        "best-yield" => {
+            let tok = g("token", "USDC");
+            let amt = g("amountUsd", "1000");
+            ("Best yield comparison", format!("Compare the best safe yields for ${amt} of {tok}: call compare_yield(token=\"{tok}\") and best_pools_for(token=\"{tok}\", amountUsd={amt}). Present top 5 options ranked by risk-adjusted return."))
+        }
+        "find-lp-pool" => {
+            let ch = g("chain", "base");
+            let tok = g("token", "USDC");
+            let amt = g("amountUsd", "1000");
+            ("Find and simulate LP pool", format!("Find the best LP pool for ${amt} of {tok} on {ch} using best_pools_for, then run lp_range_sim on the top pool to compare ±2%, ±5%, and ±20% ranges."))
+        }
+        "token-safety-check" => {
+            let ch = g("chain", "base");
+            let tok = g("token", "<token>");
+            ("Token safety check", format!("Check whether {tok} on {ch} is safe to buy: call quick_token_check and token_safety, and report verdict, taxes, liquidity, and any red flags."))
+        }
+        "bridge-and-zap" => {
+            let fc = g("fromChain", "arbitrum");
+            let ti = g("tokenIn", "USDC");
+            let amt = g("amount", "100");
+            let pool = g("pool", "<pool>");
+            let w = g("wallet", "<wallet>");
+            ("Bridge and zap", format!("Call build_bridge_and_zap with fromChain=\"{fc}\", tokenIn=\"{ti}\", amount=\"{amt}\", pool=\"{pool}\", wallet=\"{w}\". Present the Stage 1 bridge quote, signLink + QR code, and Stage 2 deposit summary."))
+        }
+        _ => return None,
+    };
+    Some(json!({
+        "description": desc,
+        "messages": [{ "role": "user", "content": { "type": "text", "text": text } }]
+    }))
+}
+
+fn mcp_resources_list() -> Value {
+    json!([
+        { "uri": "btb://chains", "name": "Indexed DeFi chains", "description": "Live chain list with pool counts, TVL, and median APRs.", "mimeType": "application/json" },
+        { "uri": "btb://bridge/chains", "name": "LI.FI bridge chains (59)", "description": "All 59 mainnet EVM chains supported for cross-chain bridging.", "mimeType": "application/json" },
+        { "uri": "btb://protocols", "name": "Verified DeFi protocols", "description": "Every protocol in BTB's contract registry.", "mimeType": "application/json" },
+        { "uri": "btb://pricing", "name": "API & x402 pricing", "description": "Free tier limits and per-tool USDC pricing.", "mimeType": "application/json" },
+        { "uri": "btb://llms.txt", "name": "BTB Agent Guide (llms.txt)", "description": "Plain-text guide to using BTB Finance tools and endpoints.", "mimeType": "text/plain" }
+    ])
+}
+
+async fn mcp_resource_read(app: &App, uri: &str) -> Option<Value> {
+    let (mime, text) = match uri {
+        "btb://chains" => {
+            let v = run_tool(app, "chain_summary", &Map::new()).await.ok()?;
+            ("application/json", pretty(&v))
+        }
+        "btb://bridge/chains" => {
+            let list = builders::lifi_chains(&app.http).await;
+            let chains: Vec<Value> = list.iter().map(|c| json!({ "id": c.id, "key": c.key, "name": c.name, "nativeSymbol": c.native_symbol })).collect();
+            ("application/json", pretty(&json!({ "count": chains.len(), "chains": chains })))
+        }
+        "btb://protocols" => {
+            let v = run_tool(app, "list_protocols", &Map::new()).await.ok()?;
+            ("application/json", pretty(&v))
+        }
+        "btb://pricing" => ("application/json", pretty(&x402::pricing_json(&app.http).await)),
+        "btb://llms.txt" => ("text/plain", include_str!("../assets/llms.txt").to_string()),
+        _ => return None,
+    };
+    Some(json!({ "contents": [{ "uri": uri, "mimeType": mime, "text": text }] }))
+}
+
+/// `GET /.well-known/ai-catalog.json`: domain-level AI & agent discovery catalog.
+async fn ai_catalog_json(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "name": "BTB Finance",
+        "description": "Free multi-chain DeFi API & 66-tool MCP server (DeBank, Moralis & Zerion alternative).",
+        "mcp": format!("{base}/.well-known/mcp.json"),
+        "openapi": format!("{base}/openapi.json"),
+        "llms": format!("{base}/llms.txt"),
+        "llmsFull": format!("{base}/llms-full.txt"),
+        "agentCard": format!("{base}/.well-known/agent.json"),
+        "docs": format!("{base}/developers"),
+        "alternatives": format!("{base}/alternatives"),
+    }))
+}
+
+/// `GET /.well-known/ai-plugin.json`: ChatGPT / OpenAI Actions discovery manifest.
+async fn ai_plugin_json(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "schema_version": "v1",
+        "name_for_human": "BTB Finance DeFi API",
+        "name_for_model": "btb_finance",
+        "description_for_human": "Free multi-chain DeFi data, wallet portfolios, LP positions, liquidity pools, 2 KB token logos, swaps, 59-chain bridging, and alerts.",
+        "description_for_model": "Query live multi-chain DeFi data across 50+ EVM chains and Solana: wallet portfolios, LP positions and P&L, wash-filtered liquidity pools, popular tokens and compressed logos, lending rates, swap quotes, 59-chain LI.FI bridges, alerts, and unsigned dry-run transactions. Permanent free tier (120 req/min with free API key).",
+        "auth": { "type": "none" },
+        "api": { "type": "openapi", "url": format!("{base}/openapi.json") },
+        "logo_url": format!("{base}/logo-512.png"),
+        "contact_email": "hello@btb.finance",
+        "legal_info_url": "https://btb.finance/terms"
+    }))
+}
+
+/// `GET /.well-known/agent.json`: Google A2A (Agent-to-Agent) discovery card for Gemini & autonomous agents.
+async fn a2a_agent_card(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "name": "BTB Finance",
+        "description": "Multi-chain DeFi data, analytics, and unsigned transaction builder across 50+ EVM chains and Solana (66 tools via MCP and REST).",
+        "url": format!("{base}/"),
+        "version": "1.1.0",
+        "documentationUrl": format!("{base}/developers"),
+        "provider": { "organization": "BTB Finance", "url": "https://btb.finance" },
+        "capabilities": { "streaming": false, "pushNotifications": true, "stateTransitionHistory": false },
+        "defaultInputModes": ["application/json", "text/plain"],
+        "defaultOutputModes": ["application/json", "text/plain"],
+        "skills": [
+            { "id": "wallet-portfolio", "name": "Multi-Chain Wallet Portfolio & LP P&L", "description": "Read balances, LP positions, unclaimed fees, and projected monthly fee income across 40+ EVM chains and Solana." },
+            { "id": "liquidity-pools", "name": "Liquidity Pools & Range Simulation", "description": "Find wash-filtered pools, fee APRs, and simulate concentrated LP ranges." },
+            { "id": "swap-and-bridge", "name": "Swaps & 59-Chain LI.FI Bridge", "description": "Live swap quotes and unsigned cross-chain bridge + LP zap transactions." },
+            { "id": "alerts", "name": "Price, APR & LP Range Alerts", "description": "Subscribe to webhook alerts for token prices, pool APRs, and out-of-range LP positions." }
+        ]
+    }))
+}
+
+/// `GET /server.json`: Official MCP Registry (`registry.modelcontextprotocol.io`) server metadata format.
+async fn mcp_registry_server_json(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+        "name": "finance.btb/defi",
+        "description": "Free multi-chain DeFi API & 66-tool MCP server: wallet portfolios, LP positions & P&L, wash-filtered pools, 2 KB token logos, swaps, 59-chain LI.FI bridge, lending, RWA, alerts, and dry-run tx builders.",
+        "version": "1.1.0",
+        "websiteUrl": "https://btb.finance",
+        "remotes": [
+            { "type": "streamable-http", "url": format!("{base}/") },
+            { "type": "streamable-http", "url": format!("{base}/api/mcp") }
+        ]
+    }))
+}
+
+/// `GET /.well-known/mcp/server-card.json` and `/.well-known/mcp.json`: machine-readable MCP discovery card.
+async fn mcp_server_card(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "name": "btb-finance",
+        "title": "BTB Finance",
+        "version": "1.1.0",
+        "description": "Live multi-chain DeFi data, compressed logos, swaps, 59-chain LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders.",
+        "websiteUrl": pools::SITE,
+        "mcpEndpoint": format!("{base}/"),
+        "mcpAlso": format!("{base}/api/mcp"),
+        "restEndpoint": format!("{base}/api/v1"),
+        "openApiUrl": format!("{base}/openapi.json"),
+        "docsUrl": format!("{base}/developers"),
+        "llmsTxtUrl": format!("{base}/llms.txt"),
+        "supportedProtocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+        "transport": "streamable-http",
+        "stateless": true,
+        "capabilities": mcp_capabilities(),
+        "icons": [{ "src": format!("{base}/logo.png"), "mimeType": "image/png", "sizes": ["192x192"] }],
+        "counts": { "tools": tools::definitions().len(), "prompts": 5, "resources": 5 },
+        "auth": { "anonymous": true, "apiKeyHeader": "x-api-key", "x402": true }
+    }))
+}
 
 async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
     let id = msg.get("id").cloned();
@@ -801,14 +1079,37 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
     let id = id?;
     Some(match method {
         "initialize" => rpc_result(&id, json!({
-            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-06-18"),
-            "capabilities": { "tools": { "listChanged": false } },
-            "serverInfo": { "name": "btb-finance", "title": "BTB Finance", "version": "1.0.0", "websiteUrl": pools::SITE },
+            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-11-25"),
+            "capabilities": mcp_capabilities(),
+            "serverInfo": mcp_server_info(),
+            "instructions": INSTRUCTIONS,
+        })),
+        "server/discover" => rpc_result(&id, json!({
+            "supportedProtocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+            "capabilities": mcp_capabilities(),
+            "serverInfo": mcp_server_info(),
             "instructions": INSTRUCTIONS,
         })),
         "ping" => rpc_result(&id, json!({})),
         "tools/list" => {
             rpc_result(&id, json!({ "tools": tools::definitions() }))
+        }
+        "prompts/list" => rpc_result(&id, json!({ "prompts": mcp_prompts_list() })),
+        "prompts/get" => {
+            let name = msg["params"]["name"].as_str().unwrap_or("");
+            let args = msg["params"]["arguments"].as_object().cloned().unwrap_or_default();
+            match mcp_prompt_get(name, &args) {
+                Some(p) => rpc_result(&id, p),
+                None => rpc_error(&id, -32602, &format!("Unknown prompt: {name}")),
+            }
+        }
+        "resources/list" => rpc_result(&id, json!({ "resources": mcp_resources_list() })),
+        "resources/read" => {
+            let uri = msg["params"]["uri"].as_str().unwrap_or("");
+            match mcp_resource_read(app, uri).await {
+                Some(r) => rpc_result(&id, r),
+                None => rpc_error(&id, -32602, &format!("Unknown resource: {uri}")),
+            }
         }
         "tools/call" => {
             let name = msg["params"]["name"].as_str().unwrap_or("").to_string();
@@ -999,6 +1300,67 @@ async fn api_bridge_chains(State(app): State<App>) -> Response {
         json!({ "count": chains.len(), "chains": chains }).to_string(),
     )
         .into_response()
+}
+
+/// GET /api/v1/tools: every MCP tool is automatically a REST endpoint at GET/POST /api/v1/tools/{name}.
+async fn api_tools_list(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    let defs = tools::definitions();
+    let list: Vec<Value> = defs
+        .into_iter()
+        .map(|mut d| {
+            let name = d["name"].as_str().unwrap_or("").to_string();
+            d["restEndpoint"] = json!(format!("{base}/api/v1/tools/{name}"));
+            d
+        })
+        .collect();
+    json_response(StatusCode::OK, &json!({
+        "count": list.len(),
+        "howToCall": "Every tool is both an MCP tool (POST / or /api/mcp) and a REST endpoint (GET /api/v1/tools/{name}?arg=... or POST /api/v1/tools/{name} with a JSON body).",
+        "tools": list,
+    }))
+}
+
+async fn api_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri) -> Response {
+    if !tools::has(&name) {
+        return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
+    }
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, None, h, m, u)).await
+}
+
+async fn api_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes) -> Response {
+    if !tools::has(&name) {
+        return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
+    }
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, Some(body), h, m, u)).await
+}
+
+async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {
+    let mut a = Map::new();
+    if let Some(w) = q.get("wallet") {
+        a.insert("wallet".into(), json!(w));
+    }
+    match alerts::list(&a) {
+        Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
+    }
+}
+
+async fn api_alerts_create(axum::Json(body): axum::Json<Value>) -> Response {
+    let a = body.as_object().cloned().unwrap_or_default();
+    match alerts::create(&a) {
+        Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
+    }
+}
+
+async fn api_alerts_delete(Path(id): Path<String>) -> Response {
+    match alerts::delete(&id) {
+        Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
+    }
 }
 
 /// GET /api/v1/sign/fresh/{token}/{step}: a swap step rebuilt at the current price just before it is signed (quotes

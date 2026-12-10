@@ -261,7 +261,7 @@ fn summary(mut base: Value, coll: f64, debt: f64, lt: f64, ltv: f64, hf: f64, av
 async fn aave_pool(chain: i64) -> Result<String, ToolError> {
     let mut a = Map::new();
     a.insert("protocol".into(), json!("aave-v3"));
-    a.insert("chain".into(), json!(chain.to_string()));
+    a.insert("chain".into(), json!(crate::tokens::chain_name(chain)));
     let p = crate::registry::detail(&a)?;
     p["contracts"].as_array().into_iter().flatten().find(|c| c["chainId"].as_i64() == Some(chain) && c["role"].as_str() == Some("pool")).and_then(|c| c["address"].as_str().map(String::from)).ok_or_else(|| ToolError(format!("Aave V3 is not in the BTB registry on {}.", crate::tokens::chain_name(chain))))
 }

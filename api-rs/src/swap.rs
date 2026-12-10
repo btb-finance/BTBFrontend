@@ -442,11 +442,17 @@ pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain
         return Ok(t.to_string());
     }
     let found = find_one(http, cat, t, chain).await?;
-    found["tokens"]
+    let want = t.trim_start_matches('$');
+    let matches: Vec<&Value> = found["tokens"]
         .as_array()
         .into_iter()
         .flatten()
-        .find(|x| x["symbol"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(t.trim_start_matches('$'))))
+        .filter(|x| x["symbol"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(want)))
+        .collect();
+    matches
+        .iter()
+        .find(|x| x["tradeable"].as_bool() == Some(true))
+        .or_else(|| matches.first())
         .and_then(|x| x["address"].as_str().map(String::from))
         .ok_or_else(|| ToolError(format!("No token \"{t}\" on {chain}. Use find_token, or pass the token address.")))
 }

@@ -39,7 +39,9 @@ async fn get(http: &reqwest::Client, url: String) -> Result<Value, String> {
 
 /// Jupiter's token search: verified and most liquid first.
 async fn search(http: &reqwest::Client, q: &str) -> Vec<Value> {
-    let q = if q.eq_ignore_ascii_case("sol") { SOL.to_string() } else { q.trim().trim_start_matches('$').to_string() };
+    let trimmed = q.trim().trim_start_matches('$');
+    let is_sol = trimmed.eq_ignore_ascii_case("sol") || trimmed.eq_ignore_ascii_case("native") || trimmed.eq_ignore_ascii_case("wsol") || trimmed == SOL;
+    let q = if is_sol { SOL.to_string() } else { trimmed.to_string() };
     let mut v = get(http, format!("{JUP}/tokens/v2/search?query={q}")).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let ql = q.to_lowercase();
     v.sort_by(|a, b| {
@@ -68,11 +70,21 @@ pub async fn find_token(q: &str, http: &reqwest::Client) -> Result<Value, ToolEr
 
 /// One token by symbol or mint: the best match.
 async fn token(http: &reqwest::Client, q: &str) -> Result<Value, ToolError> {
-    let hits = search(http, q).await;
-    let ql = q.trim().trim_start_matches('$').to_lowercase();
-    hits.into_iter()
-        .find(|t| t["id"].as_str() == Some(q.trim()) || t["symbol"].as_str().is_some_and(|s| s.to_lowercase() == ql) || (ql == "sol" && t["id"].as_str() == Some(SOL)))
-        .ok_or_else(|| ToolError(format!("No Solana token \"{q}\". Use find_token with chain solana, or pass the mint address.")))
+    let trimmed = q.trim().trim_start_matches('$');
+    let ql = trimmed.to_lowercase();
+    let is_sol = matches!(ql.as_str(), "sol" | "native" | "wsol") || trimmed == SOL;
+    let hits = search(http, trimmed).await;
+    if let Some(hit) = hits.into_iter().find(|t| {
+        t["id"].as_str() == Some(trimmed)
+            || (is_sol && t["id"].as_str() == Some(SOL))
+            || (!is_sol && t["symbol"].as_str().is_some_and(|s| s.to_lowercase() == ql))
+    }) {
+        return Ok(hit);
+    }
+    if is_sol {
+        return Ok(json!({ "id": SOL, "symbol": "SOL", "name": "Solana", "decimals": 9, "isVerified": true }));
+    }
+    Err(ToolError(format!("No Solana token \"{q}\". Use find_token with chain solana, or pass the mint address.")))
 }
 
 pub async fn token_check(mint: &str, http: &reqwest::Client) -> Result<Value, ToolError> {

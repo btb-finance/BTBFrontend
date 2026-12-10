@@ -196,7 +196,7 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
     let sims: Vec<Option<Value>> = (0..n)
         .map(|i| if i + 1 == n_swap { Some(swap["simulation"].clone()) } else if i + 1 == n { Some(json!({ "status": "skipped", "reason": "Runs once the swap and approvals before it are on chain." })) } else { None })
         .collect();
-    let r = json!({
+    let mut r = json!({
         "pool": deposit["pool"], "pair": deposit["pair"], "dex": deposit["dex"], "chainId": deposit["chainId"], "wallet": wallet,
         "zap": {
             "from": format!("{amount} {}", mine.0),
@@ -212,6 +212,11 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
         "afterwards": deposit["afterwards"],
         "notes": ["Sign the steps in order: the swap first, then the approvals and the deposit.", "Nothing was signed or sent. Not financial advice."],
     });
+    let sim_status = swap["simulation"]["status"].as_str().unwrap_or("");
+    if sim_status == "skipped" || sim_status == "reverted" || sim_status == "failed" {
+        r["signLinkWithheld"] = json!(swap["simulation"]["reason"].as_str().unwrap_or("The swap dry run did not pass, so no sign link was made."));
+        return Ok(r);
+    }
     let title = format!("Add liquidity to {} from {}", deposit["pair"].as_str().unwrap_or("the pool"), mine.0);
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
@@ -268,6 +273,88 @@ pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     Ok(out)
 }
 
+/// `build_bridge_and_zap`: move funds from any of LI.FI's 59 chains directly into a BTB LP pool.
+/// Stage 1 builds the cross-chain bridge (live signLink); Stage 2 gives the exact pre-filled `build_zap_liquidity` call
+/// to run once `bridge_status` confirms arrival. If already on the pool's chain, delegates directly to `build_zap_liquidity`.
+pub async fn bridge_and_zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let from_chain = opt_str(a, "fromChain")?.ok_or_else(|| bad("fromChain is required"))?;
+    let token_in = opt_str(a, "tokenIn")?.ok_or_else(|| bad("tokenIn is required"))?;
+    let amount = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
+    let pool_q = opt_str(a, "pool")?.ok_or_else(|| bad("pool is required (e.g. base:0x...)"))?;
+    let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?;
+    let ql = pool_q.trim().to_lowercase();
+    let p = ctx
+        .snap
+        .pools
+        .iter()
+        .find(|p| crate::pools::pool_key(p).to_lowercase() == ql || p.id.eq_ignore_ascii_case(&ql))
+        .ok_or_else(|| ToolError(format!("Pool \"{pool_q}\" not found. Use top_pools or search_pools for pool keys.")))?;
+    let to_chain_id = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain)).ok_or_else(|| ToolError(format!("Unsupported destination chain {}.", p.chain)))?;
+    let from_resolved = crate::builders::resolve_lifi_chain(ctx.http, &from_chain).await.ok_or_else(|| ToolError(format!("Unknown source chain \"{from_chain}\".")))?;
+
+    let target_tok = p
+        .underlying_tokens
+        .as_ref()
+        .and_then(|ts| ts.first().cloned())
+        .ok_or_else(|| ToolError("Pool does not expose underlying token addresses.".into()))?;
+    let pool_key = crate::pools::pool_key(p);
+
+    if from_resolved.id == to_chain_id {
+        let mut za = Map::new();
+        za.insert("pool".into(), json!(pool_key));
+        za.insert("wallet".into(), json!(wallet));
+        za.insert("token".into(), json!(token_in));
+        za.insert("amount".into(), json!(amount));
+        if let Some(rp) = a.get("rangePct") {
+            za.insert("rangePct".into(), rp.clone());
+        }
+        if let Some(sb) = a.get("slippageBps") {
+            za.insert("slippageBps".into(), sb.clone());
+        }
+        return zap(&za, ctx).await;
+    }
+
+    let mut ba = Map::new();
+    ba.insert("fromChain".into(), json!(from_resolved.id.to_string()));
+    ba.insert("toChain".into(), json!(to_chain_id.to_string()));
+    ba.insert("tokenIn".into(), json!(token_in));
+    ba.insert("tokenOut".into(), json!(target_tok));
+    ba.insert("amount".into(), json!(amount));
+    ba.insert("wallet".into(), json!(wallet));
+    if let Some(sb) = a.get("slippageBps") {
+        ba.insert("slippageBps".into(), sb.clone());
+    }
+    let bridge = crate::builders::build_bridge(&ba, ctx).await?;
+    let min_recv = bridge["quote"]["receiveAtLeast"]
+        .as_str()
+        .and_then(|s| s.split_whitespace().next())
+        .unwrap_or("0")
+        .to_string();
+
+    let mut next_args = json!({
+        "pool": pool_key,
+        "wallet": wallet,
+        "token": target_tok,
+        "amount": min_recv,
+    });
+    if let Some(rp) = a.get("rangePct") {
+        next_args["rangePct"] = rp.clone();
+    }
+    Ok(json!({
+        "flow": "bridge_and_zap",
+        "targetPool": { "pool": pool_key, "pair": p.pair, "chain": p.chain, "chainId": to_chain_id, "aprPct": crate::pools::round2(crate::pools::headline_apr(p)) },
+        "stage1Bridge": bridge,
+        "stage2Deposit": {
+            "tool": "build_zap_liquidity",
+            "when": "Call once bridge_status confirms the source transaction arrived on the destination chain.",
+            "args": next_args
+        },
+        "signLink": bridge.get("signLink").cloned().unwrap_or(Value::Null),
+        "signQrUrl": bridge.get("signQrUrl").cloned().unwrap_or(Value::Null),
+        "note": "Sign Stage 1 (the bridge) now. Once bridge_status shows done, call Stage 2 (build_zap_liquidity) with the pre-filled args to open the LP position."
+    }))
+}
+
 pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     let addr = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     let mut zap_props = json!({
@@ -298,6 +385,18 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         json!({ "name": "build_zap_liquidity", "title": "Add liquidity from one token (unsigned)",
             "description": "Open a concentrated liquidity position starting from one token: the right share is swapped into the pool's other token first, then the position is opened, built together as one list of steps with one sign link. Nothing is signed or sent.",
             "inputSchema": { "type": "object", "properties": zap_props, "required": ["pool", "wallet", "token", "amount"] },
+            "annotations": write.clone() }),
+        json!({ "name": "build_bridge_and_zap", "title": "Cross-chain bridge + LP deposit (unsigned)",
+            "description": "Move a token from any of LI.FI's 59 EVM chains into any BTB liquidity pool in one flow: builds Stage 1 (bridge signLink into the destination pool's token) and returns the pre-filled Stage 2 (build_zap_liquidity) call to execute once the bridge arrives.",
+            "inputSchema": { "type": "object", "properties": {
+                "fromChain": { "type": "string", "description": "Source chain name, key, or ID (any LI.FI chain, e.g. base, arbitrum, scroll, zksync)." },
+                "tokenIn": { "type": "string", "description": "Token you hold on fromChain (symbol or 0x address)." },
+                "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Whole units of tokenIn to bridge and deposit." },
+                "pool": { "type": "string", "description": "Destination pool key (e.g. robinhood:0x... or base:0x...)." },
+                "wallet": addr,
+                "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of LP range in %. Default 5." },
+                "slippageBps": { "type": "integer", "minimum": 10, "maximum": 3000 }
+            }, "required": ["fromChain", "tokenIn", "amount", "pool", "wallet"] },
             "annotations": write.clone() }),
     ]
 }

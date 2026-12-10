@@ -83,16 +83,35 @@ fn rest(chain: i64, url: &str) {
     }
 }
 
+fn is_rpc_node_error(v: &Value) -> Option<String> {
+    let err = v.get("error").filter(|e| !e.is_null())?;
+    let msg = err["message"].as_str().unwrap_or("rpc error").to_string();
+    let ml = msg.to_lowercase();
+    // Genuine EVM execution reverts should be returned to the caller, not retried across nodes.
+    let is_revert = ml.contains("revert")
+        || ml.contains("insufficient funds")
+        || ml.contains("out of gas")
+        || ml.contains("invalid opcode")
+        || ml.contains("nonce too")
+        || ml.contains("always failing");
+    if is_revert { None } else { Some(msg) }
+}
+
 async fn try_one(http: &reqwest::Client, chain: i64, url: &'static str, body: &Value, timeout: Duration) -> Result<Value, String> {
     match http.post(url).json(body).timeout(timeout).send().await {
-        Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
+        Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() || r.status().as_u16() == 403 || r.status().as_u16() == 401 => {
             rest(chain, url);
             Err(format!("{url} answered {}", r.status()))
         }
         Ok(r) => match r.json::<Value>().await {
             Ok(v) => {
-                let msg = v["error"]["message"].as_str().unwrap_or("").to_lowercase();
-                if msg.contains("rate") || msg.contains("limit exceeded") || msg.contains("too many") {
+                if let Some(msg) = is_rpc_node_error(&v) {
+                    rest(chain, url);
+                    return Err(format!("{url}: {msg}"));
+                }
+                if let Some(arr) = v.as_array()
+                    && let Some(msg) = arr.iter().find_map(is_rpc_node_error)
+                {
                     rest(chain, url);
                     return Err(format!("{url}: {msg}"));
                 }
@@ -173,12 +192,13 @@ pub async fn rank(http: &reqwest::Client) {
         let batch = json!([
             { "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] },
             { "jsonrpc": "2.0", "id": 2, "method": "eth_chainId", "params": [] },
-            { "jsonrpc": "2.0", "id": 3, "method": "eth_getBalance", "params": ["0x0000000000000000000000000000000000000000", "latest"] }
+            { "jsonrpc": "2.0", "id": 3, "method": "eth_getBalance", "params": ["0x0000000000000000000000000000000000000000", "latest"] },
+            { "jsonrpc": "2.0", "id": 4, "method": "eth_call", "params": [{ "to": "0x0000000000000000000000000000000000000001", "data": "0x" }, "latest"] }
         ]);
         let r = http.post(url).json(&batch).timeout(Duration::from_secs(6)).send().await;
         let block = match r {
             Ok(r) if r.status().is_success() => r.json::<Value>().await.ok().and_then(|v| {
-                let arr = v.as_array().filter(|a| a.len() == 3 && a.iter().all(|x| x.get("result").is_some()))?;
+                let arr = v.as_array().filter(|a| a.len() == 4 && a.iter().all(|x| x.get("result").is_some()))?;
                 let b = arr.iter().find(|x| x["id"] == 1)?;
                 u64::from_str_radix(b["result"].as_str()?.trim_prefix("0x"), 16).ok()
             }),

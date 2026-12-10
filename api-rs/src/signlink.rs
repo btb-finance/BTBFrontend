@@ -106,7 +106,12 @@ pub fn seal_solana(title: &str, wallet: &str, steps: Vec<Value>) -> Option<(Stri
 }
 
 /// Adds signLink to a Solana build result: one step that rebuilds with `tool` and `args` at signing time.
+/// Withholds the link if the simulation reverted, matching EVM signing safety.
 pub fn with_solana_sign_link(mut r: Value, title: &str, wallet: &str, label: &str, tool: &str, args: Value) -> Value {
+    if r["simulation"]["status"].as_str() == Some("reverted") {
+        r["signLinkWithheld"] = json!("The dry run reverted, so no sign link was made. Fix the issue shown in simulation first.");
+        return r;
+    }
     let step = json!({ "label": label, "to": "", "data": "", "value": "0", "solana": { "tool": tool, "args": args } });
     if let Some((url, _)) = seal_solana(title, wallet, vec![step]) {
         r["webLink"] = json!(web_link(&url));

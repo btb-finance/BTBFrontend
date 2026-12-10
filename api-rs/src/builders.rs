@@ -315,6 +315,7 @@ fn to_precision3(x: f64) -> String {
 async fn aave_pool(chain: i64) -> Result<String, ToolError> {
     let mut a = Map::new();
     a.insert("protocol".into(), json!("aave-v3"));
+    a.insert("chain".into(), json!(crate::tokens::chain_name(chain)));
     let p = crate::registry::detail(&a)?;
     p["contracts"]
         .as_array()
@@ -530,12 +531,29 @@ pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
 
 async fn morpho_vault(http: &reqwest::Client, chain: i64, vault: &str) -> Option<(String, String)> {
     for version in ["v2", "v1"] {
-        let r = http.get(format!("https://api.morpho.org/v0/vaults-{version}/{chain}:{vault}")).timeout(Duration::from_secs(8)).send().await.ok()?;
-        if r.status().is_success() && let Ok(b) = r.json::<Value>().await && b["data"].is_object() {
+        if let Ok(r) = http.get(format!("https://api.morpho.org/v0/vaults-{version}/{chain}:{vault}")).timeout(Duration::from_secs(6)).send().await
+            && r.status().is_success()
+            && let Ok(b) = r.json::<Value>().await
+            && b["data"].is_object()
+        {
             return Some((b["data"]["name"].as_str().unwrap_or("Morpho vault").to_string(), version.to_string()));
         }
     }
-    None
+    // Fallback when api.morpho.org is rate-limited (429): verify ERC-4626 interface directly on-chain.
+    let asset = read_addr(http, chain, vault, "0x38d52e0f").await.ok()?;
+    if asset == "0x0000000000000000000000000000000000000000" {
+        return None;
+    }
+    // totalAssets() = 0x01e1d114 must succeed on any valid ERC-4626 vault.
+    let _ = read_u(http, chain, vault, "0x01e1d114".into()).await.ok()?;
+    let name = swap::eth_call(http, chain, vault, "0x06fdde03", None)
+        .await
+        .ok()
+        .and_then(|h| swap::decode_string(&h))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Morpho vault".to_string());
+    // Morpho V2 vaults expose MORPHO_V2 / adapters, or return maxDeposit=0; treat fallback as v2 so deposit isn't falsely blocked by maxDeposit==0.
+    Some((name, "v2".to_string()))
 }
 
 struct Vault {
@@ -1445,7 +1463,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let mut deposit = Map::new();
     deposit.insert(sym0.clone(), json!({ "address": t0, "amount": fmt_w(amt0, dec0), "walletBalance": fmt_w(bal0, dec0) }));
     deposit.insert(sym1.clone(), json!({ "address": t1, "amount": fmt_w(amt1, dec1), "walletBalance": fmt_w(bal1, dec1) }));
-    let r = json!({
+    let mut r = json!({
         "pool": format!("{}:{}", p.chain.to_lowercase().replace(' ', ""), p.id), "poolAddress": pool, "pair": p.pair, "dex": dep.label, "chainId": chain, "wallet": wallet,
         "deposit": deposit,
         "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
@@ -1458,6 +1476,10 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
+    if !short.is_empty() {
+        r["signLinkWithheld"] = json!(format!("Wallet does not hold enough {}. Swap for it first, then rebuild to get a sign link.", short.join(" and ")));
+        return Ok(r);
+    }
     let title = format!("Add liquidity to {}", p.pair);
     let sims = last_sim(n, &r["simulation"]);
     Ok(with_sign_link(r, &title, &wallet, &sims, None))

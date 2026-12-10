@@ -47,6 +47,8 @@ fn build_definitions() -> Vec<Value> {
     more.push(crate::aero::definition(&read));
     more.extend(crate::prices::definitions(&read));
     more.push(crate::activity::definition(&read));
+    more.extend(crate::alerts::definitions(&read, &write));
+    more.push(crate::pnl::definition(&read));
     more.push(json!({ "name": "btb_rewards", "title": "BTB Friday rewards",
         "description": "BTB's weekly payout: this week's pot (BTB and USD), when it pays (Friday 00:00 UTC), how it works, and past weeks; with a wallet, its XP this week, live share, estimated BTB, and shares waiting to be claimed.",
         "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } } }, "annotations": read.clone() }));
@@ -302,7 +304,8 @@ pub fn has(name: &str) -> bool {
             | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "wallet_activity" | "btb_rewards"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
-            | "build_swap" | "build_add_liquidity" | "build_zap_liquidity" | "smart_lps" | "auto_manage_status" | "auto_manage_setup" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
+            | "build_swap" | "build_add_liquidity" | "build_zap_liquidity" | "build_bridge_and_zap" | "smart_lps" | "auto_manage_status" | "auto_manage_setup" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
+            | "create_alert" | "list_alerts" | "delete_alert" | "wallet_pnl"
     )
 }
 
@@ -632,6 +635,9 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "build_swap" => crate::builders::build_swap(args, ctx).await,
         "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
         "build_zap_liquidity" => crate::autotools::zap(args, ctx).await,
+        "build_bridge_and_zap" => crate::autotools::bridge_and_zap(args, ctx).await,
+        "create_alert" | "list_alerts" | "delete_alert" => crate::alerts::dispatch(name, args, ctx),
+        "wallet_pnl" => crate::pnl::wallet_pnl(args, ctx).await,
         "auto_manage_status" => crate::autotools::status(args, ctx).await,
         "auto_manage_setup" => crate::autotools::setup(args),
         "smart_lps" => crate::autotools::smart_lps(args, ctx).await,
@@ -718,7 +724,13 @@ pub fn pool_rwa(p: &Pool) -> Option<Value> {
 
 /// "Uniswap V3", "Aerodrome Slipstream": the DEX name and version as pools show it.
 pub fn dex_label(p: &Pool) -> String {
-    [p.dex.clone().unwrap_or_else(|| p.project.clone()), p.version.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ")
+    let base = p.dex.clone().unwrap_or_else(|| p.project.clone());
+    let ver = p.version.clone().unwrap_or_default();
+    if ver.is_empty() || base.to_lowercase().contains(&ver.to_lowercase()) {
+        base
+    } else {
+        format!("{base} {ver}")
+    }
 }
 
 fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
@@ -773,12 +785,18 @@ fn chain_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolE
     }
     let sum = |ps: &[&Pool]| {
         let tvl: f64 = ps.iter().map(|p| p.tvl()).sum();
-        let mut aprs: Vec<f64> = ps.iter().map(|p| headline_apr(p)).collect();
+        let mut aprs: Vec<f64> = ps.iter().map(|p| headline_apr(p)).filter(|x| x.is_finite()).collect();
+        // Cap extreme single-pool APR outliers (e.g. thin/wash pools) at 500% in the TVL-weighted average.
+        let weighted = if tvl != 0.0 {
+            num(round2(ps.iter().map(|p| headline_apr(p).clamp(0.0, 500.0) * p.tvl()).sum::<f64>() / tvl))
+        } else {
+            Value::Null
+        };
         json!({
             "pools": ps.len(),
             "tvlUsd": num(js_round(tvl)),
             "medianAprPct": num(round2(median(&mut aprs).unwrap_or(0.0))),
-            "tvlWeightedAprPct": if tvl != 0.0 { num(round2(ps.iter().map(|p| headline_apr(p) * p.tvl()).sum::<f64>() / tvl)) } else { Value::Null },
+            "tvlWeightedAprPct": weighted,
         })
     };
     let mut list: Vec<(&str, Vec<&Pool>)> = groups.into_iter().collect();

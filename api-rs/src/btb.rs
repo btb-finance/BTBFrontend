@@ -80,8 +80,19 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
         "bear_mint" => {
             let asked = count.unwrap_or(1).max(1);
             let n = asked.min(MAX_IDS as u64) as u128;
-            let price = u(http, BEAR, "getPrice(uint256)", vec![T::U(n)]).await;
-            let price = if price == 0 { u(http, BEAR, "pricePerNFT()", vec![]).await * n } else { price };
+            let (total, max_sup, price_n, price_one) = futures::join!(
+                u(http, BEAR, "totalSupply()", vec![]),
+                u(http, BEAR, "MAX_SUPPLY()", vec![]),
+                u(http, BEAR, "getPrice(uint256)", vec![T::U(n)]),
+                u(http, BEAR, "pricePerNFT()", vec![])
+            );
+            if max_sup > 0 && total >= max_sup {
+                return Err("All BTB Bears have been minted (0 remaining).".into());
+            }
+            let price = if price_n == 0 { price_one * n } else { price_n };
+            if price == 0 {
+                return Err("BTB Bear minting is currently closed (0 remaining or price unavailable).".into());
+            }
             let data = q("buyNFT(uint256)", &[T::U(n)]);
             let label = format!("Mint {n} BTB Bear{} for {} ETH", if n > 1 { "s" } else { "" }, eth(price));
             Ok(finish(http, wallet, &label, vec![(BEAR.into(), data, price, label.clone())], json!({ "action": "bear_mint", "bears": n as u64, "costEth": eth(price), "xp": "1,000 XP per Bear on btb.finance", "next": "Stake them with action bear_stake to earn BTBB.", "capped": (asked > MAX_IDS as u64).then(|| format!("You asked for {asked}; one transaction mints at most {MAX_IDS}, so this builds {MAX_IDS}.")) })).await)
