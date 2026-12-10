@@ -1752,6 +1752,7 @@ fn nice_time(iso: &str) -> String {
 }
 
 /// What an investment becomes if a token's market cap grows from `cap` to each target: the plain multiple math, one line per target.
+#[cfg(test)]
 fn cap_scenario(cap: f64, invest: f64, targets: &[(f64, &str)]) -> String {
     let money = |x: f64| format!("${}", thousands(x.round().max(0.0) as u64));
     let mut lines = vec![format!("If the market cap grows from {} to:", money(cap))];

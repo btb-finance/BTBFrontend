@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! Isometric SVG drawings for the site, made in Rust: blocks, document tiles, stacked plates and live towers.
 //! Each solid is three flat faces (top bright, left darker, right darkest) on a 30 degree grid: it reads as 3D,
 //! weighs a few KB, and costs the browser nothing to draw.

@@ -44,8 +44,8 @@ ab_glyph = "0.2.32"
 unused_dependencies = "warn"
 
 [profile.release]
-lto = true
-codegen-units = 1
+lto = "thin"
+codegen-units = 16
 strip = true
 panic = "abort"
 
