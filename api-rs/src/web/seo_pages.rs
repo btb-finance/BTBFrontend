@@ -240,6 +240,7 @@ fn seo_links() -> &'static str {
 <a class="btn" href="/vs/snuggle">Snuggle</a>
 <a class="btn" href="/vs/maxfi">MaxFi</a>
 <a class="btn" href="/vs/hawkfi">HawkFi</a>
+<a class="btn" href="/vs/coingecko">CoinGecko API</a>
 <a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
 <a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>
 <a class="btn go" href="/developers">OpenAPI Docs</a>
@@ -267,9 +268,56 @@ pub async fn vs_hub_page() -> Response {
 <h2>DeFi APIs, Yield Migration &amp; MCP</h2>
 <div class="grid">
 <div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
+<div class="card"><b><a href="/vs/coingecko">BTB vs CoinGecko API ($103–$799/mo) &rarr;</a></b><span>No 10k/mo credit cap: free onchain pools, tokens, 2 KB logos, RWAs, wallets, webhooks &amp; 66 MCP tools.</span></div>
 <div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi &amp; veAERO Optimizers &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live and optimize veAERO votes for free.</span></div>
 <div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server (66 Tools) &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
 </div>
+{}
+</div>"#,
+        seo_links()
+    );
+    ok(pg.render(&body), "public, max-age=3600")
+}
+
+/// `GET /vs/coingecko` & `/coingecko-alternative`: BTB Finance vs CoinGecko API ($0 Demo 10k cap, $29–$799/mo paid).
+pub async fn vs_coingecko_page() -> Response {
+    let mut pg = Page::new("Free CoinGecko API Alternative (No 10k/mo Limit) — BTB Finance", "developers", None);
+    pg.desc = Some("Free onchain alternative to CoinGecko API ($29–$799/mo): no 10k/month call cap, 120 req/min free API key, onchain pools, tokens, 1–5 KB logos, RWAs, wallet P&L, webhooks, swaps, 59-chain bridge & 66 MCP tools.");
+    pg.canonical = Some("/vs/coingecko");
+    let body = format!(
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"Is BTB Finance a free alternative to the CoinGecko API?","acceptedAnswer":{{"@type":"Answer","text":"Yes for onchain DeFi data. CoinGecko's free Demo plan caps usage at 10,000 calls/month and requires attribution, with paid plans from $29 to $799/month. BTB Finance offers 120 requests/minute with a free API key (no monthly call cap, no credit card) covering onchain pools, tokens, 1–5 KB compressed logos, RWAs, wallet portfolios & P&L, webhook alerts, swaps, 59-chain bridging, and 66 MCP tools."}}}},{{"@type":"Question","name":"What does CoinGecko offer that BTB Finance does not?","acceptedAnswer":{{"@type":"Answer","text":"CoinGecko provides multi-year historical OHLCV candles back to 2013, CEX exchange and derivatives orderbook data, public company treasuries, and WebSocket streams. BTB Finance focuses on live onchain DeFi data, wash-filtered LP pools, wallet portfolios & P&L, swaps, bridging, and AI MCP tools."}}}}]}}</script><div class="seo">
+<h1>Free CoinGecko API Alternative for Onchain DeFi (No 10k/mo Cap)</h1>
+<p class="lede">CoinGecko's free Demo plan stops at 10,000 calls/month with required attribution, and webhook alerts start at $103.20/month. BTB Finance gives developers 120 requests/minute with a free API key (no monthly credit cap, no credit card) covering onchain pools, tokens, compressed 2 KB logos, RWAs, wallet P&amp;L, webhooks, swaps, 59-chain bridging, and 66 MCP tools.</p>
+<div class="acts"><a class="btn go" href="/developers">Open Swagger API Docs</a><a class="btn" href="/account">Get Free 120 req/min Key</a><a class="btn" href="/alternatives">Compare All DeFi APIs</a></div>
+
+<h2>CoinGecko API vs BTB Finance</h2>
+<div class="tbl"><table>
+<thead><tr><th>Feature</th><th>CoinGecko API</th><th class="hi">BTB Finance</th></tr></thead>
+<tbody>
+<tr><td><b>Free monthly call limit</b></td><td>10,000 calls / month (Demo, attribution required)</td><td class="hi">No monthly cap (120 req/min free key, 20 req/min anon)</td></tr>
+<tr><td><b>Paid tiers</b></td><td>Basic $29/mo · Analyst $103/mo · Lite $399/mo · Pro $799/mo</td><td class="hi">$0 subscription (pay-as-you-go overflow only)</td></tr>
+<tr><td><b>Onchain DEX pools &amp; search</b></td><td>Limited on Demo</td><td class="hi">Free (wash-filtered TVL, fee APR, ±5% range sim)</td></tr>
+<tr><td><b>Onchain tokens, prices &amp; safety</b></td><td>Demo limits</td><td class="hi">Free (liquidity-ranked + honeypot/tax safety + 1–5 KB WebP/JPEG logos)</td></tr>
+<tr><td><b>RWA tokens &amp; issuers</b></td><td>Paid for full depth</td><td class="hi">Free (<code>/api/v1/rwa</code> + live DEX liquidity)</td></tr>
+<tr><td><b>Wallet balances, LP positions &amp; P&amp;L</b></td><td>Paid plans</td><td class="hi">Free (40+ EVM chains + Solana, smart on-chain caching)</td></tr>
+<tr><td><b>Webhook alerts</b></td><td>$103/mo (1 webhook) · $399/mo (5 webhooks)</td><td class="hi">Free (<code>POST /api/v1/alerts</code>)</td></tr>
+<tr><td><b>Swaps, lending &amp; 59-chain bridge</b></td><td>Not offered</td><td class="hi">Free unsigned tx builders + dry-run simulation</td></tr>
+<tr><td><b>AI MCP Server</b></td><td>Not offered</td><td class="hi">Free 66-tool stateless MCP (2026-07-28 spec)</td></tr>
+<tr><td><b>Where CoinGecko wins</b></td><td>Multi-year OHLCV (since 2013), CEX/derivatives, NFTs, WebSockets</td><td class="hi">Focused on live onchain DeFi, pools, wallets &amp; execution</td></tr>
+</tbody>
+</table></div>
+
+<h2>Try it right now (no key required)</h2>
+<pre># Liquidity-ranked popular tokens + compressed 2 KB logos
+curl -s "https://mcp.btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq
+
+# Top onchain pools (wash volume filtered)
+curl -s "https://mcp.btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
+
+# Tokenized RWA directory
+curl -s "https://mcp.btb.finance/api/v1/rwa?chain=base" | jq</pre>
+
+<p class="muted" style="font-size:12.5px">CoinGecko pricing checked against coingecko.com/en/api/pricing. CoinGecko is a trademark of its owner and is not affiliated with BTB Finance.</p>
 {}
 </div>"#,
         seo_links()

@@ -242,6 +242,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/vs/snuggle", "weekly", "0.9"),
     ("/vs/maxfi", "weekly", "0.9"),
     ("/vs/hawkfi", "weekly", "0.9"),
+    ("/vs/coingecko", "weekly", "0.95"),
     ("/vs/yield-migration", "weekly", "0.95"),
     ("/alternatives", "weekly", "0.95"),
     ("/use-cases/wallet-portfolio-api", "weekly", "0.9"),

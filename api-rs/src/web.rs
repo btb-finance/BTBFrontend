@@ -59,6 +59,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/vs", get(seo_pages::vs_hub_page))
         .route("/vs/yield-migration", get(seo_pages::vs_yield_migration_page))
         .route("/vs/summer-fi", get(seo_pages::vs_yield_migration_page))
+        .route("/vs/coingecko", get(seo_pages::vs_coingecko_page))
+        .route("/coingecko-alternative", get(seo_pages::vs_coingecko_page))
         .route("/metrix-finance-alternative", get(|| async { seo_pages::render_lp_competitor("metrix-finance").unwrap() }))
         .route("/drippy-finance-alternative", get(|| async { seo_pages::render_lp_competitor("drippy-finance").unwrap() }))
         .route("/revert-finance-alternative", get(|| async { seo_pages::render_lp_competitor("revert-finance").unwrap() }))
