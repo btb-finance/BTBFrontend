@@ -32,6 +32,7 @@ mod smartlps_page;
 mod dev_page;
 mod seo_pages;
 mod sim_nft_page;
+pub(crate) mod ai_md;
 mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
@@ -73,6 +74,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/use-cases/liquidity-pool-api", get(seo_pages::liquidity_pool_api_page))
         .route("/use-cases/token-logo-api", get(seo_pages::token_logo_api_page))
         .route("/use-cases/defi-mcp-server", get(seo_pages::defi_mcp_server_page))
+        .route("/report", get(ai_md::report_page))
+        .route(&format!("/{}.txt", ai_md::indexnow_key()), get(ai_md::indexnow_txt))
         .route("/home-infra-3d.webp", get(|| async { webp(HOME_INFRA_3D) }))
         .route("/data", get(data))
         .route("/try", get(try_it))
@@ -2607,6 +2610,20 @@ async fn status(State(app): State<App>) -> Response {
                 r#"<tr><td><b>{}</b></td><td class="mono">{}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">{}</td><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
                 esc(s(c, "label")), esc(s(c, "kind")), esc(src), esc(s(c, "lastTool")), c["calls"], c["errors"]
             ));
+        }
+    }
+    body.push_str("</tbody></table></div></section>");
+    body.push_str(r#"<section class="panel"><div class="ph"><h2>AI visibility (crawlers &amp; referrals)</h2><a href="/report" style="font-size:12px">Live report &rarr;</a></div><div class="scroll"><table><thead><tr><th>Source</th><th>Type</th><th class="n">Hits / Visits</th></tr></thead><tbody>"#);
+    let crawlers = st["aiVisibility"]["crawlers"].as_array().cloned().unwrap_or_default();
+    let referrals = st["aiVisibility"]["referrals"].as_array().cloned().unwrap_or_default();
+    if crawlers.is_empty() && referrals.is_empty() {
+        body.push_str(r#"<tr><td colspan="3" class="muted">No AI crawler hits or AI assistant referrals recorded since boot yet.</td></tr>"#);
+    } else {
+        for c in &crawlers {
+            body.push_str(&format!(r#"<tr><td><b>{}</b></td><td class="mono">crawler</td><td class="n">{}</td></tr>"#, esc(s(c, "bot")), c["hits"]));
+        }
+        for r in &referrals {
+            body.push_str(&format!(r#"<tr><td><b>{}</b></td><td class="mono">referral</td><td class="n">{}</td></tr>"#, esc(s(r, "source")), r["visits"]));
         }
     }
     body.push_str("</tbody></table></div></section>");

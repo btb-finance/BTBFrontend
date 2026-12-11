@@ -249,6 +249,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/use-cases/liquidity-pool-api", "weekly", "0.9"),
     ("/use-cases/token-logo-api", "weekly", "0.9"),
     ("/use-cases/defi-mcp-server", "weekly", "0.9"),
+    ("/report", "hourly", "0.95"),
     ("/pools", "hourly", "0.9"),
     ("/simulate", "daily", "0.9"),
     ("/nft", "daily", "0.8"),

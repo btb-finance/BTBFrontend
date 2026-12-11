@@ -223,6 +223,7 @@ async fn run() {
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
+    web::ai_md::spawn_indexnow_ping(app.http.clone());
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
@@ -307,6 +308,7 @@ async fn run() {
         .merge(psx::data_routes(&app))
         .fallback(forward_rest)
         .layer(tower_http::cors::CorsLayer::permissive())
+        .layer(axum::middleware::from_fn_with_state(app.clone(), web::ai_md::middleware))
         // Fast gzip/brotli (quality 4 instead of Brotli's default archival q=11, cutting compression latency 70-95%).
         .layer(tower_http::compression::CompressionLayer::new().quality(tower_http::compression::CompressionLevel::Precise(4)).compress_when({
             use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};

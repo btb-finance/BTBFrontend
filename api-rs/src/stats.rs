@@ -54,6 +54,10 @@ struct Stats {
     callers: HashMap<String, CallerRec>,
     /// Unflushed deltas for `btb_api_callers`: caller_id -> (delta_calls, delta_errors).
     pending_callers: HashMap<String, (u64, u64)>,
+    /// AI search bot / crawler page fetches by bot name (ChatGPT-User, PerplexityBot, Claude-User, ...).
+    ai_crawlers: HashMap<String, u64>,
+    /// Human visits referred from AI assistants (chatgpt.com, perplexity.ai, claude.ai, gemini.google.com, ...).
+    ai_referrals: HashMap<String, u64>,
 }
 
 static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
@@ -66,6 +70,8 @@ static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
         pending_daily: HashMap::new(),
         callers: HashMap::new(),
         pending_callers: HashMap::new(),
+        ai_crawlers: HashMap::new(),
+        ai_referrals: HashMap::new(),
     })
 });
 
@@ -348,6 +354,23 @@ pub fn record_caller(info: CallerInfo<'_>, tool: &str, ok: bool, started: Instan
     }
 }
 
+/// Record an AI crawler hit (e.g. ChatGPT-User, PerplexityBot) or an AI assistant referral (chatgpt.com, claude.ai).
+pub fn record_ai_crawler(bot: &str) {
+    if let Ok(mut s) = S.lock() {
+        if s.ai_crawlers.len() < 128 || s.ai_crawlers.contains_key(bot) {
+            *s.ai_crawlers.entry(bot.to_string()).or_default() += 1;
+        }
+    }
+}
+
+pub fn record_ai_referral(source: &str) {
+    if let Ok(mut s) = S.lock() {
+        if s.ai_referrals.len() < 64 || s.ai_referrals.contains_key(source) {
+            *s.ai_referrals.entry(source.to_string()).or_default() += 1;
+        }
+    }
+}
+
 /// An MCP client connected (initialize), with the name it reports, e.g. "claude-ai" or "cursor-vscode".
 pub fn connected(name: &str) {
     let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -423,11 +446,20 @@ pub fn report() -> Value {
         })
         .collect();
 
+    let mut crawlers: Vec<(&String, &u64)> = s.ai_crawlers.iter().collect();
+    crawlers.sort_by(|a, b| b.1.cmp(a.1));
+    let mut referrals: Vec<(&String, &u64)> = s.ai_referrals.iter().collect();
+    referrals.sort_by(|a, b| b.1.cmp(a.1));
+
     json!({
         "since": s.since.to_rfc3339(),
         "durable": s.durable,
         "total": { "calls": total.calls, "errors": total.errors, "avgMs": if total.calls > 0 { total.ms / total.calls } else { 0 } },
         "uniqueCallers": { "allTime": s.callers.len(), "last24h": unique_24h, "keyed": unique_keyed },
+        "aiVisibility": {
+            "crawlers": crawlers.into_iter().map(|(k, v)| json!({ "bot": k, "hits": v })).collect::<Vec<_>>(),
+            "referrals": referrals.into_iter().map(|(k, v)| json!({ "source": k, "visits": v })).collect::<Vec<_>>(),
+        },
         "clients": sorted(&by_client),
         "tools": sorted(&by_tool),
         "connects": connects.into_iter().map(|(k, v)| json!({ "client": k, "count": v })).collect::<Vec<_>>(),
