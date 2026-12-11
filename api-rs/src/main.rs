@@ -350,7 +350,34 @@ async fn run() {
     }
     // Background price, APR, and LP range alerts evaluator (checks every 5 minutes).
     alerts::start(app.clone());
-    axum::serve(listener, router).await.expect("serve");
+    let db_shutdown = app.index.db.clone();
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown_signal())
+        .await
+        .expect("serve");
+    tracing::info!("btb-api: flushing stats before exit");
+    stats::flush_now(&db_shutdown).await;
+    tracing::info!("btb-api: clean shutdown complete");
+}
+
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            sig.recv().await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => tracing::info!("btb-api: received SIGINT"),
+        _ = terminate => tracing::info!("btb-api: received SIGTERM"),
+    }
 }
 
 // ---- JSON as the TypeScript server writes it (JSON.stringify(value, null, 1)) ----

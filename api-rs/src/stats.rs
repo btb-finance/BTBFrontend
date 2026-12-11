@@ -183,6 +183,13 @@ pub async fn init(db: &Option<PgPool>) {
     });
 }
 
+/// Immediately flush any pending stats deltas to Postgres (used during graceful shutdown).
+pub async fn flush_now(db: &Option<PgPool>) {
+    if let Some(pool) = db {
+        flush(pool).await;
+    }
+}
+
 async fn flush(pool: &PgPool) {
     let (daily_batch, caller_batch, ai_batch): (Vec<_>, Vec<_>, Vec<_>) = {
         let Ok(mut s) = S.lock() else { return };
