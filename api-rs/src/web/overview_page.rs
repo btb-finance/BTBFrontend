@@ -195,8 +195,13 @@ pub async fn overview() -> Response {
     ok(pg.render(&body), "no-store")
 }
 
-/// `/overview/data`: the strip and the cards as a fragment.
+/// `/overview/data`: the strip and the cards as a fragment (cached 60s across visitors).
 pub async fn data(State(app): State<App>) -> Response {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, String)>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
+    if let Some(html) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, h)| h.clone())) {
+        return super::swap_page::fragment(html);
+    }
     let yq = |kind: &str, chain: &str, n: u32| {
         let mut a = args(&[("token", json!("USDC")), ("kinds", json!([kind])), ("limit", json!(n)), ("minTvlUsd", json!(1_000_000))]);
         if !chain.is_empty() {
@@ -215,7 +220,13 @@ pub async fn data(State(app): State<App>) -> Response {
         api(&app, "aero_allocate", args(&[("amountSaero", json!(10000)), ("limit", json!(5))])),
         api(&app, "staking_rates", Map::new()),
     );
-    super::swap_page::fragment(render(&chains, &dexes, &pools, &lend, &vault, &pendle, &sol, &aero, &staking))
+    let html = render(&chains, &dexes, &pools, &lend, &vault, &pendle, &sol, &aero, &staking);
+    if chains.is_ok() && pools.is_ok() {
+        if let Ok(mut g) = CACHE.write() {
+            *g = Some((std::time::Instant::now(), html.clone()));
+        }
+    }
+    super::swap_page::fragment(html)
 }
 
 #[cfg(test)]

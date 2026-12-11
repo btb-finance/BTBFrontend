@@ -1,5 +1,5 @@
 //! The agent loop: ask a model, run the tools it calls, show a plan, charts and sign cards as they come, then answer.
-//! Up to five rounds inside 50 seconds. If the page goes away (the person pressed Stop), the loop ends at the next step.
+//! Up to 15 rounds (10 minute safety ceiling, 40s per-model failover timeout). Stops immediately if the user clicks Stop.
 
 use super::*;
 
@@ -9,14 +9,14 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         return;
     };
     let started = std::time::Instant::now();
-    let left = || 58_i64 - started.elapsed().as_secs() as i64;
+    let left = || 600_i64 - started.elapsed().as_secs() as i64;
     let list = free_models(&app).await;
-    // The chosen model first, then the others as fallbacks.
+    // The chosen model first, then up to 8 others as fallbacks.
     let mut order: Vec<String> = Vec::new();
     if list.iter().any(|m| m.id == wanted) {
         order.push(wanted.clone());
     }
-    order.extend(list.iter().map(|m| m.id.clone()).filter(|id| *id != wanted).take(5));
+    order.extend(list.iter().map(|m| m.id.clone()).filter(|id| *id != wanted).take(8));
     let tools = model_tools(&app, wallet.is_some()).await;
     let offered: std::collections::HashSet<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
     let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, order.first().map(|m| m.as_str()).unwrap_or("an AI model")) })];
@@ -36,12 +36,12 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     let mut used = String::new();
     let mut last_err = String::new();
     let mut model_ix = 0usize;
-    'rounds: for round in 0..5 {
+    'rounds: for round in 0..15 {
         if tx.is_closed() {
             return;
         }
-        let final_round = round == 4 || (round > 0 && left() < 26);
-        // Ask the current model; if it fails, move down the list.
+        let final_round = round == 14 || (round > 0 && left() < 45);
+        // Ask the current model; if it fails or returns an empty answer with no tool calls, move down the fallback list.
         let msg = loop {
             let Some(model) = order.get(model_ix) else {
                 // The visitor gets a plain message; the real reason (a rejected key, a privacy setting, no credit) goes to the log.
@@ -49,18 +49,29 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 let _ = tx.send(Ev::Fail(if last_err.starts_with("429") || last_err.contains("rate") { "The free models are busy right now. Try again in a minute.".into() } else { "The agent could not answer just now. Try again in a little while.".into() }));
                 return;
             };
-            if left() < 4 {
+            if left() < 10 {
                 break 'rounds;
             }
             messages[0] = json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, model) });
-            match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(4, if final_round { 24 } else { 16 }) as u64).await {
+            match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(10, 40) as u64).await {
                 Ok(m) => {
+                    let has_calls = m["tool_calls"].as_array().is_some_and(|a| !a.is_empty());
+                    let has_text = m["content"].as_str().is_some_and(|s| !s.trim().is_empty());
+                    if !has_calls && !has_text {
+                        last_err = format!("{model}: empty response");
+                        model_ix += 1;
+                        let _ = tx.send(Ev::Thought("Switching to another model…".into()));
+                        continue;
+                    }
                     used = m["_model"].as_str().map(String::from).unwrap_or_else(|| model.clone());
                     break m;
                 }
                 Err(e) => {
                     last_err = e;
                     model_ix += 1;
+                    if order.get(model_ix).is_some() {
+                        let _ = tx.send(Ev::Thought("Switching to another model…".into()));
+                    }
                 }
             }
         };
@@ -185,8 +196,14 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             }
         }
     }
-    // The steps were built but the model ran out of time to say so: the card is the answer.
-    let reply = if reply.trim().is_empty() && !cards.is_empty() { "I built the steps. Review the card below, then sign in your wallet.".to_string() } else { reply };
+    // Never leave the user with a blank reply if the model ran out of time after calling tools.
+    let reply = if reply.trim().is_empty() && !cards.is_empty() {
+        "I built the steps. Review the card below, then sign in your wallet.".to_string()
+    } else if reply.trim().is_empty() && !steps.is_empty() {
+        format!("I checked live data ({}), but the free model timed out before writing the final summary. Try sending that again or pick another model from the selector below.", steps.join(", "))
+    } else {
+        reply
+    };
     // An approval card already carries the sign button, so the text gets none.
     let reply = finish::clean(&reply, wallet.is_some(), if cards.is_empty() { sign_link.as_deref() } else { None }, &charts);
     let total_ms: u64 = ran.iter().map(|r| r["ms"].as_u64().unwrap_or(0)).sum();

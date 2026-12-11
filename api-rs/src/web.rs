@@ -2920,11 +2920,20 @@ async fn search_live(State(app): State<App>, Query(qm): Q) -> Response {
 }
 
 async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<(usize, HashMap<String, String>)>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new((0, HashMap::new())));
     let mut pg = Page::new("Pools", "pools", None);
     let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (chain, dex, query, sort, risk, stable, rwa, min) = (g("chain"), g("dex"), g("q"), g("sort"), g("risk"), g("stable") == "1", g("rwa") == "1", g("min"));
     let sort = if sort.is_empty() { "fees".to_string() } else { sort };
     let page: usize = g("page").parse().unwrap_or(1).max(1);
+    let snap_id = crate::snapshot_now(&app).await.map(|s| std::sync::Arc::as_ptr(&s) as usize ^ s.pools.len()).unwrap_or(0);
+    let cache_key = format!("{chain}|{dex}|{query}|{sort}|{risk}|{stable}|{rwa}|{min}|{page}");
+    if snap_id != 0 {
+        if let Some(hit) = CACHE.read().ok().filter(|g| g.0 == snap_id).and_then(|g| g.1.get(&cache_key).cloned()) {
+            return ok(hit, "public, max-age=60");
+        }
+    }
     let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
     let mut a = args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
     for (k, v) in [("chain", &chain), ("dex", &dex), ("query", &query), ("maxRisk", &risk)] {
@@ -2978,7 +2987,16 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
             body.push_str(r#"<p class="muted" style="font-size:12.5px">APR is the measured return of a ±5% range where available, else base plus rewards. * marks APRs from few days of data. "vs hold" is what a ±5% range made against just holding both tokens.</p>"#);
         }
     }
-    ok(pg.render(&body), "public, max-age=60")
+    let rendered = pg.render(&body);
+    if snap_id != 0 {
+        if let Ok(mut g) = CACHE.write() {
+            if g.0 != snap_id || g.1.len() > 256 {
+                *g = (snap_id, HashMap::new());
+            }
+            g.1.insert(cache_key, rendered.clone());
+        }
+    }
+    ok(rendered, "public, max-age=60")
 }
 
 async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {

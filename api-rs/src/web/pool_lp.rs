@@ -29,12 +29,28 @@ const RANGES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 25.0, 0.0];
 
 const PREVIEW: &str = "0x000000000000000000000000000000000000dEaD";
 
-/// The live price of a pool. Pools listed by a DefiLlama id have none under that id, so they are found through the
+/// The live price of a pool (cached 15s so range tweaks & typing don't re-run on-chain RPCs).
+/// Pools listed by a DefiLlama id have none under that id, so they are found through the
 /// builder (which reads the DEX's factory), and priced by their pool address.
 async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, Value)>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+    let ck = pool.to_lowercase();
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _)| t.elapsed().as_secs() < 15).map(|(_, v)| v.clone())) {
+        return Ok(hit);
+    }
+    let save = |v: Value| -> Result<Value, String> {
+        if let Ok(mut g) = CACHE.write() {
+            if g.len() > 256 {
+                g.retain(|_, (t, _)| t.elapsed().as_secs() < 15);
+            }
+            g.insert(ck.clone(), (std::time::Instant::now(), v.clone()));
+        }
+        Ok(v)
+    };
     let first = api_uncounted(app, "pool_price", args(&[("pool", json!(pool))])).await;
-    if first.is_ok() {
-        return first;
+    if let Ok(v) = first {
+        return save(v);
     }
     let det = api_uncounted(app, "pool_details", args(&[("pool", json!(pool))])).await?;
     let sym = s(&det["tokens"][0], "symbol").to_string();
@@ -43,7 +59,7 @@ async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     if !addr.is_empty() {
         let chain_id = b["chainId"].as_i64().unwrap_or(0).to_string();
         if let Ok(p) = api_uncounted(app, "pool_price", args(&[("pool", json!(addr)), ("chain", json!(chain_id))])).await {
-            return Ok(p);
+            return save(p);
         }
     }
     // Not on the live price feed: price it from its two tokens' own prices.
@@ -61,7 +77,7 @@ async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     if a0 <= 0.0 || a1 <= 0.0 {
         return Err("This pool has no live price yet.".into());
     }
-    Ok(json!({
+    save(json!({
         "chainId": b["chainId"], "chain": det["chain"], "pool": addr, "pair": b["pair"], "dex": det["dex"],
         "token0": { "address": toks[0].1, "symbol": toks[0].0 }, "token1": { "address": toks[1].1, "symbol": toks[1].0 },
         "price1Per0": a0 / a1, "price0Per1": a1 / a0, "source": "token prices",
@@ -278,31 +294,33 @@ pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Re
     swap_page::plan_response(&app, &wallet, &r).await
 }
 
-/// `/pools/{chain}/{id}/add`: the page. It answers at once; every number fills in from `/pools/lp/plan`.
+/// `/pools/{chain}/{id}/add`: answers instantly from the warm in-memory pool snapshot (zero RPCs);
+/// live price, balances, and range estimates fill in asynchronously from `/pools/lp/plan`.
 pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>) -> Response {
     let key = format!("{chain}:{id}");
     let mut pg = Page::new("Add liquidity", "pools", None);
-    let (d, price, link) = futures::join!(
-        api(&app, "pool_details", args(&[("pool", json!(key))])),
-        live_price(&app, &key),
-        api_uncounted(&app, "add_liquidity_link", args(&[("pool", json!(key)), ("amountUsd", json!(1000))])),
-    );
     pg.tools.extend(["pool_details", "pool_price", "lp_range_sim", "build_add_liquidity"]);
     let back = format!("/pools/{}/{}", urlenc(&chain), urlenc(&id));
-    let d = match d {
-        Ok(d) => d,
-        Err(e) => return ok(pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note(&e, true))), "no-store"),
+    let snap = crate::snapshot_now(&app).await;
+    let ql = key.to_lowercase();
+    let p_opt = snap.as_ref().and_then(|sn| {
+        sn.pools.iter().find(|p| crate::pools::pool_key(p).to_lowercase() == ql || p.id.eq_ignore_ascii_case(&id))
+    });
+    let Some(p) = p_opt else {
+        return ok(pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note("Pool not found in the current snapshot.", true))), "no-store");
     };
-    let addable = link.as_ref().ok().map(|l| l["canAddOnBtb"] == true).unwrap_or(false);
-    if !addable || price.is_err() {
-        let why = if !addable { "Liquidity cannot be added to this pool here yet.".to_string() } else { price.as_ref().err().cloned().unwrap_or_default() };
-        return ok(pg.render(&format!(r#"<section class="bar"><a class="muted" href="{back}">&larr; Pool</a><h1>Add liquidity</h1></section>{}<a class="btn" href="{back}">Back to the pool</a>"#, note(&why, true))), "no-store");
+    if !crate::pools::addable(p) {
+        return ok(pg.render(&format!(r#"<section class="bar"><a class="muted" href="{back}">&larr; Pool</a><h1>Add liquidity</h1></section>{}<a class="btn" href="{back}">Back to the pool</a>"#, note("Liquidity cannot be added to this pool here yet.", true))), "no-store");
     }
-    let price = price.unwrap();
-    let (s0, s1) = (s(&price["token0"], "symbol").to_string(), s(&price["token1"], "symbol").to_string());
-    let (a0, a1) = (s(&price["token0"], "address").to_string(), s(&price["token1"], "address").to_string());
-    let cname = s(&d, "chain").to_string();
-    let fee = d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_default();
+    let mut parts = p.pair.split(['-', '/']);
+    let s0 = parts.next().unwrap_or("Token0").to_string();
+    let s1 = parts.next().unwrap_or("Token1").to_string();
+    let toks = p.underlying_tokens.as_deref().unwrap_or(&[]);
+    let a0 = toks.first().cloned().unwrap_or_default();
+    let a1 = toks.get(1).cloned().unwrap_or_default();
+    let cname = p.chain.clone();
+    let dex_lbl = shown_dex(&format!("{} {}", p.dex.as_deref().unwrap_or(&p.project), p.version.as_deref().unwrap_or("")).trim());
+    let fee = crate::pools::fee_pct(p).map(|f| format!("{}%", pct_plain(f))).unwrap_or_default();
     let title = format!("Add liquidity {s0} / {s1}");
     pg.title = &title;
     pg.extra_js = Some(JS);
@@ -331,7 +349,7 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
 <div class="col"><section class="acard"><div class="ach"><b>Deposit</b><span class="muted" id="al-total"></span></div>{}{}<div id="al-zap" class="zapnote"></div>
 <button type="button" id="al-bring" class="bgbtn">Zap from any token (this chain or another)</button><button type="button" id="al-go" class="btn go" style="height:52px;width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
 <div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b style="flex:1;align-self:center;font-size:15px">Zap into {} / {}</b><button type="button" id="bg-x" class="btn" style="height:32px;padding:0 12px;font-size:13px">Close</button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0"></div></div><div class="bgto" id="bg-to"></div><button type="button" id="bg-go" class="btn go" style="height:44px;font-size:14px" disabled>Zap</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
-        swap_page::STYLE, esc(&s0), esc(&s1), esc(&fee), esc(&shown_dex(s(&d, "dex"))), esc(&cname), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
+        swap_page::STYLE, esc(&s0), esc(&s1), esc(&fee), esc(&dex_lbl), esc(&cname), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
     ok(pg.render(&body), "public, max-age=30")
 }
 

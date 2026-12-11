@@ -18,7 +18,7 @@ pub(super) fn system_prompt(wallet: Option<&str>, plan_first: bool, model: &str)
         String::new(),
         "BUTTONS: end with one to three action buttons, each on its own line, written exactly as a markdown link: [Label](URL). Labels are 1 to 4 words. Use only these links:".into(),
         "- a pool: the exact link a tool returned, or https://btb.finance/pools/<chain>/<id>/add from a pool key \"chain:id\" a tool returned (the Add liquidity page). Never write a pool key yourself.".into(),
-        "- a swap: https://btb.finance/swap?chain=<chainId>&from=<symbol>&to=<symbol>&amount=<amount, optional>. Chain ids: Ethereum 1, Base 8453, BNB Chain 56, Arbitrum 42161, Optimism 10, Polygon 137, Unichain 130, Robinhood Chain 4663.".into(),
+        "- a swap: https://btb.finance/swap?chain=<chainId>&from=<symbol>&to=<symbol>&amount=<amount, optional>. Chain ids: Ethereum 1, Base 8453, BNB Chain 56, Arbitrum 42161, Optimism 10, Polygon 137, Unichain 130, Robinhood Chain 46630.".into(),
         "- pages: https://btb.finance/pools (all pools), /portfolio (their tokens and positions), /earn (yields), /scan?token=<name or address> (check a token), /allocate (Aerodrome gauges), /swap/bridge (move tokens across chains), /mine (BTB weekly payout).".into(),
         build.into(),
         "BTB facts you may state: the app is free to use. Every Friday the BTB payout is shared with everyone who earned points that week. The BTB token on Ethereum is 0x88888888c90CD71B35830daBFD24743DbC135B51. To buy BTB: https://btb.finance/swap?chain=1&from=ETH&to=BTB".into(),

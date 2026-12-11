@@ -75,7 +75,17 @@ fn params_from_schema(path: &str, schema: &Value, renames: &[(&str, &str)]) -> V
 
 /// `GET /openapi.json`: OpenAPI 3.0.3 spec generated live from all 66 BTB Finance REST + MCP tools.
 pub async fn openapi_json(h: HeaderMap) -> Response {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
     let base = crate::base_url(&h);
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&base).cloned()) {
+        return (
+            StatusCode::OK,
+            [("content-type", "application/json"), ("cache-control", "public, max-age=300"), ("access-control-allow-origin", "*")],
+            hit,
+        )
+            .into_response();
+    }
     let defs: HashMap<String, Value> = tools::definitions()
         .into_iter()
         .filter_map(|d| Some((d["name"].as_str()?.to_string(), d)))
@@ -251,10 +261,16 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         "security": [{}, { "ApiKeyHeader": [] }],
         "paths": paths
     });
+    let body = spec.to_string();
+    if let Ok(mut g) = CACHE.write() {
+        if g.len() < 16 {
+            g.insert(base, body.clone());
+        }
+    }
     (
         StatusCode::OK,
         [("content-type", "application/json"), ("cache-control", "public, max-age=300"), ("access-control-allow-origin", "*")],
-        spec.to_string(),
+        body,
     )
         .into_response()
 }

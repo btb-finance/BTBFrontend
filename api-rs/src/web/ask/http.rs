@@ -54,7 +54,14 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
         if let Some(f) = first {
             return Some((Ok::<Bytes, std::convert::Infallible>(Bytes::from(format!("{f}\n"))), (rx, None, db, owner_id, chat_id)));
         }
-        let ev = rx.recv().await?;
+        let ev = match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await {
+            Ok(Some(ev)) => ev,
+            Ok(None) => return None,
+            Err(_) => {
+                // Keep-alive ping every 5s so Cloudflare/Cloud Run/browsers never drop an active stream.
+                return Some((Ok(Bytes::from("{\"t\":\"ping\"}\n")), (rx, None, db, owner_id, chat_id)));
+            }
+        };
         let v = match ev {
             Ev::Thought(t) => json!({ "t": "thought", "text": t }),
             Ev::Action { i, label, doing, state, detail } => json!({ "t": "action", "i": i, "label": label, "doing": doing, "state": state, "detail": detail }),
