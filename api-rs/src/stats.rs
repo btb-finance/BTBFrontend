@@ -58,6 +58,8 @@ struct Stats {
     ai_crawlers: HashMap<String, u64>,
     /// Human visits referred from AI assistants (chatgpt.com, perplexity.ai, claude.ai, gemini.google.com, ...).
     ai_referrals: HashMap<String, u64>,
+    /// Unflushed deltas for `btb_ai_visibility`: (kind, name) -> (delta_hits, last_seen).
+    pending_ai: HashMap<(String, String), (u64, i64)>,
 }
 
 static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
@@ -72,6 +74,7 @@ static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
         pending_callers: HashMap::new(),
         ai_crawlers: HashMap::new(),
         ai_referrals: HashMap::new(),
+        pending_ai: HashMap::new(),
     })
 });
 
@@ -99,6 +102,13 @@ CREATE TABLE IF NOT EXISTS btb_api_callers (
     last_tool text NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS btb_api_callers_last ON btb_api_callers (last_seen DESC);
+CREATE TABLE IF NOT EXISTS btb_ai_visibility (
+    kind text NOT NULL,
+    name text NOT NULL,
+    hits bigint NOT NULL DEFAULT 0,
+    last_seen bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (kind, name)
+);
 ";
 
 /// Initialize Postgres persistence, load the last 30 days of daily stats + top 500 callers, and start the 10s flusher.
@@ -126,8 +136,23 @@ pub async fn init(db: &Option<PgPool>) {
     .await
     .unwrap_or_default();
 
+    let ai_rows: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT kind, name, hits FROM btb_ai_visibility",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
+
     if let Ok(mut s) = S.lock() {
         s.durable = true;
+        for (kind, name, hits) in ai_rows {
+            let n = hits.max(0) as u64;
+            if kind == "crawler" {
+                *s.ai_crawlers.entry(name).or_default() += n;
+            } else if kind == "referral" {
+                *s.ai_referrals.entry(name).or_default() += n;
+            }
+        }
         for (day, client, tool, transport, calls, errors, ms) in daily_rows {
             let e = s.daily.entry((day, client, tool, transport)).or_default();
             e.calls += calls.max(0) as u64;
@@ -159,9 +184,9 @@ pub async fn init(db: &Option<PgPool>) {
 }
 
 async fn flush(pool: &PgPool) {
-    let (daily_batch, caller_batch): (Vec<_>, Vec<_>) = {
+    let (daily_batch, caller_batch, ai_batch): (Vec<_>, Vec<_>, Vec<_>) = {
         let Ok(mut s) = S.lock() else { return };
-        if s.pending_daily.is_empty() && s.pending_callers.is_empty() {
+        if s.pending_daily.is_empty() && s.pending_callers.is_empty() && s.pending_ai.is_empty() {
             return;
         }
         let d: Vec<_> = s.pending_daily.drain().collect();
@@ -170,7 +195,8 @@ async fn flush(pool: &PgPool) {
             .into_iter()
             .filter_map(|(id, (dc, de))| s.callers.get(&id).cloned().map(|rec| (id, rec, dc, de)))
             .collect();
-        (d, c)
+        let a: Vec<_> = s.pending_ai.drain().collect();
+        (d, c, a)
     };
     for ((day, client, tool, transport), c) in daily_batch {
         let _ = sqlx::query(
@@ -215,6 +241,21 @@ async fn flush(pool: &PgPool) {
         .bind(dc as i64)
         .bind(de as i64)
         .bind(&rec.last_tool)
+        .execute(pool)
+        .await;
+    }
+    for ((kind, name), (hits, last_seen)) in ai_batch {
+        let _ = sqlx::query(
+            "INSERT INTO btb_ai_visibility (kind, name, hits, last_seen) \
+             VALUES ($1, $2, $3, $4) \
+             ON CONFLICT (kind, name) DO UPDATE SET \
+             hits = btb_ai_visibility.hits + EXCLUDED.hits, \
+             last_seen = GREATEST(btb_ai_visibility.last_seen, EXCLUDED.last_seen)",
+        )
+        .bind(&kind)
+        .bind(&name)
+        .bind(hits as i64)
+        .bind(last_seen)
         .execute(pool)
         .await;
     }
@@ -356,17 +397,25 @@ pub fn record_caller(info: CallerInfo<'_>, tool: &str, ok: bool, started: Instan
 
 /// Record an AI crawler hit (e.g. ChatGPT-User, PerplexityBot) or an AI assistant referral (chatgpt.com, claude.ai).
 pub fn record_ai_crawler(bot: &str) {
+    let ts = chrono::Utc::now().timestamp();
     if let Ok(mut s) = S.lock() {
         if s.ai_crawlers.len() < 128 || s.ai_crawlers.contains_key(bot) {
             *s.ai_crawlers.entry(bot.to_string()).or_default() += 1;
+            let e = s.pending_ai.entry(("crawler".to_string(), bot.to_string())).or_insert((0, ts));
+            e.0 += 1;
+            e.1 = ts;
         }
     }
 }
 
 pub fn record_ai_referral(source: &str) {
+    let ts = chrono::Utc::now().timestamp();
     if let Ok(mut s) = S.lock() {
         if s.ai_referrals.len() < 64 || s.ai_referrals.contains_key(source) {
             *s.ai_referrals.entry(source.to_string()).or_default() += 1;
+            let e = s.pending_ai.entry(("referral".to_string(), source.to_string())).or_insert((0, ts));
+            e.0 += 1;
+            e.1 = ts;
         }
     }
 }
