@@ -165,10 +165,17 @@ fn build_definitions() -> Vec<Value> {
                 "chain": { "type": "string", "description": CHAIN_DESC },
                 "maxRisk": { "type": "string", "enum": ["A", "B", "C", "D", "E"], "description": RISK_DESC },
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Minimum TVL in USD. Default 100000." },
+                "maxTvlUsd": { "type": "number", "minimum": 0, "description": "Optional maximum TVL in USD." },
+                "minVolume24hUsd": { "type": "number", "minimum": 0, "description": "Minimum 24h trading volume in USD, e.g. 1000000 for $1M+ daily volume." },
+                "minFees24hUsd": { "type": "number", "minimum": 0, "description": "Minimum 24h LP fees in USD, e.g. 10000." },
+                "minAprPct": { "type": "number", "minimum": 0, "description": "Minimum APR percentage, e.g. 20." },
+                "maxAprPct": { "type": "number", "minimum": 0, "description": "Maximum APR percentage, e.g. 500." },
                 "stableOnly": { "type": "boolean", "description": "Only pairs of two stablecoins." },
+                "canAddOnBtb": { "type": "boolean", "description": "Only pools where BTB can build LP deposits directly." },
                 "sortBy": { "type": "string", "enum": ["apr", "tvl", "volume", "fees"], "description": "Default apr." },
                 "dex": { "type": "string", "description": "Only this DEX, e.g. \"aerodrome\", \"uniswap v3\", \"pancakeswap\"." },
                 "query": { "type": "string", "description": "Only pools matching these token symbols or a token address, e.g. \"ETH USDC\"." },
+                "token": { "type": "string", "description": "Alias for query: filter pools containing this token symbol or address, e.g. \"USDC\" or \"WETH\"." },
                 "rwaOnly": { "type": "boolean", "description": "Only pools with a real world asset token on one side (tokenized stocks, pre-IPO shares, treasuries, gold). Each such pool says which asset, its type and issuer." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10." },
                 "offset": { "type": "integer", "minimum": 0, "description": "Skip this many, for paging. total gives how many match." }
@@ -277,6 +284,8 @@ fn build_definitions() -> Vec<Value> {
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"ETH\" (includes staking), \"WBTC\"." },
                 "chain": { "type": "string", "description": CHAIN_DESC },
                 "kinds": { "type": "array", "items": { "type": "string", "enum": ["lend", "vault", "savings", "stake", "lp", "fixed"] }, "description": "Only these kinds (fixed is Pendle fixed rates; vault includes Morpho and Yearn). Default all." },
+                "protocol": { "type": "string", "description": "Filter by protocol name (case-insensitive substring, e.g. \"Aave\", \"Morpho\", \"Compound\", \"Fluid\", \"Kamino\", \"Pendle\", \"Yearn\")." },
+                "sortBy": { "type": "string", "enum": ["apy", "totalApy", "tvl"], "description": "Sort order: \"apy\" (default, base APY), \"totalApy\" (base + rewards), or \"tvl\" (largest TVL first)." },
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Skip smaller markets. Default 1000000." },
                 "stableOnly": { "type": "boolean", "description": "Only markets whose rate has been steady (1 day vs 7 days, or now vs 30 days)." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." }
@@ -650,6 +659,14 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     }
 }
 
+/// Pools with likely wash trading, impossible 24h fees (>25% of TVL in one day), or scam fee tiers (>=5%).
+fn is_poisoned_pool(p: &Pool, r: &Risk) -> bool {
+    let washed = r.reasons.iter().any(|x| x.contains("wash"));
+    let fake_fees = p.tvl() > 0.0 && p.fees_24h_usd.unwrap_or(0.0) > p.tvl() * 0.25;
+    let scam_fee_tier = crate::pools::fee_pct(p).is_some_and(|f| f >= 5.0);
+    washed || fake_fees || scam_fee_tier
+}
+
 fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
     let worst = max_risk(a)?;
@@ -657,7 +674,13 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     if min_tvl < 0.0 {
         return Err(bad("minTvlUsd must be 0 or more"));
     }
+    let max_tvl = opt_num(a, "maxTvlUsd")?;
+    let min_vol = opt_num(a, "minVolume24hUsd")?;
+    let min_fees = opt_num(a, "minFees24hUsd")?;
+    let min_apr = opt_num(a, "minAprPct")?;
+    let max_apr = opt_num(a, "maxAprPct")?;
     let stable_only = opt_bool(a, "stableOnly")?.unwrap_or(false);
+    let addable_only = opt_bool(a, "canAddOnBtb")?.unwrap_or(false);
     let sort = opt_str(a, "sortBy")?.unwrap_or_else(|| "apr".into());
     let key: fn(&Pool) -> f64 = match sort.as_str() {
         "apr" => headline_apr,
@@ -669,7 +692,7 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let n = limit(a, 50.0, 10)?;
     let offset = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
     let dex = opt_str(a, "dex")?.map(|d| d.to_lowercase().replace(['-', '_'], " ")).filter(|d| !d.trim().is_empty());
-    let query = opt_str(a, "query")?.filter(|q| !q.trim().is_empty());
+    let query = opt_str(a, "query")?.or(opt_str(a, "token")?).filter(|q| !q.trim().is_empty());
     let rwa_only = opt_bool(a, "rwaOnly")?.unwrap_or(false);
     let base: Vec<&Pool> = match &query {
         Some(q) => search(&snap.pools, q),
@@ -678,15 +701,21 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let mut rows: Vec<(&Pool, &Risk)> = base
         .into_iter()
         .filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
+        .filter(|p| max_tvl.is_none_or(|mx| p.tvl() <= mx))
+        .filter(|p| min_vol.is_none_or(|mv| p.volume_24h_usd.unwrap_or(0.0) >= mv))
+        .filter(|p| min_fees.is_none_or(|mf| p.fees_24h_usd.unwrap_or(0.0) >= mf))
+        .filter(|p| min_apr.is_none_or(|ma| headline_apr(p) >= ma) && max_apr.is_none_or(|mx| headline_apr(p) <= mx))
+        .filter(|p| !addable_only || crate::pools::addable(p))
         .filter(|p| dex.as_ref().is_none_or(|d| dex_label(p).to_lowercase().replace('-', " ").contains(d.trim())))
         .filter(|p| !rwa_only || pool_rwa(p).is_some())
         .map(|p| (p, pool_risk_ref(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
-    // Ranking by volume leaves out likely wash trading: it is the volume that is fake.
+    // Ranking by volume, fees, or APR leaves out likely wash trading and spoofed-fee scam pools
+    // (unless the user explicitly searched for a specific token via `query`).
     let before = rows.len();
-    if sort == "volume" {
-        rows.retain(|(_, r)| !r.reasons.iter().any(|x| x.contains("wash")));
+    if query.is_none() && matches!(sort.as_str(), "volume" | "fees" | "apr") {
+        rows.retain(|(p, r)| !is_poisoned_pool(p, r));
     }
     let washed = before - rows.len();
     rows.sort_by(|x, y| by_desc(key(x.0), key(y.0)));
@@ -699,7 +728,7 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     }).collect();
     let mut out = json!({ "updatedAt": updated(snap), "count": rows.len(), "total": total, "offset": offset, "pools": list });
     if washed > 0 {
-        out["note"] = json!(format!("{washed} pool(s) with likely wash or bot volume (many times their TVL a day, often at a near-zero fee) are left out of this volume ranking."));
+        out["note"] = json!(format!("{washed} pool(s) with likely wash trading or abnormal 24h fees/fee tiers are left out of this {sort} ranking."));
     }
     Ok(out)
 }
@@ -997,14 +1026,14 @@ fn estimate(p: &Pool, amount_usd: f64, days: f64) -> Value {
     })
 }
 
-/// top_pools' filter (server.ts filtered).
+/// Shared filter for `best_pools_for` and `lp_plan` (excludes wash/poisoned pools at the API & MCP level).
 fn filtered<'a>(snap: &'a Snapshot, chain: Option<&str>, worst: usize, min_tvl: f64, stable_only: bool) -> Vec<(&'a Pool, &'a Risk)> {
     let c = chain.map(chain_key);
     snap.pools
         .iter()
         .filter(|p| c.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && p.tvl() >= min_tvl && (!stable_only || p.stable()))
         .map(|p| (p, pool_risk_ref(p)))
-        .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
+        .filter(|(p, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst && !is_poisoned_pool(p, r))
         .collect()
 }
 

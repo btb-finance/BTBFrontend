@@ -180,12 +180,10 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
                     if missing.iter().any(|m| m.eq_ignore_ascii_case(&token)) {
                         out["short"] = json!({ "symbol": token, "have": trunc(num(&b["deposit"][&token]["walletBalance"]), 8), "need": b["deposit"][&token]["amount"] });
                     } else if missing.iter().any(|m| m.eq_ignore_ascii_case(&other)) {
-                        // Swap part of the budget into the missing token so what is left plus what the swap returns fits the range.
+                        // Convert the required amount of the other token into units of the budget token.
                         let m_amt = num(&b["deposit"][&other]["amount"]);
-                        let m_in_t = if side == 0 { price["price0Per1"].as_f64().unwrap_or(0.0) } else { price["price1Per0"].as_f64().unwrap_or(0.0) };
-                        // m_in_t converts one unit of the other token into the budget token.
-                        let ratio = m_amt * (if side == 0 { 1.0 / price["price0Per1"].as_f64().unwrap_or(f64::NAN) } else { price["price1Per0"].as_f64().unwrap_or(f64::NAN) }) / amount;
-                        let _ = m_in_t;
+                        let m_in_t = if side == 0 { price["price0Per1"].as_f64().unwrap_or(f64::NAN) } else { price["price1Per0"].as_f64().unwrap_or(f64::NAN) };
+                        let ratio = m_amt * m_in_t / amount;
                         if ratio.is_finite() && ratio > 0.0 {
                             let dp = if usd[side] >= 100.0 { 8 } else { 6 };
                             let lp = trunc(amount / (1.0 + ratio * 1.03), dp);
@@ -238,6 +236,34 @@ pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
     swap_page::plan_response(&app, &wallet, &r).await
 }
 
+/// `/pools/lp/zap`: zap from any single token on the pool's chain (including 3rd tokens) directly into the LP position.
+pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
+    if !swap_page::valid_amount(q(&qm, "amount")) {
+        return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
+    }
+    let custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None };
+    let range: Option<f64> = if q(&qm, "range") == "full" { None } else { Some(q(&qm, "range").parse().unwrap_or(5.0)) };
+    let mut a = args(&[("pool", json!(q(&qm, "pool"))), ("wallet", json!(wallet)), ("token", json!(q(&qm, "token"))), ("amount", json!(q(&qm, "amount")))]);
+    match custom {
+        Some((lo, hi)) => {
+            a.insert("minPrice".into(), json!(lo));
+            a.insert("maxPrice".into(), json!(hi));
+        }
+        None => {
+            a.insert("rangePct".into(), range.map(|r| json!(r)).unwrap_or(Value::Null));
+        }
+    }
+    let r = match api_uncounted(&app, "build_zap_liquidity", a).await {
+        Ok(r) => r,
+        Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
+    };
+    if let Some(why) = r["signLinkWithheld"].as_str() {
+        return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
+    }
+    swap_page::plan_response(&app, &wallet, &r).await
+}
+
 /// `/pools/lp/bridge`: bring a token from another chain to this pool's chain, as steps for the page to send to the wallet.
 pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
@@ -274,11 +300,18 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     }
     let price = price.unwrap();
     let (s0, s1) = (s(&price["token0"], "symbol").to_string(), s(&price["token1"], "symbol").to_string());
+    let (a0, a1) = (s(&price["token0"], "address").to_string(), s(&price["token1"], "address").to_string());
+    let cname = s(&d, "chain").to_string();
     let fee = d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_default();
     let title = format!("Add liquidity {s0} / {s1}");
     pg.title = &title;
     pg.extra_js = Some(JS);
-    let box_ = |i: usize, sym: &str| format!(r#"<div class="fld"><div class="fh"><label>{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0"><span class="tkb stat">{}</span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym));
+    let tlogo = |addr: &str, sym: &str| {
+        let letter = sym.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
+        let img = if addr.starts_with("0x") { format!(r#"<img src="/logo/token/{}/{}" alt="" loading="lazy" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else { String::new() };
+        format!(r#"<span class="ulogo"><em>{}</em>{img}</span>"#, esc(&letter))
+    };
+    let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label>{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0"><span class="tkb stat">{}{}</span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), tlogo(addr, sym), esc(sym));
     let chips: String = RANGES.iter().map(|r| {
         let v = if *r == 0.0 { "full".to_string() } else { trunc(*r, 0) };
         format!(r#"<button type="button" class="alr{}" data-r="{v}"><b>{}</b><i></i></button>"#, if (*r - 5.0).abs() < 1e-9 { " on" } else { "" }, if *r == 0.0 { "Full".to_string() } else { format!("&plusmn;{v}%") })
@@ -286,7 +319,7 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     let bound = |k: &str, label: &str| format!(r#"<div class="bnd"><div class="bh"><span>{label}</span><em id="al-{k}d"></em></div><div class="bi"><button type="button" class="stp" data-n="{k}" data-d="-1" aria-label="{label} down">&minus;</button><input id="al-{k}" inputmode="decimal" autocomplete="off"><button type="button" class="stp" data-n="{k}" data-d="1" aria-label="{label} up">+</button></div></div>"#);
     let body = format!(r#"{}<style>{STYLE}</style>
 <section class="bar addhead"><a class="muted" href="{back}">&larr; Pool</a><div class="ah"><h1>Add liquidity</h1><b class="pr">{} / {}</b><span class="chip fee">{}</span></div><span class="muted">{} on {}</span></section>
-<div id="lp" data-pool="{}" data-s0="{}" data-s1="{}" data-chain="{chain}"><div class="addgrid">
+<div id="lp" data-pool="{}" data-s0="{}" data-s1="{}" data-a0="{}" data-a1="{}" data-chain="{chain}" data-cname="{}"><div class="addgrid">
 <div class="col"><section class="acard"><div class="ach"><b>Price range</b><span id="al-state" class="st"></span></div>
 <div class="strip2"><div class="band" id="al-band"><i class="hd hl"></i><i class="hd hr"></i></div><div class="mark" id="al-mark"></div></div>
 <div class="alx"><span id="al-lo"></span><span id="al-now"></span><span id="al-hi"></span></div>
@@ -296,9 +329,9 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
 <div class="simrow" id="al-simrow"><span class="muted">If you invest</span><div class="simchips"><button type="button" data-u="100">$100</button><button type="button" data-u="1000" class="on">$1,000</button><button type="button" data-u="10000">$10,000</button></div></div>
 <div class="earn" id="al-earn"></div></section></div>
 <div class="col"><section class="acard"><div class="ach"><b>Deposit</b><span class="muted" id="al-total"></span></div>{}{}<div id="al-zap" class="zapnote"></div>
-<button type="button" id="al-bring" class="bgbtn">Bring funds from another chain</button><button type="button" id="al-go" class="btn go" style="height:52px;width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
-<div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b style="flex:1;align-self:center;font-size:16px">Bring funds to {} </b><button type="button" id="bg-x" class="btn">Close</button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0"></div></div><div class="alchips" id="bg-to" style="grid-template-columns:1fr 1fr"></div><button type="button" id="bg-go" class="btn go" style="height:50px" disabled>Bridge</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
-        swap_page::STYLE, esc(&s0), esc(&s1), esc(&fee), esc(&shown_dex(s(&d, "dex"))), esc(s(&d, "chain")), esc(&key), esc(&s0), esc(&s1), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0), box_(1, &s1), esc(s(&d, "chain")));
+<button type="button" id="al-bring" class="bgbtn">Zap from any token (this chain or another)</button><button type="button" id="al-go" class="btn go" style="height:52px;width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
+<div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b style="flex:1;align-self:center;font-size:15px">Zap into {} / {}</b><button type="button" id="bg-x" class="btn" style="height:32px;padding:0 12px;font-size:13px">Close</button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0"></div></div><div class="bgto" id="bg-to"></div><button type="button" id="bg-go" class="btn go" style="height:44px;font-size:14px" disabled>Zap</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
+        swap_page::STYLE, esc(&s0), esc(&s1), esc(&fee), esc(&shown_dex(s(&d, "dex"))), esc(&cname), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
     ok(pg.render(&body), "public, max-age=30")
 }
 
@@ -313,9 +346,13 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;f
 .unit{font-size:12.5px;text-align:center}.simrow{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.simchips{display:flex;gap:8px}
 .earn .qr b{font-family:"JetBrains Mono",ui-monospace,monospace}.fld .usd{color:var(--mute);font-size:12.5px;min-height:16px;margin-top:4px}.fld .bal{color:var(--mute);font-size:12.5px;font-family:"JetBrains Mono",ui-monospace,monospace}.fld .bal a{color:var(--blue);font-weight:700;margin-left:8px;cursor:pointer}.tkb.stat{cursor:default}.zapnote{font-size:13px;color:var(--soft);min-height:0}.zapnote:empty{display:none}
 /* polish */
-.bgform[hidden],#bg[hidden]{display:none!important}#bg .pk{margin-bottom:76px;border-radius:18px}@media (min-width:1001px){#bg .pk{margin-bottom:0;align-self:center}#bg{align-items:center}}
+.bgform[hidden],#bg[hidden],#bg-to[hidden]{display:none!important}#bg .pk{margin-bottom:76px;border-radius:18px;max-height:min(82vh,560px);display:flex;flex-direction:column;overflow:hidden}#bg-list{overflow-y:auto;flex:1;min-height:0;-webkit-overflow-scrolling:touch;padding:4px 8px 10px}@media (min-width:1001px){#bg .pk{margin-bottom:0;align-self:center}#bg{align-items:center}}
 .e3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.e3>div{background:var(--card2);border-radius:12px;padding:8px 12px;display:flex;flex-direction:column;gap:1px}.e3 span{font-size:11px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--mute)}.e3 b{font-size:16px;font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace}.earn .qdet{margin:0;border:0;background:none;padding:0}
-.bgbtn{width:100%;height:46px;border-radius:12px;border:1.5px dashed var(--line2);background:none;color:var(--text);font:inherit;font-weight:700;cursor:pointer}.bgrow{display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;height:auto!important;min-height:58px;padding:12px;border:0;background:none;color:var(--text);border-radius:12px;cursor:pointer;font:inherit;text-align:left}.bgrow:hover{background:var(--card)}.bgrow b{display:block;font-size:16px}.bgrow i{display:block;font-style:normal;color:var(--mute);font-size:12.5px}.bgrow .tr{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}.bgform{padding:16px;display:grid;gap:12px}.bgform .fld input.big{width:100%}
+.bgbtn{width:100%;height:42px;border-radius:11px;border:1.5px dashed var(--line2);background:none;color:var(--text);font:inherit;font-size:13.5px;font-weight:600;cursor:pointer}.bgbtn:hover{border-color:var(--mute);background:var(--card2)}.bgrow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;height:auto!important;min-height:48px;padding:8px 10px;border:0;background:none;color:var(--text);border-radius:10px;cursor:pointer;font:inherit;text-align:left}.bgrow:hover{background:var(--card)}.bgrow .bgl{display:flex;align-items:center;gap:10px;min-width:0}.bgrow b{display:block;font-size:14px;line-height:1.2}.bgrow i{display:block;font-style:normal;color:var(--mute);font-size:12px}.bgrow .tr{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}.bgform{padding:14px;display:grid;gap:10px}.bgform .fld input.big{width:100%}
+.ulogo{position:relative;flex:none;width:20px;height:20px;border-radius:50%;background:var(--card2);border:1px solid var(--line);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.ulogo em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.ulogo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+.ulogo.md{width:28px;height:28px}.ulogo.md em{font-size:11px}.bgico{position:relative;flex:none;width:28px;height:28px}.bgico .cbg{position:absolute;right:-3px;bottom:-2px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card);object-fit:cover}
+.bgto{display:grid;grid-template-columns:1fr 1fr;gap:8px}.bgto button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px!important;padding:0 12px!important;border-radius:10px!important;border:1.5px solid var(--line2)!important;background:var(--card2)!important;color:var(--soft);font:inherit;font-size:13px;font-weight:600;cursor:pointer}.bgto button:hover{border-color:var(--mute)!important;color:var(--text)}.bgto button.on{background:rgba(124,155,255,.12)!important;border-color:var(--gold)!important;color:var(--text)}
+.tkb.stat{display:inline-flex;align-items:center;gap:6px}
 .addhead h1{font-size:28px;font-weight:800;letter-spacing:-.02em}.addhead .pr{font-size:15px;font-weight:700;padding:4px 12px;border-radius:999px;background:var(--card2);color:var(--text)}.addhead .muted{font-size:14px}
 .ach b{font-size:18px;font-weight:800;letter-spacing:-.01em}.st{font-size:12px;font-weight:800;letter-spacing:.02em;padding:4px 12px}.st.in{background:rgba(124,155,255,.14)}.st.out{background:rgba(220,150,40,.16)}
 .strip2{height:46px;border-radius:14px;background:linear-gradient(180deg,var(--card2),var(--card))}.band{background:linear-gradient(180deg,rgba(124,155,255,.34),rgba(124,155,255,.18))}.mark{width:3px;border-radius:2px}
@@ -349,6 +386,7 @@ var pc=function(x){x=+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString(
 function say(t,c){var m=$('al-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,dis){var b=$('al-go');b.textContent=t;b.disabled=!!dis}
 function rangeQ(){return st.mode==='custom'&&parseFloat(st.min)>0&&parseFloat(st.max)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(st.max):'&range='+enc(st.range)}
+r._rangeQ=rangeQ;
 function qs(){var n=nudge?'&nudge='+nudge:'';wasN=!!nudge;nudge='';return n+'&pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+rangeQ()}
 function paint(){var P=plan;if(!P)return;var s0=P.syms[0],s1=P.syms[1],rg=P.range;
  $('al-now').textContent='Now '+px(P.price1Per0);$('al-unit').textContent=s1+' per '+s0;
@@ -403,31 +441,56 @@ async function add(){if(busy)return;busy=true;var done=false;say('');
  finally{busy=false;if(!done)load()}}
 $('al-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}add()});
 load()})();
-/* bring funds from another chain */
-(function(){var r=document.getElementById('lp');if(!r)return;var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,CH=String(r.dataset.chain).toLowerCase(),S=[r.dataset.s0,r.dataset.s1],sel=null,to=S[1],busy=false;
+/* zap from any token: same chain (instant zap) or other chain (bridge + zap) */
+(function(){var r=document.getElementById('lp');if(!r)return;var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool,CH=String(r.dataset.chain).toLowerCase(),CNAME=r.dataset.cname||CH,S=[r.dataset.s0,r.dataset.s1],A=[r.dataset.a0||'',r.dataset.a1||''],sel=null,busy=false;
+var majors=['USDC','USDT','WETH','ETH','DAI','WBTC','CBBTC','WBNB','BNB','USDG','USDE'];
+var to=majors.indexOf(S[0].toUpperCase())>=0?S[0]:(majors.indexOf(S[1].toUpperCase())>=0?S[1]:S[0]);
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(6)))};
 var usd=function(x){x=+x;return isFinite(x)?'$'+(x>=100?Math.round(x).toLocaleString('en-US'):x.toFixed(2)):''};
-var cn=function(c){c=String(c);return c.charAt(0).toUpperCase()+c.slice(1)};
+var cn=function(c){c=String(c||'');if(c.toLowerCase()==='robinhoodchain')return 'Robinhood Chain';if(c.toLowerCase()==='bnb')return 'BNB Chain';return c.charAt(0).toUpperCase()+c.slice(1)};
+var norm=function(c){return String(c||'').toLowerCase().replace(/[^a-z0-9]/g,'').replace(/(chain|mainnet)$/,'')};
+var sameChain=function(t){return t&&norm(t.chain)===norm(CH)};
+var tlogo=function(ch,addr,sym,cls){var l=esc((sym||'?').charAt(0).toUpperCase());var src=(addr&&/^0x[0-9a-fA-F]{40}$/.test(addr))?('/logo/token/'+enc(ch)+'/'+enc(addr)):(sym?('/logo/token/'+enc(ch)+'/'+enc(sym)):'');return '<span class="ulogo'+(cls?' '+cls:'')+'"><em>'+l+'</em>'+(src?'<img src="'+src+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>'};
 function say(t,c){var m=$('bg-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,d){var b=$('bg-go');b.textContent=t;b.disabled=!!d}
-function ready(){var a=parseFloat($('bg-amt').value);go(sel&&a>0?'Bridge to '+cn(CH):'Enter an amount',!(sel&&a>0))}
+function ready(){var a=parseFloat($('bg-amt').value);if(!sel||!(a>0)){go('Enter an amount',true);return}go(sameChain(sel)?'Zap '+sel.symbol+' into pool':'Bridge to '+CNAME+' & Zap',false)}
 function close(){$('bg').hidden=true}
 $('al-bring').addEventListener('click',async function(){if(!document.cookie.match(/btb_wallet=/)){var w=$('walletbtn');if(w)w.click();return}
- $('bg').hidden=false;$('bg-form').hidden=true;$('bg-list').innerHTML='<div class="ph2">Your tokens on other chains</div><div class="skel" style="height:58px;margin:8px"></div><div class="skel" style="height:58px;margin:8px"></div>';
- try{var x=await fetch('/swap/tokens?otherThan='+enc(CH)+'&minUsd=0.05',{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
-  $('bg-list').innerHTML='<div class="ph2">Your tokens on other chains</div>'+(list.length?list.map(function(t,i){return '<button type="button" class="bgrow" data-i="'+i+'"><span><b>'+esc(t.symbol)+'</b><i>'+esc(cn(t.chain))+'</i></span><span class="tr"><b>'+esc(amt(t.balance))+'</b><i>'+usd(t.usd)+'</i></span></button>'}).join(''):'<div class="muted" style="padding:16px">'+(j.state==='ready'?'No tokens found on other chains.':'Still reading your wallet. Try again in a moment.')+'</div>');
-  $('bg-list')._l=list}catch(e){$('bg-list').innerHTML='<div class="muted" style="padding:16px">Could not load your tokens.</div>'}});
+ $('bg').hidden=false;$('bg-form').hidden=true;say('');$('bg-list').innerHTML='<div class="ph2">Loading your wallet tokens...</div><div class="skel" style="height:48px;margin:6px"></div><div class="skel" style="height:48px;margin:6px"></div>';
+ try{var x=await fetch('/swap/tokens?minUsd=0.05',{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
+  var same=[],other=[];list.forEach(function(t,i){t._i=i;(sameChain(t)?same:other).push(t)});
+  var mk=function(t){var ico='<span class="bgico">'+tlogo(t.chain,t.address,t.symbol,'md')+'<img class="cbg" src="/logo/chain/'+enc(t.chain)+'" alt="" loading="lazy" onerror="this.remove()"></span>';
+   return '<button type="button" class="bgrow" data-i="'+t._i+'"><span class="bgl">'+ico+'<span><b>'+esc(t.symbol)+'</b><i>'+esc(cn(t.chain))+'</i></span></span><span class="tr"><b>'+esc(amt(t.balance))+'</b><i>'+usd(t.usd)+'</i></span></button>'};
+  var h='';
+  if(same.length)h+='<div class="ph2">On '+esc(CNAME)+' &middot; instant zap</div>'+same.map(mk).join('');
+  if(other.length)h+='<div class="ph2">On other chains &middot; bridge &amp; zap</div>'+other.map(mk).join('');
+  if(!h)h='<div class="muted" style="padding:16px">'+(j.state==='ready'?'No tokens found in your wallet.':'Still reading your wallet. Try again in a moment.')+'</div>';
+  $('bg-list').innerHTML=h;$('bg-list')._l=list}catch(e){$('bg-list').innerHTML='<div class="muted" style="padding:16px">Could not load your tokens.</div>'}});
 $('bg-x').addEventListener('click',close);$('bg').addEventListener('click',function(e){if(e.target===$('bg'))close()});
-$('bg-list').addEventListener('click',function(e){var b=e.target.closest('.bgrow');if(!b)return;sel=$('bg-list')._l[+b.dataset.i];$('bg-list').innerHTML='';$('bg-form').hidden=false;$('bg-lbl').textContent='Send '+sel.symbol+' from '+cn(sel.chain);$('bg-bal').innerHTML='Balance '+esc(amt(sel.balance))+' <a id="bg-max" style="color:var(--blue);font-weight:700;margin-left:8px;cursor:pointer">Max</a>';$('bg-amt').value='';
- $('bg-to').innerHTML=S.map(function(t){return '<button type="button" data-t="'+esc(t)+'" class="'+(t===to?'on':'')+'"><b>Get '+esc(t)+'</b><i></i></button>'}).join('');ready()});
+$('bg-list').addEventListener('click',function(e){var b=e.target.closest('.bgrow');if(!b)return;sel=$('bg-list')._l[+b.dataset.i];$('bg-list').innerHTML='';$('bg-form').hidden=false;say('');
+ var sc=sameChain(sel);
+ $('bg-lbl').textContent=sc?('Zap '+sel.symbol+' on '+cn(sel.chain)+' into '+S[0]+' / '+S[1]):('Bridge '+sel.symbol+' from '+cn(sel.chain)+' to '+CNAME);
+ $('bg-bal').innerHTML='Balance '+esc(amt(sel.balance))+' <a id="bg-max" style="color:var(--blue);font-weight:700;margin-left:8px;cursor:pointer">Max</a>';$('bg-amt').value='';
+ $('bg-to').hidden=sc;
+ if(!sc){$('bg-to').innerHTML=S.map(function(t,i){return '<button type="button" data-t="'+esc(t)+'" class="'+(t===to?'on':'')+'">'+tlogo(CH,A[i],t,'')+'<span>Get '+esc(t)+'</span></button>'}).join('')}
+ ready()});
 $('bg-form').addEventListener('click',function(e){if(e.target.id==='bg-max'&&sel){$('bg-amt').value=sel.balance;ready();return}var b=e.target.closest('#bg-to button');if(b){to=b.dataset.t;var cs=$('bg-to').children;for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b)}});
 $('bg-amt').addEventListener('input',function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(v!==e.target.value)e.target.value=v;ready()});
 $('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=true;var done=false;say('');
- try{var native=/^0x0+$/.test(sel.address);go('Preparing...',true);var u='/pools/lp/bridge?fromChain='+enc(sel.chain)+'&toChain='+enc(CH)+'&tokenIn='+enc(native?sel.symbol:sel.address)+'&tokenOut='+enc(to)+'&amount='+enc($('bg-amt').value);
-  var x=await fetch(u,{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build the bridge');if(P.fallback){location.href=P.fallback;return}
-  await window.btbRun(P,{go:go,say:say});done=true;go('Sent',true);say('Sent. It arrives in a few minutes.','ok');fetch('/swap/done',{credentials:'same-origin'});
-  setTimeout(function(){close();var m=$('al-msg');m.textContent='Bridge sent. Funds arrive in a few minutes; balances here update by themselves.';m.className='swmsg ok';var n=0,iv=setInterval(function(){n++;if(n>24)clearInterval(iv);var a=$('al-amt0');a&&a.dispatchEvent(new Event('input',{bubbles:true}))},20000)},1800)
+ try{var native=/^0x0+$/.test(sel.address),tok=native?sel.symbol:sel.address;
+  if(sameChain(sel)){
+   go('Preparing zap...',true);var rq=r._rangeQ?r._rangeQ():'&range=5';
+   var uz='/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(tok)+'&amount='+enc($('bg-amt').value)+rq;
+   var xz=await fetch(uz,{credentials:'same-origin',cache:'no-store'});var Pz=await xz.json();if(!xz.ok)throw new Error(Pz.error||'Could not build the zap');if(Pz.fallback){location.href=Pz.fallback;return}
+   await window.btbRun(Pz,{go:go,say:say});done=true;go('Zapped!',true);say('Done. Your LP position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});
+   setTimeout(function(){close();var m=$('al-msg');m.textContent='Zap complete. Your position will show in Portfolio.';m.className='swmsg ok'},1500);
+  }else{
+   go('Preparing bridge...',true);var u='/pools/lp/bridge?fromChain='+enc(sel.chain)+'&toChain='+enc(CH)+'&tokenIn='+enc(tok)+'&tokenOut='+enc(to)+'&amount='+enc($('bg-amt').value);
+   var x=await fetch(u,{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build the bridge');if(P.fallback){location.href=P.fallback;return}
+   await window.btbRun(P,{go:go,say:say});done=true;go('Bridged',true);say('Bridge sent. Arrives in a few minutes; balances here update automatically so you can 1-click Zap into the pool.','ok');fetch('/swap/done',{credentials:'same-origin'});
+   setTimeout(function(){close();var m=$('al-msg');m.textContent='Bridge sent. Funds arrive in a few minutes; balances here update automatically so you can Swap & add liquidity.';m.className='swmsg ok';var n=0,iv=setInterval(function(){n++;if(n>24)clearInterval(iv);var a=$('al-amt0');a&&a.dispatchEvent(new Event('input',{bubbles:true}))},20000)},1800)
+  }
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)ready()}})})();
 "##;

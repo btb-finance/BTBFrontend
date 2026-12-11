@@ -135,6 +135,9 @@ fn concentrated(p: &Pool) -> bool {
 
 /// One DeFiLlama row as src/lib/pools.ts fromLlama shapes it, as the full EarnPool JSON the website reads.
 fn from_llama(r: &Value) -> Option<Value> {
+    if r["outlier"].as_bool() == Some(true) {
+        return None;
+    }
     let project = r["project"].as_str()?.to_string();
     let dex = dex_name(&project)?;
     let chain_raw = r["chain"].as_str().unwrap_or("");

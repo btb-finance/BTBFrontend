@@ -25,6 +25,8 @@ fn steady(now: f64, short: Option<f64>, long: Option<f64>) -> Option<bool> {
 pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let token = opt_str(a, "token")?.filter(|t| !t.trim().is_empty()).ok_or_else(|| bad("token is required"))?.trim().to_lowercase();
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
+    let protocol_filter = opt_str(a, "protocol")?.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+    let sort_by = opt_str(a, "sortBy")?.unwrap_or_else(|| "apy".to_string());
     let min_tvl = opt_num(a, "minTvlUsd")?.unwrap_or(1_000_000.0);
     let stable_only = opt_bool(a, "stableOnly")?.unwrap_or(false);
     let n = limit(a, 50.0, 15)?;
@@ -250,7 +252,20 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             rows.push((r["baseApyPct"].as_f64().unwrap_or(0.0), r));
         }
     }
-    rows.sort_by(|x, y| y.0.partial_cmp(&x.0).unwrap_or(std::cmp::Ordering::Equal));
+    if let Some(ref pf) = protocol_filter {
+        rows.retain(|(_, v)| {
+            v["protocol"].as_str().is_some_and(|p| p.to_lowercase().contains(pf))
+                || v["name"].as_str().is_some_and(|nm| nm.to_lowercase().contains(pf))
+        });
+    }
+    let sort_key = |base: f64, v: &Value| -> f64 {
+        match sort_by.as_str() {
+            "totalApy" | "total" => v["totalApyPct"].as_f64().unwrap_or(base),
+            "tvl" => v["tvlUsd"].as_f64().unwrap_or(0.0),
+            _ => base,
+        }
+    };
+    rows.sort_by(|x, y| sort_key(y.0, &y.1).partial_cmp(&sort_key(x.0, &x.1)).unwrap_or(std::cmp::Ordering::Equal));
     let total = rows.len();
     let markets: Vec<Value> = rows.into_iter().take(n).map(|(_, v)| v).collect();
     let indexed = ctx.index.markets.read().await.len();

@@ -222,6 +222,7 @@ async fn run() {
     snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
+    stats::init(&app.index.db).await;
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
@@ -480,22 +481,56 @@ fn rest_args(tool: &str, q: &HashMap<String, String>, rename: &[(&str, &str)]) -
     m
 }
 
-async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, ua: &str) -> Response {
+struct ReqMeta {
+    ip: String,
+    ua: String,
+    origin: String,
+    wallet: Option<String>,
+    kind: &'static str,
+}
+
+fn req_meta(h: &HeaderMap, kind: &'static str, wallet: Option<String>) -> ReqMeta {
+    let hdr = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    let origin = {
+        let o = hdr("origin");
+        if !o.is_empty() { o } else { hdr("referer") }
+    };
+    ReqMeta { ip: client_ip(h), ua: hdr("user-agent"), origin, wallet, kind }
+}
+
+async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMeta) -> Response {
     let Some(snap) = snapshot_now(app).await else {
         return rest_error(StatusCode::SERVICE_UNAVAILABLE, "warming_up", "The pool snapshot is still loading. Retry in a few seconds.");
     };
     let started = std::time::Instant::now();
+    let client_lbl = format!("{} (REST)", stats::client_of(&meta.ua));
+    let record = |ok: bool| {
+        stats::record_caller(
+            stats::CallerInfo {
+                transport: "rest",
+                kind: meta.kind,
+                client: &client_lbl,
+                wallet: meta.wallet.as_deref(),
+                ip: &meta.ip,
+                user_agent: &meta.ua,
+                origin: &meta.origin,
+            },
+            tool,
+            ok,
+            started,
+        );
+    };
     // Repeated questions on the pool snapshot: the finished, compressed answer, made once until the snapshot changes.
     let ready_key = snapshot_pure(tool).then(|| {
         let sorted: std::collections::BTreeMap<&String, &Value> = args.iter().collect();
         (Arc::as_ptr(&snap) as usize ^ snap.updated_at.unwrap_or(0.0).to_bits() as usize ^ snap.pools.len(), format!("{tool}{}", serde_json::to_string(&sorted).unwrap_or_default()))
     });
     if let Some((id, key)) = &ready_key && let Some(b) = READY.read().ok().filter(|g| g.0 == *id).and_then(|g| g.1.get(key).cloned()) {
-        stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, true, started);
+        record(true);
         return send_ready(&b);
     }
     let result = run_tool(app, tool, &args).await;
-    stats::record(&format!("{} (REST)", stats::client_of(ua)), tool, result.is_ok(), started);
+    record(result.is_ok());
     match result {
         Ok(v) => match ready_key {
             Some((id, key)) => {
@@ -570,7 +605,7 @@ fn take_limited(app: &App, id: &str, limit: u32) -> Result<(u32, u64), u64> {
 
 /// A call with a BTB Data key (btb_...): paid from the balance when it covers the price (no rate limit), else free at
 /// the key's rate limit, then 402 with the ways to pay.
-async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, ua: &str) -> Response {
+async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, headers: &HeaderMap) -> Response {
     q.remove("api_key");
     let Some(acct) = accounts::get_by_key(&app, key).await else {
         return rest_error(StatusCode::UNAUTHORIZED, "bad_key", "Unknown API key. Sign in at /account to see or make yours.");
@@ -582,7 +617,8 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
         r.headers_mut().insert("retry-after", wait.into());
         return r;
     }
-    let mut r = rest_inner(app.clone(), tool, rename, path, q, body, ua).await;
+    let meta = req_meta(headers, "key", Some(acct.wallet.clone()));
+    let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &meta).await;
     if r.status().is_success() {
         let charged = accounts::charge(&app.index.db, &acct.wallet, tool, if paid { cost } else { 0 }).await;
         let left = acct.balance - if charged { cost } else { 0 };
@@ -612,10 +648,9 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
 /// Calls with a BTB account key are paid from the account's balance; any other key is refused.
 async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, _method: axum::http::Method, uri: axum::http::Uri) -> Response {
-    let ua = headers.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_")) {
         let url = format!("{}{}", base_url(&headers), uri.path().to_string());
-        return rest_keyed(app, &key, tool, rename, path, q, body, &url, &ua).await;
+        return rest_keyed(app, &key, tool, rename, path, q, body, &url, &headers).await;
     }
     if has_api_key(&headers, &q) {
         return rest_error(StatusCode::UNAUTHORIZED, "invalid_api_key", "This API key is not recognised. Create a key on your BTB account page.");
@@ -627,7 +662,8 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
             Ok(v) => v,
             Err(e) => return x402::payment_required(&app.http, tool, &url, &e).await,
         };
-        let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &ua).await;
+        let meta = req_meta(&headers, "x402", None);
+        let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &meta).await;
         if r.status().is_success() {
             match x402::settle(&app.http, &verified).await {
                 Ok(s) => x402::attach_settlement(&mut r, &s),
@@ -651,14 +687,15 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
             return r;
         }
     };
-    let mut r = rest_inner(app, tool, rename, path, q, body, &ua).await;
+    let meta = req_meta(&headers, "rest", None);
+    let mut r = rest_inner(app, tool, rename, path, q, body, &meta).await;
     r.headers_mut().insert("x-ratelimit-limit", (*ANON_PER_MINUTE).into());
     r.headers_mut().insert("x-ratelimit-remaining", remaining.into());
     r.headers_mut().insert("x-ratelimit-reset", reset.into());
     r
 }
 
-async fn rest_inner(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, ua: &str) -> Response {
+async fn rest_inner(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, meta: &ReqMeta) -> Response {
     let mut a = rest_args(tool, &q, rename);
     for (k, v) in path {
         let name = rename.iter().find(|(from, _)| *from == k).map(|(_, to)| to.to_string()).unwrap_or(k);
@@ -670,7 +707,7 @@ async fn rest_inner(app: App, tool: &str, rename: &'static [(&'static str, &'sta
             a.insert(name, v);
         }
     }
-    run_rest(&app, tool, a, ua).await
+    run_rest(&app, tool, a, meta).await
 }
 
 /// Every REST route and the tool behind it, recorded as the routes are registered (GET /api/v1 lists them).
@@ -1129,13 +1166,26 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
 }
 
 /// handle_rpc, counted: tool calls by tool and client (User-Agent), connections by the app's own name.
-async fn counted_rpc(app: &App, msg: Value, client: &str) -> Option<Value> {
+async fn counted_rpc(app: &App, msg: Value, client: &str, meta: &ReqMeta) -> Option<Value> {
     match msg["method"].as_str() {
         Some("tools/call") => {
             let tool = msg["params"]["name"].as_str().unwrap_or("?").to_string();
             let started = std::time::Instant::now();
             let r = handle_rpc(app, msg).await;
-            stats::record(client, &tool, stats::ok_of(&r), started);
+            stats::record_caller(
+                stats::CallerInfo {
+                    transport: "mcp",
+                    kind: meta.kind,
+                    client,
+                    wallet: meta.wallet.as_deref(),
+                    ip: &meta.ip,
+                    user_agent: &meta.ua,
+                    origin: &meta.origin,
+                },
+                &tool,
+                stats::ok_of(&r),
+                started,
+            );
             r
         }
         Some("initialize") => {
@@ -1156,9 +1206,9 @@ enum Caller {
 
 /// One MCP message with paying: tools/call is charged to the key's balance when it covers the price, else free at the
 /// key's (or the IP's) rate limit; over the limit the call answers with how to continue instead of running.
-async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller) -> Option<Value> {
+async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta) -> Option<Value> {
     if m["method"].as_str() != Some("tools/call") {
-        return counted_rpc(app, m, client).await;
+        return counted_rpc(app, m, client, meta).await;
     }
     let tool = m["params"]["name"].as_str().unwrap_or("").to_string();
     let id = m.get("id").cloned().unwrap_or(Value::Null);
@@ -1178,7 +1228,7 @@ async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller) -> Option<
             (None, false)
         }
     };
-    let r = counted_rpc(app, m, client).await;
+    let r = counted_rpc(app, m, client, meta).await;
     if let Some(w) = wallet && stats::ok_of(&r) {
         accounts::charge(&app.index.db, &w, &tool, if paid { cost } else { 0 }).await;
     }
@@ -1198,17 +1248,21 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
         },
         None => Caller::Anonymous(client_ip(&h)),
     };
+    let meta = match &caller {
+        Caller::Account(a) => req_meta(&h, "key", Some(a.wallet.clone())),
+        Caller::Anonymous(_) => req_meta(&h, "mcp", None),
+    };
     match parsed {
         Value::Array(batch) => {
             let mut out = Vec::new();
             for m in batch {
-                if let Some(r) = paid_rpc(&app, m, client, &caller).await {
+                if let Some(r) = paid_rpc(&app, m, client, &caller, &meta).await {
                     out.push(r);
                 }
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match paid_rpc(&app, m, client, &caller).await {
+        m => match paid_rpc(&app, m, client, &caller, &meta).await {
             Some(r) => json_response(StatusCode::OK, &r),
             None => StatusCode::ACCEPTED.into_response(),
         },

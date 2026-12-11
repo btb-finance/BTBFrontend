@@ -8,13 +8,16 @@ use super::*;
 
 const TOKENS: [&str; 8] = ["USDC", "USDT", "USDe", "DAI", "ETH", "WBTC", "SOL", "Staking"];
 const CHAINS: [(&str, &str); 9] = [("", "All chains"), ("ethereum", "Ethereum"), ("base", "Base"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("bnb", "BNB"), ("polygon", "Polygon"), ("avalanche", "Avalanche"), ("solana", "Solana")];
+const KINDS: [(&str, &str); 5] = [("", "All types"), ("lend", "Lending"), ("vault", "Vaults"), ("fixed", "Fixed rate"), ("savings", "Savings")];
+const PROTOCOLS: [(&str, &str); 13] = [("", "All protocols"), ("aave", "Aave"), ("morpho", "Morpho"), ("compound", "Compound"), ("fluid", "Fluid"), ("euler", "Euler"), ("spark", "Spark"), ("moonwell", "Moonwell"), ("venus", "Venus"), ("kamino", "Kamino"), ("jupiter", "Jupiter Lend"), ("pendle", "Pendle"), ("yearn", "Yearn")];
+const SORTS: [(&str, &str); 3] = [("apy", "Base APY"), ("totalApy", "Total APY"), ("tvl", "TVL")];
+const MINS: [(&str, &str); 4] = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("0", "Any TVL")];
 
 const STYLE: &str = r#"<style>
-.echips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 8px}.echips::-webkit-scrollbar{display:none}.echips a{flex:none;height:34px;padding:0 12px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:13px}.echips a.on{background:var(--card2);color:var(--text);border-color:var(--gold)}
-.erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
+.erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:10px 14px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
 .erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--text)}.erow .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:12.5px}
-.erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:40px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:44px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:16px}.erow .dep .btn{height:44px}
-.esec{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin:20px 4px 8px}.esec b{font-size:17px}.esec .muted{font-size:13px}.erow .warn{color:var(--gold)}.emsg{margin:12px 2px;min-height:18px}
+.erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:36px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:15px}.erow .dep .btn{height:40px}
+.esec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 4px 6px}.esec b{font-size:15px}.esec .muted{font-size:12.5px}.erow .warn{color:var(--gold)}.emsg{margin:10px 2px;min-height:18px}
 @media (max-width:640px){.erows{border-radius:0!important;border-left:0!important;border-right:0!important;margin-left:-6px;margin-right:-6px}}
 </style>"#;
 
@@ -116,23 +119,54 @@ fn staking_rows(v: &Value) -> String {
     rows
 }
 
-fn chips(token: &str, chain: &str) -> String {
-    let t: String = TOKENS.iter().map(|x| format!(r#"<a href="/earn?token={x}&amp;chain={}"{}>{x}</a>"#, esc(&urlenc(chain)), if x.eq_ignore_ascii_case(token) { r#" class="on""# } else { "" })).collect();
-    let c: String = if token.eq_ignore_ascii_case("staking") { String::new() } else { CHAINS.iter().map(|(v, l)| format!(r#"<a href="/earn?token={}&amp;chain={v}"{}>{l}</a>"#, esc(&urlenc(token)), if *v == chain { r#" class="on""# } else { "" })).collect() };
-    format!(r#"<div class="echips">{t}</div>{}"#, if c.is_empty() { String::new() } else { format!(r#"<div class="echips">{c}</div>"#) })
+fn opts(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    list.iter().map(|(v, l)| ((*v).to_string(), (*l).to_string())).collect()
+}
+
+fn filters_bar(token: &str, chain: &str, kind: &str, protocol: &str, sort: &str, min: &str, steady: bool) -> String {
+    let tok_opts: Vec<(String, String)> = TOKENS.iter().map(|x| ((*x).to_string(), (*x).to_string())).collect();
+    if token.eq_ignore_ascii_case("staking") {
+        return format!(
+            r#"<section class="bar"><h1 class="sr">Earn</h1><form class="filters" action="/earn" method="get">{}</form></section>"#,
+            select("token", token, &tok_opts)
+        );
+    }
+    format!(
+        r#"<section class="bar"><h1 class="sr">Earn</h1><form class="filters" action="/earn" method="get">{}{}{}{}{}{}<label class="chk" title="Steady rate only"><input type="checkbox" name="steady" value="1"{} onchange="this.form.submit()">Steady</label></form></section>"#,
+        select("token", token, &tok_opts),
+        select("chain", chain, &opts(&CHAINS)),
+        select("kind", kind, &opts(&KINDS)),
+        select("protocol", protocol, &opts(&PROTOCOLS)),
+        select("sort", sort, &opts(&SORTS)),
+        select("min", min, &opts(&MINS)),
+        if steady { " checked" } else { "" },
+    )
+}
+
+fn parse_filters(qm: &HashMap<String, String>) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, bool) {
+    let token = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(q(qm, "token"))).copied().unwrap_or("USDC");
+    let chain = CHAINS.iter().map(|c| c.0).find(|c| *c == q(qm, "chain")).unwrap_or("");
+    let kind = KINDS.iter().map(|k| k.0).find(|k| *k == q(qm, "kind")).unwrap_or("");
+    let protocol = PROTOCOLS.iter().map(|p| p.0).find(|p| *p == q(qm, "protocol")).unwrap_or("");
+    let sort = SORTS.iter().map(|s| s.0).find(|s| *s == q(qm, "sort")).unwrap_or("apy");
+    let min = MINS.iter().map(|m| m.0).find(|m| *m == q(qm, "min")).unwrap_or("100000");
+    let steady = q(qm, "steady") == "1";
+    (token, chain, kind, protocol, sort, min, steady)
 }
 
 /// `/earn`: the page answers at once; the list fills in.
 pub async fn earn(Query(qm): Q) -> Response {
-    let token = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(q(&qm, "token"))).copied().unwrap_or("USDC");
-    let chain = CHAINS.iter().map(|c| c.0).find(|c| *c == q(&qm, "chain")).unwrap_or("");
+    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
     let mut pg = Page::new("Earn", "earn", None);
     pg.tools.extend(["compare_yield", "staking_rates", "build_lend", "build_vault_deposit"]);
     pg.extra_js = Some(JS);
-    let u = format!("/earn/data?token={}&chain={}", urlenc(token), urlenc(chain));
+    let u = format!(
+        "/earn/data?token={}&chain={}&kind={}&protocol={}&sort={}&min={}&steady={}",
+        urlenc(token), urlenc(chain), urlenc(kind), urlenc(protocol), urlenc(sort), urlenc(min), if steady { "1" } else { "" }
+    );
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Earn</h1>{}<div id="eq" data-u="{}"><div class="rows erows"><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div></div></div><div id="emsg" class="emsg swmsg"></div>"#,
-        chips(token, chain),
+        r#"{STYLE}{}<div id="eq" data-u="{}"><div class="rows erows"><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div></div></div><div id="emsg" class="emsg swmsg"></div>"#,
+        filters_bar(token, chain, kind, protocol, sort, min, steady),
         esc(&u)
     );
     ok(pg.render(&body), "no-store")
@@ -140,8 +174,8 @@ pub async fn earn(Query(qm): Q) -> Response {
 
 /// `/earn/data`: the ranked rows as a fragment.
 pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let token = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(q(&qm, "token"))).copied().unwrap_or("USDC");
-    let chain = CHAINS.iter().map(|c| c.0).find(|c| *c == q(&qm, "chain")).unwrap_or("");
+    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
+    let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).is_some();
     let html = if token == "Staking" {
         match api(&app, "staking_rates", Map::new()).await {
@@ -149,24 +183,46 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
             Err(e) => note(&e, true),
         }
     } else {
-        // One call per kind, so a long list of vaults never crowds out the plain lending rates.
-        let ask = |kind: &str, limit: u32| api(&app, "compare_yield", args(&[("token", json!(token)), ("chain", json!(chain)), ("limit", json!(limit)), ("minTvlUsd", json!(100000)), ("kinds", json!([kind]))]));
-        let (lend, vault, savings, fixed) = futures::join!(ask("lend", 50), ask("vault", 50), ask("savings", 10), ask("fixed", 10));
-        let sections: [(&str, &str, usize, Result<Value, String>); 4] = [("Lending", "Money markets: Aave, Compound, Spark, Fluid, Euler, Moonwell, Venus, Kamino and more", 3, lend), ("Vaults", "Morpho and Yearn vaults", 6, vault), ("Fixed rate", "Pendle: the rate is locked if held to maturity", 6, fixed), ("Savings", "Savings rates", 6, savings)];
+        let ask = |k: &str, limit: u32| {
+            let mut a = args(&[("token", json!(token)), ("chain", json!(chain)), ("limit", json!(limit)), ("minTvlUsd", json!(min_tvl)), ("sortBy", json!(sort)), ("kinds", json!([k]))]);
+            if !protocol.is_empty() {
+                a.insert("protocol".into(), json!(protocol));
+            }
+            if steady {
+                a.insert("stableOnly".into(), json!(true));
+            }
+            api(&app, "compare_yield", a)
+        };
         let mut out = String::new();
         let mut failed: Option<String> = None;
-        for (title, sub, per, r) in sections {
-            match r {
-                Ok(v) => {
-                    let rows: String = per_protocol(ordered(&v["markets"]), per).iter().map(|m| row(m, wallet)).collect();
-                    if !rows.is_empty() {
-                        out.push_str(&format!(r#"<div class="esec"><b>{title}</b><span class="muted">{sub}</span></div><div class="rows erows">{rows}</div>"#));
-                    }
+        let per_cap = |default_cap: usize| if !protocol.is_empty() || !kind.is_empty() { 25 } else { default_cap };
+        let render_sec = |out: &mut String, failed: &mut Option<String>, title: &str, sub: &str, per: usize, r: Result<Value, String>| match r {
+            Ok(v) => {
+                let rows: String = per_protocol(ordered(&v["markets"]), per).iter().map(|m| row(m, wallet)).collect();
+                if !rows.is_empty() {
+                    out.push_str(&format!(r#"<div class="esec"><b>{title}</b><span class="muted">{sub}</span></div><div class="rows erows">{rows}</div>"#));
                 }
-                Err(e) => failed = Some(e),
+            }
+            Err(e) => *failed = Some(e),
+        };
+        match kind {
+            "lend" => render_sec(&mut out, &mut failed, "Lending", "Money markets: Aave, Compound, Spark, Fluid, Euler, Moonwell, Venus, Kamino and more", per_cap(3), ask("lend", 50).await),
+            "vault" => render_sec(&mut out, &mut failed, "Vaults", "Morpho and Yearn vaults", per_cap(6), ask("vault", 50).await),
+            "fixed" => render_sec(&mut out, &mut failed, "Fixed rate", "Pendle: the rate is locked if held to maturity", per_cap(6), ask("fixed", 25).await),
+            "savings" => render_sec(&mut out, &mut failed, "Savings", "Savings rates", per_cap(6), ask("savings", 25).await),
+            _ => {
+                let (lend, vault, savings, fixed) = futures::join!(ask("lend", 50), ask("vault", 50), ask("savings", 10), ask("fixed", 10));
+                for (title, sub, per, r) in [
+                    ("Lending", "Money markets: Aave, Compound, Spark, Fluid, Euler, Moonwell, Venus, Kamino and more", per_cap(3), lend),
+                    ("Vaults", "Morpho and Yearn vaults", per_cap(6), vault),
+                    ("Fixed rate", "Pendle: the rate is locked if held to maturity", per_cap(6), fixed),
+                    ("Savings", "Savings rates", per_cap(6), savings),
+                ] {
+                    render_sec(&mut out, &mut failed, title, sub, per, r);
+                }
             }
         }
-        if out.is_empty() { failed.map(|e| note(&e, true)).unwrap_or_else(|| r#"<div class="pad muted">Nothing found</div>"#.to_string()) } else { out }
+        if out.is_empty() { failed.map(|e| note(&e, true)).unwrap_or_else(|| r#"<div class="pad muted">Nothing found. Try fewer filters.</div>"#.to_string()) } else { out }
     };
     super::swap_page::fragment(html)
 }
@@ -251,12 +307,12 @@ mod tests {
     }
 
     #[test]
-    fn staking_and_chips() {
+    fn staking_and_filters() {
         let h = staking_rows(&json!({ "staking": [{ "protocol": "Lido", "token": "stETH", "chain": "Ethereum", "stakingApyPct": 4.02, "avg30dApyPct": 3.9, "tvlUsd": 1e10 }, { "protocol": "Jupiter", "token": "JupSOL", "chain": "Solana", "stakingApyPct": 5.19, "avg30dApyPct": 5.12, "tvlUsd": 2.8e8 }] }));
         assert!(h.contains("/swap?chain=ethereum&amp;from=ETH&amp;to=stETH") && h.contains("4.02%") && h.matches("Get ").count() == 1);
-        let c = chips("USDC", "base");
-        assert!(c.contains(r#"token=USDC&amp;chain=base" class="on""#) || c.contains("class=\"on\">USDC"));
-        assert!(!chips("Staking", "").contains(">Base<"));
+        let f = filters_bar("USDC", "base", "vault", "morpho", "tvl", "1000000", true);
+        assert!(f.contains(r#"<select name="token""#) && f.contains(r#"value="base" selected"#) && f.contains(r#"value="morpho" selected"#) && f.contains("checked"));
+        assert!(!filters_bar("Staking", "", "", "", "apy", "100000", false).contains(r#"name="chain""#));
         assert_eq!(slug("BNB Chain"), "bnb");
     }
 }

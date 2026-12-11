@@ -144,12 +144,108 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
         m.insert("token".into(), json!(token));
         m
     };
-    // 1. What the whole amount would need of the other token in this range: the deposit ratio.
-    let probe = crate::builders::build_add_liquidity(&with(amount.clone(), &token), ctx).await?;
+    // 1. Try probing with the user's token directly (fast path when it's already one of the pool's two tokens).
+    let probe_direct = crate::builders::build_add_liquidity(&with(amount.clone(), &token), ctx).await;
+    let (probe, third_token) = match probe_direct {
+        Ok(p) => (p, false),
+        Err(direct_err) => {
+            // Check if the user is zapping from a 3rd token on the same chain (e.g. USDC into a WETH/CPANC pool).
+            let ql = opt_str(a, "pool")?.unwrap_or_default().trim().to_lowercase();
+            let pool_meta = ctx.snap.pools.iter().find(|p| crate::pools::pool_key(p).to_lowercase() == ql || p.id.eq_ignore_ascii_case(&ql));
+            let tok0 = pool_meta
+                .and_then(|p| p.underlying_tokens.as_ref().and_then(|ts| ts.first()).cloned())
+                .or_else(|| pool_meta.and_then(|p| p.pair.split(['-', '/']).next().map(String::from)));
+            match tok0 {
+                Some(t0) => {
+                    let p0 = crate::builders::build_add_liquidity(&with("1".into(), &t0), ctx).await.map_err(|_| direct_err)?;
+                    (p0, true)
+                }
+                None => return Err(direct_err),
+            }
+        }
+    };
     let s = sides(&probe);
     if s.len() != 2 {
         return Err(ToolError("Could not read the deposit sides of this pool.".into()));
     }
+    let chain = probe["chainId"].as_i64().unwrap_or(0).to_string();
+
+    // 3rd-token same-chain zap: split `token` into both pool tokens (s[0] and s[1]), then deposit.
+    if third_token {
+        let swap_from_third = |tok_out: &str, amt: f64| -> Map<String, Value> {
+            let mut m = Map::new();
+            for (k, v) in [("chain", json!(chain)), ("tokenIn", json!(token)), ("tokenOut", json!(tok_out)), ("amount", json!(fmt6(amt))), ("wallet", json!(wallet))] {
+                m.insert(k.into(), v);
+            }
+            if let Some(b) = a.get("slippageBps") {
+                m.insert("slippageBps".into(), b.clone());
+            }
+            m
+        };
+        let ratio = if s[0].2 > 0.0 { s[1].2 / s[0].2 } else { 0.0 };
+        let (txs, swap_desc, sim0, warns, deposit) = if !(ratio > 0.0) {
+            let sw = crate::builders::build_swap(&swap_from_third(&s[0].1, total), ctx).await?;
+            let out0 = num_of(&sw["quote"]["amountOut"]) * (1.0 - RATE_MARGIN);
+            if !(out0 > 0.0) {
+                return Err(ToolError(format!("No swap route from {token} to {} on this chain.", s[0].0)));
+            }
+            let dep = crate::builders::build_add_liquidity(&with(fmt6(out0), &s[0].1), ctx).await?;
+            let mut txs: Vec<Value> = sw["transactions"].as_array().cloned().unwrap_or_default();
+            txs.extend(dep["transactions"].as_array().cloned().unwrap_or_default());
+            (txs, format!("{amount} {token} for about {} {}", sw["quote"]["amountOut"].as_str().unwrap_or(""), s[0].0), sw["simulation"].clone(), sw["warnings"].clone(), dep)
+        } else {
+            let qa0 = swap_from_third(&s[0].1, total / 2.0);
+            let qa1 = swap_from_third(&s[1].1, total / 2.0);
+            let (q0, q1) = futures::join!(
+                crate::builders::build_swap(&qa0, ctx),
+                crate::builders::build_swap(&qa1, ctx),
+            );
+            let q0 = q0?;
+            let q1 = q1?;
+            let p0 = num_of(&q0["quote"]["amountOut"]) / (total / 2.0);
+            let p1 = num_of(&q1["quote"]["amountOut"]) / (total / 2.0);
+            if !(p0 > 0.0) || !(p1 > 0.0) {
+                return Err(ToolError(format!("No swap routes from {token} to {} and {} on this chain.", s[0].0, s[1].0)));
+            }
+            let amt0 = total * p1 / (p1 + p0 * ratio);
+            let amt1 = total - amt0;
+            let sa0 = swap_from_third(&s[0].1, amt0);
+            let sa1 = swap_from_third(&s[1].1, amt1);
+            let (sw0, sw1) = futures::join!(
+                crate::builders::build_swap(&sa0, ctx),
+                crate::builders::build_swap(&sa1, ctx),
+            );
+            let sw0 = sw0?;
+            let sw1 = sw1?;
+            let out0 = num_of(&sw0["quote"]["amountOut"]) * (1.0 - RATE_MARGIN);
+            let dep = crate::builders::build_add_liquidity(&with(fmt6(out0), &s[0].1), ctx).await?;
+            let mut txs: Vec<Value> = sw0["transactions"].as_array().cloned().unwrap_or_default();
+            txs.extend(sw1["transactions"].as_array().cloned().unwrap_or_default());
+            txs.extend(dep["transactions"].as_array().cloned().unwrap_or_default());
+            let desc = format!("{} {token} -> {} {} and {} {token} -> {} {}", fmt6(amt0), sw0["quote"]["amountOut"].as_str().unwrap_or(""), s[0].0, fmt6(amt1), sw1["quote"]["amountOut"].as_str().unwrap_or(""), s[1].0);
+            (txs, desc, sw0["simulation"].clone(), sw0["warnings"].clone(), dep)
+        };
+        let mut txs = txs;
+        for (i, t) in txs.iter_mut().enumerate() {
+            t["step"] = json!(i + 1);
+        }
+        let n = txs.len();
+        let sims: Vec<Option<Value>> = (0..n).map(|i| if i == 0 { Some(sim0.clone()) } else { Some(json!({ "status": "skipped", "reason": "Runs once the previous swap/approval steps are on chain." })) }).collect();
+        let mut r = json!({
+            "pool": deposit["pool"], "pair": deposit["pair"], "dex": deposit["dex"], "chainId": deposit["chainId"], "wallet": wallet,
+            "zap": { "from": format!("{amount} {token}"), "swap": swap_desc, "deposit": deposit["deposit"] },
+            "range": deposit["range"], "simulation": sim0, "warnings": warns, "transactions": txs, "afterwards": deposit["afterwards"],
+            "notes": ["Sign the steps in order: swaps first, then approvals and the LP deposit.", "Nothing was signed or sent. Not financial advice."],
+        });
+        let sim_status = sim0["status"].as_str().unwrap_or("");
+        if sim_status == "skipped" || sim_status == "reverted" || sim_status == "failed" {
+            r["signLinkWithheld"] = json!(sim0["reason"].as_str().unwrap_or("The swap dry run did not pass, so no sign link was made."));
+            return Ok(r);
+        }
+        let title = format!("Zap {} into {}", token, deposit["pair"].as_str().unwrap_or("pool"));
+        return Ok(with_sign_link(r, &title, &wallet, &sims, None));
+    }
+
     let want = token.trim().to_lowercase();
     let mi = if want == s[0].1.to_lowercase() || want == s[0].0.to_lowercase() { 0 } else { 1 };
     let (mine, other) = (&s[mi], &s[1 - mi]);
@@ -159,7 +255,6 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
         r["zap"] = json!({ "swapped": null, "note": "The range only takes this token: deposited as is, no swap." });
         return Ok(r);
     }
-    let chain = probe["chainId"].as_i64().unwrap_or(0).to_string();
     let swap_args = |amt: f64| -> Map<String, Value> {
         let mut m = Map::new();
         for (k, v) in [("chain", json!(chain)), ("tokenIn", json!(mine.1)), ("tokenOut", json!(other.1)), ("amount", json!(fmt6(amt))), ("wallet", json!(wallet))] {
@@ -292,10 +387,16 @@ pub async fn bridge_and_zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     let to_chain_id = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain)).ok_or_else(|| ToolError(format!("Unsupported destination chain {}.", p.chain)))?;
     let from_resolved = crate::builders::resolve_lifi_chain(ctx.http, &from_chain).await.ok_or_else(|| ToolError(format!("Unknown source chain \"{from_chain}\".")))?;
 
-    let target_tok = p
-        .underlying_tokens
-        .as_ref()
-        .and_then(|ts| ts.first().cloned())
+    // Prefer a liquid major token (WETH/ETH/USDC/USDT/DAI/WBTC/cbBTC/WBNB/USDG) as bridge destination so LI.FI routes succeed.
+    let syms: Vec<&str> = p.pair.split(['-', '/']).collect();
+    let majors = ["USDC", "USDT", "WETH", "ETH", "DAI", "WBTC", "CBBTC", "WBNB", "BNB", "USDG", "USDE"];
+    let ts = p.underlying_tokens.as_deref().unwrap_or(&[]);
+    let target_tok = ts
+        .iter()
+        .enumerate()
+        .find(|(i, _)| syms.get(*i).is_some_and(|sym| majors.iter().any(|m| m.eq_ignore_ascii_case(sym))))
+        .or_else(|| ts.first().map(|t| (0, t)))
+        .map(|(_, t)| t.clone())
         .ok_or_else(|| ToolError("Pool does not expose underlying token addresses.".into()))?;
     let pool_key = crate::pools::pool_key(p);
 

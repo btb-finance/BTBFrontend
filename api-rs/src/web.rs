@@ -96,6 +96,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/pools", get(pools_page))
         .route("/pools/lp/plan", get(pool_lp::lp_plan))
         .route("/pools/lp/build", get(pool_lp::lp_build))
+        .route("/pools/lp/zap", get(pool_lp::lp_zap))
         .route("/pools/lp/bridge", get(pool_lp::lp_bridge))
         .route("/pools/{chain}/{id}/add", get(pool_lp::add_page))
         .route("/pools/{chain}/{id}", get(pool_page))
@@ -400,12 +401,13 @@ h3{margin:0;font-size:15px;font-weight:600}
 .cols{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr) minmax(0,.9fr)}
 .cols2{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
 .cols>*,.cols2>*,section.panel{background:var(--card);border:1px solid var(--line);border-radius:var(--r);min-width:0;overflow:hidden}
-section.panel{margin:16px 0}
-.ph{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:16px 16px;border-bottom:1px solid var(--line)}
+section.panel{margin:10px 0}
+.ph{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line)}
 .pad{padding:16px 16px}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%}
-th,td{padding:12px 16px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+th,td{padding:10px 12px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+td:first-child{white-space:normal}
 tr:last-child td{border-bottom:0}
 td.wrap{white-space:normal}
 th{font-weight:500;color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.07em;background:var(--bg2)}
@@ -994,7 +996,9 @@ header nav a:not(:first-child)::before,header nav .nrail::before{content:"";posi
 .tabbar .sheet a{position:relative}.tabbar .sheet a::before{content:"";position:absolute;inset:-4px}
 .sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:11px;font-weight:700;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 @media (min-width:821px){
-td.acts{white-space:nowrap}td.acts .btn{height:32px;padding:0 12px;font-size:13px;border-radius:10px;margin-right:8px}td.acts .btn:last-child{margin-right:0}}
+td.acts{white-space:nowrap}td.acts .btn{height:30px;padding:0 11px;font-size:12.5px;border-radius:9px;margin-right:6px}td.acts .btn:last-child{margin-right:0}}
+@media (min-width:821px) and (max-width:1360px){th.hide,td.hide{display:none}th,td{padding:9px 8px;font-size:13px}td.acts .btn{height:28px;padding:0 9px;font-size:12px;margin-right:5px}.pc{gap:8px}.tli{width:24px;height:24px}.tli+.tli{margin-left:-8px}}
+@media (min-width:1001px) and (max-width:1280px){main{padding:0 16px}th,td{padding:8px 7px;font-size:12.5px}td.acts .btn{height:26px;padding:0 8px;font-size:11.5px;margin-right:4px}}
 @media (min-width:1001px){.shell{padding-left:232px}.tabbar{display:none!important}
 header nav{scrollbar-width:none;position:fixed;left:0;top:0;bottom:0;width:232px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:2px;padding:16px 12px;overflow-y:auto;background:var(--bg);border-right:1px solid var(--line);z-index:7;order:0!important}
 header nav a{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:12px;font-size:14.5px;font-weight:600;color:var(--soft)}header nav .ng{display:flex;flex-direction:column;gap:2px}header nav .nt{font-size:12px;font-weight:600;color:var(--mute);padding:12px 16px 4px}header nav .ng:first-child .nt{padding-top:4px}
@@ -1039,12 +1043,12 @@ table.stack tr{padding:12px 12px!important}.pad{padding-left:12px;padding-right:
 .filters button{grid-column:1/-1;width:100%;height:48px;font-size:15px}
 .ph{flex-wrap:wrap;gap:2px 12px;padding:16px 16px}.ph h2{white-space:nowrap}
 }
-section.bar:has(>.sr),section.bar:has(h1.sr){padding-top:12px;padding-bottom:4px;margin-top:0}
+section.bar:has(>.sr),section.bar:has(h1.sr){padding-top:8px;padding-bottom:2px;margin-top:0}
 html.nav::before{content:"";position:fixed;top:0;left:0;height:2px;width:100%;background:var(--gold);transform-origin:left;animation:navp .9s ease-out forwards;z-index:99}@keyframes navp{from{transform:scaleX(.05)}to{transform:scaleX(.9)}}
 header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}header .wal{order:4}header #themebtn{order:5}header #bellbtn{order:6}.nw{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;font-size:15px;color:var(--text);white-space:nowrap;padding:0 4px}.nw[hidden]{display:none}
 .hb{position:relative;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-width:40px;height:40px;padding:0 12px;background:transparent;border:1px solid var(--line2);border-radius:12px;color:var(--soft);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}.hb:hover{color:var(--text);border-color:var(--mute)}
 .hb.wal{padding:0 16px;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;color:var(--text)}.hb.wal.off{background:var(--text);border-color:transparent;color:var(--bg);font-family:inherit;font-weight:600}
-.badge{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:var(--gold);color:#fff;font-size:11px;font-weight:700;line-height:18px;text-align:center}
+.badge{position:absolute;top:2px;right:2px;min-width:15px;height:15px;padding:0 3.5px;border-radius:999px;background:var(--gold);color:#fff;font-size:9.5px;font-weight:700;line-height:15px;text-align:center;pointer-events:none}
 .i-sun{display:none}html[data-theme=light] .i-sun{display:block}html[data-theme=light] .i-moon{display:none}
 .sheetbox{position:fixed;top:64px;right:max(8px,calc((100vw - 2200px)/2));z-index:80;width:min(400px,calc(100vw - 16px));max-height:72vh;overflow:auto;background:var(--card2);border:1px solid var(--line2);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.5);padding:8px}.sheetbox[hidden]{display:none}
 #walletmenu{width:min(260px,calc(100vw - 16px))}#walletmenu a,#walletmenu button{display:block;width:100%;text-align:left;padding:12px 12px;border:0;background:none;color:var(--text);font:inherit;font-size:15px;border-radius:10px;cursor:pointer}#walletmenu a:hover,#walletmenu button:hover{background:var(--card)}
@@ -1052,7 +1056,7 @@ header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}heade
 html[data-theme=light]{--bg:#F7F8FA;--bg2:#EEF0F4;--card:#FFFFFF;--card2:#F2F4F7;--line:#E6E9EE;--line2:#D6DBE3;--text:#14171C;--soft:#434B58;--mute:#6A7585;--gold:#3358D6;--gold2:#3358D6;--blue:#3358D6;--green:#0E8F66;--red:#C4452A;color-scheme:light;background:#F7F8FA}
 html[data-theme=light] header{background:rgba(255,255,255,.94)}html[data-theme=light] .tabbar{background:rgba(255,255,255,.96)}html[data-theme=light] body{background:var(--bg)}
 html[data-theme=light] .sheetbox{box-shadow:0 18px 48px rgba(20,23,28,.18)}html[data-theme=light] .hero2::before{opacity:.14}html[data-theme=light] .hero-r .chat{background:rgba(255,255,255,.88)}
-@media (max-width:640px){header .hbar{height:40px}header .hbar .hb{height:34px}header .nw{height:40px}header .nw::before{width:32px;height:32px}header .wal{height:40px}header .wal .av{width:32px;height:32px}header nav{display:none}.sheetbox{top:58px;right:8px}}
+@media (max-width:640px){header .hbar{height:40px}header .hbar .hb{height:34px}header .hbar .badge{top:0;right:0;min-width:13px;height:13px;padding:0 3px;font-size:8.5px;line-height:13px}header .nw{height:40px}header .nw::before{width:32px;height:32px}header .wal{height:40px}header .wal .av{width:32px;height:32px}header nav{display:none}.sheetbox{top:58px;right:8px}}
 .sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (max-width:900px){.hero h1{font-size:36px}.hero{padding:44px 0 24px}.steps,.qs,.cards,.plans,.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 /* calm theme: neutral surfaces, one accent, no red brand */
@@ -1075,18 +1079,18 @@ th{font-size:12.5px;font-weight:500;color:var(--mute)}
 .filters .chk{flex:none;width:auto;justify-content:flex-start;height:42px;min-height:42px;padding:0 4px;gap:6px;font-size:14px;white-space:nowrap;background:none;border:0}.filters .chk input{margin:0}
 .filters button.go{flex:none;width:auto;height:42px;padding:0 16px;font-size:14px}}
 /* Filters: every control the same height, font and chevron; the two checkboxes are toggle chips. */
-.filters input[name=q],.filters .pfb,.filters select{height:44px!important;min-height:44px;font-family:Inter,system-ui,sans-serif!important;font-size:14.5px!important;font-weight:500;color:var(--text);background-color:var(--card);border:1px solid var(--line2);border-radius:12px;padding:0 14px;letter-spacing:0}
+.filters input[name=q],.filters .pfb,.filters select{height:34px!important;min-height:34px;font-family:Inter,system-ui,sans-serif!important;font-size:13px!important;font-weight:500;color:var(--text);background-color:var(--card);border:1px solid var(--line2);border-radius:9px;padding:0 10px;letter-spacing:0}
 .filters input[name=q]::placeholder{color:var(--mute);font-family:Inter,system-ui,sans-serif;font-weight:400}
-.filters select{-webkit-appearance:none;appearance:none;padding-right:38px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238b93a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 12px center;cursor:pointer;text-overflow:ellipsis}
-.filters .pfb{gap:10px}.filters .pfb svg{color:var(--mute);flex:none}
+.filters select{-webkit-appearance:none;appearance:none;padding-right:26px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%238b93a1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;cursor:pointer;text-overflow:ellipsis}
+.filters .pfb{gap:6px}.filters .pfb svg{color:var(--mute);flex:none;width:14px;height:14px}
 .filters input[name=q]:hover,.filters .pfb:hover,.filters select:hover{border-color:var(--mute)}
 .filters input[name=q]:focus,.filters select:focus,.filters .pfb:focus-visible{outline:0;border-color:var(--text)}
-.filters .chk{position:relative;display:inline-flex;align-items:center;justify-content:center;height:44px!important;min-height:44px;padding:0 16px!important;border:1px solid var(--line2)!important;border-radius:12px!important;background:var(--card)!important;color:var(--soft);font-size:14.5px;font-weight:500;gap:0!important;cursor:pointer;user-select:none;white-space:nowrap}
+.filters .chk{position:relative;display:inline-flex;align-items:center;justify-content:center;height:34px!important;min-height:34px;padding:0 11px!important;border:1px solid var(--line2)!important;border-radius:9px!important;background:var(--card)!important;color:var(--soft);font-size:13px;font-weight:500;gap:0!important;cursor:pointer;user-select:none;white-space:nowrap}
 .filters .chk input{position:absolute;opacity:0;width:0!important;height:0!important;margin:0;pointer-events:none}
 .filters .chk:hover{border-color:var(--mute)!important}
 .filters .chk:has(input:checked){background:var(--text)!important;color:var(--bg);border-color:transparent!important;font-weight:600}
-.filters button.go{height:44px!important;border-radius:12px;padding:0 22px;font-size:14.5px;font-weight:600}
-@media (min-width:1001px){.filters{gap:8px;flex-wrap:wrap!important}.filters>input[name=q]{height:44px;flex:1 1 120px;min-width:110px}.filters button.go{width:44px;padding:0;font-size:0!important;flex:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center}.filters select,.filters .pf{flex:none!important}.filters .pfb{width:auto;min-width:0}.filters .pfb{padding:0 12px 0 14px}.filters select{height:44px;padding:0 36px 0 14px}.filters .chk{padding:0 14px!important}}
+.filters button.go{height:34px!important;border-radius:9px;padding:0 16px;font-size:13px;font-weight:600}
+@media (min-width:1001px){.filters{gap:6px;margin-top:0;flex-wrap:wrap!important}.filters>input[name=q]{height:34px;flex:1 1 120px;min-width:110px}.filters button.go{width:34px;padding:0;font-size:0!important;flex:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:center}.filters select,.filters .pf{flex:none!important}.filters .pfb{width:auto;min-width:0;padding:0 9px 0 10px}.filters select{height:34px;padding:0 26px 0 10px}.filters .chk{padding:0 11px!important}}
 
 
 "#;
@@ -2587,13 +2591,35 @@ async fn status(State(app): State<App>) -> Response {
     body.push_str(&row("Wallets", "live", "read in full at most hourly per wallet, kept warm for wallets asked about in the last week".into(), true));
     body.push_str(&row("Tools", "live", format!("{ntools} tools over REST and MCP"), true));
     body.push_str("</tbody></table></div>");
-    body.push_str(&format!(r#"<div class="strip"><div><div class="k">Calls</div><div class="v">{}</div></div><div><div class="k">Errors</div><div class="v">{}</div></div><div><div class="k">Average time</div><div class="v">{} ms</div></div><div><div class="k">Since</div><div class="mono" style="font-size:13px">{}</div></div></div>"#,
-        st["total"]["calls"], st["total"]["errors"], st["total"]["avgMs"], esc(st["since"].as_str().unwrap_or(""))));
-    body.push_str(r#"<div class="ph"><h2>Most used tools</h2><a href="/api/v1/stats" style="font-size:12px">JSON</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
-    for t in st["byTool"].as_array().into_iter().flatten().take(15) {
+    let durable = if st["durable"].as_bool() == Some(true) { "Postgres (persistent)" } else { "In-memory" };
+    body.push_str(&format!(
+        r#"<div class="strip"><div><div class="k">Calls (since boot)</div><div class="v">{}</div></div><div><div class="k">Unique callers (24h / all)</div><div class="v">{} / {}</div></div><div><div class="k">Keyed callers</div><div class="v">{}</div></div><div><div class="k">Analytics store</div><div class="v" style="font-size:15px">{}</div></div></div>"#,
+        st["total"]["calls"], st["uniqueCallers"]["last24h"], st["uniqueCallers"]["allTime"], st["uniqueCallers"]["keyed"], durable
+    ));
+    body.push_str(r#"<section class="panel"><div class="ph"><h2>API &amp; MCP callers</h2><a href="/api/v1/stats" style="font-size:12px">Full JSON</a></div><div class="scroll"><table><thead><tr><th>Caller</th><th>Type</th><th>Origin / User-Agent</th><th>Last tool</th><th class="n">Calls</th><th class="n">Errors</th></tr></thead><tbody>"#);
+    let callers = st["topCallers"].as_array().cloned().unwrap_or_default();
+    if callers.is_empty() {
+        body.push_str(r#"<tr><td colspan="6" class="muted">No external API or MCP callers recorded yet.</td></tr>"#);
+    } else {
+        for c in callers.iter().take(25) {
+            let src = if !s(c, "origin").is_empty() { s(c, "origin") } else { s(c, "userAgent") };
+            body.push_str(&format!(
+                r#"<tr><td><b>{}</b></td><td class="mono">{}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis">{}</td><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
+                esc(s(c, "label")), esc(s(c, "kind")), esc(src), esc(s(c, "lastTool")), c["calls"], c["errors"]
+            ));
+        }
+    }
+    body.push_str("</tbody></table></div></section>");
+    body.push_str(r#"<section class="panel"><div class="ph"><h2>Daily traffic (last 14 days)</h2></div><div class="scroll"><table><thead><tr><th>Day (UTC)</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
+    for d in st["daily"].as_array().into_iter().flatten().take(14) {
+        body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(d, "day")), d["calls"], d["errors"], d["avgMs"]));
+    }
+    body.push_str("</tbody></table></div></section>");
+    body.push_str(r#"<section class="panel"><div class="ph"><h2>Most used tools</h2><a href="/api/v1/stats" style="font-size:12px">JSON</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
+    for t in st["tools"].as_array().into_iter().flatten().take(15) {
         body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(t, "name")), t["calls"], t["errors"], t["avgMs"]));
     }
-    body.push_str("</tbody></table></div>");
+    body.push_str("</tbody></table></div></section>");
     ok(pg.render(&body), "no-store")
 }
 

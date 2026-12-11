@@ -6,31 +6,32 @@
 use super::*;
 
 const STYLE: &str = r#"<style>
-.ovk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:12px 0 24px}
-.ovk>div{display:flex;align-items:center;gap:12px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px 16px;min-width:0}
-.ovk .ic{flex:none;width:40px;height:40px;border-radius:12px;background:var(--card2);display:grid;place-items:center;color:var(--soft)}
-.ovk .t{min-width:0}.ovk .v{font-size:22px;font-weight:700;letter-spacing:-.02em;font-family:"JetBrains Mono",ui-monospace,monospace}.ovk .k{color:var(--mute);font-size:13px;margin-top:1px}
-.ovg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 24px}
-.ovs{min-width:0}
-.ovh{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 4px 12px}.ovh h2{margin:0;display:flex;align-items:center;gap:10px;font-size:22px;font-weight:600;letter-spacing:-.01em}.ovh h2 svg{color:var(--mute)}
-.ovh .bt{display:flex;gap:8px;flex-wrap:wrap}.ovh .bt a{display:inline-flex;align-items:center;height:34px;padding:0 14px;border-radius:999px;border:1px solid var(--line2);font-size:13.5px;font-weight:600;color:var(--text)}.ovh .bt a:hover{background:var(--card2)}.ovh .bt a.p{background:var(--text);color:var(--bg);border-color:transparent}.ovh .bt a.soon{color:var(--gold);border-color:var(--gold)}.ovh .bt a.all{border-color:transparent;color:var(--mute)}
-.ovl{display:grid;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:8px}
-.ovrow{display:flex;align-items:center;gap:14px;background:var(--card2);border-radius:16px;padding:14px 16px;min-width:0}
-.ovrow .lg{position:relative;flex:none;width:44px;height:44px;border-radius:50%;background:var(--card);overflow:hidden;display:grid;place-items:center;font-weight:700;color:var(--mute)}.ovrow .lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
-.ovrow .lg2{display:inline-flex;flex:none}.ovrow .lg2 .lg{width:38px;height:38px;border:2px solid var(--card2)}.ovrow .lg2 .lg+.lg{margin-left:-12px}
-.ovrow .m{flex:1;min-width:0}.ovrow .m b{display:block;font-size:17px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ovrow .sb{display:flex;align-items:center;gap:8px;margin-top:3px;color:var(--mute);font-size:14.5px;min-width:0}.ovrow .sb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ovrow .pi{position:relative;flex:none;width:20px;height:20px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-grid;place-items:center;font-size:10px;font-weight:700}.ovrow .pi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.ovrow .r{flex:none;text-align:right}.ovrow .r b{display:block;font-size:17px;font-weight:600;color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace}.ovrow .r span{display:block;margin-top:3px;color:var(--mute);font-size:14.5px}
-.ovl .none{padding:20px;color:var(--mute)}
-@media (max-width:1100px){.ovk{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media (max-width:900px){.ovg{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:640px){.ovrow{padding:12px;gap:10px}.ovrow .lg{width:38px;height:38px}.ovrow .m b,.ovrow .r b{font-size:15.5px}.ovh h2{font-size:20px}}
+.ovk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:4px 0 16px}
+.ovk>div{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
+.ovk .ic{flex:none;width:32px;height:32px;border-radius:9px;background:var(--card2);display:grid;place-items:center;color:var(--soft)}
+.ovk .t{min-width:0}.ovk .v{font-size:18px;font-weight:700;line-height:1.2;letter-spacing:-.02em;font-family:"JetBrains Mono",ui-monospace,monospace}.ovk .k{color:var(--mute);font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.ovs{min-width:0;display:flex;flex-direction:column}
+.ovh{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 2px 7px}.ovh h2{margin:0;display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:600;letter-spacing:-.01em}.ovh h2 svg{color:var(--mute);flex:none}
+.ovh .bt{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.ovh .bt a{display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line2);font-size:11.5px;font-weight:600;color:var(--text);white-space:nowrap}.ovh .bt a:hover{background:var(--card2)}.ovh .bt a.p{background:var(--text);color:var(--bg);border-color:transparent}.ovh .bt a.soon{color:var(--gold);border-color:var(--gold)}.ovh .bt a.all{border-color:transparent;color:var(--mute);padding:0 4px}
+.ovl{display:grid;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px;flex:1;align-content:start}
+.ovrow{display:flex;align-items:center;gap:9px;background:var(--card2);border-radius:10px;padding:7px 10px;min-width:0}
+.ovrow .lg{position:relative;flex:none;width:28px;height:28px;border-radius:50%;background:var(--card);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--mute)}.ovrow .lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+.ovrow .lg2{display:inline-flex;flex:none}.ovrow .lg2 .lg{width:24px;height:24px;border:1.5px solid var(--card2)}.ovrow .lg2 .lg+.lg{margin-left:-8px}
+.ovrow .m{flex:1;min-width:0}.ovrow .m b{display:block;font-size:13px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovrow .sb{display:flex;align-items:center;gap:5px;margin-top:2px;color:var(--mute);font-size:11.5px;line-height:1.2;min-width:0}.ovrow .sb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovrow .pi{position:relative;flex:none;width:14px;height:14px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-grid;place-items:center;font-size:8.5px;font-weight:700}.ovrow .pi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ovrow .r{flex:none;text-align:right}.ovrow .r b{display:block;font-size:13px;font-weight:600;line-height:1.25;color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace}.ovrow .r span{display:block;margin-top:2px;color:var(--mute);font-size:11.5px;line-height:1.2}
+.ovl .none{padding:14px;color:var(--mute);font-size:12.5px}
+@media (max-width:1180px){.ovg{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:960px){.ovk{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:740px){.ovg{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:640px){.ovk{gap:8px;margin:4px 0 12px}.ovk>div{padding:9px 10px;gap:8px}.ovk .v{font-size:16px}.ovrow{padding:7px 9px;gap:8px}.ovrow .m b,.ovrow .r b{font-size:12.5px}.ovrow .sb,.ovrow .r span{font-size:11px}}
 </style>"#;
 
 /// One metric tile: an icon, the number, what it is.
 fn tile(icon: &str, value: &str, label: &str) -> String {
-    format!(r#"<div><span class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></span><div class="t"><div class="v">{}</div><div class="k">{}</div></div></div>"#, esc(value), esc(label))
+    format!(r#"<div><span class="ic"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></span><div class="t"><div class="v">{}</div><div class="k">{}</div></div></div>"#, esc(value), esc(label))
 }
 
 /// A round logo: the image when there is one, the first letter under it otherwise (or when the image fails to load).
@@ -67,7 +68,7 @@ fn section(title: &str, icon: &str, rows: Vec<String>, acts: Vec<Act>, all: &str
     let buttons: String = acts.iter().map(|(label, to, primary, external)| format!(r#"<a class="{}" href="{}"{}{}>{}</a>"#, if *primary { "p" } else { "" }, esc(to), if *external { r#" target="_blank" rel="noopener noreferrer""# } else { "" }, if label == &"Migrate" { r#" data-soon="1""# } else { "" }, esc(label))).collect();
     let body: String = if rows.is_empty() { r#"<div class="none">Nothing to show right now</div>"#.to_string() } else { rows.concat() };
     format!(
-        r##"<section class="ovs"><div class="ovh"><h2>{} <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></h2><div class="bt">{buttons}<a class="all" href="{}">See all &rarr;</a></div></div><div class="ovl">{body}</div></section>"##,
+        r##"<section class="ovs"><div class="ovh"><h2>{} <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></h2><div class="bt">{buttons}<a class="all" href="{}">See all &rarr;</a></div></div><div class="ovl">{body}</div></section>"##,
         esc(title), esc(all)
     )
 }
