@@ -71,12 +71,22 @@ pub async fn smart_lps(Query(qm): Q) -> Response {
     ok(pg.render(&body), "no-store")
 }
 
-/// `/smart-lps/data`: the list as a fragment.
+/// `/smart-lps/data`: the list as a fragment (cached 5 min in RAM).
 pub async fn data(State(app): State<App>, Query(qm): Q) -> Response {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, Value)>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
     let chain = q(&qm, "chain").to_string();
+    if let Some(v) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 300).map(|(_, v)| v.clone())) {
+        return super::swap_page::fragment(render(&v, &chain));
+    }
     let r = api(&app, "smart_lps", args(&[("limit", json!(100))])).await;
     super::swap_page::fragment(match r {
-        Ok(v) => render(&v, &chain),
+        Ok(v) => {
+            if let Ok(mut g) = CACHE.write() {
+                *g = Some((std::time::Instant::now(), v.clone()));
+            }
+            render(&v, &chain)
+        }
         Err(e) => note(&e, true),
     })
 }

@@ -112,11 +112,16 @@ fn dev_chips(read: bool) -> &'static str {
 }
 
 pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
+    static BODY_CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
     let wallet = cookie_wallet(&h);
     let mut pg = Page::new("Docs", "docs", wallet.as_deref());
     pg.tools.extend(["GET /api/v1", "tools/list"]);
     pg.extra_js = Some(JS);
     let base = crate::base_url(&h);
+    if let Some(hit) = BODY_CACHE.read().ok().and_then(|g| g.get(&base).cloned()) {
+        return ok(pg.render(&hit), "public, max-age=60");
+    }
     let cat = crate::rest_catalog(&base);
     let list = crate::handle_rpc(&app, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {} })).await;
     let mut tools_list: Vec<Value> = list.and_then(|v| v["result"]["tools"].as_array().cloned()).unwrap_or_default();
@@ -228,6 +233,12 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
 <details class="dtoc-m"><summary>Sections</summary><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav">{nav}</nav></details>
 <article class="dbody">{sections}<p id="dnone" class="muted" hidden>Nothing in the docs matches that.</p></article></div>"##
     );
+    if let Ok(mut g) = BODY_CACHE.write() {
+        if g.len() > 64 {
+            g.clear();
+        }
+        g.insert(base, body.clone());
+    }
     ok(pg.render(&body), "public, max-age=60")
 }
 

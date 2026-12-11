@@ -893,15 +893,23 @@ html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(
 .ac-toast.ok{background:rgba(91,199,158,.1);border-color:rgba(91,199,158,.35);color:var(--green)}
 .ac-toast.err{background:rgba(229,130,106,.12);border-color:rgba(229,130,106,.38);color:var(--red)}
 .ac-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-.ac-kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:4px}
-.ac-kpi .v{font-size:28px;margin-top:4px}
+.ac-kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.ac-kpi .v{font-size:24px;margin-top:4px;overflow-wrap:anywhere}
 .ac-kpi.bal .v{color:var(--green)}
 .ac-kpi small{font-size:12px;color:var(--mute)}
-.ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
-.ac-card{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;min-width:0}
-.ac-chead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 22px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.32)}
-.ac-chead h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:19px;font-weight:700;margin:0}
-.ac-cbody{padding:22px;display:flex;flex-direction:column;gap:16px}
+.ac-mini{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ac-mini .ac-kpi{padding:12px 14px;border-radius:12px;background:var(--bg2)}
+.ac-mini .ac-kpi .k{font-size:12px}
+.ac-mini .ac-kpi .v{font-size:18px;margin-top:2px}
+.ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.ac-col{display:flex;flex-direction:column;gap:16px;min-width:0}
+.ac-card{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-width:0}
+.ac-chead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 18px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.32)}
+.ac-chead h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:17px;font-weight:700;margin:0}
+.ac-cbody{padding:18px;display:flex;flex-direction:column;gap:14px}
+.ac-card .scroll{max-height:280px;overflow-y:auto}
+.ac-card table th,.ac-card table td{padding:8px 12px;font-size:12.5px}
+#newkey[hidden],#topform[hidden],#topclosed[hidden],#out[hidden],#in[hidden]{display:none!important}
 .ac-keybox{background:var(--bg2);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;font-family:"JetBrains Mono",monospace;font-size:13px;color:var(--text);overflow-wrap:anywhere}
 .ac-amts{display:flex;flex-wrap:wrap;gap:8px}
 .ac-amtbtn{height:30px;padding:0 12px;border-radius:999px;font-family:"JetBrains Mono",monospace;font-size:12px;background:var(--bg2);border:1px solid var(--line2);color:var(--soft)}
@@ -2656,8 +2664,8 @@ async function load(){let d;try{d=await api('/api/v1/account')}catch(_){$('out')
 $('in').hidden=false;$('out').hidden=true;say('');
 const a=d.account;$('wallet').textContent=a.wallet;$('bal').textContent=usd(a.balanceUsd);
 $('calls').textContent=Number(d.last24h.calls||0).toLocaleString('en-US');$('spent').textContent=usd(d.last24h.spentUsd);
-$('key').textContent=a.hasKey?(a.keyPrefix+'••••••••••••••  (hidden — rotate to create a new key)'):'No API key generated yet';
-$('mk').textContent=a.hasKey?'Rotate API key':'Generate API key';
+const ks=d.keys||[];
+$('keys-list').innerHTML=ks.length?ks.map(k=>'<tr><td><b>'+k.name.replace(/</g,'&lt;')+'</b></td><td class="mono muted">'+k.prefix+'••••</td><td class="muted">'+new Date((k.created||0)*1000).toLocaleDateString()+'</td><td class="n"><button type="button" data-revkey="'+k.id+'" style="height:26px;padding:0 10px;font-size:12px">Revoke</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No API keys yet. Create one above — you can have up to 20 named keys.</td></tr>';
 $('use').innerHTML=d.usage.length?d.usage.map(u=>'<tr><td><a class="mono" style="font-weight:600" href="/try?tool='+encodeURIComponent(u.tool)+'">'+u.tool+'</a></td><td class="n"><span class="ac-cost '+(u.costUsd?'paid':'free')+'">'+(u.costUsd?usd(u.costUsd):'free')+'</span></td><td class="n muted">'+new Date(u.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No API calls recorded yet. Try one in the playground.</td></tr>';
 const by={};d.usage.forEach(u=>{if(!by[u.tool])by[u.tool]={n:0,c:0};by[u.tool].n++;by[u.tool].c+=Number(u.costUsd||0)});
 const br=Object.entries(by).sort((x,y)=>y[1].n-x[1].n);
@@ -2676,14 +2684,14 @@ async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind
 const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}if(hook)body.webhookUrl=hook;
 try{await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});$('al-target').value='';$('al-thresh').value='';say('Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
 function exportCsv(){const u=window.__USAGE||[];if(!u.length){say('No usage rows to export.');return}const csv='tool,cost_usd,timestamp\n'+u.map(x=>x.tool+','+(x.costUsd||0)+','+new Date(x.at*1000).toISOString()).join('\n');const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='btb-api-usage.csv';a.click()}
-async function newKey(){if(!confirm('Generate a new API key? Any existing key will stop working immediately.'))return;try{const r=await api('/api/v1/account/key',{method:'POST'});$('newkey').hidden=false;$('fullkey').textContent=r.key;
+async function newKey(){const nm=($('keyname')&&$('keyname').value||'').trim();try{const r=await api('/api/v1/account/key',{method:'POST',body:JSON.stringify({name:nm})});if($('keyname'))$('keyname').value='';$('newkey').hidden=false;$('fullkey').textContent=r.key;
 const o=location.origin,k=r.key,b64=x=>btoa(JSON.stringify(x)),enc=encodeURIComponent;
 $('addc').href='https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BTB%20Finance&connectorUrl='+enc(o+'/?key='+k);
 $('addg').href='cursor://anysphere.cursor-deeplink/mcp/install?name=btb-finance&config='+enc(b64({url:o,headers:{'x-api-key':k}}));
 $('addv').href='vscode:mcp/install?'+enc(JSON.stringify({name:'btb-finance',type:'http',url:o,headers:{'x-api-key':k}}));
 $('keyurl').textContent=o+'/?key='+k;
-const ck=$('c-key');if(ck)ck.textContent="curl -s '"+o+"/api/v1/pools?chain=base' -H 'x-api-key: "+k+"'";
-say('New API key created. Copy and store it now — it is shown only once.','ok')}catch(e){say(e.message,'err')}}
+const ck=$('ac-curl');if(ck)ck.textContent="curl -s '"+o+"/api/v1/pools?chain=base' -H 'x-api-key: "+k+"'";
+say('API key "'+r.name+'" created. Copy it now — your other keys keep working.','ok');load()}catch(e){say(e.message,'err')}}
 async function topUp(){const amt=parseFloat($('amt').value);if(!(amt>0)){say('Enter a positive USDC amount.','err');return}if(!eth){say('No wallet detected in this browser.','err');return}
 const o=$('chain').selectedOptions[0],cid=Number(o.value),usdc=o.dataset.usdc;
 try{const[a]=await eth.request({method:'eth_requestAccounts'});const hex='0x'+cid.toString(16);if((await eth.request({method:'eth_chainId'}))!==hex){say('Switching network in your wallet…');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:hex}]})}
@@ -2694,7 +2702,9 @@ say('Still confirming on chain. Paste this transaction hash below in a moment to
 async function claimTx(){const tx=$('txh').value.trim();if(!tx){say('Paste a 0x transaction hash first.','err');return}try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:Number($('chain').value),tx})});say('Credited '+usd(r.creditedUsd)+' to your balance!','ok');$('txh').value='';load()}catch(e){say(e.message,'err')}}
 $('signin').onclick=signIn;$('mk').onclick=newKey;$('top').onclick=topUp;$('claim').onclick=claimTx;
 if($('al-add'))$('al-add').onclick=addAlert;if($('expcsv'))$('expcsv').onclick=exportCsv;
-document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE'});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
+document.addEventListener('click',async e=>{
+ const rk=e.target.closest&&e.target.closest('[data-revkey]');if(rk){if(!confirm('Revoke this API key? Apps using it will stop working.'))return;try{await api('/api/v1/account/key/'+encodeURIComponent(rk.dataset.revkey),{method:'DELETE'});say('API key revoked.','ok');load()}catch(err){say(err.message,'err')}return}
+ const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE'});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
 $('copywal').onclick=function(){navigator.clipboard.writeText($('wallet').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)};
 document.querySelectorAll('[data-amt]').forEach(b=>b.addEventListener('click',()=>{$('amt').value=b.dataset.amt}));
 $('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
@@ -2711,9 +2721,9 @@ async fn account(h: HeaderMap) -> Response {
 <section class="ac-gate">
 <div class="ac-gcard hero-in">
 <h1>Account &amp; API keys</h1>
-<p>Sign one free off-chain message with your wallet to create an API key (120 free calls/min), top up USDC for overflow calls, and view your usage.</p>
-<div class="hm-ctas" style="margin-top:6px"><button id="signin" class="btn go big">Connect wallet &amp; sign in</button><a class="btn big" href="/pricing">Pricing</a></div>
-<div class="ac-trust"><span>Off-chain signature (0 gas)</span><span>No email or password</span><span>Instant API key</span></div>
+<p>Sign in with <b>Google</b> (no crypto wallet needed) or your EVM wallet to create a free API key (120 calls/min), view usage, set alerts, and top up USDC for overflow.</p>
+<div class="hm-ctas" style="margin-top:6px"><a class="btn go big" href="/api/v1/auth/google">Sign in with Google</a><button id="signin" class="btn big">Connect wallet</button></div>
+<div class="ac-trust"><span>1-click Google or 0-gas wallet</span><span>Shared <code>pl_live_</code> keys also work</span><span>120 free calls/min</span></div>
 </div>
 <div class="ac-gcard">
 <div style="display:flex;align-items:center;gap:14px"><img src="/home-btb-3d.webp" width="68" height="68" alt="BTB Finance" loading="lazy" style="border-radius:50%;object-fit:cover;border:1px solid rgba(255,255,255,.1)"><div><div class="k">What you unlock</div><h2 style="font-size:20px;margin:2px 0 0">One key for AI &amp; production apps</h2></div></div>
@@ -2741,20 +2751,38 @@ async fn account(h: HeaderMap) -> Response {
 </section>
 
 <section class="ac-grid">
+<div class="ac-col">
 <div class="ac-card">
-<div class="ac-chead"><h2>API key &amp; AI connectors</h2><button id="mk" class="btn go" style="height:34px;font-size:13px">Generate API key</button></div>
+<div class="ac-chead"><h2>API keys &amp; AI connectors</h2><span class="muted" style="font-size:12px">Up to 20 keys</span></div>
 <div class="ac-cbody">
-<div><div class="k" style="margin-bottom:6px">Current key</div><div class="ac-keybox" id="key"></div></div>
+<form class="ac-formrow" onsubmit="return false"><input id="keyname" placeholder="Key name (e.g. My Bot, Claude, Prod)" style="flex:1 1 200px"><button type="button" id="mk" class="btn go">Create key</button></form>
 <div id="newkey" hidden style="display:flex;flex-direction:column;gap:12px">
-<div class="ac-toast err" style="margin:0">Copy this API key now — for security it is shown only once.</div>
-<div style="display:flex;gap:8px;align-items:center"><pre class="code" id="fullkey" style="flex:1"></pre><button data-copy="fullkey" style="height:38px">Copy key</button></div>
-<div><div class="k" style="margin-bottom:8px">1-click install with your key</div><div class="hm-ctas"><a class="btn go" id="addc">Add to Claude</a><a class="btn" id="addg">Cursor</a><a class="btn" id="addv">VS Code</a></div></div>
-<div><div class="k" style="margin-bottom:6px">Private MCP connector URL (keep secret)</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="keyurl" style="flex:1"></pre><button data-copy="keyurl" style="height:38px">Copy URL</button></div></div>
+<div class="ac-toast ok" style="margin:0">Copy this API key now — for security it is shown once. Your other keys stay active.</div>
+<div style="display:flex;gap:8px;align-items:center"><pre class="code" id="fullkey" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="fullkey" style="height:36px;flex:none">Copy key</button></div>
+<div><div class="k" style="margin-bottom:8px">1-click install with this key</div><div class="hm-ctas"><a class="btn go" id="addc">Add to Claude</a><a class="btn" id="addg">Cursor</a><a class="btn" id="addv">VS Code</a></div></div>
+<div><div class="k" style="margin-bottom:6px">Private MCP connector URL (keep secret)</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="keyurl" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="keyurl" style="height:36px;flex:none">Copy URL</button></div></div>
 </div>
-<div><div class="k" style="margin-bottom:8px">Send via HTTP header</div>{}</div>
+<div class="scroll"><table><thead><tr><th>Name</th><th>Key</th><th>Created</th><th class="n"></th></tr></thead><tbody id="keys-list"></tbody></table></div>
+<div><div class="k" style="margin-bottom:8px">Send via HTTP header</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="ac-curl" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto">curl -s '{base}/api/v1/pools?chain=base' -H 'x-api-key: YOUR_KEY'</pre><button type="button" data-copy="ac-curl" style="height:36px;flex:none">Copy</button></div></div>
 </div>
 </div>
 
+<div class="ac-card"><div class="ac-chead"><h2>Recent API calls</h2><div style="display:flex;gap:10px;align-items:center"><button type="button" id="expcsv" style="height:28px;font-size:12px">Export CSV</button><a href="/try" style="font-size:12.5px">Playground &rarr;</a></div></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">Time</th></tr></thead><tbody id="use"></tbody></table></div></div>
+
+<div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:12px">Checked every 5 min</span></div>
+<div class="ac-cbody">
+<form class="ac-formrow" onsubmit="return false">
+<select id="al-kind" style="flex:1 1 160px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
+<input id="al-target" placeholder="Token (WETH) or pool key" style="flex:1 1 160px">
+<input id="al-thresh" type="number" step="any" placeholder="Target ($ or %)" style="flex:1 1 130px;min-width:120px">
+<input id="al-hook" placeholder="Webhook URL (optional)" style="flex:1 1 200px">
+<button type="button" id="al-add" class="btn go">Add alert</button>
+</form>
+<div class="scroll"><table><thead><tr><th>Type</th><th>Target</th><th>Status</th><th class="n"></th></tr></thead><tbody id="alerts-list"></tbody></table></div>
+</div></div>
+</div>
+
+<div class="ac-col">
 <div class="ac-card">
 <div class="ac-chead"><h2>Top up with USDC</h2><a href="/pricing" style="font-size:12.5px">Per-tool rates &rarr;</a></div>
 <div class="ac-cbody">
@@ -2767,34 +2795,18 @@ async fn account(h: HeaderMap) -> Response {
 <div id="topclosed" hidden class="muted" style="line-height:1.6">Prepaid top-ups open once the account database is active. Meanwhile, you can use your free 120 req/min key or pay per call via <a href="/pricing#start">x402 USDC</a> on Base, Polygon, Arbitrum, or Solana.</div>
 </div>
 </div>
-</section>
 
-<section class="ac-grid">
-<div class="ac-card"><div class="ac-chead"><h2>Recent API calls</h2><div style="display:flex;gap:10px;align-items:center"><button type="button" id="expcsv" style="height:28px;font-size:12px">Export CSV</button><a href="/try" style="font-size:12.5px">Playground &rarr;</a></div></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">Time</th></tr></thead><tbody id="use"></tbody></table></div></div>
 <div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/developers" style="font-size:12.5px">All 66 endpoints &rarr;</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
-</section>
 
-<section class="ac-grid">
-<div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:12px">Checked every 5 min</span></div>
-<div class="ac-cbody">
-<form class="ac-formrow" onsubmit="return false">
-<select id="al-kind" style="flex:1 1 150px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
-<input id="al-target" placeholder="Token (WETH) or pool key" style="flex:1 1 150px">
-<input id="al-thresh" type="number" step="any" placeholder="Target ($ or %)" style="width:120px">
-<input id="al-hook" placeholder="Webhook URL (optional)" style="flex:1 1 180px">
-<button type="button" id="al-add" class="btn go">Add alert</button>
-</form>
-<div class="scroll"><table><thead><tr><th>Type</th><th>Target</th><th>Status</th><th class="n"></th></tr></thead><tbody id="alerts-list"></tbody></table></div>
-</div></div>
 <div class="ac-card"><div class="ac-chead"><h2>LP P&amp;L &amp; USDC top-ups</h2><a href="/portfolio" style="font-size:12.5px">Portfolio &rarr;</a></div>
 <div class="ac-cbody">
-<div class="ac-kpis" style="margin:0"><div class="ac-kpi"><div class="k">LP Value</div><div class="v" id="pnl-val">$0.00</div></div><div class="ac-kpi"><div class="k">Unclaimed Fees</div><div class="v" id="pnl-fees">$0.00</div></div><div class="ac-kpi"><div class="k">Est. Monthly Fees</div><div class="v" id="pnl-mo">$0.00</div></div><div class="ac-kpi"><div class="k">Range Status</div><div class="v" id="pnl-rng" style="font-size:16px">0 / 0</div></div></div>
+<div class="ac-mini"><div class="ac-kpi"><div class="k">LP Value</div><div class="v" id="pnl-val">$0.00</div></div><div class="ac-kpi"><div class="k">Unclaimed Fees</div><div class="v" id="pnl-fees">$0.00</div></div><div class="ac-kpi"><div class="k">Est. Monthly Fees</div><div class="v" id="pnl-mo">$0.00</div></div><div class="ac-kpi"><div class="k">Range Status</div><div class="v" id="pnl-rng">0 / 0</div></div></div>
 <div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Network</th><th>Transaction</th><th class="n">Time</th></tr></thead><tbody id="tops"></tbody></table></div>
 </div></div>
+</div>
 </section>
 </div>
-</div>"#,
-        code("c-key", &format!("curl -s '{base}/api/v1/pools?chain=base' -H 'x-api-key: YOUR_KEY'"))
+</div>"#
     );
     ok(pg.render(&body), "no-store")
 }
@@ -3076,8 +3088,16 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
 }
 
 async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
-    let mut pg = Page::new("APR per DEX", "dexes", None);
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<(usize, HashMap<String, String>)>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new((0, HashMap::new())));
     let chain = qm.get("chain").cloned().unwrap_or_default();
+    let snap_id = crate::snapshot_now(&app).await.map(|s| std::sync::Arc::as_ptr(&s) as usize ^ s.pools.len()).unwrap_or(0);
+    if snap_id != 0 {
+        if let Some(hit) = CACHE.read().ok().filter(|g| g.0 == snap_id).and_then(|g| g.1.get(&chain).cloned()) {
+            return ok(hit, "public, max-age=120");
+        }
+    }
+    let mut pg = Page::new("APR per DEX", "dexes", None);
     let mut a = args(&[("minTvlUsd", json!(10_000))]);
     if !chain.is_empty() { a.insert("chain".into(), json!(chain)); }
     let (v, chains) = futures::join!(api(&app, "dex_summary", a), api_uncounted(&app, "chain_summary", Map::new()));
@@ -3106,13 +3126,34 @@ async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
             }
         }
     }
-    ok(pg.render(&body), "public, max-age=120")
+    let html = pg.render(&body);
+    if snap_id != 0 {
+        if let Ok(mut g) = CACHE.write() {
+            if g.0 != snap_id {
+                g.0 = snap_id;
+                g.1.clear();
+            }
+            if g.1.len() < 128 {
+                g.1.insert(chain, html.clone());
+            }
+        }
+    }
+    ok(html, "public, max-age=120")
 }
 
 async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
-    let mut pg = Page::new("Real world assets", "rwa", None);
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<(usize, HashMap<String, (std::time::Instant, String)>)>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new((0, HashMap::new())));
     let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (kind, chain, query) = (g("type"), g("chain"), g("q"));
+    let snap_id = crate::snapshot_now(&app).await.map(|s| std::sync::Arc::as_ptr(&s) as usize ^ s.pools.len()).unwrap_or(0);
+    let cache_key = format!("{kind}|{chain}|{query}");
+    if snap_id != 0 {
+        if let Some(hit) = CACHE.read().ok().filter(|c| c.0 == snap_id).and_then(|c| c.1.get(&cache_key).filter(|(t, _)| t.elapsed().as_secs() < 300).map(|(_, s)| s.clone())) {
+            return ok(hit, "public, max-age=300");
+        }
+    }
+    let mut pg = Page::new("Real world assets", "rwa", None);
     let mut a = args(&[("limit", json!(100))]);
     for (k, v) in [("type", &kind), ("chain", &chain), ("query", &query)] {
         if !v.is_empty() { a.insert(k.into(), json!(v)); }
@@ -3148,7 +3189,19 @@ async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
             body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:12px">All {} RWA pools</a></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th><th>Asset</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
         }
     }
-    ok(pg.render(&body), "public, max-age=300")
+    let html = pg.render(&body);
+    if snap_id != 0 {
+        if let Ok(mut c) = CACHE.write() {
+            if c.0 != snap_id {
+                c.0 = snap_id;
+                c.1.clear();
+            }
+            if c.1.len() < 128 {
+                c.1.insert(cache_key, (std::time::Instant::now(), html.clone()));
+            }
+        }
+    }
+    ok(html, "public, max-age=300")
 }
 
 #[cfg(test)]

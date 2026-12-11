@@ -224,6 +224,9 @@ async fn run() {
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
     web::ai_md::spawn_indexnow_ping(app.http.clone());
+    // Pre-warm LI.FI 59-chain registry in the background so the very first /swap/bridge load is instant.
+    let lifi_http = app.http.clone();
+    tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
@@ -284,9 +287,12 @@ async fn run() {
         .route("/api/v1/prices/stream", get(|Query(q): Query<HashMap<String, String>>| async move { prices::stream(q) }))
         .route("/api/v1/auth/message", get(accounts::http_message))
         .route("/api/v1/auth/verify", axum::routing::post(accounts::http_verify))
+        .route("/api/v1/auth/google", get(accounts::http_google_start))
+        .route("/api/v1/auth/google/callback", get(accounts::http_google_callback))
         .route("/api/v1/auth/logout", axum::routing::post(accounts::http_logout))
         .route("/api/v1/account", get(accounts::http_account))
         .route("/api/v1/account/key", axum::routing::post(accounts::http_new_key))
+        .route("/api/v1/account/key/{id}", axum::routing::delete(accounts::http_revoke_key))
         .route("/api/v1/account/topup", axum::routing::post(accounts::http_topup))
         .route("/api/v1/pricing", get(|State(app): State<App>| async move { json_response(StatusCode::OK, &x402::pricing_json(&app.http).await) }))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
@@ -650,7 +656,7 @@ fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
 /// Calls with a BTB account key are paid from the account's balance; any other key is refused.
 async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, q: HashMap<String, String>, body: Option<Bytes>, headers: HeaderMap, _method: axum::http::Method, uri: axum::http::Uri) -> Response {
-    if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_")) {
+    if let Some(key) = api_key_of(&headers, &q).filter(|k| k.starts_with("btb_") || k.starts_with("pl_live_")) {
         let url = format!("{}{}", base_url(&headers), uri.path().to_string());
         return rest_keyed(app, &key, tool, rename, path, q, body, &url, &headers).await;
     }
@@ -1242,7 +1248,7 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
     let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
         return json_response(StatusCode::BAD_REQUEST, &rpc_error(&Value::Null, -32700, "Parse error"));
     };
-    let key = q.get("key").cloned().or_else(|| api_key_of(&h, &q)).filter(|k| k.starts_with("btb_"));
+    let key = q.get("key").cloned().or_else(|| api_key_of(&h, &q)).filter(|k| k.starts_with("btb_") || k.starts_with("pl_live_"));
     let caller = match key {
         Some(k) => match accounts::get_by_key(&app, &k).await {
             Some(a) => Caller::Account(a),

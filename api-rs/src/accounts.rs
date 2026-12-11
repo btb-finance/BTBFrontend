@@ -53,9 +53,23 @@ pub struct Use {
     pub at: i64,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+pub struct ApiKey {
+    pub id: String,
+    pub wallet: String,
+    pub name: String,
+    pub key_hash: String,
+    pub key_prefix: String,
+    pub created: i64,
+    #[serde(default)]
+    pub revoked: Option<i64>,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct FileState {
     accounts: HashMap<String, Account>,
+    #[serde(default)]
+    keys: Vec<ApiKey>,
     topups: Vec<Topup>,
     usage: Vec<Use>,
 }
@@ -82,6 +96,8 @@ fn with_file<T>(f: impl FnOnce(&mut FileState) -> T) -> T {
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS api_accounts (wallet text PRIMARY KEY, key_hash text UNIQUE, key_prefix text, balance bigint NOT NULL DEFAULT 0, created bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS api_keys (id text PRIMARY KEY, wallet text NOT NULL, name text NOT NULL DEFAULT 'Default', key_hash text NOT NULL UNIQUE, key_prefix text NOT NULL, created bigint NOT NULL, revoked bigint);
+CREATE INDEX IF NOT EXISTS api_keys_wallet ON api_keys (wallet);
 CREATE TABLE IF NOT EXISTS api_topups (tx text PRIMARY KEY, chain bigint NOT NULL, wallet text NOT NULL, amount bigint NOT NULL, at bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS api_usage (id bigserial PRIMARY KEY, wallet text NOT NULL, tool text NOT NULL, cost bigint NOT NULL, at bigint NOT NULL);
 CREATE INDEX IF NOT EXISTS api_usage_wallet ON api_usage (wallet, at DESC)
@@ -215,6 +231,7 @@ pub async fn get(db: &Option<PgPool>, wallet: &str) -> Account {
 }
 
 /// A new key for the wallet (the old one stops working). The full key is returned only here.
+#[allow(dead_code)]
 pub async fn new_key(db: &Option<PgPool>, wallet: &str) -> String {
     let mut raw = [0u8; 24];
     getrandom::fill(&mut raw).expect("random");
@@ -239,16 +256,119 @@ pub async fn new_key(db: &Option<PgPool>, wallet: &str) -> String {
     key
 }
 
+fn rand_hex(n: usize) -> String {
+    let mut b = vec![0u8; n];
+    let _ = getrandom::fill(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// Creates a new named API key without revoking existing ones (up to 20 active keys per account).
+pub async fn create_named_key(db: &Option<PgPool>, wallet: &str, name: &str) -> Result<(ApiKey, String), String> {
+    let w = wallet.to_lowercase();
+    let existing = list_keys(db, &w).await;
+    if existing.len() >= 20 {
+        return Err("Maximum of 20 active API keys reached. Revoke an unused key first.".into());
+    }
+    let clean_name: String = name.trim().chars().filter(|c| !c.is_control()).take(40).collect();
+    let label = if clean_name.is_empty() { format!("Key #{}", existing.len() + 1) } else { clean_name };
+    let key = format!("btb_{}", rand_hex(24));
+    let id = format!("k_{}", rand_hex(8));
+    let h = hash(&key);
+    let prefix: String = key.chars().take(12).collect();
+    let created = now();
+    let rec = ApiKey { id: id.clone(), wallet: w.clone(), name: label.clone(), key_hash: h.clone(), key_prefix: prefix.clone(), created, revoked: None };
+    let _ = get(db, &w).await;
+    match db {
+        Some(db) => {
+            let _ = sqlx::query("INSERT INTO api_keys (id, wallet, name, key_hash, key_prefix, created) VALUES ($1, $2, $3, $4, $5, $6)")
+                .bind(&id).bind(&w).bind(&label).bind(&h).bind(&prefix).bind(created)
+                .execute(db)
+                .await;
+        }
+        None => with_file(|st| st.keys.push(rec.clone())),
+    }
+    Ok((rec, key))
+}
+
+pub async fn list_keys(db: &Option<PgPool>, wallet: &str) -> Vec<ApiKey> {
+    let w = wallet.to_lowercase();
+    let mut out: Vec<ApiKey> = match db {
+        Some(db) => sqlx::query_as::<_, (String, String, String, String, String, i64, Option<i64>)>(
+            "SELECT id, wallet, name, key_hash, key_prefix, created, revoked FROM api_keys WHERE wallet = $1 AND revoked IS NULL ORDER BY created DESC",
+        )
+        .bind(&w)
+        .fetch_all(db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(id, wallet, name, key_hash, key_prefix, created, revoked)| ApiKey { id, wallet, name, key_hash, key_prefix, created, revoked })
+        .collect(),
+        None => with_file(|st| st.keys.iter().filter(|k| k.wallet == w && k.revoked.is_none()).cloned().rev().collect()),
+    };
+    // Include any legacy single key from `api_accounts` if still set.
+    let acct = get(db, &w).await;
+    if let (Some(kh), Some(kp)) = (acct.key_hash, acct.key_prefix) {
+        if !out.iter().any(|k| k.key_hash == kh) {
+            out.push(ApiKey { id: "legacy".into(), wallet: w, name: "Default (legacy)".into(), key_hash: kh, key_prefix: kp, created: acct.created, revoked: None });
+        }
+    }
+    out
+}
+
+pub async fn revoke_key(db: &Option<PgPool>, wallet: &str, id: &str) -> bool {
+    let w = wallet.to_lowercase();
+    let changed = if id == "legacy" {
+        match db {
+            Some(db) => sqlx::query("UPDATE api_accounts SET key_hash = NULL, key_prefix = NULL WHERE wallet = $1").bind(&w).execute(db).await.map(|r| r.rows_affected() > 0).unwrap_or(false),
+            None => with_file(|st| {
+                if let Some(a) = st.accounts.get_mut(&w) { a.key_hash = None; a.key_prefix = None; true } else { false }
+            }),
+        }
+    } else {
+        let ts = now();
+        match db {
+            Some(db) => sqlx::query("UPDATE api_keys SET revoked = $3 WHERE id = $1 AND wallet = $2 AND revoked IS NULL").bind(id).bind(&w).bind(ts).execute(db).await.map(|r| r.rows_affected() > 0).unwrap_or(false),
+            None => with_file(|st| {
+                if let Some(k) = st.keys.iter_mut().find(|k| k.id == id && k.wallet == w && k.revoked.is_none()) { k.revoked = Some(ts); true } else { false }
+            }),
+        }
+    };
+    if changed && let Ok(mut k) = KEYS.lock() {
+        k.clear();
+    }
+    changed
+}
+
 pub async fn by_key(db: &Option<PgPool>, key: &str) -> Option<Account> {
-    let h = hash(key.trim());
+    let trimmed = key.trim();
+    let h = hash(trimmed);
     match db {
         Some(db) => {
             let hit = KEYS.lock().ok().and_then(|k| k.get(&h).filter(|(at, _)| at.elapsed() < KEY_TTL).map(|(_, a)| a.clone()));
             let acct = match hit {
                 Some(a) => a,
                 None => {
-                    let row: Option<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts WHERE key_hash = $1").bind(&h).fetch_optional(db).await.ok().flatten();
-                    let a = row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created });
+                    let a = if trimmed.starts_with("pl_live_") {
+                        crate::psx::accounts::resolve_auth(db, trimmed).await.ok().flatten().map(|auth| {
+                            let label = auth.user.email.unwrap_or(auth.user.id);
+                            Account {
+                                wallet: format!("psx:{label}"),
+                                key_hash: Some(h.clone()),
+                                key_prefix: Some(trimmed.chars().take(14).collect()),
+                                balance: 0,
+                                created: 0,
+                            }
+                        })
+                    } else {
+                        // Check multi-key `api_keys` table first, then fall back to legacy `api_accounts.key_hash`.
+                        let mk_wallet: Option<String> = sqlx::query_scalar("SELECT wallet FROM api_keys WHERE key_hash = $1 AND revoked IS NULL").bind(&h).fetch_optional(db).await.ok().flatten();
+                        if let Some(w) = mk_wallet {
+                            Some(get(&Some(db.clone()), &w).await)
+                        } else {
+                            let row: Option<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts WHERE key_hash = $1").bind(&h).fetch_optional(db).await.ok().flatten();
+                            row.map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created })
+                        }
+                    };
                     if let Ok(mut k) = KEYS.lock() {
                         if k.len() > 100_000 {
                             k.clear();
@@ -264,7 +384,12 @@ pub async fn by_key(db: &Option<PgPool>, key: &str) -> Option<Account> {
                 a
             })
         }
-        None => with_file(|st| st.accounts.values().find(|a| a.key_hash.as_deref() == Some(h.as_str())).cloned()),
+        None => with_file(|st| {
+            if let Some(k) = st.keys.iter().find(|k| k.key_hash == h && k.revoked.is_none()) {
+                return st.accounts.get(&k.wallet).cloned().or_else(|| Some(Account { wallet: k.wallet.clone(), key_hash: Some(k.key_hash.clone()), key_prefix: Some(k.key_prefix.clone()), balance: 0, created: k.created }));
+            }
+            st.accounts.values().find(|a| a.key_hash.as_deref() == Some(h.as_str())).cloned()
+        }),
     }
 }
 
@@ -420,7 +545,7 @@ pub fn session_wallet(h: &axum::http::HeaderMap) -> Option<String> {
     let tok = cookie.split(';').map(str::trim).find_map(|c| c.strip_prefix("btb_session="))?;
     let mut parts = tok.rsplitn(2, '.');
     let (sig, body) = (parts.next()?, parts.next()?);
-    let (wallet, exp) = body.split_once('.')?;
+    let (wallet, exp) = body.rsplit_once('.')?;
     if exp.parse::<i64>().ok()? < now() || secret().is_empty() {
         return None;
     }
@@ -490,15 +615,110 @@ pub async fn http_logout() -> Response {
     r
 }
 
-/// GET /api/v1/account: the signed-in wallet's account, recent usage and top-ups.
+fn pct_enc(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// GET /api/v1/auth/google: start Google (Gmail) sign-in using the shared GOOGLE_CLIENT_ID.
+pub async fn http_google_start(h: HeaderMap) -> Response {
+    let Some(cid) = std::env::var("GOOGLE_CLIENT_ID").ok().filter(|s| !s.trim().is_empty()) else {
+        return axum::response::Redirect::temporary("/account?err=google-not-configured").into_response();
+    };
+    let mut buf = [0u8; 24];
+    let _ = getrandom::fill(&mut buf);
+    let state: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    let base = crate::base_url(&h);
+    let redir = format!("{base}/api/v1/auth/google/callback");
+    let url = format!(
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&prompt=select_account",
+        pct_enc(&cid), pct_enc(&redir), pct_enc("openid email profile"), state
+    );
+    let secure = base.starts_with("https://");
+    let cookie = format!("btb_gstate={state}; Path=/; Max-Age=600; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" });
+    let mut r = axum::response::Redirect::temporary(&url).into_response();
+    if let Ok(c) = cookie.parse() {
+        r.headers_mut().append("set-cookie", c);
+    }
+    r
+}
+
+/// GET /api/v1/auth/google/callback: verify Google ID token and sign in with a BTB session cookie (no wallet needed).
+pub async fn http_google_callback(State(app): State<crate::App>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let base = crate::base_url(&h);
+    let secure = base.starts_with("https://");
+    let fail = |why: &str| {
+        let mut r = axum::response::Redirect::temporary(&format!("/account?err={why}")).into_response();
+        if let Ok(c) = format!("btb_gstate=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" }).parse() {
+            r.headers_mut().append("set-cookie", c);
+        }
+        r
+    };
+    if q.contains_key("error") {
+        return fail("cancelled");
+    }
+    let (Ok(cid), Ok(csec)) = (std::env::var("GOOGLE_CLIENT_ID"), std::env::var("GOOGLE_CLIENT_SECRET")) else {
+        return fail("not-configured");
+    };
+    let saved = h.get("cookie").and_then(|v| v.to_str().ok()).and_then(|c| c.split(';').map(str::trim).find_map(|p| p.strip_prefix("btb_gstate=")));
+    let (Some(code), Some(st)) = (q.get("code"), saved) else { return fail("state") };
+    if q.get("state").map(String::as_str) != Some(st) {
+        return fail("state");
+    }
+    let redir = format!("{base}/api/v1/auth/google/callback");
+    let form = [("code", code.as_str()), ("client_id", cid.as_str()), ("client_secret", csec.as_str()), ("redirect_uri", redir.as_str()), ("grant_type", "authorization_code")];
+    let Ok(resp) = app.http.post("https://oauth2.googleapis.com/token").form(&form).send().await else { return fail("google") };
+    if !resp.status().is_success() {
+        return fail("google");
+    }
+    let tok: Value = resp.json().await.unwrap_or(Value::Null);
+    let Some(jwt) = tok["id_token"].as_str() else { return fail("google") };
+    let payload = jwt.split('.').nth(1).unwrap_or("");
+    let claims: Value = {
+        use base64::Engine;
+        base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(payload.trim_end_matches('='))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or(Value::Null)
+    };
+    let iss_ok = matches!(claims["iss"].as_str(), Some("https://accounts.google.com" | "accounts.google.com"));
+    let email = claims["email"].as_str().unwrap_or("").trim().to_lowercase();
+    if claims["aud"].as_str() != Some(cid.as_str()) || !iss_ok || claims["exp"].as_i64().unwrap_or(0) < now() || email.is_empty() || claims["email_verified"].as_bool() != Some(true) {
+        return fail("unverified");
+    }
+    let acct_id = format!("email:{email}");
+    let _ = get(&app.index.db, &acct_id).await;
+    let session = session_token(&acct_id);
+    let sc = format!("btb_session={session}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" });
+    let clr = format!("btb_gstate=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" });
+    let mut r = axum::response::Redirect::temporary("/account").into_response();
+    if let Ok(c) = sc.parse() {
+        r.headers_mut().append("set-cookie", c);
+    }
+    if let Ok(c) = clr.parse() {
+        r.headers_mut().append("set-cookie", c);
+    }
+    r
+}
+
+/// GET /api/v1/account: the signed-in account, active API keys, recent usage and top-ups.
 pub async fn http_account(State(app): State<crate::App>, h: HeaderMap) -> Response {
     let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
     let db = &app.index.db;
-    let (a, u, t) = (get(db, &w).await, usage(db, &w, 50).await, topups(db, &w).await);
+    let (a, ks, u, t) = (get(db, &w).await, list_keys(db, &w).await, usage(db, &w, 50).await, topups(db, &w).await);
     let day = now() - 86_400;
     let spent: i64 = u.iter().filter(|x| x.at >= day).map(|x| x.cost).sum();
     reply(StatusCode::OK, json!({
         "account": account_json(&a),
+        "keys": ks.iter().map(|k| json!({ "id": k.id, "name": k.name, "prefix": k.key_prefix, "created": k.created })).collect::<Vec<_>>(),
         "last24h": { "calls": u.iter().filter(|x| x.at >= day).count(), "spentUsd": spent as f64 / 1e6 },
         "usage": u.iter().map(|x| json!({ "tool": x.tool, "costUsd": x.cost as f64 / 1e6, "at": x.at })).collect::<Vec<_>>(),
         "topups": t.iter().map(|x| json!({ "tx": x.tx, "chainId": x.chain, "usd": x.amount as f64 / 1e6, "at": x.at })).collect::<Vec<_>>(),
@@ -506,11 +726,28 @@ pub async fn http_account(State(app): State<crate::App>, h: HeaderMap) -> Respon
     }))
 }
 
-/// POST /api/v1/account/key: a new key, shown once.
-pub async fn http_new_key(State(app): State<crate::App>, h: HeaderMap) -> Response {
+/// POST /api/v1/account/key {name?}: create a new named API key (does not revoke existing keys).
+pub async fn http_new_key(State(app): State<crate::App>, h: HeaderMap, body: axum::body::Bytes) -> Response {
     let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
-    let key = new_key(&app.index.db, &w).await;
-    reply(StatusCode::OK, json!({ "key": key, "note": "Copy it now: it is not shown again. Making a new key stops the old one." }))
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let name = v["name"].as_str().unwrap_or("");
+    match create_named_key(&app.index.db, &w, name).await {
+        Ok((meta, key)) => reply(StatusCode::OK, json!({
+            "key": key, "id": meta.id, "name": meta.name, "prefix": meta.key_prefix,
+            "note": "Copy this key now — for security it is shown once. Your other active keys keep working."
+        })),
+        Err(e) => err(StatusCode::BAD_REQUEST, &e),
+    }
+}
+
+/// DELETE /api/v1/account/key/{id}: revoke one specific API key.
+pub async fn http_revoke_key(State(app): State<crate::App>, h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
+    if revoke_key(&app.index.db, &w, &id).await {
+        reply(StatusCode::OK, json!({ "ok": true, "revoked": id }))
+    } else {
+        err(StatusCode::NOT_FOUND, "Key not found.")
+    }
 }
 
 /// POST /api/v1/account/topup {chainId, tx}: credits a confirmed USDC transfer to BTB.

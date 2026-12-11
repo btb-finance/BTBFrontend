@@ -57,9 +57,24 @@ pub async fn mine() -> Response {
 /// `/mine/data`: the page body as a fragment.
 pub async fn mine_data(State(app): State<App>, h: HeaderMap) -> Response {
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+    let ck = wallet.clone().unwrap_or_else(|| "anon".into());
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, h)| h.clone())) {
+        return super::swap_page::fragment(hit);
+    }
     let a = match &wallet { Some(w) => args(&[("wallet", json!(w))]), None => Map::new() };
     match api(&app, "btb_rewards", a).await {
-        Ok(r) => super::swap_page::fragment(render(&r, wallet.is_some())),
+        Ok(r) => {
+            let html = render(&r, wallet.is_some());
+            if let Ok(mut g) = CACHE.write() {
+                if g.len() > 256 {
+                    g.retain(|_, (t, _)| t.elapsed().as_secs() < 60);
+                }
+                g.insert(ck, (std::time::Instant::now(), html.clone()));
+            }
+            super::swap_page::fragment(html)
+        }
         Err(e) => super::swap_page::fragment(note(&e, true)),
     }
 }

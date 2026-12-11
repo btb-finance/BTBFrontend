@@ -172,11 +172,17 @@ pub async fn earn(Query(qm): Q) -> Response {
     ok(pg.render(&body), "no-store")
 }
 
-/// `/earn/data`: the ranked rows as a fragment.
+/// `/earn/data`: the ranked rows as a fragment (cached 60s per filter combo).
 pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
+        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
     let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
     let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).is_some();
+    let ck = format!("{token}|{chain}|{kind}|{protocol}|{sort}|{min}|{steady}|{wallet}");
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, s)| s.clone())) {
+        return super::swap_page::fragment(hit);
+    }
     let html = if token == "Staking" {
         match api(&app, "staking_rates", Map::new()).await {
             Ok(v) => format!(r#"<div class="rows erows">{}</div>"#, staking_rows(&v)),
@@ -224,6 +230,12 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
         }
         if out.is_empty() { failed.map(|e| note(&e, true)).unwrap_or_else(|| r#"<div class="pad muted">Nothing found. Try fewer filters.</div>"#.to_string()) } else { out }
     };
+    if let Ok(mut g) = CACHE.write() {
+        if g.len() > 256 {
+            g.retain(|_, (t, _)| t.elapsed().as_secs() < 60);
+        }
+        g.insert(ck, (std::time::Instant::now(), html.clone()));
+    }
     super::swap_page::fragment(html)
 }
 
