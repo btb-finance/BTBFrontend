@@ -168,6 +168,22 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         ],
         auto_cut: Some(("4% of fees on Robinhood Chain (8% of yield on Solana)", "On a $10,000 position earning $3,000/yr: $120/yr on Robinhood ($240/yr on Solana) with HawkFi vs flat per-rebalance pricing on BTB.")),
     },
+    LpComp {
+        slug: "olas", name: "Olas (olas-ocb-agent)", url: "https://olas.network/blog/ocb",
+        what: "A desktop onchain AI agent inside Pearl Connect supporting Gnosis, Polygon and Robinhood Chain, billed per call through Olas Marketplace.",
+        headline: "Olas (olas-ocb-agent) alternative: 50+ chains, 68 DeFi tools, zero desktop install, and free MCP + REST + x402.",
+        paid_summary: "~$0.05/task via Olas Marketplace + Pearl desktop app required",
+        checked_on: "2026-12-12",
+        rows: &[
+            ("Supported chains", "3 chains (Gnosis, Polygon, Robinhood Chain)", "50+ EVM chains + Solana (incl. Ethereum, Base, Arbitrum, Polygon, Gnosis, Robinhood Chain) + 59-chain bridge"),
+            ("DeFi tool coverage", "Basic pay, swap, lend, Omen", "68 tools: wash-filtered pools (A–E risk), LP range sim, Aave/Morpho/Pendle yields, RWAs, Safe audit, approval scanner, swaps & zaps"),
+            ("Install & custody", "Requires Pearl desktop app + separate agent wallet", "Zero install: works in Claude, ChatGPT, Cursor, VS Code, or web /ask with your own wallet via dry-run sign links"),
+            ("Safety checks", "Prompt-injection & balance prompts", "Dry-run simulation, token safety scan, wash-trading filter, Safe module backdoor audit & ERC-20 approval revoker"),
+            ("Pricing", "~$0.05 per completed task via Olas Marketplace", "Free (120 req/min API key) + optional x402 USDC overflow"),
+            ("Developer API & MCP", "Agent-only (no public REST/MCP API)", "Every tool is live on MCP, REST (/api/v1/*), OpenAPI, A2A Agent Card & x402 simultaneously"),
+        ],
+        auto_cut: None,
+    },
 ];
 
 pub fn render_lp_competitor(slug: &str) -> Option<Response> {
@@ -240,6 +256,7 @@ fn seo_links() -> &'static str {
 <a class="btn" href="/vs/snuggle">Snuggle</a>
 <a class="btn" href="/vs/maxfi">MaxFi</a>
 <a class="btn" href="/vs/hawkfi">HawkFi</a>
+<a class="btn" href="/vs/olas">Olas Agent</a>
 <a class="btn" href="/vs/coingecko">CoinGecko API</a>
 <a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
 <a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>

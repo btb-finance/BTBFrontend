@@ -154,6 +154,7 @@ const AAVE: &[(i64, &str, &str, &str)] = &[
     (137, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://polygon-bor-rpc.publicnode.com", "polygon"),
     (43114, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://avalanche-c-chain-rpc.publicnode.com", "avax"),
     (56, "0x6807dc923806fE8Fd134338EABCA509979a7e0cB", "https://bsc-rpc.publicnode.com", "bsc"),
+    (100, "0xb50201558B00496A145fE76f7424749556E326D8", "https://gnosis-rpc.publicnode.com", "xdai"),
 ];
 
 /// Many eth_calls in one JSON-RPC batch. Returns each call's hex result (None on error).

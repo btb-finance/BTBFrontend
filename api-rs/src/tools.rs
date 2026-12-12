@@ -27,6 +27,7 @@ fn build_definitions() -> Vec<Value> {
     let read = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true });
     let mut more = crate::registry::definitions(&read);
     more.extend(crate::lite::definitions(&read));
+    more.extend(crate::security::definitions(&read));
     more.extend(crate::rates::definitions(&read));
     more.extend(crate::txstatus::definitions(&read));
     more.extend(crate::swap::definitions(&read));
@@ -309,7 +310,7 @@ pub fn has(name: &str) -> bool {
         name,
         "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
             | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
-            | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status"
+            | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status" | "safe_audit" | "wallet_approvals"
             | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "wallet_activity" | "btb_rewards"
             | "find_token" | "quote_swap" | "sign_status"
             | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
@@ -468,6 +469,8 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "list_protocols" => crate::registry::list(args),
         "get_protocol" => crate::registry::detail(args),
         "quick_token_check" => crate::lite::quick_token_check(args, ctx.http).await,
+        "safe_audit" => crate::security::safe_audit(args, ctx.http).await,
+        "wallet_approvals" => crate::security::wallet_approvals(args, ctx.http).await,
         "bridge_status" => crate::lite::bridge_status(args, ctx.http).await,
         "lending_rates" => crate::rates::lending(args, ctx.rates, ctx.http).await,
         "rwa_tokens" => crate::rwa::rwa_tokens(args),

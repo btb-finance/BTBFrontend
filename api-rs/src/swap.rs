@@ -27,14 +27,14 @@ const KYBER_LIST: &str = "ethereum, optimism, bsc, unichain, polygon, monad, hyp
 
 pub fn native_symbol(chain_id: i64) -> &'static str {
     match chain_id {
-        56 => "BNB", 137 => "POL", 43114 => "AVAX", 80094 => "BERA", 143 => "MON", 999 => "HYPE", 9745 => "XPL", 2020 => "RON",
+        56 => "BNB", 100 => "xDAI", 137 => "POL", 43114 => "AVAX", 80094 => "BERA", 143 => "MON", 999 => "HYPE", 9745 => "XPL", 2020 => "RON",
         _ => "ETH",
     }
 }
 
 pub(crate) fn ds_chain(chain_id: i64) -> Option<&'static str> {
     Some(match chain_id {
-        1 => "ethereum", 8453 => "base", 56 => "bsc", 42161 => "arbitrum", 10 => "optimism", 137 => "polygon", 130 => "unichain",
+        1 => "ethereum", 8453 => "base", 56 => "bsc", 100 => "gnosischain", 42161 => "arbitrum", 10 => "optimism", 137 => "polygon", 130 => "unichain",
         4663 => "robinhood", 43114 => "avalanche", 59144 => "linea",
         _ => return None,
     })

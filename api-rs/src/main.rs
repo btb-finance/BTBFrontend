@@ -55,6 +55,7 @@ mod sim;
 mod stats;
 mod walletcache;
 mod x402;
+mod security;
 mod accounts;
 mod backup;
 mod web;
@@ -875,6 +876,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools/search", "search_pools", &[("q", "query")]);
     let r = route_tool!(r, "/api/v1/pools/best", "best_pools_for", &[]);
     let r = route_tool!(r, "/api/v1/pools/compare", "compare_pools", &[]);
+    let r = route_tool!(r, "/api/v1/safe/{chain}/{address}", "safe_audit", &[]);
+    let r = route_tool!(r, "/api/v1/wallet/approvals/{chain}/{wallet}", "wallet_approvals", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}", "pool_details", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/earnings", "estimate_lp_earnings", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/link", "add_liquidity_link", &[]);

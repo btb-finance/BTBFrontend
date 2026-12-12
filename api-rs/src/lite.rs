@@ -7,14 +7,14 @@ use serde_json::{json, Map, Value};
 use std::time::Duration;
 
 /// Chains BTB has an RPC for (src/lib/chainClient.ts CHAINS).
-const KNOWN_CHAINS: &[i64] = &[1, 56, 137, 42161, 10, 8453, 43114, 80094, 146, 2020, 130, 59144, 999, 9745, 42793, 5000, 143, 4326, 534352, 250, 81457, 324, 4663, 5042, 57073];
+const KNOWN_CHAINS: &[i64] = &[1, 56, 100, 137, 42161, 10, 8453, 43114, 80094, 146, 2020, 130, 59144, 999, 9745, 42793, 5000, 143, 4326, 534352, 250, 81457, 324, 4663, 5042, 57073];
 
 /// src/lib/mcp/tokens.ts tokenChainId: an id, or a name through build.ts CHAIN_IDS, limited to chains with an RPC.
 pub fn token_chain_id(input: &str) -> Option<i64> {
     let n: Option<i64> = input.trim().parse().ok().filter(|n: &i64| *n > 0);
     let id = n.or_else(|| {
         Some(match chain_key(input).as_str() {
-            "ethereum" => 1, "base" => 8453, "bnbchain" => 56, "robinhoodchain" => 4663, "arc" => 5042, "arbitrum" => 42161,
+            "ethereum" => 1, "base" => 8453, "bnbchain" => 56, "gnosis" | "gnosischain" | "xdai" => 100, "robinhoodchain" => 4663, "arc" => 5042, "arbitrum" => 42161,
             "optimism" => 10, "polygon" => 137, "unichain" => 130, "avalanche" => 43114, "linea" => 59144, "berachain" => 80094,
             "ronin" => 2020, "hyperevm" => 999, "plasma" => 9745, "etherlink" => 42793, "monad" => 143, "megaeth" => 4326, "elysium" => 99901,
             _ => return None,
