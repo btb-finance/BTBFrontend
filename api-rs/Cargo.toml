@@ -46,8 +46,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 unused_dependencies = "warn"
 
 [profile.release]
-lto = "thin"
-codegen-units = 16
+opt-level = 3
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "abort"
 

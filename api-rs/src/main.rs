@@ -92,31 +92,73 @@ struct ReadyBody {
 
 type ReadyMap = HashMap<String, Arc<ReadyBody>>;
 static READY: std::sync::LazyLock<std::sync::RwLock<(usize, ReadyMap)>> = std::sync::LazyLock::new(Default::default);
+static TTL_READY: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, Arc<ReadyBody>)>>> =
+    std::sync::LazyLock::new(Default::default);
 
 /// Tools whose answer depends only on the arguments and the pool snapshot.
 fn snapshot_pure(tool: &str) -> bool {
-    matches!(tool, "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "best_pools_for")
+    matches!(
+        tool,
+        "top_pools"
+            | "search_pools"
+            | "chain_summary"
+            | "dex_summary"
+            | "best_pools_for"
+            | "pool_details"
+            | "compare_pools"
+            | "lp_range_sim"
+            | "lp_plan"
+    )
+}
+
+/// Public read tools backed by periodic indexers/feeds: safe to cache for 60s in pre-compressed Bytes.
+fn ttl_public_read(tool: &str) -> bool {
+    matches!(
+        tool,
+        "compare_yield"
+            | "lending_rates"
+            | "staking_rates"
+            | "pendle_markets"
+            | "rwa_tokens"
+            | "smart_lps"
+            | "borrow_options"
+            | "merkl_incentives"
+            | "btb_rewards"
+            | "market_overview"
+            | "trending_pools"
+            | "top_gainers"
+            | "new_pools"
+    )
 }
 
 fn ready_body(v: &Value) -> ReadyBody {
     use std::io::Write;
-    let plain = pretty(v).into_bytes();
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::new(6));
+    let plain = serde_json::to_vec(v).expect("json");
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     let _ = gz.write_all(&plain);
     let gzip = gz.finish().unwrap_or_default();
     let mut br = Vec::new();
     {
-        let mut w = brotli::CompressorWriter::new(&mut br, 4096, 5, 22);
+        let mut w = brotli::CompressorWriter::new(&mut br, 4096, 4, 22);
         let _ = w.write_all(&plain);
     }
     ReadyBody { plain: Bytes::from(plain), gzip: Bytes::from(gzip), br: Bytes::from(br) }
 }
 
-/// The ready answer in the encoding the client accepts.
+/// The ready answer in the encoding the client accepts, with edge-cacheable headers for public reads.
 fn send_ready(b: &ReadyBody) -> Response {
     let accept = ACCEPT_ENCODING.try_with(|a| a.clone()).unwrap_or_default();
     let (body, enc) = if accept.contains("br") { (b.br.clone(), Some("br")) } else if accept.contains("gzip") { (b.gzip.clone(), Some("gzip")) } else { (b.plain.clone(), None) };
-    let mut r = (StatusCode::OK, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store"), ("vary", "accept-encoding")], body).into_response();
+    let mut r = (
+        StatusCode::OK,
+        [
+            ("content-type", "application/json; charset=utf-8"),
+            ("cache-control", "public, max-age=15, s-maxage=30, stale-while-revalidate=60"),
+            ("vary", "accept-encoding"),
+        ],
+        body,
+    )
+        .into_response();
     if let Some(e) = enc {
         r.headers_mut().insert("content-encoding", axum::http::HeaderValue::from_static(e));
     }
@@ -391,7 +433,8 @@ fn pretty(v: &Value) -> String {
 }
 
 fn json_response(status: StatusCode, v: &Value) -> Response {
-    (status, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store")], pretty(v)).into_response()
+    let body = Bytes::from(serde_json::to_vec(v).expect("json"));
+    (status, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store")], body).into_response()
 }
 
 fn rest_error(status: StatusCode, code: &str, message: &str) -> Response {
@@ -555,31 +598,57 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
             started,
         );
     };
-    // Repeated questions on the pool snapshot: the finished, compressed answer, made once until the snapshot changes.
-    let ready_key = snapshot_pure(tool).then(|| {
+    // Repeated questions on the pool snapshot or periodic indexers: finished, pre-compressed Bytes in RAM.
+    let cache_arg_key = || {
         let sorted: std::collections::BTreeMap<&String, &Value> = args.iter().collect();
-        (Arc::as_ptr(&snap) as usize ^ snap.updated_at.unwrap_or(0.0).to_bits() as usize ^ snap.pools.len(), format!("{tool}{}", serde_json::to_string(&sorted).unwrap_or_default()))
+        format!("{tool}{}", serde_json::to_string(&sorted).unwrap_or_default())
+    };
+    let ready_key = snapshot_pure(tool).then(|| {
+        (Arc::as_ptr(&snap) as usize ^ snap.updated_at.unwrap_or(0.0).to_bits() as usize ^ snap.pools.len(), cache_arg_key())
     });
     if let Some((id, key)) = &ready_key && let Some(b) = READY.read().ok().filter(|g| g.0 == *id).and_then(|g| g.1.get(key).cloned()) {
+        record(true);
+        return send_ready(&b);
+    }
+    let ttl_key = (ready_key.is_none() && ttl_public_read(tool) && !args.contains_key("wallet")).then(cache_arg_key);
+    if let Some(key) = &ttl_key
+        && let Some(b) = TTL_READY
+            .read()
+            .ok()
+            .and_then(|g| g.get(key).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, b)| b.clone()))
+    {
         record(true);
         return send_ready(&b);
     }
     let result = run_tool(app, tool, &args).await;
     record(result.is_ok());
     match result {
-        Ok(v) => match ready_key {
-            Some((id, key)) => {
+        Ok(v) => {
+            if let Some((id, key)) = ready_key {
                 let b = Arc::new(ready_body(&v));
                 if let Ok(mut g) = READY.write() {
-                    if g.0 != id || g.1.len() > 20_000 {
+                    if g.0 != id || g.1.len() >= 2_000 {
                         *g = (id, ReadyMap::new());
                     }
                     g.1.insert(key, b.clone());
                 }
                 send_ready(&b)
+            } else if let Some(key) = ttl_key {
+                let b = Arc::new(ready_body(&v));
+                if let Ok(mut g) = TTL_READY.write() {
+                    if g.len() >= 512 {
+                        g.retain(|_, (t, _)| t.elapsed().as_secs() < 60);
+                        if g.len() >= 512 {
+                            g.clear();
+                        }
+                    }
+                    g.insert(key, (std::time::Instant::now(), b.clone()));
+                }
+                send_ready(&b)
+            } else {
+                json_response(StatusCode::OK, &v)
             }
-            None => json_response(StatusCode::OK, &v),
-        },
+        }
         Err(tools::ToolError(msg)) => {
             // The same codes the TypeScript API gives (src/lib/api/v1.ts callTool).
             // src/lib/api/v1.ts callTool: /not found|not in the BTB registry|No function/i is a 404.
