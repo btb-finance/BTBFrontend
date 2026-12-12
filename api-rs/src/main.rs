@@ -232,7 +232,8 @@ fn main() {
 }
 
 async fn run() {
-    tracing_subscriber::fmt().with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into())).init();
+    // Logs go to stderr so stdout stays clean for the MCP stdio transport (`btb-api --stdio`).
+    tracing_subscriber::fmt().with_writer(std::io::stderr).with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into())).init();
     // The same image runs as the backup receiver (a second Flux app) with BTB_MODE=backup.
     if std::env::var("BTB_MODE").is_ok_and(|m| m == "backup") {
         let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
@@ -303,6 +304,11 @@ async fn run() {
                 }
             });
         }
+    }
+
+    if std::env::args().any(|a| a == "--stdio") {
+        serve_stdio(app).await;
+        return;
     }
 
     let router = web::routes(rest_routes(Router::new()))
@@ -1256,6 +1262,40 @@ async fn mcp_server_card(h: HeaderMap) -> Response {
         "counts": { "tools": tools::definitions().len(), "prompts": 5, "resources": 5 },
         "auth": { "anonymous": true, "apiKeyHeader": "x-api-key", "x402": true }
     }))
+}
+
+/// `btb-api --stdio`: MCP over stdin and stdout (one JSON-RPC message per line), for clients that start the server as a
+/// local process. Same tools as the HTTP endpoint; no HTTP port is opened.
+async fn serve_stdio(app: App) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+    tracing::info!("btb-api: MCP over stdio");
+    let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+    let mut out = tokio::io::stdout();
+    while let Ok(Some(line)) = lines.next_line().await {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let reply = match serde_json::from_str::<Value>(&line) {
+            Err(_) => Some(rpc_error(&Value::Null, -32700, "Parse error")),
+            Ok(Value::Array(batch)) => {
+                let mut replies = Vec::new();
+                for m in batch {
+                    if let Some(r) = handle_rpc(&app, m).await {
+                        replies.push(r);
+                    }
+                }
+                (!replies.is_empty()).then_some(Value::Array(replies))
+            }
+            Ok(m) => handle_rpc(&app, m).await,
+        };
+        if let Some(r) = reply {
+            let mut bytes = serde_json::to_vec(&r).expect("json");
+            bytes.push(b'\n');
+            if out.write_all(&bytes).await.is_err() || out.flush().await.is_err() {
+                break;
+            }
+        }
+    }
 }
 
 async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {

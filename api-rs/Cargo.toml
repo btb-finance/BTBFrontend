@@ -8,7 +8,7 @@ description = "BTB Finance public API for agents (Rust): pool data served warm f
 
 [dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "sync", "io-std", "io-util"] }
 bytes = "1"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "multipart", "query", "form", "http2", "gzip", "brotli"] }
 serde = { version = "1", features = ["derive"] }
