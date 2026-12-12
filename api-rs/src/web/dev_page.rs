@@ -306,6 +306,7 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
 /// `GET /developers` and `GET /api/docs`: interactive Swagger UI over `/openapi.json`, matching `api.psxlens.com/docs`.
 pub async fn developers_page(h: HeaderMap) -> Response {
     let base = crate::base_url(&h);
+    let ntools = crate::tools::definitions().len();
     let html = format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -323,8 +324,9 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 <body>
 <div class="top">
 <h1>BTB Finance API reference</h1>
-<p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get all 66 typed tools — or call any of them over REST below.</p>
+<p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get all {ntools} typed tools — or call any of them over REST below.</p>
 <p class="nav"><a href="/">Home</a> · <a href="/account">API Keys &amp; Usage</a> · <a href="/try">Playground</a> · <a href="/pricing">Pricing</a> · <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">Raw spec</a></p>
+<p class="nav">Listed on: <a href="https://glama.ai/mcp/connectors/io.github.btb-finance/defi">Glama</a> · <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.btb-finance/defi">Official MCP Registry</a> · <a href="https://github.com/btb-finance/BTBFrontend">GitHub</a></p>
 </div>
 <div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
