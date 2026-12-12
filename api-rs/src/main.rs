@@ -12,6 +12,7 @@
 mod activity;
 mod aero;
 mod alerts;
+mod lastrun;
 mod autotools;
 mod builders;
 mod iso;
@@ -237,6 +238,7 @@ fn main() {
 async fn run() {
     // Logs go to stderr so stdout stays clean for the MCP stdio transport (`btb-api --stdio`).
     tracing_subscriber::fmt().with_writer(std::io::stderr).with_env_filter(std::env::var("RUST_LOG").unwrap_or_else(|_| "info".into())).init();
+    lastrun::start();
     // The same image runs as the backup receiver (a second Flux app) with BTB_MODE=backup.
     if std::env::var("BTB_MODE").is_ok_and(|m| m == "backup") {
         let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
@@ -430,8 +432,8 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     let terminate = std::future::pending::<()>();
     tokio::select! {
-        _ = ctrl_c => tracing::info!("btb-api: received SIGINT"),
-        _ = terminate => tracing::info!("btb-api: received SIGTERM"),
+        _ = ctrl_c => { tracing::info!("btb-api: received SIGINT"); lastrun::clean("SIGINT"); }
+        _ = terminate => { tracing::info!("btb-api: received SIGTERM"); lastrun::clean("SIGTERM"); }
     }
 }
 
@@ -494,7 +496,7 @@ async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some() } })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some() }, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
