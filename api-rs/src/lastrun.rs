@@ -109,6 +109,16 @@ pub fn job(name: &str, phase: &str) {
     write(&s);
 }
 
+/// Keeps a named fact about this run (shown in /health under thisRun.notes).
+pub fn note(key: &str, v: Value) {
+    let Ok(mut s) = state().lock() else { return };
+    if !s["notes"].is_object() {
+        s["notes"] = json!({});
+    }
+    s["notes"][key] = v;
+    write(&s);
+}
+
 /// Call on a clean exit, with the signal that asked for it.
 pub fn clean(signal: &str) {
     let mut s = state().lock().unwrap();
@@ -121,5 +131,5 @@ pub fn clean(signal: &str) {
 /// How the previous run ended, and this run's memory so far, for /health.
 pub fn report() -> Value {
     let s = state().lock().unwrap();
-    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"], "jobs": s["jobs"] } })
+    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"], "jobs": s["jobs"], "notes": s["notes"] } })
 }

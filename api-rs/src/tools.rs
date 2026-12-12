@@ -976,6 +976,7 @@ async fn details(p: &Pool, ctx: &Ctx<'_>) -> Value {
         },
     );
     m.insert("apyChange1dPct".into(), jnum(p.apy_change_1d));
+    m.insert("statsUpdatedAt".into(), crate::pools::stats_time(p));
     m.insert("poolAddressOrId".into(), json!(p.id));
     m.insert("chainId".into(), chain_id.map(|c| json!(c)).unwrap_or(Value::Null));
     out

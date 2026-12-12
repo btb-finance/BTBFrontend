@@ -580,6 +580,134 @@ pub async fn discover_chain(http: &reqwest::Client, chain_id: i64, network: &str
     finish_rows(http, chain_id, chain, top, &brands).await
 }
 
+// ---- Solana: concentrated pools straight from Raydium, Orca and Meteora ----
+
+/// A Solana address (base58, 32 to 44 characters). Case matters: never lowercase one for a request.
+fn is_b58(s: &str) -> bool {
+    (32..=44).contains(&s.len()) && s.chars().all(|c| c.is_ascii_alphanumeric() && !matches!(c, '0' | 'O' | 'I' | 'l'))
+}
+
+async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
+    let r = http.get(url).timeout(Duration::from_secs(30)).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    r.json::<Value>().await.ok()
+}
+
+/// One Solana pool row in the same shape as the EVM rows. `fees` is the DEX's own 24h fee figure when it has one
+/// (dynamic fees included); otherwise volume times the fee tier. Add-liquidity is EVM only for now.
+#[allow(clippy::too_many_arguments)]
+fn solana_row(id: &str, project: &str, dex: &str, model: &str, mints: [&str; 2], syms: [&str; 2], logos: [Option<&str>; 2], fee_tier: f64, tvl: f64, volume: f64, fees: Option<f64>, reward_apr: f64) -> Option<Value> {
+    if !is_b58(id) || tvl < MIN_TVL || volume / tvl.max(1.0) < MIN_TURNOVER || fee_tier <= 0.0 {
+        return None;
+    }
+    let sym = |s: &str| if s == "WSOL" { "SOL".to_string() } else { s.to_string() };
+    let (s0, s1) = (sym(syms[0]), sym(syms[1]));
+    if s0.is_empty() || s1.is_empty() {
+        return None;
+    }
+    let fees = fees.unwrap_or(volume * fee_tier / 1_000_000.0);
+    let base = fees * 365.0 / tvl * 100.0;
+    let stable = stable_pair(&s0, &s1);
+    let mut o = json!({
+        "id": id, "project": project, "dex": dex, "chain": "Solana", "pair": format!("{s0}-{s1}"), "feeTier": fee_tier,
+        "tvlUsd": tvl, "apy": base + reward_apr, "apyBase": base, "apyReward": reward_apr, "volume24hUsd": volume, "fees24hUsd": fees,
+        "liquidityModel": model, "stablecoin": stable, "ilRisk": if stable { "no" } else { "yes" }, "underlyingTokens": mints, "source": project,
+    });
+    if logos.iter().any(Option::is_some) {
+        o["tokenLogos"] = json!(logos);
+    }
+    Some(o)
+}
+
+/// The busiest concentrated pools on Solana from each DEX's own API: Raydium CLMM, Orca Whirlpools, Meteora DLMM.
+pub async fn solana_pools(http: &reqwest::Client, notes: &mut Map<String, Value>) -> Vec<Value> {
+    let n = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()));
+    let mut out = Vec::new();
+    // Raydium CLMM: feeRate is a fraction (0.0004 = 0.04%).
+    let mut ray = 0;
+    if let Some(v) = get_json(http, "https://api-v3.raydium.io/pools/info/list?poolType=concentrated&poolSortField=volume24h&sortType=desc&pageSize=300&page=1").await {
+        for r in v["data"]["data"].as_array().into_iter().flatten() {
+            let (a, b) = (&r["mintA"], &r["mintB"]);
+            let reward: f64 = r["day"]["rewardApr"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).sum();
+            if let Some(row) = solana_row(
+                r["id"].as_str().unwrap_or(""), "raydium-clmm", "Raydium", "CLMM",
+                [a["address"].as_str().unwrap_or(""), b["address"].as_str().unwrap_or("")],
+                [a["symbol"].as_str().unwrap_or(""), b["symbol"].as_str().unwrap_or("")],
+                [a["logoURI"].as_str(), b["logoURI"].as_str()],
+                n(&r["feeRate"]).unwrap_or(0.0) * 1_000_000.0, n(&r["tvl"]).unwrap_or(0.0), n(&r["day"]["volume"]).unwrap_or(0.0), n(&r["day"]["volumeFee"]), reward,
+            ) {
+                out.push(row);
+                ray += 1;
+            }
+        }
+        notes.insert("solana raydium".into(), json!(ray));
+    } else {
+        notes.insert("solana raydium".into(), json!("failed"));
+    }
+    // Orca Whirlpools: feeRate in millionths (400 = 0.04%), the same unit as feeTier. Two pages of 100.
+    let (mut orca, mut cursor, mut ok) = (0, String::new(), false);
+    for _ in 0..2 {
+        let url = format!("https://api.orca.so/v2/solana/pools?sortBy=volume24h&sortDirection=desc&size=100{}", if cursor.is_empty() { String::new() } else { format!("&next={cursor}") });
+        let Some(v) = get_json(http, &url).await else { break };
+        ok = true;
+        for r in v["data"].as_array().into_iter().flatten() {
+            let (a, b) = (&r["tokenA"], &r["tokenB"]);
+            let day = &r["stats"]["24h"];
+            if let Some(row) = solana_row(
+                r["address"].as_str().unwrap_or(""), "orca-whirlpools", "Orca", "CLMM",
+                [a["address"].as_str().unwrap_or(""), b["address"].as_str().unwrap_or("")],
+                [a["symbol"].as_str().unwrap_or(""), b["symbol"].as_str().unwrap_or("")],
+                [a["imageUrl"].as_str(), b["imageUrl"].as_str()],
+                n(&r["feeRate"]).unwrap_or(0.0), n(&r["tvlUsdc"]).unwrap_or(0.0), n(&day["volume"]).unwrap_or(0.0), n(&day["fees"]), 0.0,
+            ) {
+                out.push(row);
+                orca += 1;
+            }
+        }
+        match v["meta"]["cursor"]["next"].as_str() {
+            Some(c) => cursor = c.to_string(),
+            None => break,
+        }
+    }
+    notes.insert("solana orca".into(), if ok { json!(orca) } else { json!("failed") });
+    // Meteora DLMM: base_fee_pct in percent (0.03 = 0.03%); its 24h fees include the dynamic fee.
+    let (mut met, mut ok) = (0, false);
+    for page in 1..=2 {
+        let Some(v) = get_json(http, &format!("https://dlmm.datapi.meteora.ag/pools?page={page}&page_size=100&sort_by=volume_24h:desc")).await else { break };
+        ok = true;
+        for r in v["data"].as_array().into_iter().flatten() {
+            if r["is_blacklisted"] == true {
+                continue;
+            }
+            let (a, b) = (&r["token_x"], &r["token_y"]);
+            if let Some(row) = solana_row(
+                r["address"].as_str().unwrap_or(""), "meteora-dlmm", "Meteora", "DLMM",
+                [a["address"].as_str().unwrap_or(""), b["address"].as_str().unwrap_or("")],
+                [a["symbol"].as_str().unwrap_or(""), b["symbol"].as_str().unwrap_or("")],
+                [a["icon"].as_str(), b["icon"].as_str()],
+                n(&r["pool_config"]["base_fee_pct"]).unwrap_or(0.0) * 10_000.0, n(&r["tvl"]).unwrap_or(0.0), n(&r["volume"]["24h"]).unwrap_or(0.0), n(&r["fees"]["24h"]), 0.0,
+            ) {
+                out.push(row);
+                met += 1;
+            }
+        }
+    }
+    notes.insert("solana meteora".into(), if ok { json!(met) } else { json!("failed") });
+    // Fake tokens can claim any price, so a pool's TVL means nothing unless both tokens are known: only pools whose
+    // two tokens Jupiter verifies are kept. If Jupiter cannot be read, no Solana pools this round (the last ones carry).
+    let mints: Vec<String> = out.iter().flat_map(|p| p["underlyingTokens"].as_array().cloned().unwrap_or_default()).filter_map(|m| m.as_str().map(String::from)).collect::<HashSet<_>>().into_iter().collect();
+    let Some(verified) = crate::jup::verified_mints(http, &mints).await else {
+        notes.insert("solana verified".into(), json!("failed: Jupiter not reachable"));
+        return vec![];
+    };
+    let before = out.len();
+    out.retain(|p| p["underlyingTokens"].as_array().is_some_and(|t| t.len() == 2 && t.iter().all(|m| m.as_str().is_some_and(|m| verified.contains(m)))));
+    notes.insert("solana unverified dropped".into(), json!(before - out.len()));
+    out
+}
+
 // ---- stage 4: extra DEXes per chain, Aero, Metric (GeckoTerminal paced like src/lib/geckoterminal.ts) ----
 
 /// GeckoTerminal's public API: one call every 2.5 s across the server, a 429 honoured with Retry-After, twice.
@@ -1221,6 +1349,11 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
         pools.extend(found);
         tokio::time::sleep(Duration::from_millis(400)).await;
     }
+    let solana = solana_pools(http, &mut notes).await;
+    let solana_ok = !solana.is_empty();
+    let fresh_sol: HashSet<String> = solana.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+    pools.retain(|p| !fresh_sol.contains(p["id"].as_str().unwrap_or("")));
+    pools.extend(solana);
     pools.retain(is_concentrated);
 
     // Carry forward concentrated, Aero and Metric pools the base list no longer ranks: from the last list built here
@@ -1238,19 +1371,18 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     let base: HashSet<String> = pools.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
     let carried: Vec<Value> = prev.into_iter().filter(|p| (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).collect();
     notes.insert("carried".into(), json!(carried.len()));
+    let now = chrono::Utc::now().timestamp();
+    stamp(&mut pools, now);
+    let carried = refresh_carried(http, carried, now, &mut notes).await;
     pools.extend(carried);
-
-    // Extra DEXes per chain (merged, replacing same ids).
-    for (chain_id, network, chain) in DISCOVERY_CHAINS {
-        let existing: Vec<Value> = pools.iter().filter(|p| p["chain"].as_str() == Some(chain)).cloned().collect();
-        let extras: Vec<Value> = chain_extras(http, *chain_id, network, chain, &existing).await.into_iter().filter(is_concentrated).collect();
-        notes.insert(format!("extras {chain}"), json!(extras.len()));
-        let fresh: HashSet<String> = extras.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
-        pools.retain(|p| !fresh.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
-        pools.extend(extras);
+    // With the DEXes' own Solana pools in hand, DeFiLlama's Solana rows (no pool address, no fee tier) go.
+    if solana_ok {
+        pools.retain(|p| p["chain"] != "Solana" || is_b58(p["id"].as_str().unwrap_or("")));
     }
+
     // Aero: replaces the previous Aero rows on every chain that answered.
-    let aero = aero_pools(http).await;
+    let mut aero = aero_pools(http).await;
+    stamp(&mut aero, now);
     notes.insert("aero".into(), json!(aero.len()));
     if !aero.is_empty() {
         let answered: HashSet<i64> = aero.iter().filter_map(|p| p["chainId"].as_i64()).collect();
@@ -1264,7 +1396,8 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     }
     // Metric: replaces all Metric rows.
     match metric_pools(http).await {
-        Ok(m) if !m.is_empty() => {
+        Ok(mut m) if !m.is_empty() => {
+            stamp(&mut m, now);
             notes.insert("metric".into(), json!(m.len()));
             let fresh: HashSet<String> = m.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
             pools.retain(|p| p["project"] != "metric" && !fresh.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
@@ -1273,6 +1406,31 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
         Ok(_) => { notes.insert("metric".into(), json!(0)); }
         Err(e) => { notes.insert("metric".into(), json!(format!("failed: {e}"))); }
     }
+    let mut pools = finalize(http, pools, &convex_now, &mut notes).await;
+    // Extra DEXes per chain: slow (GeckoTerminal, one call every 2.5 s) and they rarely change, so once a day. In
+    // between, the pools they found are carried and refreshed like any other. The list built so far is served first.
+    let last = crate::persist::load::<i64>("extras_at").unwrap_or(0);
+    if now - last >= EXTRAS_EVERY_SECS {
+        publish(&pools, &notes);
+        for (chain_id, network, chain) in DISCOVERY_CHAINS {
+            let existing: Vec<Value> = pools.iter().filter(|p| p["chain"].as_str() == Some(chain)).cloned().collect();
+            let mut extras: Vec<Value> = chain_extras(http, *chain_id, network, chain, &existing).await.into_iter().filter(is_concentrated).collect();
+            stamp(&mut extras, chrono::Utc::now().timestamp());
+            notes.insert(format!("extras {chain}"), json!(extras.len()));
+            let fresh: HashSet<String> = extras.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
+            pools.retain(|p| !fresh.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
+            pools.extend(extras);
+        }
+        crate::persist::save("extras_at", &now);
+        pools = finalize(http, pools, &convex_now, &mut notes).await;
+    } else {
+        notes.insert("extras".into(), json!(format!("skipped: they run once a day, next in {} h", (EXTRAS_EVERY_SECS - (now - last)) / 3600)));
+    }
+    (pools, Value::Object(notes))
+}
+
+/// The last steps of a build: one row per pool, unbacked pools dropped, range yields, logos, Merkl, sorted, and saved.
+async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value], notes: &mut Map<String, Value>) -> Vec<Value> {
     // One row per pool: a later pass is fresher, so the last row for a (chain, id) wins.
     let mut seen = HashSet::new();
     let n0 = pools.len();
@@ -1282,9 +1440,9 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     let before = pools.len();
     let mut pools = drop_unbacked(http, pools).await;
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
-    apply_range_yields(&mut pools, &prev_for_fields(&convex_now));
+    apply_range_yields(&mut pools, &prev_for_fields(convex_now));
     apply_dex_logos(http, &mut pools).await;
-    apply_token_logos(http, &mut pools, &convex_now).await;
+    apply_token_logos(http, &mut pools, convex_now).await;
     let merkl = apply_merkl(http, &mut pools).await;
     notes.insert("merkl".into(), json!(merkl));
     // Field parity on pools both lists hold: how many carry each enrichment, Rust vs Convex.
@@ -1305,7 +1463,124 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     crate::persist::save("pools", &pools);
     let logos: HashMap<String, (Option<String>, i64)> = logo_cache().lock().unwrap().clone();
     crate::persist::save("logos", &logos);
-    (pools, Value::Object(notes))
+    pools
+}
+
+/// Serve a build before it is finished (the slow daily steps come after).
+fn publish(pools: &[Value], notes: &Map<String, Value>) {
+    *shadow().lock().unwrap() = Some((chrono::Utc::now().timestamp(), pools.to_vec(), Value::Object(notes.clone())));
+}
+
+const EXTRAS_EVERY_SECS: i64 = 24 * 3600;
+/// A pool no source has confirmed for this long is dropped.
+const STALE_AFTER_SECS: i64 = 3 * 24 * 3600;
+/// Below this TVL a refreshed pool is treated as dead and dropped.
+const DEAD_TVL: f64 = 10_000.0;
+
+/// Marks rows as confirmed by a live source now: `statsAt` is when their TVL, volume and APR were last read.
+fn stamp(rows: &mut [Value], now: i64) {
+    for p in rows.iter_mut() {
+        if let Some(o) = p.as_object_mut() {
+            o.insert("statsAt".into(), json!(now));
+            o.remove("missingSince");
+        }
+    }
+}
+
+/// Carried pools (ones this round's sources did not list) get their TVL, volume and fee APR read again from
+/// GeckoTerminal, 30 pools a call. A pool that cannot be read keeps its last numbers and its old `statsAt`, and is
+/// dropped once no source has confirmed it for STALE_AFTER_SECS; a refreshed pool under DEAD_TVL is dropped.
+async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64, notes: &mut Map<String, Value>) -> Vec<Value> {
+    let mut by_net: HashMap<&'static str, Vec<usize>> = HashMap::new();
+    for (i, p) in rows.iter().enumerate() {
+        let id = p["id"].as_str().unwrap_or("");
+        if p["chain"] == "Solana" {
+            if is_b58(id) {
+                by_net.entry("solana").or_default().push(i);
+            }
+            continue;
+        }
+        if !(is_addr(id) || is_id64(id)) {
+            continue;
+        }
+        if let Some(net) = chain_of(p).and_then(gecko_network) {
+            by_net.entry(net).or_default().push(i);
+        }
+    }
+    let deadline = std::time::Instant::now() + Duration::from_mins(15);
+    let (mut refreshed, mut dead) = (0usize, HashSet::new());
+    let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or(x.as_f64());
+    'nets: for (net, idx) in by_net {
+        for chunk in idx.chunks(30) {
+            if std::time::Instant::now() > deadline {
+                notes.insert("carriedRefreshStopped".into(), json!("time budget reached"));
+                break 'nets;
+            }
+            // Solana addresses are case sensitive: sent as they are, matched lowercased.
+            let ids: Vec<String> = chunk.iter().map(|i| rows[*i]["id"].as_str().unwrap_or("").to_string()).collect();
+            let Some(v) = gecko(http, &format!("networks/{net}/pools/multi/{}", ids.join(","))).await else { continue };
+            let got: HashMap<String, &Value> = v["data"].as_array().into_iter().flatten().filter_map(|r| Some((r["attributes"]["address"].as_str()?.to_lowercase(), &r["attributes"]))).collect();
+            for &i in chunk {
+                let id = rows[i]["id"].as_str().unwrap_or("").to_lowercase();
+                let Some(a) = got.get(&id) else { continue };
+                let (Some(tvl), Some(vol)) = (num(&a["reserve_in_usd"]), num(&a["volume_usd"]["h24"])) else { continue };
+                // GeckoTerminal reports some V4 pools it cannot price as exactly 0: unread, not dead.
+                if tvl == 0.0 && is_id64(&id) {
+                    continue;
+                }
+                if tvl < DEAD_TVL {
+                    dead.insert(i);
+                    continue;
+                }
+                let p = &mut rows[i];
+                p["tvlUsd"] = json!(tvl);
+                p["volume24hUsd"] = json!(vol);
+                if let Some(fee) = p["feeTier"].as_f64().filter(|f| *f > 0.0) {
+                    let fees = vol * fee / 1_000_000.0;
+                    let base = fees * 365.0 / tvl * 100.0;
+                    let reward = p["apyReward"].as_f64().unwrap_or(0.0);
+                    p["fees24hUsd"] = json!(fees);
+                    p["apyBase"] = json!(base);
+                    p["apy"] = json!(base + reward);
+                }
+                if let Some(o) = p.as_object_mut() {
+                    o.insert("statsAt".into(), json!(now));
+                    o.remove("missingSince");
+                }
+                refreshed += 1;
+            }
+        }
+    }
+    let n0 = rows.len();
+    let mut stale = 0usize;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| !dead.contains(i))
+        .filter_map(|(_, mut p)| {
+            let since = match p["statsAt"].as_i64() {
+                Some(t) => t,
+                None => {
+                    // Rows from before per-pool times: start counting from the first round that could not read them.
+                    let m = p["missingSince"].as_i64().unwrap_or(now);
+                    p["missingSince"] = json!(m);
+                    m
+                }
+            };
+            if now - since > STALE_AFTER_SECS {
+                stale += 1;
+                None
+            } else {
+                Some(p)
+            }
+        })
+        .collect();
+    notes.insert("carriedRefreshed".into(), json!(refreshed));
+    notes.insert("carriedDead".into(), json!(dead.len()));
+    notes.insert("carriedStaleDropped".into(), json!(stale));
+    notes.insert("carriedKept".into(), json!(rows.len()));
+    debug_assert!(rows.len() <= n0);
+    rows
 }
 
 // ---- shadow ----
@@ -1452,4 +1727,55 @@ pub fn discover_index(base: &str) -> Option<Value> {
 /// GET /api/v1/discover/chain/{chain}: that chain's full pool list, gzip JSON {pools}.
 pub fn discover_chain_file(chain: &str) -> Option<bytes::Bytes> {
     packed()?.2.get(chain).cloned()
+}
+
+#[cfg(test)]
+mod carried_test {
+    /// Live: re-reads a sample of saved pools from GeckoTerminal. cargo test carried_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn carried_live() {
+        let http = reqwest::Client::new();
+        let all = crate::persist::load::<Vec<serde_json::Value>>("pools").expect("a saved pool list");
+        let mut sample: Vec<serde_json::Value> = all.iter().filter(|p| p["chainId"] == 8453 && p["id"].as_str().is_some_and(|i| i.len() == 42)).take(40).cloned().collect();
+        sample.extend(all.iter().filter(|p| p["chainId"] == 1 && p["id"].as_str().is_some_and(|i| i.len() == 66)).take(20).cloned());
+        sample.extend(all.iter().filter(|p| p["chainId"] == 56).take(30).cloned());
+        let ids: Vec<(String, String, f64)> = sample.iter().map(|p| (p["id"].as_str().unwrap_or("").to_lowercase(), p["pair"].as_str().unwrap_or("").to_string(), p["tvlUsd"].as_f64().unwrap_or(0.0))).collect();
+        let mut notes = serde_json::Map::new();
+        let t = std::time::Instant::now();
+        let out = super::refresh_carried(&http, sample, chrono::Utc::now().timestamp(), &mut notes).await;
+        println!("secs {} notes {}", t.elapsed().as_secs(), serde_json::Value::Object(notes));
+        let by: std::collections::HashMap<String, &serde_json::Value> = out.iter().filter_map(|p| Some((p["id"].as_str()?.to_lowercase(), p))).collect();
+        for (id, pair, tvl) in ids.iter().take(12) {
+            match by.get(id) {
+                Some(p) => println!("{pair:<18} tvl {tvl:>12.0} -> {:>12.0} statsAt {}", p["tvlUsd"].as_f64().unwrap_or(0.0), p["statsAt"]),
+                None => println!("{pair:<18} tvl {tvl:>12.0} -> dropped"),
+            }
+        }
+        let v4: Vec<_> = out.iter().filter(|p| p["id"].as_str().is_some_and(|i| i.len() == 66)).collect();
+        println!("v4 rows {} refreshed {}", v4.len(), v4.iter().filter(|p| p["statsAt"].is_i64()).count());
+    }
+}
+
+#[cfg(test)]
+mod solana_test {
+    /// Live: Solana pools from Raydium, Orca and Meteora. cargo test solana_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn solana_live() {
+        let http = reqwest::Client::new();
+        let mut notes = serde_json::Map::new();
+        let rows = super::solana_pools(&http, &mut notes).await;
+        println!("notes {}", serde_json::Value::Object(notes));
+        let conc = rows.iter().filter(|p| super::is_concentrated(p)).count();
+        println!("rows {} concentrated {}", rows.len(), conc);
+        let mut top = rows.clone();
+        top.sort_by(|a, b| b["tvlUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["tvlUsd"].as_f64().unwrap_or(0.0)));
+        for p in top.iter().take(10) {
+            println!("{:<8} {:<16} fee {:>6} tvl {:>12.0} vol {:>12.0} apy {:>7.2} logos {}", p["dex"].as_str().unwrap(), p["pair"].as_str().unwrap(), p["feeTier"], p["tvlUsd"].as_f64().unwrap(), p["volume24hUsd"].as_f64().unwrap(), p["apy"].as_f64().unwrap(), p["tokenLogos"].is_array());
+        }
+        let mut apy: Vec<f64> = rows.iter().filter_map(|p| p["apy"].as_f64()).collect();
+        apy.sort_by(f64::total_cmp);
+        println!("apy median {:.1} p90 {:.1} max {:.1}", apy[apy.len() / 2], apy[apy.len() * 9 / 10], apy[apy.len() - 1]);
+    }
 }

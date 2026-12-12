@@ -57,6 +57,8 @@ pub struct Pool {
     pub token_logos: Option<Vec<Option<String>>>,
     pub dex_logo: Option<String>,
     pub chain_logo: Option<String>,
+    /// When a live source last confirmed this pool's TVL, volume and APR (unix seconds); None when unknown.
+    pub stats_at: Option<f64>,
     /// The risk grade, computed once per pool on first use (a snapshot's pools never change). Not data: a copy of
     /// the pool starts empty, so an edited copy is graded again.
     #[serde(skip)]
@@ -487,6 +489,14 @@ pub fn scan_link(chain_slug_name: &str, token: &str) -> String {
 }
 
 /// The fields an agent needs to compare pools, as plain JSON (data.ts brief).
+/// When this pool's numbers were last read from a live source, as an ISO time; null when unknown.
+pub fn stats_time(p: &Pool) -> Value {
+    p.stats_at
+        .and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0))
+        .map(|d| json!(d.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
+        .unwrap_or(Value::Null)
+}
+
 pub fn brief(p: &Pool, risk: &Risk) -> Value {
     let dex = [p.dex.clone().unwrap_or_else(|| p.project.clone()), p.version.clone().unwrap_or_default()]
         .into_iter()
@@ -537,6 +547,7 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     m.insert("rewardAprPct".into(), opt_num(p.apy_reward.map(round2)));
     m.insert("volume24hUsd".into(), opt_num(p.volume_24h_usd.map(js_round)));
     m.insert("fees24hUsd".into(), opt_num(p.fees_24h_usd.map(js_round)));
+    m.insert("statsUpdatedAt".into(), stats_time(p));
     m.insert("stablePair".into(), json!(p.stable()));
     m.insert("inRangePct".into(), opt_num(ry.and_then(|r| r.in_range_pct)));
     m.insert("vsHoldPct".into(), opt_num(ry.and_then(|r| r.net_pct).map(round2)));

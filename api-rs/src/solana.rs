@@ -26,6 +26,16 @@ fn key(s: &str) -> [u8; 32] {
     k
 }
 /// A program-derived address: the first bump (from 255 down) whose hash is off the ed25519 curve.
+/// The paid Solana node from SOLANA_RPC_URL: a full URL, or just a Helius API key (then the Helius mainnet URL is used).
+pub fn rpc_override() -> Option<String> {
+    let v = crate::keys::get("SOLANA_RPC_URL")?;
+    if v.starts_with("http://") || v.starts_with("https://") {
+        Some(v)
+    } else {
+        Some(format!("https://mainnet.helius-rpc.com/?api-key={v}"))
+    }
+}
+
 pub fn pda(seeds: &[&[u8]], program: &str) -> String {
     let prog = key(program);
     for bump in (0u8..=255).rev() {
@@ -73,7 +83,7 @@ fn sol_nodes(method: &str) -> Vec<String> {
     let awake = pick.iter().filter(|u| !resting(u)).count().max(1);
     let k = awake.min(3);
     let start = TURN.fetch_add(1, Ordering::Relaxed) % k;
-    let mut out: Vec<String> = crate::keys::get("SOLANA_RPC_URL").into_iter().collect();
+    let mut out: Vec<String> = rpc_override().into_iter().collect();
 
     for i in 0..pick.len() {
         out.push(pick[if i < k { (start + i) % k } else { i }].to_string());

@@ -155,7 +155,9 @@ pub async fn open(db: Option<PgPool>) {
         }
     }
     let mut loaded = 0usize;
+    let mut sizes = serde_json::Map::new();
     for t in TABLES {
+        let (mut rows_n, mut bytes) = (0usize, 0usize);
         // In pages of 5,000 by key, so a big table never sits in memory as JSON all at once.
         let mut after = String::new();
         loop {
@@ -165,9 +167,15 @@ pub async fn open(db: Option<PgPool>) {
             let Some(last) = rows.last().map(|r| r.0.clone()) else { break };
             after = last;
             loaded += rows.len();
+            rows_n += rows.len();
+            bytes += rows.iter().map(|r| r.0.len() + r.1.to_string().len()).sum::<usize>();
             load_rows(t, rows);
         }
+        sizes.insert(t.to_string(), serde_json::json!({ "rows": rows_n, "jsonMb": bytes / 1_000_000 }));
     }
+    let sizes = Value::Object(sizes);
+    tracing::info!(tables = %sizes, "psx: table sizes");
+    crate::lastrun::note("psxTables", sizes);
     tracing::info!(rows = loaded, "psx: tables loaded into memory");
     let _ = DB.set(db);
 }
@@ -327,7 +335,6 @@ pub fn count(table: &str) -> usize {
     st.tables.get(table).map(|t| t.len()).unwrap_or(0)
 }
 
-/// A daily bar's (date, close, volume) for a symbol, oldest first, without building JSON (hot paths).
 /// Every bar as (date, symbol, close, volume), straight from the compact bars: no JSON document is made, so reading all
 /// ~650K bars costs tens of MB, not the ~1 GB that turning each into a document took. A missing close reads as 0.
 pub fn session_closes() -> Vec<(String, String, f64, Option<f64>)> {
@@ -341,6 +348,7 @@ pub fn session_closes() -> Vec<(String, String, f64, Option<f64>)> {
         .collect()
 }
 
+/// A daily bar's (date, close, volume) for a symbol, oldest first, without building JSON (hot paths).
 pub fn closes(symbol: &str) -> Vec<(String, f64, Option<f64>)> {
     let st = STORE.read().unwrap();
     let p = format!("{symbol}|");
