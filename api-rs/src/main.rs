@@ -300,7 +300,9 @@ async fn run() {
                     let rows = poolsync::rows().map(|(_, r)| r).or_else(|| persist::load::<Vec<Value>>("pools"));
                     match rows {
                         Some(rows) if !rows.is_empty() => {
+                            lastrun::job("range yields", "start");
                             let n = rangeyield::refresh(&h, &rows).await;
+                            lastrun::job("range yields", "done");
                             tracing::info!(measured = n, "range yields done");
                             tokio::time::sleep(Duration::from_hours(24)).await;
                         }

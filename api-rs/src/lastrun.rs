@@ -91,6 +91,24 @@ pub fn start() {
     });
 }
 
+/// Note a background job starting or ending with the memory at that moment; the last 30 marks are kept on disk, so
+/// after a kill the record shows which job was running and how much it added.
+pub fn job(name: &str, phase: &str) {
+    let mb = rss_mb();
+    tracing::info!(job = name, phase, rss_mb = mb, "job memory");
+    let Ok(mut s) = state().lock() else { return };
+    if !s["jobs"].is_array() {
+        s["jobs"] = json!([]);
+    }
+    if let Some(arr) = s["jobs"].as_array_mut() {
+        arr.push(json!({ "at": now(), "job": name, "phase": phase, "rssMb": mb }));
+        if arr.len() > 30 {
+            arr.remove(0);
+        }
+    }
+    write(&s);
+}
+
 /// Call on a clean exit, with the signal that asked for it.
 pub fn clean(signal: &str) {
     let mut s = state().lock().unwrap();
@@ -103,5 +121,5 @@ pub fn clean(signal: &str) {
 /// How the previous run ended, and this run's memory so far, for /health.
 pub fn report() -> Value {
     let s = state().lock().unwrap();
-    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"] } })
+    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"], "jobs": s["jobs"] } })
 }

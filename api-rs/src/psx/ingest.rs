@@ -2027,8 +2027,11 @@ async fn run_scheduled(http: reqwest::Client, name: &'static str, func: &'static
     let _turn = if psx { Some(PSX_LOCK.lock().await) } else { None };
     let started = Instant::now();
     tracing::info!(job = name, "psx ingest: start");
+    crate::lastrun::job(name, "start");
     let args: Value = serde_json::from_str(args).unwrap_or(Value::Null);
-    match run_job(&http, func, &args).await {
+    let res = run_job(&http, func, &args).await;
+    crate::lastrun::job(name, "done");
+    match res {
         Ok(v) => tracing::info!(job = name, ms = started.elapsed().as_millis() as u64, result = %v, "psx ingest: done"),
         Err(e) => tracing::warn!(job = name, ms = started.elapsed().as_millis() as u64, error = %e, "psx ingest: failed"),
     }

@@ -29,7 +29,10 @@ where
     tokio::spawn(async move {
         loop {
             let started = std::time::Instant::now();
-            match job().await {
+            crate::lastrun::job(name, "start");
+            let res = job().await;
+            crate::lastrun::job(name, "done");
+            match res {
                 Ok(n) => tracing::info!(job = name, markets = n, ms = started.elapsed().as_millis() as u64, "indexed"),
                 Err(e) => tracing::warn!(job = name, error = %e, "index job failed; keeping the last markets"),
             }
