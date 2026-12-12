@@ -26,14 +26,20 @@ fn key(s: &str) -> [u8; 32] {
     k
 }
 /// A program-derived address: the first bump (from 255 down) whose hash is off the ed25519 curve.
-/// The paid Solana node from SOLANA_RPC_URL: a full URL, or just a Helius API key (then the Helius mainnet URL is used).
-pub fn rpc_override() -> Option<String> {
-    let v = crate::keys::get("SOLANA_RPC_URL")?;
-    if v.starts_with("http://") || v.starts_with("https://") {
-        Some(v)
-    } else {
-        Some(format!("https://mainnet.helius-rpc.com/?api-key={v}"))
-    }
+/// The paid/free-tier Solana nodes from SOLANA_RPC_URL: one or more comma-separated full URLs or bare Helius API keys.
+pub fn rpc_overrides() -> Vec<String> {
+    let Some(raw) = crate::keys::get("SOLANA_RPC_URL") else { return Vec::new() };
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|v| {
+            if v.starts_with("http://") || v.starts_with("https://") {
+                v.to_string()
+            } else {
+                format!("https://mainnet.helius-rpc.com/?api-key={v}")
+            }
+        })
+        .collect()
 }
 
 pub fn pda(seeds: &[&[u8]], program: &str) -> String {
@@ -64,7 +70,12 @@ pub fn ata(owner: &str, mint: &str, token_program: &str) -> String {
 // the nodes that fit the method, move on after an error or a rate limit, and rest a failing node for a minute;
 // sol_rank() re-orders them by speed and freshness every 15 minutes.
 const SOL_FULL: &[&str] = &["https://api.mainnet-beta.solana.com", "https://api.mainnet.solana.com"];
-const SOL_LIGHT: &[&str] = &["https://solana-rpc.publicnode.com", "https://solana.publicnode.com", "https://solana.api.pocket.network"];
+const SOL_LIGHT: &[&str] = &[
+    "https://solana-rpc.publicnode.com",
+    "https://solana.publicnode.com",
+    "https://api.zan.top/solana-mainnet",
+    "https://solana.api.pocket.network",
+];
 
 fn sol_state() -> &'static std::sync::Mutex<std::collections::HashMap<&'static str, (u32, Option<std::time::Instant>)>> {
     static S: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<&'static str, (u32, Option<std::time::Instant>)>>> = std::sync::OnceLock::new();
@@ -82,11 +93,19 @@ fn sol_nodes(method: &str) -> Vec<String> {
     pick.sort_by_key(|u| (resting(u), st.get(u).map(|x| if x.0 == 0 { u32::MAX } else { x.0 }).unwrap_or(u32::MAX)));
     let awake = pick.iter().filter(|u| !resting(u)).count().max(1);
     let k = awake.min(3);
-    let start = TURN.fetch_add(1, Ordering::Relaxed) % k;
-    let mut out: Vec<String> = rpc_override().into_iter().collect();
+    let start = TURN.fetch_add(1, Ordering::Relaxed);
+    let overrides = rpc_overrides();
+    let mut out: Vec<String> = Vec::with_capacity(overrides.len() + pick.len() + 1);
+    if !overrides.is_empty() {
+        let o = start % overrides.len();
+        for i in 0..overrides.len() {
+            out.push(overrides[(o + i) % overrides.len()].clone());
+        }
+    }
 
+    let s = start % k;
     for i in 0..pick.len() {
-        out.push(pick[if i < k { (start + i) % k } else { i }].to_string());
+        out.push(pick[if i < k { (s + i) % k } else { i }].to_string());
     }
     // Alchemy (ALCHEMY_KEY, limited free tier): last resort for the heavy methods only, after the free full nodes.
     if heavy && let Some(k) = crate::keys::get("ALCHEMY_KEY") {

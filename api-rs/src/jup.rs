@@ -13,16 +13,17 @@ const JUP: &str = "https://lite-api.jup.ag";
 const FEE_BPS: u32 = 100;
 const SOL: &str = "So11111111111111111111111111111111111111112";
 
-/// Which of these mints Jupiter lists as verified, 100 per call. None when Jupiter could not be read at all.
-pub async fn verified_mints(http: &reqwest::Client, mints: &[String]) -> Option<std::collections::HashSet<String>> {
-    let mut out = std::collections::HashSet::new();
+/// Which of these mints Jupiter lists as verified (with each one's icon), 100 per call. None when Jupiter could not
+/// be read at all.
+pub async fn verified_mints(http: &reqwest::Client, mints: &[String]) -> Option<std::collections::HashMap<String, Option<String>>> {
+    let mut out = std::collections::HashMap::new();
     let mut answered = false;
     for chunk in mints.chunks(100) {
         let Ok(v) = get(http, format!("{JUP}/tokens/v2/search?query={}", chunk.join(","))).await else { continue };
         answered = true;
         for t in v.as_array().into_iter().flatten() {
             if t["isVerified"] == true && let Some(id) = t["id"].as_str() {
-                out.insert(id.to_string());
+                out.insert(id.to_string(), t["icon"].as_str().map(String::from));
             }
         }
     }

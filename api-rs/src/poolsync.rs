@@ -703,7 +703,18 @@ pub async fn solana_pools(http: &reqwest::Client, notes: &mut Map<String, Value>
         return vec![];
     };
     let before = out.len();
-    out.retain(|p| p["underlyingTokens"].as_array().is_some_and(|t| t.len() == 2 && t.iter().all(|m| m.as_str().is_some_and(|m| verified.contains(m)))));
+    out.retain(|p| p["underlyingTokens"].as_array().is_some_and(|t| t.len() == 2 && t.iter().all(|m| m.as_str().is_some_and(|m| verified.contains_key(m)))));
+    // Logos the DEX did not give (Meteora gives none): Jupiter's icons.
+    for p in out.iter_mut() {
+        let has = p["tokenLogos"].as_array().is_some_and(|l| l.iter().all(|x| x.is_string()));
+        if has {
+            continue;
+        }
+        let logos: Vec<Value> = p["underlyingTokens"].as_array().cloned().unwrap_or_default().iter().enumerate().map(|(i, m)| {
+            p["tokenLogos"].get(i).filter(|x| x.is_string()).cloned().or_else(|| m.as_str().and_then(|m| verified.get(m).cloned().flatten()).map(Value::from)).unwrap_or(Value::Null)
+        }).collect();
+        p["tokenLogos"] = json!(logos);
+    }
     notes.insert("solana unverified dropped".into(), json!(before - out.len()));
     out
 }
@@ -1079,7 +1090,24 @@ fn prev_for_fields(_convex: &[Value]) -> Vec<Value> {
 /// puts them on rows: aprRange and rangeYield, and gross fee figures lowered to the share LPs keep.
 fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
     let (yields, shares) = crate::rangeyield::results();
+    let solana = crate::rangeyield::sol::results();
     for p in pools.iter_mut() {
+        // Solana pools: keyed by their exact (case sensitive) address, no LP cut.
+        if p["chain"] == "Solana" {
+            let y = p["id"].as_str().and_then(|id| solana.get(id)).copied();
+            match y {
+                Some(y) => {
+                    p["aprRange"] = json!(y[0]);
+                    let mut ry = json!({ "days": y[2], "netPct": y[1] });
+                    if y[4] == 1.0 { ry["scaled"] = json!(true); }
+                    p["rangeYield"] = ry;
+                }
+                None => {
+                    if let Some(o) = p.as_object_mut() { o.remove("rangeYield"); o.remove("aprRange"); }
+                }
+            }
+            continue;
+        }
         let (Some(c), Some(id)) = (chain_of(p), p["id"].as_str().map(str::to_lowercase)) else { continue };
         match yields.get(&c).and_then(|m| m.get(&id)) {
             Some(y) => {
@@ -1507,14 +1535,31 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
             by_net.entry(net).or_default().push(i);
         }
     }
+    // GeckoTerminal's free tier throttles hard, so one build may not reach every pool: the least recently confirmed
+    // go first (never-confirmed rows before all), in batches of 30 from one network, and later builds take the rest.
+    let age = |p: &Value| p["statsAt"].as_i64().unwrap_or(i64::MIN);
+    let mut order: Vec<(&'static str, usize)> = by_net.iter().flat_map(|(n, idx)| idx.iter().map(move |i| (*n, *i))).collect();
+    order.sort_by_key(|(_, i)| age(&rows[*i]));
+    let mut batches: Vec<(&'static str, Vec<usize>)> = Vec::new();
+    let mut open: HashMap<&'static str, usize> = HashMap::new();
+    for (net, i) in order {
+        match open.get(net) {
+            Some(&b) if batches[b].1.len() < 30 => batches[b].1.push(i),
+            _ => {
+                open.insert(net, batches.len());
+                batches.push((net, vec![i]));
+            }
+        }
+    }
     let deadline = std::time::Instant::now() + Duration::from_mins(15);
     let (mut refreshed, mut dead) = (0usize, HashSet::new());
     let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or(x.as_f64());
-    'nets: for (net, idx) in by_net {
-        for chunk in idx.chunks(30) {
+    {
+        for (net, chunk) in &batches {
+            let (net, chunk) = (*net, chunk.as_slice());
             if std::time::Instant::now() > deadline {
-                notes.insert("carriedRefreshStopped".into(), json!("time budget reached"));
-                break 'nets;
+                notes.insert("carriedRefreshStopped".into(), json!("time budget reached; the rest go first next build"));
+                break;
             }
             // Solana addresses are case sensitive: sent as they are, matched lowercased.
             let ids: Vec<String> = chunk.iter().map(|i| rows[*i]["id"].as_str().unwrap_or("").to_string()).collect();

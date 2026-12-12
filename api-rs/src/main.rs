@@ -304,6 +304,10 @@ async fn run() {
                             let n = rangeyield::refresh(&h, &rows).await;
                             lastrun::job("range yields", "done");
                             tracing::info!(measured = n, "range yields done");
+                            // Orca and Raydium on Solana, the same ±5% method.
+                            if let Some((m, c, o)) = rangeyield::sol::refresh(&h, &rows).await {
+                                tracing::info!(measured = m, closed = c, opened = o, "range yields done on Solana");
+                            }
                             tokio::time::sleep(Duration::from_hours(24)).await;
                         }
                         _ => tokio::time::sleep(Duration::from_mins(2)).await,

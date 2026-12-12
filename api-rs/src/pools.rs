@@ -178,8 +178,11 @@ pub fn chain_name_id(name: &str) -> Option<i64> {
     }
 }
 
+/// `chain:id`, lowercased, except Solana addresses (base58 is case sensitive: a lowercased one is another address).
+/// Lookups (find_pool) ignore case either way.
 pub fn pool_key(p: &Pool) -> String {
-    format!("{}:{}", chain_slug(&p.chain), p.id.to_lowercase())
+    let slug = chain_slug(&p.chain);
+    if slug == "solana" { format!("{slug}:{}", p.id) } else { format!("{slug}:{}", p.id.to_lowercase()) }
 }
 
 // ---- numbers ----

@@ -9,6 +9,8 @@
 //! Uniswap V3 and forks, Aerodrome/Velodrome Slipstream (told apart by the ticks() answer size) and Uniswap V4
 //! through StateView. State is kept on disk (persist.rs); results feed the pool pipeline (poolsync.rs).
 
+pub mod sol;
+
 use crate::launchpads::selector;
 use alloy_primitives::{I256, U256};
 use serde::{Deserialize, Serialize};
