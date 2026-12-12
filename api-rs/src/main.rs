@@ -756,6 +756,9 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
     let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &meta).await;
     if r.status().is_success() {
         let charged = accounts::charge(&app.index.db, &acct.wallet, tool, if paid { cost } else { 0 }).await;
+        if charged && paid && cost > 0 {
+            stats::record_paid(tool, cost as f64 / 1e6, "key");
+        }
         let left = acct.balance - if charged { cost } else { 0 };
         if let Ok(v) = format!("{:.6}", left as f64 / 1e6).parse() {
             r.headers_mut().insert("x-btb-balance-usd", v);
@@ -810,6 +813,7 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
                 Ok(s) => {
                     x402::attach_settlement(&mut r, &s);
                     x402::attach_receipt(&mut r, call);
+                    stats::record_paid(tool, x402::price(tool), "x402");
                 }
                 Err(e) => return x402::payment_required(&app.http, tool, &url, &e).await,
             }
@@ -1459,8 +1463,8 @@ async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller, meta: &Req
         }
     };
     let r = counted_rpc(app, m, client, meta).await;
-    if let Some(w) = wallet && stats::ok_of(&r) {
-        accounts::charge(&app.index.db, &w, &tool, if paid { cost } else { 0 }).await;
+    if let Some(w) = wallet && stats::ok_of(&r) && accounts::charge(&app.index.db, &w, &tool, if paid { cost } else { 0 }).await && paid && cost > 0 {
+        stats::record_paid(&tool, cost as f64 / 1e6, "key");
     }
     r
 }
@@ -1665,6 +1669,7 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
             Ok(s) => {
                 x402::attach_settlement(&mut r, &s);
                 x402::attach_receipt(&mut r, call);
+                stats::record_paid(&name, x402::price(&name), "x402");
             }
             Err(e) => return x402::payment_required(&app.http, &name, &url, &e).await,
         }

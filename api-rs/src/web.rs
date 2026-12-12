@@ -2605,8 +2605,8 @@ async fn status(State(app): State<App>) -> Response {
     body.push_str("</tbody></table></div>");
     let durable = if st["durable"].as_bool() == Some(true) { "Postgres (persistent)" } else { "In-memory" };
     body.push_str(&format!(
-        r#"<div class="strip"><div><div class="k">Calls (since boot)</div><div class="v">{}</div></div><div><div class="k">Unique callers (24h / all)</div><div class="v">{} / {}</div></div><div><div class="k">Keyed callers</div><div class="v">{}</div></div><div><div class="k">Analytics store</div><div class="v" style="font-size:15px">{}</div></div></div>"#,
-        st["total"]["calls"], st["uniqueCallers"]["last24h"], st["uniqueCallers"]["allTime"], st["uniqueCallers"]["keyed"], durable
+        r#"<div class="strip"><div><div class="k">API and MCP calls (30 days / today)</div><div class="v">{} / {}</div></div><div><div class="k">Site calls (30 days)</div><div class="v">{}</div></div><div><div class="k">Paid calls (30 days)</div><div class="v">{} (${})</div></div><div><div class="k">Unique callers (24h / all)</div><div class="v">{} / {}</div></div><div><div class="k">Keyed callers</div><div class="v">{}</div></div><div><div class="k">Analytics store</div><div class="v" style="font-size:15px">{}</div></div></div>"#,
+        st["api"]["calls"], st["api"]["callsToday"], st["webApp"]["calls"], st["paid"]["last30d"]["calls"], st["paid"]["last30d"]["usd"], st["uniqueCallers"]["last24h"], st["uniqueCallers"]["allTime"], st["uniqueCallers"]["keyed"], durable
     ));
     body.push_str(r#"<section class="panel"><div class="ph"><h2>API &amp; MCP callers</h2><a href="/api/v1/stats" style="font-size:12px">Full JSON</a></div><div class="scroll"><table><thead><tr><th>Caller</th><th>Type</th><th>Origin / User-Agent</th><th>Last tool</th><th class="n">Calls</th><th class="n">Errors</th></tr></thead><tbody>"#);
     let callers = st["topCallers"].as_array().cloned().unwrap_or_default();
@@ -2641,7 +2641,7 @@ async fn status(State(app): State<App>) -> Response {
         body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(d, "day")), d["calls"], d["errors"], d["avgMs"]));
     }
     body.push_str("</tbody></table></div></section>");
-    body.push_str(r#"<section class="panel"><div class="ph"><h2>Most used tools</h2><a href="/api/v1/stats" style="font-size:12px">JSON</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
+    body.push_str(r#"<section class="panel"><div class="ph"><h2>Most used tools (30 days)</h2><a href="/api/v1/stats" style="font-size:12px">JSON</a></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Calls</th><th class="n">Errors</th><th class="n">Average ms</th></tr></thead><tbody>"#);
     for t in st["tools"].as_array().into_iter().flatten().take(15) {
         body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(t, "name")), t["calls"], t["errors"], t["avgMs"]));
     }

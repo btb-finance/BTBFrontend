@@ -60,6 +60,10 @@ struct Stats {
     ai_referrals: HashMap<String, u64>,
     /// Unflushed deltas for `btb_ai_visibility`: (kind, name) -> (delta_hits, last_seen).
     pending_ai: HashMap<(String, String), (u64, i64)>,
+    /// Paid calls: (day, tool, via "x402" | "key") -> (calls, micro USD), loaded from DB + live.
+    paid: HashMap<(String, String, String), (u64, u64)>,
+    /// Unflushed deltas for `btb_api_paid`.
+    pending_paid: HashMap<(String, String, String), (u64, u64)>,
 }
 
 static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
@@ -75,6 +79,8 @@ static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
         ai_crawlers: HashMap::new(),
         ai_referrals: HashMap::new(),
         pending_ai: HashMap::new(),
+        paid: HashMap::new(),
+        pending_paid: HashMap::new(),
     })
 });
 
@@ -102,6 +108,14 @@ CREATE TABLE IF NOT EXISTS btb_api_callers (
     last_tool text NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS btb_api_callers_last ON btb_api_callers (last_seen DESC);
+CREATE TABLE IF NOT EXISTS btb_api_paid (
+    day text NOT NULL,
+    tool text NOT NULL,
+    via text NOT NULL,
+    calls bigint NOT NULL DEFAULT 0,
+    micro_usd bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, tool, via)
+);
 CREATE TABLE IF NOT EXISTS btb_ai_visibility (
     kind text NOT NULL,
     name text NOT NULL,
@@ -143,8 +157,21 @@ pub async fn init(db: &Option<PgPool>) {
     .await
     .unwrap_or_default();
 
+    let paid_rows: Vec<(String, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT day, tool, via, calls, micro_usd FROM btb_api_paid WHERE day >= $1",
+    )
+    .bind(&cutoff_day)
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
+
     if let Ok(mut s) = S.lock() {
         s.durable = true;
+        for (day, tool, via, calls, micro) in paid_rows {
+            let e = s.paid.entry((day, tool, via)).or_default();
+            e.0 += calls.max(0) as u64;
+            e.1 += micro.max(0) as u64;
+        }
         for (kind, name, hits) in ai_rows {
             let n = hits.max(0) as u64;
             if kind == "crawler" {
@@ -191,9 +218,10 @@ pub async fn flush_now(db: &Option<PgPool>) {
 }
 
 async fn flush(pool: &PgPool) {
+    let paid_batch: Vec<((String, String, String), (u64, u64))>;
     let (daily_batch, caller_batch, ai_batch): (Vec<_>, Vec<_>, Vec<_>) = {
         let Ok(mut s) = S.lock() else { return };
-        if s.pending_daily.is_empty() && s.pending_callers.is_empty() && s.pending_ai.is_empty() {
+        if s.pending_daily.is_empty() && s.pending_callers.is_empty() && s.pending_ai.is_empty() && s.pending_paid.is_empty() {
             return;
         }
         let d: Vec<_> = s.pending_daily.drain().collect();
@@ -203,8 +231,23 @@ async fn flush(pool: &PgPool) {
             .filter_map(|(id, (dc, de))| s.callers.get(&id).cloned().map(|rec| (id, rec, dc, de)))
             .collect();
         let a: Vec<_> = s.pending_ai.drain().collect();
+        paid_batch = s.pending_paid.drain().collect();
         (d, c, a)
     };
+    for ((day, tool, via), (calls, micro)) in paid_batch {
+        let _ = sqlx::query(
+            "INSERT INTO btb_api_paid (day, tool, via, calls, micro_usd) VALUES ($1, $2, $3, $4, $5) \
+             ON CONFLICT (day, tool, via) DO UPDATE SET \
+             calls = btb_api_paid.calls + EXCLUDED.calls, micro_usd = btb_api_paid.micro_usd + EXCLUDED.micro_usd",
+        )
+        .bind(&day)
+        .bind(&tool)
+        .bind(&via)
+        .bind(calls as i64)
+        .bind(micro as i64)
+        .execute(pool)
+        .await;
+    }
     for ((day, client, tool, transport), c) in daily_batch {
         let _ = sqlx::query(
             "INSERT INTO btb_api_daily (day, client, tool, transport, calls, errors, total_ms) \
@@ -427,6 +470,31 @@ pub fn record_ai_referral(source: &str) {
     }
 }
 
+/// A paid call: `via` is "x402" (paid on the spot) or "key" (from an account balance); `usd` is what it cost.
+pub fn record_paid(tool: &str, usd: f64, via: &str) {
+    let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let micro = (usd * 1_000_000.0).round().max(0.0) as u64;
+    let k = (day, tool.chars().take(64).collect::<String>(), via.to_string());
+    if let Ok(mut s) = S.lock() {
+        if s.paid.len() > 20_000 && !s.paid.contains_key(&k) {
+            return;
+        }
+        let st = &mut *s;
+        for m in [&mut st.paid, &mut st.pending_paid] {
+            let e = m.entry(k.clone()).or_default();
+            e.0 += 1;
+            e.1 += micro;
+        }
+    }
+}
+
+/// Uptime monitors and directory probes: they call every route, often without arguments, so their errors are not
+/// failures anyone saw.
+fn is_monitor(ua: &str) -> bool {
+    let ua = ua.to_lowercase();
+    ["observer", "monitor", "probe", "uptime", "health-check", "healthcheck", "crawler", "indexer", "radar", "sentinel", "toolpulse"].iter().any(|k| ua.contains(k))
+}
+
 /// An MCP client connected (initialize), with the name it reports, e.g. "claude-ai" or "cursor-vscode".
 pub fn connected(name: &str) {
     let name: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
@@ -452,6 +520,75 @@ pub fn report() -> Value {
         total.errors += c.errors;
         total.ms += c.ms;
     }
+    // Since this process started (resets on every deploy).
+    let since_restart = json!({ "since": s.since.to_rfc3339(), "calls": total.calls, "errors": total.errors });
+    // The last 30 days from the saved daily numbers (survive restarts): all, outside API and MCP, and the site's own.
+    let cutoff_30 = (chrono::Utc::now() - chrono::Duration::days(30)).format("%Y-%m-%d").to_string();
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    let mut by_client: HashMap<&str, Count> = HashMap::new();
+    let mut by_tool: HashMap<&str, Count> = HashMap::new();
+    let (mut total, mut api, mut web, mut api_today) = (Count::default(), Count::default(), Count::default(), Count::default());
+    for ((day, client, tool, transport), c) in &s.daily {
+        if day.as_str() < cutoff_30.as_str() {
+            continue;
+        }
+        let mut targets = vec![&mut total];
+        if transport == "web" { targets.push(&mut web) } else { targets.push(&mut api) }
+        if transport != "web" && *day == today {
+            targets.push(&mut api_today);
+        }
+        for e in targets {
+            e.calls += c.calls;
+            e.errors += c.errors;
+            e.ms += c.ms;
+        }
+        for e in [by_client.entry(client.as_str()).or_default(), by_tool.entry(tool.as_str()).or_default()] {
+            e.calls += c.calls;
+            e.errors += c.errors;
+            e.ms += c.ms;
+        }
+    }
+    let monitor_errors: u64 = s.callers.values().filter(|c| is_monitor(&c.user_agent)).map(|c| c.errors).sum();
+    // Paid calls and what they earned.
+    let mut paid_30 = (0u64, 0u64);
+    let mut paid_today = (0u64, 0u64);
+    let mut paid_tool: HashMap<&str, (u64, u64)> = HashMap::new();
+    let mut paid_via: HashMap<&str, (u64, u64)> = HashMap::new();
+    let mut paid_day: HashMap<&str, (u64, u64)> = HashMap::new();
+    for ((day, tool, via), (n, m)) in &s.paid {
+        if day.as_str() < cutoff_30.as_str() {
+            continue;
+        }
+        let mut targets = vec![&mut paid_30];
+        if *day == today {
+            targets.push(&mut paid_today);
+        }
+        for t in targets {
+            t.0 += n;
+            t.1 += m;
+        }
+        for e in [paid_tool.entry(tool.as_str()).or_default(), paid_via.entry(via.as_str()).or_default(), paid_day.entry(day.as_str()).or_default()] {
+            e.0 += n;
+            e.1 += m;
+        }
+    }
+    let usd = |m: u64| (m as f64 / 1e6 * 10_000.0).round() / 10_000.0;
+    let paid_rows = |mp: &HashMap<&str, (u64, u64)>, key: &str| {
+        let mut v: Vec<_> = mp.iter().collect();
+        v.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.0.cmp(a.0)));
+        v.into_iter().map(|(k, (n, m))| json!({ key: k, "calls": n, "usd": usd(*m) })).collect::<Vec<_>>()
+    };
+    let mut paid_daily = paid_rows(&paid_day, "day");
+    paid_daily.sort_by(|a, b| b["day"].as_str().cmp(&a["day"].as_str()));
+    paid_daily.truncate(14);
+    let paid = json!({
+        "last30d": { "calls": paid_30.0, "usd": usd(paid_30.1) },
+        "today": { "calls": paid_today.0, "usd": usd(paid_today.1) },
+        "byVia": paid_rows(&paid_via, "via"),
+        "byTool": paid_rows(&paid_tool, "tool"),
+        "daily": paid_daily,
+        "note": "x402: paid per call with USDC; key: charged to an account balance. Free calls are not counted here.",
+    });
     let row = |name: &str, c: &Count| json!({ "name": name, "calls": c.calls, "errors": c.errors, "avgMs": if c.calls > 0 { c.ms / c.calls } else { 0 } });
     let sorted = |m: &HashMap<&str, Count>| {
         let mut v: Vec<(&&str, &Count)> = m.iter().collect();
@@ -496,6 +633,7 @@ pub fn report() -> Value {
                 "calls": c.calls,
                 "errors": c.errors,
                 "lastTool": c.last_tool,
+                "monitor": is_monitor(&c.user_agent),
                 "firstSeen": chrono::DateTime::from_timestamp(c.first_seen, 0).map(|d| d.to_rfc3339()),
                 "lastSeen": chrono::DateTime::from_timestamp(c.last_seen, 0).map(|d| d.to_rfc3339()),
             })
@@ -508,9 +646,13 @@ pub fn report() -> Value {
     referrals.sort_by(|a, b| b.1.cmp(a.1));
 
     json!({
-        "since": s.since.to_rfc3339(),
+        "window": "last 30 days (UTC), kept across restarts",
         "durable": s.durable,
         "total": { "calls": total.calls, "errors": total.errors, "avgMs": if total.calls > 0 { total.ms / total.calls } else { 0 } },
+        "api": { "calls": api.calls, "errors": api.errors, "callsToday": api_today.calls, "errorsFromMonitorsAllTime": monitor_errors, "note": "Outside callers over REST and MCP; monitors and directory probes call routes without arguments, so many of their calls end in errors." },
+        "webApp": { "calls": web.calls, "errors": web.errors, "note": "The BTB site's own pages asking for data." },
+        "paid": paid,
+        "sinceRestart": since_restart,
         "uniqueCallers": { "allTime": s.callers.len(), "last24h": unique_24h, "keyed": unique_keyed },
         "aiVisibility": {
             "crawlers": crawlers.into_iter().map(|(k, v)| json!({ "bot": k, "hits": v })).collect::<Vec<_>>(),
@@ -541,6 +683,19 @@ mod tests {
         assert_eq!(client_of("Cursor/0.45"), "Cursor");
         assert_eq!(client_of("curl/8.7.1"), "Scripts");
         assert_eq!(client_of(""), "Unknown");
+    }
+
+    #[test]
+    fn paid_calls_show_in_report() {
+        record_paid("price", 0.002, "x402");
+        record_paid("price", 0.002, "x402");
+        record_paid("wallet_overview", 0.05, "key");
+        let r = report();
+        assert!(r["paid"]["today"]["calls"].as_u64().unwrap() >= 3);
+        assert!(r["paid"]["byTool"].as_array().unwrap().iter().any(|t| t["tool"] == "price" && t["calls"].as_u64().unwrap() >= 2));
+        assert!(r["paid"]["byVia"].as_array().unwrap().iter().any(|t| t["via"] == "key"));
+        assert!(is_monitor("x402-observer/1.0 (uptime+trust monitor)"));
+        assert!(!is_monitor("curl/8.7.1"));
     }
 
     #[test]
