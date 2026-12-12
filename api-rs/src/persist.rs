@@ -14,6 +14,15 @@ fn path(name: &str) -> std::path::PathBuf {
 }
 
 pub fn save<T: Serialize>(name: &str, v: &T) {
+    // Serializing and gzipping a big list takes seconds of CPU: hand this worker's other tasks to the rest of the
+    // runtime while it runs, so requests and the health check keep being answered.
+    match tokio::runtime::Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => tokio::task::block_in_place(|| save_now(name, v)),
+        _ => save_now(name, v),
+    }
+}
+
+fn save_now<T: Serialize>(name: &str, v: &T) {
     let Ok(text) = serde_json::to_vec(v) else { return };
     let mut gz = GzEncoder::new(Vec::new(), Compression::default());
     if gz.write_all(&text).is_err() {

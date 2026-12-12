@@ -48,5 +48,5 @@ COPY --from=build /src/target/release/btb-api /usr/local/bin/btb-api
 USER btb
 ENV PORT=8080
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD curl -fsS http://localhost:${PORT}/health || exit 1
+HEALTHCHECK --interval=30s --timeout=15s --start-period=60s --retries=5 CMD curl -fsS http://localhost:${PORT}/health || exit 1
 CMD ["btb-api"]

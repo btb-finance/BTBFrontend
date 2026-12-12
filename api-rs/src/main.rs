@@ -228,7 +228,10 @@ fn unpack_bundle(prefix: &str) {
 fn main() {
     // Before the async runtime starts any threads, so setting variables is safe.
     unpack_env_bundle();
-    tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("runtime").block_on(run());
+    // At least 4 workers even on a 1 vCore host: with a single worker, one heavy background job (pool build, gzip,
+    // compression) blocked every request and the health check, and Docker restarted the container as unhealthy.
+    let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(4);
+    tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build().expect("runtime").block_on(run());
 }
 
 async fn run() {
@@ -1617,8 +1620,10 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
 
 async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {
     let mut a = Map::new();
-    if let Some(w) = q.get("wallet") {
-        a.insert("wallet".into(), json!(w));
+    for k in ["wallet", "id"] {
+        if let Some(v) = q.get(k) {
+            a.insert(k.into(), json!(v));
+        }
     }
     match alerts::list(&a) {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
@@ -1634,8 +1639,12 @@ async fn api_alerts_create(axum::Json(body): axum::Json<Value>) -> Response {
     }
 }
 
-async fn api_alerts_delete(Path(id): Path<String>) -> Response {
-    match alerts::delete(&id) {
+/// DELETE /api/v1/alerts/{id}: needs the alert's manage key (header x-alert-key or ?manageKey=).
+async fn api_alerts_delete(Path(id): Path<String>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(key) = h.get("x-alert-key").and_then(|v| v.to_str().ok()).map(str::to_string).or_else(|| q.get("manageKey").cloned()) else {
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_request", "manageKey is required (header x-alert-key or ?manageKey=).");
+    };
+    match alerts::delete(&id, &key) {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
         Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
     }

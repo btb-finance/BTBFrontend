@@ -32,6 +32,20 @@ pub struct Alert {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_message: Option<String>,
     pub triggered_count: u32,
+    /// Secret returned once by create_alert; needed to delete the alert. Never shown by list_alerts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manage_key: Option<String>,
+}
+
+/// What callers see: no manage key, and only whether a webhook is set (webhook URLs are private).
+fn public(a: &Alert) -> Value {
+    let mut v = serde_json::to_value(a).unwrap_or(Value::Null);
+    if let Some(o) = v.as_object_mut() {
+        o.remove("manage_key");
+        o.remove("webhook_url");
+        o.insert("hasWebhook".into(), json!(a.webhook_url.is_some()));
+    }
+    v
 }
 
 fn store() -> &'static Mutex<Vec<Alert>> {
@@ -43,10 +57,14 @@ fn save(list: &[Alert]) {
     crate::persist::save("alerts", &list.to_vec());
 }
 
-fn new_id() -> String {
-    let mut b = [0u8; 8];
+fn random_hex(prefix: &str, n: usize) -> String {
+    let mut b = vec![0u8; n];
     let _ = getrandom::fill(&mut b);
-    format!("al_{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+    format!("{prefix}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
+}
+
+fn new_id() -> String {
+    random_hex("al_", 8)
 }
 
 pub fn create(a: &Map<String, Value>) -> Result<Value, ToolError> {
@@ -93,35 +111,50 @@ pub fn create(a: &Map<String, Value>) -> Result<Value, ToolError> {
         last_triggered_at: None,
         last_message: None,
         triggered_count: 0,
+        manage_key: Some(random_hex("ak_", 24)),
     };
 
     let mut list = store().lock().unwrap();
     if list.len() >= MAX_ALERTS {
-        list.remove(0);
+        return Err(bad("The alert list is full right now. Try again later."));
     }
     list.push(alert.clone());
     save(&list);
     Ok(json!({
         "created": true,
-        "alert": alert,
+        "alert": public(&alert),
+        "manageKey": alert.manage_key,
+        "manageKeyNote": "Keep this key: it is shown only once and is needed to delete the alert.",
         "note": "Checked every 5 minutes. If webhookUrl is set, a JSON POST { text, alert, triggeredAt } is sent when triggered (works with Discord, Slack, or custom endpoints)."
     }))
 }
 
 pub fn list(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.map(|w| w.trim().to_lowercase());
-    let rows: Vec<Alert> = store()
+    let id = opt_str(a, "id")?;
+    if wallet.is_none() && id.is_none() {
+        return Err(bad("Pass wallet (0x...) or id to list alerts."));
+    }
+    let rows: Vec<Value> = store()
         .lock()
         .unwrap()
         .iter()
         .filter(|al| wallet.as_ref().is_none_or(|w| al.wallet.as_deref() == Some(w.as_str())))
-        .cloned()
+        .filter(|al| id.as_ref().is_none_or(|i| &al.id == i))
+        .map(public)
         .collect();
     Ok(json!({ "count": rows.len(), "alerts": rows }))
 }
 
-pub fn delete(id: &str) -> Result<Value, ToolError> {
+pub fn delete(id: &str, key: &str) -> Result<Value, ToolError> {
     let mut list = store().lock().unwrap();
+    match list.iter().find(|a| a.id == id) {
+        None => return Ok(json!({ "deleted": false, "id": id })),
+        Some(a) if a.manage_key.as_deref() != Some(key) => {
+            return Err(bad("manageKey does not match this alert. Use the key create_alert returned."));
+        }
+        Some(_) => {}
+    }
     let before = list.len();
     list.retain(|a| a.id != id);
     let removed = list.len() < before;
@@ -240,7 +273,8 @@ pub fn dispatch(name: &str, a: &Map<String, Value>, _ctx: &Ctx<'_>) -> Result<Va
         "list_alerts" => list(a),
         "delete_alert" => {
             let id = opt_str(a, "id")?.ok_or_else(|| bad("id is required"))?;
-            delete(&id)
+            let key = opt_str(a, "manageKey")?.ok_or_else(|| bad("manageKey is required (create_alert returned it)"))?;
+            delete(&id, &key)
         }
         _ => Err(bad("unknown alert tool")),
     }
@@ -270,11 +304,12 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         json!({
             "name": "list_alerts",
             "title": "List active price and LP alerts",
-            "description": "List active alerts, optionally filtered by wallet address, including when each last triggered.",
+            "description": "List alerts for a wallet address or one alert id, including when each last triggered and its last message. Webhook URLs and manage keys are never shown.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" }
+                    "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+                    "id": { "type": "string", "description": "One alert id from create_alert." }
                 }
             },
             "annotations": read
@@ -282,11 +317,11 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         json!({
             "name": "delete_alert",
             "title": "Delete an alert",
-            "description": "Remove an alert by its id (from create_alert or list_alerts).",
+            "description": "Remove an alert. Needs its id and the manageKey that create_alert returned.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "id": { "type": "string" } },
-                "required": ["id"]
+                "properties": { "id": { "type": "string" }, "manageKey": { "type": "string", "description": "The secret key create_alert returned." } },
+                "required": ["id", "manageKey"]
             },
             "annotations": write
         }),
