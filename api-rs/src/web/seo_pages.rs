@@ -3,7 +3,7 @@
 //!   GET /use-cases/wallet-portfolio-api  Free Multi-Chain Wallet Portfolio & LP Positions API
 //!   GET /use-cases/liquidity-pool-api    Free DeFi Liquidity Pools, APR & Range Simulation API
 //!   GET /use-cases/token-logo-api        Free Token Catalog, Popular Tokens & Compressed Logo API
-//!   GET /use-cases/defi-mcp-server       DeFi MCP Server (66 Tools) for Claude, Cursor & AI Agents
+//!   GET /use-cases/defi-mcp-server       DeFi MCP Server (68 Tools) for Claude, Cursor & AI Agents
 
 use super::*;
 
@@ -115,7 +115,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
             ("Auto-compound", "2% of LP fees", "Same flat fee — 0% cut of fees"),
             ("Managed vaults", "10% of rewards", "No vault: your own wallet, 0% cut"),
             ("Robinhood Chain", "Not listed", "UP, Giga, Alandale & Uniswap V3 supported"),
-            ("LP simulator & API", "Analytics", "Free simulator + 66-tool REST & MCP API"),
+            ("LP simulator & API", "Analytics", "Free simulator + 68-tool REST & MCP API"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
         auto_cut: Some(("0.01%–0.05% per rebalance + 2% of LP fees (10% in vaults)", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$410/yr on Krystal vs ~$10/yr flat on Base with BTB.")),
@@ -163,7 +163,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
             ("Swaps on rebalance", "Not stated", "Swapless: re-placed one-sided next to price"),
             ("Custody", "HawkFi program wallet", "Your own auto wallet — only you can withdraw"),
             ("EVM chains", "Robinhood Chain", "Base & Robinhood Chain (auto) + Ethereum, BNB, Arbitrum"),
-            ("LP simulator & API", "Analytics", "Free simulator + 66-tool REST & MCP API"),
+            ("LP simulator & API", "Analytics", "Free simulator + 68-tool REST & MCP API"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
         auto_cut: Some(("4% of fees on Robinhood Chain (8% of yield on Solana)", "On a $10,000 position earning $3,000/yr: $120/yr on Robinhood ($240/yr on Solana) with HawkFi vs flat per-rebalance pricing on BTB.")),
@@ -189,7 +189,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
 pub fn render_lp_competitor(slug: &str) -> Option<Response> {
     let c = LP_COMPETITORS.iter().find(|x| x.slug == slug)?;
     let title = format!("Free {} Alternative — BTB Finance", c.name);
-    let desc = format!("Compare BTB Finance vs {} ({}). Free LP simulator, wash-filtered pool discovery, flat-fee auto-rebalance, 66-tool REST & MCP API, and Friday revenue share.", c.name, c.paid_summary);
+    let desc = format!("Compare BTB Finance vs {} ({}). Free LP simulator, wash-filtered pool discovery, flat-fee auto-rebalance, 68-tool REST & MCP API, and Friday revenue share.", c.name, c.paid_summary);
     let canon = format!("/vs/{}", c.slug);
     let mut pg = Page::new(&title, "pools", None);
     pg.desc = Some(&desc);
@@ -211,13 +211,13 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
             { "@type": "Question", "name": format!("How much does {} cost?", c.name),
               "acceptedAnswer": { "@type": "Answer", "text": format!("{} lists {} (checked {}).", c.name, c.paid_summary, c.checked_on) } },
             { "@type": "Question", "name": "Does BTB Finance also offer an API and MCP server?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. All 66 BTB Finance tools (pools, range simulation, wallet portfolios, swaps, 59-chain bridging, alerts) are available over REST (/api/v1/*) and MCP (https://mcp.btb.finance/) with a permanent free tier." } }
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes. All 68 BTB Finance tools (pools, range simulation, wallet portfolios, swaps, 59-chain bridging, alerts) are available over REST (/api/v1/*) and MCP (https://mcp.btb.finance/) with a permanent free tier." } }
         ]
     });
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{faq}</script><div class="seo">
 <h1>{}</h1>
-<p class="lede">{} BTB Finance gives you free LP simulation, wash-filtered pool discovery, direct position management, and a 66-tool REST + MCP API — with $0 subscriptions and Friday revenue sharing.</p>
+<p class="lede">{} BTB Finance gives you free LP simulation, wash-filtered pool discovery, direct position management, and a 68-tool REST + MCP API — with $0 subscriptions and Friday revenue sharing.</p>
 <div class="acts"><a class="btn go" href="/pools">Browse Pools &amp; Simulate Free</a><a class="btn" href="/smart-lps">See Smart LPs</a><a class="btn" href="/developers">API &amp; MCP Docs</a></div>
 
 <h2>{} vs BTB Finance</h2>
@@ -287,7 +287,7 @@ pub async fn vs_hub_page() -> Response {
 <div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
 <div class="card"><b><a href="/vs/coingecko">BTB vs CoinGecko API ($103–$799/mo) &rarr;</a></b><span>No 10k/mo credit cap: free onchain pools, tokens, 2 KB logos, RWAs, wallets, webhooks &amp; 66 MCP tools.</span></div>
 <div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi &amp; veAERO Optimizers &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live and optimize veAERO votes for free.</span></div>
-<div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server (66 Tools) &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
+<div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server (68 Tools) &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
 </div>
 {}
 </div>"#,
@@ -319,7 +319,7 @@ pub async fn vs_coingecko_page() -> Response {
 <tr><td><b>Wallet balances, LP positions &amp; P&amp;L</b></td><td>Paid plans</td><td class="hi">Free (40+ EVM chains + Solana, smart on-chain caching)</td></tr>
 <tr><td><b>Webhook alerts</b></td><td>$103/mo (1 webhook) · $399/mo (5 webhooks)</td><td class="hi">Free (<code>POST /api/v1/alerts</code>)</td></tr>
 <tr><td><b>Swaps, lending &amp; 59-chain bridge</b></td><td>Not offered</td><td class="hi">Free unsigned tx builders + dry-run simulation</td></tr>
-<tr><td><b>AI MCP Server</b></td><td>Not offered</td><td class="hi">Free 66-tool stateless MCP (2026-07-28 spec)</td></tr>
+<tr><td><b>AI MCP Server</b></td><td>Not offered</td><td class="hi">Free 68-tool stateless MCP (2026-07-28 spec)</td></tr>
 <tr><td><b>Where CoinGecko wins</b></td><td>Multi-year OHLCV (since 2013), CEX/derivatives, NFTs, WebSockets</td><td class="hi">Focused on live onchain DeFi, pools, wallets &amp; execution</td></tr>
 </tbody>
 </table></div>
@@ -396,7 +396,7 @@ pub async fn alternatives_page() -> Response {
 <tr><td><b>Liquidity pools &amp; fee APR</b></td><td class="hi">Yes (wash-filtered, ±5% range sim)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
 <tr><td><b>Token list &amp; compressed logos</b></td><td class="hi">Yes (liquidity-ranked + 1–5 KB WebP/JPEG proxy)</td><td>Raw URLs</td><td>Raw URLs</td><td>Raw URLs</td><td>No</td></tr>
 <tr><td><b>Swaps &amp; 59-chain bridge builders</b></td><td class="hi">Yes (KyberSwap, Jupiter, 59-chain LI.FI)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
-<tr><td><b>MCP Server (AI agents)</b></td><td class="hi">Yes (66 tools, prompts, resources, 2026-07-28 spec)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+<tr><td><b>MCP Server (AI agents)</b></td><td class="hi">Yes (68 tools, prompts, resources, 2026-07-28 spec)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
 </tbody>
 </table></div>
 
@@ -510,8 +510,8 @@ curl -I "https://mcp.btb.finance/logo/token/8453/0x833589fcd6edb6e08f4c7c32d4f71
 
 /// `GET /use-cases/defi-mcp-server`
 pub async fn defi_mcp_server_page() -> Response {
-    let mut pg = Page::new("DeFi MCP Server (66 Tools) for Claude, Cursor & AI Agents", "developers", None);
-    pg.desc = Some("Stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) server for DeFi: 66 tools, structuredContent, 5 prompts, 5 live resources, dry-run transaction builders, and QR sign links.");
+    let mut pg = Page::new("DeFi MCP Server (68 Tools) for Claude, Cursor & AI Agents", "developers", None);
+    pg.desc = Some("Stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) server for DeFi: 68 tools, structuredContent, 5 prompts, 5 live resources, dry-run transaction builders, and QR sign links.");
     pg.canonical = Some("/use-cases/defi-mcp-server");
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and 59-chain LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all 66 DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">

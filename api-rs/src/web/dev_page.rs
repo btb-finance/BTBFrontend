@@ -1,5 +1,5 @@
 //! `/developers`, `/api/docs`, and `/openapi.json`: interactive Swagger UI OpenAPI reference matching `api.psxlens.com/docs`,
-//! auto-generated from all 66 BTB Finance MCP/REST tools so it never drifts out of date.
+//! auto-generated from all 68 BTB Finance MCP/REST tools so it never drifts out of date.
 
 use super::*;
 use std::collections::HashMap;
@@ -73,7 +73,7 @@ fn params_from_schema(path: &str, schema: &Value, renames: &[(&str, &str)]) -> V
     out
 }
 
-/// `GET /openapi.json`: OpenAPI 3.0.3 spec generated live from all 66 BTB Finance REST + MCP tools.
+/// `GET /openapi.json`: OpenAPI 3.0.3 spec generated live from all 68 BTB Finance REST + MCP tools.
 pub async fn openapi_json(h: HeaderMap) -> Response {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
@@ -222,7 +222,7 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
     paths.insert("/api/v1/tools".into(), json!({
         "get": {
             "operationId": "list_all_tools",
-            "summary": "Machine-readable catalog of all 66 MCP + REST tools",
+            "summary": "Machine-readable catalog of all 68 MCP + REST tools",
             "tags": ["Tools"],
             "responses": { "200": { "description": "JSON tool catalog" } }
         }
