@@ -57,6 +57,7 @@ mod stats;
 mod walletcache;
 mod x402;
 mod security;
+mod intel;
 mod accounts;
 mod backup;
 mod web;
@@ -130,6 +131,14 @@ fn ttl_public_read(tool: &str) -> bool {
             | "trending_pools"
             | "top_gainers"
             | "new_pools"
+            | "perp_markets"
+            | "prediction_markets"
+            | "protocol_tvl"
+            | "stablecoin_flows"
+            | "defi_hacks"
+            | "gas_prices"
+            | "resolve_name"
+            | "market_sentiment"
     )
 }
 
@@ -895,6 +904,15 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools/compare", "compare_pools", &[]);
     let r = route_tool!(r, "/api/v1/safe/{chain}/{address}", "safe_audit", &[]);
     let r = route_tool!(r, "/api/v1/wallet/approvals/{chain}/{wallet}", "wallet_approvals", &[]);
+    let r = route_tool!(r, "/api/v1/perps", "perp_markets", &[]);
+    let r = route_tool!(r, "/api/v1/perps/positions/{wallet}", "perp_positions", &[]);
+    let r = route_tool!(r, "/api/v1/predictions", "prediction_markets", &[]);
+    let r = route_tool!(r, "/api/v1/protocols/tvl", "protocol_tvl", &[]);
+    let r = route_tool!(r, "/api/v1/stablecoins", "stablecoin_flows", &[]);
+    let r = route_tool!(r, "/api/v1/hacks", "defi_hacks", &[]);
+    let r = route_tool!(r, "/api/v1/gas", "gas_prices", &[]);
+    let r = route_tool!(r, "/api/v1/resolve/{name}", "resolve_name", &[]);
+    let r = route_tool!(r, "/api/v1/sentiment", "market_sentiment", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}", "pool_details", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/earnings", "estimate_lp_earnings", &[]);
     let r = route_tool!(r, "/api/v1/pools/{chain}/{pool}/link", "add_liquidity_link", &[]);
