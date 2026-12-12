@@ -108,8 +108,9 @@ fn pkt_day(ts: &str) -> Option<String> {
 // Cached indexes over the two big tables (rebuilt when the row count changes or after a short while)
 // ---------------------------------------------------------------------------
 
+/// Each session's closes, kept as plain numbers (symbol, close, volume), not JSON documents.
 struct BarsByDate {
-    by_date: HashMap<String, Vec<Arc<Value>>>,
+    by_date: HashMap<String, Vec<WrapBar>>,
 }
 
 /// The latest reading per index, and the last KSE-100 reading of each PKT day.
@@ -141,11 +142,9 @@ static INDEX_SLOT: Slot<IndexView> = Mutex::new(None);
 
 fn bars_by_date() -> Arc<BarsByDate> {
     cached(&BARS_SLOT, "daily_prices", Duration::from_secs(120), || {
-        let mut by_date: HashMap<String, Vec<Arc<Value>>> = HashMap::new();
-        for b in store::all("daily_prices") {
-            if let Some(d) = text(&b, "trade_date") {
-                by_date.entry(d.to_string()).or_default().push(b.clone());
-            }
+        let mut by_date: HashMap<String, Vec<WrapBar>> = HashMap::new();
+        for (date, symbol, close, volume) in store::session_closes() {
+            by_date.entry(date).or_default().push(WrapBar { symbol, close, volume });
         }
         BarsByDate { by_date }
     })
@@ -573,9 +572,9 @@ fn wrap_for(date: &str) -> Res {
     }
     let view = index_view();
     let kse = view.kse_by_day.get(date).and_then(|k| num(k, "value").map(|v| WrapIndex { value: v, change: num(k, "change") }));
-    let to_bar = |b: &Arc<Value>| WrapBar { symbol: text(b, "symbol").unwrap_or("").to_string(), close: num(b, "close").unwrap_or(0.0), volume: num(b, "volume") };
-    let bars: Vec<WrapBar> = bars.iter().map(to_bar).collect();
-    let prev: Vec<WrapBar> = previous_bars.iter().map(to_bar).collect();
+    let copy = |b: &WrapBar| WrapBar { symbol: b.symbol.clone(), close: b.close, volume: b.volume };
+    let bars: Vec<WrapBar> = bars.iter().map(copy).collect();
+    let prev: Vec<WrapBar> = previous_bars.iter().map(copy).collect();
     let mut wrap = explain::build_wrap(date, &previous_date, &bars, &prev, &meta, kse.as_ref());
     let next = next_trading_day(date);
     if let Some(m) = wrap.as_object_mut() {

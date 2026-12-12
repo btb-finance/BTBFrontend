@@ -328,6 +328,19 @@ pub fn count(table: &str) -> usize {
 }
 
 /// A daily bar's (date, close, volume) for a symbol, oldest first, without building JSON (hot paths).
+/// Every bar as (date, symbol, close, volume), straight from the compact bars: no JSON document is made, so reading all
+/// ~650K bars costs tens of MB, not the ~1 GB that turning each into a document took. A missing close reads as 0.
+pub fn session_closes() -> Vec<(String, String, f64, Option<f64>)> {
+    let st = STORE.read().unwrap();
+    st.bars
+        .iter()
+        .map(|(k, b)| {
+            let (sym, date) = k.split_once('|').unwrap_or((k.as_str(), ""));
+            (date.to_string(), sym.to_string(), if b.c.is_nan() { 0.0 } else { b.c }, (!b.v.is_nan()).then_some(b.v))
+        })
+        .collect()
+}
+
 pub fn closes(symbol: &str) -> Vec<(String, f64, Option<f64>)> {
     let st = STORE.read().unwrap();
     let p = format!("{symbol}|");
@@ -456,5 +469,22 @@ mod tests {
         let bars = prefix("daily_prices", "AAA|");
         assert_eq!(bars.len(), 2);
         assert_eq!(bars[0]["close"], 1);
+    }
+}
+
+#[cfg(test)]
+mod session_closes_test {
+    /// The compact read gives the same symbol, close and volume as the JSON documents, with a null close as 0.
+    #[tokio::test]
+    async fn same_as_documents() {
+        super::put("daily_prices", vec![
+            serde_json::json!({"symbol": "TSTA", "trade_date": "2026-12-10", "open": 1, "high": 2, "low": 1, "close": 1.5, "volume": 100}),
+            serde_json::json!({"symbol": "TSTA", "trade_date": "2026-12-11", "close": null, "volume": null}),
+        ])
+        .await;
+        let rows: Vec<_> = super::session_closes().into_iter().filter(|r| r.1 == "TSTA").collect();
+        assert_eq!(rows, vec![("2026-12-10".to_string(), "TSTA".to_string(), 1.5, Some(100.0)), ("2026-12-11".to_string(), "TSTA".to_string(), 0.0, None)]);
+        let doc = super::get("daily_prices", "TSTA|2026-12-10").unwrap();
+        assert_eq!((doc["close"].as_f64(), doc["volume"].as_f64()), (Some(1.5), Some(100.0)));
     }
 }
