@@ -44,6 +44,12 @@ pub fn price(tool: &str) -> f64 {
     PRICES.iter().find(|(t, _)| *t == tool).map(|(_, p)| *p).unwrap_or(DEFAULT_PRICE)
 }
 
+/// Tools offered at the always-paid route `/api/x402/{tool}` (for x402 marketplaces such as x402scan). Builders and
+/// sign_status are free everywhere; alert tools need the signed session. The free `/api/v1` routes are unchanged.
+pub fn paid_listed(tool: &str) -> bool {
+    price(tool) > 0.0 && !matches!(tool, "create_alert" | "delete_alert" | "list_alerts") && crate::tools::has(tool)
+}
+
 fn facilitator() -> String {
     std::env::var("X402_FACILITATOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "https://facilitator.payai.network".into()).trim_end_matches('/').to_string()
 }
@@ -72,9 +78,80 @@ pub async fn requirements(http: &reqwest::Client, tool: &str, url: &str) -> Valu
     }
     json!({
         "x402Version": 2,
-        "resource": { "url": url, "description": format!("BTB Data: {tool}, one call"), "mimeType": "application/json", "serviceName": "BTB Finance" },
+        "resource": {
+            "url": url, "description": format!("BTB Data: {tool}, one call"), "mimeType": "application/json", "serviceName": "BTB Finance",
+            "tags": ["defi", "crypto", "liquidity", "wallets", "yields"], "iconUrl": "https://mcp.btb.finance/logo-512.png"
+        },
         "accepts": accepts,
+        "extensions": { "bazaar": bazaar(tool) },
     })
+}
+
+/// The x402 `bazaar` discovery extension for one tool (POST with a JSON body), so facilitators that catalog paid
+/// resources (CDP, PayAI and others) list it after a settled payment. The body example comes from the tool's schema.
+fn bazaar(tool: &str) -> Value {
+    static EXAMPLES: LazyLock<std::collections::HashMap<String, Value>> = LazyLock::new(|| {
+        crate::tools::definitions().iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), example_body(&d["inputSchema"])))).collect()
+    });
+    let body = EXAMPLES.get(tool).cloned().unwrap_or_else(|| json!({}));
+    json!({
+        "info": {
+            "input": { "type": "http", "method": "POST", "bodyType": "json", "body": body },
+            "output": { "type": "json", "example": { "note": "The tool's JSON answer, the same as the MCP tool returns." } }
+        },
+        "schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+                "input": {
+                    "type": "object",
+                    "properties": {
+                        "type": { "type": "string", "const": "http" },
+                        "method": { "type": "string", "enum": ["POST", "PUT", "PATCH"] },
+                        "bodyType": { "type": "string", "enum": ["json", "form-data", "text"] },
+                        "body": { "type": "object" },
+                        "queryParams": { "type": "object", "additionalProperties": { "type": "string" } },
+                        "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+                    },
+                    "required": ["type", "method", "bodyType", "body"],
+                    "additionalProperties": false
+                },
+                "output": {
+                    "type": "object",
+                    "properties": { "type": { "type": "string" }, "example": { "type": "object" } },
+                    "required": ["type"]
+                }
+            },
+            "required": ["input"]
+        }
+    })
+}
+
+/// An example JSON body from a tool's input schema: the required arguments, each from its default, first enum value,
+/// or a plain sample for its type (chain arguments get "base").
+fn example_body(schema: &Value) -> Value {
+    let mut out = serde_json::Map::new();
+    let props = schema["properties"].as_object();
+    for name in schema["required"].as_array().into_iter().flatten().filter_map(|n| n.as_str()) {
+        let p = props.and_then(|m| m.get(name)).cloned().unwrap_or(Value::Null);
+        let v = if let Some(d) = p.get("default") {
+            d.clone()
+        } else if let Some(e) = p["enum"].as_array().and_then(|e| e.first()) {
+            e.clone()
+        } else if name == "chain" {
+            json!("base")
+        } else {
+            match p["type"].as_str() {
+                Some("number") | Some("integer") => json!(1),
+                Some("boolean") => json!(true),
+                Some("array") => json!([]),
+                Some("object") => json!({}),
+                _ => json!("example"),
+            }
+        };
+        out.insert(name.to_string(), v);
+    }
+    Value::Object(out)
 }
 
 fn b64(v: &Value) -> String {

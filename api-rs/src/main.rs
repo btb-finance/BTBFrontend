@@ -905,7 +905,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
         .route("/api/v1/alerts", get(api_alerts_list).post(api_alerts_create))
         .route("/api/v1/alerts/{id}", axum::routing::delete(api_alerts_delete))
         .route("/api/v1/tools", get(api_tools_list))
-        .route("/api/v1/tools/{name}", get(api_tool_get).post(api_tool_post));
+        .route("/api/v1/tools/{name}", get(api_tool_get).post(api_tool_post))
+        .route("/api/x402/{name}", get(x402_tool_get).post(x402_tool_post));
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
@@ -1537,6 +1538,41 @@ async fn api_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q
     }
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, Some(body), h, m, u)).await
+}
+
+async fn x402_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, u: axum::http::Uri) -> Response {
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, x402_tool(app, name, q, None, h, u)).await
+}
+
+async fn x402_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, u: axum::http::Uri, body: Bytes) -> Response {
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, x402_tool(app, name, q, Some(body), h, u)).await
+}
+
+/// `/api/x402/{tool}`: the same tool as `/api/v1`, but every call is paid with x402 (no rate limit, no key). A call
+/// without a payment gets 402 before its arguments are read, as x402 marketplaces probe. Free use stays at /api/v1.
+async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Option<Bytes>, h: HeaderMap, u: axum::http::Uri) -> Response {
+    if !x402::paid_listed(&name) {
+        return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("No paid route for \"{name}\". GET /api/v1/pricing lists the paid tools; builders are free at /api/v1."));
+    }
+    let url = format!("{}{}", base_url(&h), u.path());
+    let Some(payment) = x402::payment_of(&h) else {
+        return x402::payment_required(&app.http, &name, &url, "This route is paid per call with x402 (USDC on Base, Polygon, Arbitrum or Solana). The same data is free at /api/v1 within rate limits.").await;
+    };
+    let verified = match x402::verify(&app.http, &name, &url, &payment).await {
+        Ok(v) => v,
+        Err(e) => return x402::payment_required(&app.http, &name, &url, &e).await,
+    };
+    let meta = req_meta(&h, "x402", None);
+    let mut r = rest_inner(app.clone(), &name, &[], HashMap::new(), q, body, &meta).await;
+    if r.status().is_success() {
+        match x402::settle(&app.http, &verified).await {
+            Ok(s) => x402::attach_settlement(&mut r, &s),
+            Err(e) => return x402::payment_required(&app.http, &name, &url, &e).await,
+        }
+    }
+    r
 }
 
 async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {

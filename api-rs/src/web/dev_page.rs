@@ -245,12 +245,40 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         }
     }));
 
+    // Always-paid x402 routes (x402scan and other marketplaces list these). The /api/v1 routes above stay free.
+    let mut paid: Vec<(&String, &Value)> = defs.iter().filter(|(n, _)| crate::x402::paid_listed(n)).collect();
+    paid.sort_by(|a, b| a.0.cmp(b.0));
+    for (tool, def) in paid {
+        let summary = def["title"].as_str().unwrap_or(tool);
+        let schema = def["inputSchema"].clone();
+        let schema = if schema.is_object() { schema } else { json!({ "type": "object", "properties": {} }) };
+        paths.insert(format!("/api/x402/{tool}"), json!({
+            "post": {
+                "operationId": format!("x402_{tool}"),
+                "summary": format!("{summary} (paid per call, x402)"),
+                "description": def["description"].as_str().unwrap_or(""),
+                "tags": ["Paid per call (x402)"],
+                "x-payment-info": {
+                    "price": { "mode": "fixed", "currency": "USD", "amount": format!("{:.6}", crate::x402::price(tool)) },
+                    "protocols": [{ "x402": {} }]
+                },
+                "requestBody": { "required": true, "content": { "application/json": { "schema": schema } } },
+                "responses": {
+                    "200": { "description": "The tool's JSON answer", "content": { "application/json": { "schema": { "type": "object" } } } },
+                    "402": { "description": "Payment Required" }
+                }
+            }
+        }));
+    }
+
     let spec = json!({
         "openapi": "3.0.3",
         "info": {
             "title": "BTB Finance API",
             "version": "1.0.0",
-            "description": "Live multi-chain DeFi data, compressed logos, swaps, 59-chain LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders. Every tool is available both over MCP (POST /) and REST (/api/v1/*). Anonymous calls are free up to 20/min; free API keys from /account allow 120/min."
+            "description": "Live multi-chain DeFi data, compressed logos, swaps, 59-chain LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders. Every tool is available both over MCP (POST /) and REST (/api/v1/*). Anonymous calls are free up to 20/min; free API keys from /account allow 120/min.",
+            "x-guidance": "Paid routes: POST /api/x402/{tool} with the tool's arguments as a JSON body, paying each call with x402 (USDC on Base, Polygon, Arbitrum or Solana; no account, no rate limit). Start with top_pools or search_pools for liquidity pools with A to E risk grades, wallet_overview or wallet_portfolio for a wallet, compare_yield and lending_rates for yields, token_safety for a token. The same tools are free at /api/v1 within rate limits, and transaction builders (build_*) are free there.",
+            "contact": { "name": "BTB Finance", "email": "hello@btb.finance", "url": "https://btb.finance" }
         },
         "servers": [{ "url": base, "description": "this host" }],
         "components": {

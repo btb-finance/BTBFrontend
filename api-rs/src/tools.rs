@@ -302,6 +302,13 @@ fn build_definitions() -> Vec<Value> {
         }),
     ];
     list.extend(more);
+    // The Claude directory asks for annotations.title (a human name for the listing): copy each tool's title there.
+    for d in &mut list {
+        let title = d["title"].as_str().map(String::from).or_else(|| d["name"].as_str().map(String::from));
+        if let (Some(t), Some(a)) = (title, d.get_mut("annotations").and_then(|a| a.as_object_mut())) {
+            a.entry("title").or_insert(json!(t));
+        }
+    }
     list
 }
 
