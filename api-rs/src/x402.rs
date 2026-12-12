@@ -270,6 +270,26 @@ pub fn discovery_manifest(base: &str, routes: &[(&str, &str)], tool_descs: &std:
         })
         .collect();
 
+    // Paid-per-call routes: these answer 402 on the first request (no free tier).
+    let mut paid: Vec<&String> = tool_descs.keys().filter(|t| paid_listed(t)).collect();
+    paid.sort();
+    let mut resources = resources;
+    resources.extend(paid.into_iter().map(|tool| {
+        let usd = price(tool);
+        json!({
+            "resource": format!("{base}/api/x402/{tool}"),
+            "path": format!("/api/x402/{tool}"),
+            "methods": ["POST"],
+            "tool": tool,
+            "description": tool_descs.get(tool).map(String::as_str).unwrap_or("BTB Finance DeFi API tool"),
+            "mimeType": "application/json",
+            "discoverable": true,
+            "priceUsd": usd,
+            "maxAmountRequired": ((usd * 1_000_000.0).round() as u64).to_string(),
+            "freeTierIncluded": false,
+        })
+    }));
+
     json!({
         "x402Version": 2,
         "name": "BTB Finance",
