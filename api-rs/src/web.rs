@@ -1247,9 +1247,9 @@ impl<'a> Page<'a> {
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let build = build_id();
         let extra = self.extra_js.map(|j| format!("<script data-page>{}{j}</script>", swap_page::RUN_JS)).unwrap_or_default();
-        let desc = self.desc.unwrap_or("Free multi-chain DeFi API & 68-tool MCP server (alternative to DeBank, Moralis & Zerion): wallet portfolios, LP positions & P&L, liquidity pools, compressed 2 KB token logos, swaps, 59-chain bridge, and unsigned transaction builders.");
+        let desc = self.desc.unwrap_or("Free multi-chain DeFi API & MCP server (alternative to DeBank, Moralis & Zerion): wallet portfolios, LP positions & P&L, liquidity pools, compressed 2 KB token logos, swaps, 59-chain bridge, and unsigned transaction builders.");
         let canon = self.canonical.map(|p| format!(r#"<link rel="canonical" href="https://btb.finance{p}">"#)).unwrap_or_default();
-        let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and 68-tool MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, 59-chain LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance"}}</script>"#;
+        let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, 59-chain LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance"}}</script>"#;
         format!(
             r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt">{ld_json}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript><link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}"><style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb" id="hsbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="search" hidden><input id="hsq" type="search" placeholder="Search pools and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><div class="hsr" id="hsr" hidden></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><aside class="drp" role="dialog" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></aside></div>{tabbar}<script src="/assets/app/{build}/site.js"></script>{extra}</body></html>"#,
             esc(self.title),
@@ -1875,7 +1875,7 @@ async fn build_home(app: &App, base: &str) -> String {
     // 5. Integration (AI MCP + App REST side-by-side)
     let mcp_cfg = format!("{{\n  \"mcpServers\": {{\n    \"btb-finance\": {{\n      \"url\": \"{base}\"\n    }}\n  }}\n}}");
     let rest_cfg = format!(
-        "# 1. Multi-chain wallet net worth, LPs & loans\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'\n\n# 2. Highest-fee pools on Base\ncurl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'\n\n# 3. Call any of the {ntools} tools over JSON\ncurl -s '{base}/api/v1/dexes'"
+        "# 1. Multi-chain wallet net worth, LPs & loans\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045'\n\n# 2. Highest-fee pools on Base\ncurl -s '{base}/api/v1/pools?chain=base&sortBy=fees&limit=5'\n\n# 3. Call any tool over JSON\ncurl -s '{base}/api/v1/dexes'"
     );
     body.push_str(&format!(
         r#"<section id="setup"><div class="hm-head"><h2>One click for your AI. Three lines for your app.</h2><p>Use MCP in Claude, ChatGPT, or Cursor, or call plain REST endpoints from any language.</p></div>
@@ -1907,7 +1907,7 @@ async fn build_home(app: &App, base: &str) -> String {
         matrix.push_str(&format!(r#"<div class="hm-mcard"><h3>{}</h3><p>{}</p><div class="hm-mchips">{chips}</div></div>"#, esc(title), esc(desc)));
     }
     body.push_str(&format!(
-        r#"<section><div class="hm-head"><h2>{ntools} tools across DeFi.</h2><p>Click any tool below to test it in your browser.</p></div><div class="hm-matrix">{matrix}</div></section>"#
+        r#"<section><div class="hm-head"><h2>Tools across DeFi.</h2><p>Click any tool below to test it in your browser.</p></div><div class="hm-matrix">{matrix}</div></section>"#
     ));
 
     // 7. 2-Column FAQ Grid
@@ -1976,7 +1976,7 @@ async fn data(State(app): State<App>, h: HeaderMap) -> Response {
     let base = crate::base_url(&h);
     let (claude, _, _) = install_links(&base);
     let cat = crate::rest_catalog(&base);
-    let (pools, chains, protocols, rwa, markets, ntools) = coverage(&app).await;
+    let (pools, chains, protocols, rwa, markets, _) = coverage(&app).await;
     let route_of: HashMap<String, String> = cat["routes"]
         .as_array()
         .into_iter()
@@ -2004,7 +2004,7 @@ async fn data(State(app): State<App>, h: HeaderMap) -> Response {
         r#"<div class="dt-wrap">
 <section class="dt-hero">
 <h1>DeFi datasets</h1>
-<p>Every dataset below is available over REST JSON and MCP — {ntools} tools covering pools, wallets, yields, borrowing, RWAs, and token checks.</p>
+<p>Every dataset below is available over REST JSON and MCP, with tools covering pools, wallets, yields, borrowing, RWAs, and token checks.</p>
 <div class="hm-ctas"><a class="btn go" href="/try">Try in playground</a><a class="btn" href="/account">Get API key</a><a class="btn" href="/pricing">Pricing</a><a class="btn" href="/api/v1">Raw JSON</a></div>
 </section>
 <section class="dt-stats" aria-label="Live dataset counts">
@@ -2740,7 +2740,7 @@ async fn account(h: HeaderMap) -> Response {
 <div id="in" hidden>
 <div class="ac-head">
 <div><h1>Account &amp; Developer Console</h1></div>
-<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><a class="btn" href="/developers" style="height:34px;font-size:13px">API Reference (68 tools)</a><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
+<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><a class="btn" href="/developers" style="height:34px;font-size:13px">API Reference</a><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
 </div>
 
 <section class="ac-kpis">
@@ -2796,7 +2796,7 @@ async fn account(h: HeaderMap) -> Response {
 </div>
 </div>
 
-<div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/developers" style="font-size:12.5px">All 66 endpoints &rarr;</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
+<div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/developers" style="font-size:12.5px">All endpoints &rarr;</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
 
 <div class="ac-card"><div class="ac-chead"><h2>LP P&amp;L &amp; USDC top-ups</h2><a href="/portfolio" style="font-size:12.5px">Portfolio &rarr;</a></div>
 <div class="ac-cbody">

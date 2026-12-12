@@ -1130,7 +1130,7 @@ async fn ai_catalog_json(h: HeaderMap) -> Response {
     let base = base_url(&h);
     json_response(StatusCode::OK, &json!({
         "name": "BTB Finance",
-        "description": "Free multi-chain DeFi API & 68-tool MCP server (DeBank, Moralis & Zerion alternative).",
+        "description": "Free multi-chain DeFi API & MCP server (DeBank, Moralis & Zerion alternative).",
         "mcp": format!("{base}/.well-known/mcp.json"),
         "openapi": format!("{base}/openapi.json"),
         "llms": format!("{base}/llms.txt"),
@@ -1167,7 +1167,7 @@ async fn a2a_agent_card(h: HeaderMap) -> Response {
     let base = base_url(&h);
     let body = Bytes::from(serde_json::to_vec(&json!({
         "name": "BTB Finance",
-        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, yields, RWAs, and dry-run unsigned transaction builders across 50+ EVM chains and Solana (68 tools via MCP, REST, and x402).",
+        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, yields, RWAs, and dry-run unsigned transaction builders across 50+ EVM chains and Solana (tools via MCP, REST, and x402).",
         "url": format!("{base}/"),
         "version": "1.2.0",
         "documentationUrl": format!("{base}/developers"),
@@ -1223,7 +1223,7 @@ async fn mcp_registry_server_json(h: HeaderMap) -> Response {
     json_response(StatusCode::OK, &json!({
         "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
         "name": "finance.btb/defi",
-        "description": "Free multi-chain DeFi API & 68-tool MCP server: wallet portfolios, LP positions & P&L, wash-filtered pools, 2 KB token logos, swaps, 59-chain LI.FI bridge, lending, RWA, alerts, and dry-run tx builders.",
+        "description": "Free multi-chain DeFi API & MCP server: wallet portfolios, LP positions & P&L, wash-filtered pools, 2 KB token logos, swaps, 59-chain LI.FI bridge, lending, RWA, alerts, and dry-run tx builders.",
         "version": "1.1.0",
         "websiteUrl": "https://btb.finance",
         "remotes": [

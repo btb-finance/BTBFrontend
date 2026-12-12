@@ -199,12 +199,12 @@ pub async fn robots() -> Response {
     text(body, "text/plain; charset=utf-8")
 }
 
-/// `GET /llms-full.txt`: complete markdown reference of all 66 BTB Finance MCP + REST tools for AI crawlers.
+/// `GET /llms-full.txt`: complete markdown reference of all BTB Finance MCP + REST tools for AI crawlers.
 pub async fn llms_full() -> Response {
     let defs = crate::tools::definitions();
     let mut out = String::from(
         "# BTB Finance — Full API & MCP Reference (llms-full.txt)\n\n\
-         > Free multi-chain DeFi REST API & 66-tool MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://mcp.btb.finance/account (no credit card or subscription).\n\n\
+         > Free multi-chain DeFi REST API & MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://mcp.btb.finance/account (no credit card or subscription).\n\n\
          - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://mcp.btb.finance/\n\
          - REST base: https://mcp.btb.finance/api/v1\n\
          - OpenAPI 3.0.3 spec: https://mcp.btb.finance/openapi.json\n\

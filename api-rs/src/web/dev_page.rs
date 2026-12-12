@@ -1,5 +1,5 @@
 //! `/developers`, `/api/docs`, and `/openapi.json`: interactive Swagger UI OpenAPI reference matching `api.psxlens.com/docs`,
-//! auto-generated from all 68 BTB Finance MCP/REST tools so it never drifts out of date.
+//! auto-generated from all BTB Finance MCP/REST tools so it never drifts out of date.
 
 use super::*;
 use std::collections::HashMap;
@@ -73,7 +73,7 @@ fn params_from_schema(path: &str, schema: &Value, renames: &[(&str, &str)]) -> V
     out
 }
 
-/// `GET /openapi.json`: OpenAPI 3.0.3 spec generated live from all 68 BTB Finance REST + MCP tools.
+/// `GET /openapi.json`: OpenAPI 3.0.3 spec generated live from all BTB Finance REST + MCP tools.
 pub async fn openapi_json(h: HeaderMap) -> Response {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
@@ -222,7 +222,7 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
     paths.insert("/api/v1/tools".into(), json!({
         "get": {
             "operationId": "list_all_tools",
-            "summary": "Machine-readable catalog of all 68 MCP + REST tools",
+            "summary": "Machine-readable catalog of all MCP + REST tools",
             "tags": ["Tools"],
             "responses": { "200": { "description": "JSON tool catalog" } }
         }
@@ -306,7 +306,6 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
 /// `GET /developers` and `GET /api/docs`: interactive Swagger UI over `/openapi.json`, matching `api.psxlens.com/docs`.
 pub async fn developers_page(h: HeaderMap) -> Response {
     let base = crate::base_url(&h);
-    let ntools = crate::tools::definitions().len();
     let html = format!(
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -324,7 +323,7 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 <body>
 <div class="top">
 <h1>BTB Finance API reference</h1>
-<p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get all {ntools} typed tools — or call any of them over REST below.</p>
+<p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get every typed tool — or call any of them over REST below.</p>
 <p class="nav"><a href="/">Home</a> · <a href="/account">API Keys &amp; Usage</a> · <a href="/try">Playground</a> · <a href="/pricing">Pricing</a> · <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">Raw spec</a></p>
 <p class="nav">Listed on: <a href="https://glama.ai/mcp/connectors/io.github.btb-finance/defi">Glama</a> · <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.btb-finance/defi">Official MCP Registry</a> · <a href="https://github.com/btb-finance/BTBFrontend">GitHub</a></p>
 </div>

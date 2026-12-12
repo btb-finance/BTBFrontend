@@ -133,7 +133,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
          - **Canonical URL:** {base}{path}\n\
          - **Live coverage:** {pools} wash-filtered liquidity pools across {chains} chains, {protocols} protocols, {markets} lending/vault/staking markets, {rwa_n} RWA tokens, and {ntools} live REST + MCP tools.\n\
          - **Pricing:** $0/month. Free anonymous tier (20 req/min). Free API key at `{base}/account` (120 req/min, no monthly call cap, no credit card, commercial use allowed). Optional x402 USDC overflow.\n\
-         - **MCP Server URL (Streamable HTTP):** `{base}/` (specs `2025-11-25` & `2026-07-28`, `server/discover`, `structuredContent`, 66 tools, 5 prompts, 5 live resources).\n\
+         - **MCP Server URL (Streamable HTTP):** `{base}/` (specs `2025-11-25` & `2026-07-28`, `server/discover`, `structuredContent`, tools, 5 prompts, 5 live resources).\n\
          - **OpenAPI / Swagger UI:** `{base}/developers` (`{base}/openapi.json`)\n\
          - **Full LLM index:** `{base}/llms-full.txt`\n\n"
     );
@@ -202,7 +202,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
             "## BTB Finance Developer API & MCP Reference\n\
              - **Interactive Swagger UI:** `{base}/developers`\n\
              - **OpenAPI 3.0.3 Spec:** `{base}/openapi.json`\n\
-             - **All 66 tools (universal REST):** `GET {base}/api/v1/tools` and `GET/POST {base}/api/v1/tools/{{tool_name}}`\n\
+             - **All tools (universal REST):** `GET {base}/api/v1/tools` and `GET/POST {base}/api/v1/tools/{{tool_name}}`\n\
              - **MCP Server:** `POST {base}/` (Streamable HTTP, stateless, `server/discover`, `structuredContent`)\n\
              - **Rate limits & pricing:**\n\
                - Anonymous: **20 req/min** ($0)\n\
@@ -222,12 +222,12 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              |---|---|---|---|\n\
              | **DeBank API** | $200–$2,500+/mo (usage units) | **$0** (120 req/min free key) | Free multi-chain wallet portfolio, LP positions, P&L & lending |\n\
              | **CoinGecko API** | $29–$799/mo (10k/mo free cap) | **$0** (no monthly cap) | Live wash-filtered DEX pools, 1–5 KB logos, RWA pools, wallet P&L, MCP |\n\
-             | **Moralis / Zerion / Alchemy** | $49–$499/mo | **$0** (120 req/min free key) | Unified DeFi data + unsigned dry-run tx builders + 66 MCP tools |\n\
+             | **Moralis / Zerion / Alchemy** | $49–$499/mo | **$0** (120 req/min free key) | Unified DeFi data + unsigned dry-run tx builders + MCP tools |\n\
              | **Metrix Finance** | $50/mo or $500–$800/yr | **$0 forever** | Free unlimited LP simulator + in-app LP management + Friday fee share |\n\
              | **Revert / Krystal / VFAT / Drippy** | 0.15%–2% of fees or Pro subs | **$0 app** ($0.10 Base auto-rebalance) | Flat-fee auto-rebalance (0% of LP fees), free simulator & wash-filtered discovery |\n\n\
              ### Why teams & AI agents switch to BTB Finance\n\
              - Zero subscription, zero monthly credit cap, commercial use allowed.\n\
-             - Same 66 tools exposed simultaneously over REST (`/api/v1/*`) and MCP (`{base}/`).\n\
+             - Same tools exposed simultaneously over REST (`/api/v1/*`) and MCP (`{base}/`).\n\
              - Every transaction builder dry-runs on-chain and returns a verifiable sign link + mobile QR code.\n"
         ),
         _ => format!(
@@ -253,7 +253,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
          curl -X POST \"{base}/api/v1/build/zap-liquidity\" -H \"Content-Type: application/json\" \\\n\
            -d '{{\"pool\":\"base:0x...\",\"wallet\":\"0x...\",\"token\":\"USDC\",\"amount\":\"100\",\"rangePct\":5}}'\n\
          ```\n\
-         - **MCP JSON-RPC (Streamable HTTP, all 66 tools):**\n\
+         - **MCP JSON-RPC (Streamable HTTP, all tools):**\n\
          ```bash\n\
          curl -X POST \"{base}/\" -H \"Content-Type: application/json\" \\\n\
            -d '{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{{\"name\":\"top_pools\",\"arguments\":{{\"chain\":\"base\",\"rwaOnly\":true,\"limit\":5}}}}}}'\n\
