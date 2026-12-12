@@ -425,3 +425,111 @@ pub fn yield_rows(symbol: &str) -> Vec<Value> {
         })
         .collect()
 }
+
+// ---- the world price API (src/worldprice.rs) ----
+
+/// The plain ticker a tokenized stock or ETF tracks, from its issuer's naming: AAPLX and WAAPLX (xStocks), AAPLON
+/// (Ondo), AAPLB (bStocks), AAPLC (Coinbase), EQAAPL (EQX), RAAPL (Reality); Robinhood, Dinari, Securitize and others
+/// keep the ticker itself.
+fn underlying(t: &Token) -> Option<String> {
+    if !t.types.iter().any(|x| x == "stock" || x == "etf") {
+        return None;
+    }
+    let s = t.symbol.to_uppercase();
+    let issuer = t.issuer.as_deref().unwrap_or("").to_lowercase();
+    let name = t.name.to_lowercase();
+    let cut = |s: &str, pre: &str, suf: &str| -> Option<String> {
+        let x = s.strip_prefix(pre)?.strip_suffix(suf)?;
+        (x.len() >= 1).then(|| x.to_string())
+    };
+    let u = if issuer.contains("xstocks") {
+        if s.starts_with('W') && name.starts_with("wrapped") { cut(&s, "W", "X") } else { cut(&s, "", "X") }
+    } else if issuer == "ondo" {
+        cut(&s, "", "ON")
+    } else if issuer == "bstocks" {
+        cut(&s, "", "B")
+    } else if issuer == "coinbase" {
+        cut(&s, "", "C")
+    } else if issuer == "eqx" {
+        cut(&s, "EQ", "")
+    } else if name.contains("(reality)") {
+        cut(&s, "R", "")
+    } else {
+        Some(s.trim_end_matches(".D").to_string())
+    }?;
+    u.chars().all(|c| c.is_ascii_alphanumeric() || c == '.').then_some(u)
+}
+
+/// The company or fund a tokenized stock's name points at: "Apple xStock", "Apple (Ondo Tokenized Stock)" and
+/// "Apple • Robinhood Token" are all "Apple".
+fn plain_name(t: &Token) -> String {
+    let n = t.name.split(['(', '•']).next().unwrap_or(&t.name).trim();
+    let n = n.strip_prefix("Wrapped ").unwrap_or(n);
+    n.trim_end_matches(" xStock").trim_end_matches(" Tokenized Stock").trim().to_string()
+}
+
+/// Every tokenized version of a stock or ETF ticker (or a token whose own symbol is `q`), biggest first:
+/// (ticker, plain name, rows with symbol, issuer, catalog price, market cap, chains and who can buy).
+pub fn stock_versions(q: &str) -> Option<(String, String, Vec<Value>, i64)> {
+    let q = q.trim().to_uppercase();
+    let g = CATALOG.read().unwrap();
+    let cat = g.as_ref()?;
+    let mut hit: Vec<&Token> = cat.tokens.iter().filter(|t| underlying(t).as_deref() == Some(q.as_str())).collect();
+    if hit.is_empty() {
+        // A version's own symbol (AAPLX): its ticker's other versions come with it.
+        let Some(u) = cat.tokens.iter().find(|t| t.symbol.eq_ignore_ascii_case(&q)).and_then(underlying) else { return None };
+        hit = cat.tokens.iter().filter(|t| underlying(t).as_deref() == Some(u.as_str())).collect();
+        return Some((u.clone(), plain_name(hit.first()?), rows_of(&hit), cat.built_at));
+    }
+    Some((q, plain_name(hit[0]), rows_of(&hit), cat.built_at))
+}
+
+fn rows_of(hit: &[&Token]) -> Vec<Value> {
+    hit.iter()
+        .map(|t| json!({
+            "symbol": t.symbol, "name": t.name, "issuer": t.issuer, "type": t.types.first(),
+            "catalogPriceUsd": t.price, "marketCapUsdAllChains": t.market_cap.round(),
+            "chains": t.chains.iter().map(|(c, a)| json!({ "chain": c, "address": a })).collect::<Vec<_>>(),
+            "access": access(t),
+        }))
+        .collect()
+}
+
+/// Every tokenized stock and ETF ticker covered: (ticker, plain name, versions, market cap of all versions).
+pub fn stock_tickers() -> Vec<(String, String, usize, f64)> {
+    let g = CATALOG.read().unwrap();
+    let Some(cat) = g.as_ref() else { return vec![] };
+    let mut m: BTreeMap<String, (String, usize, f64)> = BTreeMap::new();
+    for t in &cat.tokens {
+        if let Some(u) = underlying(t) {
+            let e = m.entry(u).or_insert_with(|| (plain_name(t), 0, 0.0));
+            e.1 += 1;
+            e.2 += t.market_cap;
+        }
+    }
+    let mut v: Vec<_> = m.into_iter().map(|(k, (n, c, mc))| (k, n, c, mc)).collect();
+    v.sort_by(|a, b| b.3.total_cmp(&a.3));
+    v
+}
+
+#[cfg(test)]
+mod underlying_test {
+    use super::*;
+    fn tok(sym: &str, name: &str, issuer: Option<&str>) -> Token {
+        Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), change_30d: None, chains: BTreeMap::new() }
+    }
+    #[test]
+    fn tickers() {
+        assert_eq!(underlying(&tok("AAPLX", "Apple xStock", Some("xStocks (Backed)"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("WAAPLX", "Wrapped Apple xStock", Some("xStocks (Backed)"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("WMTX", "Walmart xStock", Some("xStocks (Backed)"))).as_deref(), Some("WMT"));
+        assert_eq!(underlying(&tok("AAPLON", "Apple (Ondo Tokenized Stock)", Some("Ondo"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("AAPLB", "Apple (bStocks Tokenized Stock)", Some("bStocks"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("AAPLC", "Apple (Coinbase Tokenized Stock)", Some("Coinbase"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("EQAAPL", "Apple (EQX Tokenized Stock)", Some("EQX"))).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("RAAPL", "Apple Tokenized Stock (Reality)", None)).as_deref(), Some("AAPL"));
+        assert_eq!(underlying(&tok("AAPL", "Apple • Robinhood Token", Some("Robinhood"))).as_deref(), Some("AAPL"));
+        assert_eq!(plain_name(&tok("AAPL", "Apple • Robinhood Token", None)), "Apple");
+        assert_eq!(plain_name(&tok("WAAPLX", "Wrapped Apple xStock", None)), "Apple");
+    }
+}

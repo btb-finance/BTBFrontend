@@ -34,11 +34,13 @@ const PRICES: &[(&str, f64)] = &[
     ("borrow_options", 0.05), ("lp_range_sim", 0.03), ("lp_plan", 0.03), ("compare_yield", 0.03), ("best_pools_for", 0.03),
     ("explain_tx", 0.03), ("token_safety", 0.03), ("rwa_tokens", 0.02), ("pendle_markets", 0.02), ("merkl_incentives", 0.02),
     ("loan_health", 0.02), ("pool_details", 0.02), ("compare_pools", 0.02),
+    // One price: the cheapest call, for agents that check prices in a loop.
+    ("price", 0.002),
 ];
 const DEFAULT_PRICE: f64 = 0.01;
 
 pub fn price(tool: &str) -> f64 {
-    if tool.starts_with("build_") || tool == "sign_status" {
+    if tool.starts_with("build_") || matches!(tool, "sign_status" | "price_list") {
         return 0.0;
     }
     PRICES.iter().find(|(t, _)| *t == tool).map(|(_, p)| *p).unwrap_or(DEFAULT_PRICE)
@@ -48,6 +50,50 @@ pub fn price(tool: &str) -> f64 {
 /// sign_status are free everywhere; alert tools need the signed session. The free `/api/v1` routes are unchanged.
 pub fn paid_listed(tool: &str) -> bool {
     price(tool) > 0.0 && !matches!(tool, "create_alert" | "delete_alert" | "list_alerts") && crate::tools::has(tool)
+}
+
+/// Coinbase's facilitator (CDP), for payments on Base when CDP_API_KEY_ID and CDP_API_KEY_SECRET are set: what it
+/// settles is listed in the x402 Bazaar, which Coinbase's agent wallets (awal, Agent Wallet, Agentic.Market) search.
+const CDP_HOST: &str = "api.cdp.coinbase.com";
+const CDP_PATH: &str = "/platform/v2/x402";
+
+/// The CDP key: its id and its Ed25519 secret (base64 of 64 bytes, the seed first).
+fn cdp_key() -> Option<(String, ed25519_dalek::SigningKey)> {
+    let id = crate::keys::get("CDP_API_KEY_ID")?;
+    let raw = base64::engine::general_purpose::STANDARD.decode(crate::keys::get("CDP_API_KEY_SECRET")?.trim()).ok()?;
+    let seed: [u8; 32] = raw.get(..32)?.try_into().ok()?;
+    Some((id, ed25519_dalek::SigningKey::from_bytes(&seed)))
+}
+
+/// A two-minute CDP bearer token for one request (EdDSA JWT naming the method, host and path).
+fn cdp_jwt(id: &str, key: &ed25519_dalek::SigningKey, method: &str, path: &str) -> String {
+    use ed25519_dalek::Signer;
+    let b64 = |v: &[u8]| base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v);
+    let mut nonce = [0u8; 16];
+    let _ = getrandom::fill(&mut nonce);
+    let now = chrono::Utc::now().timestamp();
+    let header = json!({ "alg": "EdDSA", "kid": id, "typ": "JWT", "nonce": nonce.iter().map(|x| format!("{x:02x}")).collect::<String>() });
+    let claims = json!({ "sub": id, "iss": "cdp", "aud": ["cdp_service"], "nbf": now, "exp": now + 120, "uris": [format!("{method} {CDP_HOST}{path}")] });
+    let msg = format!("{}.{}", b64(header.to_string().as_bytes()), b64(claims.to_string().as_bytes()));
+    let sig = key.sign(msg.as_bytes()).to_bytes();
+    format!("{msg}.{}", b64(&sig))
+}
+
+/// POST to the facilitator for this payment's network: CDP for Base when its key is set, else the default one.
+async fn facilitate(http: &reqwest::Client, network: &Value, op: &str, body: &Value, secs: u64) -> Result<Value, String> {
+    let req = match cdp_key().filter(|_| network == "eip155:8453") {
+        Some((id, key)) => {
+            let path = format!("{CDP_PATH}/{op}");
+            http.post(format!("https://{CDP_HOST}{path}")).bearer_auth(cdp_jwt(&id, &key, "POST", &path))
+        }
+        None => http.post(format!("{}/{op}", facilitator())),
+    };
+    req.json(body).timeout(Duration::from_secs(secs)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())
+}
+
+/// Whether Base payments settle through Coinbase's facilitator (listed in the Bazaar).
+pub fn cdp_on() -> bool {
+    cdp_key().is_some()
 }
 
 fn facilitator() -> String {
@@ -201,7 +247,7 @@ pub async fn verify(http: &reqwest::Client, tool: &str, url: &str, payload: &Val
         return Err(format!("This call costs {} USDC.", price(tool)));
     }
     let body = json!({ "x402Version": 2, "paymentPayload": payload, "paymentRequirements": want });
-    let r: Value = http.post(format!("{}/verify", facilitator())).json(&body).timeout(Duration::from_secs(15)).send().await.map_err(|e| format!("payment check failed: {e}"))?.json().await.map_err(|e| format!("payment check failed: {e}"))?;
+    let r = facilitate(http, &want["network"], "verify", &body, 15).await.map_err(|e| format!("payment check failed: {e}"))?;
     if r["isValid"] != true {
         return Err(format!("Payment not valid: {}", r["invalidReason"].as_str().unwrap_or("rejected by the facilitator")));
     }
@@ -211,7 +257,7 @@ pub async fn verify(http: &reqwest::Client, tool: &str, url: &str, payload: &Val
 /// Settles a verified payment on chain; the settlement goes back in PAYMENT-RESPONSE.
 pub async fn settle(http: &reqwest::Client, v: &Verified) -> Result<Value, String> {
     let body = json!({ "x402Version": 2, "paymentPayload": v.payload, "paymentRequirements": v.requirement });
-    let r: Value = http.post(format!("{}/settle", facilitator())).json(&body).timeout(Duration::from_secs(30)).send().await.map_err(|e| format!("settlement failed: {e}"))?.json().await.map_err(|e| format!("settlement failed: {e}"))?;
+    let r = facilitate(http, &v.requirement["network"], "settle", &body, 30).await.map_err(|e| format!("settlement failed: {e}"))?;
     if r["success"] != true {
         return Err(format!("Settlement failed: {}", r["errorReason"].as_str().unwrap_or("unknown")));
     }
@@ -290,6 +336,20 @@ pub fn discovery_manifest(base: &str, routes: &[(&str, &str)], tool_descs: &std:
         })
     }));
 
+    // The plain paid price path, for agents that GET a URL: /api/x402/price/BTC.
+    let usd = price("price");
+    resources.push(json!({
+        "resource": format!("{base}/api/x402/price/{{symbol}}"),
+        "path": "/api/x402/price/{symbol}",
+        "methods": ["GET"],
+        "tool": "price",
+        "description": "Price of anything for $0.002: crypto read live from on-chain pools (BTC, ETH, SOL, any token), tokenized US stocks and ETFs with every tokenized version (AAPL, TSLA, SPY), and Pakistan Stock Exchange shares (psx:OGDC). Free list of symbols at /api/v1/price/list. A paid answer can be read again free for 5 minutes with its X-BTB-Receipt header.",
+        "mimeType": "application/json",
+        "discoverable": true,
+        "priceUsd": usd,
+        "maxAmountRequired": ((usd * 1_000_000.0).round() as u64).to_string(),
+        "freeTierIncluded": false,
+    }));
     json!({
         "x402Version": 2,
         "name": "BTB Finance",
@@ -317,4 +377,75 @@ pub fn discovery_manifest(base: &str, routes: &[(&str, &str)], tool_descs: &std:
         "resourceCount": resources.len(),
         "resources": resources,
     })
+}
+
+// ---- free re-reads ----
+//
+// A paid answer comes with an X-BTB-Receipt header. Sending it back as X-BTB-Receipt on the same call (same tool,
+// same arguments) within five minutes answers again without another payment: an agent that lost the answer, or
+// polls the same price, does not pay twice.
+
+const REREAD_SECS: u64 = 300;
+static RECEIPTS: LazyLock<Mutex<std::collections::HashMap<String, (Instant, u64)>>> = LazyLock::new(Default::default);
+
+/// One call's identity: the tool and every argument it was given, in a fixed order.
+pub fn call_key(tool: &str, path: &std::collections::HashMap<String, String>, q: &std::collections::HashMap<String, String>, body: Option<&[u8]>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    tool.hash(&mut h);
+    let mut p: Vec<_> = path.iter().collect();
+    p.sort();
+    p.hash(&mut h);
+    let mut q: Vec<_> = q.iter().filter(|(k, _)| k.as_str() != "receipt").collect();
+    q.sort();
+    q.hash(&mut h);
+    body.unwrap_or(&[]).hash(&mut h);
+    h.finish()
+}
+
+/// A receipt for a paid call, good for five minutes of free re-reads of the same call.
+pub fn issue_receipt(key: u64) -> String {
+    let mut b = [0u8; 16];
+    let _ = getrandom::fill(&mut b);
+    let id = format!("rc_{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>());
+    let mut m = RECEIPTS.lock().unwrap();
+    if m.len() > 50_000 {
+        m.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(REREAD_SECS));
+    }
+    m.insert(id.clone(), (Instant::now(), key));
+    id
+}
+
+/// Whether this request carries a live receipt for exactly this call.
+pub fn reread_ok(h: &HeaderMap, key: u64) -> bool {
+    let Some(id) = h.get("x-btb-receipt").and_then(|v| v.to_str().ok()) else { return false };
+    RECEIPTS.lock().unwrap().get(id.trim()).is_some_and(|(at, k)| *k == key && at.elapsed() < Duration::from_secs(REREAD_SECS))
+}
+
+/// Adds the receipt header to a paid answer.
+pub fn attach_receipt(r: &mut Response, key: u64) {
+    if let Ok(v) = HeaderValue::from_str(&issue_receipt(key)) {
+        r.headers_mut().insert("x-btb-receipt", v);
+    }
+}
+
+#[cfg(test)]
+mod cdp_test {
+    use super::*;
+    #[test]
+    fn jwt_verifies() {
+        use ed25519_dalek::Verifier;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let t = cdp_jwt("key-id", &key, "POST", "/platform/v2/x402/settle");
+        let parts: Vec<&str> = t.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let d = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).unwrap();
+        let h: Value = serde_json::from_slice(&d(parts[0])).unwrap();
+        let c: Value = serde_json::from_slice(&d(parts[1])).unwrap();
+        assert_eq!(h["alg"], "EdDSA");
+        assert_eq!(h["kid"], "key-id");
+        assert_eq!(c["uris"][0], "POST api.cdp.coinbase.com/platform/v2/x402/settle");
+        let sig = ed25519_dalek::Signature::from_bytes(&d(parts[2]).try_into().unwrap());
+        key.verifying_key().verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).unwrap();
+    }
 }

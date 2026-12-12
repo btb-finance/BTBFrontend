@@ -1,5 +1,7 @@
 # BTB Finance
 
+[![mcptry](https://mcptry.com/badge/io.github.btb-finance/defi)](https://mcptry.com/servers/io.github.btb-finance/defi)
+
 The web app for [BTB Finance](https://btb.finance): one place for the whole liquidity provider loop. Find a pool, simulate a range, add the position, claim, stake, rebalance and remove it, and get paid every Friday for using the app.
 
 Built with Next.js 16, React 19, TypeScript, wagmi and viem, with Convex as the backend.

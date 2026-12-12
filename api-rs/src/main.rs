@@ -29,6 +29,7 @@ mod keys;
 mod rpcpool;
 mod prices;
 mod psx;
+mod worldprice;
 mod poolsync;
 mod positions;
 mod tokens;
@@ -511,7 +512,7 @@ async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some() }, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on() }, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -790,6 +791,12 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
         return rest_error(StatusCode::UNAUTHORIZED, "invalid_api_key", "This API key is not recognised. Create a key on your BTB account page.");
     }
     let url = format!("{}{}", base_url(&headers), uri.path_and_query().map(|p| p.as_str()).unwrap_or(""));
+    // A receipt from a paid call answers the same call again for free for five minutes.
+    let call = x402::call_key(tool, &path, &q, body.as_deref());
+    if x402::reread_ok(&headers, call) {
+        let meta = req_meta(&headers, "x402", None);
+        return rest_inner(app, tool, rename, path, q, body, &meta).await;
+    }
     // Paid with x402: no rate limit; charged only when the tool answered.
     if let Some(payment) = x402::payment_of(&headers) && x402::price(tool) > 0.0 {
         let verified = match x402::verify(&app.http, tool, &url, &payment).await {
@@ -800,7 +807,10 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
         let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &meta).await;
         if r.status().is_success() {
             match x402::settle(&app.http, &verified).await {
-                Ok(s) => x402::attach_settlement(&mut r, &s),
+                Ok(s) => {
+                    x402::attach_settlement(&mut r, &s);
+                    x402::attach_receipt(&mut r, call);
+                }
                 Err(e) => return x402::payment_required(&app.http, tool, &url, &e).await,
             }
         }
@@ -921,6 +931,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/prices/{chain}", "token_price", &[]);
     let r = route_tool!(r, "/api/v1/prices/{chain}/{token}", "token_price", &[]);
     let r = route_tool!(r, "/api/v1/pool-price/{chain}/{pool}", "pool_price", &[]);
+    let r = route_tool!(r, "/api/v1/price/list", "price_list", &[("q", "query")]);
+    let r = route_tool!(r, "/api/v1/price/{symbol}", "price", &[]);
     let r = route_tool!(r, "/api/v1/chains", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/chains/{chain}", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/yield", "compare_yield", &[]);
@@ -941,7 +953,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
         .route("/api/v1/alerts/{id}", axum::routing::delete(api_alerts_delete))
         .route("/api/v1/tools", get(api_tools_list))
         .route("/api/v1/tools/{name}", get(api_tool_get).post(api_tool_post))
-        .route("/api/x402/{name}", get(x402_tool_get).post(x402_tool_post));
+        .route("/api/x402/{name}", get(x402_tool_get).post(x402_tool_post))
+        .route("/api/x402/price/{symbol}", get(x402_price_get));
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
@@ -1619,6 +1632,13 @@ async fn x402_tool_post(State(app): State<App>, Path(name): Path<String>, Query(
     ACCEPT_ENCODING.scope(enc, x402_tool(app, name, q, Some(body), h, u)).await
 }
 
+/// `GET /api/x402/price/{symbol}`: the paid price route in its plain form (`/api/x402/price/BTC`).
+async fn x402_price_get(State(app): State<App>, Path(symbol): Path<String>, Query(mut q): Query<HashMap<String, String>>, h: HeaderMap, u: axum::http::Uri) -> Response {
+    q.insert("symbol".into(), symbol);
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, x402_tool(app, "price".into(), q, None, h, u)).await
+}
+
 /// `/api/x402/{tool}`: the same tool as `/api/v1`, but every call is paid with x402 (no rate limit, no key). A call
 /// without a payment gets 402 before its arguments are read, as x402 marketplaces probe. Free use stays at /api/v1.
 async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Option<Bytes>, h: HeaderMap, u: axum::http::Uri) -> Response {
@@ -1626,6 +1646,11 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
         return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("No paid route for \"{name}\". GET /api/v1/pricing lists the paid tools; builders are free at /api/v1."));
     }
     let url = format!("{}{}", base_url(&h), u.path());
+    let call = x402::call_key(&name, &HashMap::new(), &q, body.as_deref());
+    if x402::reread_ok(&h, call) {
+        let meta = req_meta(&h, "x402", None);
+        return rest_inner(app.clone(), &name, &[], HashMap::new(), q, body, &meta).await;
+    }
     let Some(payment) = x402::payment_of(&h) else {
         return x402::payment_required(&app.http, &name, &url, "This route is paid per call with x402 (USDC on Base, Polygon, Arbitrum or Solana). The same data is free at /api/v1 within rate limits.").await;
     };
@@ -1637,7 +1662,10 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
     let mut r = rest_inner(app.clone(), &name, &[], HashMap::new(), q, body, &meta).await;
     if r.status().is_success() {
         match x402::settle(&app.http, &verified).await {
-            Ok(s) => x402::attach_settlement(&mut r, &s),
+            Ok(s) => {
+                x402::attach_settlement(&mut r, &s);
+                x402::attach_receipt(&mut r, call);
+            }
             Err(e) => return x402::payment_required(&app.http, &name, &url, &e).await,
         }
     }

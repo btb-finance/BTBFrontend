@@ -542,3 +542,45 @@ mod tests {
         assert!(super::word_f64(&big, 0).unwrap() > 1e45);
     }
 }
+
+// ---- the world price API (src/worldprice.rs) ----
+
+/// Live prices (read in the last two minutes) of every EVM token with this symbol, on every chain, deepest pool first.
+pub fn by_symbol(symbol: &str) -> Vec<(i64, String, TokenPx)> {
+    let st = STORE.read().unwrap();
+    let mut v: Vec<(i64, String, TokenPx)> = st.tokens.iter()
+        .filter(|(_, t)| t.at.elapsed() < Duration::from_mins(2) && t.symbol.eq_ignore_ascii_case(symbol))
+        .map(|((c, a), t)| (*c, a.clone(), t.clone()))
+        .collect();
+    v.sort_by(|a, b| b.2.pool_tvl.total_cmp(&a.2.pool_tvl));
+    v
+}
+
+/// Live prices of these (chain, address) tokens where read in the last two minutes.
+pub fn by_address(keys: &[(i64, String)]) -> Vec<(i64, String, TokenPx)> {
+    let st = STORE.read().unwrap();
+    keys.iter()
+        .filter_map(|(c, a)| {
+            let k = (*c, a.to_lowercase());
+            st.tokens.get(&k).filter(|t| t.at.elapsed() < Duration::from_mins(2)).map(|t| (k.0, k.1, t.clone()))
+        })
+        .collect()
+}
+
+/// Every symbol with a live price, with its deepest pool's TVL, deepest first.
+pub fn live_symbols() -> Vec<(String, f64)> {
+    let st = STORE.read().unwrap();
+    let mut m: HashMap<String, f64> = HashMap::new();
+    for t in st.tokens.values().filter(|t| t.at.elapsed() < Duration::from_mins(2)) {
+        let e = m.entry(t.symbol.to_uppercase()).or_insert(0.0);
+        *e = e.max(t.pool_tvl);
+    }
+    let mut v: Vec<_> = m.into_iter().collect();
+    v.sort_by(|a, b| b.1.total_cmp(&a.1));
+    v
+}
+
+/// The json a token price is shown with (also for the world price API).
+pub fn token_view(chain: i64, addr: &str, t: &TokenPx) -> Value {
+    token_json(chain, addr, t)
+}
