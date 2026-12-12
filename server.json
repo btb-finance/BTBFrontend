@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.btb-finance/defi",
   "title": "BTB Finance",
-  "description": "Free 68-tool DeFi MCP server (50+ EVM chains & Solana): pools, LP sim, yields, RWAs, swaps & Safe.",
-  "version": "1.2.0",
+  "description": "Free DeFi MCP server for 50+ EVM chains & Solana: pools, LP sims, yields, RWAs, swaps, x402.",
+  "version": "1.2.1",
   "websiteUrl": "https://btb.finance",
   "repository": {
     "url": "https://github.com/btb-finance/BTBFrontend",
