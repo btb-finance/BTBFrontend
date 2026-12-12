@@ -352,6 +352,9 @@ async fn run() {
         .route("/.well-known/ai-catalog.json", get(ai_catalog_json))
         .route("/.well-known/ai-plugin.json", get(ai_plugin_json))
         .route("/.well-known/agent.json", get(a2a_agent_card))
+        .route("/.well-known/agent-card.json", get(a2a_agent_card))
+        .route("/.well-known/x402.json", get(x402_manifest))
+        .route("/x402.json", get(x402_manifest))
         .route("/server.json", get(mcp_registry_server_json))
         .merge(psx::data_routes(&app))
         .fallback(forward_rest)
@@ -1128,7 +1131,10 @@ async fn ai_catalog_json(h: HeaderMap) -> Response {
         "openapi": format!("{base}/openapi.json"),
         "llms": format!("{base}/llms.txt"),
         "llmsFull": format!("{base}/llms-full.txt"),
-        "agentCard": format!("{base}/.well-known/agent.json"),
+        "agentCard": format!("{base}/.well-known/agent-card.json"),
+        "agentCardLegacy": format!("{base}/.well-known/agent.json"),
+        "x402": format!("{base}/.well-known/x402.json"),
+        "pricing": format!("{base}/api/v1/pricing"),
         "docs": format!("{base}/developers"),
         "alternatives": format!("{base}/alternatives"),
     }))
@@ -1151,26 +1157,60 @@ async fn ai_plugin_json(h: HeaderMap) -> Response {
     }))
 }
 
-/// `GET /.well-known/agent.json`: Google A2A (Agent-to-Agent) discovery card for Gemini & autonomous agents.
+/// `GET /.well-known/agent.json` & `/.well-known/agent-card.json`: A2A + x402 agent discovery card for
+/// Gemini, Virtuals ACP, OpenServ, Questflow, Daydreams, Kite AI, BlockRun, and autonomous agents.
 async fn a2a_agent_card(h: HeaderMap) -> Response {
     let base = base_url(&h);
-    json_response(StatusCode::OK, &json!({
+    let body = Bytes::from(serde_json::to_vec(&json!({
         "name": "BTB Finance",
-        "description": "Multi-chain DeFi data, analytics, and unsigned transaction builder across 50+ EVM chains and Solana (66 tools via MCP and REST).",
+        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, yields, RWAs, and dry-run unsigned transaction builders across 50+ EVM chains and Solana (66 tools via MCP, REST, and x402).",
         "url": format!("{base}/"),
-        "version": "1.1.0",
+        "version": "1.2.0",
         "documentationUrl": format!("{base}/developers"),
         "provider": { "organization": "BTB Finance", "url": "https://btb.finance" },
+        "protocols": ["mcp", "a2a", "x402-v2", "rest", "openapi-3.1"],
+        "endpoints": {
+            "mcp": format!("{base}/"),
+            "mcpCard": format!("{base}/.well-known/mcp.json"),
+            "rest": format!("{base}/api/v1"),
+            "openapi": format!("{base}/openapi.json"),
+            "x402": format!("{base}/.well-known/x402.json"),
+            "pricing": format!("{base}/api/v1/pricing")
+        },
+        "payment": {
+            "protocol": "x402-v2",
+            "manifestUrl": format!("{base}/.well-known/x402.json"),
+            "freeTier": { "anonymousPerMinute": 20, "apiKeyPerMinute": 120 },
+            "networks": ["eip155:8453", "eip155:137", "eip155:42161", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"],
+            "asset": "USDC",
+            "payTo": { "evm": "0xfed2Ff614E0289D41937139730B49Ee158D02299", "solana": "6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv" }
+        },
         "capabilities": { "streaming": false, "pushNotifications": true, "stateTransitionHistory": false },
         "defaultInputModes": ["application/json", "text/plain"],
         "defaultOutputModes": ["application/json", "text/plain"],
         "skills": [
             { "id": "wallet-portfolio", "name": "Multi-Chain Wallet Portfolio & LP P&L", "description": "Read balances, LP positions, unclaimed fees, and projected monthly fee income across 40+ EVM chains and Solana." },
-            { "id": "liquidity-pools", "name": "Liquidity Pools & Range Simulation", "description": "Find wash-filtered pools, fee APRs, and simulate concentrated LP ranges." },
-            { "id": "swap-and-bridge", "name": "Swaps & 59-Chain LI.FI Bridge", "description": "Live swap quotes and unsigned cross-chain bridge + LP zap transactions." },
+            { "id": "liquidity-pools", "name": "Liquidity Pools & Range Simulation", "description": "Find wash-filtered pools with risk grades (A-E), fee APRs, and simulate concentrated LP ranges." },
+            { "id": "yield-and-lending", "name": "DeFi Yield, Lending & Borrowing", "description": "Compare lending, Morpho/Yearn vaults, Pendle fixed rates, ETH/SOL staking, and borrow options across chains." },
+            { "id": "rwa-tokens", "name": "Tokenized Real-World Assets (RWA)", "description": "Track tokenized stocks, treasuries, and commodities with issuers, prices, yields, and access rules." },
+            { "id": "swap-and-bridge", "name": "Swaps & 59-Chain LI.FI Bridge + LP Zap", "description": "Live swap quotes and dry-run unsigned cross-chain bridge and single-token LP zap transactions." },
             { "id": "alerts", "name": "Price, APR & LP Range Alerts", "description": "Subscribe to webhook alerts for token prices, pool APRs, and out-of-range LP positions." }
         ]
-    }))
+    })).expect("json"));
+    (StatusCode::OK, [("content-type", "application/json; charset=utf-8"), ("cache-control", "public, max-age=300")], body).into_response()
+}
+
+/// `GET /.well-known/x402.json` & `/x402.json`: full x402 v2 Bazaar & agent marketplace discovery manifest.
+async fn x402_manifest(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    let routes_owned = rest_route_list();
+    let route_pairs: Vec<(&str, &str)> = routes_owned.iter().map(|(p, t, _)| (*p, *t)).collect();
+    let descs: HashMap<String, String> = tools::definitions()
+        .iter()
+        .filter_map(|t| Some((t["name"].as_str()?.to_string(), t["description"].as_str()?.to_string())))
+        .collect();
+    let body = Bytes::from(serde_json::to_vec(&x402::discovery_manifest(&base, &route_pairs, &descs)).expect("json"));
+    (StatusCode::OK, [("content-type", "application/json; charset=utf-8"), ("cache-control", "public, max-age=300")], body).into_response()
 }
 
 /// `GET /server.json`: Official MCP Registry (`registry.modelcontextprotocol.io`) server metadata format.

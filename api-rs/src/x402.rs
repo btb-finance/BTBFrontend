@@ -162,3 +162,62 @@ pub async fn pricing_json(http: &reqwest::Client) -> Value {
         "noUsdc": "No USDC on these chains? build_swap and build_bridge turn ETH, SOL or other tokens into USDC first.",
     })
 }
+
+/// `GET /.well-known/x402.json` (and `/x402.json`): machine-readable x402 v2 discovery manifest for agent marketplaces
+/// (Virtuals ACP, BlockRun, Kite AI, OpenServ, Questflow, Daydreams, x402 Bazaar).
+pub fn discovery_manifest(base: &str, routes: &[(&str, &str)], tool_descs: &std::collections::HashMap<String, String>) -> Value {
+    let mut accepts: Vec<Value> = EVM
+        .iter()
+        .map(|(net, asset, chain)| json!({ "scheme": "exact", "network": net, "chain": chain, "asset": asset, "symbol": "USDC", "decimals": 6, "payTo": EVM_PAY_TO }))
+        .collect();
+    accepts.push(json!({ "scheme": "exact", "network": SOLANA, "chain": "Solana", "asset": SOLANA_USDC, "symbol": "USDC", "decimals": 6, "payTo": SOLANA_PAY_TO }));
+
+    let resources: Vec<Value> = routes
+        .iter()
+        .map(|(path, tool)| {
+            let usd = price(tool);
+            let micro = (usd * 1_000_000.0).round() as u64;
+            let desc = tool_descs.get(*tool).map(String::as_str).unwrap_or("BTB Finance DeFi API tool");
+            json!({
+                "resource": format!("{base}{path}"),
+                "path": path,
+                "methods": ["GET", "POST"],
+                "tool": tool,
+                "description": desc,
+                "mimeType": "application/json",
+                "discoverable": true,
+                "priceUsd": usd,
+                "maxAmountRequired": micro.to_string(),
+                "freeTierIncluded": true,
+            })
+        })
+        .collect();
+
+    json!({
+        "x402Version": 2,
+        "name": "BTB Finance",
+        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, LP range simulation, yields, RWAs, swaps, and 59-chain LI.FI bridge builders across 50+ EVM chains and Solana.",
+        "provider": { "name": "BTB Finance", "url": "https://btb.finance", "contact": "hello@btb.finance" },
+        "facilitator": facilitator(),
+        "headers": {
+            "paymentRequired": "PAYMENT-REQUIRED",
+            "paymentSignature": ["PAYMENT-SIGNATURE", "X-PAYMENT"],
+            "paymentResponse": "PAYMENT-RESPONSE"
+        },
+        "freeTier": {
+            "anonymousPerMinute": 20,
+            "apiKeyPerMinute": 120,
+            "getFreeKey": format!("{base}/account")
+        },
+        "protocols": {
+            "mcp": format!("{base}/"),
+            "mcpCard": format!("{base}/.well-known/mcp.json"),
+            "agentCard": format!("{base}/.well-known/agent-card.json"),
+            "openapi": format!("{base}/openapi.json"),
+            "pricing": format!("{base}/api/v1/pricing")
+        },
+        "accepts": accepts,
+        "resourceCount": resources.len(),
+        "resources": resources,
+    })
+}
