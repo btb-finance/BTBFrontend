@@ -223,12 +223,20 @@ async fn convex_query(http: &reqwest::Client, convex: &str, path: &str, args: Va
 /// anything waiting to be claimed.
 pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>) -> Value {
     let t = [T::Addr(TREASURY.into())];
+    // After the move from Convex (src/rewards.rs) every number but the balances comes from Postgres.
+    let live = crate::rewards::live();
     let (btb, pool, owed, epochs, status, price) = futures::join!(
         u(http, BTB, "balanceOf(address)", t.to_vec()),
         u(http, WRAPPER, "balanceOf(address)", t.to_vec()),
-        convex_query(http, convex, "rewards:owedRaw", json!({})),
-        convex_query(http, convex, "rewards:listEpochs", json!({ "limit": 4.0 })),
-        async { match wallet { Some(w) => convex_query(http, convex, "rewards:getStatus", json!({ "walletAddress": w })).await, None => None } },
+        async { if live { Some(json!(crate::rewards::owed_raw().await.to_string())) } else { convex_query(http, convex, "rewards:owedRaw", json!({})).await } },
+        async { if live { Some(Value::Array(crate::rewards::past_weeks(4).await)) } else { convex_query(http, convex, "rewards:listEpochs", json!({ "limit": 4.0 })).await } },
+        async {
+            match wallet {
+                Some(w) if live => Some(crate::rewards::wallet_status(w).await),
+                Some(w) => convex_query(http, convex, "rewards:getStatus", json!({ "walletAddress": w })).await,
+                None => None,
+            }
+        },
         btb_price(http),
     );
     let owed = owed.and_then(|o| o.as_str().and_then(|s| s.parse::<u128>().ok())).unwrap_or(0);
@@ -243,7 +251,8 @@ pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>)
         "potBtb": units(pot_raw, 18), "potUsd": price.map(|p| crate::pools::num((pot * p * 100.0).round() / 100.0)),
         "paysAt": chrono::DateTime::from_timestamp_millis(ends).map(|d| d.to_rfc3339()), "hoursLeft": crate::pools::num((hours * 10.0).round() / 10.0),
         "how": "Every trade in the BTB pools pays a 1% fee in the pool token to the BTB treasury. Each Friday 00:00 UTC the week's fees are turned into BTB and shared pro rata to the XP (points) each wallet earned that week. No new BTB is minted; the pot is whatever the fees were.",
-        "earnXp": "Earn XP on btb.finance: quests, trading in BTB pools, minting Bears (1,000 XP each).",
+        "earnXp": "Earn XP: check in daily on btb.finance/mine (needs an LP position worth $1; streaks pay more, holding BTB pays a bonus), and 100 XP for each swap, bridge or other transaction BTB builds, from the site, the API or MCP alike (up to 20 a day). Inviting a friend pays 10% of the XP they earn.",
+        "payout": if live { "Sent automatically to every wallet each week, many wallets per transaction when Ethereum gas is low. Nothing to claim." } else { "Claim on btb.finance after Friday." },
         "pastWeeks": epochs.and_then(|e| e.as_array().cloned()).unwrap_or_default().iter().map(|e| json!({
             "weekEnded": e["endsAt"].as_f64().and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64)).map(|d| d.format("%Y-%m-%d").to_string()),
             "potBtb": e["btbPotRaw"].as_str().map(|r| units(r.parse().unwrap_or(0), 18)),
@@ -260,8 +269,14 @@ pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>)
             "estimatedBtb": crate::pools::num((pot * share).round()),
             "estimatedUsd": price.map(|p| crate::pools::num((pot * share * p * 100.0).round() / 100.0)),
             "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
-            "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share. Claimable shares are sent by BTB on btb.finance, no signature needed.",
+            "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share.",
         });
+        if live {
+            for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts"] {
+                out["wallet"][k] = s[k].clone();
+            }
+            out["wallet"]["inviteLink"] = json!(s["inviteCode"].as_str().map(|c| format!("https://mcp.btb.finance/mine?ref={c}")));
+        }
     }
     out
 }

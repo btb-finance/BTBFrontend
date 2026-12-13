@@ -1,3 +1,4 @@
+import { moved } from "./rewardsExport";
 import { action, type ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
@@ -88,6 +89,7 @@ export const checkIn = action({
   args: { walletAddress: v.string(), turnstileToken: v.optional(v.string()) },
   handler: async (ctx, { walletAddress }): Promise<CheckInResult> => {
     if (!isAddress(walletAddress)) throw new Error("Invalid wallet address");
+    if (moved()) throw new Error("Check-in moved: reload the page, or check in on btb.finance/mine");
     return runCheckIn(ctx, walletAddress);
   },
 });

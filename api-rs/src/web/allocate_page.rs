@@ -1,6 +1,6 @@
 //! The Allocate page (`/allocate`): where staked AERO (sAERO) earns the most when allocated to Aero pools. The ranking,
 //! the split and every dollar figure come from the `aero_allocate` tool; this page only draws them. Allocating itself
-//! happens on Aero's own site (BTB has no builder for it yet).
+//! is one sign link from `build_aero_allocate` (Base, the root chain); other chains still go through Aero's site.
 
 use super::*;
 
@@ -65,7 +65,10 @@ fn render(v: &Value) -> String {
         }
         h.push_str("</div>");
     }
-    h.push_str(r#"<div class="pad"><a class="btn go" href="https://app.aero.xyz/markets/allocate" target="_blank" rel="noopener noreferrer">Allocate on Aero</a></div>"#);
+    if v["yourPositions"].is_array() {
+        h.push_str(r#"<div class="pad" style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn go" data-alloc="best">Allocate on Base (best split)</button><button class="btn" data-alloc="idle">Return to idle</button></div><div class="pad muted" id="al-msg" style="font-size:13px"></div>"#);
+    }
+    h.push_str(r#"<div class="pad"><a class="btn" href="https://app.aero.xyz/markets/allocate" target="_blank" rel="noopener noreferrer">Other chains: allocate on Aero</a></div>"#);
     if let Some(t) = v["dataAsOf"].as_str() {
         h.push_str(&format!(r#"<div class="pad muted" style="font-size:12px">Data as of {}</div>"#, esc(t)));
     }
@@ -80,6 +83,11 @@ fn amount_of(qm: &HashMap<String, String>) -> Option<f64> {
     q(qm, "amount").replace(',', "").parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0)
 }
 
+/// The Allocate buttons: build the sign link for the connected wallet and open it.
+const ALLOC_JS: &str = r#"<script>document.addEventListener('click',async function(e){var b=e.target.closest('[data-alloc]');if(!b||b.disabled)return;var m=document.getElementById('al-msg');var w=(document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/)||[])[1];if(!w){if(m)m.textContent='Connect your wallet first.';return}
+b.disabled=true;var t=b.textContent;b.textContent='Building...';try{var body={wallet:decodeURIComponent(w)};if(b.dataset.alloc==='idle')body.returnToIdle=true;var r=await fetch('/api/v1/tools/build_aero_allocate',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});var j=await r.json();
+if(j.signLink){location.href=j.webLink||j.signLink;return}if(m)m.textContent=(j.error&&(j.error.message||j.error))||j.signLinkWithheld||'Could not build.'}catch(_){if(m)m.textContent='Could not build. Try again.'}b.disabled=false;b.textContent=t});</script>"#;
+
 /// `/allocate`: the form answers at once; the ranking fills in.
 pub async fn allocate(Query(qm): Q) -> Response {
     let chain = chain_of(&qm);
@@ -93,7 +101,7 @@ pub async fn allocate(Query(qm): Q) -> Response {
     let steady_link = format!(r#"<a href="/allocate?chain={chain}&amp;amount={}&amp;steady={}"{}>Steady only</a>"#, esc(&urlenc(amount_txt)), if steady { "" } else { "1" }, if steady { r#" class="on""# } else { "" });
     let u = format!("/allocate/data?chain={chain}&amount={}&steady={}", urlenc(amount_txt), if steady { "1" } else { "" });
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Allocate</h1><form class="alform" method="get" action="/allocate"><input name="amount" inputmode="decimal" placeholder="sAERO amount (blank uses your wallet)" value="{}" autocomplete="off"><input type="hidden" name="chain" value="{chain}"><input type="hidden" name="steady" value="{}"><button class="btn go" type="submit">Rank</button></form><div class="alchips">{chips}{steady_link}</div>{}"#,
+        r#"{STYLE}{ALLOC_JS}<h1 class="sr">Allocate</h1><form class="alform" method="get" action="/allocate"><input name="amount" inputmode="decimal" placeholder="sAERO amount (blank uses your wallet)" value="{}" autocomplete="off"><input type="hidden" name="chain" value="{chain}"><input type="hidden" name="steady" value="{}"><button class="btn go" type="submit">Rank</button></form><div class="alchips">{chips}{steady_link}</div>{}"#,
         esc(amount_txt), if steady { "1" } else { "" }, super::swap_page::pending(&u)
     );
     ok(pg.render(&body), "no-store")
@@ -132,9 +140,13 @@ mod tests {
         let r = json!({ "chain": "arbitrum", "pair": "WETH-USDC", "kind": "CL100", "aprPct": 120.76, "yoursUsdPerDay": 10.76, "saeroAllocatedNow": 763001.0, "steady": false, "steadyRecord": { "held": 53, "of": 169 }, "allocateSaero": 10000.0, "sharePct": 100.0 });
         let v = json!({ "plan": { "usdPerDay": 10.76, "aprPct": 120.76, "split": [r.clone()] }, "ranked": [r], "dataAsOf": "2026-12-06T18:47:20Z" });
         let h = render(&v);
-        for want in ["Best split earns", "$10.76/day", "121%", "WETH-USDC", "Arbitrum", "not steady", "53 of 169 hours paid", "Put 10,000 sAERO (100%)", "Allocate on Aero", "Data as of"] {
+        for want in ["Best split earns", "$10.76/day", "121%", "WETH-USDC", "Arbitrum", "not steady", "53 of 169 hours paid", "Put 10,000 sAERO (100%)", "Other chains: allocate on Aero", "Data as of"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
+        assert!(!h.contains("data-alloc"));
+        let mut mine = v.clone();
+        mine["yourPositions"] = json!([{ "position": 40, "saero": 2000.0 }]);
+        assert!(render(&mine).contains("Allocate on Base (best split)"));
         assert_eq!(amount_of(&[("amount".to_string(), "1,500.5".to_string())].into_iter().collect()), Some(1500.5));
         assert_eq!(amount_of(&HashMap::new()), None);
         assert_eq!(chain_of(&[("chain".to_string(), "evil".to_string())].into_iter().collect()), "");

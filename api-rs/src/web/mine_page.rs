@@ -48,17 +48,58 @@ pub async fn mine() -> Response {
     pg.tools.push("btb_rewards");
     pg.extra_js = Some(super::swap_page::FILL_JS);
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Mine</h1>{}"#,
+        r#"{STYLE}{CHECKIN_JS}<h1 class="sr">Mine</h1>{}"#,
         super::swap_page::pending("/mine/data").replace(r#"<div class="qcard"><div class="skel" style="height:150px;margin:8px 0"></div></div>"#, r#"<div class="mtiles"><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div></div>"#)
     );
     ok(pg.render(&body), "no-store")
 }
 
+static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
+    std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
+
+/// The check-in button: a random id this browser keeps and a hash of a few browser traits go with it (the same as the
+/// old site sent, so one person's wallets still match up); the server adds a salted hash of the IP. Nothing to sign.
+const CHECKIN_JS: &str = r#"<script>(function(){
+var q=new URLSearchParams(location.search).get('ref');if(q&&/^[0-9a-fA-F]{8}$/.test(q)){try{localStorage.setItem('btb:ref',q)}catch(_){}}
+function dev(){try{var d=localStorage.getItem('btb:device');if(d&&/^[A-Za-z0-9-]{8,64}$/.test(d))return d;d=crypto.randomUUID();localStorage.setItem('btb:device',d);return d}catch(_){return crypto.randomUUID()}}
+async function fp(){var n=navigator;var t=[n.userAgent,n.language,(n.languages||[]).join(','),Intl.DateTimeFormat().resolvedOptions().timeZone,screen.width+'x'+screen.height+'x'+screen.colorDepth,String(window.devicePixelRatio),String(n.hardwareConcurrency??''),String(n.deviceMemory??''),n.platform].join('|');var h=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t));return Array.from(new Uint8Array(h)).map(function(b){return b.toString(16).padStart(2,'0')}).join('').slice(0,32)}
+document.addEventListener('click',async function(e){var b=e.target.closest('[data-checkin]');if(!b||b.disabled)return;b.disabled=true;var out=document.getElementById('ckmsg');b.textContent='Checking in...';
+var f;try{f=await fp()}catch(_){}var ref;try{ref=localStorage.getItem('btb:ref')||undefined}catch(_){}
+try{var r=await fetch('/mine/checkin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({deviceId:dev(),fpHash:f,ref:ref})});var j=await r.json().catch(function(){return{}});
+if(!r.ok){b.disabled=false;b.textContent='Check in';if(out)out.textContent=j.error||'Could not check in. Try again.';return}
+var m=j.alreadyCheckedIn?'Already checked in today.':('Day '+j.newStreak+': +'+Math.round(j.earned||0).toLocaleString()+' XP'+(j.needsLp?'. No daily XP today: it needs an LP position worth $1.':''));
+b.textContent='Checked in';if(out)out.textContent=m;setTimeout(function(){location.reload()},1600)}catch(_){b.disabled=false;b.textContent='Check in';if(out)out.textContent='Could not check in. Try again.'}})})();</script>"#;
+
+/// `POST /mine/checkin`: the connected wallet (cookie) checks in. Convex, while the old site still runs, forwards its
+/// check-ins here with the shared secret and the visitor's IP.
+pub async fn checkin(State(app): State<App>, h: HeaderMap, body: axum::body::Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let hv = |k: &str| h.get(k).and_then(|x| x.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty());
+    let forwarded = crate::rewards::secret_ok(hv("x-btb-forward").as_deref());
+    let (wallet, ip) = if forwarded {
+        (v["walletAddress"].as_str().map(str::to_lowercase), hv("x-client-ip").unwrap_or_default())
+    } else {
+        (cookie_wallet(&h), hv("cf-connecting-ip").or_else(|| hv("x-forwarded-for")).or_else(|| hv("x-real-ip")).unwrap_or_default())
+    };
+    let Some(wallet) = wallet.filter(|w| is_evm(w)) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "Connect an EVM wallet first." }))).into_response();
+    };
+    let signal = crate::rewards::Signal { ip, device_id: crate::rewards::clean_id(v["deviceId"].as_str()), fp_hash: crate::rewards::clean_id(v["fpHash"].as_str()) };
+    match crate::rewards::check_in(&app, &wallet, signal, v["ref"].as_str()).await {
+        Ok(r) => {
+            if let Ok(mut g) = CACHE.write() {
+                g.remove(&wallet.to_lowercase());
+                g.remove(&wallet);
+            }
+            axum::Json(r).into_response()
+        }
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": e }))).into_response(),
+    }
+}
+
 /// `/mine/data`: the page body as a fragment.
 pub async fn mine_data(State(app): State<App>, h: HeaderMap) -> Response {
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
-    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
-        std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
     let ck = wallet.clone().unwrap_or_else(|| "anon".into());
     if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, h)| h.clone())) {
         return super::swap_page::fragment(hit);
@@ -91,6 +132,16 @@ fn render(r: &Value, has_wallet: bool) -> String {
         h.push_str(&tile("Your XP", &big(num(&w["xpThisWeek"])), &format!("of {}", big(num(&w["allXpThisWeek"]))), ""));
         h.push_str(&tile("Your share", &format!("{}%", plain_pct(num(&w["sharePct"]))), "", ""));
         h.push_str(&tile("Estimated", &format!("{} BTB", big(num(&w["estimatedBtb"]))), &dollars(&w["estimatedUsd"]), "wide"));
+        if w.get("checkedInToday").is_some() {
+            let streak = num(&w["streak"]);
+            let (label, sub) = if w["checkedInToday"] == true {
+                ("Checked in today".to_string(), format!("Day {} streak. Come back tomorrow for +{} XP.", big(streak), big((num(&w["nextCheckInXp"]) + 2.0).min(50.0))))
+            } else {
+                (format!("+{} XP", big(num(&w["nextCheckInXp"]))), if streak > 0.0 { format!("Day {} streak: keep it going", big(streak)) } else { "Start a streak: more XP every day".to_string() })
+            };
+            let button = if w["checkedInToday"] == true { String::new() } else { r#"<button class="btn" data-checkin>Check in</button>"#.to_string() };
+            h.push_str(&format!(r#"<div class="mtile wide hot"><div class="k">Daily check-in</div><div class="v">{}</div><div class="s" id="ckmsg">{}</div>{button}</div>"#, esc(&label), esc(&sub)));
+        }
         let claim = &w["claimable"];
         if claim.as_f64().map(|c| c > 0.0).unwrap_or(false) || claim.is_array() && !claim.as_array().unwrap().is_empty() {
             h.push_str(&tile("To claim", &match claim { Value::Number(n) => n.to_string(), other => other.to_string().chars().take(40).collect() }, "", "wide"));
@@ -99,6 +150,32 @@ fn render(r: &Value, has_wallet: bool) -> String {
         h.push_str(&format!(r#"<div class="mtile wide"><div class="k">Your share</div>{}</div>"#, super::swap_page::connect_button("Connect wallet")));
     }
     h.push_str("</div>");
+    if has_wallet {
+        let recent = r["wallet"]["recentXp"].as_array().cloned().unwrap_or_default();
+        if !recent.is_empty() {
+            h.push_str(r#"<div class="mh"><h2>Your XP</h2></div><div class="mrows">"#);
+            for x in &recent {
+                let day = s(x, "at").get(..10).unwrap_or("");
+                h.push_str(&format!(r#"<div class="mrow"><div class="a">{}</div><div class="v">+{}</div><div class="b">{}</div><div class="c"></div></div>"#, esc(s(x, "reason")), big(num(&x["xp"])), esc(day)));
+            }
+            h.push_str("</div>");
+        }
+        let paid = r["wallet"]["payouts"].as_array().cloned().unwrap_or_default();
+        if !paid.is_empty() {
+            h.push_str(r#"<div class="mh"><h2>Sent to you</h2></div><div class="mrows">"#);
+            for p in &paid {
+                let state = match p["tx"].as_str() {
+                    Some(tx) => format!(r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#, esc(tx), esc(s(p, "state"))),
+                    None => esc(s(p, "state")),
+                };
+                h.push_str(&format!(r#"<div class="mrow"><div class="a">Week ended {}</div><div class="v">{} BTB</div><div class="b">{state}</div><div class="c"></div></div>"#, esc(s(p, "weekEnded")), big(num(&p["btb"]))));
+            }
+            h.push_str("</div>");
+        }
+        if let Some(link) = r["wallet"]["inviteLink"].as_str() {
+            h.push_str(&format!(r#"<div class="mh"><h2>Invite friends</h2></div><div class="mrows"><div class="mrow"><div class="a" style="overflow-wrap:anywhere">{}</div><div class="v">10%</div><div class="b">You earn 10% of the XP every friend earns.</div><div class="c">{} XP so far</div></div></div>"#, esc(link), big(num(&r["wallet"]["referralXp"]))));
+        }
+    }
     let weeks = r["pastWeeks"].as_array().cloned().unwrap_or_default();
     if !weeks.is_empty() {
         h.push_str(r#"<div class="mh"><h2>Past weeks</h2></div><div class="mrows">"#);

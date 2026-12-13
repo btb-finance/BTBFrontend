@@ -8,6 +8,7 @@ import { isAddress } from "viem";
 import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { runCheckIn } from "./checkInActions";
+import { moved, apiUrl } from "./rewardsExport";
 
 const ORIGINS = new Set(["https://btb.finance", "https://www.btb.finance", "http://localhost:3000"]);
 const cors = (req: Request): Record<string, string> => {
@@ -43,6 +44,20 @@ http.route({
     const wallet = body.walletAddress ?? "";
     if (!isAddress(wallet)) return json(req, { error: "Invalid wallet address" }, 400);
     const ip = req.headers.get("cf-connecting-ip") ?? req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "";
+    // After the move the Rust API checks in (api-rs/src/rewards.rs): pass the request on with the visitor's IP.
+    if (moved()) {
+      try {
+        const res = await fetch(`${apiUrl()}/mine/checkin`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-btb-forward": process.env.CONVEX_EXPORT_SECRET ?? "", "x-client-ip": ip },
+          body: JSON.stringify({ walletAddress: wallet, deviceId: body.deviceId, fpHash: body.fpHash, ref: body.ref }),
+          signal: AbortSignal.timeout(30_000),
+        });
+        return json(req, await res.json().catch(() => ({ error: "Could not check in; try again" })), res.status);
+      } catch {
+        return json(req, { error: "Could not check in; try again" }, 502);
+      }
+    }
     try {
       // An invite link counts only with a check-in, and only before the wallet's first (convex/users.ts linkInvite).
       if (body.ref) await ctx.runMutation(internal.users.linkInvite, { walletAddress: wallet, ref: String(body.ref).slice(0, 64) });

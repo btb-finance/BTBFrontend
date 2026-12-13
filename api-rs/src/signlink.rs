@@ -200,7 +200,13 @@ pub fn with_sign_link(mut r: Value, title: &str, wallet: &str, sims: &[Option<Va
     }
     // The fee line the sign page shows, from what the builder reported.
     let fee = fee_line(&r);
-    if let Some((url, _id)) = seal_with_fee(title, chain_id, wallet, steps, fee.as_deref()) {
+    // A generic contract call (build_tx) earns no XP: anyone could build any call. Everything else BTB builds does.
+    let xp = r.as_object_mut().and_then(|o| o.remove("noXp")).is_none();
+    let last = steps.last().map(|s| (s["to"].as_str().unwrap_or("").to_string(), s["data"].as_str().unwrap_or("0x").to_string()));
+    if let Some((url, id)) = seal_with_fee(title, chain_id, wallet, steps, fee.as_deref()) {
+        if let (true, Some((to, data))) = (xp, &last) {
+            crate::rewards::built(&id, chain_id, wallet, to, data, title);
+        }
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
         r["signQrUrl"] = json!(qr_url(token_of(&url)));

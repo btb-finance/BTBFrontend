@@ -1,3 +1,4 @@
+import { moved } from "./rewardsExport";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { v } from "convex/values";
@@ -155,6 +156,7 @@ export const settle = internalAction({
   handler: async (ctx, { epochId }): Promise<{ skipped: boolean; state?: string; queued?: number; potRaw?: string }> => {
     await loadLiveRpcs(ctx);
     try {
+      if (moved()) return { skipped: true };
       const epoch = await ctx.runQuery(internal.rewards.getEpoch, { epochId });
       if (!epoch || epoch.state !== "burning") return { skipped: true };
 
@@ -218,6 +220,8 @@ export const settle = internalAction({
 export const drain = internalAction({
   args: {},
   handler: async (ctx): Promise<{ processed: boolean; locked?: boolean; payoutId?: Id<"rewardPayouts">; error?: string }> => {
+    // Payouts are sent by the Rust API after the move (convex/rewardsExport.ts).
+    if (moved()) return { processed: false };
     await loadLiveRpcs(ctx);
     const workerId = crypto.randomUUID();
     const claimed: { locked: boolean; retryAfter: number; payout: Doc<"rewardPayouts"> | null } =

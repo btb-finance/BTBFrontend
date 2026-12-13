@@ -50,6 +50,7 @@ function run(){
   fetch(u).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(res){
     if(!res.ok){msg.className='sn-msg err';msg.textContent=(res.j.error&&res.j.error.message)||res.j.error||'Simulation failed';out.innerHTML='';return}
     var d=res.j,rows=d.ranges||d.widths||[];
+    if(/(?:^|; )btb_wallet=0x/.test(document.cookie))fetch('/simulate/xp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chain:ch.value})}).catch(function(){});
     msg.textContent=(d.pair||pool)+' · '+esc(d.chain||'')+' · TVL '+usd(d.tvlUsd)+' · API: '+u;
     if(!rows.length){out.innerHTML='<pre style="padding:14px;overflow:auto;font-size:12px">'+esc(JSON.stringify(d,null,2))+'</pre>';return}
     var h='<table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">In Range</th><th class="n">Est. Fees</th><th class="n">Est. IL</th><th class="n">Net vs Hold</th></tr></thead><tbody>';
@@ -158,4 +159,17 @@ pub async fn nft_page() -> Response {
 </div>"#
     );
     ok(pg.render(&body), "no-store")
+}
+
+/// `POST /simulate/xp`: Simulate XP for the connected wallet (src/rewards.rs decides; the page cannot name an amount).
+pub async fn simulate_xp(State(app): State<App>, h: HeaderMap, body: axum::body::Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let Some(w) = cookie_wallet(&h).filter(|w| is_evm(w)) else {
+        return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": "Connect an EVM wallet first." }))).into_response();
+    };
+    let chain = v["chain"].as_str().and_then(crate::lite::rpc_chain_id).unwrap_or(0);
+    match crate::rewards::simulate_xp(&app, &w, chain).await {
+        Ok(r) => axum::Json(r).into_response(),
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, axum::Json(json!({ "error": e }))).into_response(),
+    }
 }

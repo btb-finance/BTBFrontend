@@ -142,3 +142,180 @@ pub fn definition(read: &Value) -> Value {
             "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
         } }, "annotations": read })
 }
+
+// ── build_aero_allocate: allocate an sAERO position (or return it to idle), signed in the person's wallet ──────────
+
+const ESCROW: &str = "0xbf7977e1521e9a3032bf7243ee4712f311f13915";
+const ROOT_VOTER: &str = "0x49d7d4f17ec56ef8fa04e464af5d1a4942cc31e6";
+const MAX_GAUGES: usize = 20;
+
+fn sel(sig: &str) -> String {
+    alloy_primitives::hex::encode(&alloy_primitives::keccak256(sig.as_bytes())[..4])
+}
+fn w(a: &str) -> String {
+    format!("{:0>64}", a.trim_start_matches("0x").to_lowercase())
+}
+fn u(n: u64) -> String {
+    format!("{n:064x}")
+}
+async fn base_call(http: &reqwest::Client, to: &str, data: String) -> Option<alloy_primitives::U256> {
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": format!("0x{data}") }, "latest"] });
+    let v = crate::rpcpool::post(http, 8453, &body, Duration::from_secs(10)).await.ok()?;
+    let s = v["result"].as_str()?.trim_start_matches("0x");
+    alloy_primitives::U256::from_str_radix(s.get(..64)?, 16).ok()
+}
+
+/// The voter's return-to-idle marker: the low 20 bytes of keccak256("DROMOS_DEALLOC_GAUGE").
+fn dealloc_gauge() -> String {
+    format!("0x{}", alloy_primitives::hex::encode(&alloy_primitives::keccak256(b"DROMOS_DEALLOC_GAUGE")[12..]))
+}
+
+/// The `allocate` calldata for Base (the root chain: no message fee, so no gas limit or value).
+fn allocate_data(token_id: alloy_primitives::U256, delta: u128, gauges: &[(String, u128)], refund: &str) -> Result<String, String> {
+    use alloy_dyn_abi::DynSolValue as V;
+    use alloy_primitives::{Address, U256};
+    let chain = U256::from(8453u64);
+    let addr = |a: &str| a.parse::<Address>().map_err(|e| e.to_string());
+    let chain_d = if delta > 0 { vec![V::Tuple(vec![V::Uint(chain, 256), V::Uint(U256::from(delta), 128), V::Uint(U256::ZERO, 256), V::Uint(U256::ZERO, 256)])] } else { vec![] };
+    let mut gs = Vec::new();
+    for (g, amt) in gauges {
+        gs.push(V::Tuple(vec![V::Address(addr(g)?), V::Uint(U256::from(*amt), 128), V::Bytes(vec![])]));
+    }
+    let gauge_d = vec![V::Tuple(vec![V::Uint(chain, 256), V::Uint(U256::ZERO, 256), V::Uint(U256::ZERO, 256), V::Array(gs)])];
+    let args = V::Tuple(vec![V::Uint(token_id, 256), V::Array(chain_d), V::Array(gauge_d), V::Address(addr(refund)?)]);
+    let enc = args.abi_encode_params();
+    Ok(format!("0x{}{}", sel("allocate(uint256,(uint256,uint128,uint256,uint256)[],(uint256,uint256,uint256,(address,uint128,bytes)[])[],address)"), alloy_primitives::hex::encode(enc)))
+}
+
+/// Why the voter refused, in plain words, from a failed dry run.
+fn refusal(reason: &str) -> Option<&'static str> {
+    let r = reason.to_lowercase();
+    [
+        ("cooldownactive", "This position allocated recently and is still in its cooldown (about two days). Try again later."),
+        ("stakeexpired", "This position's lock has ended: extend it on aero.xyz first."),
+        ("stakewithdrawn", "This position was withdrawn."),
+        ("notauthorized", "Only the owner or its operator can allocate this position."),
+        ("gaugesnotstrictlyascending", "The pools are out of order. Build again."),
+        ("zeroallocation", "A share is too small to hold any power."),
+        ("staleshape", "The position changed since this was built. Build again."),
+    ]
+    .iter()
+    .find(|(k, _)| r.contains(k))
+    .map(|(_, t)| *t)
+    .or_else(|| {
+        // Custom errors arrive as a 4-byte selector.
+        [("CooldownActive()", "This position allocated recently and is still in its cooldown (about two days). Try again later."), ("StakeExpired()", "This position's lock has ended: extend it on aero.xyz first."), ("NotAuthorized()", "Only the owner or its operator can allocate this position.")]
+            .iter()
+            .find(|(s, _)| r.contains(&sel(s)))
+            .map(|(_, t)| *t)
+    })
+}
+
+/// `build_aero_allocate`: allocate one sAERO position on Base to a split of pools (by default the best Base split from
+/// aero_allocate), or return it to idle (`returnToIdle`). One sign link, dry run first.
+pub async fn build_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    use alloy_primitives::U256;
+    let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required (the owner of the sAERO position)"))?.to_lowercase();
+    let n = base_call(http, ESCROW, format!("{}{}", sel("balanceOf(address)"), w(&wallet))).await.unwrap_or_default().to::<u64>();
+    if n == 0 {
+        return Err(ToolError("This wallet holds no sAERO position on Base. Stake AERO on app.aero.xyz first.".into()));
+    }
+    let mut ids = Vec::new();
+    for i in 0..n.min(20) {
+        if let Some(id) = base_call(http, ESCROW, format!("{}{}{}", sel("tokenOfOwnerByIndex(address,uint256)"), w(&wallet), u(i))).await {
+            ids.push(id);
+        }
+    }
+    let want = a.get("tokenId").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+    let id = match want {
+        Some(t) => *ids.iter().find(|x| x.to::<u64>() == t).ok_or_else(|| ToolError(format!("This wallet does not hold sAERO #{t}. It holds {}.", ids.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(", "))))?,
+        None => ids[0],
+    };
+    let idw = format!("{id:064x}");
+    let (idle, on_base) = futures::join!(
+        base_call(http, ROOT_VOTER, format!("{}{idw}{}", sel("allocationChainAmounts(uint256,uint256)"), u(0))),
+        base_call(http, ROOT_VOTER, format!("{}{idw}{}", sel("allocationChainAmounts(uint256,uint256)"), u(8453))),
+    );
+    let (idle, on_base) = (idle.unwrap_or_default().to::<u128>(), on_base.unwrap_or_default().to::<u128>());
+    let back = a.get("returnToIdle").and_then(|v| v.as_bool()).unwrap_or(false);
+    let (data, title, parts) = if back {
+        if on_base == 0 {
+            return Err(ToolError(format!("Nothing of sAERO #{id} is allocated on Base.")));
+        }
+        (allocate_data(id, 0, &[(dealloc_gauge(), on_base)], &wallet).map_err(ToolError)?, format!("Return sAERO #{id} to idle"), json!([]))
+    } else {
+        let total = idle + on_base;
+        if total < 1_000_000_000_000_000_000 {
+            return Err(ToolError(format!("sAERO #{id} has less than 1 sAERO of power to allocate.")));
+        }
+        // The split: given as [{gauge, pct}], or the best Base split for this amount.
+        let picks: Vec<(String, f64)> = match a.get("split").and_then(|v| v.as_array()) {
+            Some(list) => list.iter().filter_map(|x| Some((x["gauge"].as_str()?.to_lowercase(), x["pct"].as_f64()?))).collect(),
+            None => {
+                let mut pa = Map::new();
+                pa.insert("amountSaero".into(), json!(total as f64 / 1e18));
+                pa.insert("chain".into(), json!("base"));
+                let plan = aero_allocate(&pa, http).await?;
+                let rows = plan["plan"]["split"].as_array().cloned().unwrap_or_default();
+                let sum: f64 = rows.iter().filter_map(|r| r["allocateSaero"].as_f64()).sum();
+                rows.iter().filter_map(|r| Some((r["gauge"].as_str()?.to_lowercase(), r["allocateSaero"].as_f64()? / sum.max(1e-9) * 100.0))).collect()
+            }
+        };
+        let picks: Vec<(String, u128)> = picks.into_iter().filter(|(g, p)| *p > 0.0 && g.len() == 42).map(|(g, p)| (g, (p * 100.0).round() as u128)).collect();
+        let bps: u128 = picks.iter().map(|x| x.1).sum();
+        if picks.is_empty() {
+            return Err(bad("pick at least one pool (split: [{gauge, pct}])"));
+        }
+        if bps > 10_000 {
+            return Err(bad("the shares add up to more than 100%"));
+        }
+        let mut amounts: Vec<(String, u128)> = picks.iter().map(|(g, b)| (g.clone(), total * b / 10_000)).collect();
+        let wanted = total * bps / 10_000;
+        let assigned: u128 = amounts.iter().map(|x| x.1).sum();
+        if let Some(big) = amounts.iter_mut().max_by_key(|x| x.1) {
+            big.1 += wanted - assigned;
+        }
+        amounts.sort_by(|x, y| U256::from_str_radix(x.0.trim_start_matches("0x"), 16).unwrap_or_default().cmp(&U256::from_str_radix(y.0.trim_start_matches("0x"), 16).unwrap_or_default()));
+        let rest = total - wanted;
+        let mut gauges = Vec::new();
+        if rest > 0 {
+            gauges.push(("0x0000000000000000000000000000000000000000".to_string(), rest));
+        }
+        gauges.extend(amounts.iter().cloned());
+        if gauges.len() > MAX_GAUGES {
+            return Err(bad("at most 20 pools per position"));
+        }
+        if gauges.iter().any(|g| g.1 == 0) {
+            return Err(bad("a share is too small to hold any power"));
+        }
+        let parts = json!(amounts.iter().map(|(g, x)| json!({ "gauge": g, "saero": ((*x as f64 / 1e18) * 100.0).round() / 100.0 })).collect::<Vec<_>>());
+        (allocate_data(id, idle, &gauges, &wallet).map_err(ToolError)?, format!("Allocate sAERO #{id}"), parts)
+    };
+    let plan = [crate::sim::Step { to: ROOT_VOTER, data: &data, value: 0 }];
+    let sims = crate::sim::steps(http, 8453, &wallet, &plan).await;
+    if let Some(why) = sims.first().filter(|s| s["status"] == "reverted").and_then(|s| refusal(&s.to_string())) {
+        return Err(ToolError(why.into()));
+    }
+    let r = json!({
+        "chainId": 8453, "wallet": wallet, "tokenId": id.to_string(), "positions": ids.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
+        "saeroIdle": (idle as f64 / 1e18 * 100.0).round() / 100.0, "saeroOnBase": (on_base as f64 / 1e18 * 100.0).round() / 100.0,
+        "allocation": parts, "simulation": crate::sim::summary(&sims),
+        "transactions": [{ "step": 1, "label": title.clone(), "chainId": 8453, "from": wallet, "to": ROOT_VOTER, "data": data, "value": "0x0" }],
+        "notes": ["After allocating, a position waits about two days before it can allocate again.", "Nothing was signed or sent."],
+    });
+    let per = vec![sims.first().cloned()];
+    Ok(crate::signlink::with_sign_link(r, &title, &wallet, &per, None))
+}
+
+pub fn build_definition() -> Value {
+    json!({
+        "name": "build_aero_allocate",
+        "description": "Allocate an sAERO position on Base to pools (by default the best Base split that aero_allocate finds for it), or return it to idle. Returns a sign link; dry run first, with the voter's refusals in plain words (cooldown, lock ended).",
+        "inputSchema": { "type": "object", "properties": {
+            "wallet": { "type": "string", "description": "Owner of the sAERO position (Base)." },
+            "tokenId": { "type": "integer", "description": "Which position; default the first." },
+            "split": { "type": "array", "description": "Optional [{gauge, pct}] on Base; pct adds up to 100 or less (the rest stays idle).", "items": { "type": "object", "properties": { "gauge": { "type": "string" }, "pct": { "type": "number" } } } },
+            "returnToIdle": { "type": "boolean", "description": "Take everything on Base back to idle instead." } }, "required": ["wallet"], "additionalProperties": false },
+        "annotations": { "readOnlyHint": true, "openWorldHint": true },
+    })
+}

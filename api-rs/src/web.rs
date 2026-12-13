@@ -23,6 +23,7 @@ mod picker;
 mod pool_lp;
 mod swap_page;
 mod mine_page;
+mod pairs_page;
 mod lp_manage;
 mod earn_page;
 mod allocate_page;
@@ -140,6 +141,14 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/lp/{chain}/{id}", get(lp_manage::page))
         .route("/mine", get(mine_page::mine))
         .route("/mine/data", get(mine_page::mine_data))
+        .route("/mine/checkin", post(mine_page::checkin))
+        .route("/simulate/xp", post(sim_nft_page::simulate_xp))
+        .route("/btb-pairs", get(pairs_page::page))
+        .route("/btb-pairs/data", get(pairs_page::data))
+        .route("/opos-pairs", get(|| async { redirect("/btb-pairs") }))
+        .route("/checkins", get(pairs_page::checkins))
+        .route("/btb-pairs/seed", get(pairs_page::seed))
+        .route("/opos-seed", get(|| async { redirect("/btb-pairs/seed") }))
         .route("/swap", get(swap_page::swap_page))
         .route("/swap/bridge", get(swap_page::bridge_page))
         .route("/swap/go", get(swap_page::swap_go))
@@ -165,6 +174,11 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/vs/{slug}", get(seo_pages::vs_slug_page))
         .route("/bridge", get(|| async { redirect("/swap/bridge") }))
         .route("/home", get(|| async { redirect("/overview") }))
+        // Old app tabs: Mine replaced the dashboard, Pools the discover list, Ask the agent, Allocate the vote tab.
+        .route("/dashboard", get(|| async { redirect("/mine") }))
+        .route("/discover", get(|| async { redirect("/pools") }))
+        .route("/agent", get(|| async { redirect("/ask") }))
+        .route("/vote", get(|| async { redirect("/allocate") }))
         .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
         .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
         .route("/icon.png", get(|| async { png(LOGO_192) }))

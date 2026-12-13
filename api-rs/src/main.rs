@@ -25,6 +25,7 @@ mod overview;
 mod solana;
 mod portfolio;
 mod btb;
+mod btbpairs;
 mod keys;
 mod rpcpool;
 mod prices;
@@ -64,6 +65,7 @@ mod accounts;
 mod backup;
 mod web;
 mod swap;
+mod rewards;
 mod tools;
 mod txstatus;
 mod yields;
@@ -283,6 +285,9 @@ async fn run() {
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
+    rewards::init(&app.index.db).await;
+    rewards::start(http.clone());
+    btbpairs::start(http.clone());
     web::ai_md::spawn_indexnow_ping(app.http.clone());
     // Pre-warm LI.FI 59-chain registry in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
@@ -370,6 +375,8 @@ async fn run() {
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
+        .route("/api/v1/admin/rewards/import", post(rewards_import))
+        .route("/api/v1/admin/rewards/award", post(rewards_award))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
         .route("/api/v1/safe/propose", post(safe::http_propose))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
@@ -514,7 +521,7 @@ async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on() }, "rpc": rpcpool::summary(), "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -1533,7 +1540,35 @@ async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
         steps.push((step, hash.clone(), now));
         steps.sort_by_key(|s| s.0);
     }
+    if !solana_sig && !is_safe {
+        rewards::reported(&app.http, id, &hash);
+    }
     json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))
+}
+
+/// POST, header x-btb-forward: copies the weekly rewards data from Convex and moves rewards here (src/rewards.rs).
+async fn rewards_import(State(app): State<App>, h: HeaderMap) -> Response {
+    let given = h.get("x-btb-forward").and_then(|v| v.to_str().ok());
+    if !rewards::secret_ok(given) {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Wrong or missing secret.");
+    }
+    let secret = given.unwrap_or_default().to_string();
+    match rewards::import(&app.http, &app.convex, &secret).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::CONFLICT, "import_failed", &e),
+    }
+}
+
+/// POST, header x-btb-forward: XP that Convex still awards after the move.
+async fn rewards_award(h: HeaderMap, body: Bytes) -> Response {
+    if !rewards::secret_ok(h.get("x-btb-forward").and_then(|v| v.to_str().ok())) {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Wrong or missing secret.");
+    }
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    match rewards::forwarded_award(&v).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
+    }
 }
 
 /// GET /api/v1/tokens/popular?chain=base&limit=20: liquidity-ranked popular tokens on a chain with unified logos.

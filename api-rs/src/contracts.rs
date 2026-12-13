@@ -742,6 +742,7 @@ pub async fn build_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Result<
     if built.len() == 1 && built[0].approval {
         r["approvalOnly"] = json!("This link holds only the approval. Rebuild with steps: [this approve, the action that spends it] so the person signs both from one link.");
     }
+    r["noXp"] = json!(true);
     let per: Vec<Option<Value>> = sims.iter().map(|s| Some(s.clone())).collect();
     Ok(crate::signlink::with_sign_link(r, &title, &wallet, &per, None))
 }

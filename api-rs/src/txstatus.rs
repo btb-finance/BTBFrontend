@@ -148,6 +148,8 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
     }
     let (_, explorer, native) = chain(chain_id).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
     let link = explorer.map(|e| json!(format!("{e}/tx/{hash}"))).unwrap_or(Value::Null);
+    // A transaction BTB built earns its sender XP once it confirms (src/rewards.rs checks it really is one).
+    crate::rewards::seen(http, chain_id, &hash);
     let Some(receipt) = rpc(http, chain_id, "eth_getTransactionReceipt", json!([hash])).await else {
         let tx = rpc(http, chain_id, "eth_getTransactionByHash", json!([hash])).await;
         return Ok(if tx.is_some() {

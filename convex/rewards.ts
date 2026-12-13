@@ -5,6 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import { addCredit, closeEpochIfDrained } from "./credit";
 import { epochIdAt, epochWindow, MIN_CLAIM_BTB, REFERRAL_SHARE } from "./xpRules";
 import { sessionWallet } from "./sessions";
+import { moved } from "./rewardsExport";
 
 // Epoch timing (Friday 00:00 UTC weeks) lives in xpRules.ts so the screens use
 // the same math. Re-exported for the Convex files that import it from here.
@@ -23,6 +24,13 @@ export { epochIdAt, epochWindow } from "./xpRules";
 export async function addEpochPoints(ctx: MutationCtx, walletAddress: string, amount: number, fromReferral = false, reason?: string, fullShare?: string) {
   if (!(amount > 0)) return;
   const addr = walletAddress.toLowerCase();
+  // After the move the Rust API keeps the ledger (and pays the referral share itself): send it there.
+  if (moved()) {
+    if (fromReferral) return;
+    const key = `${Date.now()}:${addr}:${amount}:${Math.random().toString(36).slice(2)}`;
+    await ctx.scheduler.runAfter(0, internal.rewardsExport.forward, { walletAddress: addr, xp: amount, reason, fullShare, key });
+    return;
+  }
   // Every point source passes through here, so the referral share is paid in one place. One level only: a referrer's
   // bonus does not pay their own referrer.
   if (!fromReferral) {
@@ -162,6 +170,7 @@ export const claimReward = mutation({
   args: { payoutId: v.id("rewardPayouts"), sessionToken: v.string() },
   handler: async (ctx, { payoutId, sessionToken }) => {
     // Only the wallet itself decides where its share goes: anyone watching an address could claim it before.
+    if (moved()) return { claimed: false, state: "claimable", reason: "Rewards are now sent to every wallet automatically. Nothing to claim." };
     const wallet = await sessionWallet(ctx, sessionToken);
     if (!wallet) return { claimed: false, state: "claimable", reason: "Sign in again." };
     const payout = await ctx.db.get(payoutId);
@@ -190,6 +199,7 @@ export const claimReward = mutation({
 export const addToBalance = mutation({
   args: { payoutId: v.id("rewardPayouts"), sessionToken: v.string() },
   handler: async (ctx, { payoutId, sessionToken }) => {
+    if (moved()) return { ok: false as const, reason: "Rewards are now sent to every wallet automatically." };
     const wallet = await sessionWallet(ctx, sessionToken);
     if (!wallet) return { ok: false as const, reason: "Sign in again." };
     const payout = await ctx.db.get(payoutId);
@@ -216,6 +226,7 @@ export const addToBalance = mutation({
 export const closeEpoch = internalMutation({
   args: {},
   handler: async (ctx) => {
+    if (moved()) return { skipped: true, epochId: epochIdAt() - 1, state: "moved" };
     const epochId = epochIdAt() - 1;
     const epoch = await ensureEpoch(ctx, epochId);
     if (epoch.state !== "open") return { skipped: true, epochId, state: epoch.state };
