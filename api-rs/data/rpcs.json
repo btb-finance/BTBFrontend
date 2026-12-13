@@ -1,7 +1,6 @@
 {
   "1": [
     "https://ethereum-rpc.publicnode.com",
-    "https://rpc-eth.blockmachine.io",
     "https://mainnet.rpc.sentio.xyz",
     "https://ethereum-mainnet.rpc.thyme.sh/public",
     "https://rpc.flashbots.net/fast",
@@ -10,7 +9,6 @@
   "8453": [
     "https://base-rpc.publicnode.com",
     "https://base.daybreak-rpc.network",
-    "https://rpc-base.blockmachine.io",
     "https://base-rpc.blockreq.com/v1/rpc/public",
     "https://api.blockvectra.com/v1/base_mainnet/public",
     "https://rpc.baseazul.dev"
@@ -19,14 +17,12 @@
     "https://bsc-rpc.publicnode.com",
     "https://bsc.rpc.sentio.xyz",
     "https://bsc.api.pocket.network",
-    "https://bsc-rpc.blockreq.com/v1/rpc/public",
     "https://bsc.meowrpc.com",
     "https://bsc-dataseed4.ninicoin.io"
   ],
   "42161": [
     "https://arbitrum-one-rpc.publicnode.com",
     "https://public-arb-mainnet.fastnode.io",
-    "https://rpc-arbitrum.blockmachine.io",
     "https://arb-one.api.pocket.network",
     "https://arbitrum-one-public.nodies.app"
   ],
@@ -64,13 +60,15 @@
   ],
   "4663": [
     "https://rpc.mainnet.chain.robinhood.com/",
-    "https://rpc-robinhood.globalstake.io"
+    "https://robinhood.daybreak-rpc.network",
+    "https://rpc.nodeflare.app/robinhood/public",
+    "https://rpc.degenprotocol.io/robinhood",
+    "https://robinhood.api.pocket.network"
   ],
   "5042": [
     "https://rpc.mainnet.arc.io",
     "https://arc.drpc.org",
     "https://rpc.quicknode.mainnet.arc.io",
-    "https://rpc-arc.blockmachine.io",
     "https://rpc.drpc.mainnet.arc.io",
     "https://rpc.blockdaemon.mainnet.arc.io"
   ],
@@ -90,7 +88,8 @@
     "https://bera.api.pocket.network"
   ],
   "2020": [
-    "https://api.roninchain.com/rpc"
+    "https://api.roninchain.com/rpc",
+    "https://ronin.drpc.org"
   ],
   "999": [
     "https://rpc.hyperliquid.xyz/evm",
@@ -127,9 +126,11 @@
   ],
   "5000": [
     "https://rpc.mantle.xyz",
-    "https://rpc-mantle.blockmachine.io",
     "https://mantle.api.pocket.network",
-    "https://mantle.api.onfinality.io/public"
+    "https://mantle.api.onfinality.io/public",
+    "https://mantle-rpc.publicnode.com",
+    "https://api.zan.top/mantle-mainnet",
+    "https://mantle.drpc.org"
   ],
   "534352": [
     "https://rpc.scroll.io",
@@ -147,7 +148,6 @@
     "https://rpc2.fantom.network"
   ],
   "81457": [
-    "https://rpc.blast.io",
     "https://blast.api.pocket.network"
   ],
   "324": [
@@ -174,11 +174,12 @@
     "https://cronos-rpc.blockreq.com/v1/rpc/public"
   ],
   "50": [
-    "https://rpc.xinfin.network"
+    "https://rpc.xinfin.network",
+    "https://erpc.xinfin.network",
+    "https://rpc1.xinfin.network"
   ],
   "196": [
     "https://rpc.xlayer.tech",
-    "https://xlayerrpc.okx.com",
     "https://rpc.nodeflare.app/xlayer/public",
     "https://xlayer.drpc.org",
     "https://xlayer-mainnet.rpc.sentio.xyz",

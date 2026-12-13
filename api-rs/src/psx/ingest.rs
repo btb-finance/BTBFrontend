@@ -1581,9 +1581,24 @@ pub fn missing_sessions(days: i64) -> Vec<String> {
 }
 
 /// Fills every missed session of the last `days` days from PSX's daily market summary files, then refreshes the screener.
-/// A day PSX has not published (404) is left for the next run. Runs daily and once at start, so a missed close heals itself.
+/// A day PSX has not published (404) is rechecked after a week (see absent_days). Runs daily and once at start, so a missed close heals itself.
+/// Days PSX answered 404 for (no market summary file), with when that was seen: kept on disk so the 20 minute catch-up
+/// does not fetch the same unpublished days again. A day is retried after a week, and days of the last week always.
+fn absent_days() -> &'static std::sync::Mutex<std::collections::HashMap<String, i64>> {
+    static A: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, i64>>> = std::sync::OnceLock::new();
+    A.get_or_init(|| std::sync::Mutex::new(crate::persist::load("psx-absent-days").unwrap_or_default()))
+}
+
 pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64, max: usize) -> Value {
+    let now = chrono::Utc::now().timestamp();
+    let recent = calendar::add_days(&calendar::today(), -7);
     let mut missing = missing_sessions(days.clamp(1, 2200));
+    let skipped_absent = {
+        let a = absent_days().lock().unwrap();
+        let before = missing.len();
+        missing.retain(|d| d.as_str() >= recent.as_str() || a.get(d).is_none_or(|seen| now - seen >= 7 * 86_400));
+        before - missing.len()
+    };
     // Newest first, at most `max` per run: the sessions a scanner reads most come first, and a long rebuild of the history
     // (the old price feed left most bars without open, high, low) is spread over many runs instead of holding the line for hours.
     missing.reverse();
@@ -1599,13 +1614,20 @@ pub async fn market_summary_catch_up(http: &reqwest::Client, days: i64, max: usi
         if r.get("bars").is_some() {
             filled.push(date.clone());
         } else {
+            if r.get("missing").is_some() {
+                absent_days().lock().unwrap().insert(date.clone(), now);
+            }
             absent.push(date.clone());
         }
+    }
+    if !absent.is_empty() {
+        let snapshot = absent_days().lock().unwrap().clone();
+        crate::persist::save("psx-absent-days", &snapshot);
     }
     if !filled.is_empty() {
         tracing::info!(filled = filled.len(), still_missing = total_missing.saturating_sub(filled.len()), "psx ingest: market summary catch-up filled sessions");
     }
-    json!({"checked_days": days, "missing": total_missing, "filled": filled, "not_published": absent, "left": total_missing.saturating_sub(filled.len() + absent.len())})
+    json!({"checked_days": days, "missing": total_missing, "skippedNotPublished": skipped_absent, "filled": filled, "not_published": absent, "left": total_missing.saturating_sub(filled.len() + absent.len())})
 }
 
 /// Every session from `from` to `to`, one day at a time (a second apart); the last one refreshes the screener.

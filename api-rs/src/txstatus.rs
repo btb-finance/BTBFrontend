@@ -1,7 +1,7 @@
 //! tx_status: whether a transaction landed, its fee, and the tokens that moved for its sender. A port of
 //! src/lib/mcp/tokens.ts txStatus, reading the chain over public JSON-RPC.
 
-use crate::lite::{format_units, token_chain_id};
+use crate::lite::format_units;
 use crate::tools::{bad, opt_str, ToolError};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -104,17 +104,9 @@ impl Catalog {
     }
 }
 
-async fn rpc(http: &reqwest::Client, url: &str, method: &str, params: Value) -> Option<Value> {
-    let r: Value = http
-        .post(url)
-        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }))
-        .timeout(Duration::from_secs(12))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
+/// One read through the shared RPC pool (ranked nodes, chainlist updates, failover). None on an error or a null result.
+async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Option<Value> {
+    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }), Duration::from_secs(12)).await.ok()?;
     let v = r.get("result")?.clone();
     (!v.is_null()).then_some(v)
 }
@@ -124,11 +116,11 @@ fn hex_u128(v: &Value) -> u128 {
 }
 
 /// Symbol and decimals: the catalog first, then the contract itself (src/lib/mcp/tokens.ts tokenMeta).
-async fn token_meta(http: &reqwest::Client, url: &str, cat: &HashMap<String, (String, usize)>, token: &str) -> (String, usize) {
+async fn token_meta(http: &reqwest::Client, chain: i64, cat: &HashMap<String, (String, usize)>, token: &str) -> (String, usize) {
     if let Some(m) = cat.get(&token.to_lowercase()) {
         return m.clone();
     }
-    let call = |data: &'static str| rpc(http, url, "eth_call", json!([{ "to": token, "data": data }, "latest"]));
+    let call = |data: &'static str| rpc(http, chain, "eth_call", json!([{ "to": token, "data": data }, "latest"]));
     let (sym, dec) = futures::join!(call("0x95d89b41"), call("0x313ce567"));
     let Some(dec) = dec.as_ref().map(hex_u128) else { return (token[..8].to_string(), 18) };
     let symbol = sym
@@ -150,14 +142,14 @@ async fn token_meta(http: &reqwest::Client, url: &str, cat: &HashMap<String, (St
 pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: &Catalog) -> Result<Value, ToolError> {
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let hash = opt_str(a, "hash")?.ok_or_else(|| bad("hash is required"))?;
-    let chain_id = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
+    let chain_id = crate::lite::rpc_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
     if !(hash.len() == 66 && hash.starts_with("0x") && hash[2..].chars().all(|c| c.is_ascii_hexdigit())) {
         return Err(ToolError("hash must be a 0x transaction hash (66 characters).".into()));
     }
-    let (url, explorer, native) = chain(chain_id).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
+    let (_, explorer, native) = chain(chain_id).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
     let link = explorer.map(|e| json!(format!("{e}/tx/{hash}"))).unwrap_or(Value::Null);
-    let Some(receipt) = rpc(http, url, "eth_getTransactionReceipt", json!([hash])).await else {
-        let tx = rpc(http, url, "eth_getTransactionByHash", json!([hash])).await;
+    let Some(receipt) = rpc(http, chain_id, "eth_getTransactionReceipt", json!([hash])).await else {
+        let tx = rpc(http, chain_id, "eth_getTransactionByHash", json!([hash])).await;
         return Ok(if tx.is_some() {
             json!({ "chainId": chain_id, "hash": hash, "status": "pending", "note": "Sent but not in a block yet. Check again in a few seconds.", "link": link })
         } else {
@@ -165,8 +157,8 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
         });
     };
     let (tx, block, cat) = futures::join!(
-        rpc(http, url, "eth_getTransactionByHash", json!([hash])),
-        rpc(http, url, "eth_getBlockByNumber", json!([receipt["blockNumber"].clone(), false])),
+        rpc(http, chain_id, "eth_getTransactionByHash", json!([hash])),
+        rpc(http, chain_id, "eth_getBlockByNumber", json!([receipt["blockNumber"].clone(), false])),
         catalog.get(http, chain_id),
     );
     let from = receipt["from"].as_str().unwrap_or("").to_lowercase();
@@ -184,7 +176,7 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
     let mut transfers = Vec::new();
     for l in logs {
         let token = l["address"].as_str().unwrap_or("").to_lowercase();
-        let (symbol, decimals) = token_meta(http, url, &cat, &token).await;
+        let (symbol, decimals) = token_meta(http, chain_id, &cat, &token).await;
         let topics = l["topics"].as_array().unwrap();
         let out = topics[1].as_str().map(str::to_lowercase) == Some(pad.clone());
         let data = l["data"].as_str().unwrap_or("0x");

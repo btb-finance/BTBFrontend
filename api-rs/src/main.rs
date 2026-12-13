@@ -30,6 +30,7 @@ mod rpcpool;
 mod prices;
 mod psx;
 mod worldprice;
+mod assets;
 mod poolsync;
 mod positions;
 mod tokens;
@@ -289,6 +290,7 @@ async fn run() {
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
+    assets::start(http.clone());
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
@@ -512,7 +514,7 @@ async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on() }, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on() }, "rpc": rpcpool::summary(), "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }

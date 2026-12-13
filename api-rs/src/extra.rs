@@ -99,7 +99,7 @@ fn v2_dex(chain: i64, factory: &str) -> Option<(&'static str, &'static str)> {
     }
     match f.as_str() {
         "0xc0aee478e3658e2610c5f7a4a2e1777ce9e4f2ac" | "0xc35dadb65012ec5796536bd9864ed8773abc74c4" => Some(("SushiSwap", "sushi")),
-        "0xca143ce32fe78f1f7019d7d551a6402fc5350c73" => Some(("PancakeSwap", "pancakeswap")),
+        "0xca143ce32fe78f1f7019d7d551a6402fc5350c73" => Some(("Pancake", "pancakeswap")),
         _ => None,
     }
 }

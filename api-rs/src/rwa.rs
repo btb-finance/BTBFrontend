@@ -81,6 +81,21 @@ fn chain_name(platform: &str) -> String {
     .to_string()
 }
 
+/// One chain address of a token, with what the token registry (src/assets.rs) knows of its market there: price,
+/// liquidity and pool count. The same numbers the token and price tools give.
+fn with_market(chain: &str, address: &str) -> Value {
+    let mut o = json!({ "chain": chain, "address": address });
+    if let (Some(m), Some(map)) = (crate::assets::chain_view(chain, address).as_object().cloned(), o.as_object_mut()) {
+        map.extend(m);
+    }
+    o
+}
+
+/// chain_alias for other modules (the token registry).
+pub fn chain_alias_pub(s: &str) -> String {
+    chain_alias(s)
+}
+
 /// What a caller may type for a chain, normalised to our names.
 fn chain_alias(s: &str) -> String {
     let s = s.trim().to_lowercase();
@@ -117,7 +132,7 @@ struct Catalog {
 }
 
 fn cache_file() -> std::path::PathBuf {
-    std::env::temp_dir().join("btb-rwa-catalog.json")
+    crate::persist::data_dir().join("btb-rwa-catalog.json")
 }
 
 /// The last built catalog from disk (up to a week old), so a restart answers at once instead of after minutes of
@@ -365,7 +380,7 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
         .iter()
         .take(limit)
         .map(|t| {
-            let shown: Vec<Value> = t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).map(|(c, addr)| json!({ "chain": c, "address": addr })).collect();
+            let shown: Vec<Value> = t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).map(|(c, addr)| with_market(c, addr)).collect();
             json!({
                 "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer,
                 "marketCapUsdAllChains": round(t.market_cap), "priceUsd": t.price,
@@ -489,9 +504,23 @@ fn rows_of(hit: &[&Token]) -> Vec<Value> {
         .map(|t| json!({
             "symbol": t.symbol, "name": t.name, "issuer": t.issuer, "type": t.types.first(),
             "catalogPriceUsd": t.price, "marketCapUsdAllChains": t.market_cap.round(),
-            "chains": t.chains.iter().map(|(c, a)| json!({ "chain": c, "address": a })).collect::<Vec<_>>(),
+            "chains": t.chains.iter().map(|(c, a)| with_market(c, a)).collect::<Vec<_>>(),
             "access": access(t),
         }))
+        .collect()
+}
+
+/// Every token address in the catalog, for the token registry (src/assets.rs): (chain key, address, symbol, name,
+/// type, ticker it tracks, issuer).
+pub fn addresses() -> Vec<(String, String, String, String, String, Option<String>, Option<String>)> {
+    let g = CATALOG.read().unwrap();
+    let Some(cat) = g.as_ref() else { return vec![] };
+    cat.tokens
+        .iter()
+        .flat_map(|t| {
+            let ticker = underlying(t);
+            t.chains.iter().map(move |(c, a)| (c.clone(), a.clone(), t.symbol.clone(), t.name.clone(), t.types.first().cloned().unwrap_or_default(), ticker.clone(), t.issuer.clone()))
+        })
         .collect()
 }
 

@@ -22,7 +22,12 @@ struct Node {
     ms: u32,
     lag: u64,
     rest_until: Option<Instant>,
+    /// Rankings in a row this node did not answer even one plain call; after a day of them (DEAD_AFTER) it leaves the pool.
+    fails: u32,
 }
+
+/// 96 rankings at 15 minutes: a node silent for a whole day is dropped (a chain always keeps its last node).
+const DEAD_AFTER: u32 = 96;
 
 struct Pool {
     chains: Mutex<HashMap<i64, Vec<Node>>>,
@@ -47,7 +52,7 @@ fn candidates() -> &'static HashMap<i64, Vec<&'static str>> {
 fn pool() -> &'static Pool {
     static P: OnceLock<Pool> = OnceLock::new();
     P.get_or_init(|| Pool {
-        chains: Mutex::new(candidates().iter().map(|(id, urls)| (*id, urls.iter().map(|u| Node { url: u, ms: 0, lag: 0, rest_until: None }).collect())).collect()),
+        chains: Mutex::new(candidates().iter().map(|(id, urls)| (*id, urls.iter().map(|u| Node { url: u, ms: 0, lag: 0, rest_until: None, fails: 0 }).collect())).collect()),
         turn: AtomicUsize::new(0),
         strained: Mutex::new(HashMap::new()),
     })
@@ -204,30 +209,51 @@ pub async fn rank(http: &reqwest::Client) {
             }),
             _ => None,
         };
-        (id, url, block, t.elapsed().as_millis() as u32)
+        let ms = t.elapsed().as_millis() as u32;
+        // A node that refuses the batch may still answer one call: it ranks last but is alive, so it is not dropped.
+        let alive = block.is_some()
+            || match http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] })).timeout(Duration::from_secs(6)).send().await {
+                Ok(r) => r.json::<Value>().await.ok().is_some_and(|v| v["result"].is_string()),
+                Err(_) => false,
+            };
+        (id, url, block, ms, alive)
     }))
     .await;
     let mut top: HashMap<i64, u64> = HashMap::new();
-    for (id, _, b, _) in &results {
+    for (id, _, b, _, _) in &results {
         if let Some(b) = b {
             let e = top.entry(*id).or_insert(0);
             *e = (*e).max(*b);
         }
     }
     let mut map = pool().chains.lock().unwrap();
-    for (id, url, block, ms) in results {
+    for (id, url, block, ms, alive) in results {
         if let Some(n) = map.get_mut(&id).and_then(|v| v.iter_mut().find(|n| n.url == url)) {
             match block {
                 Some(b) => {
+                    n.fails = 0;
                     n.ms = ms.max(1);
                     n.lag = top.get(&id).copied().unwrap_or(b).saturating_sub(b);
                 }
                 None => {
+                    n.fails = if alive { 0 } else { n.fails + 1 };
                     n.ms = u32::MAX;
                     n.lag = u64::MAX;
                 }
             }
         }
+    }
+    // Drop nodes dead for a day; chainlist's daily refresh brings replacements.
+    let mut dropped = 0;
+    for nodes in map.values_mut() {
+        let before = nodes.len();
+        if nodes.iter().any(|n| n.fails < DEAD_AFTER) {
+            nodes.retain(|n| n.fails < DEAD_AFTER);
+        }
+        dropped += before - nodes.len();
+    }
+    if dropped > 0 {
+        tracing::info!("rpc pool: dropped {dropped} nodes silent for a day");
     }
 }
 
@@ -271,7 +297,7 @@ pub async fn refresh(http: &reqwest::Client) -> usize {
             let Some(i) = nodes.iter().position(|n| n.ms == u32::MAX) else { continue };
             nodes.remove(i);
         }
-        nodes.push(Node { url: Box::leak(url.into_boxed_str()), ms: 0, lag: 0, rest_until: None });
+        nodes.push(Node { url: Box::leak(url.into_boxed_str()), ms: 0, lag: 0, rest_until: None, fails: 0 });
         added += 1;
     }
     added
@@ -320,6 +346,36 @@ pub fn status() -> Value {
         out.insert(id.to_string(), json!(v.iter().map(|n| json!({ "url": n.url, "ms": n.ms, "lag": n.lag, "resting": n.rest_until.is_some_and(|t| t > Instant::now()) })).collect::<Vec<_>>()));
     }
     Value::Object(out)
+}
+
+/// For /health: node counts, and per chain the working nodes (batches answered, current), singleOnly (answer one
+/// call but refuse batches), fastest node and its speed. Chains with fewer than
+/// two working nodes are listed under "weak" so a thin chain shows before it breaks.
+pub fn summary() -> Value {
+    let map = pool().chains.lock().unwrap();
+    let mut ids: Vec<&i64> = map.keys().collect();
+    ids.sort();
+    let (mut total, mut working) = (0, 0);
+    let mut chains = serde_json::Map::new();
+    let mut weak = Vec::new();
+    for id in ids {
+        let nodes = &map[id];
+        let good: Vec<&Node> = {
+            let mut g: Vec<&Node> = nodes.iter().filter(|n| n.ms != 0 && n.ms != u32::MAX && n.lag <= 20).collect();
+            g.sort_by_key(|n| n.ms);
+            g
+        };
+        total += nodes.len();
+        working += good.len();
+        if good.len() < 2 {
+            weak.push(json!(id));
+        }
+        let host = |u: &str| u.trim_start_matches("https://").split('/').next().unwrap_or(u).to_string();
+        // Answer single calls but refuse batches: used last, still a working fallback.
+        let single = nodes.iter().filter(|n| n.ms == u32::MAX && n.fails == 0).count();
+        chains.insert(id.to_string(), json!({ "nodes": nodes.len(), "working": good.len(), "singleOnly": single, "fastest": good.first().map(|n| host(n.url)), "ms": good.first().map(|n| n.ms) }));
+    }
+    json!({ "nodes": total, "working": working, "weak": weak, "chains": chains })
 }
 
 #[cfg(test)]

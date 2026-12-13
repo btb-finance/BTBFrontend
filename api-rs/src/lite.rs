@@ -23,6 +23,20 @@ pub fn token_chain_id(input: &str) -> Option<i64> {
     KNOWN_CHAINS.contains(&id).then_some(id)
 }
 
+/// Any chain the RPC pool reads, by id or by name (the token chains above, then each pool chain's label and
+/// DefiLlama name): for reads that only need a node, like tx_status.
+pub fn rpc_chain_id(input: &str) -> Option<i64> {
+    if let Some(id) = token_chain_id(input) {
+        return Some(id);
+    }
+    let key = chain_key(input);
+    crate::rpcpool::chains().into_iter().find(|id| {
+        input.trim() == id.to_string()
+            || chain_key(&crate::portfolio::chain_label(*id)) == key
+            || crate::portfolio::llama_chain(*id).is_some_and(|n| chain_key(n) == key)
+    })
+}
+
 fn is_hex(s: &str, len: usize) -> bool {
     s.len() == len + 2 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit())
 }

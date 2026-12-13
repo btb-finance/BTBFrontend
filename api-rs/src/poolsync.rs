@@ -507,13 +507,20 @@ pub async fn paprika_brands(http: &reqwest::Client, network: &str) -> (HashMap<S
 
 /// src/lib/pools.ts finishRows: live pools only, fee read on chain from venues whose units we know, symbols on chain.
 pub async fn finish_rows(http: &reqwest::Client, chain_id: i64, chain_name: &str, rows: Vec<Raw>, brands: &HashMap<String, (String, String)>) -> Vec<Value> {
+    finish_rows_with(http, chain_id, chain_name, rows, brands, (MIN_TVL, MIN_TXNS_24H, MIN_TURNOVER)).await
+}
+
+/// finish_rows with its own floor (TVL, trades a day, daily turnover): tokenized stock pools trade little but are
+/// listed from a smaller TVL (src/assets.rs).
+pub async fn finish_rows_with(http: &reqwest::Client, chain_id: i64, chain_name: &str, rows: Vec<Raw>, brands: &HashMap<String, (String, String)>, floor: (f64, f64, f64)) -> Vec<Value> {
+    let (min_tvl, min_txns, min_turnover) = floor;
     static FIXED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[_-])v2$|sushiswap|solidly").unwrap());
     static UNI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)uniswap|pancakeswap|slipstream|velodrome|aerodrome|sushiswap_v3|quickswap|thena|ramses|pharaoh|blackhole|algebra|camelot").unwrap());
     static V4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)uniswap[_-]?v4").unwrap());
     let fixed = &*FIXED;
     let uni = &*UNI;
     let v4re = &*V4;
-    let live: Vec<Raw> = rows.into_iter().filter(|r| r.tvl >= MIN_TVL && r.txns >= MIN_TXNS_24H && r.volume / r.tvl.max(1.0) >= MIN_TURNOVER).collect();
+    let live: Vec<Raw> = rows.into_iter().filter(|r| r.tvl >= min_tvl && r.txns >= min_txns && r.volume / r.tvl.max(1.0) >= min_turnover).collect();
     if live.is_empty() {
         return vec![];
     }
@@ -1382,6 +1389,23 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     let fresh_sol: HashSet<String> = solana.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
     pools.retain(|p| !fresh_sol.contains(p["id"].as_str().unwrap_or("")));
     pools.extend(solana);
+    // Tokenized stock pools from the token registry (src/assets.rs): every pool of every stock token, not only the
+    // top-100 lists, with a lighter floor since stock pools trade little. Later passes (Aero, Metric) replace a row
+    // for the same pool.
+    let brands = crate::assets::brands();
+    let mut stock_n = 0;
+    for chain_id in [8453, 4663, 1, 56, 42161, 43114, 999, 5000, 57073] {
+        let raw = crate::assets::list_rows(chain_id);
+        if raw.is_empty() {
+            continue;
+        }
+        let rows = finish_rows_with(http, chain_id, &crate::portfolio::chain_label(chain_id), raw, &brands, (crate::assets::LIST_TVL, 0.0, 0.0)).await;
+        let ids: HashSet<String> = rows.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
+        pools.retain(|p| !ids.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
+        stock_n += rows.len();
+        pools.extend(rows);
+    }
+    notes.insert("stockPools".into(), json!(stock_n));
     pools.retain(is_concentrated);
 
     // Carry forward concentrated, Aero and Metric pools the base list no longer ranks: from the last list built here

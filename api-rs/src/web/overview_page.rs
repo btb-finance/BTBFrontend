@@ -245,7 +245,7 @@ mod tests {
         let aero = Ok(json!({ "ranked": [{ "pair": "WETH-USDC", "chain": "base", "aprPct": 55.0 }] }));
         let staking = Ok(json!({ "staking": [{ "protocol": "Rocket Pool", "token": "rETH", "chain": "Ethereum", "stakingApyPct": 2.6, "tvlUsd": 1.0e9 }, { "protocol": "Jito", "token": "JitoSOL", "chain": "Solana", "stakingApyPct": 6.1, "tvlUsd": 5.0e8 }, { "protocol": "Tiny", "token": "tSOL", "chain": "Solana", "stakingApyPct": 30.0, "tvlUsd": 1000.0 }] }));
         let h = render(&chains, &dexes, &pools, &lend, &vault, &pendle, &sol, &aero, &staking);
-        for want in ["1,500", "$5.00B", "$1.20M", "Yield highlights", "Top pools", "WETH-USDC", "$120", "Aave V3", "Gauntlet USDC Prime", "sUSDe until 2027-02-25", "Solana lending", "Liquid staking", "JitoSOL", "Get the best one", "/swap?chain=ethereum&amp;from=ETH&amp;to=rETH", "Migrate", "data-soon", "Aero Slipstream", "Aero allocation", "Open Kamino", "Buy the top fixed rate", "See all", "APY", "supplied"] {
+        for want in ["1,500", "$5.00B", "$1.20M", "Yield highlights", "Top pools", "WETH-USDC", "$120", "Aave V3", "Gauntlet USDC Prime", "sUSDe until 2027-02-25", "Solana lending", "Liquid staking", "JitoSOL", "Get the best one", "/swap?chain=ethereum&amp;from=ETH&amp;to=rETH", "Migrate", "data-soon", "Aerodrome Slipstream (old)", "Aero allocation", "Open Kamino", "Buy the top fixed rate", "See all", "APY", "supplied"] {
             assert!(h.contains(want), "missing {want}");
         }
         // Aave shows one row per chain (Base once, not twice), and other protocols stay out of its card.

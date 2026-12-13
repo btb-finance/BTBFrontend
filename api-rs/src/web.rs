@@ -215,12 +215,19 @@ fn is_wallet(w: &str) -> bool {
     is_evm(w) || crate::solana::is_address(w)
 }
 
-/// Aerodrome is called Aero now: what people see says Aero. Names used to match or filter (the stored `dex`) stay as they are.
+/// Brands renamed in late 2026. PancakeSwap became Pancake (November): shown as Pancake. Aerodrome and Velodrome
+/// merged into Aero (October), but their Slipstream and basic pools are still the old contracts, not Aero's own:
+/// shown with "(old)" so nobody takes them for Aero pools. Names used to match or filter (the stored `dex`) stay.
 pub(crate) fn shown_dex(name: &str) -> String {
-    match name.strip_prefix("Aerodrome") {
-        Some(rest) => format!("Aero{rest}"),
-        None => name.to_string(),
+    for (old, new) in [("PancakeSwap", "Pancake"), ("Pancakeswap", "Pancake")] {
+        if let Some(rest) = name.strip_prefix(old) {
+            return format!("{new}{rest}");
+        }
     }
+    if (name.starts_with("Aerodrome") || name.starts_with("Velodrome")) && !name.contains("(old") {
+        return format!("{name} (old)");
+    }
+    name.to_string()
 }
 
 fn redirect(to: &str) -> Response {

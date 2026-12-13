@@ -173,8 +173,19 @@ async fn stock(http: &reqwest::Client, sym: &str) -> Option<Value> {
         p.sort_by(f64::total_cmp);
         p.get(p.len() / 2).copied()
     };
+    // No live price: the token registry's daily price from each version's deepest pool, the deepest version first.
+    if best.is_none() {
+        for r in &rows {
+            for c in r["chains"].as_array().into_iter().flatten() {
+                let (Some(p), liq) = (c["priceUsd"].as_f64(), c["liquidityUsd"].as_f64().unwrap_or(0.0)) else { continue };
+                if liq > 0.0 && best.as_ref().is_none_or(|b| liq > b.0) {
+                    best = Some((liq, p, format!("{} on {} (deepest pool, daily)", r["symbol"].as_str().unwrap_or(""), c["chain"].as_str().unwrap_or(""))));
+                }
+            }
+        }
+    }
     let (price, from) = match &best {
-        Some((liq, p, w)) => (Some(*p), json!({ "source": "live on-chain", "market": w, "liquidityUsd": liq.round() })),
+        Some((liq, p, w)) => (Some(*p), json!({ "source": if w.ends_with("daily)") { "on-chain pool (daily)" } else { "live on-chain" }, "market": w, "liquidityUsd": liq.round() })),
         None => (median, json!({ "source": "catalog (CoinGecko), median of the tokenized versions", "catalogUpdatedAt": chrono::DateTime::from_timestamp(built_at, 0).map(|d| d.to_rfc3339()) })),
     };
     Some(json!({

@@ -148,20 +148,20 @@ pub async fn morpho(index: &Index, http: &reqwest::Client) -> anyhow::Result<usi
 
 // ---- Aave V3: reserves read from the Pool on each chain (public RPCs, no keys) ----
 
-/// (chainId, Pool address from the BTB registry, public RPC, DefiLlama price chain name)
-const AAVE: &[(i64, &str, &str, &str)] = &[
-    (1, "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2", "https://ethereum-rpc.publicnode.com", "ethereum"),
-    (8453, "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5", "https://base-rpc.publicnode.com", "base"),
-    (42161, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://arbitrum-one-rpc.publicnode.com", "arbitrum"),
-    (10, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://optimism-rpc.publicnode.com", "optimism"),
-    (137, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://polygon-bor-rpc.publicnode.com", "polygon"),
-    (43114, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "https://avalanche-c-chain-rpc.publicnode.com", "avax"),
-    (56, "0x6807dc923806fE8Fd134338EABCA509979a7e0cB", "https://bsc-rpc.publicnode.com", "bsc"),
-    (100, "0xb50201558B00496A145fE76f7424749556E326D8", "https://gnosis-rpc.publicnode.com", "xdai"),
+/// (chainId, Pool address from the BTB registry, DefiLlama price chain name). Reads go through the shared RPC pool.
+const AAVE: &[(i64, &str, &str)] = &[
+    (1, "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2", "ethereum"),
+    (8453, "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5", "base"),
+    (42161, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "arbitrum"),
+    (10, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "optimism"),
+    (137, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "polygon"),
+    (43114, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "avax"),
+    (56, "0x6807dc923806fE8Fd134338EABCA509979a7e0cB", "bsc"),
+    (100, "0xb50201558B00496A145fE76f7424749556E326D8", "xdai"),
 ];
 
 /// Many eth_calls in one JSON-RPC batch. Returns each call's hex result (None on error).
-async fn eth_calls(http: &reqwest::Client, rpc: &str, calls: &[(String, String)]) -> anyhow::Result<Vec<Option<String>>> {
+async fn eth_calls(http: &reqwest::Client, chain: i64, calls: &[(String, String)]) -> anyhow::Result<Vec<Option<String>>> {
     let mut out = vec![None; calls.len()];
     for (chunk_i, chunk) in calls.chunks(40).enumerate() {
         let body: Vec<Value> = chunk
@@ -169,7 +169,7 @@ async fn eth_calls(http: &reqwest::Client, rpc: &str, calls: &[(String, String)]
             .enumerate()
             .map(|(i, (to, data))| json!({ "jsonrpc": "2.0", "id": chunk_i * 40 + i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
             .collect();
-        let r: Value = http.post(rpc).json(&body).timeout(Duration::from_secs(20)).send().await?.json().await?;
+        let r: Value = crate::rpcpool::post(http, chain, &Value::Array(body), Duration::from_secs(20)).await.map_err(anyhow::Error::msg)?;
         for item in r.as_array().cloned().unwrap_or_default() {
             if let (Some(id), Some(res)) = (item["id"].as_u64(), item["result"].as_str()) && let Some(slot) = out.get_mut(id as usize) {
                 *slot = Some(res.to_string());
@@ -213,9 +213,9 @@ fn ray_apy_pct(rate: f64) -> f64 {
     ((1.0 + rate / 1e27 / SECONDS_PER_YEAR).powf(SECONDS_PER_YEAR) - 1.0) * 100.0
 }
 
-async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, rpc: &str, price_chain: &str) -> anyhow::Result<Vec<Market>> {
+async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain: &str) -> anyhow::Result<Vec<Market>> {
     // getReservesList()
-    let list = eth_calls(http, rpc, &[(pool.to_string(), "0xd1946dbc".into())]).await?;
+    let list = eth_calls(http, chain, &[(pool.to_string(), "0xd1946dbc".into())]).await?;
     let list = list.first().cloned().flatten().ok_or_else(|| anyhow::anyhow!("getReservesList failed"))?;
     let w = words(&list);
     let n = w.get(1).map(|x| u128::from_str_radix(x, 16).unwrap_or(0) as usize).unwrap_or(0);
@@ -227,7 +227,7 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, rpc: &str, p
         calls.push((a.clone(), "0x95d89b41".into()));
         calls.push((a.clone(), "0x313ce567".into()));
     }
-    let res = eth_calls(http, rpc, &calls).await?;
+    let res = eth_calls(http, chain, &calls).await?;
     // aToken totalSupply() for the size of each market.
     let mut reserves = Vec::new();
     for (i, a) in assets.iter().enumerate() {
@@ -243,7 +243,7 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, rpc: &str, p
         let decimals = res[i * 3 + 2].as_deref().map(|h| word_u128(words(h).first().copied().unwrap_or("0")) as i32).unwrap_or(18);
         reserves.push((a.clone(), symbol, decimals, word_u128(rw[2]), word_addr(rw[8]), active && !frozen && !paused));
     }
-    let supply = eth_calls(http, rpc, &reserves.iter().map(|r| (r.4.clone(), "0x18160ddd".to_string())).collect::<Vec<_>>()).await?;
+    let supply = eth_calls(http, chain, &reserves.iter().map(|r| (r.4.clone(), "0x18160ddd".to_string())).collect::<Vec<_>>()).await?;
     // USD prices from DefiLlama's price API, all assets in one call.
     let keys = reserves.iter().map(|r| format!("{price_chain}:{}", r.0)).collect::<Vec<_>>().join(",");
     let prices = get_json(http, &format!("https://coins.llama.fi/prices/current/{keys}")).await.unwrap_or(Value::Null);
@@ -281,7 +281,7 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, rpc: &str, p
 }
 
 pub async fn aave(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    let all = futures::future::join_all(AAVE.iter().map(|(c, p, r, pc)| aave_chain(http, *c, p, r, pc))).await;
+    let all = futures::future::join_all(AAVE.iter().map(|(c, p, pc)| aave_chain(http, *c, p, pc))).await;
     let mut fresh = Vec::new();
     for (res, (chain, ..)) in all.into_iter().zip(AAVE) {
         match res {
