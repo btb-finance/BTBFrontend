@@ -31,12 +31,12 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "chain": { "type": "string", "description": "Chain name or ID (e.g. ethereum, base, polygon, gnosis, arbitrum)." },
+                    "chain": { "type": "string", "description": "Chain name or ID (e.g. ethereum, base, polygon, gnosis, arbitrum). Leave out to check the main chains at once." },
                     "wallet": { "type": "string", "description": "Wallet 0x address to audit." },
                     "token": { "type": "string", "description": "Optional custom ERC-20 token 0x address to include." },
                     "spender": { "type": "string", "description": "Optional custom spender 0x address to include." }
                 },
-                "required": ["chain", "wallet"]
+                "required": ["wallet"]
             },
             "annotations": read
         }),

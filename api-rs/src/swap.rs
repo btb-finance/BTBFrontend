@@ -441,6 +441,9 @@ pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain
     if is_addr(t) || matches!(t.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
         return Ok(t.to_string());
     }
+    // Robinhood Chain's dollar stablecoin is USDG; there is no USDC there. The quote names USDG, so the swap shows it.
+    let robinhood = crate::lite::rpc_chain_id(chain) == Some(4663);
+    let t = if robinhood && matches!(t.trim_start_matches('$').to_lowercase().as_str(), "usdc" | "usd" | "usdt") { "USDG" } else { t };
     let found = find_one(http, cat, t, chain).await?;
     let want = t.trim_start_matches('$');
     let matches: Vec<&Value> = found["tokens"]

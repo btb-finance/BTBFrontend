@@ -424,7 +424,54 @@ fn by_desc(a: f64, b: f64) -> std::cmp::Ordering {
 
 // ---- tools ----
 
+/// Agents name arguments their own way (`chainId`, `address`, `amountIn`, `fromToken`) and send numbers where a tool
+/// reads text. Within the tool's own schema: an alias becomes the name the tool uses when that name is missing, a number
+/// for a text field becomes text, and an amount like "0.5 ETH" loses its symbol.
+pub fn normalize(name: &str, args: &Map<String, Value>) -> Map<String, Value> {
+    static PROPS: std::sync::OnceLock<std::collections::HashMap<String, Map<String, Value>>> = std::sync::OnceLock::new();
+    let props = PROPS.get_or_init(|| {
+        definitions().iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), d["inputSchema"]["properties"].as_object()?.clone()))).collect()
+    });
+    let Some(p) = props.get(name) else { return args.clone() };
+    let mut a = args.clone();
+    const ALIASES: &[(&str, &[&str])] = &[
+        ("chain", &["chainId", "chain_id", "network", "blockchain"]),
+        ("wallet", &["address", "walletAddress", "wallet_address", "owner", "user", "account"]),
+        ("amount", &["amountIn", "amount_in", "sellAmount", "inputAmount", "fromAmount", "qty", "quantity"]),
+        ("tokenIn", &["fromToken", "from_token", "sellToken", "inputToken", "tokenFrom", "inputMint", "from"]),
+        ("tokenOut", &["toToken", "to_token", "buyToken", "outputToken", "tokenTo", "outputMint", "to"]),
+        ("token", &["tokenAddress", "token_address", "symbol", "mint"]),
+        ("hash", &["txHash", "tx_hash", "transactionHash", "signature"]),
+        ("query", &["q", "search", "name"]),
+    ];
+    for (canon, aliases) in ALIASES {
+        if !p.contains_key(*canon) || a.get(*canon).is_some_and(|v| !v.is_null()) {
+            continue;
+        }
+        if let Some(alias) = aliases.iter().find(|x| !p.contains_key(**x) && a.get(**x).is_some_and(|v| !v.is_null())) {
+            let v = a.remove(*alias).unwrap();
+            a.insert(canon.to_string(), v);
+        }
+    }
+    for (k, v) in a.iter_mut() {
+        let wants_text = p.get(k).and_then(|s| s["type"].as_str()) == Some("string");
+        if wants_text && let Value::Number(n) = v {
+            *v = Value::String(n.to_string());
+        }
+        // "0.5 ETH", "1,000 USDC" -> "0.5", "1000"
+        if (k == "amount" || k == "amountUsd") && let Value::String(s) = v {
+            let first = s.split_whitespace().next().unwrap_or("").replace(',', "");
+            if first.parse::<f64>().is_ok() && first != *s {
+                *v = Value::String(first);
+            }
+        }
+    }
+    a
+}
+
 pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let fixed = normalize(name, args);
+    let args = &fixed;
     let snap = ctx.snap;
     // Solana in the core trading tools, through Jupiter.
     if opt_str(args, "chain")?.is_some_and(|c| crate::jup::is_solana(&c)) {
@@ -484,6 +531,21 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "get_protocol" => crate::registry::detail(args),
         "quick_token_check" => crate::lite::quick_token_check(args, ctx.http).await,
         "safe_audit" => crate::security::safe_audit(args, ctx.http).await,
+        // No chain given: check the main chains at once instead of refusing.
+        "wallet_approvals" if opt_str(args, "chain")?.is_none() => {
+            let chains = ["ethereum", "base", "arbitrum", "bnb", "optimism", "polygon"];
+            let runs = futures::future::join_all(chains.iter().map(|c| {
+                let mut a = args.clone();
+                a.insert("chain".into(), json!(c));
+                async move { (c, crate::security::wallet_approvals(&a, ctx.http).await) }
+            }))
+            .await;
+            if let Some((_, Err(e))) = runs.iter().find(|(_, r)| r.as_ref().err().is_some_and(|e| e.0.contains("wallet"))) {
+                return Err(ToolError(e.0.clone()));
+            }
+            Ok(json!({ "chains": runs.into_iter().map(|(c, r)| match r { Ok(v) => json!({ "chain": c, "result": v }), Err(e) => json!({ "chain": c, "error": e.0 }) }).collect::<Vec<_>>(),
+                "note": "No chain was given, so the main EVM chains were checked. Pass chain for one chain only." }))
+        }
         "wallet_approvals" => crate::security::wallet_approvals(args, ctx.http).await,
         "perp_markets" => crate::intel::perp_markets(args, ctx.http).await,
         "perp_positions" => crate::intel::perp_positions(args, ctx.http).await,
