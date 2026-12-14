@@ -65,7 +65,8 @@ struct Find {
     sec: Option<String>,
 }
 
-fn find_href(p: &Find, w: Option<&str>, o: Option<&str>, every: Option<&str>, fnn: Option<&str>, sec: Option<&str>) -> String {
+/// The screener state a control would move to: the current query with one setting changed.
+fn find_params(p: &Find, w: Option<&str>, o: Option<&str>, every: Option<&str>, fnn: Option<&str>, sec: Option<&str>) -> Vec<(String, String)> {
     let mut u: Vec<(String, String)> = Vec::new();
     let mut push = |k: &str, cur: &Option<String>, change: Option<&str>| {
         let v = change.map(|s| s.to_string()).or_else(|| cur.clone());
@@ -80,8 +81,18 @@ fn find_href(p: &Find, w: Option<&str>, o: Option<&str>, every: Option<&str>, fn
     if let Some(f) = fnn {
         u.push(("fn".into(), f.into()));
     }
-    let q: Vec<String> = u.iter().map(|(k, v)| format!("{}={}", k, enc(v))).collect();
-    format!("/screener{}#find", if q.is_empty() { String::new() } else { format!("?{}", q.join("&")) })
+    u
+}
+
+/// A screener control as a GET form, not a link.
+///
+/// As links, every chip pointed at another filter combination, and each of those pages linked to more: crawlers
+/// walked the combinations without end (ClaudeBot alone made 345k /screener requests on 2026-12-13). Crawlers do
+/// not submit forms, so they now see one /screener page, while a click still loads the same URL as before, with no
+/// script needed. Nothing is blocked: every company stays linked from the results and the sitemap.
+fn find_control(params: &[(String, String)], class: &str, attrs: &str, inner: &str) -> String {
+    let hidden: String = params.iter().map(|(k, v)| format!(r#"<input type="hidden" name="{}" value="{}">"#, esc(k), esc(v))).collect();
+    format!(r#"<form method="get" action="/screener#find" style="display:contents">{hidden}<button type="submit" class="cursor-pointer {class}"{attrs}>{inner}</button></form>"#)
 }
 
 /// `/screener`: "find companies that fit what you want".
@@ -118,7 +129,7 @@ pub async fn screener(Query(q): Q) -> Response {
     }
     b.push_str(r#"<div class="flex flex-col gap-3"><div class="flex flex-wrap items-center gap-1.5">"#);
     if let Some(s) = sec {
-        b.push_str(&format!(r#"<a href="{}" class="{CHIP_ON}" aria-label="Remove the {} filter">{} <span aria-hidden="true">&#10005;</span></a>"#, find_href(&p, None, None, None, None, Some("")), esc(s), esc(&title_case(s))));
+        b.push_str(&find_control(&find_params(&p, None, None, None, None, Some("")), CHIP_ON, &format!(r#" aria-label="Remove the {} filter""#, esc(s)), &format!(r#"{} <span aria-hidden="true">&#10005;</span>"#, esc(&title_case(s)))));
     }
     for (id, label, _) in WISHES {
         let sel = on.iter().any(|x| x == id);
@@ -130,23 +141,21 @@ pub async fn screener(Query(q): Q) -> Response {
         }
         let nw = if next.is_empty() { "none".to_string() } else { next.join(",") };
         let tick = if sel { r##"<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>"## } else { "" };
-        b.push_str(&format!(
-            r#"<a href="{}" aria-pressed="{sel}" class="{}"><span class="flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-full border-[1.5px] {}" aria-hidden="true">{tick}</span>{}</a>"#,
-            find_href(&p, Some(&nw), None, None, None, None),
+        b.push_str(&find_control(
+            &find_params(&p, Some(&nw), None, None, None, None),
             if sel { CHIP_ON } else { CHIP_OFF },
-            if sel { "border-bg bg-up" } else { "border-muted3" },
-            esc(label)
+            &format!(r#" aria-pressed="{sel}""#),
+            &format!(r#"<span class="flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-full border-[1.5px] {}" aria-hidden="true">{tick}</span>{}"#, if sel { "border-bg bg-up" } else { "border-muted3" }, esc(label)),
         ));
     }
     b.push_str(&format!(
-        r#"</div><div class="flex flex-wrap items-center gap-3 pt-1"><span class="text-[14px] text-ink3"><strong class="tnum text-[16px] text-ink">{total}</strong> {} {}</span><a href="{}" class="text-[13px] font-bold text-accent hover:underline">{}</a><div class="{SEG_WRAP} sm:ml-auto" role="group" aria-label="Order by">"#,
+        r#"</div><div class="flex flex-wrap items-center gap-3 pt-1"><span class="text-[14px] text-ink3"><strong class="tnum text-[16px] text-ink">{total}</strong> {} {}</span>{}<div class="{SEG_WRAP} sm:ml-auto" role="group" aria-label="Order by">"#,
         if sec.is_some() { "" } else if all { "listed" } else { "KSE-100" },
         if total == 1 { "company matches" } else { "companies match" },
-        find_href(&p, None, None, Some(if all { "0" } else { "1" }), None, None),
-        if all { "Only the KSE-100" } else { "Search every listed share" }
+        find_control(&find_params(&p, None, None, Some(if all { "0" } else { "1" }), None, None), "text-[13px] font-bold text-accent hover:underline", "", if all { "Only the KSE-100" } else { "Search every listed share" })
     ));
     for (id, label) in ORDERS {
-        b.push_str(&format!(r#"<a href="{}" aria-pressed="{}" class="{}">{label}</a>"#, find_href(&p, None, Some(id), None, None, None), id == order, seg_item(id == order)));
+        b.push_str(&find_control(&find_params(&p, None, Some(id), None, None, None), seg_item(id == order), &format!(r#" aria-pressed="{}""#, id == order), label));
     }
     b.push_str("</div></div></div>");
     if rows.is_empty() {
@@ -183,7 +192,7 @@ pub async fn screener(Query(q): Q) -> Response {
     }
     b.push_str(r#"<p class="text-center text-[12.5px] text-muted2">Prices are delayed (read after each session) and not adjusted for splits or bonus shares. P/E is price over the last 12 months' earnings; yield is the last 12 months' cash dividends over the price.</p>"#);
     if rows.len() < total {
-        b.push_str(&format!(r#"<a href="{}" class="mx-auto rounded-full bg-panel2 px-5 py-2.5 text-[13px] font-bold text-ink hover:bg-line">Show {} more of {}</a>"#, find_href(&p, None, None, None, Some(&(n + 24).to_string()), None), (total - rows.len()).min(24), total - rows.len()));
+        b.push_str(&find_control(&find_params(&p, None, None, None, Some(&(n + 24).to_string()), None), "mx-auto rounded-full bg-panel2 px-5 py-2.5 text-[13px] font-bold text-ink hover:bg-line", "", &format!("Show {} more of {}", (total - rows.len()).min(24), total - rows.len())));
     }
     b.push_str("</section>");
     // P/E made simple
@@ -1426,3 +1435,16 @@ async fn fetch_prices(sym: &str, range: &str) -> Vec<(String, f64)> {
 
 #[allow(dead_code)]
 fn _unused(_: RawQuery) {}
+
+#[cfg(test)]
+mod find_control_tests {
+    #[test]
+    fn controls_are_forms_with_the_same_query_as_the_old_links() {
+        let p = super::Find { w: Some("pays".into()), o: None, every: None, fn_: None, sec: Some("Oil & Gas".into()) };
+        let h = super::find_control(&super::find_params(&p, Some("pays,high"), Some("pe"), None, None, None), "c", r#" aria-pressed="true""#, "High");
+        assert!(!h.contains("<a "));
+        assert!(h.starts_with(r#"<form method="get" action="/screener#find""#));
+        assert!(h.contains(r#"<input type="hidden" name="w" value="pays,high"><input type="hidden" name="o" value="pe"><input type="hidden" name="sec" value="Oil &amp; Gas">"#));
+        assert!(h.contains(r#"<button type="submit" class="cursor-pointer c" aria-pressed="true">High</button>"#));
+    }
+}
