@@ -64,6 +64,7 @@ mod intel;
 mod screen;
 mod memreport;
 mod edgecache;
+mod agentready;
 mod accounts;
 mod backup;
 mod web;
@@ -396,6 +397,11 @@ async fn run() {
         .route("/.well-known/agent-card.json", get(a2a_agent_card))
         .route("/.well-known/x402.json", get(x402_manifest))
         .route("/x402.json", get(x402_manifest))
+        .route("/.well-known/api-catalog", get(agentready::api_catalog))
+        .route("/.well-known/agent-skills/index.json", get(agentready::skills_index))
+        .route("/.well-known/agent-skills/btb-finance-defi/SKILL.md", get(agentready::skill_md))
+        .route("/auth.md", get(agentready::auth_md))
+        .route("/webmcp.js", get(agentready::webmcp_js))
         .route("/server.json", get(mcp_registry_server_json))
         .merge(psx::data_routes(&app))
         .fallback(forward_rest)
@@ -406,10 +412,11 @@ async fn run() {
             use tower_http::compression::predicate::{DefaultPredicate, NotForContentType, Predicate};
             DefaultPredicate::new().and(NotForContentType::const_new("application/octet-stream"))
         }))
+        .layer(axum::middleware::from_fn(agentready::link_header))
         .with_state(app.clone());
     // psxlens.com and api.psxlens.com are served from this same server (PSX Lens merged in, 2026-12).
     let compress = || tower_http::compression::CompressionLayer::new().quality(tower_http::compression::CompressionLevel::Precise(4));
-    let web_site = psx::web::routes().layer(axum::middleware::from_fn(edgecache::web)).layer(compress()).with_state(app.clone());
+    let web_site = psx::web::routes().layer(axum::middleware::from_fn(edgecache::web)).layer(axum::middleware::from_fn(agentready::markdown_pages)).layer(compress()).with_state(app.clone());
     let edge_site = psx::edge::routes().layer(tower_http::cors::CorsLayer::permissive()).layer(compress()).with_state(app.clone());
     let router = psx::by_host(router, web_site, edge_site);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");

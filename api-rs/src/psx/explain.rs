@@ -907,6 +907,137 @@ fn median(xs: &[f64]) -> f64 {
     if s.len() % 2 == 1 { s[m] } else { (s[m - 1] + s[m]) / 2.0 }
 }
 
+/// What a stock overview is written from: figures the stock page already carries, gathered in one place.
+#[derive(Default)]
+pub struct OverviewIn {
+    pub symbol: String,
+    pub name: Option<String>,
+    pub sector: Option<String>,
+    pub kse100: bool,
+    pub shariah: bool,
+    pub market_cap_rs: Option<f64>,
+    pub sector_rank: Option<(usize, usize)>,
+    pub pe: Option<f64>,
+    pub sector_pe: Option<f64>,
+    /// Percent, e.g. 4.3 for 4.3%.
+    pub yield_pct: Option<f64>,
+    pub sector_yield_pct: Option<f64>,
+    pub years_paid: Option<u32>,
+    pub from_high_pct: Option<f64>,
+    pub from_low_pct: Option<f64>,
+    pub value_traded_20d: Option<f64>,
+}
+
+fn rs_size(v: f64) -> String {
+    if v >= 1e12 {
+        format!("Rs {} trillion", fixed(v / 1e12, 2))
+    } else if v >= 1e9 {
+        format!("Rs {} billion", fixed(v / 1e9, if v >= 1e11 { 0 } else { 1 }))
+    } else if v >= 1e6 {
+        format!("Rs {} million", fixed(v / 1e6, if v >= 1e7 { 0 } else { 1 }))
+    } else {
+        format!("Rs {} thousand", fixed((v / 1e3).max(1.0), 0))
+    }
+}
+
+fn ordinal(n: usize) -> String {
+    let suf = match (n % 10, n % 100) {
+        (1, x) if x != 11 => "st",
+        (2, x) if x != 12 => "nd",
+        (3, x) if x != 13 => "rd",
+        _ => "th",
+    };
+    format!("{n}{suf}")
+}
+
+/// A stock in plain words: what it is, how it is valued next to its sector, its dividend record, where the price sits
+/// and how easily it trades. Readings of the figures, never advice; a line is left out when its figures are missing.
+pub fn stock_overview(o: &OverviewIn) -> Vec<String> {
+    let mut out = vec![];
+    let who = match o.name.as_deref().filter(|n| !n.is_empty()) {
+        Some(n) => format!("{n} ({})", o.symbol),
+        None => o.symbol.clone(),
+    };
+    let sector = o.sector.as_deref().filter(|s| !s.is_empty()).map(|s| {
+        s.to_lowercase()
+    });
+    let mut first = match &sector {
+        Some(sec) => format!("{who} is listed on the Pakistan Stock Exchange in the {sec} sector."),
+        None => format!("{who} is listed on the Pakistan Stock Exchange."),
+    };
+    let members: Vec<&str> = [(o.kse100, "the KSE-100 index"), (o.shariah, "the KMI All Share index of Shariah compliant companies")].iter().filter(|x| x.0).map(|x| x.1).collect();
+    if !members.is_empty() {
+        first.push_str(&format!(" It is a member of {}.", members.join(" and ")));
+    }
+    if let Some(cap) = o.market_cap_rs.filter(|c| *c > 0.0) {
+        first.push_str(&format!(" The market values the whole company at about {}", rs_size(cap)));
+        match o.sector_rank {
+            Some((1, n)) if n > 1 => first.push_str(&format!(", the largest of the {n} companies in its sector.")),
+            Some((r, n)) if n > 1 => first.push_str(&format!(", the {} largest of {n} in its sector.", ordinal(r))),
+            _ => first.push('.'),
+        }
+    }
+    out.push(first);
+
+    match (o.pe.filter(|p| *p > 0.0), o.sector_pe.filter(|p| *p > 0.0)) {
+        (Some(pe), Some(spe)) => {
+            let gap = (pe - spe) / spe * 100.0;
+            out.push(if gap.abs() < 15.0 {
+                format!("Its P/E of {} is close to the sector median of {}, so the market prices its profit much like the rest of the sector.", fixed(pe, 1), fixed(spe, 1))
+            } else if gap < 0.0 {
+                format!("Its P/E of {} is below the sector median of {}: investors pay less for each rupee of its profit than for the typical company in the sector. A low P/E can be a bargain, or a sign the market expects profit to fall.", fixed(pe, 1), fixed(spe, 1))
+            } else {
+                format!("Its P/E of {} is above the sector median of {}: investors pay more for each rupee of its profit than for the typical company in the sector, usually because they expect profit to grow or see it as safer.", fixed(pe, 1), fixed(spe, 1))
+            });
+        }
+        (Some(pe), None) => out.push(format!("Its P/E is {}: you pay about Rs {} for each Rs 1 of yearly profit.", fixed(pe, 1), fixed(pe, 1))),
+        (None, _) if o.pe.is_some() => out.push("It made a loss over the last 12 months, so it has no meaningful P/E.".to_string()),
+        _ => {}
+    }
+
+    match (o.yield_pct.filter(|y| *y > 0.0), o.years_paid) {
+        (Some(y), years) => {
+            let mut l = format!("Over the last 12 months it paid dividends worth {}% of today's price", fixed(y, 1));
+            match o.sector_yield_pct.filter(|s| *s > 0.0) {
+                Some(sy) if y >= sy * 1.15 => l.push_str(&format!(", more than the sector median of {}%", fixed(sy, 1))),
+                Some(sy) if y <= sy * 0.85 => l.push_str(&format!(", less than the sector median of {}%", fixed(sy, 1))),
+                Some(sy) => l.push_str(&format!(", close to the sector median of {}%", fixed(sy, 1))),
+                None => {}
+            }
+            l.push('.');
+            if let Some(n) = years.filter(|n| *n >= 2) {
+                l.push_str(&format!(" Our records show a payout in {n} of the financial years we hold."));
+            }
+            out.push(l);
+        }
+        // Zero means no payout; a missing figure means we do not know, and then nothing is said.
+        (None, _) if o.yield_pct.is_some() => out.push("It has not paid a dividend in the last 12 months, so any return would have to come from the share price.".to_string()),
+        (None, _) => {}
+    }
+
+    if let (Some(h), Some(l)) = (o.from_high_pct, o.from_low_pct) {
+        let h = h.abs();
+        out.push(if h <= 5.0 {
+            format!("The price is within {}% of its 52 week high, near the top of its range for the year.", fixed(h.max(1.0), 0))
+        } else if l <= 5.0 {
+            format!("The price is within {}% of its 52 week low, near the bottom of its range for the year.", fixed(l.max(1.0), 0))
+        } else {
+            format!("The price is {}% below its 52 week high and {}% above its 52 week low.", fixed(h, 0), fixed(l, 0))
+        });
+    }
+
+    if let Some(v) = o.value_traded_20d.filter(|v| *v >= 0.0) {
+        out.push(if v >= 100e6 {
+            format!("On a typical day about {} of its shares change hands, so buying or selling at the quoted price is usually easy.", rs_size(v))
+        } else if v >= 5e6 {
+            format!("On a typical day about {} of its shares change hands: enough for most individual investors, though large orders can move the price.", rs_size(v))
+        } else {
+            format!("On a typical day only about {} of its shares change hands. Thin trading means the price can jump on small orders, and selling quickly may mean accepting a lower price.", rs_size(v))
+        });
+    }
+    out
+}
+
 /// Rupee value traded in ordinary shares on one session: close times volume, the same basis as the wrap's value.
 pub fn session_value(bars: &[WrapBar], meta: &HashMap<String, WrapMeta>) -> f64 {
     bars.iter().filter(|b| meta.get(&b.symbol).is_some_and(|m| m.equity)).map(|b| b.close * b.volume.unwrap_or(0.0)).sum()
@@ -1271,6 +1402,30 @@ mod tests {
         assert!(a[0].starts_with("Breadth was mixed, with 1 share up and 1 down."), "{}", a[0]);
         assert!(a.iter().all(|l| !l.contains("daily upper limit")));
         assert!(a.iter().all(|l| !l.contains('\u{2014}')));
+    }
+
+    #[test]
+    fn overview_reads_the_figures() {
+        let o = OverviewIn {
+            symbol: "OGDC".into(), name: Some("Oil & Gas Development Company".into()), sector: Some("OIL & GAS EXPLORATION COMPANIES".into()),
+            kse100: true, shariah: true, market_cap_rs: Some(1.263e12), sector_rank: Some((1, 6)), pe: Some(4.81), sector_pe: Some(6.4),
+            yield_pct: Some(4.26), sector_yield_pct: Some(5.5), years_paid: Some(2), from_high_pct: Some(-16.6), from_low_pct: Some(13.9), value_traded_20d: Some(3.8e8),
+        };
+        let v = stock_overview(&o);
+        assert_eq!(v[0], "Oil & Gas Development Company (OGDC) is listed on the Pakistan Stock Exchange in the oil & gas exploration companies sector. It is a member of the KSE-100 index and the KMI All Share index of Shariah compliant companies. The market values the whole company at about Rs 1.26 trillion, the largest of the 6 companies in its sector.");
+        assert!(v[1].starts_with("Its P/E of 4.8 is below the sector median of 6.4"));
+        assert!(v[2].starts_with("Over the last 12 months it paid dividends worth 4.3% of today's price, less than the sector median of 5.5%."));
+        assert_eq!(v[3], "The price is 17% below its 52 week high and 14% above its 52 week low.");
+        assert!(v[4].starts_with("On a typical day about Rs 380 million"));
+        assert!(v.iter().all(|l| !l.contains('\u{2014}')));
+        let bare = stock_overview(&OverviewIn { symbol: "ZZZ".into(), ..Default::default() });
+        assert_eq!(bare[0], "ZZZ is listed on the Pakistan Stock Exchange.");
+        assert_eq!(bare.len(), 1, "no dividend line when the yield is unknown");
+        assert_eq!(rs_size(380_000.0), "Rs 380 thousand");
+        assert_eq!(rs_size(4_260_000.0), "Rs 4.3 million");
+        assert_eq!(ordinal(2), "2nd");
+        assert_eq!(ordinal(11), "11th");
+        assert_eq!(ordinal(23), "23rd");
     }
 
     #[test]

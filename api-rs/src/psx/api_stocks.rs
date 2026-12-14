@@ -2866,6 +2866,40 @@ fn mkt<T>(r: Result<T, (u16, Value)>) -> Result<T, (u16, Value)> {
     r
 }
 
+/// The figures a stock's overview reads, from the packet already built and the screener row.
+fn overview_input(symbol: &str, packet: &Map<String, Value>, company: &Value) -> explain::OverviewIn {
+    let sym = symbol.to_uppercase();
+    let row = store::get("screener_stats", &sym);
+    let r = row.as_deref();
+    let f = |v: Option<&Value>, k: &str| v.and_then(|x| x.get(k)).and_then(|x| x.as_f64());
+    let sr = packet.get("sector_relative");
+    // sector_relative carries yields as fractions (0.043 = 4.3%); the screener row carries percent.
+    let pct = |v: Option<f64>| v.map(|y| y * 100.0);
+    let sector = r.and_then(|x| text(x, "sector")).map(str::to_string).or_else(|| company.get("sector").and_then(|s| s.get("name")).and_then(|n| n.as_str()).map(str::to_string));
+    let cap = r.and_then(|x| num(x, "market_cap"));
+    let sector_rank = sector.as_ref().zip(cap).map(|(sec, cap)| {
+        let caps: Vec<f64> = store::all("screener_stats").iter().filter(|x| text(x, "sector") == Some(sec.as_str())).filter_map(|x| num(x, "market_cap")).collect();
+        (caps.iter().filter(|c| **c > cap).count() + 1, caps.len())
+    });
+    explain::OverviewIn {
+        symbol: sym.clone(),
+        name: company.get("name").and_then(|n| n.as_str()).map(str::to_string).or_else(|| r.and_then(|x| text(x, "name")).map(str::to_string)),
+        sector,
+        kse100: r.and_then(|x| x.get("inside_kse100")).and_then(|v| v.as_bool()).unwrap_or(false),
+        shariah: r.and_then(|x| x.get("shariah_compliant")).and_then(|v| v.as_bool()).unwrap_or(false),
+        market_cap_rs: cap.map(|c| c * 1_000_000.0),
+        sector_rank,
+        pe: f(sr, "pe").or_else(|| r.and_then(|x| num(x, "pe_ttm").or(num(x, "pe")))),
+        sector_pe: f(sr, "sector_median_pe"),
+        yield_pct: pct(f(sr, "dividend_yield")).or_else(|| r.and_then(|x| num(x, "dividend_yield"))),
+        sector_yield_pct: pct(f(sr, "sector_median_dividend_yield")),
+        years_paid: packet.get("dividend_sustainability").and_then(|d| d.get("years_paid")).and_then(|v| v.as_u64()).map(|v| v as u32),
+        from_high_pct: f(packet.get("historical_context"), "distance_from_52w_high_pct"),
+        from_low_pct: f(packet.get("historical_context"), "distance_from_52w_low_pct"),
+        value_traded_20d: f(packet.get("liquidity_quality"), "median_value_traded_20d"),
+    }
+}
+
 /// GET /v1/stocks/{symbol}: the research packet plus the computed figures, the full company view and the dividend summary.
 pub fn stock_page(symbol: &str, compact: bool) -> R {
     let derived = stock_derived(symbol)?;
@@ -2889,9 +2923,11 @@ pub fn stock_page(symbol: &str, compact: bool) -> R {
         Ok(p) => p,
     };
     let quote = company.get("quote").filter(|v| !v.is_null()).or(body.get("quote")).cloned().unwrap_or(Value::Null);
+    let overview = explain::stock_overview(&overview_input(symbol, &out, &company));
     put(&mut out, "company", company);
     put(&mut out, "dividends", dividends);
     put(&mut out, "derived", derived);
+    put(&mut out, "overview", json!(overview));
     put(&mut out, "quote", quote);
     let sym_up = symbol.to_uppercase();
     let enc: String = sym_up.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();

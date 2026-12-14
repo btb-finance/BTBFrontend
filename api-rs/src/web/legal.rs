@@ -192,7 +192,7 @@ pub async fn robots() -> Response {
          User-agent: Applebot\nAllow: /\n\n\
          User-agent: Meta-ExternalAgent\nAllow: /\n\n\
          User-agent: DuckAssistBot\nAllow: /\n\n\
-         User-agent: *\nAllow: /\nDisallow: /checkins\n\n\
+         User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nDisallow: /checkins\n\n\
          Host: {SITE}\n\
          Sitemap: {SITE}/sitemap.xml\n"
     );

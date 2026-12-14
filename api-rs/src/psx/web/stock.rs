@@ -149,6 +149,14 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
     if let Some(s) = d.at("summary").as_str() {
         b.push_str(&format!(r#"<p class="text-[14px] leading-relaxed text-ink3">{}</p>"#, esc(s)));
     }
+    // The company in plain words, computed by the API from the figures below.
+    if !r.at("overview").rows().is_empty() {
+        b.push_str(&format!(r#"<section class="flex flex-col gap-2 rounded-card bg-panel p-4 text-[14.5px] leading-relaxed text-ink2 sm:p-5"><h2 class="text-[16px] font-bold text-ink">{} in plain words</h2>"#, esc(&symbol)));
+        for l in r.at("overview").rows() {
+            b.push_str(&format!("<p>{}</p>", esc(l.st())));
+        }
+        b.push_str(r#"<p class="text-[12.5px] text-muted2">Written by PSX Lens from the latest figures. It describes the numbers; it is not investment advice.</p></section>"#);
+    }
     // four answers
     if let Some(a) = d.at("answers").as_object() {
         b.push_str(r#"<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">"#);
