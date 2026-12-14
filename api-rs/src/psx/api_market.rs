@@ -576,8 +576,26 @@ fn wrap_for(date: &str) -> Res {
     let bars: Vec<WrapBar> = bars.iter().map(copy).collect();
     let prev: Vec<WrapBar> = previous_bars.iter().map(copy).collect();
     let mut wrap = explain::build_wrap(date, &previous_date, &bars, &prev, &meta, kse.as_ref());
+    // The 20 sessions before this one, for "busier or quieter than usual".
+    let mut recent: Vec<f64> = Vec::new();
+    let mut d = previous_date.clone();
+    let mut misses = 0;
+    while recent.len() < 20 && misses < 10 {
+        match idx.by_date.get(&d).filter(|b| !b.is_empty()) {
+            Some(b) => {
+                recent.push(explain::session_value(&b.iter().map(copy).collect::<Vec<_>>(), &meta));
+                misses = 0;
+            }
+            None => misses += 1,
+        }
+        d = previous_trading_day(&d);
+    }
+    let line = explain::activity_line(explain::session_value(&bars, &meta), &recent);
     let next = next_trading_day(date);
     if let Some(m) = wrap.as_object_mut() {
+        if let (Some(l), Some(Value::Array(a))) = (line, m.get_mut("analysis")) {
+            a.insert(0, Value::String(l));
+        }
         m.insert("next_date".into(), if has_bars(&idx, &next) { Value::String(next) } else { Value::Null });
         m.insert("page_url".into(), json!(format!("https://psxlens.com/market-wrap/{date}")));
         m.insert("source".into(), json!("Daily closing prices from PSX; delayed. Not investment advice."));

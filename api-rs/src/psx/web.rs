@@ -639,7 +639,7 @@ async fn sitemap() -> Response {
     }
     if let Some(b) = board {
         for s in b.at("data").rows() {
-            urls.push((format!("/sectors?sector={}", enc(s.at("id").st())), "daily", "0.6"));
+            urls.push((format!("/sectors/{}", enc(s.at("id").st())), "daily", "0.7"));
         }
     }
     if let Some(s) = scr {
@@ -734,6 +734,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/screener", get(lists::screener))
         .route("/best/{slug}", get(lists::best))
         .route("/sectors", get(lists::sectors))
+        .route("/sectors/{slug}", get(lists::sector))
         .route("/dividends", get(lists::dividends))
         .route("/dividends/this-week", get(lists::dividends_this_week))
         .route("/compare", get(lists::compare))

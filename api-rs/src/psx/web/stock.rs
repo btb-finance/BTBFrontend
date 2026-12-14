@@ -110,7 +110,7 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
     // top
     b.push_str(r#"<section class="flex flex-col gap-4 rounded-hero bg-panel p-4 sm:p-7"><div class="flex flex-wrap items-center gap-2">"#);
     if !sector_name.is_empty() {
-        let href = if sector_id.is_empty() { "/sectors".to_string() } else { format!("/sectors?sector={}#inside", enc(sector_id)) };
+        let href = if sector_id.is_empty() { "/sectors".to_string() } else { format!("/sectors/{}", enc(sector_id)) };
         b.push_str(&format!(r#"<a href="{}" class="min-w-0 truncate rounded-full border border-line bg-panel px-3 py-1 text-[12px] font-semibold text-ink2 hover:text-ink">{}</a>"#, esc(&href), esc(sector_name)));
     }
     if co.at("kse100").as_bool() == Some(true) || co.at("inside_kse100").as_bool() == Some(true) {

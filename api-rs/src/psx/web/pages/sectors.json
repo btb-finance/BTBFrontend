@@ -1,0 +1,192 @@
+{
+  "commercial-banks": {
+    "about": "Commercial banks take deposits from households and businesses and lend them out, and in Pakistan they also hold a large share of the government's debt. They are among the biggest companies on the exchange by market value and carry a heavy weight in the KSE-100.",
+    "drivers": "A bank earns mostly from the gap between what it pays depositors and what it earns on loans and government securities. When the State Bank of Pakistan changes its policy rate, that gap moves, usually with a delay of a few quarters. Bad loans, taxes on banking income and rules on minimum deposit rates also shape profits. Many banks pay regular cash dividends, which is why the sector is popular with income investors.",
+    "watch": ["Changes in the policy rate and what the State Bank says about the next move.", "Dividend history: banks that paid steadily through both high and low rate years.", "P/E next to the sector median, since a low figure can reflect expected falls in profit."]
+  },
+  "oil-gas-exploration-companies": {
+    "about": "Exploration and production companies find and pump oil and gas from fields inside Pakistan and sell it, mostly to refineries and gas utilities. A few of them are among the largest listed companies in the country.",
+    "drivers": "Revenue follows international oil prices and the rupee, because wellhead prices are linked to global benchmarks and set in dollars. Production from new discoveries, and the slow natural decline of older fields, decide how much they sell. The sector has long been affected by circular debt: buyers in the energy chain pay late, so reported profit can run ahead of the cash actually received.",
+    "watch": ["Receivables and cash flow, not only profit, because of late payments in the energy chain.", "Oil prices and the rupee to dollar rate.", "New discoveries and production figures announced through the exchange."]
+  },
+  "oil-gas-marketing-companies": {
+    "about": "Oil marketing companies buy petrol, diesel and other fuels from refineries and importers and sell them through their own fuel stations and to industry. Gas utilities that distribute natural gas to homes and businesses are also grouped here.",
+    "drivers": "Fuel retailers earn a fixed margin per litre that the government sets, so their profit depends more on how many litres they sell than on the price of oil. Changes in fuel prices still matter, because inventory bought at one price and sold at another produces gains or losses. Gas distributors are regulated and earn a return set by the regulator. Late payments within the energy chain affect this sector as well.",
+    "watch": ["Monthly fuel sales volumes, which track economic activity.", "Inventory gains or losses when fuel prices change sharply.", "Borrowing levels, since working capital needs rise with oil prices."]
+  },
+  "refinery": {
+    "about": "Refineries turn crude oil into petrol, diesel, furnace oil and other products. Pakistan has a small number of them, and the country still imports a large part of its fuel needs.",
+    "drivers": "A refinery's profit depends on the gap between what it pays for crude oil and what its products sell for, known as the refining margin. These margins swing with global markets and can change sharply from quarter to quarter. Demand for furnace oil has fallen as power plants moved to other fuels, which hurts older plants. Government policy on upgrading refineries and the duties on imported fuel matter a great deal.",
+    "watch": ["Refining margins, which can turn a profit into a loss in one quarter.", "Plans and policy for upgrading plants.", "Why the P/E is high or low: earnings here are volatile, so a single year can mislead."]
+  },
+  "cement": {
+    "about": "Cement makers supply the building industry, from housing and roads to dams and other public projects. Plants are spread across the north and south of the country, and some companies also export.",
+    "drivers": "Demand rises and falls with construction, government spending on development projects and the cost of borrowing for buyers. The largest costs are coal and power, so coal prices and the rupee have a direct effect on margins. Prices are set by the companies, and there is often more capacity than demand, which can lead to price competition. Many plants have added their own power generation to cut costs.",
+    "watch": ["Monthly dispatch figures, published industry wide, for the direction of demand.", "Coal prices and the rupee, which drive costs.", "Debt taken on for expansions, since interest costs weigh on profit when rates are high."]
+  },
+  "fertilizer": {
+    "about": "Fertilizer companies make urea and phosphate products for farmers. Agriculture is a large part of Pakistan's economy, so demand is steady, and the sector has some of the most consistent dividend payers on the exchange.",
+    "drivers": "Urea plants run on natural gas, often supplied at a price set by the government that is below market levels. Changes to that gas price, or to gas supply, have a large effect on profit. Selling prices are influenced by the government because fertilizer is politically sensitive. Phosphate fertilizer depends more on imported raw materials, so the rupee and global prices matter more for those products.",
+    "watch": ["Government decisions on gas prices and supply to fertilizer plants.", "Dividend history, which is long for several companies here.", "Monthly sales figures and inventory levels at the plants."]
+  },
+  "power-generation-distribution": {
+    "about": "Power companies generate electricity and sell it to the national grid, and a few also distribute it to customers. Most generators work under long contracts with the government's power purchaser.",
+    "drivers": "Many plants are paid a capacity charge for being available, plus a fuel cost that is passed through, so profit is set more by contract terms than by how much power is sold. The government has renegotiated several of these contracts, which changes future earnings. Late payment from the power purchaser, part of the circular debt problem, means profit can be reported long before cash arrives. Dividends can be high but depend on that cash actually being received.",
+    "watch": ["Contract changes and renegotiations announced by the government.", "Receivables from the power purchaser and how quickly they are paid.", "When each plant's contract ends, since earnings can drop sharply after."]
+  },
+  "automobile-assembler": {
+    "about": "Automobile assemblers put together cars, motorcycles, tractors and commercial vehicles in Pakistan, usually under licence from foreign brands. Their sales are a good gauge of how confident households and businesses feel.",
+    "drivers": "Most buyers finance their vehicles, so higher interest rates quickly cut demand. Many parts are imported, so a weaker rupee raises costs, and import duties and taxes on vehicles change prices directly. The government's auto policy, including rules on local parts and new entrants, shapes competition. Tractor makers depend more on farm incomes and any government support schemes for farmers.",
+    "watch": ["Monthly unit sales, published by the industry association.", "The rupee to dollar rate and import duties.", "Interest rates, because most vehicles are bought on finance."]
+  },
+  "automobile-parts-accessories": {
+    "about": "Auto parts companies make tyres, batteries, seats, engine parts and other components, mostly for local car and motorcycle assemblers and for the replacement market.",
+    "drivers": "Sales follow vehicle production, so this sector rises and falls with the assemblers. Companies that sell to the replacement market, such as tyres and batteries, are steadier because existing vehicles need parts whether or not new ones sell. Raw materials like rubber, lead and steel are often imported, so the rupee matters. Rules requiring assemblers to use local parts support demand.",
+    "watch": ["Car and motorcycle production numbers.", "How much of each company's sales come from the replacement market.", "Raw material prices and the rupee."]
+  },
+  "technology-communication": {
+    "about": "This sector covers software and IT services companies, telecom operators and internet providers. Several of the software companies earn most of their revenue from clients abroad.",
+    "drivers": "Exporters of software and services earn in dollars and spend mostly in rupees, so a weaker rupee tends to help them. Growth depends on winning and keeping foreign clients and on hiring skilled staff. Telecom companies need heavy investment in networks and spectrum, and their prices are regulated, so they often carry debt and pay small or no dividends. Tax rules for IT exports also affect profits.",
+    "watch": ["How much revenue comes from exports, and from which markets.", "The rupee to dollar rate.", "Debt levels at telecom companies, which spend heavily on networks."]
+  },
+  "pharmaceuticals": {
+    "about": "Pharmaceutical companies make and sell medicines in Pakistan, including local firms and the local arms of international groups. Demand for medicine is steady, but prices are tightly controlled.",
+    "drivers": "The government has long controlled the prices of most medicines, so companies cannot always pass on higher costs. Most raw materials are imported, which makes the rupee one of the biggest drivers of margins. Changes to pricing rules, such as freeing the prices of non essential medicines, can lift profits. New product launches and exports also matter for growth.",
+    "watch": ["Government decisions on drug pricing.", "The rupee, because most raw materials are imported.", "Gross margins over several quarters, to see whether costs are being passed on."]
+  },
+  "food-personal-care-products": {
+    "about": "This sector includes makers of packaged food, dairy, edible oil, beverages and household and personal care products. Demand is steady because people buy these goods in good times and bad.",
+    "drivers": "Costs follow the prices of milk, wheat, sugar, palm oil and packaging, and much of this is imported or priced in dollars. Companies with strong brands can raise prices more easily when costs rise. Sales taxes and duties on packaged goods affect demand, since buyers can switch to unbranded products. Inflation in household budgets shapes how much people buy.",
+    "watch": ["Gross margins, which show whether higher costs were passed on.", "Commodity prices such as palm oil and milk.", "Changes in sales tax on packaged food."]
+  },
+  "textile-composite": {
+    "about": "Composite textile companies run more than one stage of production, from spinning yarn to weaving and finishing fabric and often making garments. Textiles are Pakistan's largest export, and these companies sell much of their output abroad.",
+    "drivers": "Export orders depend on demand in Europe and the United States and on competition from other producing countries. A weaker rupee raises their rupee earnings. Energy is a major cost, and the price of gas and electricity for industry has a large effect on margins. Cotton prices and the size of the local cotton crop affect the cost of raw material.",
+    "watch": ["Monthly textile export figures.", "Energy tariffs for export industries.", "Cotton prices and the size of the local crop."]
+  },
+  "textile-spinning": {
+    "about": "Spinning mills turn cotton and synthetic fibre into yarn, which is sold to weavers in Pakistan and abroad. There are many listed spinning companies, most of them small.",
+    "drivers": "The spread between yarn prices and cotton prices decides profit. Yarn is a commodity, so mills compete hard on price and margins are thin in weak years. Energy costs are large, and changes to industrial gas and power tariffs can make the difference between profit and loss. Many of these companies trade rarely, so prices can move sharply on small volumes.",
+    "watch": ["The gap between yarn and cotton prices.", "Energy tariffs for industry.", "Trading volume: thinly traded shares can be hard to buy or sell at a fair price."]
+  },
+  "textile-weaving": {
+    "about": "Weaving mills turn yarn into fabric, which is sold to garment makers and exporters. The listed weaving companies are mostly small.",
+    "drivers": "Margins depend on the gap between fabric prices and yarn prices, and on energy costs for running looms. Export demand and the rupee matter for mills that sell abroad. Like spinning, this is a competitive business with thin margins, and many of the shares trade in small volumes.",
+    "watch": ["Export demand for fabric.", "Energy tariffs for industry.", "Trading volume, since thin trading can make prices jumpy."]
+  },
+  "synthetic-rayon": {
+    "about": "This sector makes synthetic fibres such as polyester staple fibre and filament yarn, which are blended with cotton or used on their own in textiles.",
+    "drivers": "The main raw materials come from oil, so their cost follows international oil and petrochemical prices. Demand comes from local textile mills, so the health of the textile industry matters. Import duties on competing fibre, especially from larger Asian producers, affect how much local makers can charge.",
+    "watch": ["Oil and petrochemical prices.", "Import duties on synthetic fibre.", "Demand from local textile mills."]
+  },
+  "woollen": {
+    "about": "Woollen companies make woollen yarn and fabric. It is one of the smallest sectors on the exchange, with only a few listed companies.",
+    "drivers": "Demand is small and seasonal, and raw wool prices and energy costs drive margins. With so few companies and little trading, these shares can be hard to value and can move a lot on small orders.",
+    "watch": ["Trading volume, which is usually very low.", "Whether the company is still operating normally and reporting on time."]
+  },
+  "jute": {
+    "about": "Jute companies make sacks, bags and other products from jute fibre, much of it used for packing grain. Only a few companies are listed.",
+    "drivers": "Demand depends on government and private grain procurement, which uses jute bags, and on competition from plastic bags. Raw jute is largely imported, so the rupee and supply from jute growing countries matter.",
+    "watch": ["Government wheat procurement, a key source of demand.", "Raw jute import prices.", "Trading volume, which is usually low."]
+  },
+  "apparel": {
+    "about": "Apparel companies make finished garments such as knitwear, hosiery and denim clothing, mostly for export to international brands.",
+    "drivers": "Orders depend on demand from foreign retailers and on how Pakistan competes on cost and delivery with other exporting countries. A weaker rupee raises rupee earnings. Labour and energy are major costs, and trade preferences, such as reduced duties in European markets, support exports.",
+    "watch": ["Export orders and monthly garment export figures.", "Trade preference arrangements with major markets.", "The rupee to dollar rate."]
+  },
+  "leather-tanneries": {
+    "about": "Leather companies tan hides and make leather goods, footwear and gloves, both for export and for the local market.",
+    "drivers": "Hide supply rises around Eid al Adha each year, which affects raw material prices. Export demand for leather goods and footwear, and the rupee, drive revenue. Environmental rules on tanning also add cost.",
+    "watch": ["Export figures for leather and footwear.", "Raw hide prices.", "Brand strength in the local footwear market."]
+  },
+  "chemical": {
+    "about": "Chemical companies make industrial chemicals, plastics raw materials, paints, soda ash, polyester and other products used by many other industries.",
+    "drivers": "Many products are priced off international petrochemical markets, so global prices and the rupee move margins. Demand follows the wider economy, especially construction, textiles and packaging. Import duties on competing products protect local makers, and changes to them can affect profit quickly. Energy and gas supply matter for plants that use gas as fuel or feedstock.",
+    "watch": ["International petrochemical prices.", "Import duties on competing chemicals.", "Plant shutdowns or maintenance, which can cut a quarter's output."]
+  },
+  "paper-board-packaging": {
+    "about": "These companies make paper, board and packaging materials for food, consumer goods, pharmaceuticals and industry.",
+    "drivers": "Demand follows the consumer goods and food industries that buy packaging. Pulp and waste paper are partly imported, so the rupee and global pulp prices matter. Energy is a large cost for paper mills. Some companies also hold investments in other businesses, which can make their earnings harder to read.",
+    "watch": ["Pulp and raw material prices.", "Demand from food and consumer goods makers.", "Income from investments versus income from the core business."]
+  },
+  "glass-ceramics": {
+    "about": "Glass and ceramics companies make float glass, glass containers, tableware, tiles and sanitary ware, used in construction, food and beverage packaging and homes.",
+    "drivers": "Construction activity drives demand for tiles, sanitary ware and float glass, while the food and beverage industry drives demand for glass bottles and jars. Gas is a key fuel for furnaces, so gas prices and supply are critical. Import duties on competing products also matter.",
+    "watch": ["Gas prices and supply to industry.", "Construction activity.", "Expansion projects and the debt taken on to fund them."]
+  },
+  "engineering": {
+    "about": "Engineering companies make steel bars, pipes, sheets and other steel products, along with some machinery. Steel is used heavily in construction and manufacturing.",
+    "drivers": "Steel makers depend on scrap and iron ore, much of it imported, so global steel prices and the rupee drive costs. Demand follows construction and government development spending. Electricity is a large cost for steel mills, so power tariffs matter. Import duties on finished steel protect local makers.",
+    "watch": ["Global scrap and steel prices.", "Electricity tariffs for industry.", "Construction and development spending."]
+  },
+  "cable-electrical-goods": {
+    "about": "This sector makes electrical cables, wires, fans, switches, home appliances and other electrical products for homes and industry.",
+    "drivers": "Copper and aluminium prices drive the cost of cables, and they are priced internationally. Demand follows construction, housing and spending on home appliances, which tends to fall when interest rates and inflation are high. Some companies also supply large power and infrastructure projects.",
+    "watch": ["Copper and aluminium prices.", "Household spending and construction activity.", "Working capital and debt, which rise with metal prices."]
+  },
+  "sugar-allied-industries": {
+    "about": "Sugar mills crush sugarcane to make sugar, and many also produce ethanol, molasses and power from leftover cane fibre. Pakistan is a large sugarcane grower.",
+    "drivers": "Sugarcane prices are set with the provinces each season, and the size of the cane crop decides how long mills can run. Sugar prices are politically sensitive, and the government regulates exports and imports. Byproducts such as ethanol, which is exported, can add meaningfully to profit. Results are seasonal, with most crushing done in the winter months.",
+    "watch": ["The size of the cane crop and the official cane price.", "Government decisions on sugar exports.", "Income from ethanol and other byproducts."]
+  },
+  "vanaspati-allied-industries": {
+    "about": "Vanaspati companies make cooking oil and ghee. Only a few are listed.",
+    "drivers": "The main raw material is imported palm and soybean oil, so global edible oil prices and the rupee drive costs. Sales taxes and duties on edible oil affect prices for consumers. Competition from larger and unlisted producers keeps margins thin.",
+    "watch": ["Global palm and soybean oil prices.", "Duties and taxes on edible oil.", "Trading volume, which is usually low."]
+  },
+  "tobacco": {
+    "about": "Tobacco companies make and sell cigarettes. The listed companies are the local arms of international groups, and the sector is small in number but large in market value.",
+    "drivers": "Excise duty on cigarettes is high and changes often, and each increase affects prices and volumes. A large illegal and untaxed cigarette market competes on price, so legal sellers lose volume when taxes rise. Leaf tobacco is grown locally. The companies have historically paid out much of their profit as dividends.",
+    "watch": ["Excise duty changes in each budget.", "Sales volumes against the illegal market.", "Dividend history."]
+  },
+  "insurance": {
+    "about": "Insurance companies sell life and general cover such as health, motor, property and marine insurance. They earn from premiums and from investing the money they hold for future claims.",
+    "drivers": "General insurers earn when premiums exceed claims and costs, and their business grows with car sales, trade and lending. Investment income is a large part of profit, so stock market returns and interest rates both matter. Life insurers depend on new policies and on returns from their investment funds. Many insurers pay regular dividends.",
+    "watch": ["Underwriting results: premiums against claims and expenses.", "Investment income, which can swing with the stock market.", "Dividend history."]
+  },
+  "inv-banks-inv-cos-securities-cos": {
+    "about": "This sector covers investment banks, brokerage houses and holding companies that invest in other businesses.",
+    "drivers": "Brokers earn commission on trading, so their profit rises and falls with stock market activity. Investment and holding companies earn from the businesses they own, and their share price often trades at a discount to the value of those holdings. Results can swing widely from year to year with market conditions.",
+    "watch": ["Market trading volumes, which drive broker income.", "The value of the holdings compared with the company's market value.", "How much profit comes from one off gains on investments."]
+  },
+  "leasing-companies": {
+    "about": "Leasing companies finance vehicles, machinery and equipment for businesses and individuals, earning interest over the life of each lease. Only a few are listed.",
+    "drivers": "Their funding cost follows interest rates, and so does the rate they can charge. Demand follows business investment and car sales. Bad debts rise when the economy slows. These are small companies and their shares often trade thinly.",
+    "watch": ["Interest rates and funding costs.", "Bad debts as a share of leases.", "Trading volume, which is often low."]
+  },
+  "modarabas": {
+    "about": "A modaraba is a Shariah compliant business structure common in Pakistan, in which a management company runs a business with money provided by investors. Listed modarabas work in leasing, trading, manufacturing and other fields.",
+    "drivers": "Each modaraba's results depend on its own business, so the sector is varied. Modarabas must pay out most of their profit to certificate holders, which is why many show high dividend yields. Many are small and trade thinly, so the price can stay far from the value of the business for long periods.",
+    "watch": ["The underlying business of each modaraba, which varies widely.", "Payout history, since a high yield in one year may not repeat.", "Trading volume, which is often low."]
+  },
+  "close-end-mutual-fund": {
+    "about": "Closed end funds raise a fixed pool of money and invest it in shares or other securities. Their units trade on the exchange like shares, rather than being bought from and sold back to the fund manager.",
+    "drivers": "Each fund's value follows the investments it holds. Because units are traded between investors, the market price can be above or below the value of the fund's holdings per unit. Only a few such funds remain listed in Pakistan.",
+    "watch": ["The fund's net asset value per unit compared with its market price.", "What the fund holds and its management fees.", "Trading volume, which is usually low."]
+  },
+  "exchange-traded-funds": {
+    "about": "Exchange traded funds hold a basket of shares that follows an index, such as a list of large companies or Shariah compliant companies, and their units trade on the exchange like a share. They let an investor buy a whole basket in one trade.",
+    "drivers": "An ETF's price follows the index it tracks, so its move each day reflects the shares in that index. Costs are usually lower than for actively managed funds. In Pakistan, ETFs are still small and some trade in low volumes, which can make the market price drift from the value of the holdings.",
+    "watch": ["Which index the ETF tracks and how closely it follows it.", "The fund's expense ratio.", "Trading volume and the gap between price and net asset value."]
+  },
+  "real-estate-investment-trust": {
+    "about": "A real estate investment trust, or REIT, owns property such as shopping malls, offices or housing projects and passes most of its income to unit holders. REIT units trade on the exchange like shares.",
+    "drivers": "Rental REITs earn from rent, which depends on occupancy and rent levels. Development REITs earn when they build and sell projects, so their income is lumpy. REITs must pay out most of their income, which gives many of them a meaningful yield. Property values and interest rates affect how the market prices them.",
+    "watch": ["Occupancy and rental income for rental REITs.", "Progress and sales for development REITs.", "The payout history and the value of the property per unit."]
+  },
+  "property": {
+    "about": "Property companies develop and sell real estate, or own and rent out buildings. Only a few are listed.",
+    "drivers": "Results depend on property prices, construction costs and the pace of sales. Interest rates and tax rules on property transactions affect demand. Income can be lumpy, because a large sale can fall in one quarter and not the next.",
+    "watch": ["Sales and the stage of each project.", "Tax and regulatory changes on property.", "Trading volume, which is often low."]
+  },
+  "transport": {
+    "about": "Transport companies run shipping, port terminals, airlines and logistics services that move goods and people in and out of Pakistan.",
+    "drivers": "Shipping and terminal companies earn from trade volumes, so imports and exports drive their business. Fuel prices are a large cost, especially for airlines. Rates in global shipping can swing sharply, which moves profits for shipping lines. Some terminals earn in dollars, which helps when the rupee weakens.",
+    "watch": ["Import and export volumes through Pakistan's ports.", "Fuel prices.", "Global freight rates for shipping companies."]
+  },
+  "miscellaneous": {
+    "about": "This group holds companies that do not fit the exchange's other sectors, from packaging and plastics to services and diversified holding companies.",
+    "drivers": "Because the companies are so different, the sector's median figures say little on their own. Each company should be judged on its own business. Some are well known and actively traded, while others are small and rarely trade.",
+    "watch": ["Each company's own business, rather than the sector figures.", "Trading volume, which varies widely.", "Whether results are reported on time."]
+  }
+}

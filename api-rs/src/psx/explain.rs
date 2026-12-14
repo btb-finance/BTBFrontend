@@ -907,6 +907,30 @@ fn median(xs: &[f64]) -> f64 {
     if s.len() % 2 == 1 { s[m] } else { (s[m - 1] + s[m]) / 2.0 }
 }
 
+/// Rupee value traded in ordinary shares on one session: close times volume, the same basis as the wrap's value.
+pub fn session_value(bars: &[WrapBar], meta: &HashMap<String, WrapMeta>) -> f64 {
+    bars.iter().filter(|b| meta.get(&b.symbol).is_some_and(|m| m.equity)).map(|b| b.close * b.volume.unwrap_or(0.0)).sum()
+}
+
+/// How busy a session was next to the ones before it: today's value against the median of `recent` (newest first).
+pub fn activity_line(today: f64, recent: &[f64]) -> Option<String> {
+    let recent: Vec<f64> = recent.iter().copied().filter(|v| *v > 0.0).collect();
+    if recent.len() < 5 || today <= 0.0 {
+        return None;
+    }
+    let med = median(&recent);
+    let diff = (today - med) / med * 100.0;
+    let bn = |v: f64| if v >= 1e9 { format!("Rs {} billion", fixed(v / 1e9, 2)) } else { format!("Rs {} million", fixed(v / 1e6, 0)) };
+    let n = recent.len();
+    Some(if diff.abs() < 10.0 {
+        format!("Trading was about as busy as usual: {} changed hands, close to the median of {} over the previous {} sessions.", bn(today), bn(med), n)
+    } else if diff > 0.0 {
+        format!("Trading was busier than usual: {} changed hands, {}% above the median of {} over the previous {} sessions. Moves made on heavy trading carry more weight than moves made on thin trading.", bn(today), fixed(diff, 0), bn(med), n)
+    } else {
+        format!("Trading was quieter than usual: {} changed hands, {}% below the median of {} over the previous {} sessions. Moves on thin trading can reverse more easily, because fewer investors took part.", bn(today), fixed(diff.abs(), 0), bn(med), n)
+    })
+}
+
 /// The daily market wrap: one session told in plain words from its bars.
 pub fn build_wrap(
     date: &str,
@@ -1058,11 +1082,70 @@ pub fn build_wrap(
         ));
     }
 
+    // What the session tells us, beyond the counts: each line is a reading of the numbers above, never a forecast.
+    let mut analysis: Vec<String> = vec![];
+    if up + down > 0 {
+        let (hi, lo) = (up.max(down) as f64, up.min(down).max(1) as f64);
+        let ratio = hi / lo;
+        analysis.push(if ratio >= 1.5 && up > down {
+            format!("The rise was broad: for every share that fell, about {} rose. When gains spread this widely, buying was not limited to a handful of large companies.", fixed(ratio, 1))
+        } else if ratio >= 1.5 {
+            format!("The selling was broad: for every share that rose, about {} fell. When losses spread this widely, the weakness was not limited to a handful of large companies.", fixed(ratio, 1))
+        } else {
+            format!("Breadth was mixed, with {} up and {} down. Neither buyers nor sellers had the whole market on their side, so the day was decided share by share.", if up == 1 { "1 share".to_string() } else { format!("{up} shares") }, down)
+        });
+    }
+    if let Some(c) = idx_chg.filter(|c| *c != 0.0) {
+        if c > 0.0 && down > up {
+            analysis.push("The KSE-100 rose even though more shares fell than rose. The index weights companies by size, so a few large companies carried it while most of the market slipped.".to_string());
+        } else if c < 0.0 && up > down {
+            analysis.push("The KSE-100 fell even though more shares rose than fell. The index weights companies by size, so weakness in a few large companies outweighed gains across the rest of the market.".to_string());
+        }
+    }
+    let near_limit = |r: &&Row| r.change.abs() >= (r.previous_close * 10.0 / 100.0).max(1.0) - 0.011;
+    let at_upper = traded.iter().filter(|r| r.change > 0.0 && near_limit(r)).count();
+    let at_lower = traded.iter().filter(|r| r.change < 0.0 && near_limit(r)).count();
+    if at_upper + at_lower > 0 {
+        let n = |k: usize| if k == 1 { "1 share".to_string() } else { format!("{k} shares") };
+        analysis.push(format!(
+            "{} closed at the daily upper limit and {} at the lower limit. PSX stops a share from moving more than 10% (or Rs 1 for cheap shares) in a session, so a share that closes at its limit had more buyers or sellers waiting than the rule allowed to trade.",
+            n(at_upper), if at_lower == 0 { "none".to_string() } else { n(at_lower) }
+        ));
+    }
+    if sectors.len() >= 4 {
+        let pos = sectors.iter().filter(|s| s.1 > 0.0).count();
+        let neg = sectors.iter().filter(|s| s.1 < 0.0).count();
+        analysis.push(format!(
+            "Of {} sectors with at least three traded shares, {} had a positive median move and {} a negative one. {}",
+            sectors.len(), pos, neg,
+            if pos * 3 >= sectors.len() * 2 { "Most industries moved up together, which points to a market wide mood rather than news about one industry." }
+            else if neg * 3 >= sectors.len() * 2 { "Most industries moved down together, which points to a market wide mood rather than news about one industry." }
+            else { "Industries went their own ways, so the reasons for the day's moves were more likely specific to each sector." }
+        ));
+    }
+    if let Some(a) = act.first().filter(|_| volume > 0.0) {
+        let share = a.volume / volume * 100.0;
+        if share >= 8.0 {
+            analysis.push(format!(
+                "{} alone was {}% of all shares traded.{} Volume counts shares, not money, so the value traded is the better guide to how busy the market really was.",
+                a.symbol, fixed(share, 1),
+                if a.close < 10.0 { format!(" At Rs {} a share it is cheap, and cheap shares trade in very large numbers.", lvl(a.close)) } else { String::new() }
+            ));
+        }
+    }
+    if !adjusted.is_empty() {
+        analysis.push(format!(
+            "{} moved by more than the daily limit allows, which happens when a share goes ex dividend, ex bonus or ex rights. Those moves come from the company's action, not from trading, so they are left out of the counts above.",
+            if adjusted.len() == 1 { "1 share".to_string() } else { format!("{} shares", adjusted.len()) }
+        ));
+    }
+
     json!({
         "date": date,
         "previous_date": previous_date,
         "headline": headline,
         "summary": summary,
+        "analysis": analysis,
         "kse100": idx.map(|i| json!({"value": i.value, "change": i.change, "change_pct": idx_pct})),
         "breadth": {
             "traded": traded.len(), "up": up, "down": down, "unchanged": traded.len() - up - down,
@@ -1184,5 +1267,17 @@ mod tests {
         assert_eq!(w["gainers"][0]["symbol"], "AAA");
         assert!(is_ordinary_share("ABC", Some("ordinary")));
         assert!(!is_ordinary_share("ABCR1", None));
+        let a: Vec<&str> = w["analysis"].as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect();
+        assert!(a[0].starts_with("Breadth was mixed, with 1 share up and 1 down."), "{}", a[0]);
+        assert!(a.iter().all(|l| !l.contains("daily upper limit")));
+        assert!(a.iter().all(|l| !l.contains('\u{2014}')));
+    }
+
+    #[test]
+    fn activity_compares_with_the_median() {
+        assert_eq!(activity_line(1e9, &[1e9; 3]), None);
+        assert!(activity_line(1.5e10, &[1e10; 20]).unwrap().starts_with("Trading was busier than usual: Rs 15.00 billion changed hands, 50% above the median of Rs 10.00 billion over the previous 20 sessions."));
+        assert!(activity_line(1.02e10, &[1e10; 20]).unwrap().starts_with("Trading was about as busy as usual"));
+        assert!(activity_line(5e9, &[1e10; 20]).unwrap().starts_with("Trading was quieter than usual: Rs 5.00 billion changed hands, 50% below"));
     }
 }

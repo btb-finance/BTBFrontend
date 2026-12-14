@@ -301,7 +301,15 @@ fn market_wrap_article(w: &Value) -> String {
     for l in w.at("summary").rows() {
         s.push_str(&format!("<p>{}</p>", esc(l.st())));
     }
-    s.push_str(r#"</section><div class="grid gap-5 lg:grid-cols-3">"#);
+    s.push_str("</section>");
+    if !w.at("analysis").rows().is_empty() {
+        s.push_str(r#"<section class="flex flex-col gap-3 text-[15px] leading-relaxed text-ink2"><h2 class="text-[17px] font-bold text-ink sm:text-[19px]">What the session tells us</h2>"#);
+        for l in w.at("analysis").rows() {
+            s.push_str(&format!("<p>{}</p>", esc(l.st())));
+        }
+        s.push_str("</section>");
+    }
+    s.push_str(r#"<div class="grid gap-5 lg:grid-cols-3">"#);
     s.push_str(&mover_list("Top gainers", w.at("gainers").rows(), false));
     s.push_str(&mover_list("Top losers", w.at("losers").rows(), false));
     s.push_str(&mover_list("Most active", w.at("most_active").rows(), true));
@@ -399,11 +407,12 @@ pub async fn market_wrap_date(Path(date): Path<String>) -> Response {
     }
     let d = w.at("date").st();
     let summary: Vec<&str> = w.at("summary").rows().iter().map(|x| x.st()).collect();
+    let body_text: Vec<&str> = summary.iter().copied().chain(w.at("analysis").rows().iter().map(|x| x.st())).collect();
     let ld = serde_json::json!({
         "@context": "https://schema.org", "@type": "NewsArticle",
         "headline": w.at("headline").st(),
         "datePublished": format!("{d}T17:00:00+05:00"), "dateModified": format!("{d}T17:00:00+05:00"),
-        "articleBody": summary.join(" "),
+        "articleBody": body_text.join(" "),
         "author": {"@type": "Organization", "name": "PSX Lens", "url": SITE},
         "publisher": {"@type": "Organization", "name": "PSX Lens", "logo": {"@type": "ImageObject", "url": format!("{SITE}/icon.png")}},
         "mainEntityOfPage": format!("{SITE}/market-wrap/{d}"),

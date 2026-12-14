@@ -420,14 +420,11 @@ fn sector_sort(sort: &str) -> (&'static str, bool, fn(&Value) -> Option<f64>) {
 }
 
 fn sectors_href(sort: &str, sector: Option<&str>, hash: &str) -> String {
-    let mut parts = Vec::new();
-    if sort != "move" {
-        parts.push(format!("sort={sort}"));
-    }
-    if let Some(s) = sector {
-        parts.push(format!("sector={}", enc(s)));
-    }
-    format!("/sectors{}{hash}", if parts.is_empty() { String::new() } else { format!("?{}", parts.join("&")) })
+    let base = match sector {
+        Some(s) => format!("/sectors/{}", enc(s)),
+        None => "/sectors".to_string(),
+    };
+    format!("{base}{}{hash}", if sort != "move" { format!("?sort={sort}") } else { String::new() })
 }
 
 fn breadth_bar(up: f64, down: f64, total: f64) -> String {
@@ -497,19 +494,83 @@ fn upstream_down(title: &str, body: &str) -> String {
 /// `/sectors` (and `/sectors?sector=...`).
 pub async fn sectors(Query(q): Q) -> Response {
     let sort = q.get("sort").map(String::as_str).filter(|s| ["move", "size", "yield", "pe", "count"].contains(s)).unwrap_or("move").to_string();
-    let picked_raw = q.get("sector").cloned();
+    // The old address of a sector page: each sector now has its own URL.
+    if let Some(sec) = q.get("sector").map(|s| s.trim().to_lowercase()).filter(|s| !s.is_empty()) {
+        return axum::response::Redirect::permanent(&sectors_href(&sort, Some(&sec), "")).into_response();
+    }
+    sectors_page(sort, None).await
+}
+
+/// The written background for each sector, keyed by sector id: what the industry does, what moves it, what to check.
+fn sector_notes() -> &'static Value {
+    static N: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    N.get_or_init(|| serde_json::from_str(include_str!("pages/sectors.json")).unwrap_or(Value::Null))
+}
+
+/// `/sectors/{slug}`: one sector, with its background written out and its companies listed.
+pub async fn sector(Path(slug): Path<String>, Query(q): Q) -> Response {
+    let sort = q.get("sort").map(String::as_str).filter(|s| ["move", "size", "yield", "pe", "count"].contains(s)).unwrap_or("move").to_string();
+    let want = slug.trim().to_lowercase();
+    if let Some(l) = fetch("/v1/sectors", 60).await {
+        let rows = l.at("data").rows();
+        if !rows.iter().any(|x| x.at("id").st() == want) {
+            // A sector name in place of its id, or a sector that does not exist.
+            return match rows.iter().find(|x| x.at("name").st().to_lowercase() == want) {
+                Some(hit) => axum::response::Redirect::permanent(&sectors_href(&sort, Some(hit.at("id").st()), "")).into_response(),
+                None => not_found().await,
+            };
+        }
+    }
+    if want != slug {
+        return axum::response::Redirect::permanent(&sectors_href(&sort, Some(&want), "")).into_response();
+    }
+    sectors_page(sort, Some(want)).await
+}
+
+fn sector_intro(id: &str, name: &str) -> String {
+    let n = sector_notes().at(id);
+    let mut h = format!(r#"<header class="flex flex-col gap-1 pt-2"><p class="text-[13px] font-semibold text-accent"><a href="/sectors" class="hover:underline">Sectors</a></p><h1 class="display text-[24px] leading-tight text-ink sm:text-[34px]">{} stocks on the PSX</h1></header>"#, esc(name));
+    if !n.is_object() {
+        return h;
+    }
+    h.push_str(&format!(
+        r#"<section class="flex max-w-[860px] flex-col gap-3 text-[15px] leading-relaxed text-ink2"><p>{}</p><h2 class="pt-1 text-[17px] font-bold text-ink">What moves the sector</h2><p>{}</p><h2 class="pt-1 text-[17px] font-bold text-ink">What to check</h2><ul class="flex list-disc flex-col gap-1.5 pl-5">"#,
+        esc(n.at("about").st()),
+        esc(n.at("drivers").st())
+    ));
+    for w in n.at("watch").rows() {
+        h.push_str(&format!("<li>{}</li>", esc(w.st())));
+    }
+    h.push_str(r#"</ul><p class="text-[12.5px] text-muted2">General background written by PSX Lens, not investment advice. The figures below come from the exchange's latest session.</p></section>"#);
+    h
+}
+
+async fn sectors_page(sort: String, picked_raw: Option<String>) -> Response {
+    let slug_page = picked_raw.is_some();
     let (board, list) = tokio::join!(fetch("/v1/sectors/board", 60), fetch("/v1/sectors", 60));
-    let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1280px] flex-col gap-3 px-4 py-3 sm:gap-5 sm:px-6 sm:py-6"><h1 class="sr-only">PSX industries: size, moves and the largest companies in each</h1>"#);
-    b.push_str(&home::industry_row(&board));
+    let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1280px] flex-col gap-3 px-4 py-3 sm:gap-5 sm:px-6 sm:py-6">"#);
+    match (picked_raw.as_deref(), list.as_ref()) {
+        (Some(sec), Some(l)) => {
+            let name = l.at("data").rows().iter().find(|x| x.at("id").st() == sec).map(|x| title_case(x.at("name").st())).unwrap_or_else(|| title_case(&sec.replace('-', " ")));
+            b.push_str(&sector_intro(sec, &name));
+        }
+        _ => {
+            b.push_str(r#"<h1 class="sr-only">PSX industries: size, moves and the largest companies in each</h1>"#);
+            b.push_str(&home::industry_row(&board));
+        }
+    }
     let mut title = "PSX Sectors — Pakistan Stock Exchange Sector P/E, Yield and Performance".to_string();
     let mut desc = "Every Pakistan Stock Exchange sector ranked by today's move, median P/E, median dividend yield and size, with the companies inside each one. Medians rather than means, so a single outlier does not distort the group.".to_string();
     let mut canon = "/sectors".to_string();
     if let (Some(sec), Some(l)) = (picked_raw.as_deref(), list.as_ref()) {
         if let Some(hit) = l.at("data").rows().iter().find(|x| x.at("id").st() == sec) {
             let name = title_case(hit.at("name").st());
-            title = format!("{name} Stocks on PSX — P/E, Dividend Yield and Today's Moves");
+            title = format!("{name} Stocks on PSX: P/E, Dividend Yield and Today's Moves");
             desc = format!("Every {name} company listed on the Pakistan Stock Exchange: share prices, P/E, dividend yields, market value and the sector's median figures. Free, updated after each session.");
-            canon = format!("/sectors?sector={}", enc(sec));
+            canon = format!("/sectors/{}", enc(sec));
+            if let Some(a) = sector_notes().at(sec).at("about").as_str() {
+                desc = a.to_string();
+            }
         }
     }
     match board.as_ref().map(|bd| bd.at("data")).filter(|d| !d.rows().is_empty()) {
@@ -539,6 +600,7 @@ pub async fn sectors(Query(q): Q) -> Response {
             let caps: Vec<Option<f64>> = sectors.rows().iter().map(|x| x.at("total_market_cap").f()).collect();
             let pes: Vec<Option<f64>> = sectors.rows().iter().map(|x| x.at("median_pe").f()).collect();
             let ylds: Vec<Option<f64>> = sectors.rows().iter().map(|x| x.at("median_dividend_yield_pct").f()).collect();
+            let table_start = b.len();
             b.push_str(&format!(r#"<section class="overflow-hidden rounded-hero bg-panel"><div class="flex flex-wrap items-center gap-3 px-5 pb-3 pt-5 sm:px-6"><h3 class="text-[14px] font-semibold tracking-[-0.015em] text-ink">All {} sectors</h3>{}<span class="text-[13px] text-muted2">sorted by {}</span><div class="{SEG_WRAP} md:ml-auto">"#, sectors.rows().len(), info("Each column is shaded by rank within that column. On P/E, darker is cheaper. The bar is the share of the sector's companies that rose and fell."), esc(&label.to_lowercase())));
             for k in ["move", "size", "yield", "pe", "count"] {
                 b.push_str(&format!(r#"<a href="{}" class="{}">{}</a>"#, sectors_href(k, picked.as_deref(), "#table"), seg_item(k == sort), sector_sort(k).0));
@@ -589,6 +651,15 @@ pub async fn sectors(Query(q): Q) -> Response {
                 ));
             }
             b.push_str("</div></div></section>");
+            // On a sector's own page its companies come first and the table of every sector follows.
+            let table = b.split_off(table_start);
+            if !slug_page {
+                b.push_str(&table);
+            }
+            if slug_page && picked.is_none() {
+                b.push_str(&section_title("all", "Every sector", "This sector has no traded companies on the latest board.", "#abff5a"));
+                b.push_str(&table);
+            }
             if picked.is_some() {
                 let total_cap: f64 = sectors.rows().iter().filter_map(|s| s.at("total_market_cap").f()).sum();
                 match &detail {
@@ -644,10 +715,18 @@ pub async fn sectors(Query(q): Q) -> Response {
                         }
                         b.push_str("</div></section></div>");
                         b.push_str(&format!(r#"<div class="mt-3 flex justify-end"><a href="/screener?sec={}" class="text-[14px] font-medium text-ink hover:opacity-75">Open {} in the screener</a></div>"#, enc(d.at("name").st()), esc(&title_case(d.at("name").st()))));
+                        if slug_page {
+                            b.push_str(&section_title("all", "Every sector", "How this sector compares with the rest of the exchange.", "#abff5a"));
+                            b.push_str(&table);
+                        }
                     }
                     _ => {
                         b.push_str(&section_title("inside", "Inside a sector", "The sector you picked, company by company.", "#abff5a"));
                         b.push_str(r#"<section class="rounded-hero bg-panel"><div class="flex flex-col items-start gap-3 px-5 py-8"><span class="text-[15px] font-semibold text-ink">This sector's companies did not load</span><span class="max-w-[46ch] text-[12.5px] leading-relaxed text-muted">The board loaded but the list of companies did not. Reload in a moment, or pick another sector.</span></div></section>"#);
+                        if slug_page {
+                            b.push_str(&section_title("all", "Every sector", "How this sector compares with the rest of the exchange.", "#abff5a"));
+                            b.push_str(&table);
+                        }
                     }
                 }
             }
