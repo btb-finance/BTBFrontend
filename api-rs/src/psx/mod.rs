@@ -69,6 +69,7 @@ const MARKET_SEED_KEY: &str = "seed_market_v1";
 
 async fn seed_market() {
     if store::get("dataset_freshness", MARKET_SEED_KEY).is_some() {
+        fill_companies_from_seed().await;
         return;
     }
     let started = std::time::Instant::now();
@@ -106,10 +107,75 @@ async fn seed_market() {
     if added.get("companies").copied().unwrap_or(0) > 0 {
         let _ = ingest::classify_companies().await;
     }
+    fill_companies_from_seed().await;
     // Liquidity, drawdowns and 52 week ranges read the history that just arrived.
     if added.get("daily_prices").copied().unwrap_or(0) > 0 {
         let _ = ingest::recompute_screener_batch().await;
     }
+}
+
+const COMPANY_FILL_KEY: &str = "seed_company_fill_v1";
+
+/// Empty company fields filled from the bundled copy, once.
+///
+/// On the first start here, a startup job created a company for every symbol in the latest end of day file while the
+/// bundled data was still loading. Those rows had only the file's short name: no sector, share count or profile. The
+/// seed then skipped them because the key existed, so most companies had no sector and the sector board showed one
+/// (2026-12-14). This fills each field that is empty with the bundled value and never replaces a value already held,
+/// then rebuilds the screener and sector figures that read them.
+async fn fill_companies_from_seed() {
+    if store::get("dataset_freshness", COMPANY_FILL_KEY).is_some() {
+        return;
+    }
+    let docs = tokio::task::spawn_blocking(|| {
+        use std::io::BufRead;
+        let lines = std::io::BufReader::with_capacity(1 << 20, flate2::read::GzDecoder::new(MARKET_SEED)).lines();
+        let mut out: Vec<serde_json::Value> = Vec::new();
+        for line in lines.map_while(Result::ok) {
+            if !line.starts_with("INSERT INTO \"companies\"") {
+                continue;
+            }
+            let Some((_, seed)) = store::parse_d1_line(&line) else { continue };
+            let Some(key) = store::key_of("companies", &seed) else { continue };
+            let Some(cur) = store::get("companies", &key) else { continue };
+            if let Some(filled) = fill_nulls(&cur, &seed) {
+                out.push(filled);
+            }
+        }
+        out
+    })
+    .await
+    .unwrap_or_default();
+    let filled = store::put("companies", docs).await;
+    tracing::info!(filled, "psx: filled empty company fields from the bundled copy");
+    if filled > 0 {
+        let now = chrono::Utc::now().to_rfc3339();
+        let _ = ingest::recompute_screener_batch().await;
+        let _ = ingest::rebuild_sectors(&now).await;
+    }
+    store::put("dataset_freshness", vec![serde_json::json!({ "dataset": COMPANY_FILL_KEY, "status": "fresh", "updated_at": chrono::Utc::now().to_rfc3339(), "retrieved_at": chrono::Utc::now().to_rfc3339(), "note": format!("{filled} companies had empty fields filled from the bundled copy") })]).await;
+}
+
+/// `cur` with every null or missing field taken from `seed`; None when nothing would change.
+fn fill_nulls(cur: &serde_json::Value, seed: &serde_json::Value) -> Option<serde_json::Value> {
+    let (Some(c), Some(sd)) = (cur.as_object(), seed.as_object()) else { return None };
+    let mut out = c.clone();
+    let mut changed = false;
+    for (k, v) in sd {
+        if v.is_null() || k.starts_with('_') {
+            continue;
+        }
+        let empty = match out.get(k) {
+            None | Some(serde_json::Value::Null) => true,
+            Some(serde_json::Value::String(x)) => x.is_empty(),
+            _ => false,
+        };
+        if empty {
+            out.insert(k.clone(), v.clone());
+            changed = true;
+        }
+    }
+    changed.then_some(serde_json::Value::Object(out))
 }
 
 /// The dividends and corporate actions PSX Lens recorded up to 2026-09-08 (from its old database), kept with the program. PSX's own
@@ -403,6 +469,25 @@ pub fn admin_routes() -> Router<crate::App> {
             }),
         )
         .layer(axum::extract::DefaultBodyLimit::max(400 * 1024 * 1024))
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use serde_json::json;
+
+    #[test]
+    fn fills_only_empty_fields() {
+        let cur = json!({"symbol": "AABS", "name": "Al-Abbas Sugar", "sector_id": null, "sector_name": "", "shares_outstanding": null, "kse100": false});
+        let seed = json!({"symbol": "AABS", "name": "Al-Abbas Sugar Mills Limited", "sector_id": "sugar-allied-industries", "sector_name": "SUGAR & ALLIED INDUSTRIES", "shares_outstanding": 17360000, "kse100": true, "description": null});
+        let out = super::fill_nulls(&cur, &seed).unwrap();
+        assert_eq!(out["name"], "Al-Abbas Sugar");
+        assert_eq!(out["sector_id"], "sugar-allied-industries");
+        assert_eq!(out["sector_name"], "SUGAR & ALLIED INDUSTRIES");
+        assert_eq!(out["shares_outstanding"], 17360000);
+        assert_eq!(out["kse100"], false);
+        assert!(out["description"].is_null());
+        assert_eq!(super::fill_nulls(&out, &seed), None);
+    }
 }
 
 #[cfg(test)]

@@ -1121,6 +1121,62 @@ fn page_category(kind: &str, title: &str) -> &'static str {
 }
 
 /// Every listed company's price from its company page (run daily after the close).
+/// The session whose closing prices should be on record now: today once the market has closed (16:30 PKT covers
+/// Friday's later close), otherwise the last trading day before.
+fn settled_session(now: chrono::DateTime<chrono::FixedOffset>) -> String {
+    let today = now.format("%Y-%m-%d").to_string();
+    if !calendar::is_trading_day(&today) {
+        return calendar::last_trading_day(&today);
+    }
+    if (now.hour(), now.minute()) >= (16, 30) { today } else { calendar::previous_trading_day(&today) }
+}
+
+/// Shares whose stored quote is older than `session` (or missing), never quoted first, then oldest first.
+fn quotes_behind(session: &str, companies: &[std::sync::Arc<Value>], quote_day: &HashMap<String, String>) -> Vec<String> {
+    let mut out: Vec<(Option<String>, String)> = companies
+        .iter()
+        .filter(|c| c.get("eligible").and_then(|e| e.as_bool()).unwrap_or(true) && fstr(c, "listing_status").unwrap_or("listed") == "listed")
+        .filter_map(|c| fstr(c, "symbol").map(|s| s.to_uppercase()))
+        .filter_map(|sym| {
+            let day = quote_day.get(&sym).cloned();
+            match &day {
+                Some(d) if d.as_str() >= session => None,
+                _ => Some((day, sym)),
+            }
+        })
+        .collect();
+    out.sort();
+    out.into_iter().map(|(_, s)| s).collect()
+}
+
+/// Symbols tried by the catch-up recently: a suspended share never gets a newer price, and must not hold the queue.
+static QUOTE_TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Prices from company pages, a batch at a time, for shares still behind the last session.
+///
+/// The full refresh runs once at 11:00 UTC and takes about 20 minutes; a redeploy in that window (Flux restarts the
+/// server on every push) lost the day, and quotes sat at 8 December for a week. This runs every 15 minutes in small
+/// batches that are stored as they go, so a restart costs one batch at most.
+pub async fn company_quotes_catch_up(http: &reqwest::Client, limit: Option<usize>) -> Value {
+    let session = settled_session(calendar::pkt_now());
+    let quote_day: HashMap<String, String> = store::all("quotes").iter().filter_map(|q| Some((fstr(q, "symbol")?.to_uppercase(), pkt_date(fstr(q, "timestamp")?)))).collect();
+    let behind = quotes_behind(&session, &store::all("companies"), &quote_day);
+    let pick: Vec<String> = {
+        let mut tried = QUOTE_TRIED.lock().unwrap();
+        tried.retain(|_, t| t.elapsed() < Duration::from_secs(12 * 3600));
+        let pick: Vec<String> = behind.iter().filter(|s| !tried.contains_key(*s)).take(limit.unwrap_or(60).clamp(1, 200)).cloned().collect();
+        for s in &pick {
+            tried.insert(s.clone(), Instant::now());
+        }
+        pick
+    };
+    if pick.is_empty() {
+        return json!({"session": session, "behind": behind.len(), "fetched": 0});
+    }
+    let res = company_quotes_refresh(http, Some(pick.clone()), Some(pick.len()), Some(1000)).await;
+    json!({"session": session, "behind": behind.len(), "fetched": pick.len(), "result": res})
+}
+
 pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, chunk: Option<usize>, delay_ms: Option<u64>) -> Value {
     let started = now_iso();
     let chunk = chunk.unwrap_or(50).clamp(1, 200);
@@ -1929,6 +1985,7 @@ pub async fn news_refresh(http: &reqwest::Client) -> Value {
 pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result<Value, String> {
     let usize_arg = |k: &str| arg_u64(args, k).map(|x| x as usize);
     let out = match name {
+        "companyQuotesCatchUp" => company_quotes_catch_up(http, usize_arg("limit")).await,
         "companyQuotesRefresh" => company_quotes_refresh(http, arg_strs(args, "symbols"), usize_arg("chunk"), arg_u64(args, "delay_ms")).await,
         "companiesRefresh" => companies_refresh(http, usize_arg("limit"), arg_strs(args, "symbols"), arg_bool(args, "eod"), arg_u64(args, "delay_ms")).await,
         "dailyPricesRefresh" => daily_prices_refresh(http, usize_arg("limit")).await,
@@ -1991,6 +2048,7 @@ const MONDAY: &[u32] = &[1];
 /// convex/crons.ts, UTC. marketRefresh (every 5 minutes) and dividendsRefresh are left out as the worker left them out.
 const JOBS: &[Job] = &[
     Job { name: "prices from company pages (after close)", func: "companyQuotesRefresh", sched: Sched::At { hour: 11, minute: 0, days: WEEKDAYS }, args: "{}", psx: true },
+    Job { name: "prices from company pages (catch-up)", func: "companyQuotesCatchUp", sched: Sched::Every(15), args: r#"{"limit":60}"#, psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
     Job { name: "market summary history rebuild", func: "marketSummaryCatchUp", sched: Sched::Every(20), args: r#"{"days":2200,"max":150}"#, psx: true },
     Job { name: "market summary catch-up", func: "marketSummaryCatchUp", sched: Sched::At { hour: 12, minute: 0, days: WEEKDAYS }, args: r#"{"days":45}"#, psx: true },
@@ -2075,6 +2133,14 @@ pub fn start(http: reqwest::Client) {
         let once_http = http.clone();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(60)).await;
+            // Wait for the bundled data: the end of day file below creates bare companies for symbols not held yet, and
+            // if it runs first the bundled rows for those symbols are skipped (how most sectors were lost, 2026-12).
+            for _ in 0..60 {
+                if store::get("dataset_freshness", "seed_market_v1").is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(30)).await;
+            }
             if store::count("companies") == 0 {
                 return;
             }
@@ -2347,5 +2413,30 @@ mod tests {
         let r = apply_company_quote(&quote, bar.as_ref()).await;
         assert_eq!(r["quote"], true);
         assert!(store::get("quotes", "ENGRO").is_some());
+    }
+}
+
+#[cfg(test)]
+mod catch_up_tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn pkt(y: i32, m: u32, d: u32, h: u32, mi: u32) -> chrono::DateTime<chrono::FixedOffset> {
+        chrono::FixedOffset::east_opt(5 * 3600).unwrap().with_ymd_and_hms(y, m, d, h, mi, 0).unwrap()
+    }
+
+    #[test]
+    fn settled_session_follows_the_close() {
+        assert_eq!(settled_session(pkt(2026, 12, 14, 11, 0)), "2026-12-11"); // Monday morning: Friday's close
+        assert_eq!(settled_session(pkt(2026, 12, 14, 17, 0)), "2026-12-14"); // Monday after the close
+        assert_eq!(settled_session(pkt(2026, 12, 13, 12, 0)), "2026-12-11"); // Sunday
+    }
+
+    #[test]
+    fn behind_lists_missing_then_oldest_and_skips_current_and_ineligible() {
+        let c = |s: &str, eligible: bool| std::sync::Arc::new(json!({"symbol": s, "eligible": eligible, "listing_status": "listed"}));
+        let companies = vec![c("NEW", true), c("OLD", true), c("OLDER", true), c("NOW", true), c("RGHT", false)];
+        let days: HashMap<String, String> = [("OLD", "2026-12-10"), ("OLDER", "2026-12-08"), ("NOW", "2026-12-11")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        assert_eq!(quotes_behind("2026-12-11", &companies, &days), vec!["NEW", "OLDER", "OLD"]);
     }
 }
