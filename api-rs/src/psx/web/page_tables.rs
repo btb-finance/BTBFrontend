@@ -13,6 +13,11 @@ fn learn_html(slug: &str) -> Option<&'static str> {
         "price-limits-and-corporate-actions" => include_str!("pages/learn_price-limits-and-corporate-actions.html"),
         "shariah-investing-kmi-30" => include_str!("pages/learn_shariah-investing-kmi-30.html"),
         "how-to-use-the-psx-lens-screener" => include_str!("pages/learn_how-to-use-the-psx-lens-screener.html"),
+        "how-to-read-financial-results" => include_str!("pages/learn_how-to-read-financial-results.html"),
+        "bonus-and-right-shares" => include_str!("pages/learn_bonus-and-right-shares.html"),
+        "interest-rates-and-the-psx" => include_str!("pages/learn_interest-rates-and-the-psx.html"),
+        "how-to-read-the-market-wrap" => include_str!("pages/learn_how-to-read-the-market-wrap.html"),
+        "tax-on-psx-investing-basics" => include_str!("pages/learn_tax-on-psx-investing-basics.html"),
         _ => return None,
     })
 }
