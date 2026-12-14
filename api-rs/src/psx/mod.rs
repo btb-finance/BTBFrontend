@@ -195,13 +195,60 @@ pub fn edge_path(path: &str) -> bool {
         || path.starts_with("/.well-known/")
 }
 
+/// One URL per page on the website: where a request should be sent instead, or None to serve it.
+///
+/// Search Console showed what happens without this: www.psxlens.com answered every page with a 200, so Google
+/// crawled the whole site twice and filed the www copies as "alternate page with proper canonical", and old links
+/// (/stock/X, /privacy-policy, /screener/) that the Next.js app used to redirect became 404s. Runs before the edge
+/// cache, whose key has no host, so a redirect meant for www can never be served on the apex.
+pub fn web_redirect(host: &str, path: &str, query: Option<&str>) -> Option<String> {
+    let www = host == "www.psxlens.com";
+    let mut q = query.filter(|q| !q.is_empty()).map(str::to_string);
+    let trimmed = if path.len() > 1 { path.trim_end_matches('/') } else { path };
+    let trimmed = if trimmed.is_empty() { "/" } else { trimmed };
+    let segs: Vec<&str> = trimmed.split('/').skip(1).collect();
+    let moved: Option<String> = match segs.as_slice() {
+        ["stock"] => Some("/screener".into()),
+        ["stock", sym, rest @ ..] => Some(format!("/stocks/{}{}", sym.to_uppercase(), rest.iter().map(|s| format!("/{s}")).collect::<String>())),
+        ["research"] => {
+            let sym = q.as_deref().and_then(|q| q.split('&').find_map(|kv| kv.strip_prefix("symbol="))).filter(|s| !s.is_empty()).map(str::to_uppercase);
+            q = None;
+            Some(sym.map(|s| format!("/stocks/{s}")).unwrap_or_else(|| "/screener".into()))
+        }
+        ["disclaimer"] => Some("/terms#disclaimer".into()),
+        ["privacy-policy"] => Some("/privacy".into()),
+        ["about-us"] => Some("/about".into()),
+        ["contact-us"] => Some("/contact".into()),
+        ["stocks", sym, ..] if sym.chars().any(|c| c.is_ascii_lowercase()) => Some(segs.iter().enumerate().map(|(i, s)| if i == 1 { format!("/{}", s.to_uppercase()) } else { format!("/{s}") }).collect()),
+        _ => None,
+    };
+    if !www && moved.is_none() && trimmed == path {
+        return None;
+    }
+    let target = moved.unwrap_or_else(|| trimmed.to_string());
+    let q = q.map(|q| format!("?{q}")).unwrap_or_default();
+    // A fragment must come after the query.
+    Some(match target.split_once('#') {
+        Some((p, f)) => format!("https://psxlens.com{p}{q}#{f}"),
+        None => format!("https://psxlens.com{target}{q}"),
+    })
+}
+
 /// The whole server as one service: psxlens.com gets the PSX website, api.psxlens.com the PSX edge, the rest BTB.
 pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
     Router::new().fallback(move |req: Request| {
         let (main, web_site, edge_site) = (main.clone(), web_site.clone(), edge_site.clone());
         async move {
+            use axum::response::IntoResponse;
             use tower::ServiceExt;
             let path = req.uri().path().to_string();
+            if site_of(&req) == Site::Web && !path.starts_with("/v1/") && matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
+                let h = req.headers();
+                let host = h.get("x-forwarded-host").or_else(|| h.get("host")).and_then(|v| v.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
+                if let Some(to) = web_redirect(&host, &path, req.uri().query()) {
+                    return axum::response::Redirect::permanent(&to).into_response();
+                }
+            }
             let target = match site_of(&req) {
                 Site::Web if !path.starts_with("/v1/") => web_site,
                 Site::Api if edge_path(&path) => edge_site,
@@ -356,4 +403,39 @@ pub fn admin_routes() -> Router<crate::App> {
             }),
         )
         .layer(axum::extract::DefaultBodyLimit::max(400 * 1024 * 1024))
+}
+
+#[cfg(test)]
+mod redirect_tests {
+    use super::web_redirect as r;
+
+    #[test]
+    fn www_goes_to_the_apex_with_path_and_query() {
+        assert_eq!(r("www.psxlens.com", "/", None).as_deref(), Some("https://psxlens.com/"));
+        assert_eq!(r("www.psxlens.com", "/screener", Some("w=pays")).as_deref(), Some("https://psxlens.com/screener?w=pays"));
+        assert_eq!(r("www.psxlens.com", "/stock/ogdc", None).as_deref(), Some("https://psxlens.com/stocks/OGDC"));
+    }
+
+    #[test]
+    fn canonical_apex_urls_are_served() {
+        assert_eq!(r("psxlens.com", "/", None), None);
+        assert_eq!(r("psxlens.com", "/stocks/OGDC", Some("range=1y")), None);
+        assert_eq!(r("psxlens.com", "/stocks/OGDC/dividends", None), None);
+        assert_eq!(r("psxlens.com", "/logos/ogdc.png", None), None);
+    }
+
+    #[test]
+    fn old_links_and_variants_redirect() {
+        assert_eq!(r("psxlens.com", "/screener/", None).as_deref(), Some("https://psxlens.com/screener"));
+        assert_eq!(r("psxlens.com", "/stock", None).as_deref(), Some("https://psxlens.com/screener"));
+        assert_eq!(r("psxlens.com", "/stock/OGDC/dividends", None).as_deref(), Some("https://psxlens.com/stocks/OGDC/dividends"));
+        assert_eq!(r("psxlens.com", "/research", Some("symbol=ppl")).as_deref(), Some("https://psxlens.com/stocks/PPL"));
+        assert_eq!(r("psxlens.com", "/research", None).as_deref(), Some("https://psxlens.com/screener"));
+        assert_eq!(r("psxlens.com", "/disclaimer", None).as_deref(), Some("https://psxlens.com/terms#disclaimer"));
+        assert_eq!(r("psxlens.com", "/privacy-policy", None).as_deref(), Some("https://psxlens.com/privacy"));
+        assert_eq!(r("psxlens.com", "/about-us", None).as_deref(), Some("https://psxlens.com/about"));
+        assert_eq!(r("psxlens.com", "/contact-us/", None).as_deref(), Some("https://psxlens.com/contact"));
+        assert_eq!(r("psxlens.com", "/stocks/to", None).as_deref(), Some("https://psxlens.com/stocks/TO"));
+        assert_eq!(r("psxlens.com", "/stocks/ogdc/dividends", Some("a=1")).as_deref(), Some("https://psxlens.com/stocks/OGDC/dividends?a=1"));
+    }
 }
