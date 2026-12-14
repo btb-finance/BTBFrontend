@@ -56,6 +56,42 @@ pub struct Store {
 
 const BARS: &str = "daily_prices";
 
+/// Goes up when stored market data really changes (a new price, payout, filing or news item); a write that only repeats
+/// what is held, or moves nothing but a fetch time, leaves it. Cached pages built from an older version are stale.
+static VERSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub fn version() -> u64 {
+    VERSION.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn bump() {
+    VERSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Bookkeeping tables: written on every run, never shown as market data.
+const UNWATCHED: &[&str] = &["ingest_runs", "dataset_freshness"];
+
+/// Fields that record when something was fetched or computed, not what it says.
+const STAMPS: &[&str] = &["retrieved_at", "computed_at", "updated_at", "started_at", "finished_at", "ran_at", "loaded_at", "timestamp", "ts", "at"];
+
+/// Same content, fetch and compute times aside (at any depth).
+fn same_content(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Object(x), Value::Object(y)) => {
+            let keys = |m: &serde_json::Map<String, Value>| m.iter().filter(|(k, _)| !STAMPS.contains(&k.as_str())).count();
+            keys(x) == keys(y) && x.iter().filter(|(k, _)| !STAMPS.contains(&k.as_str())).all(|(k, v)| y.get(k).is_some_and(|w| same_content(v, w)))
+        }
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_content(v, w)),
+        _ => a == b,
+    }
+}
+
+/// Same trading figures (NaN equals NaN: both mean "none").
+fn same_bar(a: &Bar, b: &Bar) -> bool {
+    let eq = |x: f64, y: f64| (x.is_nan() && y.is_nan()) || x == y;
+    eq(a.o, b.o) && eq(a.h, b.h) && eq(a.l, b.l) && eq(a.c, b.c) && eq(a.v, b.v) && eq(a.vt, b.vt) && eq(a.adj, b.adj)
+}
+
 /// One daily bar; NaN stands for null.
 #[derive(Clone)]
 struct Bar {
@@ -181,6 +217,7 @@ pub async fn open(db: Option<PgPool>) {
 }
 
 fn load_rows(t: &'static str, rows: Vec<(String, Value, f64)>) {
+    bump();
     {
         let mut st = STORE.write().unwrap();
         if t == BARS {
@@ -218,9 +255,11 @@ pub async fn put(table: &str, docs: Vec<Value>) -> usize {
     }
     {
         let mut st = STORE.write().unwrap();
+        let mut changed = false;
         if t == BARS {
             for (k, d, ct) in rows.iter_mut() {
                 let b = st.to_bar(d);
+                changed |= st.bars.get(k.as_str()).is_none_or(|old| !same_bar(old, &b));
                 st.bars.insert(k.clone(), b);
                 *ct = None;
             }
@@ -231,8 +270,13 @@ pub async fn put(table: &str, docs: Vec<Value>) -> usize {
                 let first = ct.or_else(|| created.get(k.as_str()).copied()).unwrap_or(now);
                 created.insert(k.clone(), first);
                 *ct = Some(first);
-                st.tables.entry(t).or_default().insert(k.clone(), Arc::new(d.clone()));
+                let tb = st.tables.entry(t).or_default();
+                changed |= tb.get(k.as_str()).is_none_or(|old| !same_content(old, d));
+                tb.insert(k.clone(), Arc::new(d.clone()));
             }
+        }
+        if changed && !UNWATCHED.contains(&t) {
+            bump();
         }
     }
     if let Some(db) = DB.get() {
@@ -254,6 +298,9 @@ pub async fn delete(table: &str, keys: &[String]) {
     let Some(t) = static_name(table) else { return };
     {
         let mut st = STORE.write().unwrap();
+        if !UNWATCHED.contains(&t) && !keys.is_empty() {
+            bump();
+        }
         if t == BARS {
             for k in keys {
                 st.bars.remove(k);
@@ -509,4 +556,19 @@ pub fn mem_stats() -> Vec<(&'static str, Value)> {
     let tables: usize = st.tables.values().flat_map(|t| t.iter()).map(|(k, v)| k.capacity() + 48 + crate::memreport::value_bytes(v)).sum::<usize>()
         + st.created.values().map(|m| m.len() * 64).sum::<usize>();
     vec![("psxPriceBars", crate::memreport::line(st.bars.len(), bars)), ("psxTables", crate::memreport::line(rows, tables))]
+}
+
+#[cfg(test)]
+mod version_tests {
+    use serde_json::json;
+
+    #[test]
+    fn only_real_changes_count() {
+        let a = json!({"symbol": "MEBL", "price": 540.0, "retrieved_at": "2026-12-14T10:00:00Z", "stats": {"pe": 10.9, "computed_at": "x"}});
+        let same = json!({"symbol": "MEBL", "price": 540.0, "retrieved_at": "2026-12-14T10:10:00Z", "stats": {"pe": 10.9, "computed_at": "y"}});
+        let moved = json!({"symbol": "MEBL", "price": 541.0, "retrieved_at": "2026-12-14T10:10:00Z", "stats": {"pe": 10.9}});
+        assert!(super::same_content(&a, &same));
+        assert!(!super::same_content(&a, &moved));
+        assert!(!super::same_content(&a, &json!({"symbol": "MEBL", "price": 540.0, "extra": 1, "stats": {"pe": 10.9}})));
+    }
 }
