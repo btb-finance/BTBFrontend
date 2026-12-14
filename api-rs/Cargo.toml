@@ -51,8 +51,11 @@ unused_dependencies = "warn"
 
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
+# Thin LTO and 16 codegen units: the crate compiles on every core of the build machine instead of one, to cut the
+# image build from ~8 minutes (fat LTO, 1 unit). The server spends its time waiting on networks, not CPU, so the few
+# percent of speed fat LTO adds is not worth it here.
+lto = "thin"
+codegen-units = 16
 strip = true
 # Unwind (not abort): a panic in one background job ends that job only, not the whole server.
 panic = "unwind"
