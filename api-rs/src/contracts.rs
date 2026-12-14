@@ -914,3 +914,9 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             } }, "annotations": read }),
     ]
 }
+
+/// For /health: resolved contract ABIs (entries; size estimated per function).
+pub fn mem_stats() -> Value {
+    let c = CACHE.lock().unwrap();
+    crate::memreport::line(c.len(), c.values().map(|(_, r)| 512 + r.funs.len() * 400).sum())
+}

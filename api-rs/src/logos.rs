@@ -350,3 +350,9 @@ pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<Strin
         None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),
     }
 }
+
+/// For /health: logo images held in memory.
+pub fn mem_stats() -> serde_json::Value {
+    let c = mem_cache().lock().unwrap();
+    crate::memreport::line(c.len(), c.iter().map(|(k, v)| k.capacity() + v.bytes.len() + 48).sum())
+}

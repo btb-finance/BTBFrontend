@@ -388,3 +388,15 @@ pub fn keep_warm(app: crate::App) {
         }
     });
 }
+
+/// For /health: the stored wallet answers (full JSON trees), and the wallets kept warm.
+pub fn mem_stats() -> Vec<(&'static str, Value)> {
+    let s = S.lock().unwrap();
+    let done: usize = s.done.iter().map(|(k, e)| k.capacity() + std::mem::size_of::<Entry>() + crate::memreport::value_bytes(&e.value)).sum();
+    let seen: usize = s.seen.iter().map(|(k, (t, a, _))| k.capacity() + t.capacity() + crate::memreport::map_bytes(a) + 64).sum();
+    vec![
+        ("walletAnswers", crate::memreport::line(s.done.len(), done)),
+        ("walletsKeptWarm", crate::memreport::line(s.seen.len(), seen)),
+        ("walletFingerprints", crate::memreport::line(s.fp.len(), s.fp.len() * 160)),
+    ]
+}

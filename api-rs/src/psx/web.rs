@@ -275,8 +275,13 @@ pub async fn fetch(path: &str, ttl: u64) -> Option<Arc<Value>> {
         _ => None,
     };
     if let Ok(mut c) = cache().lock() {
-        if c.len() > 3000 {
+        // Kept small: these are whole JSON trees (a 5-year price history is about 1 MB as one), and the answers
+        // behind them are already shared as compact bytes by edgecache.rs.
+        if c.len() > 100 {
             c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+            if c.len() > 100 {
+                c.clear();
+            }
         }
         c.insert(path.to_string(), (Instant::now(), got.clone()));
     }
@@ -806,4 +811,10 @@ mod tests {
         assert_eq!(tone(Some(-1.0)), "text-down");
         assert_eq!(enc("a b&c"), "a%20b%26c");
     }
+}
+
+/// For /health: the API answers held as JSON trees for page rendering.
+pub fn mem_stats() -> Value {
+    let c = cache().lock().unwrap();
+    crate::memreport::line(c.len(), c.iter().map(|(k, (_, v))| k.capacity() + v.as_ref().map_or(0, |v| crate::memreport::value_bytes(v))).sum())
 }

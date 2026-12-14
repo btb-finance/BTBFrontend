@@ -496,3 +496,17 @@ mod session_closes_test {
         assert_eq!((doc["close"].as_f64(), doc["volume"].as_f64()), (Some(1.5), Some(100.0)));
     }
 }
+
+/// For /health: the PSX tables in memory (price bars compact, the other tables as JSON).
+pub fn mem_stats() -> Vec<(&'static str, Value)> {
+    let st = STORE.read().unwrap();
+    let bars: usize = st
+        .bars
+        .iter()
+        .map(|(k, b)| k.capacity() + std::mem::size_of::<Bar>() + 24 + b.retrieved_at.as_ref().map_or(0, |s| s.len()) + b.extra.as_ref().map_or(0, |x| crate::memreport::map_bytes(x)))
+        .sum();
+    let rows: usize = st.tables.values().map(|t| t.len()).sum();
+    let tables: usize = st.tables.values().flat_map(|t| t.iter()).map(|(k, v)| k.capacity() + 48 + crate::memreport::value_bytes(v)).sum::<usize>()
+        + st.created.values().map(|m| m.len() * 64).sum::<usize>();
+    vec![("psxPriceBars", crate::memreport::line(st.bars.len(), bars)), ("psxTables", crate::memreport::line(rows, tables))]
+}

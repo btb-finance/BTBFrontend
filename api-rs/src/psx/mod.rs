@@ -26,6 +26,8 @@ use axum::{extract::Request, response::Response, Router};
 pub fn data_routes(app: &crate::App) -> Router<crate::App> {
     api_market::routes()
         .merge(api_stocks::routes())
+        // Public market and stock answers are shared through one cache (edgecache.rs), inside the rate limit.
+        .layer(axum::middleware::from_fn(crate::edgecache::api))
         .merge(accounts::routes())
         .layer(axum::middleware::from_fn_with_state(app.clone(), edge::limit))
         .merge(admin_routes())

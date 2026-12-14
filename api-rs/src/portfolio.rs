@@ -910,3 +910,13 @@ async fn nonce(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<u64> 
     .ok()?;
     u64::from_str_radix(v["result"].as_str()?.trim_prefix("0x"), 16).ok()
 }
+
+/// For /health: portfolio answers from the last minute, and the per-wallet chain memory.
+pub fn mem_stats() -> Vec<(&'static str, Value)> {
+    let c = CACHE.get_or_init(Default::default).lock().map(|m| (m.len(), m.iter().map(|(k, (_, v))| k.capacity() + crate::memreport::value_bytes(v)).sum::<usize>())).unwrap_or((0, 0));
+    let m = MEMORY.get_or_init(Default::default).lock().map(|m| {
+        let n = m.values().map(|c| c.len()).sum::<usize>();
+        (m.len(), m.values().flat_map(|c| c.values()).map(|x| 64 + x.held.iter().map(|h| h.capacity() + 32).sum::<usize>()).sum::<usize>() + n * 16)
+    }).unwrap_or((0, 0));
+    vec![("portfolioAnswers", crate::memreport::line(c.0, c.1)), ("walletChainMemory", crate::memreport::line(m.0, m.1))]
+}

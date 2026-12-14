@@ -139,9 +139,18 @@ pub async fn sol_rank(http: &reqwest::Client) {
 }
 
 pub(crate) async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
+    rpc_on(http, method, params, 4).await
+}
+
+/// Like rpc, but tries every node: for calls most free nodes refuse, so the keyed ones at the end get their turn.
+pub(crate) async fn rpc_any(http: &reqwest::Client, method: &str, params: Value) -> Result<Value, String> {
+    rpc_on(http, method, params, usize::MAX).await
+}
+
+async fn rpc_on(http: &reqwest::Client, method: &str, params: Value, tries: usize) -> Result<Value, String> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let mut last = String::from("no Solana RPC answered");
-    for url in sol_nodes(method).into_iter().take(4) {
+    for url in sol_nodes(method).into_iter().take(tries) {
         let v: Value = match http.post(&url).json(&body).timeout(Duration::from_secs(12)).send().await {
             Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() || r.status().as_u16() == 403 => {
                 last = format!("Solana RPC answered {}", r.status());

@@ -705,3 +705,15 @@ mod tests {
         assert_eq!(hash_ip("1.2.3.4").len(), 12);
     }
 }
+
+/// For /health: the usage counters held in memory (callers and per-day rows grow with traffic).
+pub fn mem_stats() -> Vec<(&'static str, Value)> {
+    let s = S.lock().unwrap();
+    let callers: usize = s.callers.iter().map(|(k, c)| k.capacity() + c.kind.capacity() + c.label.capacity() + c.user_agent.capacity() + 160).sum();
+    let daily = s.daily.len() + s.pending_daily.len();
+    vec![
+        ("statsCallers", crate::memreport::line(s.callers.len(), callers)),
+        ("statsDailyRows", crate::memreport::line(daily, daily * 200)),
+        ("statsOther", crate::memreport::line(s.calls.len() + s.connects.len() + s.ai_crawlers.len() + s.paid.len(), (s.calls.len() + s.paid.len()) * 120 + (s.connects.len() + s.ai_crawlers.len()) * 64)),
+    ]
+}

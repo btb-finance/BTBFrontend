@@ -184,11 +184,33 @@ fn num(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 
-async fn blockscout_holders(http: &reqwest::Client, chain: i64, token: &str) -> Option<(TokenInfo, Vec<Holder>)> {
-    let key = crate::keys::get("BLOCKSCOUT_API_KEY")?;
+/// One Blockscout read with its own short timeout: Err says what went wrong (status or timeout), never the key.
+async fn bs_get(http: &reqwest::Client, url: &str) -> Result<Value, String> {
+    let mut last = String::new();
+    for attempt in 0..2 {
+        match http.get(url).timeout(Duration::from_secs(12)).send().await {
+            Ok(r) if r.status().is_success() => return r.json().await.map_err(|_| "Blockscout sent an unreadable answer".to_string()),
+            Ok(r) => {
+                let code = r.status().as_u16();
+                last = format!("Blockscout answered HTTP {code}");
+                if matches!(code, 400 | 401 | 402 | 403 | 404 | 422) {
+                    break;
+                }
+            }
+            Err(e) => last = if e.is_timeout() { "Blockscout did not answer within 12 seconds".into() } else { "Blockscout could not be reached".into() },
+        }
+        if attempt == 0 {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    }
+    Err(last)
+}
+
+async fn blockscout_holders(http: &reqwest::Client, chain: i64, token: &str) -> Result<(TokenInfo, Vec<Holder>), String> {
+    let key = crate::keys::get("BLOCKSCOUT_API_KEY").ok_or("no Blockscout key on this server")?;
     let base = format!("https://api.blockscout.com/{chain}/api/v2/tokens/{token}");
     let (info_url, list_url) = (format!("{base}?apikey={key}"), format!("{base}/holders?apikey={key}"));
-    let (info, list) = futures::join!(crate::positions::blockscout_get(http, &info_url), crate::positions::blockscout_get(http, &list_url));
+    let (info, list) = futures::join!(bs_get(http, &info_url), bs_get(http, &list_url));
     let info = info?;
     let list = list?;
     let t = TokenInfo {
@@ -199,7 +221,8 @@ async fn blockscout_holders(http: &reqwest::Client, chain: i64, token: &str) -> 
         holders: num(&info["holders_count"]).or_else(|| num(&info["holders"])).map(|n| n as u64),
     };
     let holders = list["items"]
-        .as_array()?
+        .as_array()
+        .ok_or("Blockscout sent no holder list")?
         .iter()
         .filter_map(|h| {
             Some(Holder {
@@ -210,7 +233,7 @@ async fn blockscout_holders(http: &reqwest::Client, chain: i64, token: &str) -> 
             })
         })
         .collect();
-    Some((t, holders))
+    Ok((t, holders))
 }
 
 async fn ethplorer_holders(http: &reqwest::Client, token: &str, limit: usize) -> Option<(TokenInfo, Vec<Holder>)> {
@@ -302,7 +325,7 @@ async fn solana_holders(http: &reqwest::Client, token: &str, limit: usize) -> Re
     let mint = j["id"].as_str().unwrap_or(token).to_string();
     // The top token accounts and their owners from the Solana RPC (keyed nodes answer this; public ones often refuse).
     let top: Option<Vec<Value>> = async {
-        let largest = crate::solana::rpc(http, "getTokenLargestAccounts", json!([mint])).await.ok()?;
+        let largest = crate::solana::rpc_any(http, "getTokenLargestAccounts", json!([mint])).await.map_err(|e| tracing::warn!(error = %e, "solana top holders")).ok()?;
         let accts: Vec<(String, f64)> = largest["value"].as_array()?.iter().filter_map(|a| Some((a["address"].as_str()?.to_string(), a["uiAmount"].as_f64()?))).collect();
         let keys: Vec<&String> = accts.iter().map(|a| &a.0).collect();
         let owners = crate::solana::rpc(http, "getMultipleAccounts", json!([keys, { "encoding": "jsonParsed" }])).await.ok();
@@ -360,13 +383,13 @@ pub async fn token_holders(a: &Map<String, Value>, ctx: &crate::tools::Ctx<'_>) 
     if !crate::launchpads::is_addr(&addr) {
         return Err(bad("token must be an ERC-20 address or symbol, not the native coin"));
     }
-    let got = match blockscout_holders(ctx.http, chain, &addr).await {
-        Some(x) => Some((x, "Blockscout")),
-        None if chain == 1 => ethplorer_holders(ctx.http, &addr, 50).await.map(|x| (x, "Ethplorer")),
-        None => None,
+    let (got, why) = match blockscout_holders(ctx.http, chain, &addr).await {
+        Ok(x) => (Some((x, "Blockscout")), String::new()),
+        Err(e) if chain == 1 => (ethplorer_holders(ctx.http, &addr, 50).await.map(|x| (x, "Ethplorer")), e),
+        Err(e) => (None, e),
     };
     let Some(((info, holders), source)) = got else {
-        return Err(ToolError(format!("The holder list for {addr} on {name} could not be read just now. Check the address, or retry in a minute.")));
+        return Err(ToolError(format!("The holder list for {addr} on {name} could not be read just now ({why}). Check the address, or retry in a minute.")));
     };
     let labels = pools_on(ctx.snap, chain);
     Ok(summary(&name, &addr, &info, holders, &labels, limit, source))

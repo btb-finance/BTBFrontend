@@ -62,6 +62,8 @@ mod x402;
 mod security;
 mod intel;
 mod screen;
+mod memreport;
+mod edgecache;
 mod accounts;
 mod backup;
 mod web;
@@ -270,6 +272,7 @@ async fn run() {
     rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
     prices::start(http.clone(), app.snap.clone());
+    edgecache::init().await;
     psx::init(&app).await;
     // Old minute windows are dropped every few minutes so the table stays small.
     {
@@ -406,7 +409,7 @@ async fn run() {
         .with_state(app.clone());
     // psxlens.com and api.psxlens.com are served from this same server (PSX Lens merged in, 2026-12).
     let compress = || tower_http::compression::CompressionLayer::new().quality(tower_http::compression::CompressionLevel::Precise(4));
-    let web_site = psx::web::routes().layer(compress()).with_state(app.clone());
+    let web_site = psx::web::routes().layer(axum::middleware::from_fn(edgecache::web)).layer(compress()).with_state(app.clone());
     let edge_site = psx::edge::routes().layer(tower_http::cors::CorsLayer::permissive()).layer(compress()).with_state(app.clone());
     let router = psx::by_host(router, web_site, edge_site);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
@@ -520,9 +523,44 @@ async fn pools_built(Query(q): Query<HashMap<String, String>>) -> Response {
     json_response(StatusCode::OK, &json!({ "updatedAt": at * 1000, "total": rows.len(), "pools": rows }))
 }
 
+/// The memory report for /health (memreport.rs): every sizeable in-memory cache, largest first.
+async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
+    let markets = app.index.markets.read().await.len();
+    memreport::cached(|| {
+        use memreport::line;
+        let mut m = Map::new();
+        let body = |b: &ReadyBody| b.plain.len() + b.gzip.len() + b.br.len();
+        if let Ok(g) = READY.read() {
+            m.insert("poolAnswers".into(), line(g.1.len(), g.1.iter().map(|(k, b)| k.capacity() + body(b)).sum()));
+            let plain: usize = g.1.values().map(|b| b.plain.len()).sum();
+            m.insert("poolAnswersPlainCopies".into(), json!({ "entries": g.1.len(), "mb": memreport::mb(plain), "partOf": "poolAnswers" }));
+        }
+        if let Ok(g) = TTL_READY.read() {
+            m.insert("feedAnswers".into(), line(g.len(), g.iter().map(|(k, (_, b))| k.capacity() + body(b)).sum()));
+        }
+        let pool_strings: usize = snap.pools.iter().map(|p| p.id.capacity() + p.project.capacity() + p.chain.capacity() + p.pair.capacity() + p.underlying_tokens.as_ref().map_or(0, |t| t.iter().map(|x| x.capacity() + 24).sum())).sum();
+        m.insert("poolSnapshot".into(), line(snap.pools.len(), snap.pools.len() * std::mem::size_of::<pools::Pool>() + pool_strings));
+        m.insert("yieldMarkets".into(), line(markets, markets * 600));
+        if let Ok(g) = app.signed.lock() {
+            m.insert("signedLinks".into(), line(g.len(), g.iter().map(|(k, v)| k.capacity() + v.len() * 120).sum()));
+        }
+        if let Ok(g) = app.limits.lock() {
+            m.insert("rateLimitIps".into(), line(g.len(), g.iter().map(|(k, _)| k.capacity() + 48).sum()));
+        }
+        for (k, v) in walletcache::mem_stats().into_iter().chain(portfolio::mem_stats()).chain(stats::mem_stats()).chain(psx::store::mem_stats()) {
+            m.insert(k.into(), v);
+        }
+        m.insert("tokenLogos".into(), logos::mem_stats());
+        m.insert("psxAnswerCache".into(), edgecache::mem_stats());
+        m.insert("psxPageInputs".into(), psx::web::mem_stats());
+        m.insert("contractAbis".into(), contracts::mem_stats());
+        m
+    })
+}
+
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
