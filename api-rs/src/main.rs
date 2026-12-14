@@ -1292,7 +1292,11 @@ async fn a2a_agent_card(h: HeaderMap) -> Response {
             "asset": "USDC",
             "payTo": { "evm": "0xfed2Ff614E0289D41937139730B49Ee158D02299", "solana": "6rwjqXtsz8m8b6ufMEAGfqEAaSdsGEQ9bDjP1fjDJ5fv" }
         },
-        "capabilities": { "streaming": false, "pushNotifications": true, "stateTransitionHistory": false },
+        "capabilities": {
+            "streaming": false, "pushNotifications": true, "stateTransitionHistory": false,
+            // SealKeeper ownership claim: it reads this again every day, so it stays.
+            "extensions": [{ "uri": "https://sealkeeper.run/ext/claim", "params": { "token": "dvsUmRGEKl4j_0n0zDjWLJJZLsxfOIwb1VpvY70nfGA" } }]
+        },
         "defaultInputModes": ["application/json", "text/plain"],
         "defaultOutputModes": ["application/json", "text/plain"],
         "skills": [
