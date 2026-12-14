@@ -164,6 +164,33 @@ pub async fn privacy() -> Response {
 pub async fn risk() -> Response {
     page("Risks", &RISK)
 }
+pub async fn install() -> Response {
+    page("Install the app", &INSTALL)
+}
+
+const INSTALL: Doc = Doc {
+    eyebrow: "App",
+    title: "Install BTB on your phone",
+    lead: "BTB works as an app straight from the browser: no app store, nothing to download. It opens full screen from your home screen and remembers where you were.",
+    sections: &[
+        ("Android (Chrome)", &[B::L(&[
+            "Open btb.finance in Chrome.",
+            "Tap <strong>More</strong>, then <strong>Install app</strong>. If you do not see it, open Chrome's menu (three dots) and tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.",
+            "BTB appears on your home screen like any other app.",
+        ])]),
+        ("iPhone and iPad", &[B::L(&[
+            "Open btb.finance in Safari or Chrome.",
+            "Tap the <strong>Share</strong> button, then <strong>Add to Home Screen</strong>, then <strong>Add</strong>.",
+            "Open BTB from the new icon: it runs full screen without the browser bar.",
+        ])]),
+        ("Computer (Chrome or Edge)", &[B::L(&[
+            "Click the install icon at the right of the address bar, or <strong>More</strong> then <strong>Install app</strong>.",
+            "BTB opens in its own window and can be pinned to the dock or taskbar.",
+        ])]),
+        ("Safe by design", &[B::P("The app is the same site: it never holds your keys and never signs for you. Every transaction opens in your own wallet, as on the website.")]),
+    ],
+};
+
 pub async fn terms() -> Response {
     page("Terms of use", &TERMS)
 }

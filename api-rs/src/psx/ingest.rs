@@ -1131,9 +1131,11 @@ fn settled_session(now: chrono::DateTime<chrono::FixedOffset>) -> String {
     if (now.hour(), now.minute()) >= (16, 30) { today } else { calendar::previous_trading_day(&today) }
 }
 
-/// Shares whose stored quote is older than `session` (or missing), never quoted first, then oldest first.
+/// Shares whose stored quote is older than `session` (or missing): the oldest quotes first, never quoted last.
+/// Shares that trade come first: never quoted symbols are mostly bonds, rights and instruments with no price, and
+/// putting them first (about 280 of them) held real shares on a week old price for over an hour after each restart.
 fn quotes_behind(session: &str, companies: &[std::sync::Arc<Value>], quote_day: &HashMap<String, String>) -> Vec<String> {
-    let mut out: Vec<(Option<String>, String)> = companies
+    let mut out: Vec<(bool, Option<String>, String)> = companies
         .iter()
         .filter(|c| c.get("eligible").and_then(|e| e.as_bool()).unwrap_or(true) && fstr(c, "listing_status").unwrap_or("listed") == "listed")
         .filter_map(|c| fstr(c, "symbol").map(|s| s.to_uppercase()))
@@ -1141,12 +1143,12 @@ fn quotes_behind(session: &str, companies: &[std::sync::Arc<Value>], quote_day: 
             let day = quote_day.get(&sym).cloned();
             match &day {
                 Some(d) if d.as_str() >= session => None,
-                _ => Some((day, sym)),
+                _ => Some((day.is_none(), day, sym)),
             }
         })
         .collect();
     out.sort();
-    out.into_iter().map(|(_, s)| s).collect()
+    out.into_iter().map(|(_, _, s)| s).collect()
 }
 
 /// Symbols tried by the catch-up recently: a suspended share never gets a newer price, and must not hold the queue.
@@ -2433,10 +2435,10 @@ mod catch_up_tests {
     }
 
     #[test]
-    fn behind_lists_missing_then_oldest_and_skips_current_and_ineligible() {
+    fn behind_lists_oldest_then_missing_and_skips_current_and_ineligible() {
         let c = |s: &str, eligible: bool| std::sync::Arc::new(json!({"symbol": s, "eligible": eligible, "listing_status": "listed"}));
         let companies = vec![c("NEW", true), c("OLD", true), c("OLDER", true), c("NOW", true), c("RGHT", false)];
         let days: HashMap<String, String> = [("OLD", "2026-12-10"), ("OLDER", "2026-12-08"), ("NOW", "2026-12-11")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
-        assert_eq!(quotes_behind("2026-12-11", &companies, &days), vec!["NEW", "OLDER", "OLD"]);
+        assert_eq!(quotes_behind("2026-12-11", &companies, &days), vec!["OLDER", "OLD", "NEW"]);
     }
 }
