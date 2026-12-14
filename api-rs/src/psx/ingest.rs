@@ -1383,6 +1383,7 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
         if idx > 0 {
             sleep_ms(delay).await;
         }
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: fetch"));
         let html = match get_text(http, &format!("/company/{symbol}")).await {
             Ok(h) => h,
             Err(e) => {
@@ -1401,7 +1402,9 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
                 push_index_quotes(&rows).await;
             }
         }
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: parse"));
         let parsed = parse::parse_company(&symbol, &html);
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: company row"));
         if parsed.listing_status.is_some() || parsed.market_classification.is_some() {
             let cur = store::get("companies", &symbol);
             let status_diff = parsed.listing_status.is_some() && cur.as_deref().and_then(|c| fstr(c, "listing_status")) != parsed.listing_status.as_deref();
@@ -1410,9 +1413,12 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
                 upsert_company(&json!({"symbol": symbol, "listing_status": sv(parsed.listing_status.as_deref()), "market_classification": sv(parsed.market_classification.as_deref()), "retrieved_at": now_iso()})).await;
             }
         }
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: face value"));
         apply_face_value(&symbol, parsed.face_value).await;
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: quote"));
         let (quote, bar) = quote_from_company_page(&symbol, &parsed, parsed.sector.as_deref());
         let r = apply_company_quote(&quote, bar.as_ref()).await;
+        crate::watchdog::note(format!("companyQuotesRefresh {symbol}: announcements"));
         if r["quote"].as_bool() == Some(true) {
             quotes += 1;
         }

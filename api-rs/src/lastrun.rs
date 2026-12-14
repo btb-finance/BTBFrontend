@@ -96,6 +96,7 @@ pub fn start() {
 pub fn job(name: &str, phase: &str) {
     let mb = rss_mb();
     tracing::info!(job = name, phase, rss_mb = mb, "job memory");
+    crate::watchdog::note(format!("{name}: {phase}"));
     let Ok(mut s) = state().lock() else { return };
     if !s["jobs"].is_array() {
         s["jobs"] = json!([]);

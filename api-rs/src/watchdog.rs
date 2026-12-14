@@ -12,6 +12,20 @@ const EVERY: Duration = Duration::from_secs(60);
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MISSES: u32 = 5;
 
+static STEP: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Marks what the server is doing now (a job and the item it is on). When the watchdog restarts a hung server it prints the
+/// last mark, which names where it stopped.
+pub fn note(step: impl Into<String>) {
+    if let Ok(mut g) = STEP.try_lock() {
+        *g = step.into();
+    }
+}
+
+fn last_step() -> String {
+    STEP.try_lock().map(|g| g.clone()).unwrap_or_else(|_| "(busy)".into())
+}
+
 /// True when the server answers /livez with any HTTP status line within the timeout.
 fn alive(port: u16) -> bool {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
@@ -37,7 +51,7 @@ pub fn start(port: u16) {
                 misses = 0;
             } else {
                 misses += 1;
-                eprintln!("watchdog: no answer on port {port} ({misses} of {MISSES})");
+                eprintln!("watchdog: no answer on port {port} ({misses} of {MISSES}); last step: {}", last_step());
                 if misses >= MISSES {
                     eprintln!("watchdog: the server stopped answering; exiting so the container restarts");
                     std::process::exit(70);

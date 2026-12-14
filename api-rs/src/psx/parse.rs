@@ -1239,3 +1239,4 @@ mod title_dividend_tests {
         assert_eq!(super::dividend_from_title("FINANCIAL RESULTS FOR THE QUARTER ENDED SEPTEMBER 30, 2026"), None);
     }
 }
+
