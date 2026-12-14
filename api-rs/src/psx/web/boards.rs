@@ -205,7 +205,7 @@ pub async fn market_summary() -> Response {
         }
         b.push_str(r#"</nav></details><nav aria-label="Sectors" class="hidden flex-wrap gap-2 sm:flex">"#);
         for g in sectors {
-            b.push_str(&format!(r##"<a href="#{}" class="rounded-control bg-panel px-2.5 py-1 text-[12.5px] text-ink3 hover:bg-panel2">{} <span class="text-muted">{}</span></a>"##, esc(&anchor(g)), esc(g.at("name").st()), int(g.at("count"))));
+            b.push_str(&format!(r##"<a href="#{}" class="lx-tap rounded-control bg-panel px-2.5 py-1 text-[12.5px] text-ink3 hover:bg-panel2">{} <span class="text-muted">{}</span></a>"##, esc(&anchor(g)), esc(g.at("name").st()), int(g.at("count"))));
         }
         b.push_str("</nav>");
         for g in sectors {
@@ -219,7 +219,7 @@ pub async fn market_summary() -> Response {
             for r in g.at("rows").rows() {
                 let ch = r.at("change").f();
                 b.push_str(&format!(
-                    r#"<tr class="border-t border-linesoft"><td class="px-4 py-2 sm:px-5"><a href="/stocks/{s}" class="block min-w-0 hover:underline"><strong class="block text-ink">{s}</strong><span class="block truncate text-[12px] text-muted">{n}</span></a></td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{l}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{o}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{h}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{lo}</td><td class="py-2 text-right font-semibold text-ink">{c}</td><td class="py-2 text-right {t}">{cp}</td><td class="px-4 py-2 text-right text-ink3 sm:px-5">{v}</td></tr>"#,
+                    r#"<tr class="border-t border-linesoft"><td class="px-4 py-2 sm:px-5"><a href="/stocks/{s}" class="lx-tapb block min-w-0 hover:underline"><strong class="block text-ink">{s}</strong><span class="block truncate text-[12px] text-muted">{n}</span></a></td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{l}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{o}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{h}</td><td class="hidden py-2 text-right text-ink3 sm:table-cell">{lo}</td><td class="py-2 text-right font-semibold text-ink">{c}</td><td class="py-2 text-right {t}">{cp}</td><td class="px-4 py-2 text-right text-ink3 sm:px-5">{v}</td></tr>"#,
                     s = esc(r.at("symbol").st()),
                     n = esc(r.at("name").st()),
                     l = price(r.at("ldcp").f()),
@@ -294,7 +294,8 @@ fn market_wrap_article(w: &Value) -> String {
         ("Fell", b.at("down").f().map(|v| format!("{v:.0}")).unwrap_or_default(), "text-down"),
         ("Volume", grouped(w.at("volume").f().unwrap_or(0.0), 0), "text-ink"),
     ];
-    for (l, v, c) in cells {
+    // A tile with no figure (the KSE-100 level was not read that day) is left out rather than shown empty.
+    for (l, v, c) in cells.into_iter().filter(|c| !c.1.is_empty()) {
         s.push_str(&format!(r#"<div class="min-w-0 rounded-card bg-panel px-4 py-3"><dt class="text-[12.5px] text-muted">{l}</dt><dd class="tnum truncate text-[19px] font-bold {c}">{}</dd></div>"#, esc(&v)));
     }
     s.push_str(r#"</dl><section class="flex flex-col gap-3 rounded-card bg-panel p-4 text-[15px] leading-relaxed text-ink2 sm:p-5">"#);

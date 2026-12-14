@@ -249,8 +249,9 @@ pub fn site_of(req: &Request) -> Site {
     let h = req.headers();
     let host = h.get("x-forwarded-host").or_else(|| h.get("host")).and_then(|v| v.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
     match host.as_str() {
-        "psxlens.com" | "www.psxlens.com" => Site::Web,
-        "api.psxlens.com" => Site::Api,
+        // *.localhost resolves to this machine in browsers: local previews of the two sites.
+        "psxlens.com" | "www.psxlens.com" | "psxlens.localhost" => Site::Web,
+        "api.psxlens.com" | "api.psxlens.localhost" => Site::Api,
         _ => Site::Other,
     }
 }

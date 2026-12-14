@@ -13,6 +13,7 @@ mod activity;
 mod aero;
 mod alerts;
 mod lastrun;
+mod watchdog;
 mod autotools;
 mod builders;
 mod iso;
@@ -264,6 +265,7 @@ async fn run() {
     }
     let convex = std::env::var("CONVEX_URL").unwrap_or_else(|_| "https://grateful-oyster-780.convex.cloud".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
+    watchdog::start(port);
     let http = reqwest::Client::builder()
         .user_agent("btb-api/0.1")
         .connect_timeout(Duration::from_secs(3))
@@ -273,7 +275,13 @@ async fn run() {
     rpcpool::start(http.clone());
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
     prices::start(http.clone(), app.snap.clone());
-    edgecache::init().await;
+    // The page cache opens in the background with a time limit: pages are served without it until it is ready, so it can
+    // never hold back the port.
+    tokio::spawn(async {
+        if tokio::time::timeout(Duration::from_secs(120), edgecache::init()).await.is_err() {
+            tracing::warn!("psx answer cache: not opened within 2 minutes; serving without it");
+        }
+    });
     psx::init(&app).await;
     // Old minute windows are dropped every few minutes so the table stays small.
     {
@@ -345,6 +353,7 @@ async fn run() {
     }
 
     let router = web::routes(rest_routes(Router::new()))
+        .route("/livez", get(|| async { "ok" }))
         .route("/health", get(health))
         .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/v1/discover/index", get(|h: HeaderMap| async move {

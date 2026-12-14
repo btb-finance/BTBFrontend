@@ -105,34 +105,38 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
     let profile = co.at("profile");
     let change_pct = qt.at("change_pct").f();
     let known_as: Vec<&str> = co.at("known_as").rows().iter().map(|k| k.st()).collect();
-    let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1600px] flex-col gap-4 px-2 py-3 sm:gap-8 sm:px-[30px] sm:py-6">"#);
+    let mut b = String::from(r#"<div class="lx-wrap" style="display:flex;flex-direction:column;gap:24px;padding-top:24px">"#);
 
-    // top
-    b.push_str(r#"<section class="flex flex-col gap-4 rounded-hero bg-panel p-4 sm:p-7"><div class="flex flex-wrap items-center gap-2">"#);
+    // top: name, price, chart, four facts, answers, actions
+    b.push_str(r#"<section class="lx-card" style="display:flex;flex-direction:column;gap:20px">"#);
+    let mut chips = String::new();
     if !sector_name.is_empty() {
         let href = if sector_id.is_empty() { "/sectors".to_string() } else { format!("/sectors/{}", enc(sector_id)) };
-        b.push_str(&format!(r#"<a href="{}" class="min-w-0 truncate rounded-full border border-line bg-panel px-3 py-1 text-[12px] font-semibold text-ink2 hover:text-ink">{}</a>"#, esc(&href), esc(sector_name)));
+        chips.push_str(&format!(r#"<a href="{}" class="lx-pill">{}</a>"#, esc(&href), esc(&super::titled_case(sector_name))));
     }
     if co.at("kse100").as_bool() == Some(true) || co.at("inside_kse100").as_bool() == Some(true) {
-        b.push_str(r#"<span class="rounded-full bg-accent/10 px-2.5 py-1 text-[12px] font-bold text-accent sm:px-3 sm:text-[12.5px]">KSE 100</span>"#);
+        chips.push_str(r#"<a href="/indices/KSE100" class="lx-pill">KSE-100</a>"#);
     }
     if co.at("index_memberships").rows().iter().any(|m| m.st() == "KMIALLSHR") {
-        b.push_str(r#"<span class="rounded-full bg-up/10 px-2.5 py-1 text-[12px] font-bold text-up sm:px-3 sm:text-[12.5px]">Shariah (KMI)</span>"#);
+        chips.push_str(r#"<a href="/indices/KMI30" class="lx-pill on">Shariah</a>"#);
     }
-    b.push_str(&format!(r#"</div><div class="flex flex-wrap items-start justify-between gap-3"><div class="min-w-0"><h1 class="display text-[24px] text-ink sm:text-[34px]">{} <span class="text-muted2">{}</span></h1>"#, esc(&symbol), esc(&name)));
-    if let Some(first) = co.at("description").as_str().or(profile.at("description").as_str()) {
-        let one = first.split(". ").next().unwrap_or(first);
-        b.push_str(&format!(r#"<p class="mt-2 max-w-[640px] text-[14px] leading-relaxed text-ink3">{}</p>"#, esc(one)));
-    }
-    b.push_str(&format!(r#"</div><div class="flex flex-wrap items-center gap-1.5">{}<a href="/stocks/{s}/dividends" class="inline-flex h-[34px] items-center rounded-[10px] bg-panel2 px-3 text-[12.5px] font-semibold text-ink3 hover:text-ink">Dividends</a><a href="/compare?symbols={s}" class="inline-flex h-[34px] items-center rounded-[10px] bg-panel2 px-3 text-[12.5px] font-semibold text-ink3 hover:text-ink">Compare</a><button type="button" data-watch="{s}" class="inline-flex h-[34px] items-center rounded-[10px] bg-panel2 px-3 text-[12.5px] font-semibold text-ink3 hover:text-ink">&#9734; Watch</button></div></div>"#, lists_share(&symbol, price_v, change_pct, d.at("answers").at("pays").at("answer").st()), s = esc(&symbol)));
     b.push_str(&format!(
-        r#"<div class="flex flex-wrap items-baseline gap-x-4 gap-y-1"><span class="tnum text-[32px] font-extrabold leading-none tracking-[-0.03em] text-ink sm:text-[44px]">{}</span>{}<span class="text-[12.5px] text-muted2">Delayed &middot; {}</span></div>"#,
+        r#"<div style="display:flex;gap:14px;align-items:center">{m}<div style="min-width:0"><h1 style="margin:0;font-size:20px;font-weight:700;line-height:1.3;color:var(--s-ink)">{s} <span style="color:var(--s-muted2);font-weight:600">{n}</span></h1><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">{chips}</div></div></div>"#,
+        m = mark(&symbol, 0, 48),
+        s = esc(&symbol),
+        n = esc(&name)
+    ));
+    let stamp = qt.at("timestamp_pkt").as_str().map(|t| format!("Delayed \u{b7} {} PKT", t.get(..16).unwrap_or(t).replace('T', " "))).unwrap_or_else(|| "From the last session".into());
+    b.push_str(&format!(
+        r#"<div><div class="lx-big lx-num" style="margin-top:0">{}</div><div class="lx-chg"><span class="lx-num {}">{} &nbsp;{}</span><small>{}</small></div></div>"#,
         price_v.map(|p| format!("Rs {}", price(Some(p)))).unwrap_or_default(),
-        change_pct.map(|c| format!(r#"<span class="tnum text-[14px] font-bold {}">{} {}({}) on the session</span>"#, tone(Some(c)), arrow(Some(c)), qt.at("change").f().map(|v| format!("Rs {} ", price(Some(v.abs())))).unwrap_or_default(), pct(Some(c)))).unwrap_or_default(),
-        esc(&qt.at("timestamp_pkt").as_str().map(|t| format!("{} PKT", t.get(..16).unwrap_or(t).replace('T', " "))).unwrap_or_else(|| "last session".into()))
+        lx_tone(change_pct),
+        qt.at("change").f().map(|v| format!("{}{}", if v > 0.0 { "+" } else if v < 0.0 { "-" } else { "" }, price(Some(v.abs())))).unwrap_or_default(),
+        pct(change_pct),
+        esc(&stamp)
     ));
     if !known_as.is_empty() {
-        b.push_str(&format!(r#"<p class="text-[12.5px] text-muted2">Also known as {}.</p>"#, esc(&known_as.join(", "))));
+        b.push_str(&format!(r#"<p class="lx-label" style="margin:-8px 0 0">Also known as {}.</p>"#, esc(&known_as.join(", "))));
     }
     if qt.at("corporate_action").at("ex_dividend").as_bool() == Some(true) {
         let cd = qt.at("corporate_action").at("cash_dividend").f();
@@ -142,50 +146,71 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
             if qt.at("corporate_action").at("cash_dividend_source").st() == "implied_from_reference_price" { " The amount is worked out from the price drop until PSX publishes it." } else { "" }
         ));
     }
-    let v = d.at("verdict");
-    if v.is_object() {
-        b.push_str(&format!(r#"<div class="rounded-card bg-panel2 p-4"><div class="text-[12.5px] font-bold uppercase tracking-[0.05em] text-accent">{}</div><p class="mt-1 text-[15px] font-extrabold leading-snug text-ink">{}</p>{}</div>"#, esc(v.at("label").st()), esc(v.at("headline").st()), if v.at("detail").st().is_empty() { String::new() } else { format!(r#"<p class="mt-1 text-[13px] leading-relaxed text-muted">{}</p>"#, esc(v.at("detail").st())) }));
-    }
-    if let Some(s) = d.at("summary").as_str() {
-        b.push_str(&format!(r#"<p class="text-[14px] leading-relaxed text-ink3">{}</p>"#, esc(s)));
-    }
-    // The company in plain words, computed by the API from the figures below.
-    if !r.at("overview").rows().is_empty() {
-        b.push_str(&format!(r#"<section class="flex flex-col gap-2 rounded-card bg-panel p-4 text-[14.5px] leading-relaxed text-ink2 sm:p-5"><h2 class="text-[16px] font-bold text-ink">{} in plain words</h2>"#, esc(&symbol)));
-        for l in r.at("overview").rows() {
-            b.push_str(&format!("<p>{}</p>", esc(l.st())));
-        }
-        b.push_str(r#"<p class="text-[12.5px] text-muted2">Written by PSX Lens from the latest figures. It describes the numbers; it is not investment advice.</p></section>"#);
-    }
-    // four answers
-    if let Some(a) = d.at("answers").as_object() {
-        b.push_str(r#"<div class="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">"#);
-        for (_, x) in a {
-            if x.at("question").st().is_empty() {
-                continue;
-            }
-            b.push_str(&format!(r#"<div class="flex flex-col gap-1.5 rounded-card border border-line bg-bg p-4"><span class="text-[12.5px] font-bold uppercase tracking-[0.05em] text-accent">{}</span><p class="text-[15px] font-extrabold leading-snug text-ink sm:text-[16px]">{}</p>{}</div>"#, esc(x.at("question").st()), esc(x.at("answer").st()), if x.at("note").st().is_empty() { String::new() } else { format!(r#"<p class="mt-auto text-[12.5px] leading-relaxed text-muted">{}</p>"#, esc(x.at("note").st())) }));
-        }
-        b.push_str("</div>");
-    }
     // chart
-    b.push_str(r#"<div class="flex flex-wrap items-center justify-between gap-2"><div class="inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-[12px] bg-panel2 p-[3px]">"#);
-    for rg in ["1M", "3M", "6M", "YTD", "1Y", "5Y"] {
-        b.push_str(&format!(r#"<a href="/stocks/{}?range={rg}" class="inline-flex h-[32px] items-center rounded-[9px] px-2.5 text-[12.5px] font-semibold {}">{rg}</a>"#, esc(&symbol), if rg == range { "bg-bg text-ink shadow-sm" } else { "text-muted hover:text-ink" }));
-    }
     let wc = pr.as_ref().and_then(|p| p.at("window").at("change_pct").f());
-    b.push_str(&format!(r#"</div>{}</div>{}"#, wc.map(|c| format!(r#"<span class="tnum text-[13px] font-semibold {}">{} over {range}</span>"#, tone(Some(c)), pct(Some(c)))).unwrap_or_default(), price_chart(pr.as_deref(), lr.as_deref())));
+    b.push_str(r#"<div><div class="lx-head"><div class="lx-seg" role="group" aria-label="Chart range">"#);
+    for rg in ["1M", "3M", "6M", "YTD", "1Y", "5Y"] {
+        let on = rg == range;
+        b.push_str(&format!(
+            r#"<a href="/stocks/{}?range={rg}"{} style="min-height:36px;padding:0 12px;border-radius:9px;display:flex;align-items:center;font-size:13px;font-weight:600;{}">{rg}</a>"#,
+            esc(&symbol),
+            if on { r#" aria-current="true""# } else { "" },
+            if on { "background:var(--s-panel);color:var(--s-ink);box-shadow:0 1px 3px rgb(0 0 0/.08)" } else { "color:var(--s-muted2)" }
+        ));
+    }
+    b.push_str(&format!(r#"</div>{}</div>{}</div>"#, wc.map(|c| format!(r#"<span class="lx-num {}" style="font-size:14px;font-weight:700">{} over {range}</span>"#, lx_tone(Some(c)), pct(Some(c)))).unwrap_or_default(), price_chart(pr.as_deref(), lr.as_deref())));
+    b.push_str("</section>");
+
+    // actions: a bar in thumb reach on phones, a row on computers
+    b.push_str(&format!(
+        r#"<div class="lx-actions"><span class="lx-wide">{share}</span><a href="/compare?symbols={s}" class="lx-btn2">Compare</a><button type="button" data-watch="{s}" class="lx-btn2" style="border:0;font:inherit;font-weight:600;cursor:pointer">&#9734; Watch</button><a href="/stocks/{s}/dividends" class="lx-btn2 lx-wide">Dividends</a><a href="/portfolio" class="lx-btn">Add to portfolio</a></div>"#,
+        share = lists_share(&symbol, price_v, change_pct, d.at("answers").at("pays").at("answer").st()),
+        s = esc(&symbol)
+    ));
+    // four facts
+    let yield_pct = div.at("trailing_yield_pct").f().or(as_pct(ratios.at("dividend_yield").f()));
+    let sector_short = if sector_name.is_empty() { "Sector".to_string() } else { super::titled_case(sector_name) };
+    let mut f = String::from(r#"<section class="lx-facts" aria-label="Key figures">"#);
+    f.push_str(&format!(r#"<div class="lx-fact"><span class="lx-label">P/E</span><b class="lx-num">{}</b><small>{}</small></div>"#, { let p = pe(ratios.at("pe").f()); if p.is_empty() { "No profit".to_string() } else { p } }, rel.at("sector_median_pe").f().map(|v| format!("{sector_short}: {}", pe(Some(v)))).unwrap_or_default()));
+    f.push_str(&format!(r#"<div class="lx-fact"><span class="lx-label">Dividend yield</span><b class="lx-num">{}</b><small>{}</small></div>"#, yield_pct.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "None".into()), rel.at("sector_median_dividend_yield").f().map(|v| format!("{sector_short}: {:.1}%", v * 100.0)).unwrap_or_default()));
+    f.push_str(&format!(r#"<div class="lx-fact"><span class="lx-label">Market cap</span><b class="lx-num">{}</b><small>Whole company</small></div>"#, rs(d.at("market_cap").f())));
     let (lo, hi) = (d.at("week_52").at("low").f(), d.at("week_52").at("high").f());
     if lo.is_some() && hi.is_some() {
-        b.push_str(&format!(r#"<div class="flex flex-col gap-1.5"><div class="flex justify-between text-[12px] text-muted2"><span>52-week low Rs {}</span><span>52-week high Rs {}</span></div><span class="block h-[6px] rounded-full bg-panel2"><span class="block h-[6px] rounded-full bg-accent" style="width:{:.0}%"></span></span></div>"#, price(lo), price(hi), d.at("week_52").at("position_pct").f().unwrap_or(0.0).clamp(0.0, 100.0)));
+        let pos = d.at("week_52").at("position_pct").f().unwrap_or(0.0).clamp(0.0, 100.0);
+        f.push_str(&format!(r#"<div class="lx-fact"><span class="lx-label">52-week range</span><span class="lx-range" role="img" aria-label="{pos:.0}% of the way from the 52-week low to the high"><s style="width:{pos:.0}%"></s><i style="left:{pos:.0}%"></i></span><small class="lx-num" style="display:flex;justify-content:space-between;margin-top:10px"><span>{}</span><span>{}</span></small></div>"#, price(lo), price(hi)));
     }
-    b.push_str("</section>");
+    f.push_str("</section>");
+    b.push_str(&f);
+
+    // verdict and the four questions
+    let v = d.at("verdict");
+    let answers: Vec<&Value> = d.at("answers").as_object().map(|a| a.values().filter(|x| !x.at("question").st().is_empty()).collect()).unwrap_or_default();
+    if v.is_object() || !answers.is_empty() {
+        b.push_str(r#"<section class="lx-card"><h2 class="lx-h2">In short</h2><div class="lx-rows">"#);
+        if v.is_object() {
+            b.push_str(&format!(r#"<div style="padding:12px 0;border-bottom:1px solid var(--s-linesoft)"><span class="lx-label" style="color:var(--s-accent);font-weight:600">{}</span><p style="margin:4px 0 0;font-size:15px;font-weight:700;line-height:1.5">{}</p>{}</div>"#, esc(v.at("label").st()), esc(v.at("headline").st()), if v.at("detail").st().is_empty() { String::new() } else { format!(r#"<p class="lx-label" style="margin:4px 0 0;line-height:1.5">{}</p>"#, esc(v.at("detail").st())) }));
+        }
+        b.push_str(r#"<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 24px">"#);
+        for x in &answers {
+            b.push_str(&format!(r#"<div style="padding:14px 0;border-bottom:1px solid var(--s-linesoft)"><span class="lx-label">{}</span><p style="margin:4px 0 0;font-size:14.5px;font-weight:700;line-height:1.5">{}</p>{}</div>"#, esc(x.at("question").st()), esc(x.at("answer").st()), if x.at("note").st().is_empty() { String::new() } else { format!(r#"<p class="lx-label" style="margin:4px 0 0;line-height:1.5">{}</p>"#, esc(x.at("note").st())) }));
+        }
+        b.push_str("</div></div></section>");
+    }
+    if let Some(s) = d.at("summary").as_str() {
+        b.push_str(&format!(r#"<p style="margin:0;font-size:14px;line-height:1.7;color:var(--s-ink3)">{}</p>"#, esc(s)));
+    }
+    if !r.at("overview").rows().is_empty() {
+        b.push_str(&format!(r#"<section class="lx-card" style="font-size:14.5px;line-height:1.7;color:var(--s-ink2)"><h2 class="lx-h2">{} in plain words</h2>"#, esc(&symbol)));
+        for l in r.at("overview").rows() {
+            b.push_str(&format!(r#"<p style="margin:12px 0 0">{}</p>"#, esc(l.st())));
+        }
+        b.push_str(r#"<p class="lx-label" style="margin-top:12px">Written by PSX Lens from the latest figures. It describes the numbers; it is not investment advice.</p></section>"#);
+    }
     if let Some(l) = &lr {
         b.push_str(&super::charts::stock_charts(&symbol, &super::charts::parse_bars(l)));
     }
 
     // key figures
-    let yield_pct = div.at("trailing_yield_pct").f().or(as_pct(ratios.at("dividend_yield").f()));
     let mut g = String::new();
     g.push_str(&fact("Market cap", &rs(d.at("market_cap").f()), ""));
     g.push_str(&fact("P/E (trailing)", &pe(ratios.at("pe").f()), "Price over the last 12 months' earnings"));
@@ -286,7 +311,7 @@ pub async fn page(Path(raw): Path<String>, Query(q): Query<HashMap<String, Strin
         for f in filings.iter().take(8) {
             let date = f.at("date").as_str().or(f.at("announcement_date").as_str()).or(f.at("published_at").as_str()).unwrap_or("");
             let url = f.at("document_url").as_str().or(f.at("doc_url").as_str());
-            let title_html = match url { Some(u) => format!(r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="order-last basis-full text-[12.5px] leading-snug text-accent hover:underline sm:order-none sm:flex-1 sm:basis-0">{} <span class="text-muted3">PDF &#8599;</span></a>"#, esc(u), esc(f.at("title").st())), None => format!(r#"<span class="order-last basis-full text-[12.5px] leading-snug text-ink3 sm:order-none sm:flex-1 sm:basis-0">{}</span>"#, esc(f.at("title").st())) };
+            let title_html = match url { Some(u) => format!(r#"<a href="{}" target="_blank" rel="noopener noreferrer" class="lx-tapl order-last basis-full text-[12.5px] leading-snug text-accent hover:underline sm:order-none sm:flex-1 sm:basis-0">{} <span class="text-muted3">PDF &#8599;</span></a>"#, esc(u), esc(f.at("title").st())), None => format!(r#"<span class="lx-tapl order-last basis-full text-[12.5px] leading-snug text-ink3 sm:order-none sm:flex-1 sm:basis-0">{}</span>"#, esc(f.at("title").st())) };
             t.push_str(&format!(r#"<div class="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-linesoft px-4 py-2.5 last:border-0"><span class="tnum shrink-0 text-[11px] text-muted3 sm:w-[92px]">{}</span>{title_html}</div>"#, esc(date.get(..10).unwrap_or(date))));
         }
         b.push_str(&panel("Recent filings", "as published to PSX", &t));

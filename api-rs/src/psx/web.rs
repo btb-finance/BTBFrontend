@@ -35,12 +35,13 @@ mod stock;
 mod technicals;
 #[path = "web/lists.rs"]
 mod lists;
+#[path = "web/lens.rs"]
+mod lens;
 
 pub const SITE: &str = "https://psxlens.com";
 const ADSENSE: &str = "ca-pub-2560193854414193";
-const CSS: &str = include_str!("web/app.css");
+const CSS: &str = concat!(include_str!("web/app.css"), include_str!("web/lens.css"));
 const JS: &str = include_str!("web/app.js");
-const SHELL_JSON: &str = include_str!("web/shell.json");
 const META_JSON: &str = include_str!("web/pages/meta.json");
 const DEFAULT_TITLE: &str = "PSX Lens — Pakistan Stock Exchange (PSX) Prices, Dividends and Screening";
 const DEFAULT_DESC: &str = "Free Pakistan Stock Exchange data. Live delayed prices, dividend dates and eligibility, financials, sector valuations, screening and a full API.";
@@ -155,6 +156,25 @@ pub fn tone(n: Option<f64>) -> &'static str {
         Some(v) if v < 0.0 => "text-down",
         _ => "text-ink3",
     }
+}
+
+/// Class for a signed move in the app look (lens.css).
+pub fn lx_tone(n: Option<f64>) -> &'static str {
+    match n {
+        Some(v) if v > 0.0 => "lx-up",
+        Some(v) if v < 0.0 => "lx-down",
+        _ => "lx-flat",
+    }
+}
+
+/// "COMMERCIAL BANKS" as "Commercial banks"; names already in mixed case stay as they are.
+pub fn titled_case(s: &str) -> String {
+    if s.chars().any(|c| c.is_lowercase()) {
+        return s.to_string();
+    }
+    let low = s.to_lowercase();
+    let mut c = low.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
 
 /// Up or down triangle for a move.
@@ -337,20 +357,6 @@ pub fn titled(t: &str) -> String {
     format!("{t} | PSX Lens")
 }
 
-fn shell_map() -> &'static HashMap<String, (String, String)> {
-    static M: OnceLock<HashMap<String, (String, String)>> = OnceLock::new();
-    M.get_or_init(|| {
-        let v: Value = serde_json::from_str(SHELL_JSON).unwrap_or(Value::Null);
-        let mut m = HashMap::new();
-        if let Some(o) = v.as_object() {
-            for (k, p) in o {
-                m.insert(k.clone(), (p.idx(0).st().to_string(), p.idx(1).st().to_string()));
-            }
-        }
-        m
-    })
-}
-
 /// The market-status pill in the header (plus the phone dot): which session the prices are from.
 async fn market_chip() -> (String, String) {
     let (status, board) = tokio::join!(fetch("/v1/market/status", 60), fetch("/v1/market/board?movers=1", 60));
@@ -377,8 +383,7 @@ impl Page {
         let inner = if self.bare {
             self.body.clone()
         } else {
-            let map = shell_map();
-            let (pre, post) = map.get(self.active).or_else(|| map.get("")).cloned().unwrap_or_default();
+            let (pre, post) = lens::shell(self.active);
             format!("{}{}{}", pre.replace("@@CHIPSTRIP@@", &strip).replace("@@CHIP@@", &chip), self.body, post)
         };
         let html = format!(

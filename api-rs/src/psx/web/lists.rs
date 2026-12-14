@@ -119,17 +119,12 @@ pub async fn screener(Query(q): Q) -> Response {
     let rv: &Value = res.as_deref().unwrap_or(&empty);
     let rows = rows_of(rv);
     let total = rv.at("total").f().unwrap_or(rows.len() as f64) as usize;
-    let mut b = String::from(r#"<section id="find" class="mx-auto flex max-w-[1200px] scroll-mt-20 flex-col gap-5 px-4 pb-8 pt-5 sm:px-6 sm:pt-7"><h1 class="display text-[20px] text-ink sm:text-[26px]">Find stocks</h1><p class="-mt-3 text-[14px] text-muted">Tick what you want; the list shows the companies that fit all of it.</p>"#);
-    if let Some(pr) = presets.as_ref().filter(|p| !p.at("data").rows().is_empty()) {
-        b.push_str(r#"<nav aria-label="Ready-made screens" class="flex flex-wrap items-center gap-1.5"><span class="pr-1 text-[12.5px] font-semibold text-muted2">Ready-made:</span>"#);
-        for x in pr.at("data").rows() {
-            b.push_str(&format!(r#"<a href="/best/{}" class="{CHIP_OFF}">{}</a>"#, esc(x.at("id").st()), esc(x.at("title").st())));
-        }
-        b.push_str("</nav>");
-    }
-    b.push_str(r#"<div class="flex flex-col gap-3"><div class="flex flex-wrap items-center gap-1.5">"#);
+    let mut b = String::from(r#"<section id="find" class="lx-wrap" style="padding-top:20px;display:flex;flex-direction:column;gap:16px;scroll-margin-top:72px"><div><h1 style="margin:0;font-size:24px;font-weight:700;color:var(--s-ink)">Stocks</h1><p class="lx-label" style="margin:4px 0 0;font-size:14px">Pick what you want; the list shows companies that fit all of it.</p></div>"#);
+    b.push_str(r#"<button type="button" data-psx-search class="lx-findbox"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search a company or symbol</button>"#);
+    // filters: one sideways row
+    b.push_str(r#"<div class="lx-scroll" role="group" aria-label="Filters">"#);
     if let Some(s) = sec {
-        b.push_str(&find_control(&find_params(&p, None, None, None, None, Some("")), CHIP_ON, &format!(r#" aria-label="Remove the {} filter""#, esc(s)), &format!(r#"{} <span aria-hidden="true">&#10005;</span>"#, esc(&title_case(s)))));
+        b.push_str(&find_control(&find_params(&p, None, None, None, None, Some("")), "lx-chip2 on", &format!(r#" aria-label="Remove the {} filter""#, esc(s)), &format!(r#"{} <span aria-hidden="true">&#10005;</span>"#, esc(&title_case(s)))));
     }
     for (id, label, _) in WISHES {
         let sel = on.iter().any(|x| x == id);
@@ -140,61 +135,60 @@ pub async fn screener(Query(q): Q) -> Response {
             next.push(id.to_string());
         }
         let nw = if next.is_empty() { "none".to_string() } else { next.join(",") };
-        let tick = if sel { r##"<svg width="8" height="8" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5 9-10"/></svg>"## } else { "" };
-        b.push_str(&find_control(
-            &find_params(&p, Some(&nw), None, None, None, None),
-            if sel { CHIP_ON } else { CHIP_OFF },
-            &format!(r#" aria-pressed="{sel}""#),
-            &format!(r#"<span class="flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-full border-[1.5px] {}" aria-hidden="true">{tick}</span>{}"#, if sel { "border-bg bg-up" } else { "border-muted3" }, esc(label)),
-        ));
+        let tick = if sel { r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>"# } else { "" };
+        b.push_str(&find_control(&find_params(&p, Some(&nw), None, None, None, None), if sel { "lx-chip2 on" } else { "lx-chip2" }, &format!(r#" aria-pressed="{sel}""#), &format!("{tick}{}", esc(label))));
     }
+    b.push_str("</div>");
+    // count, universe, order
     b.push_str(&format!(
-        r#"</div><div class="flex flex-wrap items-center gap-3 pt-1"><span class="text-[14px] text-ink3"><strong class="tnum text-[16px] text-ink">{total}</strong> {} {}</span>{}<div class="{SEG_WRAP} sm:ml-auto" role="group" aria-label="Order by">"#,
+        r#"<div class="lx-head"><span style="font-size:14px;color:var(--s-ink2)"><strong class="lx-num" style="font-size:16px;color:var(--s-ink)">{total}</strong> {} {} &middot; {}</span><div class="lx-seg" role="group" aria-label="Order by">"#,
         if sec.is_some() { "" } else if all { "listed" } else { "KSE-100" },
-        if total == 1 { "company matches" } else { "companies match" },
-        find_control(&find_params(&p, None, None, Some(if all { "0" } else { "1" }), None, None), "text-[13px] font-bold text-accent hover:underline", "", if all { "Only the KSE-100" } else { "Search every listed share" })
+        if total == 1 { "company" } else { "companies" },
+        find_control(&find_params(&p, None, None, Some(if all { "0" } else { "1" }), None, None), "lx-linkbtn", "", if all { "Only the KSE-100" } else { "Every listed share" })
     ));
     for (id, label) in ORDERS {
-        b.push_str(&find_control(&find_params(&p, None, Some(id), None, None, None), seg_item(id == order), &format!(r#" aria-pressed="{}""#, id == order), label));
+        b.push_str(&find_control(&find_params(&p, None, Some(id), None, None, None), if id == order { "lx-segbtn on" } else { "lx-segbtn" }, &format!(r#" aria-pressed="{}""#, id == order), label));
     }
-    b.push_str("</div></div></div>");
+    b.push_str("</div></div>");
     if rows.is_empty() {
-        b.push_str(r#"<div class="flex flex-col items-center gap-1.5 rounded-card border-2 border-dashed border-line bg-panel px-5 py-10 text-center"><strong class="text-[14px] font-extrabold text-ink">Nothing fits all of those at once.</strong><span class="text-[13px] text-muted">Turn one off; each extra wish narrows the list.</span></div>"#);
+        b.push_str(r#"<div class="lx-card" style="text-align:center"><strong style="font-size:15px">Nothing fits all of those at once.</strong><p class="lx-label" style="margin:6px 0 0">Turn one off; each extra filter narrows the list.</p></div>"#);
     } else {
-        b.push_str(r#"<div class="grid grid-cols-1 gap-3 sm:gap-4 md:grid-cols-2 xl:grid-cols-3">"#);
+        b.push_str(r#"<div class="lx-card lx-list" style="padding-top:8px;padding-bottom:8px"><div class="lx-lhead" aria-hidden="true"><span></span><span>Company</span><span>Pays a year</span><span>P/E</span><span>Price</span></div>"#);
         for (i, r) in rows.iter().enumerate() {
+            let sym = r.at("symbol").st();
             let cp = r.at("change_pct").f().or(r.at("daily_change_pct").f());
-            let up = cp.unwrap_or(0.0) >= 0.0;
-            let dy = r.at("dividend_yield").f();
+            let dy = r.at("dividend_yield").f().filter(|v| *v > 0.0);
             let pe_v = r.at("pe_ttm").f().or(r.at("pe").f());
-            let ytxt = dy.filter(|v| *v > 0.0).map(|v| format!("{v:.1}%")).unwrap_or_default();
-            let yw = dy.filter(|v| *v > 0.0).map(|v| (v / 20.0 * 100.0).min(100.0)).unwrap_or(0.0);
             let ptxt = match pe_v {
                 Some(v) if v > 0.0 && v <= 100.0 => format!("{v:.1}"),
-                _ => if r.at("pe_status").st() == "loss" { "Loss".into() } else { String::new() },
+                _ => if r.at("pe_status").st() == "loss" { "Loss".into() } else { "None".into() },
             };
-            let pw = pe_v.filter(|v| *v > 0.0).map(|v| (v / 25.0 * 100.0).min(100.0)).unwrap_or(0.0);
-            let chg = cp.map(|c| format!(r#"<span class="tnum text-[12.5px] font-bold {}">{} {}</span>"#, if up { "text-up" } else { "text-down" }, if up { "\u{25b2}" } else { "\u{25bc}" }, pct(Some(c)))).unwrap_or_default();
+            let ytxt = dy.map(|v| format!("{v:.1}%")).unwrap_or_else(|| "None".into());
             b.push_str(&format!(
-                r#"<a href="/stocks/{s}" class="pop flex flex-col gap-3 rounded-card border border-line bg-panel p-4 hover:border-accent/40 sm:p-5" style="animation-delay:{d:.2}s"><div class="flex items-start justify-between gap-3"><span class="min-w-0"><strong class="block text-[14px] font-extrabold text-ink">{s}</strong><span class="block truncate text-[12.5px] text-muted">{n}</span></span><span class="shrink-0 text-right"><strong class="tnum block text-[14px] text-ink">Rs {p}</strong>{chg}</span></div><div class="grid grid-cols-2 gap-3"><span class="flex flex-col gap-1.5"><span class="flex justify-between text-[12px]"><span class="text-muted">Pays a year</span><strong class="tnum text-ink">{yt}</strong></span><span class="block h-[6px] overflow-hidden rounded-full bg-panel2"><span class="grow block h-full rounded-full bg-up" style="width:{yw}%"></span></span></span><span class="flex flex-col gap-1.5"><span class="flex justify-between text-[12px]"><span class="text-muted">P/E</span><strong class="tnum text-ink">{pt}</strong></span><span class="block h-[6px] overflow-hidden rounded-full bg-panel2"><span class="grow block h-full rounded-full bg-accent" style="width:{pw}%"></span></span></span></div>{why}</a>"#,
-                s = esc(r.at("symbol").st()),
+                r#"<a class="lx-lrow" href="/stocks/{s}">{m}<span class="c"><strong>{s}</strong><em>{n}</em><small>Pays {yt} &middot; P/E {pt}</small></span><span class="lx-num y">{yt}</span><span class="lx-num pe">{pt}</span><span class="r lx-num">{p}<span class="{t}">{c}</span></span></a>"#,
+                s = esc(sym),
+                m = mark(sym, i, 40),
                 n = esc(r.at("name").st()),
-                p = price(r.at("price").f()),
-                d = (i.min(12)) as f64 * 0.04,
                 yt = esc(&ytxt),
                 pt = esc(&ptxt),
-                yw = yw,
-                pw = pw,
-                why = if r.at("why").st().is_empty() { String::new() } else { format!(r#"<span class="text-[12.5px] leading-snug text-ink3">{}</span>"#, esc(r.at("why").st())) }
+                p = price(r.at("price").f()),
+                t = lx_tone(cp),
+                c = pct(cp)
             ));
         }
         b.push_str("</div>");
     }
-    b.push_str(r#"<p class="text-center text-[12.5px] text-muted2">Prices are delayed (read after each session) and not adjusted for splits or bonus shares. P/E is price over the last 12 months' earnings; yield is the last 12 months' cash dividends over the price.</p>"#);
     if rows.len() < total {
-        b.push_str(&find_control(&find_params(&p, None, None, None, Some(&(n + 24).to_string()), None), "mx-auto rounded-full bg-panel2 px-5 py-2.5 text-[13px] font-bold text-ink hover:bg-line", "", &format!("Show {} more of {}", (total - rows.len()).min(24), total - rows.len())));
+        b.push_str(&find_control(&find_params(&p, None, None, None, Some(&(n + 24).to_string()), None), "lx-btn2", r#" style="align-self:center;border:0;font:inherit;font-weight:600;cursor:pointer""#, &format!("Show {} more of {}", (total - rows.len()).min(24), total - rows.len())));
     }
-    b.push_str("</section>");
+    if let Some(pr) = presets.as_ref().filter(|p| !p.at("data").rows().is_empty()) {
+        b.push_str(r#"<div><h2 class="lx-h2">Ready-made lists</h2><nav aria-label="Ready-made lists" class="lx-scroll" style="margin-top:12px">"#);
+        for x in pr.at("data").rows() {
+            b.push_str(&format!(r#"<a href="/best/{}" class="lx-chip2">{}</a>"#, esc(x.at("id").st()), esc(x.at("title").st())));
+        }
+        b.push_str("</nav></div>");
+    }
+    b.push_str(r#"<p class="lx-label" style="text-align:center;line-height:1.6">Prices are delayed and not adjusted for splits or bonus shares. P/E is price over the last 12 months' earnings; yield is the last 12 months' cash dividends over the price.</p></section>"#);
     // P/E made simple
     let pes: Vec<Value> = rows.iter().filter_map(|r| {
         let v = r.at("pe_ttm").f().or(r.at("pe").f())?;
@@ -555,7 +549,7 @@ async fn sectors_page(sort: String, picked_raw: Option<String>) -> Response {
             b.push_str(&sector_intro(sec, &name));
         }
         _ => {
-            b.push_str(r#"<h1 class="sr-only">PSX industries: size, moves and the largest companies in each</h1>"#);
+            b.push_str(r#"<h1 class="lx-title">PSX industries<span>Size, moves and the largest companies in each</span></h1>"#);
             b.push_str(&home::industry_row(&board));
         }
     }
@@ -790,7 +784,7 @@ fn day_label(d: Option<&str>) -> String {
 }
 
 fn dividend_story(example: Option<&Value>, just_ex: &[Value], open_count: f64, records_through: Option<&str>, payers: &[Value]) -> String {
-    let mut s = String::from(r#"<div class="flex flex-col gap-10 sm:gap-14"><h1 class="sr-only">PSX dividends: who pays, the last day to buy, and what you would have been paid</h1>"#);
+    let mut s = String::from(r#"<div class="flex flex-col gap-10 sm:gap-14"><h1 class="lx-title">PSX dividends<span>Who pays, the last day to buy, and what you would have been paid</span></h1>"#);
     if let Some(ex) = example {
         let raw_name = ex.at("name").st();
         let name = regex::Regex::new(r"(?i)\s+(Company\s+)?(Limited|Ltd\.?)$").map(|r| r.replace(raw_name, "").to_string()).unwrap_or_else(|_| raw_name.to_string());
@@ -1292,7 +1286,7 @@ pub async fn compare(Query(q): Q) -> Response {
             symbols.push(s);
         }
     }
-    let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1400px] flex-col gap-3 px-2 py-3 sm:gap-5 sm:px-6 sm:py-6"><h1 class="sr-only">Compare PSX companies side by side</h1>"#);
+    let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1400px] flex-col gap-3 px-2 py-3 sm:gap-5 sm:px-6 sm:py-6"><h1 class="lx-title">Compare<span>PSX companies side by side</span></h1>"#);
     // picker
     let full = symbols.len() >= COMPARE_MAX;
     b.push_str(r#"<section class="overflow-hidden rounded-xl bg-panel"><div class="flex flex-col gap-3 px-4 pb-4 pt-1 sm:px-[18px] sm:py-4">"#);
@@ -1301,7 +1295,7 @@ pub async fn compare(Query(q): Q) -> Response {
         for s in &symbols {
             let rest: Vec<&String> = symbols.iter().filter(|x| *x != s).collect();
             let href = if rest.is_empty() { "/compare".to_string() } else { format!("/compare?symbols={}", rest.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(",")) };
-            b.push_str(&format!(r#"<span class="tnum inline-flex items-center gap-2 rounded-lg bg-panel2 py-1.5 pl-3 pr-2 text-[12.5px] text-ink">{s}<a href="{href}" aria-label="Remove {s}" class="text-muted3 transition-colors hover:text-down">&times;</a></span>"#, s = esc(s), href = esc(&href)));
+            b.push_str(&format!(r#"<span class="tnum inline-flex items-center gap-2 rounded-lg bg-panel2 py-1.5 pl-3 pr-2 text-[12.5px] text-ink">{s}<a href="{href}" aria-label="Remove {s}" class="lx-x text-muted3 transition-colors hover:text-down">&times;</a></span>"#, s = esc(s), href = esc(&href)));
         }
         b.push_str(r#"<a href="/compare" class="text-[12px] text-accent">Clear all</a></div>"#);
     }
@@ -1407,7 +1401,7 @@ pub async fn compare(Query(q): Q) -> Response {
         ranked.sort_by(|a, b| b.3.partial_cmp(&a.3).unwrap_or(std::cmp::Ordering::Equal));
         b.push_str(&format!(r#"<div class="flex flex-col rounded-hero bg-panel p-4 sm:rounded-hero sm:p-7 gap-3 sm:gap-5"><div class="flex flex-wrap items-start gap-3"><div class="min-w-0 flex-1 basis-[240px]"><div class="flex items-center gap-2"><h3 class="text-[13px] font-semibold tracking-[-0.015em] text-ink sm:text-[14px]">Price performance</h3>{}</div><p class="mt-1 hidden text-[13px] leading-snug text-muted sm:block">Change since the start of the window, {range}</p></div><div class="grid w-full grid-flow-col gap-1 rounded-full bg-panel2 p-1 sm:flex sm:w-auto sm:flex-wrap">"#, info("Each company's daily close rebased to 0% at the start of the window, so a Rs 30 stock and a Rs 700 stock share one scale. Not adjusted for bonus or rights issues.")));
         for r in ["3M", "6M", "1Y", "5Y"] {
-            b.push_str(&format!(r#"<a href="/compare?symbols={}&amp;range={r}" class="tnum rounded-full px-2 py-1.5 text-center text-[12.5px] font-medium transition-colors sm:px-3 {}">{r}</a>"#, esc(&symbols.join(",")), if r == range { "bg-accent text-onaccent" } else { "text-muted hover:text-ink" }));
+            b.push_str(&format!(r#"<a href="/compare?symbols={}&amp;range={r}" class="lx-tap tnum rounded-full px-2 py-1.5 justify-center text-center text-[12.5px] font-medium transition-colors sm:px-3 {}">{r}</a>"#, esc(&symbols.join(",")), if r == range { "bg-accent text-onaccent" } else { "text-muted hover:text-ink" }));
         }
         b.push_str("</div></div>");
         if let (Some(f), Some(l)) = (ranked.first(), ranked.last()) {
