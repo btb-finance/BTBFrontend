@@ -29,6 +29,7 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::lite::definitions(&read));
     more.extend(crate::security::definitions(&read));
     more.extend(crate::intel::definitions(&read));
+    more.extend(crate::screen::definitions(&read));
     more.extend(crate::rates::definitions(&read));
     more.extend(crate::txstatus::definitions(&read));
     more.extend(crate::swap::definitions(&read));
@@ -132,9 +133,9 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_tokens",
         "title": "Wallet token balances",
-        "description": "The tokens an EVM wallet holds, read from chain now, with USD values, on every chain BTB reads (about 40), or one chain. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
+        "description": "The tokens a wallet holds, read from chain now, with USD values: an EVM wallet on every chain BTB reads (about 40) or one chain, or a Solana wallet. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
         "inputSchema": { "type": "object", "properties": {
-            "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
+            "wallet": { "type": "string", "description": "0x address, ENS name (vitalik.eth) or Solana address." },
             "chain": { "type": "string", "description": "Only this chain (any chain BTB reads, e.g. base, arbitrum, linea)." },
             "search": { "type": "string", "description": "Only this token: symbol, name or address." },
             "minUsd": { "type": "number", "minimum": 0, "description": "Hide holdings worth less than this. Default 0." }
@@ -323,7 +324,7 @@ pub fn has(name: &str) -> bool {
         "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
             | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
             | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status" | "safe_audit" | "wallet_approvals"
-            | "perp_markets" | "perp_positions" | "prediction_markets" | "protocol_tvl" | "stablecoin_flows"
+            | "perp_markets" | "perp_positions" | "perp_history" | "address_screen" | "token_holders" | "prediction_markets" | "protocol_tvl" | "stablecoin_flows"
             | "defi_hacks" | "gas_prices" | "resolve_name" | "market_sentiment"
             | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "price" | "price_list" | "token" | "wallet_activity" | "btb_rewards" | "btb_pairs" | "build_btb_pair_seed" | "build_aero_allocate"
             | "find_token" | "quote_swap" | "sign_status"
@@ -469,8 +470,26 @@ pub fn normalize(name: &str, args: &Map<String, Value>) -> Map<String, Value> {
     a
 }
 
+/// An ENS name such as vitalik.eth or pay.base.eth: dotted labels, ending in .eth.
+fn is_ens_name(s: &str) -> bool {
+    let s = s.to_ascii_lowercase();
+    s.len() > 4 && s.ends_with(".eth") && !s.contains(char::is_whitespace) && s.split('.').all(|l| !l.is_empty())
+}
+
 pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let fixed = normalize(name, args);
+    let mut fixed = normalize(name, args);
+    // A name like vitalik.eth in place of a wallet or address: resolved through ENS first, for every tool but
+    // resolve_name itself (which reads names both ways).
+    for field in ["wallet", "address"] {
+        if name == "resolve_name" {
+            break;
+        }
+        if let Some(w) = fixed.get(field).and_then(|v| v.as_str()).map(str::trim).filter(|w| is_ens_name(w)).map(str::to_string) {
+            let r = crate::intel::resolve_name(&Map::from_iter([("name".to_string(), json!(w))]), ctx.http).await?;
+            let addr = r["address"].as_str().ok_or_else(|| bad(format!("{w} does not resolve to an address on ENS")))?;
+            fixed.insert(field.into(), json!(addr));
+        }
+    }
     let args = &fixed;
     let snap = ctx.snap;
     // Solana in the core trading tools, through Jupiter.
@@ -549,6 +568,9 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "wallet_approvals" => crate::security::wallet_approvals(args, ctx.http).await,
         "perp_markets" => crate::intel::perp_markets(args, ctx.http).await,
         "perp_positions" => crate::intel::perp_positions(args, ctx.http).await,
+        "perp_history" => crate::intel::perp_history(args, ctx.http).await,
+        "address_screen" => crate::screen::address_screen(args, ctx.http).await,
+        "token_holders" => crate::screen::token_holders(args, ctx).await,
         "prediction_markets" => crate::intel::prediction_markets(args, ctx.http).await,
         "protocol_tvl" => crate::intel::protocol_tvl(args, ctx.http).await,
         "stablecoin_flows" => crate::intel::stablecoin_flows(args, ctx.http).await,
@@ -698,8 +720,24 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "wallet_positions" => crate::positions::wallet_positions(args, ctx).await,
         "wallet_tokens" | "token_balance" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
+            // A Solana wallet: its tokens from the Solana portfolio read, in the same shape as the EVM answer.
+            if name == "wallet_tokens" && crate::solana::is_address(&w) {
+                let p = crate::solana::portfolio(ctx.http, &w).await.map_err(ToolError)?;
+                let min_usd = opt_num(args, "minUsd")?.unwrap_or(0.0);
+                let search = opt_str(args, "search")?.map(|s| s.to_lowercase());
+                let tokens: Vec<Value> = p["walletTokens"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|t| t["usd"].as_f64().unwrap_or(0.0) >= min_usd)
+                    .filter(|t| search.as_ref().is_none_or(|q| ["symbol", "name", "address"].iter().any(|k| t[*k].as_str().is_some_and(|v| v.to_lowercase().contains(q.as_str())))))
+                    .cloned()
+                    .collect();
+                let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();
+                return Ok(json!({ "wallet": w, "chain": "Solana", "totalUsd": (total * 100.0).round() / 100.0, "tokens": tokens, "notes": p["notes"] }));
+            }
             if !crate::launchpads::is_addr(&w) {
-                return Err(bad("wallet must be a 0x address"));
+                return Err(bad("wallet must be a 0x address, a Solana address or an ENS name"));
             }
             let chain = match opt_str(args, "chain")? {
                 Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| crate::swap::rpc_url(*id).is_some()).ok_or_else(|| bad(&format!("Unknown chain \"{c}\"")))?),

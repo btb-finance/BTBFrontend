@@ -1,5 +1,5 @@
 //! High-demand DeFi intelligence tools backed by keyless public APIs & on-chain RPCs:
-//! - Hyperliquid perpetuals (`perp_markets`, `perp_positions`)
+//! - Hyperliquid perpetuals (`perp_markets`, `perp_positions`, `perp_history`)
 //! - Polymarket prediction markets (`prediction_markets`)
 //! - DefiLlama protocol TVL/revenue (`protocol_tvl`), stablecoin flows (`stablecoin_flows`), hacks (`defi_hacks`)
 //! - Multi-chain live gas tracker (`gas_prices`)
@@ -40,6 +40,20 @@ pub fn definitions(read: &Value) -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "wallet": { "type": "string", "description": "EVM 0x wallet address on Hyperliquid." }
+                },
+                "required": ["wallet"]
+            },
+            "annotations": read
+        }),
+        json!({
+            "name": "perp_history",
+            "title": "Hyperliquid wallet trade history, funding and realized PnL",
+            "description": "A wallet's Hyperliquid perp track record over the last days: trades, volume, realized PnL, fees, funding paid or received, win rate, the result per coin, the latest trades, and its week, month and all-time PnL. Pairs with perp_positions for what is open now.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "wallet": { "type": "string", "description": "0x wallet address or ENS name." },
+                    "days": { "type": "number", "minimum": 1, "maximum": 180, "description": "How many days back. Default 30." }
                 },
                 "required": ["wallet"]
             },
@@ -285,6 +299,150 @@ pub async fn perp_positions(a: &Map<String, Value>, http: &reqwest::Client) -> R
         "withdrawableUsd": round2(f64_of(&resp["withdrawable"])),
         "openPositions": positions.len(),
         "positions": positions,
+    }))
+}
+
+// ---- 2b. Hyperliquid perp_history ----
+
+async fn hl_info(http: &reqwest::Client, body: Value) -> Result<Value, ToolError> {
+    http.post("https://api.hyperliquid.xyz/info")
+        .json(&body)
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(|e| ToolError(format!("Hyperliquid error: {e}")))?
+        .json()
+        .await
+        .map_err(|e| ToolError(format!("Hyperliquid parse error: {e}")))
+}
+
+pub async fn perp_history(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet (0x...) is required"))?.trim().to_lowercase();
+    if !crate::launchpads::is_addr(&wallet) {
+        return Err(bad("wallet must be a 0x address (or an ENS name)"));
+    }
+    let days = crate::tools::opt_num(a, "days")?.unwrap_or(30.0).clamp(1.0, 180.0);
+    let now = chrono::Utc::now().timestamp_millis();
+    let start = now - (days * 86_400_000.0) as i64;
+    let (fills, portfolio) = futures::join!(
+        hl_info(http, json!({ "type": "userFillsByTime", "user": wallet, "startTime": start, "endTime": now, "aggregateByTime": true })),
+        hl_info(http, json!({ "type": "portfolio", "user": wallet })),
+    );
+    let fills = fills?;
+    let fills: &[Value] = fills.as_array().map(|v| v.as_slice()).unwrap_or(&[]);
+    // Hyperliquid answers at most 2000 fills, the newest: then the window really starts at the oldest one returned.
+    let capped = fills.len() >= 2000;
+    let first_fill = fills.iter().filter_map(|f| f["time"].as_i64()).min();
+    let from = if capped { first_fill.unwrap_or(start) } else { start };
+    let iso = |ms: i64| chrono::DateTime::from_timestamp_millis(ms).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    // Funding comes oldest first in pages of up to 500: read forward from the window's start.
+    let funding: Result<Vec<Value>, ToolError> = async {
+        let mut all = Vec::new();
+        let mut cursor = from;
+        for _ in 0..12 {
+            let page = hl_info(http, json!({ "type": "userFunding", "user": wallet, "startTime": cursor, "endTime": now })).await?;
+            let page = page.as_array().cloned().unwrap_or_default();
+            let last = page.iter().filter_map(|f| f["time"].as_i64()).max();
+            let n = page.len();
+            all.extend(page);
+            match last {
+                Some(t) if n >= 500 && t >= cursor => cursor = t + 1,
+                _ => break,
+            }
+        }
+        Ok(all)
+    }
+    .await;
+
+    #[derive(Default)]
+    struct Coin { trades: u32, volume: f64, pnl: f64, fees: f64, funding: f64, wins: u32, losses: u32 }
+    let mut coins: HashMap<String, Coin> = HashMap::new();
+    let (mut volume, mut pnl, mut fees, mut wins, mut losses) = (0.0, 0.0, 0.0, 0u32, 0u32);
+    for f in fills {
+        let coin = f["coin"].as_str().unwrap_or("?").to_string();
+        let notional = f64_of(&f["px"]) * f64_of(&f["sz"]);
+        let closed = f64_of(&f["closedPnl"]);
+        let fee = f64_of(&f["fee"]);
+        let c = coins.entry(coin).or_default();
+        c.trades += 1;
+        c.volume += notional;
+        c.pnl += closed;
+        c.fees += fee;
+        volume += notional;
+        pnl += closed;
+        fees += fee;
+        if closed > 0.0 {
+            c.wins += 1;
+            wins += 1;
+        } else if closed < 0.0 {
+            c.losses += 1;
+            losses += 1;
+        }
+    }
+    let mut funding_total = 0.0;
+    let funding_ok = funding.is_ok();
+    for f in funding.ok().into_iter().flatten() {
+        let usd = f64_of(&f["delta"]["usdc"]);
+        funding_total += usd;
+        if let Some(c) = f["delta"]["coin"].as_str() {
+            coins.entry(c.to_string()).or_default().funding += usd;
+        }
+    }
+    let mut by_coin: Vec<(String, Coin)> = coins.into_iter().collect();
+    by_coin.sort_by(|x, y| (y.1.pnl + y.1.funding).abs().total_cmp(&(x.1.pnl + x.1.funding).abs()));
+    let by_coin: Vec<Value> = by_coin
+        .iter()
+        .take(15)
+        .map(|(coin, c)| {
+            json!({
+                "coin": coin, "trades": c.trades, "volumeUsd": round2(c.volume), "realizedPnlUsd": round2(c.pnl), "feesUsd": round2(c.fees),
+                "fundingUsd": round2(c.funding), "netUsd": round2(c.pnl - c.fees + c.funding),
+                "winRatePct": if c.wins + c.losses > 0 { Some(round2(c.wins as f64 / (c.wins + c.losses) as f64 * 100.0)) } else { None },
+            })
+        })
+        .collect();
+    let mut recent: Vec<&Value> = fills.iter().collect();
+    recent.sort_by_key(|f| std::cmp::Reverse(f["time"].as_i64().unwrap_or(0)));
+    let recent: Vec<Value> = recent
+        .iter()
+        .take(20)
+        .map(|f| {
+            json!({
+                "time": chrono::DateTime::from_timestamp_millis(f["time"].as_i64().unwrap_or(0)).map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                "coin": f["coin"], "action": f["dir"], "price": f64_of(&f["px"]), "size": f64_of(&f["sz"]),
+                "realizedPnlUsd": round2(f64_of(&f["closedPnl"])), "feeUsd": round2(f64_of(&f["fee"])),
+            })
+        })
+        .collect();
+    // Account value and PnL over Hyperliquid's own windows (the perp account only).
+    let window = |name: &str| -> Value {
+        let p = portfolio.as_ref().ok().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|x| x[0].as_str() == Some(name))).map(|x| x[1].clone());
+        let last = |k: &str| p.as_ref().and_then(|p| p[k].as_array()).and_then(|a| a.last()).map(|x| round2(f64_of(&x[1])));
+        json!({ "accountValueUsd": last("accountValueHistory"), "pnlUsd": last("pnlHistory"), "volumeUsd": p.as_ref().map(|p| round2(f64_of(&p["vlm"]))) })
+    };
+    Ok(json!({
+        "exchange": "Hyperliquid",
+        "wallet": wallet,
+        "days": days,
+        "covers": { "from": iso(from), "to": iso(now), "complete": !capped },
+        "summary": {
+            "trades": fills.len(),
+            "volumeUsd": round2(volume),
+            "realizedPnlUsd": round2(pnl),
+            "feesUsd": round2(fees),
+            "fundingUsd": if funding_ok { Some(round2(funding_total)) } else { None },
+            "netUsd": round2(pnl - fees + funding_total),
+            "winRatePct": if wins + losses > 0 { Some(round2(wins as f64 / (wins + losses) as f64 * 100.0)) } else { None },
+            "closingTrades": wins + losses,
+        },
+        "byCoin": by_coin,
+        "recentTrades": recent,
+        "hyperliquidWindows": { "week": window("perpWeek"), "month": window("perpMonth"), "allTime": window("perpAllTime") },
+        "notes": [
+            "Realized PnL counts closed trades only; open positions are in perp_positions.",
+            "Funding is positive when the wallet was paid, negative when it paid.",
+            if capped { "A very active wallet: Hyperliquid returns at most its newest 2000 fills, so the totals cover the time in covers.from to now, not every day asked for." } else { "Every fill in the window is counted." },
+        ],
     }))
 }
 

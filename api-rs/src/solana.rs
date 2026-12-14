@@ -85,7 +85,7 @@ fn sol_state() -> &'static std::sync::Mutex<std::collections::HashMap<&'static s
 fn sol_nodes(method: &str) -> Vec<String> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static TURN: AtomicUsize = AtomicUsize::new(0);
-    let heavy = matches!(method, "getTokenAccountsByOwner" | "getProgramAccounts");
+    let heavy = matches!(method, "getTokenAccountsByOwner" | "getProgramAccounts" | "getTokenLargestAccounts");
     let now = std::time::Instant::now();
     let st = sol_state().lock().unwrap();
     let mut pick: Vec<&'static str> = SOL_FULL.iter().chain(if heavy { [].iter() } else { SOL_LIGHT.iter() }).copied().collect();
@@ -167,7 +167,7 @@ pub(crate) async fn rpc(http: &reqwest::Client, method: &str, params: Value) -> 
             let m = msg.to_lowercase();
             // Rate limits and "method not available here" move on; a real answer about the call (a failed
             // simulation, a bad account) is returned.
-            if m.contains("rate") || m.contains("too many") || m.contains("not found") && m.contains("method") || m.contains("disabled") || m.contains("not supported") {
+            if m.contains("rate") || m.contains("too many") || m.contains("not found") && m.contains("method") || m.contains("disabled") || m.contains("not supported") || m.contains("not available") || m.contains("blocked") {
                 last = msg;
                 sol_rest(&url);
                 continue;

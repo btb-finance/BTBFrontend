@@ -61,6 +61,7 @@ mod walletcache;
 mod x402;
 mod security;
 mod intel;
+mod screen;
 mod accounts;
 mod backup;
 mod web;
@@ -929,6 +930,9 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/wallet/approvals/{chain}/{wallet}", "wallet_approvals", &[]);
     let r = route_tool!(r, "/api/v1/perps", "perp_markets", &[]);
     let r = route_tool!(r, "/api/v1/perps/positions/{wallet}", "perp_positions", &[]);
+    let r = route_tool!(r, "/api/v1/perps/history/{wallet}", "perp_history", &[]);
+    let r = route_tool!(r, "/api/v1/screen/{address}", "address_screen", &[]);
+    let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/holders", "token_holders", &[]);
     let r = route_tool!(r, "/api/v1/predictions", "prediction_markets", &[]);
     let r = route_tool!(r, "/api/v1/protocols/tvl", "protocol_tvl", &[]);
     let r = route_tool!(r, "/api/v1/stablecoins", "stablecoin_flows", &[]);
