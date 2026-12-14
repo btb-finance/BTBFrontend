@@ -425,6 +425,8 @@ pub struct ParsedPayout {
 }
 
 re!(PERCENT, r"([\d.]+)\s*%");
+// PSX sometimes drops the % sign: "80(ii) (D)" is 80% of face value. Only a number right before a period marker.
+re!(BARE_PERCENT, r"(?i)^\s*(\d+(?:\.\d+)?)\s*\((?:i{1,3}|iv|v|vi|f)\)");
 re!(KIND, r"\(([DBRdbr])\)");
 re!(RUPEES, r"(?i)Rs\.?\s*(\d+(?:\.\d+)?)");
 re!(INTERIM, r"\((i{1,3}|iv|I{1,3}|IV)\)");
@@ -443,7 +445,11 @@ pub fn parse_payout_components(raw: &str) -> Vec<PayoutComponent> {
     parts
         .into_iter()
         .map(|part| {
-            let percent = PERCENT.captures(part).and_then(|c| c[1].parse::<f64>().ok()).filter(|x| x.is_finite());
+            let percent = PERCENT
+                .captures(part)
+                .or_else(|| if RUPEES.is_match(part) { None } else { BARE_PERCENT.captures(part) })
+                .and_then(|c| c[1].parse::<f64>().ok())
+                .filter(|x| x.is_finite());
             let kind = match KIND.captures(part).map(|c| c[1].to_uppercase()) {
                 Some(k) if k == "B" => "bonus",
                 Some(k) if k == "R" => "right",
@@ -637,6 +643,9 @@ pub struct ParsedCompany {
     pub market_cap: Option<f64>,
     pub shares: Option<f64>,
     pub free_float: Option<f64>,
+    /// Face (par) value per share in rupees: Rs 10 for most, but not all (LCI is Rs 2). Dividends announced as a
+    /// percent are a percent of this.
+    pub face_value: Option<f64>,
     /// The quote's own "As of" stamp, ISO-8601 in PKT (+05:00).
     pub as_of: Option<String>,
     pub profile: ParsedProfile,
@@ -850,6 +859,7 @@ pub fn parse_company(symbol: &str, html: &str) -> ParsedCompany {
         market_cap: st("Market Cap (000's)").map(|v| v / 1000.0),
         shares: st("Shares"),
         free_float: st("Free Float"),
+        face_value: st("Face Value").filter(|v| *v > 0.0 && *v <= 1000.0),
         as_of: parse_quote_as_of(html),
         profile: parse_profile(html),
         annuals: fin(parse_table(html, Some(r#"id="financialTab""#), Some("Annual"))),
@@ -1134,5 +1144,98 @@ mod live_pages {
             println!("KSE100 members {} first {:?}", m.len(), m.first());
             assert!(m.len() >= 90);
         }
+    }
+}
+
+/// One row of PSX's /screener page: every listed share's current price and the day's change, on one page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenerQuote {
+    pub symbol: String,
+    pub price: f64,
+    /// Percent, e.g. -0.757 for -0.757%.
+    pub change_pct: Option<f64>,
+    /// Rupees.
+    pub market_cap: Option<f64>,
+}
+
+/// Rows of dps.psx.com.pk/screener. Columns: symbol, sector code, indices, market cap, price, change %, ...;
+/// numbers are read from each cell's data-order attribute (the exact value), not the shortened text.
+pub fn parse_psx_screener(html: &str) -> Vec<ScreenerQuote> {
+    let attr = |cell: &str| -> Option<f64> {
+        let v = cell.split_once("data-order=\"")?.1.split_once('"')?.0.trim();
+        v.parse::<f64>().ok().filter(|x| x.is_finite())
+    };
+    let mut out = Vec::new();
+    for row in html.split("<tr>").skip(1) {
+        let row = row.split("</tr>").next().unwrap_or("");
+        let cells: Vec<&str> = row.split("<td").skip(1).collect();
+        if cells.len() < 6 {
+            continue;
+        }
+        let Some(symbol) = cells[0].split_once("data-order=\"").and_then(|(_, r)| r.split_once('"')).map(|(s, _)| s.trim().to_uppercase()) else { continue };
+        if symbol.is_empty() || symbol.len() > 16 || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.') {
+            continue;
+        }
+        let Some(price) = attr(cells[4]).filter(|p| *p > 0.0) else { continue };
+        out.push(ScreenerQuote { symbol, price, change_pct: attr(cells[5]), market_cap: attr(cells[3]).filter(|m| *m > 0.0) });
+    }
+    out
+}
+
+#[cfg(test)]
+mod screener_tests {
+    #[test]
+    fn reads_price_and_change_from_data_order() {
+        let html = r#"<table><tr><th>SYMBOL</th></tr><tr><td data-order="LCI"><a class="tbl__symbol" href="/company/LCI"><strong>LCI</strong></a></td><td>0805</td><td>ALLSHR,KSE100</td><td class="right" data-order="83136998857.5" data-filter="83136998857.5">83.1B</td><td class="right" data-order="180.03" data-filter="180.03">180.03</td><td class="right change__text--pos" data-order="0.011000000000000001"><i class="icon-up-dir"></i> 0.01%</td><td class="right" data-order="-38.6">-38.63%</td></tr><tr><td data-order="ZERO"></td><td></td><td></td><td data-order=""></td><td data-order="0">0</td><td data-order="">-</td></tr></table>"#;
+        let v = super::parse_psx_screener(html);
+        assert_eq!(v.len(), 1, "zero price rows are skipped");
+        assert_eq!(v[0].symbol, "LCI");
+        assert_eq!(v[0].price, 180.03);
+        assert!((v[0].change_pct.unwrap() - 0.011).abs() < 1e-9);
+        assert_eq!(v[0].market_cap, Some(83136998857.5));
+    }
+}
+
+#[cfg(test)]
+mod bare_percent_tests {
+    #[test]
+    fn a_missing_percent_sign_still_reads_as_percent() {
+        let c = super::parse_payout_components("80(ii) (D)");
+        assert_eq!(c[0].percent, Some(80.0));
+        assert_eq!(c[0].interim.as_deref(), Some("ii"));
+        assert_eq!(c[0].kind, "dividend");
+        assert_eq!(super::parse_payout_components("75%(i) (D)")[0].percent, Some(75.0));
+        assert_eq!(super::parse_payout_components("Rs.8(ii) (D)")[0].percent, None);
+        assert_eq!(super::parse_payout_components("Rs.8(ii) (D)")[0].rupees, Some(8.0));
+    }
+}
+
+// "NOTICES OF BOOK CLOSURE FOR THE ENTITLEMENT OF 80% INTERIM CASH DIVIDEND ..." and similar notice titles.
+re!(TITLE_DIVIDEND, r"(?i)(?:book\s+closure|entitlement).*?(\d+(?:\.\d+)?)\s*%\s*(?:\(\s*[ivx]+\s*\)\s*)?(interim|final|special)?\s*cash\s+dividend");
+
+/// A cash dividend read from an announcement title (book closure or entitlement notices): percent of face value,
+/// the period ("interim" / "final" / none) and whether it is special. None for anything else (bonus, rights, results).
+pub fn dividend_from_title(title: &str) -> Option<(f64, Option<&'static str>, bool)> {
+    let c = TITLE_DIVIDEND.captures(title)?;
+    let pct = c[1].parse::<f64>().ok().filter(|p| *p > 0.0 && *p <= 5000.0)?;
+    let kind = c.get(2).map(|m| m.as_str().to_lowercase());
+    let period = match kind.as_deref() {
+        Some("interim") => Some("interim"),
+        Some("final") => Some("final"),
+        _ => None,
+    };
+    Some((pct, period, kind.as_deref() == Some("special")))
+}
+
+#[cfg(test)]
+mod title_dividend_tests {
+    #[test]
+    fn reads_book_closure_notices() {
+        assert_eq!(super::dividend_from_title("NOTICES OF BOOK CLOSURE FOR THE ENTITLEMENT OF 80% INTERIM CASH DIVIDEND FOR SHAREHOLDERS OF MEEZAN BANK"), Some((80.0, Some("interim"), false)));
+        assert_eq!(super::dividend_from_title("Book Closure for Entitlement of 262.5% Final Cash Dividend"), Some((262.5, Some("final"), false)));
+        assert_eq!(super::dividend_from_title("Book closure for 25% (ii) interim cash dividend"), Some((25.0, Some("interim"), false)));
+        assert_eq!(super::dividend_from_title("CREDIT OF INTERIM CASH DIVIDEND OF MEEZAN BANK LIMITED"), None);
+        assert_eq!(super::dividend_from_title("Book closure for 10% bonus shares"), None);
+        assert_eq!(super::dividend_from_title("FINANCIAL RESULTS FOR THE QUARTER ENDED SEPTEMBER 30, 2026"), None);
     }
 }

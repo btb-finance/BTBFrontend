@@ -413,6 +413,63 @@ pub async fn push_daily_prices(rows: &[Value]) -> Value {
     json!({"stored": stored, "rejected": rejected})
 }
 
+/// A company's face value per share (Rs 10 when unknown, the usual value).
+fn par_value(symbol: &str) -> f64 {
+    store::get("companies", symbol).and_then(|c| fnum(&c, "par_value")).filter(|v| *v > 0.0).unwrap_or(10.0)
+}
+
+fn dps_from_percent(pct: f64, par: f64) -> f64 {
+    (pct * par / 100.0 * 10_000.0).round() / 10_000.0
+}
+
+/// Records a face value read from the company page and repairs the company's stored cash dividends: each amount is
+/// worked out again from its percent at the real face value, and a row stored without an amount whose text holds a
+/// percent PSX wrote without the % sign ("80(ii) (D)") gets one. Rebuilds the screener row (yield) when anything
+/// changed. Returns rows changed.
+pub async fn apply_face_value(symbol: &str, face: Option<f64>) -> usize {
+    let held = store::get("companies", symbol).and_then(|c| fnum(&c, "par_value"));
+    if let Some(f) = face.filter(|f| *f > 0.0)
+        && held.is_none_or(|h| (h - f).abs() >= 1e-9)
+    {
+        upsert_company(&json!({"symbol": symbol, "par_value": f, "retrieved_at": now_iso()})).await;
+    }
+    let par = face.filter(|f| *f > 0.0).or(held).unwrap_or(10.0);
+    let mut changed = Vec::new();
+    for d in store::all("dividends") {
+        if fstr(&d, "symbol").map(|s| s.eq_ignore_ascii_case(symbol)) != Some(true) {
+            continue;
+        }
+        let pct = fnum(&d, "percent");
+        let dps = fnum(&d, "dps");
+        let mut x = (*d).clone();
+        match (dps, pct) {
+            (Some(dps), Some(pct)) => {
+                let right = dps_from_percent(pct, par);
+                if (right - dps).abs() <= 1e-6 {
+                    continue;
+                }
+                x["dps"] = json!(right);
+            }
+            (None, None) => {
+                let Some(raw) = fstr(&d, "raw") else { continue };
+                let parts = parse::parse_payout_components(raw);
+                let Some(p) = parts.iter().find(|c| c.kind == "dividend").and_then(|c| c.percent) else { continue };
+                x["percent"] = json!(p);
+                x["dps"] = json!(dps_from_percent(p, par));
+            }
+            _ => continue,
+        }
+        changed.push(x);
+    }
+    let n = changed.len();
+    if n > 0 {
+        store::put("dividends", changed).await;
+        recompute_screener_stats(symbol).await;
+        tracing::info!(symbol, par, rows = n, "psx: dividends repaired at the company's face value");
+    }
+    n
+}
+
 pub async fn push_dividends(rows: &[Value]) -> Value {
     let (mut stored, mut rejected) = (0, 0);
     let mut docs = Vec::new();
@@ -424,6 +481,11 @@ pub async fn push_dividends(rows: &[Value]) -> Value {
             continue;
         }
         let announced = pkt_date_opt(&field(row, "announced_date"));
+        // A cash dividend announced as a percent is a percent of the face value, which is not always Rs 10.
+        let dps = match (fnum(row, "dps"), fnum(row, "percent")) {
+            (Some(_), Some(pct)) => json!(dps_from_percent(pct, par_value(&symbol))),
+            _ => field(row, "dps"),
+        };
         let ann_key = format!("{}|{}", announced.as_str().unwrap_or("1970-01-01"), fstr(row, "raw").unwrap_or(""));
         docs.push(json!({
             "symbol": symbol,
@@ -433,7 +495,7 @@ pub async fn push_dividends(rows: &[Value]) -> Value {
             "book_closure_from": pkt_date_opt(&field(row, "book_closure_from")),
             "book_closure_to": pkt_date_opt(&field(row, "book_closure_to")),
             "book_closure_date": pkt_date_opt(&field(row, "book_closure_date")),
-            "dps": field(row, "dps"),
+            "dps": dps,
             "percent": field(row, "percent"),
             "period": field(row, "period"),
             "fiscal_year": field(row, "fiscal_year"),
@@ -508,8 +570,62 @@ pub async fn push_announcements(rows: &[Value]) -> Value {
         }));
         stored += 1;
     }
+    dividends_from_announcements(&docs).await;
     store::put("announcements", docs).await;
     json!({"stored": stored})
+}
+
+/// Cash dividends from book closure notices ("... ENTITLEMENT OF 80% INTERIM CASH DIVIDEND ..."): PSX's payouts
+/// listing is gone (404) and its per-company payouts answer is refused to servers, but every company posts these
+/// notices. A notice is skipped when a dividend of the same percent is already held within 45 days of it (the same
+/// payout from another source). Notices older than about 15 months are ignored. Returns dividends added.
+pub async fn dividends_from_announcements(docs: &[Value]) -> usize {
+    let since = utc_days_ago(450);
+    let mut rows = Vec::new();
+    let mut added: Vec<(String, f64, String)> = Vec::new();
+    for a in docs {
+        let (Some(symbol), Some(title)) = (fstr(a, "symbol"), fstr(a, "title")) else { continue };
+        let date = fstr(a, "announcement_date").map(pkt_date).unwrap_or_default();
+        if date.is_empty() || date < since {
+            continue;
+        }
+        let Some((pct, period, special)) = parse::dividend_from_title(title) else { continue };
+        let symbol = symbol.to_uppercase();
+        let near = |d: Option<&str>| d.filter(|x| !x.is_empty()).and_then(|x| metrics::days_between(&pkt_date(x), &date)).is_some_and(|x| x.abs() <= 45);
+        let held = store::prefix("dividends", &format!("{symbol}|")).iter().any(|d| {
+            fnum(d, "percent").is_some_and(|p| (p - pct).abs() < 1e-6) && (near(fstr(d, "announced_date")) || near(fstr(d, "ex_date")) || near(fstr(d, "book_closure_from")))
+        }) || added.iter().any(|(s, p, d)| *s == symbol && (*p - pct).abs() < 1e-6 && metrics::days_between(d, &date).is_some_and(|x| x.abs() <= 45));
+        if held {
+            continue;
+        }
+        added.push((symbol.clone(), pct, date.clone()));
+        let label = match period { Some(p) => format!("{pct}% {p} cash dividend"), None => format!("{pct}% cash dividend") };
+        rows.push(json!({
+            "symbol": symbol, "announced_date": date, "ex_date": null, "book_closure_from": null, "book_closure_to": null,
+            "book_closure_date": null, "dps": dps_from_percent(pct, par_value(&symbol)), "percent": pct, "period": period,
+            "fiscal_year": null, "dividend_type": "cash", "is_special": special,
+            "raw": format!("{label} (book closure notice)"), "payment_date": null, "source": "psx-announcement",
+        }));
+    }
+    let n = rows.len();
+    if n > 0 {
+        push_dividends(&rows).await;
+        let symbols: HashSet<String> = rows.iter().filter_map(|r| fstr(r, "symbol").map(String::from)).collect();
+        for s in &symbols {
+            recompute_screener_stats(s).await;
+        }
+        tracing::info!(added = n, companies = symbols.len(), "psx: dividends added from book closure notices");
+    }
+    n
+}
+
+/// Once: the stored announcements read for dividends (notices that arrived before this reader existed).
+pub async fn dividends_from_stored_announcements() -> Value {
+    let all: Vec<Value> = store::all("announcements").iter().map(|a| (**a).clone()).collect();
+    let added = dividends_from_announcements(&all).await;
+    let at = now_iso();
+    set_freshness("dividends_from_announcements", "fresh", Some(&at), Some(&at)).await;
+    json!({"added": added, "announcements": all.len()})
 }
 
 pub async fn push_corporate_actions(rows: &[Value]) -> Value {
@@ -1179,6 +1295,78 @@ pub async fn company_quotes_catch_up(http: &reqwest::Client, limit: Option<usize
     json!({"session": session, "behind": behind.len(), "fetched": pick.len(), "result": res})
 }
 
+/// Prices for every share every 10 minutes while the market is open, from one page: PSX's /screener lists each
+/// share's current price and the day's change (the old /market-watch feed answers 404). Price, change, the previous
+/// close (from the change) and the day's high and low as we have seen them are updated; volume, open and the exact
+/// high and low come from the company pages after the close. Skipped outside market hours unless forced.
+pub async fn screener_quotes_refresh(http: &reqwest::Client, force: bool) -> Value {
+    let now = calendar::pkt_now();
+    let today = now.format("%Y-%m-%d").to_string();
+    let minutes = now.hour() * 60 + now.minute();
+    // 09:30 open to 16:45: covers Friday's later close and one reading after the closing print.
+    if !force && (!calendar::is_trading_day(&today) || !(9 * 60 + 30..16 * 60 + 45).contains(&minutes)) {
+        return json!({"skipped": "market closed"});
+    }
+    let html = match get_text(http, "/screener").await {
+        Ok(h) => h,
+        Err(e) => return json!({"skipped": "screener unavailable", "error": e}),
+    };
+    let rows = parse::parse_psx_screener(&html);
+    if rows.len() < 100 {
+        // A changed or partial page: keep the prices we have rather than half a market.
+        return json!({"skipped": "screener page not recognised", "rows": rows.len()});
+    }
+    let stamp = calendar::pkt_stamp();
+    let mut docs: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut light: Vec<Value> = Vec::with_capacity(rows.len());
+    let mut rejected = 0u64;
+    for r in &rows {
+        if !validate::quote_ok(&r.symbol, Some(r.price), None, None, None) {
+            rejected += 1;
+            continue;
+        }
+        let existing = store::get("quotes", &r.symbol);
+        let ex = existing.as_deref();
+        let same_day = ex.and_then(|q| fstr(q, "timestamp")).map(pkt_date).as_deref() == Some(today.as_str());
+        let frac = r.change_pct.map(|p| p / 100.0).filter(|f| f.abs() < 0.5);
+        let ldcp = frac.map(|f| metrics::js_round(r.price / (1.0 + f) * 100.0) / 100.0).or_else(|| ex.and_then(|q| fnum(q, "ldcp")));
+        let (high, low) = if same_day {
+            (ex.and_then(|q| fnum(q, "high")).map_or(r.price, |h| h.max(r.price)), ex.and_then(|q| fnum(q, "low")).map_or(r.price, |l| l.min(r.price)))
+        } else {
+            (r.price, r.price)
+        };
+        let mut d = ex.cloned().unwrap_or_else(|| json!({"symbol": r.symbol}));
+        d["price"] = json!(r.price);
+        d["ldcp"] = n(ldcp);
+        d["change"] = n(ldcp.map(|l| metrics::js_round((r.price - l) * 100.0) / 100.0));
+        d["change_pct"] = n(frac);
+        d["high"] = json!(high);
+        d["low"] = json!(low);
+        if !same_day {
+            // Yesterday's open and volume must not stand beside today's price.
+            d["open"] = Value::Null;
+            d["volume"] = Value::Null;
+            d["value_traded"] = Value::Null;
+        }
+        d["source"] = json!("psx-screener");
+        d["data_status"] = json!("delayed");
+        d["delayed"] = json!(true);
+        d["timestamp"] = json!(stamp);
+        d["retrieved_at"] = json!(stamp);
+        light.push(json!({"symbol": r.symbol, "price": r.price, "change_pct": n(frac), "market_cap_m": n(r.market_cap.map(|m| m / 1e6)), "pe": null, "marker": d.get("marker").cloned().unwrap_or(Value::Null)}));
+        docs.push(d);
+    }
+    let stored = docs.len();
+    for chunk in docs.chunks(BATCH) {
+        store::put("quotes", chunk.to_vec()).await;
+    }
+    for chunk in light.chunks(200) {
+        refresh_screener_prices(chunk).await;
+    }
+    set_freshness("quotes", "delayed", Some(&stamp), Some(&stamp)).await;
+    json!({"stored": stored, "rejected": rejected, "rows": rows.len(), "at": stamp})
+}
+
 pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, chunk: Option<usize>, delay_ms: Option<u64>) -> Value {
     let started = now_iso();
     let chunk = chunk.unwrap_or(50).clamp(1, 200);
@@ -1222,6 +1410,7 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
                 upsert_company(&json!({"symbol": symbol, "listing_status": sv(parsed.listing_status.as_deref()), "market_classification": sv(parsed.market_classification.as_deref()), "retrieved_at": now_iso()})).await;
             }
         }
+        apply_face_value(&symbol, parsed.face_value).await;
         let (quote, bar) = quote_from_company_page(&symbol, &parsed, parsed.sector.as_deref());
         let r = apply_company_quote(&quote, bar.as_ref()).await;
         if r["quote"].as_bool() == Some(true) {
@@ -1303,6 +1492,7 @@ pub async fn companies_refresh(http: &reqwest::Client, limit: Option<usize>, sym
             continue;
         };
         let parsed = parse::parse_company(&symbol, &html);
+        apply_face_value(&symbol, parsed.face_value).await;
         let sector_name = entry.sector_name.clone().or(parsed.sector.clone());
         let sector_id = sector_name.as_deref().map(parse::slugify);
         upsert_company(&json!({
@@ -1310,7 +1500,7 @@ pub async fn companies_refresh(http: &reqwest::Client, limit: Option<usize>, sym
             "name": parsed.name.clone().or(entry.name.clone()).unwrap_or(symbol.clone()),
             "sector_id": sv(sector_id.as_deref()), "sector_name": sv(sector_name.as_deref()),
             "listing_status": sv(parsed.listing_status.as_deref()), "listing_date": null, "delisting_date": null, "market_classification": sv(parsed.market_classification.as_deref()),
-            "shares_outstanding": n(parsed.shares), "free_float": n(parsed.free_float), "paid_up_capital": null, "par_value": 10.0,
+            "shares_outstanding": n(parsed.shares), "free_float": n(parsed.free_float), "paid_up_capital": null, "par_value": n(parsed.face_value),
             "description": sv(parsed.profile.description.as_deref()), "website": sv(parsed.profile.website.as_deref()),
             "address": sv(parsed.profile.address.as_deref()), "auditor": sv(parsed.profile.auditor.as_deref()),
             "registrar": sv(parsed.profile.registrar.as_deref()), "fiscal_year_end": sv(parsed.profile.fiscal_year_end.as_deref()),
@@ -1988,6 +2178,8 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
     let usize_arg = |k: &str| arg_u64(args, k).map(|x| x as usize);
     let out = match name {
         "companyQuotesCatchUp" => company_quotes_catch_up(http, usize_arg("limit")).await,
+        "screenerQuotes" => screener_quotes_refresh(http, arg_bool(args, "force")).await,
+        "dividendsFromAnnouncements" => dividends_from_stored_announcements().await,
         "companyQuotesRefresh" => company_quotes_refresh(http, arg_strs(args, "symbols"), usize_arg("chunk"), arg_u64(args, "delay_ms")).await,
         "companiesRefresh" => companies_refresh(http, usize_arg("limit"), arg_strs(args, "symbols"), arg_bool(args, "eod"), arg_u64(args, "delay_ms")).await,
         "dailyPricesRefresh" => daily_prices_refresh(http, usize_arg("limit")).await,
@@ -2050,6 +2242,7 @@ const MONDAY: &[u32] = &[1];
 /// convex/crons.ts, UTC. marketRefresh (every 5 minutes) and dividendsRefresh are left out as the worker left them out.
 const JOBS: &[Job] = &[
     Job { name: "prices from company pages (after close)", func: "companyQuotesRefresh", sched: Sched::At { hour: 11, minute: 0, days: WEEKDAYS }, args: "{}", psx: true },
+    Job { name: "prices every 10 minutes (screener)", func: "screenerQuotes", sched: Sched::Every(10), args: "{}", psx: true },
     Job { name: "prices from company pages (catch-up)", func: "companyQuotesCatchUp", sched: Sched::Every(15), args: r#"{"limit":60}"#, psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
     Job { name: "market summary history rebuild", func: "marketSummaryCatchUp", sched: Sched::Every(20), args: r#"{"days":2200,"max":150}"#, psx: true },
@@ -2068,6 +2261,7 @@ const JOBS: &[Job] = &[
 /// One-time jobs the worker ran on the first tick whose freshness row was missing.
 const ONCE: &[(&str, &str, &str)] = &[
     ("sectors", "sectorsRefresh", "{}"),
+    ("dividends_from_announcements", "dividendsFromAnnouncements", "{}"),
     ("kse100_members", "kse100Refresh", "{}"),
     ("kmi_members", "kmiRefresh", "{}"),
     ("small_index_members", "smallIndexMembersRefresh", "{}"),
@@ -2440,5 +2634,31 @@ mod catch_up_tests {
         let companies = vec![c("NEW", true), c("OLD", true), c("OLDER", true), c("NOW", true), c("RGHT", false)];
         let days: HashMap<String, String> = [("OLD", "2026-12-10"), ("OLDER", "2026-12-08"), ("NOW", "2026-12-11")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
         assert_eq!(quotes_behind("2026-12-11", &companies, &days), vec!["OLDER", "OLD", "NEW"]);
+    }
+}
+
+#[cfg(test)]
+mod face_value_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dividends_follow_the_face_value() {
+        assert_eq!(dps_from_percent(262.5, 2.0), 5.25);
+        assert_eq!(dps_from_percent(262.5, 10.0), 26.25);
+        store::put("companies", vec![json!({"symbol": "ZZFV", "name": "Test", "par_value": 10.0})]).await;
+        push_dividends(&[json!({"symbol": "ZZFV", "announced_date": "2026-08-04", "dps": 26.25, "percent": 262.5, "raw": "262.5% (F) (D)", "dividend_type": "cash"})]).await;
+        let dps = |s: &str| store::all("dividends").iter().find(|d| fstr(d, "symbol") == Some(s)).and_then(|d| fnum(d, "dps"));
+        assert_eq!(dps("ZZFV"), Some(26.25));
+        assert_eq!(apply_face_value("ZZFV", Some(2.0)).await, 1);
+        assert_eq!(dps("ZZFV"), Some(5.25));
+        assert_eq!(par_value("ZZFV"), 2.0);
+        // A new announcement for the same company is stored at its real face value.
+        push_dividends(&[json!({"symbol": "ZZFV", "announced_date": "2026-09-01", "dps": 10.0, "percent": 100.0, "raw": "100% (i) (D)", "dividend_type": "cash"})]).await;
+        assert!(store::all("dividends").iter().any(|d| fstr(d, "symbol") == Some("ZZFV") && fnum(d, "dps") == Some(2.0)));
+        assert_eq!(apply_face_value("ZZFV", Some(2.0)).await, 0, "nothing left to change");
+        // A row stored without an amount because PSX left out the % sign is repaired.
+        store::put("dividends", vec![json!({"symbol": "ZZFV", "ann_key": "x|80(ii) (D)", "announced_date": "2026-08-06", "dps": null, "percent": null, "raw": "80(ii) (D)"})]).await;
+        assert_eq!(apply_face_value("ZZFV", None).await, 1);
+        assert!(store::all("dividends").iter().any(|d| fstr(d, "raw") == Some("80(ii) (D)") && fnum(d, "dps") == Some(1.6)));
     }
 }
