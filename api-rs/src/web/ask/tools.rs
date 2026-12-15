@@ -39,6 +39,8 @@ pub(super) fn new_links(text: &str) -> String {
 pub(super) async fn model_tools(_app: &App, wallet: bool) -> Vec<Value> {
     let defs = crate::tools::definitions();
     let mut list = to_model_tools(defs, wallet);
+    // Pakistan Stock Exchange market data, the same tools psxlens.com serves (reads only).
+    list.extend(to_model_tools(crate::psx::edge::ask_tools(), false));
     list.push(plan::tool_def());
     list.push(charts::tool_def());
     list

@@ -36,4 +36,4 @@ use {agent::*, config::*, events::*, labels::*, limits::*, models::*, prompt::*,
 
 pub use http::{chat, chat_delete, chats, send, share, share_state, shared_data, sign_steps};
 pub use models::models;
-pub use page::{page, shared_page};
+pub use page::{markup, page, script, shared_page};

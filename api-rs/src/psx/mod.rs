@@ -19,6 +19,7 @@ pub mod api_stocks;
 pub mod ingest;
 pub mod web;
 pub mod edge;
+pub mod widget;
 
 use axum::{extract::Request, response::Response, Router};
 
@@ -26,6 +27,7 @@ use axum::{extract::Request, response::Response, Router};
 pub fn data_routes(app: &crate::App) -> Router<crate::App> {
     api_market::routes()
         .merge(api_stocks::routes())
+        .merge(widget::routes())
         // Public market and stock answers are shared through one cache (edgecache.rs), inside the rate limit.
         .layer(axum::middleware::from_fn(crate::edgecache::api))
         .merge(accounts::routes())

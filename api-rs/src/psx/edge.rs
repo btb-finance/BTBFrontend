@@ -314,6 +314,32 @@ pub fn tool_definitions() -> Vec<Value> {
     TOOLS.clone()
 }
 
+/// The PSX tools the Ask chat may use: market data reads only. Anything that needs an account key or changes data is left out.
+pub fn ask_tools() -> Vec<Value> {
+    TOOLS.iter().filter(|t| is_ask_tool(t["name"].as_str().unwrap_or(""))).cloned().collect()
+}
+
+/// True when `name` is a read-only PSX tool Ask may call.
+pub fn is_ask_tool(name: &str) -> bool {
+    TOOLS.iter().any(|t| {
+        t["name"] == name
+            && t["inputSchema"]["properties"].get("api_key").is_none()
+            && tool_target(name, &json!({})).is_some_and(|(m, _)| m == "GET")
+    })
+}
+
+/// Runs one read-only PSX tool for Ask over loopback, with no account attached.
+pub async fn run_for_ask(http: &reqwest::Client, name: &str, args: &Value) -> Result<Value, String> {
+    if !is_ask_tool(name) {
+        return Err(format!("unknown tool {name}"));
+    }
+    let (ok, text) = call_tool(http, name, args, None, false).await?;
+    if !ok {
+        return Err(text.chars().take(300).collect());
+    }
+    Ok(serde_json::from_str(&text).unwrap_or(Value::String(text)))
+}
+
 /// True when `name` is one of the PSX MCP tools.
 pub fn has_tool(name: &str) -> bool {
     TOOLS.iter().any(|t| t["name"] == name)
@@ -380,6 +406,11 @@ pub fn tool_target(name: &str, a: &Value) -> Option<(&'static str, String)> {
         "screen_stocks" => ("GET", with_query("/v1/screener".into(), query(a, None))),
         "get_quote" => ("GET", format!("/v1/quotes/{}", sym())),
         "get_dividends" => ("GET", format!("/v1/dividends/{}", sym())),
+        "widget_market" => ("GET", "/v1/widget/market".to_string()),
+        "widget_watchlist" => ("GET", with_query("/v1/widget/watchlist".into(), query(a, Some(&["symbols"])))),
+        "widget_dividends" => ("GET", with_query("/v1/widget/dividends".into(), query(a, Some(&["days"])))),
+        "get_ex_date_moves" => ("GET", format!("/v1/ex-moves/{}", sym())),
+        "estimate_dividend_income" => ("GET", with_query("/v1/calc/dividend-income".into(), query(a, Some(&["symbol", "amount", "shares"])))),
         "get_announcements" => ("GET", format!("/v1/announcements/{}", sym())),
         "get_financials" => ("GET", format!("/v1/financials/{}", sym())),
         "get_price_history" => ("GET", with_query(format!("/v1/prices/{}", sym()), query(a, Some(&["limit", "date_from", "date_to"])))),
@@ -647,6 +678,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ask_gets_market_reads_only() {
+        let names: Vec<String> = super::ask_tools().iter().map(|t| t["name"].as_str().unwrap_or("").to_string()).collect();
+        assert!(names.len() >= 18, "{names:?}");
+        for n in ["estimate_dividend_income", "get_market_board", "get_quote", "get_stock", "screen_stocks", "get_dividends", "search_symbols"] {
+            assert!(names.iter().any(|x| x == n), "missing {n}");
+        }
+        for n in ["record_trade", "delete_portfolio", "get_my_holdings", "create_portfolio_account", "list_portfolios"] {
+            assert!(!super::is_ask_tool(n), "{n} must not be offered to Ask");
+        }
+    }
+
+    #[test]
     fn window_counts_and_resets() {
         let l = Limiter::default();
         for i in 1..=3 {
@@ -694,7 +737,7 @@ mod tests {
         let r = mcp(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}), &http, None, false).await;
         assert_eq!(r["id"], 7);
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 33);
+        assert_eq!(tools.len(), 38);
         for t in tools {
             assert!(t["name"].is_string() && t["description"].is_string());
             assert_eq!(t["inputSchema"]["type"], "object");
@@ -702,7 +745,7 @@ mod tests {
         }
         let s = mcp(json!({"id": 1, "method": "tools/list"}), &http, None, true).await;
         let st = s["result"]["tools"].as_array().unwrap();
-        assert_eq!(st.len(), 32);
+        assert_eq!(st.len(), 37);
         assert!(st.iter().all(|t| t["inputSchema"]["properties"].get("api_key").is_none()));
     }
 

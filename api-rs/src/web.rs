@@ -27,6 +27,7 @@ mod pairs_page;
 mod lp_manage;
 mod earn_page;
 mod allocate_page;
+mod widgets_page;
 mod scan_page;
 mod overview_page;
 mod smartlps_page;
@@ -130,6 +131,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/smart-lps/data", get(smartlps_page::data))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
+        .route("/widgets", get(widgets_page::widgets))
         .route("/allocate", get(allocate_page::allocate))
         .route("/allocate/data", get(allocate_page::data))
         .route("/earn", get(earn_page::earn))
@@ -201,6 +203,9 @@ async fn api(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, S
 async fn api_uncounted(app: &App, tool: &str, args: Map<String, Value>) -> Result<Value, String> {
     if tools::has(tool) {
         return crate::run_tool(app, tool, &args).await.map_err(|e| e.0.trim_start_matches("Input validation error: ").to_string());
+    }
+    if crate::psx::edge::is_ask_tool(tool) {
+        return crate::psx::edge::run_for_ask(&app.http, tool, &Value::Object(args)).await;
     }
     Err(format!("unknown tool {tool}"))
 }
@@ -623,6 +628,8 @@ pre.code{padding-right:78px}
 .hm-jsonmeta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);font-family:"JetBrains Mono",monospace}
 .hm-jsonmeta b{color:var(--green);font-weight:600}
 .hm-telem{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:-44px}
+.hm-widget{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px;padding:18px 20px;border-radius:18px;background:var(--card);border:1px solid var(--line)}.hm-widget div{display:flex;flex-direction:column;gap:4px;min-width:0}.hm-widget b{font-size:17px}.hm-widget span{color:var(--soft);font-size:14.5px;line-height:1.5}.hm-widget .btn{flex:none}
+@media (max-width:640px){.hm-widget{flex-direction:column;align-items:flex-start}}
 .hm-tcard{background:linear-gradient(180deg,rgba(26,29,34,.7),rgba(19,21,25,.9));border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:4px}
 .hm-tcard b{font-family:"JetBrains Mono",monospace;font-size:28px;font-weight:700;color:var(--text);letter-spacing:-.02em}
 .hm-tcard span{font-size:13.5px;font-weight:600;color:var(--soft)}
@@ -1856,6 +1863,9 @@ async fn build_home(app: &App, base: &str) -> String {
 </section>"#,
         esc(&claude), esc(&base), terminal
     ));
+
+    // Claude widgets: the same data on a phone's Home Screen.
+    body.push_str(r#"<section class="hm-widget"><div><b>Put it on your Home Screen</b><span>Create your own phone widget with Claude: prices, the best yields, your wallet or your LP positions, kept up to date from BTB.</span></div><a class="btn go" href="/widgets">Make a widget</a></section>"#);
 
     // 2. Replace Your Entire Web3 Infra Stack
     body.push_str(r#"<section id="apps"><div class="hm-head"><h2>Use BTB data in your apps instead of running your own stack.</h2><p>Most teams pay for RPC nodes, wallet APIs, subgraphs, and compute servers before shipping a single screen. BTB gives you all of it from one endpoint.</p></div>

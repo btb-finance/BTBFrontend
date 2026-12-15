@@ -119,7 +119,7 @@ pub async fn screener(Query(q): Q) -> Response {
     let rv: &Value = res.as_deref().unwrap_or(&empty);
     let rows = rows_of(rv);
     let total = rv.at("total").f().unwrap_or(rows.len() as f64) as usize;
-    let mut b = String::from(r#"<section id="find" class="lx-wrap" style="padding-top:20px;display:flex;flex-direction:column;gap:16px;scroll-margin-top:72px"><div><h1 style="margin:0;font-size:24px;font-weight:700;color:var(--s-ink)">Stocks</h1><p class="lx-label" style="margin:4px 0 0;font-size:14px">Pick what you want; the list shows companies that fit all of it.</p></div>"#);
+    let mut b = String::from(r#"<section id="find" class="lx-wrap" style="padding-top:20px;display:flex;flex-direction:column;gap:16px;scroll-margin-top:72px"><h1 class="sr-only">Find PSX stocks</h1>"#);
     b.push_str(r#"<button type="button" data-psx-search class="lx-findbox"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search a company or symbol</button>"#);
     // filters: one sideways row
     b.push_str(r#"<div class="lx-scroll" role="group" aria-label="Filters">"#);
@@ -200,7 +200,7 @@ pub async fn screener(Query(q): Q) -> Response {
             btns.push_str(&format!(r#"<button type="button" data-pe-i="{i}" aria-pressed="{}" class="h-[34px] rounded-[10px] px-3 text-[12.5px] font-semibold transition-colors {}">{}</button>"#, i == 0, if i == 0 { "bg-accent text-white" } else { "bg-[#141d30] text-[#c5cce0] hover:text-white" }, esc(r.at("symbol").st())));
         }
         b.push_str(&format!(
-            r#"<section class="bg-navy text-white" data-pe-coins='{json}'><div class="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-6 sm:px-6 sm:py-10"><span class="text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#aeb9ff]">P/E, made simple</span><h2 class="display max-w-[760px] text-[19px] sm:text-[24px]">How many rupees do you pay for each rupee of profit?</h2><p class="max-w-[760px] text-[14px] leading-relaxed text-[#c5cce0] sm:text-[13px]">P/E is the share price divided by profit per share over the last 12 months. Lower means you pay less for the same profit, but a low number can also mean investors expect profits to fall.</p><div class="flex flex-wrap gap-2">{btns}</div><div aria-live="polite" class="flex flex-col gap-4 rounded-card border border-[#26324d] bg-[#141d30] p-5 sm:p-7"><p class="text-[14px] font-bold leading-snug sm:text-[16px]" data-pe-text></p><div class="flex flex-wrap gap-1.5" data-pe-coins-row role="img"></div><span class="text-[13px] leading-relaxed text-[#c5cce0]" data-pe-years></span></div></div></section>"#,
+            r#"<section class="lx-feat bg-navy text-white" data-pe-coins='{json}'><div class="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-6 sm:px-6 sm:py-10"><span class="text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#aeb9ff]">P/E, made simple</span><h2 class="display max-w-[760px] text-[19px] sm:text-[24px]">How many rupees do you pay for each rupee of profit?</h2><p class="max-w-[760px] text-[14px] leading-relaxed text-[#c5cce0] sm:text-[13px]">P/E is the share price divided by profit per share over the last 12 months. Lower means you pay less for the same profit, but a low number can also mean investors expect profits to fall.</p><div class="flex flex-wrap gap-2">{btns}</div><div aria-live="polite" class="flex flex-col gap-4 rounded-card border border-[#26324d] bg-[#141d30] p-5 sm:p-7"><p class="text-[14px] font-bold leading-snug sm:text-[16px]" data-pe-text></p><div class="flex flex-wrap gap-1.5" data-pe-coins-row role="img"></div><span class="text-[13px] leading-relaxed text-[#c5cce0]" data-pe-years></span></div></div></section>"#,
             json = esc(&Value::Array(pes).to_string())
         ));
     }
@@ -818,7 +818,9 @@ fn dividend_story(example: Option<&Value>, just_ex: &[Value], open_count: f64, r
         let data: Vec<Value> = steps.iter().map(|(_, _, a, b)| serde_json::json!([a, b])).collect();
         s.push_str(&format!(r#"</ol><div aria-live="polite" class="rounded-card p-5 bg-up/10" data-step-panel data-steps='{}'><p class="text-[14px] font-extrabold text-ink">{}</p><p class="mt-1 text-[14px] leading-relaxed text-ink3">{}</p></div></section>"#, esc(&Value::Array(data).to_string()), esc(&steps[1].2), esc(&steps[1].3)));
     }
-    s.push_str(r#"<section class="grid grid-cols-1 gap-4 lg:grid-cols-2"><div class="flex flex-col gap-2 rounded-card border border-[#f3d9b1] bg-[#fff4e6] p-5 text-[#6b3a00]">"#);
+    // Two columns only when there is a second card; a lone notice spans the row.
+    s.push_str(if just_ex.is_empty() { r#"<section class="grid grid-cols-1 gap-4">"# } else { r#"<section class="grid grid-cols-1 gap-4 lg:grid-cols-2">"# });
+    s.push_str(r#"<div class="flex flex-col gap-2 rounded-card border border-[#f3d9b1] bg-[#fff4e6] p-5 text-[#6b3a00]">"#);
     s.push_str(&format!(
         r#"<strong class="text-[14px] font-extrabold">{}</strong><p class="text-[13px] leading-relaxed">{}</p><p class="text-[12.5px]">Tip: the company's own PSX filings still arrive. Look for "book closure" or "dividend" on its page.</p></div>"#,
         if open_count > 0.0 { format!("{open_count:.0} announced payout{} still open to buyers.", if open_count == 1.0 { "" } else { "s" }) } else { "Coming up: we can't see them right now.".into() },
@@ -846,14 +848,23 @@ fn dividend_story(example: Option<&Value>, just_ex: &[Value], open_count: f64, r
     }
     s.push_str("</section>");
     if !payers.is_empty() {
-        let pj: Vec<Value> = payers.iter().take(8).map(|p| serde_json::json!({"symbol": p.at("symbol"), "name": p.at("name"), "yield": p.at("dividend_yield"), "price": p.at("price"), "dps": p.at("trailing_12m_dps")})).collect();
-        let mut btns = String::new();
-        for (i, p) in payers.iter().take(8).enumerate() {
-            btns.push_str(&format!(r#"<button type="button" data-pick="{i}" aria-pressed="{}" class="h-[34px] rounded-[10px] px-3 text-[12.5px] font-semibold transition-colors {}">{}</button>"#, i == 0, if i == 0 { "bg-accent text-white" } else { "bg-[#141d30] text-[#c5cce0] hover:text-white" }, esc(p.at("symbol").st())));
+        // The dividend calculator: any listed company and any amount; the numbers come from /api/calc/dividend-income.
+        let first = payers.iter().find(|p| p.at("dividend_yield").f().is_some_and(|y| y > 0.0 && y <= 15.0)).unwrap_or(&payers[0]).at("symbol").st().to_string();
+        let mut picks = String::new();
+        for p in payers.iter().take(8) {
+            let sym = p.at("symbol").st();
+            picks.push_str(&format!(r#"<button type="button" class="lx-pick" data-calc-sym="{0}" aria-pressed="{1}">{0}</button>"#, esc(sym), sym == first));
         }
+        let amts: String = [("50,000", 50_000), ("1 lakh", 100_000), ("5 lakh", 500_000), ("10 lakh", 1_000_000)]
+            .iter()
+            .map(|(l, v)| format!(r#"<button type="button" class="lx-pick" data-calc-amt="{v}" aria-pressed="{}">Rs {l}</button>"#, *v == 100_000))
+            .collect();
         s.push_str(&format!(
-            r#"<section class="flex flex-col gap-4 rounded-hero bg-navy p-5 text-white sm:p-8" data-div-calc='{}'><span class="text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#aeb9ff]">Calculator</span><h2 class="display text-[18px] sm:text-[20px]">How much would I have been paid?</h2><div class="flex flex-col gap-2"><span class="text-[13px] font-bold text-[#c5cce0]">1. Pick a company</span><div class="flex flex-wrap gap-1.5">{btns}</div></div><div class="flex flex-col gap-2"><label for="div-shares" class="text-[13px] font-bold text-[#c5cce0]">2. How many shares?</label><div class="flex flex-wrap items-center gap-1 sm:gap-1.5"><button type="button" data-shares-delta="-1" aria-label="Fewer shares" class="h-[34px] w-[34px] rounded-[10px] bg-[#141d30] text-[15px] font-bold">&minus;</button><input id="div-shares" inputmode="numeric" value="100" class="tnum h-[34px] w-[64px] sm:w-[96px] rounded-[10px] border border-[#3a4766] bg-[#141d30] px-2 text-center text-[13px] font-bold text-white"><button type="button" data-shares-delta="1" aria-label="More shares" class="h-[34px] w-[34px] rounded-[10px] bg-[#141d30] text-[15px] font-bold">+</button><button type="button" data-shares-set="100" class="h-[34px] rounded-[10px] px-2 text-[12.5px] font-semibold sm:px-3 bg-[#141d30] text-[#c5cce0] hover:text-white">100</button><button type="button" data-shares-set="500" class="h-[34px] rounded-[10px] px-2 text-[12.5px] font-semibold sm:px-3 bg-[#141d30] text-[#c5cce0] hover:text-white">500</button><button type="button" data-shares-set="1000" class="h-[34px] rounded-[10px] px-2 text-[12.5px] font-semibold sm:px-3 bg-[#141d30] text-[#c5cce0] hover:text-white">1,000</button></div></div><div aria-live="polite" class="flex flex-col gap-3 rounded-card border border-[#26324d] bg-[#141d30] p-5"><p class="text-[14px] text-[#c5cce0]" data-calc-intro></p><p class="tnum text-[24px] font-extrabold leading-none text-[#7fe0b8]" data-calc-cash></p><p class="text-[13px] text-[#c5cce0]">in dividends over the last year.</p><div class="grid grid-cols-3 gap-3 border-t border-[#26324d] pt-3 text-[12.5px]"><span><span class="block text-[#8e99b4]">Those shares cost today</span><strong class="tnum text-[13px]" data-calc-cost></strong></span><span><span class="block text-[#8e99b4]">Paid per share last year</span><strong class="tnum text-[13px]" data-calc-dps></strong></span><span><span class="block text-[#8e99b4]">A yearly return of</span><strong class="tnum text-[13px]" data-calc-yield></strong></span></div></div><p class="text-[12.5px] text-[#8e99b4]">Based on what was paid in the past. Companies can raise, cut or skip dividends. Before tax. Not advice.</p></section>"#,
-            esc(&Value::Array(pj).to_string())
+            r#"<section class="lx-card lx-calc" data-div-calc data-first="{first}"><span class="lx-eyebrow">Dividend calculator</span><h2>How much would my money pay in a year?</h2>
+<div class="lx-calc-in"><label class="lx-calc-f"><span>Amount to invest</span><span class="lx-calc-box"><b>Rs</b><input id="calc-amt" inputmode="numeric" autocomplete="off" value="100,000" aria-label="Amount to invest in rupees"></span></label><div class="lx-chips">{amts}</div>
+<div class="lx-calc-f"><span>Company</span><button type="button" class="lx-calc-box lx-calc-co" data-calc-find aria-label="Change company, search any listed company"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><b data-calc-cur>{first}</b><span class="lx-label">Search any company</span></button></div><div class="lx-chips"><span class="lx-label">Top payers:</span>{picks}</div></div>
+<div class="lx-calc-out" data-calc-out aria-live="polite"><p class="lx-label">Working it out...</p></div></section>"#,
+            first = esc(&first)
         ));
     }
     s.push_str("</div>");
@@ -1217,7 +1228,7 @@ fn duel_view(d: &Value, quotes: &HashMap<String, (Option<f64>, Option<f64>)>) ->
     let eps = d.at("eps_by_year").rows();
     if !eps.is_empty() {
         let epsmax = eps.iter().flat_map(|e| [e.at("a").f().unwrap_or(0.0).abs(), e.at("b").f().unwrap_or(0.0).abs()]).fold(0.01, f64::max);
-        s.push_str(&format!(r#"<div class="flex flex-col gap-4 rounded-card bg-navy p-5 text-white sm:p-7"><span class="text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#aeb9ff]">Profit per share, by year</span><div class="grid h-[180px] items-end gap-3" style="grid-template-columns:repeat({n}, minmax(0, 1fr))">"#, n = eps.len()));
+        s.push_str(&format!(r#"<div class="lx-feat flex flex-col gap-4 rounded-card bg-navy p-5 text-white sm:p-7"><span class="text-[12px] font-extrabold uppercase tracking-[0.06em] text-[#aeb9ff]">Profit per share, by year</span><div class="grid h-[180px] items-end gap-3" style="grid-template-columns:repeat({n}, minmax(0, 1fr))">"#, n = eps.len()));
         for e in eps {
             s.push_str(r#"<div class="flex h-full items-end gap-1">"#);
             for (v, c) in [(e.at("a").f(), "bg-[#8b9bff]"), (e.at("b").f(), "bg-[#4fd1a1]")] {

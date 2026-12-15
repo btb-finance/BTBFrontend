@@ -27,6 +27,16 @@ fn svg(d: &str) -> String {
 pub async fn page(State(_app): State<App>) -> Response {
     let mut pg = Page::new("Ask", "ask", None);
     pg.extra_js = Some(js());
+    ok(pg.render(&markup(false)), "public, max-age=60")
+}
+
+/// The Ask script, for psxlens.com to serve the same chat.
+pub fn script() -> &'static str {
+    js()
+}
+
+/// The Ask markup. `psx` is the psxlens.com version: PSX suggestions and wording, no wallet chip.
+pub fn markup(psx: bool) -> String {
     let sug = |icon: &str, title: &str, sub: &str, q: &str| {
         format!(r#"<button type="button" data-q="{}">{}<span><b>{}</b><small>{}</small></span></button>"#, esc(q), svg(icon), esc(title), esc(sub))
     };
@@ -36,6 +46,16 @@ pub async fn page(State(_app): State<App>) -> Response {
         sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "My positions", "What my LPs & loans earn", "What do my positions earn?"),
         sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Swap or earn", "Best USDC route & yield", "Where can I earn the most on USDC?"),
     ].join("");
+    let suggestions = if psx {
+        [
+            sug(r#"<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>"#, "Today's market", "Why the KSE-100 moved", "How did the PSX do today and why?"),
+            sug(r#"<path d="M12 3v18M17 7H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>"#, "Dividend shares", "Steady payers, explained", "Which PSX companies pay steady dividends?"),
+            sug(r#"<path d="M4 7h16M4 12h16M4 17h10"/>"#, "Compare banks", "MEBL, HBL and UBL side by side", "Compare MEBL, HBL and UBL on dividends and P/E"),
+            sug(r#"<circle cx="12" cy="12" r="9"/><path d="M12 8v4l3 2"/>"#, "New to the PSX", "How to start investing", "I am new. How do I start investing in the PSX?"),
+        ].join("")
+    } else {
+        suggestions
+    };
     let mic20 = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#).replace(r#"width="18" height="18""#, r#"width="22" height="22""#);
     let send = svg(r#"<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>"#);
     let mic = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#);
@@ -63,7 +83,13 @@ pub async fn page(State(_app): State<App>) -> Response {
         svg(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#),
         svg(r#"<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>"#),
     );
-    ok(pg.render(&body), "public, max-age=60")
+    if psx {
+        body.replace("<h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p>", "<h1>Ask about the PSX</h1><p>Prices, dividends, companies and the market, with live PSX Lens data.</p>")
+            .replace(r#"placeholder="Ask about pools, swaps, tokens""#, r#"placeholder="Ask about a stock, dividends, the market""#)
+            .replace(r#"class="chip on" id="chip-wallet" aria-pressed="true""#, r#"class="chip" id="chip-wallet" aria-pressed="false" hidden"#)
+    } else {
+        body
+    }
 }
 
 const SHARED_JS: [&str; 8] = [

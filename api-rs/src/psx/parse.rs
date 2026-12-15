@@ -155,8 +155,12 @@ pub fn parse_indices(html: &str) -> Vec<ParsedIndex> {
             if id.is_empty() {
                 return None;
             }
-            let pct = num(&clean(&m[5]).replace(['(', ')'], ""));
-            Some(ParsedIndex { id, value: num(&clean(&m[2])), change: num(&clean(&m[4])), change_pct: pct.map(|p| p / 100.0) })
+            // PSX writes "471.27" and "(0.28%)" and shows the direction only as a class (change__text--pos / --neg).
+            let sign = if m[3].contains("neg") { -1.0 } else { 1.0 };
+            let signed = |t: &str| num(t.trim_start_matches(['+', '-'])).map(|v| v * sign);
+            let pct = signed(&clean(&m[5]).replace(['(', ')', '%', ' '], ""));
+            // change_pct in percent (0.28 for 0.28%), as the board and every page read index changes.
+            Some(ParsedIndex { id, value: num(&clean(&m[2])), change: signed(&clean(&m[4])), change_pct: pct })
         })
         .collect()
 }

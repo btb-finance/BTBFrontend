@@ -725,7 +725,7 @@ pub async fn upsert_company(a: &Value) -> Value {
         "instrument_kind": kind,
         "eligible": eligible,
         "shares_outstanding": k("shares_outstanding"), "free_float": k("free_float"),
-        "paid_up_capital": k("paid_up_capital"), "par_value": k("par_value"),
+        "paid_up_capital": k("paid_up_capital"), "par_value": k("par_value"), "face_value_checked_at": k("face_value_checked_at"),
         "description": k("description"), "website": k("website"), "address": k("address"),
         "auditor": k("auditor"), "registrar": k("registrar"), "fiscal_year_end": k("fiscal_year_end"),
         "source": "psx",
@@ -1267,6 +1267,39 @@ fn quotes_behind(session: &str, companies: &[std::sync::Arc<Value>], quote_day: 
     out.into_iter().map(|(_, _, s)| s).collect()
 }
 
+/// Face values checked against each company's PSX page. PSX states cash dividends as a percent of face value, and most
+/// shares are Rs 10, but not all (UBL Rs 5, LUCK Rs 2, HUMNL Rs 1): the seed data held 10 for all of them, so their
+/// dividends read 2 to 10 times too high. Reads a batch of company pages (dividend payers first), stores each face value,
+/// recomputes that company's dividends and marks it checked. Does nothing once every company is checked, so after that it
+/// only picks up new listings.
+pub async fn face_value_sweep(http: &reqwest::Client, limit: Option<usize>) -> Value {
+    let payers: HashSet<String> = store::all("dividends").iter().filter_map(|d| fstr(d, "symbol").map(|s| s.to_uppercase())).collect();
+    let mut missing: Vec<String> = store::all("companies").iter().filter(|c| fstr(c, "face_value_checked_at").is_none()).filter_map(|c| fstr(c, "symbol").map(String::from)).collect();
+    missing.sort_by_key(|s| (!payers.contains(&s.to_uppercase()), s.clone()));
+    let total = missing.len();
+    let (mut read, mut repaired, mut failed) = (0usize, 0usize, 0usize);
+    for (i, sym) in missing.iter().take(limit.unwrap_or(120).clamp(1, 500)).enumerate() {
+        if i > 0 {
+            sleep_ms(1000).await;
+        }
+        crate::watchdog::note(format!("faceValueSweep {sym}"));
+        match get_text(http, &format!("/company/{sym}")).await {
+            Ok(html) => {
+                let parsed = parse::parse_company(sym, &html);
+                read += 1;
+                if parsed.face_value.is_some() {
+                    repaired += apply_face_value(sym, parsed.face_value).await;
+                    upsert_company(&json!({"symbol": sym, "face_value_checked_at": now_iso(), "retrieved_at": now_iso()})).await;
+                } else {
+                    failed += 1;
+                }
+            }
+            Err(_) => failed += 1,
+        }
+    }
+    json!({"missing": total, "read": read, "dividend_rows_repaired": repaired, "failed": failed})
+}
+
 /// Symbols tried by the catch-up recently: a suspended share never gets a newer price, and must not hold the queue.
 static QUOTE_TRIED: LazyLock<Mutex<HashMap<String, Instant>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -1302,9 +1335,9 @@ pub async fn company_quotes_catch_up(http: &reqwest::Client, limit: Option<usize
 pub async fn screener_quotes_refresh(http: &reqwest::Client, force: bool) -> Value {
     let now = calendar::pkt_now();
     let today = now.format("%Y-%m-%d").to_string();
-    let minutes = now.hour() * 60 + now.minute();
-    // 09:30 open to 16:45: covers Friday's later close and one reading after the closing print.
-    if !force && (!calendar::is_trading_day(&today) || !(9 * 60 + 30..16 * 60 + 45).contains(&minutes)) {
+    // Only while a session is on (Friday has two), plus one reading up to 15 minutes after each close: no PSX calls at
+    // night, at weekends, on holidays or in Friday's prayer break.
+    if !force && !calendar::in_session(now, 15) {
         return json!({"skipped": "market closed"});
     }
     let html = match get_text(http, "/screener").await {
@@ -1364,7 +1397,18 @@ pub async fn screener_quotes_refresh(http: &reqwest::Client, force: bool) -> Val
         refresh_screener_prices(chunk).await;
     }
     set_freshness("quotes", "delayed", Some(&stamp), Some(&stamp)).await;
-    json!({"stored": stored, "rejected": rejected, "rows": rows.len(), "at": stamp})
+    // Index levels during the session: the old /market-watch job read them after its feed, and that feed answers 404 now,
+    // so KSE-100 stood at the last close all day. PSX's home page still carries the index bar.
+    let mut indices = 0;
+    if let Ok(h) = get_text(http, "/").await {
+        let ts = now_iso();
+        let rows: Vec<Value> = parse::parse_indices(&h).into_iter().filter(|ix| ix.value.is_some()).map(|ix| json!({"index_id": ix.id, "name": ix.id, "ts": ts, "value": n(ix.value), "change": n(ix.change), "change_pct": n(ix.change_pct)})).collect();
+        indices = rows.len();
+        if !rows.is_empty() {
+            push_index_quotes(&rows).await;
+        }
+    }
+    json!({"stored": stored, "rejected": rejected, "rows": rows.len(), "indices": indices, "at": stamp})
 }
 
 pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, chunk: Option<usize>, delay_ms: Option<u64>) -> Value {
@@ -1395,7 +1439,8 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
             }
         };
         // Every company page carries PSX's index bar (KSE100, KMI30, ...); take the levels from the first page of each chunk.
-        if idx % chunk == 0 {
+        // Not before the open: PSX then shows the last close with a zero change, which would read as "closed unchanged".
+        if idx % chunk == 0 && calendar::in_session(calendar::pkt_now(), 90) {
             let ts = now_iso();
             let rows: Vec<Value> = parse::parse_indices(&html).into_iter().filter(|ix| ix.value.is_some()).map(|ix| json!({"index_id": ix.id, "name": ix.id, "ts": ts, "value": n(ix.value), "change": n(ix.change), "change_pct": n(ix.change_pct)})).collect();
             if !rows.is_empty() {
@@ -2183,6 +2228,7 @@ pub async fn news_refresh(http: &reqwest::Client) -> Value {
 pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result<Value, String> {
     let usize_arg = |k: &str| arg_u64(args, k).map(|x| x as usize);
     let out = match name {
+        "faceValueSweep" => face_value_sweep(http, usize_arg("limit")).await,
         "companyQuotesCatchUp" => company_quotes_catch_up(http, usize_arg("limit")).await,
         "screenerQuotes" => screener_quotes_refresh(http, arg_bool(args, "force")).await,
         "dividendsFromAnnouncements" => dividends_from_stored_announcements().await,
@@ -2249,6 +2295,7 @@ const MONDAY: &[u32] = &[1];
 const JOBS: &[Job] = &[
     Job { name: "prices from company pages (after close)", func: "companyQuotesRefresh", sched: Sched::At { hour: 11, minute: 0, days: WEEKDAYS }, args: "{}", psx: true },
     Job { name: "prices every 10 minutes (screener)", func: "screenerQuotes", sched: Sched::Every(10), args: "{}", psx: true },
+    Job { name: "face values (dividends at the right face value)", func: "faceValueSweep", sched: Sched::Every(30), args: r#"{"limit":120}"#, psx: true },
     Job { name: "prices from company pages (catch-up)", func: "companyQuotesCatchUp", sched: Sched::Every(15), args: r#"{"limit":60}"#, psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
     Job { name: "market summary history rebuild", func: "marketSummaryCatchUp", sched: Sched::Every(20), args: r#"{"days":2200,"max":150}"#, psx: true },
@@ -2646,6 +2693,16 @@ mod catch_up_tests {
 #[cfg(test)]
 mod face_value_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn checked_mark_survives_upsert() {
+        upsert_company(&json!({"symbol": "ZZFC", "name": "Test", "par_value": 10.0})).await;
+        upsert_company(&json!({"symbol": "ZZFC", "face_value_checked_at": "2026-12-15T00:00:00Z"})).await;
+        upsert_company(&json!({"symbol": "ZZFC", "name": "Test again"})).await;
+        let c = store::get("companies", "ZZFC").unwrap();
+        assert_eq!(fstr(&c, "face_value_checked_at"), Some("2026-12-15T00:00:00Z"));
+        assert_eq!(fnum(&c, "par_value"), Some(10.0));
+    }
 
     #[tokio::test]
     async fn dividends_follow_the_face_value() {

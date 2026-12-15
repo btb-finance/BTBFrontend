@@ -3,7 +3,7 @@
 
 use super::*;
 
-pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: Option<String>, wanted: String, plan_first: bool, tx: tokio::sync::mpsc::UnboundedSender<Ev>) {
+pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: Option<String>, wanted: String, plan_first: bool, psx: bool, tx: tokio::sync::mpsc::UnboundedSender<Ev>) {
     let Some(key) = crate::keys::get("OPENROUTER_API_KEY") else {
         let _ = tx.send(Ev::Fail("The agent is not configured on this server yet.".into()));
         return;
@@ -19,7 +19,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     order.extend(list.iter().map(|m| m.id.clone()).filter(|id| *id != wanted).take(8));
     let tools = model_tools(&app, wallet.is_some()).await;
     let offered: std::collections::HashSet<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
-    let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, order.first().map(|m| m.as_str()).unwrap_or("an AI model")) })];
+    let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, psx, order.first().map(|m| m.as_str()).unwrap_or("an AI model")) })];
     messages.extend(history);
     messages.push(json!({ "role": "user", "content": message }));
 
@@ -52,7 +52,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             if left() < 10 {
                 break 'rounds;
             }
-            messages[0] = json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, model) });
+            messages[0] = json!({ "role": "system", "content": system_prompt(wallet.as_deref(), plan_first, psx, model) });
             match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(10, 40) as u64).await {
                 Ok(m) => {
                     let has_calls = m["tool_calls"].as_array().is_some_and(|a| !a.is_empty());

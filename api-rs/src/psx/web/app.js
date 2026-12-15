@@ -240,26 +240,45 @@
   }
   var dc = $("[data-div-calc]");
   if (dc) {
-    var pay = JSON.parse(dc.getAttribute("data-div-calc") || "[]"), cur = 0, inp = $("#div-shares", dc);
-    var rs = function (v) { return v == null ? "" : "Rs " + Math.round(v).toLocaleString("en-US"); };
-    var calc = function () {
-      var p = pay[cur], n = Math.max(0, Math.min(1e7, parseInt((inp.value || "").replace(/\D/g, ""), 10) || 0));
-      $("[data-calc-intro]", dc).textContent = "With " + n.toLocaleString("en-US") + " shares of " + (p.name || p.symbol) + ", you would have received";
-      $("[data-calc-cash]", dc).textContent = p.dps != null ? rs(p.dps * n) : "";
-      $("[data-calc-cost]", dc).textContent = p.price != null ? rs(p.price * n) : "";
-      $("[data-calc-dps]", dc).textContent = p.dps != null ? "Rs " + Number(p.dps).toFixed(2) : "";
-      $("[data-calc-yield]", dc).textContent = p.yield != null ? Number(p.yield).toFixed(1) + "%" : "";
-      $$("[data-pick]", dc).forEach(function (b) { var on = +b.getAttribute("data-pick") === cur; b.setAttribute("aria-pressed", on); b.className = "h-[34px] rounded-[10px] px-3 text-[12.5px] font-semibold transition-colors " + (on ? "bg-accent text-white" : "bg-[#141d30] text-[#c5cce0] hover:text-white"); });
+    var amt = $("#calc-amt", dc), cur = dc.getAttribute("data-first") || "", out = $("[data-calc-out]", dc), seq = 0, timer;
+    var rs = function (v) { return "Rs " + Math.round(v).toLocaleString("en-US"); };
+    var esc2 = function (t) { return String(t == null ? "" : t).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+    var num = function () { return parseInt((amt.value || "").replace(/[^0-9]/g, ""), 10) || 0; };
+    var setSym = function (s) { cur = s; $("[data-calc-cur]", dc).textContent = s; };
+    var stat = function (k, v, sub) { return '<div class="lx-calc-s"><span class="lx-label">' + k + '</span><b class="lx-num">' + v + "</b>" + (sub ? '<small class="lx-label">' + sub + "</small>" : "") + "</div>"; };
+    var show = function (d) {
+      if (!d || d.price == null) { out.innerHTML = '<p class="lx-label">' + esc2((d && (d.message || (d.error && d.error.message))) || "No price for that company yet. Try another symbol.") + "</p>"; return; }
+      var f = d.after_tax.filer, nf = d.after_tax.non_filer;
+      var head = d.shares > 0
+        ? '<p class="lx-calc-big"><b class="lx-num">' + rs(d.yearly_before_tax) + '</b> a year</p><p class="lx-calc-say">' + esc2(rs(d.amount || d.cost)) + " buys " + d.shares.toLocaleString("en-US") + " shares of " + esc2(d.name || d.symbol) + " at " + esc2("Rs " + d.price) + ". If it pays what it paid in the last 12 months (Rs " + d.dps_last_12m + " a share), that is about " + rs(d.yearly_before_tax) + " a year before tax.</p>"
+        : '<p class="lx-calc-say">That is not enough for one share of ' + esc2(d.name || d.symbol) + " at " + esc2("Rs " + d.price) + ".</p>";
+      out.innerHTML = head + '<div class="lx-calc-grid">' +
+        stat("A month, on average", rs(d.monthly_average_before_tax), "before tax") +
+        stat("After tax, filer", rs(f.yearly), f.tax_rate_pct + "% withheld") +
+        stat("After tax, non-filer", rs(nf.yearly), nf.tax_rate_pct + "% withheld") +
+        stat("Yield", Number(d.yield_pct).toFixed(1) + "%", "before tax") +
+        (d.yearly_at_5y_average != null ? stat("At its 5-year average", rs(d.yearly_at_5y_average), "Rs " + Number(d.dps_5y_average).toFixed(2) + " a share") : "") +
+        stat("Shares cost", rs(d.cost), d.left_over ? rs(d.left_over) + " left over" : "") +
+        '</div><p class="lx-calc-note">' + esc2(d.note) + ' <a href="/stocks/' + encodeURIComponent(d.symbol) + '/dividends">See its payout record</a></p>';
     };
+    var run = function () {
+      var s = cur, a = num();
+      $$("[data-calc-sym]", dc).forEach(function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-calc-sym") === s); });
+      $$("[data-calc-amt]", dc).forEach(function (b) { b.setAttribute("aria-pressed", +b.getAttribute("data-calc-amt") === a); });
+      if (!s || !a) { out.innerHTML = '<p class="lx-label">Type an amount and pick a company.</p>'; return; }
+      var my = ++seq;
+      fetch("/api/calc/dividend-income?symbol=" + encodeURIComponent(s) + "&amount=" + a).then(function (r) { return r.json(); }).then(function (j) { if (my === seq) show(j.data || j); }).catch(function () { if (my === seq) out.innerHTML = '<p class="lx-label">Could not work it out right now. Try again.</p>'; });
+    };
+    var later = function () { clearTimeout(timer); timer = setTimeout(run, 250); };
+    amt.addEventListener("input", function () { var n = num(); amt.value = n ? n.toLocaleString("en-US") : ""; later(); });
     dc.addEventListener("click", function (e) {
       var b = e.target.closest("button"); if (!b) return;
-      var n = parseInt(inp.value.replace(/\D/g, ""), 10) || 0;
-      if (b.hasAttribute("data-pick")) cur = +b.getAttribute("data-pick");
-      else if (b.hasAttribute("data-shares-set")) inp.value = b.getAttribute("data-shares-set");
-      else if (b.hasAttribute("data-shares-delta")) inp.value = b.getAttribute("data-shares-delta") === "1" ? n + (n >= 100 ? 50 : 10) : Math.max(10, n - (n > 100 ? 50 : 10));
-      calc();
+      if (b.hasAttribute("data-calc-find")) { loadIndex(); openPalette({ pages: false, placeholder: "Search any company for the calculator", onPick: function (s) { setSym(s); run(); } }); return; }
+      if (b.hasAttribute("data-calc-sym")) setSym(b.getAttribute("data-calc-sym"));
+      if (b.hasAttribute("data-calc-amt")) amt.value = (+b.getAttribute("data-calc-amt")).toLocaleString("en-US");
+      run();
     });
-    inp.addEventListener("input", calc); if (pay.length) calc();
+    run();
   }
 
   /* ---- compare: head-to-head tabs ---- */

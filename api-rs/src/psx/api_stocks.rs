@@ -751,14 +751,14 @@ fn build_board(limit: usize) -> R {
     let mut traded_today: HashSet<String> = HashSet::new();
     let mut session_value: HashMap<String, f64> = HashMap::new();
     let (mut advancing, mut declining, mut unchanged, mut untraded) = (0i64, 0i64, 0i64, 0i64);
-    let (mut volume, mut value, mut value_known) = (0.0f64, 0.0f64, 0i64);
+    let (mut volume, mut value, mut value_known, mut volume_known) = (0.0f64, 0.0f64, 0i64, 0i64);
     for q in &quotes {
         let c = num(q, "change").or_else(|| match (num(q, "price"), num(q, "ldcp")) {
             (Some(p), Some(l)) => Some(p - l),
             _ => None,
         });
         let sym = text(q, "symbol").unwrap_or("").to_string();
-        let today_q = session_of(q) == latest_session && num(q, "volume").unwrap_or(0.0) > 0.0;
+        let today_q = session_of(q) == latest_session && traded_in_session(num(q, "volume"), c);
         if today_q {
             traded_today.insert(sym.clone());
             let v = num(q, "value_traded").or_else(|| match (num(q, "price"), num(q, "volume")) {
@@ -780,7 +780,10 @@ fn build_board(limit: usize) -> R {
         } else {
             unchanged += 1;
         }
-        volume += num(q, "volume").unwrap_or(0.0);
+        if let Some(v) = num(q, "volume") {
+            volume += v;
+            volume_known += 1;
+        }
         if let Some(v) = num(q, "value_traded") {
             value += v;
             value_known += 1;
@@ -893,7 +896,7 @@ fn build_board(limit: usize) -> R {
             "session": latest_session,
             "quoted": quotes.len(),
             "traded": t_adv + t_dec + t_unch,
-            "volume": jnum(t_volume),
+            "volume": if volume_known > 0 || wrap.is_some() { jnum(t_volume) } else { Value::Null },
             "value": t_value,
             "value_symbols": value_known,
         },
@@ -2516,6 +2519,7 @@ pub fn tools_catalog() -> R {
         t("get_company", "GET", "/v1/companies/{symbol}", "company:read"),
         t("get_company_financials", "GET", "/v1/financials/{symbol}", "company:read"),
         t("get_company_dividends", "GET", "/v1/dividends/{symbol}", "company:read"),
+        t("estimate_dividend_income", "GET", "/v1/calc/dividend-income?symbol=&amount=", "company:read"),
         t("get_company_announcements", "GET", "/v1/announcements/{symbol}", "company:read"),
         t("get_sector", "GET", "/v1/sectors/{id}", "market:read"),
         t("get_sector_peers", "GET", "/v1/sectors/{id}/peers", "market:read"),
@@ -3088,6 +3092,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/v1/companies", get(h_companies))
         .route("/v1/companies/{symbol}", get(h_company))
         .route("/v1/stocks/{*rest}", get(h_stocks))
+        .route("/v1/calc/dividend-income", get(h_dividend_income))
         .route("/v1/search", get(h_search))
         .route("/v1/indices", get(h_indices))
         .route("/v1/indices/{id}", get(h_index))
@@ -3099,6 +3104,16 @@ pub fn routes() -> Router<crate::App> {
         .route("/v1/ai/{*rest}", get(h_ai))
         .route("/v1/research/{symbol}", get(h_research))
         .route("/v1/multi", post(h_multi))
+}
+
+/// Whether a quote from the latest session counts as traded. During the session prices come from PSX's screener page,
+/// which has no volume (that arrives after the close): a price that moved today traded today; an unmoved one with no
+/// volume stays unknown.
+fn traded_in_session(volume: Option<f64>, change: Option<f64>) -> bool {
+    match volume {
+        Some(v) => v > 0.0,
+        None => change.is_some_and(|c| c != 0.0),
+    }
 }
 
 #[cfg(test)]
@@ -3119,6 +3134,37 @@ mod tests {
             json!({"symbol": "TSTA", "name": "Test Alpha Limited", "sector": "TEST SECTOR", "sector_id": "tst", "price": 100.0, "pe": 8.0, "dividend_yield": 7.5, "market_cap": 100.0, "daily_change_pct": 1.01, "avg_value_traded_30d": 5000000.0, "inside_kse100": true}),
             json!({"symbol": "TSTB", "name": "Test Beta Limited", "sector": "TEST SECTOR", "sector_id": "tst", "price": 50.0, "pe": 20.0, "dividend_yield": 1.0, "market_cap": 50.0, "daily_change_pct": -0.5, "avg_value_traded_30d": 100.0, "inside_kse100": false}),
         ]).await;
+    }
+
+    #[test]
+    fn moved_prices_count_as_traded_before_volume_arrives() {
+        assert!(traded_in_session(Some(1000.0), Some(0.0)));
+        assert!(!traded_in_session(Some(0.0), Some(1.5)));
+        assert!(traded_in_session(None, Some(1.77)));
+        assert!(traded_in_session(None, Some(-0.4)));
+        assert!(!traded_in_session(None, Some(0.0)));
+        assert!(!traded_in_session(None, None));
+    }
+
+    #[test]
+    fn face_value_from_saved_company_page() {
+        // PSX_COMPANY_HTML: a saved https://dps.psx.com.pk/company/SYMBOL page.
+        let Ok(path) = std::env::var("PSX_COMPANY_HTML") else { return };
+        let html = std::fs::read_to_string(path).unwrap();
+        let c = super::super::parse::parse_company("HUMNL", &html);
+        eprintln!("face {:?} shares {:?}", c.face_value, c.shares);
+    }
+
+    #[test]
+    fn index_bar_from_saved_psx_home() {
+        // Run with PSX_HOME_HTML pointing at a saved copy of https://dps.psx.com.pk/ to check the live page still parses.
+        let Ok(path) = std::env::var("PSX_HOME_HTML") else { return };
+        let html = std::fs::read_to_string(path).unwrap();
+        let ix = super::super::parse::parse_indices(&html);
+        let kse = ix.iter().find(|i| i.id == "KSE100").expect("KSE100 in the index bar");
+        assert!(kse.value.is_some_and(|v| v > 1000.0), "{:?}", kse.value);
+        assert!(kse.change_pct.is_some_and(|p| p.abs() < 20.0 && (p == 0.0 || p.abs() > 0.01)), "percent, not a fraction: {:?}", kse.change_pct);
+        eprintln!("parsed {} indices; KSE100 {:?} {:?}", ix.len(), kse.value, kse.change_pct);
     }
 
     #[tokio::test]
@@ -3171,4 +3217,75 @@ mod tests {
         assert_eq!(fmt_date("2026-12-05"), "5 Dec 2026");
         assert_eq!(jsify(json!({"a": 1.0})), json!({"a": 1}));
     }
+}
+
+async fn h_dividend_income(uri: Uri, Query(q): Q) -> Response {
+    let symbol = q.get("symbol").map(|s| s.trim().to_uppercase()).unwrap_or_default();
+    let num = |k: &str| q.get(k).and_then(|v| v.replace([',', ' '], "").parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0);
+    reply(&uri, true, dividend_income(&symbol, num("amount"), num("shares")))
+}
+
+/// What an amount of money (or a number of shares) in one company would pay in a year if it pays what it paid over the
+/// last 12 months: whole shares bought at today's price, cash dividends before and after withholding tax.
+pub fn dividend_income(symbol: &str, amount: Option<f64>, shares: Option<f64>) -> R {
+    if symbol.is_empty() {
+        return Err(fail(C::InvalidRequest, "symbol is required, for example symbol=MEBL", None));
+    }
+    if amount.is_none() && shares.is_none() {
+        return Err(fail(C::InvalidRequest, "give amount (rupees to invest) or shares", Some(symbol)));
+    }
+    let st = stock_page(symbol, true)?;
+    dividend_income_from(&st, symbol, amount, shares)
+}
+
+/// The calculation behind `dividend_income`, from a compact stock record (`/v1/stocks/{symbol}?compact=1`).
+pub fn dividend_income_from(st: &Value, symbol: &str, amount: Option<f64>, shares: Option<f64>) -> R {
+    if amount.is_none() && shares.is_none() {
+        return Err(fail(C::InvalidRequest, "give amount (rupees to invest) or shares", Some(symbol)));
+    }
+    let price = st.pointer("/quote/price").and_then(|v| v.as_f64()).filter(|p| *p > 0.0);
+    let Some(price) = price else {
+        return Err(fail(C::DataNotFound, "no current price for this symbol", Some(symbol)));
+    };
+    let d = st.get("dividends").cloned().unwrap_or(Value::Null);
+    let f = |p: &str| d.pointer(p).and_then(|v| v.as_f64());
+    let dps = f("/trailing_12m_dps").or_else(|| f("/trailing_dps")).unwrap_or(0.0);
+    let n_shares = match shares {
+        Some(s) => s.floor(),
+        None => (amount.unwrap_or(0.0) / price).floor(),
+    };
+    let cost = n_shares * price;
+    let r2 = |v: f64| (v * 100.0).round() / 100.0;
+    let after = |who: &str| {
+        let rate = f(&format!("/after_tax/{who}/rate_pct")).unwrap_or(if who == "filer" { 15.0 } else { 30.0 });
+        let yearly = n_shares * dps * (1.0 - rate / 100.0);
+        json!({"tax_rate_pct": rate, "yearly": r2(yearly), "monthly_average": r2(yearly / 12.0), "yield_pct": if cost > 0.0 { r2(yearly / cost * 100.0) } else { 0.0 }})
+    };
+    let yearly = n_shares * dps;
+    let avg5 = f("/five_year_average_dps");
+    let note = if dps <= 0.0 {
+        "This company paid no cash dividend in the last 12 months, so the estimate is zero."
+    } else {
+        "An estimate, not a promise: it assumes the company pays the same cash dividends as in the last 12 months. Companies can raise, cut or skip dividends, and the share price can rise or fall."
+    };
+    Ok(json!({
+        "symbol": symbol,
+        "name": st.pointer("/company/name").cloned().unwrap_or(Value::Null),
+        "price": price,
+        "amount": amount,
+        "shares": n_shares,
+        "cost": r2(cost),
+        "left_over": amount.map(|a| r2((a - cost).max(0.0))),
+        "dps_last_12m": dps,
+        "dps_5y_average": avg5,
+        "paid_years_of_last_5": d.get("five_year_dividend_consistency").cloned().unwrap_or(Value::Null),
+        "yearly_before_tax": r2(yearly),
+        "monthly_average_before_tax": r2(yearly / 12.0),
+        "yield_pct": if cost > 0.0 { r2(yearly / cost * 100.0) } else { 0.0 },
+        "yearly_at_5y_average": avg5.map(|a| r2(a * n_shares)),
+        "after_tax": {"filer": after("filer"), "non_filer": after("non_filer")},
+        "based_on": "Cash dividends per share paid over the last 12 months, and the latest delayed price.",
+        "note": note,
+        "page": format!("https://psxlens.com/stocks/{symbol}/dividends"),
+    }))
 }

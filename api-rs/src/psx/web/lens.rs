@@ -2,19 +2,21 @@
 //! Keeps the hooks app.js uses: [data-psx-search], [data-psx-theme] with [data-psx-theme-icon], and
 //! [data-psx-auth] with [data-psx-avatar] and [data-psx-authlabel].
 
-const NAV: [(&str, &str); 6] = [
+const NAV: [(&str, &str); 7] = [
     ("/", "Today"),
     ("/screener", "Stocks"),
     ("/dividends", "Dividends"),
     ("/sectors", "Sectors"),
     ("/compare", "Compare"),
     ("/learn", "Learn"),
+    ("/ask", "Ask"),
 ];
 
-const TABS: [(&str, &str, &str); 4] = [
+const TABS: [(&str, &str, &str); 5] = [
     ("/", "Today", "M3 11l9-8 9 8M5 9.5V21h14V9.5"),
     ("/screener", "Stocks", "M4 19V5M4 19h16M8 15l4-4 3 3 5-6"),
     ("/dividends", "Dividends", "M12 3v18M17 7H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"),
+    ("/ask", "Ask", "M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"),
     ("/portfolio", "Portfolio", "M4 7h16v12H4zM9 7V5h6v2"),
 ];
 

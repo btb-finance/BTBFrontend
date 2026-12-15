@@ -729,6 +729,16 @@ pub fn routes() -> Router<crate::App> {
         .route("/terms", get(static_route!("terms", "terms.html", "")))
         .route("/license", get(static_route!("license", "license.html", "")))
         .route("/learn", get(static_route!("learn", "learn.html", "/learn")))
+        // Ask: the same chat as btb.finance (same code, same saved chats), with PSX wording and PSX Lens data.
+        .route("/widgets", get(widgets_page))
+        .route("/ask", get(ask_page))
+        .route("/ask/models", get(crate::web::ask::models))
+        .route("/ask/send", axum::routing::post(crate::web::ask::send))
+        .route("/ask/chats", get(crate::web::ask::chats))
+        .route("/ask/chat", get(crate::web::ask::chat))
+        .route("/ask/chat/delete", axum::routing::post(crate::web::ask::chat_delete))
+        .route("/ask/share", get(crate::web::ask::share_state).post(crate::web::ask::share))
+        .route("/ask/s/{id}/data", get(crate::web::ask::shared_data))
         .route("/learn/{slug}", get(learn_guide))
         .route("/developers", get(static_route!("developers", "developers.html", "/api-access")))
         .route("/developers/app-users", get(static_route!("dev-app-users", "dev-app-users.html", "/api-access")))
@@ -754,6 +764,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/portfolio", get(portfolio::page))
         .route("/oauth/authorize", get(portfolio::authorize))
         .route("/api/symbols", get(account::symbols))
+        .route("/api/calc/dividend-income", get(calc_dividend_income))
         .route("/api/auth/google", get(account::google_start))
         .route("/api/auth/google/callback", get(account::google_callback))
         .route("/api/auth/logout", post(account::logout))
@@ -823,4 +834,93 @@ mod tests {
 pub fn mem_stats() -> Value {
     let c = cache().lock().unwrap();
     crate::memreport::line(c.len(), c.iter().map(|(k, (_, v))| k.capacity() + v.as_ref().map_or(0, |v| crate::memreport::value_bytes(v))).sum())
+}
+
+/// The Ask chat's colours and layout, mapped onto the PSX Lens theme and header.
+const ASK_FIT: &str = "body:has(#ask){--text:var(--s-ink);--soft:var(--s-ink2);--mute:var(--s-muted);--card:var(--s-panel);--card2:var(--s-panel2);--line:var(--s-line);--line2:var(--s-line);--bg:var(--s-bg);--bg2:var(--s-panel);--green:var(--s-up);--red:var(--s-down);--blue:var(--s-accent);--gold:var(--s-accent)}\
+body:has(#ask) .lx-tabs,body:has(#ask) .lx-foot{display:none}body:has(#ask) .lx-main{padding-bottom:0}\
+.ask{height:calc(100dvh - 60px - env(safe-area-inset-bottom));padding:0 12px}\
+@media (min-width:1024px){.ask{height:calc(100dvh - 64px - 16px);padding:0}}\
+@media (min-width:1280px){body:has(#ask) .aside{left:max(32px,calc((100% - 1600px)/2 + 32px));top:80px;bottom:16px}\
+body:has(#ask) .ask{max-width:960px;margin-right:auto;margin-left:max(calc(max(32px,calc((100% - 1600px)/2 + 32px)) + 272px + 32px),calc((100% - 960px)/2))}}";
+
+async fn ask_page() -> Response {
+    let body = format!("<style>{ASK_FIT}</style>{}<script>{}</script>", crate::web::ask::markup(true), crate::web::ask::script());
+    let mut p = Page::new(
+        &titled("Ask about the PSX"),
+        "Ask about Pakistan Stock Exchange shares, dividends and the market in plain words. Answers use live PSX Lens data.",
+        "/ask",
+        "/ask",
+        body,
+    );
+    p.ttl = 60;
+    serve(p).await
+}
+
+/// The Dividends page calculator: the same answer as GET /v1/calc/dividend-income.
+async fn calc_dividend_income(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> Response {
+    let symbol = q.get("symbol").map(|s| s.trim().to_uppercase()).unwrap_or_default();
+    let num = |k: &str| q.get(k).and_then(|v| v.replace([',', ' '], "").parse::<f64>().ok()).filter(|v| v.is_finite() && *v > 0.0 && *v < 1e12);
+    let ok_sym = !symbol.is_empty() && symbol.len() <= 16 && symbol.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-');
+    let stock = if ok_sym { fetch(&format!("/v1/stocks/{symbol}?compact=1"), 60).await } else { None };
+    let res = match &stock {
+        Some(st) if body(st).pointer("/quote/price").is_some() => crate::psx::api_stocks::dividend_income_from(body(st), &symbol, num("amount"), num("shares")),
+        _ => Err((404, serde_json::json!({"error": "DATA_NOT_FOUND", "message": "We could not find that company. Try its symbol, for example MEBL.", "symbol": symbol}))),
+    };
+    let (status, v) = match res {
+        Ok(v) => (StatusCode::OK, v),
+        Err((s, b)) => (StatusCode::from_u16(s).unwrap_or(StatusCode::BAD_REQUEST), b),
+    };
+    (status, [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "public, max-age=60")], v.to_string()).into_response()
+}
+
+/// Ready prompts for Claude Home Screen widgets: (title, what it shows, the prompt).
+const WIDGET_PROMPTS: &[(&str, &str, &str)] = &[
+    ("Market today", "KSE-100 and the mood gauge, rose and fell, top mover", "Make a Home Screen widget from the PSX Lens connector. Call widget_market and show its numbers directly, without asking Claude on refresh: KSE-100 value and change in large type, the mood score and label as a small gauge, rose and fell counts, and the top gainer. Green for up, red for down. Show \"Market open\" or \"Closed\" from the market field."),
+    ("My watchlist", "Your shares, price and change", "Make a Home Screen widget from the PSX Lens connector. Call widget_watchlist with symbols MEBL,UBL,OGDC,LUCK,FFC and show each share in a row: symbol, price, change in percent, green or red. Show the data directly on refresh, no Claude summary. On Android, let me scroll the list."),
+    ("Dividend calendar", "Payouts still open, by last day to buy", "Make a Home Screen widget from the PSX Lens connector. Call widget_dividends and list each payout: symbol, last day to buy, dividend per share and yield. Put the nearest last day to buy first and mark it \"today\" or \"tomorrow\" when it is. If the list is empty, say \"No payout open right now\"."),
+    ("Buy before the dividend?", "What the price did after past ex-dates", "Make a Home Screen widget from the PSX Lens connector for UBL. Call get_ex_date_moves for UBL and show the last 4 payouts: ex-date, dividend, how far the price fell on the ex-date compared with the dividend, and the result of buying the day before and selling on the ex-date. Add one line from the summary: how many times that made money."),
+    ("Dividend income", "What an amount would pay in a year", "Make a Home Screen widget from the PSX Lens connector. Call estimate_dividend_income for symbol MEBL and amount 100000 and show the yearly dividend after tax for a filer in large type, with the monthly average and the yield below it."),
+    ("My portfolio", "Value and today's change (signed in)", "Make a Home Screen widget from my PSX Lens portfolio connector. Call get_my_holdings and show the total value and today's change in rupees and percent at the top, then my three biggest holdings with their change. Mark the money values as private."),
+];
+
+async fn widgets_page() -> Response {
+    let mut cards = String::new();
+    for (title, what, prompt) in WIDGET_PROMPTS {
+        cards.push_str(&format!(
+            r#"<li class="lx-card lx-wp"><div class="lx-head"><h3 class="lx-h2">{}</h3><button type="button" class="lx-pick" data-copy="{}">Copy</button></div><p class="lx-label">{}</p><p class="lx-wq">{}</p></li>"#,
+            esc(title),
+            esc(prompt),
+            esc(what),
+            esc(prompt)
+        ));
+    }
+    let body = format!(
+        r#"<div class="lx-wrap" style="padding-top:20px;padding-bottom:32px;display:flex;flex-direction:column;gap:20px">
+<section class="lx-card lx-whero"><span class="lx-eyebrow">New: Claude widgets</span><h1>PSX Lens on your Home Screen</h1><p>Ask Claude for a widget and it builds one from PSX Lens data: the market, your watchlist, dividends, your portfolio. It keeps itself up to date.</p>
+<ol class="lx-steps"><li><b>Connect PSX Lens in Claude.</b> Settings, Connectors, Add custom connector, then paste <code>https://api.psxlens.com/mcp</code> <button type="button" class="lx-pick" data-copy="https://api.psxlens.com/mcp">Copy</button> For your own portfolio use <code>https://api.psxlens.com/mcp/portfolio</code> and sign in.</li>
+<li><b>Ask for a widget</b> in the Claude app on your phone. Copy a prompt below, or describe your own.</li>
+<li><b>Add it to your Home Screen.</b> On Android pick a size in the chat and tap Add to home screen. On iPhone, edit the Home Screen, add a widget and choose Claude.</li></ol></section>
+<section><div class="lx-head"><h2 class="lx-h2">Prompts to start from</h2><span class="lx-label">Change the symbols to yours</span></div><ul class="lx-cards lx-wgrid">{cards}</ul></section>
+<section class="lx-card"><h2 class="lx-h2">How refresh works</h2><ul class="lx-facts">
+<li><b>Every 15 to 60 minutes.</b> Your phone decides when. Android refreshes less while the phone is idle, and only when you tap with Battery Saver on.</li>
+<li><b>Open Claude once a week.</b> If the app is not opened for about a week, widgets pause until you do.</li>
+<li><b>Data straight from PSX Lens.</b> The prompts ask the widget to show our numbers directly, so a refresh does not spend a Claude answer. A widget that asks Claude to summarise counts toward your plan, up to 30 times a day per widget.</li>
+<li><b>Beta.</b> For Claude Pro, Max and Ultra, on iPhone and iPad with iOS 26.4 or later and Android 12 or later. Android widgets can scroll and take typing; iPhone widgets show and tap.</li>
+<li><b>Prices are delayed</b> and labelled so. PSX Lens explains the market; it is not investment advice.</li></ul></section>
+<section class="lx-card"><h2 class="lx-h2">For builders</h2><p class="lx-label" style="margin:4px 0 10px">Small JSON, no key, open to any website or widget. The same data the connector serves.</p><ul class="lx-facts lx-mono">
+<li><a href="https://api.psxlens.com/v1/widget/market">/v1/widget/market</a> indices, mood, rose and fell, top movers</li>
+<li><a href="https://api.psxlens.com/v1/widget/watchlist?symbols=MEBL,UBL,OGDC">/v1/widget/watchlist?symbols=MEBL,UBL,OGDC</a> up to 12 shares</li>
+<li><a href="https://api.psxlens.com/v1/widget/dividends">/v1/widget/dividends</a> payouts still open, by last day to buy</li>
+<li><a href="https://api.psxlens.com/v1/ex-moves/UBL">/v1/ex-moves/UBL</a> the price around each past ex-date</li>
+<li><a href="https://api.psxlens.com/v1/calc/dividend-income?symbol=MEBL&amp;amount=100000">/v1/calc/dividend-income?symbol=MEBL&amp;amount=100000</a> yearly dividend for an amount</li></ul><p class="lx-label" style="margin-top:10px">More in the <a href="/developers" style="color:var(--s-accent);font-weight:600">developer docs</a>.</p></section></div>"#
+    );
+    let p = Page::new(
+        &titled("Claude widgets for the PSX"),
+        "Put the PSX on your phone's Home Screen with Claude widgets: market today, your watchlist, dividends and your portfolio, from PSX Lens data. Ready prompts and keyless data.",
+        "/widgets",
+        "",
+        body,
+    );
+    serve(p).await
 }

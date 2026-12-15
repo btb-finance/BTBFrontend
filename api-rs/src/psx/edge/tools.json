@@ -738,5 +738,82 @@
     "api_key"
    ]
   }
+ },
+ {
+  "name": "estimate_dividend_income",
+  "description": "Dividend income calculator for a PSX company: how many whole shares an amount of rupees buys at today's (delayed) price, and the yearly and average monthly cash dividend if the company pays what it paid over the last 12 months, before tax and after withholding tax for filers and non-filers. Also the yield, the 5-year average and how many of the last 5 years it paid. Use for questions like 'I invest Rs 100,000 in MEBL, how much will I earn in a year?'. Give amount (rupees) or shares. An estimate, not a promise.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX symbol, for example MEBL. Use search_symbols to find one from a company name."
+    },
+    "amount": {
+     "type": "number",
+     "description": "Rupees to invest, for example 100000"
+    },
+    "shares": {
+     "type": "number",
+     "description": "Number of shares already held (instead of amount)"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
+ },
+ {
+  "name": "widget_market",
+  "description": "The PSX market in one small answer, made for phone widgets and quick checks: KSE-100, KSE-30, KMI-30, All Share and Dividend 20 with today's change, the mood score (0 to 100, share of moving companies that rose) and label, rose and fell counts, top gainer, top loser and most traded share, and whether the market is open. Delayed prices.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {}
+  }
+ },
+ {
+  "name": "widget_watchlist",
+  "description": "Price and today's change for up to 12 PSX shares in one small answer, made for phone widgets. Delayed prices.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbols": {
+     "type": "string",
+     "description": "Comma separated PSX symbols, for example MEBL,UBL,OGDC"
+    }
+   },
+   "required": [
+    "symbols"
+   ]
+  }
+ },
+ {
+  "name": "widget_dividends",
+  "description": "Dividends still open to a new buyer, by last day to buy (at most 8), in one small answer made for phone widgets: symbol, last day to buy, ex-date, dividend per share and yield.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "days": {
+     "type": "number",
+     "description": "How many days ahead, default 30"
+    }
+   }
+  }
+ },
+ {
+  "name": "get_ex_date_moves",
+  "description": "What a PSX share's price did around each past ex-date: the close on the last day to buy, the close on the ex-date, the drop compared with the dividend, and what buying before and selling on the ex-date would have left after 15% filer tax (before broker fees). Use it for questions about dividend capture ('buy before the snapshot and sell after'). Past moves are not a promise.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "symbol": {
+     "type": "string",
+     "description": "PSX symbol, for example UBL"
+    }
+   },
+   "required": [
+    "symbol"
+   ]
+  }
  }
 ]

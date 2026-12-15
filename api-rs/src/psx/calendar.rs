@@ -76,6 +76,22 @@ pub fn next_trading_day(date: &str) -> String {
     x
 }
 
+/// Trading sessions of a weekday as (open, close) minutes in PKT. Monday to Thursday 09:30 to 15:30; Friday 09:15 to 12:00
+/// and 14:30 to 16:30 (the break is for Jummah prayers).
+pub fn sessions(date: &str) -> &'static [(u32, u32)] {
+    const MON_THU: &[(u32, u32)] = &[(OPEN_MIN, CLOSE_MIN)];
+    const FRIDAY: &[(u32, u32)] = &[(9 * 60 + 15, 12 * 60), (14 * 60 + 30, 16 * 60 + 30)];
+    if d(date).is_some_and(|x| x.weekday() == chrono::Weekday::Fri) { FRIDAY } else { MON_THU }
+}
+
+/// Whether live prices can move now: a trading day, inside a session, or within `grace` minutes after one closes
+/// (one reading after the closing print).
+pub fn in_session(now: chrono::DateTime<chrono::FixedOffset>, grace: u32) -> bool {
+    let date = s(now.date_naive());
+    let m = now.hour() * 60 + now.minute();
+    is_trading_day(&date) && sessions(&date).iter().any(|(o, c)| (*o..c + grace).contains(&m))
+}
+
 /// The market's state now (same shape as PSX Lens /v1/market/status).
 pub fn status() -> Value {
     let now = pkt_now();
@@ -83,14 +99,18 @@ pub fn status() -> Value {
     let holiday = holiday_name(&date);
     let trading = is_trading_day(&date);
     let minutes = now.hour() * 60 + now.minute();
+    let ses = sessions(&date);
+    let (first_open, last_close) = (ses[0].0, ses[ses.len() - 1].1);
     let state = if is_weekend(&date) {
         "weekend"
     } else if holiday.is_some() {
         "holiday"
-    } else if (OPEN_MIN..CLOSE_MIN).contains(&minutes) {
+    } else if ses.iter().any(|(o, c)| (*o..*c).contains(&minutes)) {
         "open"
-    } else if (PREOPEN_MIN..OPEN_MIN).contains(&minutes) {
+    } else if (first_open.saturating_sub(PREOPEN_MIN.abs_diff(OPEN_MIN))..first_open).contains(&minutes) {
         "pre_open"
+    } else if (first_open..last_close).contains(&minutes) {
+        "break"
     } else {
         "closed"
     };
@@ -102,13 +122,34 @@ pub fn status() -> Value {
         "is_trading_day": trading,
         "last_trading_day": if trading { date.clone() } else { last_trading_day(&date) },
         "next_trading_day": next_trading_day(&date),
-        "current_session": if trading && minutes < CLOSE_MIN { Value::String(date.clone()) } else { Value::Null },
+        "current_session": if trading && minutes < last_close { Value::String(date.clone()) } else { Value::Null },
         "holiday_name": holiday,
     })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn friday_has_two_sessions() {
+        use chrono::TimeZone;
+        let at = |d: &str, h: u32, m: u32| {
+            let date = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
+            chrono::FixedOffset::east_opt(5 * 3600).unwrap().from_local_datetime(&date.and_hms_opt(h, m, 0).unwrap()).unwrap()
+        };
+        // Friday 18 December 2026
+        assert!(super::in_session(at("2026-12-18", 9, 20), 0));
+        assert!(!super::in_session(at("2026-12-18", 13, 0), 0));
+        assert!(super::in_session(at("2026-12-18", 16, 0), 0));
+        assert!(!super::in_session(at("2026-12-18", 16, 40), 0));
+        assert!(super::in_session(at("2026-12-18", 16, 40), 15));
+        // Tuesday
+        assert!(!super::in_session(at("2026-12-15", 9, 20), 0));
+        assert!(super::in_session(at("2026-12-15", 15, 29), 0));
+        assert!(!super::in_session(at("2026-12-15", 15, 31), 0));
+        // Saturday
+        assert!(!super::in_session(at("2026-12-19", 11, 0), 15));
+    }
+
     #[test]
     fn days() {
         assert!(!super::is_trading_day("2026-12-05")); // Saturday

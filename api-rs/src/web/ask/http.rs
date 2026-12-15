@@ -27,6 +27,8 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
     // The wallet chip: off means the agent is not given the connected wallet at all.
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).filter(|_| b["wallet"] != false);
     let plan_first = b["plan"] == true;
+    // Asked from psxlens.com: the same agent, introduced as the PSX Lens assistant with PSX Lens links.
+    let psx = h.get("host").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("psxlens.") || v.contains(".psxlens.") || v.starts_with("www.psxlens."));
     let wanted = b["model"].as_str().unwrap_or("").to_string();
     let (owner_id, set_cookie) = store::owner(&h);
     let db = app.index.db.clone();
@@ -48,7 +50,7 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
         history = sent[sent.len().saturating_sub(10)..].to_vec();
     }
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Ev>();
-    tokio::spawn(run(app, message, history, wallet, wanted, plan_first, tx));
+    tokio::spawn(run(app, message, history, wallet, wanted, plan_first, psx, tx));
     let first = chat_id.clone().map(|id| json!({ "t": "chat", "id": id }));
     let stream = futures::stream::unfold((rx, first, db, owner_id, chat_id), |(mut rx, first, db, owner_id, chat_id)| async move {
         if let Some(f) = first {
