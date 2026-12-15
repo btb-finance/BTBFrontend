@@ -193,11 +193,55 @@ pub fn ex_moves(symbol: &str) -> Result<Value, (u16, Value)> {
     }))
 }
 
+/// `GET /v1/dividends/top-by-sector?per_sector=5&sectors=8`: the highest trailing dividend yields, grouped by the sector
+/// PSX lists each company under. Small rows, so an assistant can format them without inventing anything.
+pub fn top_by_sector(per_sector: Option<f64>, sectors: Option<f64>, sector: Option<&str>) -> Result<Value, (u16, Value)> {
+    let per = per_sector.unwrap_or(5.0).clamp(1.0, 10.0) as usize;
+    let max_sectors = sectors.unwrap_or(8.0).clamp(1.0, 40.0) as usize;
+    let args = api_stocks::ScreenArgs {
+        dividend_yield_min: Some(0.01),
+        sort: Some("yield".into()),
+        limit: Some(500.0),
+        sectors: sector.filter(|s| !s.trim().is_empty()).map(|s| vec![s.trim().to_string()]),
+        ..Default::default()
+    };
+    let r = unwrap(api_stocks::screener(&args)?);
+    let rows = r.get("matches").and_then(|x| x.as_array()).cloned().unwrap_or_default();
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: HashMap<String, Vec<Value>> = HashMap::new();
+    for m in &rows {
+        let Some(sec) = st(m, "sector").filter(|x| !x.is_empty()) else { continue };
+        let Some(y) = f(m, "dividend_yield") else { continue };
+        let g = groups.entry(sec.to_string()).or_default();
+        if g.is_empty() {
+            order.push(sec.to_string());
+        }
+        if g.len() < per && !g.iter().any(|x| st(x, "symbol") == st(m, "symbol")) {
+            let unusual = y > 20.0 || m.get("flags").and_then(|x| x.as_array()).is_some_and(|a| a.iter().any(|f| f.as_str().is_some_and(|f| f.starts_with("yield_over"))));
+            g.push(json!({
+                "symbol": st(m, "symbol"), "name": st(m, "name"),
+                "yield_pct": r2(y), "dividend_per_share_12m": f(m, "trailing_12m_dps").map(r2), "price": f(m, "price"),
+                "check": if unusual { Value::String("yield may include a one-off payout".into()) } else { Value::Null },
+            }));
+        }
+    }
+    // Sectors in order of their best yield, as the screener sorted them.
+    let out: Vec<Value> = order.iter().take(max_sectors).map(|s| json!({"sector": s, "companies": groups.remove(s).unwrap_or_default()})).collect();
+    Ok(json!({
+        "as_of": calendar::today(),
+        "sectors": out,
+        "payers_found": rows.len(),
+        "money": "Pakistani rupees (Rs). Yield is the last 12 months of cash dividends divided by today's delayed price.",
+        "page": "https://psxlens.com/screener?w=high",
+    }))
+}
+
 pub fn routes() -> Router<crate::App> {
     Router::new()
         .route("/v1/widget/market", get(|| async { reply(market(), 60) }))
         .route("/v1/widget/watchlist", get(|Query(q): Q| async move { reply(watchlist(q.get("symbols").map(String::as_str).unwrap_or("")), 60) }))
         .route("/v1/widget/dividends", get(|Query(q): Q| async move { reply(dividends(q.get("days").and_then(|d| d.parse().ok())), 300) }))
+        .route("/v1/dividends/top-by-sector", get(|Query(q): Q| async move { reply(top_by_sector(q.get("per_sector").and_then(|v| v.parse().ok()), q.get("sectors").and_then(|v| v.parse().ok()), q.get("sector").map(String::as_str)), 300) }))
         .route("/v1/ex-moves/{symbol}", get(|Path(s): Path<String>| async move { reply(ex_moves(&s), 600) }))
 }
 

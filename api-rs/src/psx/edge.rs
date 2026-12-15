@@ -406,6 +406,7 @@ pub fn tool_target(name: &str, a: &Value) -> Option<(&'static str, String)> {
         "screen_stocks" => ("GET", with_query("/v1/screener".into(), query(a, None))),
         "get_quote" => ("GET", format!("/v1/quotes/{}", sym())),
         "get_dividends" => ("GET", format!("/v1/dividends/{}", sym())),
+        "top_dividend_payers" => ("GET", with_query("/v1/dividends/top-by-sector".into(), query(a, Some(&["per_sector", "sectors", "sector"])))),
         "widget_market" => ("GET", "/v1/widget/market".to_string()),
         "widget_watchlist" => ("GET", with_query("/v1/widget/watchlist".into(), query(a, Some(&["symbols"])))),
         "widget_dividends" => ("GET", with_query("/v1/widget/dividends".into(), query(a, Some(&["days"])))),
@@ -737,7 +738,7 @@ mod tests {
         let r = mcp(json!({"jsonrpc": "2.0", "id": 7, "method": "tools/list"}), &http, None, false).await;
         assert_eq!(r["id"], 7);
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 38);
+        assert_eq!(tools.len(), 39);
         for t in tools {
             assert!(t["name"].is_string() && t["description"].is_string());
             assert_eq!(t["inputSchema"]["type"], "object");
@@ -745,7 +746,7 @@ mod tests {
         }
         let s = mcp(json!({"id": 1, "method": "tools/list"}), &http, None, true).await;
         let st = s["result"]["tools"].as_array().unwrap();
-        assert_eq!(st.len(), 37);
+        assert_eq!(st.len(), 38);
         assert!(st.iter().all(|t| t["inputSchema"]["properties"].get("api_key").is_none()));
     }
 

@@ -87,6 +87,7 @@ pub fn markup(psx: bool) -> String {
         body.replace("<h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p>", "<h1>Ask about the PSX</h1><p>Prices, dividends, companies and the market, with live PSX Lens data.</p>")
             .replace(r#"placeholder="Ask about pools, swaps, tokens""#, r#"placeholder="Ask about a stock, dividends, the market""#)
             .replace(r#"class="chip on" id="chip-wallet" aria-pressed="true""#, r#"class="chip" id="chip-wallet" aria-pressed="false" hidden"#)
+            .replace(r#"class="chip" id="chip-plan" aria-pressed="false""#, r#"class="chip" id="chip-plan" aria-pressed="false" hidden"#)
     } else {
         body
     }

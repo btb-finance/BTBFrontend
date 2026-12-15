@@ -815,5 +815,26 @@
     "symbol"
    ]
   }
+ },
+ {
+  "name": "top_dividend_payers",
+  "description": "The highest dividend yields on the PSX grouped by sector, in small rows: symbol, name, yield %, dividend per share over 12 months, price, and a check note when a yield may include a one-off payout. Use it for 'best dividend shares', 'top payers by sector' or 'which banks pay the most'. Sectors are the ones PSX lists each company under.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "per_sector": {
+     "type": "number",
+     "description": "Companies per sector, default 5, at most 10"
+    },
+    "sectors": {
+     "type": "number",
+     "description": "How many sectors, default 8"
+    },
+    "sector": {
+     "type": "string",
+     "description": "Only this sector, for example commercial-banks"
+    }
+   }
+  }
  }
 ]

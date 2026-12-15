@@ -21,3 +21,35 @@ body:has(#ask){padding-bottom:0!important}
 .msgs>.m.u{margin-top:32px}.msgs>.m.u:first-child{margin-top:0}
 .msgs .m .by{margin-top:8px}
 @media (max-width:640px){.ask{height:calc(100dvh - 44px - env(safe-area-inset-bottom))}.ask .top{padding:6px 0 6px;gap:6px;flex-wrap:nowrap}.ask .top .exit{height:30px;min-height:30px;padding:0 9px 0 6px;font-size:12px}.ask .top .acts{flex-wrap:nowrap;gap:5px}.ask .top .acts button{height:30px;min-height:30px;padding:0 10px;font-size:12px;gap:4px;white-space:nowrap}}
+/* Answer text: headings, lists, tables, quotes, code. */
+.m.a{line-height:1.6}
+.m.a p{margin:0 0 10px}.m.a p:last-child,.m.a>div>:last-child{margin-bottom:0}
+.m.a h3,.m.a h4,.m.a h5,.m.a h6{margin:18px 0 8px;font-weight:700;line-height:1.3;color:var(--text)}
+.m.a h3{font-size:17px}.m.a h4{font-size:15.5px}.m.a h5,.m.a h6{font-size:14px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
+.m.a>div>h3:first-child,.m.a>div>h4:first-child{margin-top:2px}
+.m.a ul,.m.a ol{margin:4px 0 12px;padding-left:22px}.m.a li{margin:4px 0;padding-left:2px}
+.m.a ol li::marker{color:var(--mute);font-variant-numeric:tabular-nums}.m.a ul li::marker{color:var(--mute)}
+.m.a hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+.m.a blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid var(--line2);background:var(--card2);border-radius:0 10px 10px 0;color:var(--mute)}
+.m.a blockquote p{margin:0}
+.m.a code{font:500 .88em "JetBrains Mono",ui-monospace,monospace;background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+.m.a a:not(.btns a){color:inherit;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
+.m.a i{font-style:italic;color:var(--mute)}
+.mtbl{margin:8px 0 14px;overflow-x:auto;border:1px solid var(--line);border-radius:12px;-webkit-overflow-scrolling:touch}
+.mtbl table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}
+.mtbl th{position:sticky;top:0;background:var(--card2);color:var(--mute);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em;text-align:left;padding:9px 12px;white-space:nowrap}
+.mtbl td{padding:9px 12px;border-top:1px solid var(--line);white-space:nowrap}
+.mtbl td:first-child{font-weight:600}
+.mtbl .r{text-align:right}
+.mtbl tbody tr:hover td{background:var(--card2)}
+.m.a ol{list-style:decimal}.m.a ul{list-style:disc}
+@media (max-width:639px){.mtbl th,.mtbl td{padding:8px 9px}.mtbl table{font-size:13.5px}}
+/* Urdu and other right-to-left answers. */
+.m.a [dir=auto]:dir(rtl),.m.a table:dir(rtl){text-align:right}
+.mtbl table:dir(rtl) th{text-align:right}.mtbl table:dir(rtl) .r{text-align:left}
+.m.a :is(p,li,h3,h4,h5,td,th):lang(ur),.m.a :is(p,li,h3,h4,td):dir(rtl){font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic","Jameel Noori Nastaleeq",system-ui,sans-serif;line-height:1.9}
+.m.a :is(ul,ol):dir(rtl){padding-left:0;padding-right:22px}
+.m.a .rtl{text-align:right}.m.a .rtl :is(ul,ol){padding-left:0;padding-right:22px}
+.m.a .rtl .mtbl th{text-align:right}.m.a .rtl .mtbl .r{text-align:left}
+.m.a .rtl :is(p,li,h3,h4,h5,td,th,blockquote){font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic",system-ui,sans-serif;line-height:1.95}
+.m.a .rtl blockquote{border-left:0;border-right:3px solid var(--line2);border-radius:10px 0 0 10px}
