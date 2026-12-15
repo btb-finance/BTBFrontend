@@ -13,6 +13,7 @@ mod activity;
 mod aero;
 mod alerts;
 mod lastrun;
+mod feedgen;
 mod watchdog;
 mod autotools;
 mod builders;
@@ -104,7 +105,7 @@ struct ReadyBody {
 
 type ReadyMap = HashMap<String, Arc<ReadyBody>>;
 static READY: std::sync::LazyLock<std::sync::RwLock<(usize, ReadyMap)>> = std::sync::LazyLock::new(Default::default);
-static TTL_READY: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, Arc<ReadyBody>)>>> =
+static TTL_READY: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, u64, Arc<ReadyBody>)>>> =
     std::sync::LazyLock::new(Default::default);
 
 /// Tools whose answer depends only on the arguments and the pool snapshot.
@@ -124,6 +125,18 @@ fn snapshot_pure(tool: &str) -> bool {
 }
 
 /// Public read tools backed by periodic indexers/feeds: safe to cache for 60s in pre-compressed Bytes.
+/// Tools built only on feeds that refresh every 15 to 60 minutes (yields, lending, staking, Pendle, Merkl): their answers
+/// are kept up to 10 minutes while no feed has stored anything new, instead of the usual 60 seconds.
+fn feed_built(tool: &str) -> bool {
+    matches!(tool, "compare_yield" | "lending_rates" | "staking_rates" | "borrow_options" | "pendle_markets" | "merkl_incentives")
+}
+
+/// How long a kept answer stays good: built at `at` when the feed counter was `generation`.
+fn ttl_ready_ok(tool: &str, at: std::time::Instant, generation: u64) -> bool {
+    let age = at.elapsed().as_secs();
+    age < 60 || (feed_built(tool) && age < 600 && generation == feedgen::current())
+}
+
 fn ttl_public_read(tool: &str) -> bool {
     matches!(
         tool,
@@ -552,7 +565,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
             m.insert("poolAnswersPlainCopies".into(), json!({ "entries": g.1.len(), "mb": memreport::mb(plain), "partOf": "poolAnswers" }));
         }
         if let Ok(g) = TTL_READY.read() {
-            m.insert("feedAnswers".into(), line(g.len(), g.iter().map(|(k, (_, b))| k.capacity() + body(b)).sum()));
+            m.insert("feedAnswers".into(), line(g.len(), g.iter().map(|(k, (_, _, b))| k.capacity() + body(b)).sum()));
         }
         let pool_strings: usize = snap.pools.iter().map(|p| p.id.capacity() + p.project.capacity() + p.chain.capacity() + p.pair.capacity() + p.underlying_tokens.as_ref().map_or(0, |t| t.iter().map(|x| x.capacity() + 24).sum())).sum();
         m.insert("poolSnapshot".into(), line(snap.pools.len(), snap.pools.len() * std::mem::size_of::<pools::Pool>() + pool_strings));
@@ -710,11 +723,13 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
         && let Some(b) = TTL_READY
             .read()
             .ok()
-            .and_then(|g| g.get(key).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, b)| b.clone()))
+            .and_then(|g| g.get(key).filter(|(t, generation, _)| ttl_ready_ok(tool, *t, *generation)).map(|(_, _, b)| b.clone()))
     {
         record(true);
         return send_ready(&b);
     }
+    // The feed counter before the run: a feed that refreshes during it marks this answer stale, never fresh.
+    let generation = feedgen::current();
     let result = run_tool(app, tool, &args).await;
     record(result.is_ok());
     match result {
@@ -732,12 +747,12 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
                 let b = Arc::new(ready_body(&v));
                 if let Ok(mut g) = TTL_READY.write() {
                     if g.len() >= 512 {
-                        g.retain(|_, (t, _)| t.elapsed().as_secs() < 60);
+                        g.retain(|_, (t, _, _)| t.elapsed().as_secs() < 600);
                         if g.len() >= 512 {
                             g.clear();
                         }
                     }
-                    g.insert(key, (std::time::Instant::now(), b.clone()));
+                    g.insert(key, (std::time::Instant::now(), generation, b.clone()));
                 }
                 send_ready(&b)
             } else {
@@ -1837,4 +1852,21 @@ async fn sign_read(State(app): State<App>, Path(id): Path<String>) -> Response {
         "id": id.to_lowercase(),
         "steps": steps.iter().map(|(s, h, t)| json!({ "step": s, "hash": h, "reportedAt": t })).collect::<Vec<_>>(),
     }))
+}
+
+#[cfg(test)]
+mod feed_cache_tests {
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn feed_answers_kept_until_a_feed_refreshes() {
+        let g = super::feedgen::current();
+        let old = Instant::now() - Duration::from_secs(300);
+        assert!(super::ttl_ready_ok("compare_yield", old, g), "5 minutes, no new feed data: kept");
+        assert!(!super::ttl_ready_ok("btb_rewards", old, g), "other tools keep 60 s");
+        assert!(super::ttl_ready_ok("btb_rewards", Instant::now(), g));
+        assert!(!super::ttl_ready_ok("compare_yield", Instant::now() - Duration::from_secs(700), g), "10 minute limit");
+        super::feedgen::bump();
+        assert!(!super::ttl_ready_ok("compare_yield", old, g), "a feed refreshed: rebuilt");
+    }
 }

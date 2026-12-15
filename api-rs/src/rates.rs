@@ -105,6 +105,7 @@ impl Feed {
             .collect();
         let rows = Arc::new(rows);
         *g = Some((Instant::now(), rows.clone()));
+        crate::feedgen::bump();
         Ok(rows)
     }
 }

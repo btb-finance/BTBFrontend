@@ -78,6 +78,7 @@ pub async fn opportunities(http: &reqwest::Client) -> Arc<Vec<Opp>> {
     let v = Arc::new(out);
     if !v.is_empty() {
         *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
+        crate::feedgen::bump();
     }
     v
 }

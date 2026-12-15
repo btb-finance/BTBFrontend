@@ -25,6 +25,7 @@ async fn cached(c: &Cached, f: impl std::future::Future<Output = Option<Vec<Valu
     let v = Arc::new(f.await.unwrap_or_default());
     if !v.is_empty() {
         *c.lock().unwrap() = Some((Instant::now(), v.clone()));
+        crate::feedgen::bump();
     }
     v
 }

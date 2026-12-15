@@ -33,7 +33,10 @@ where
             let res = job().await;
             crate::lastrun::job(name, "done");
             match res {
-                Ok(n) => tracing::info!(job = name, markets = n, ms = started.elapsed().as_millis() as u64, "indexed"),
+                Ok(n) => {
+                    crate::feedgen::bump();
+                    tracing::info!(job = name, markets = n, ms = started.elapsed().as_millis() as u64, "indexed")
+                }
                 Err(e) => tracing::warn!(job = name, error = %e, "index job failed; keeping the last markets"),
             }
             tokio::time::sleep(every).await;

@@ -22,6 +22,7 @@ async fn markets(http: &reqwest::Client) -> Vec<(i64, Value)> {
     let out: Vec<(i64, Value)> = pages.into_iter().flatten().flat_map(|(c, list)| list.into_iter().map(move |m| (c, m))).collect();
     if !out.is_empty() {
         *CACHE.lock().unwrap() = Some((Instant::now(), out.clone()));
+        crate::feedgen::bump();
     }
     out
 }
