@@ -13,6 +13,12 @@ const JUP: &str = "https://lite-api.jup.ag";
 const FEE_BPS: u32 = 100;
 const SOL: &str = "So11111111111111111111111111111111111111112";
 
+/// A mint's icon link as Jupiter lists it (verified or not).
+pub async fn icon(http: &reqwest::Client, mint: &str) -> Option<String> {
+    let v = get(http, format!("{JUP}/tokens/v2/search?query={mint}")).await.ok()?;
+    v.as_array()?.iter().find(|t| t["id"].as_str() == Some(mint)).and_then(|t| t["icon"].as_str()).filter(|u| u.starts_with("https://")).map(String::from)
+}
+
 /// Which of these mints Jupiter lists as verified (with each one's icon), 100 per call. None when Jupiter could not
 /// be read at all.
 pub async fn verified_mints(http: &reqwest::Client, mints: &[String]) -> Option<std::collections::HashMap<String, Option<String>>> {

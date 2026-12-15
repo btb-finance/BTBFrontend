@@ -304,6 +304,24 @@ pub async fn api_token_logos(State(app): State<App>, Query(q): Query<HashMap<Str
 
 /// `GET /logo/token/{chain}/{address}`: resized & compressed token logo (few KB).
 pub async fn token_logo_redirect(State(app): State<App>, Path((chain, address)): Path<(String, String)>) -> Response {
+    if chain.eq_ignore_ascii_case("solana") {
+        // Solana mints are case sensitive; "SOL" is native SOL. Icons come from Jupiter's token list.
+        let mint = if address.eq_ignore_ascii_case("SOL") { crate::solana::SOL_MINT.to_string() } else { address.clone() };
+        if !crate::solana::is_address(&mint) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let key = format!("t_sol_{mint}");
+        if let Some(hit) = load_cached(&key) {
+            return img_response(hit);
+        }
+        let Some(upstream) = crate::jup::icon(&app.http, &mint).await else {
+            return (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=3600")], "No logo.").into_response();
+        };
+        return match fetch_and_compress(&app.http, &key, &upstream).await {
+            Some(img) => img_response(img),
+            None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),
+        };
+    }
     let Some(id) = chain_id(&chain) else { return StatusCode::NOT_FOUND.into_response() };
     let addr = address.to_lowercase();
     if !is_addr(&addr) {

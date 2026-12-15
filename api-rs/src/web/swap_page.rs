@@ -106,12 +106,15 @@ pub(super) fn connect_button(label: &str) -> String {
 
 
 /// `/swap`: a live swap form. The page answers at once; tokens and quotes load by themselves as you type.
-pub async fn swap_page(Query(qm): Q) -> Response {
+pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Swap", "swap", None);
     pg.tools.push("quote_swap");
-    let chain = if q(&qm, "chain").is_empty() { "base" } else { q(&qm, "chain") };
-    let from = if q(&qm, "from").is_empty() { "USDC" } else { q(&qm, "from") };
-    let to = if q(&qm, "to").is_empty() { "ETH" } else { q(&qm, "to") };
+    // Only a Solana wallet connected: start on Solana.
+    let sol_only = cookie_sol(&h).is_some() && cookie_wallet(&h).filter(|w| is_evm(w)).is_none();
+    let chain = if !q(&qm, "chain").is_empty() { q(&qm, "chain") } else if sol_only { "solana" } else { "base" };
+    let on_sol = chain.eq_ignore_ascii_case("solana");
+    let from = if q(&qm, "from").is_empty() { if on_sol { "SOL" } else { "USDC" } } else { q(&qm, "from") };
+    let to = if q(&qm, "to").is_empty() { if on_sol { "USDC" } else { "ETH" } } else { q(&qm, "to") };
     let body = format!(
         r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}">
 <select id="sw-chain" hidden></select>
@@ -136,17 +139,35 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     let other = q(&qm, "otherThan").to_lowercase();
     let min_usd: f64 = q(&qm, "minUsd").parse().unwrap_or(0.0);
     let json_resp = |state: &str, tokens: Vec<Value>| (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], json!({ "state": state, "tokens": tokens }).to_string()).into_response();
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return json_resp("none", vec![]) };
+    let vm = q(&qm, "vm");
+    let evm_w = if vm == "solana" { None } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
+    let sol_w = if vm == "evm" { None } else { cookie_sol(&h) };
+    if evm_w.is_none() && sol_w.is_none() {
+        return json_resp("none", vec![]);
+    }
     let pick = |v: &Value, bal: &str| -> Vec<Value> {
-        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "usd": t["usd"] })).collect();
+        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "max": crate::builders::spend_max(&s(t, "chain"), &s(t, "address"), &s(t, bal)), "usd": t["usd"] })).collect();
         out.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
         out
     };
-    match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(wallet))])) {
-        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => json_resp("ready", pick(&o["swappable"], "balance")),
-        crate::walletcache::Peek::Ready(_) | crate::walletcache::Peek::Loading => json_resp("loading", vec![]),
-        crate::walletcache::Peek::Partial(t) => json_resp("partial", pick(&t["tokens"], "balance")),
+    // Each connected wallet from the same cached read the portfolio uses; the list is ready when every one is.
+    let mut all: Vec<Value> = Vec::new();
+    let mut state = "ready";
+    for (w, sol) in [(evm_w, false), (sol_w, true)] {
+        let Some(w) = w else { continue };
+        let (st, mut rows) = match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
+            crate::walletcache::Peek::Ready(o) if sol && o["netWorthUsd"].is_number() => ("ready", pick(&o["holdings"]["walletTokens"], "amount")),
+            crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => ("ready", pick(&o["swappable"], "balance")),
+            crate::walletcache::Peek::Ready(_) | crate::walletcache::Peek::Loading => ("loading", vec![]),
+            crate::walletcache::Peek::Partial(t) => ("partial", pick(&t["tokens"], "balance")),
+        };
+        if st != "ready" {
+            state = if state == "loading" || st == "loading" { "loading" } else { "partial" };
+        }
+        all.append(&mut rows);
     }
+    all.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
+    json_resp(state, all)
 }
 
 /// From a build tool's answer to what the page needs to send the steps to the wallet itself. A Safe wallet gets a
@@ -171,6 +192,21 @@ pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Respons
 /// A Safe wallet gets a `fallback` link to the sign page instead (it signs differently).
 pub async fn swap_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let reply = |status: StatusCode, v: Value| (status, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response();
+    if q(&qm, "chain").eq_ignore_ascii_case("solana") {
+        // Solana: Jupiter builds it; the sign page sends it with the Solana wallet.
+        let Some(wallet) = cookie_sol(&h) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a Solana wallet first." })) };
+        if !valid_amount(q(&qm, "amount")) {
+            return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
+        }
+        let a = args(&[("chain", json!("solana")), ("tokenIn", json!(q(&qm, "from"))), ("tokenOut", json!(q(&qm, "to"))), ("amount", json!(q(&qm, "amount"))), ("wallet", json!(wallet))]);
+        return match api_uncounted(&app, "build_swap", a).await {
+            Ok(r) => match r["signLink"].as_str() {
+                Some(l) => reply(StatusCode::OK, json!({ "fallback": l })),
+                None => reply(StatusCode::BAD_REQUEST, json!({ "error": r["signLinkWithheld"].as_str().unwrap_or("The swap failed its dry run, so nothing was made to sign.") })),
+            },
+            Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
+        };
+    }
     let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     if !valid_amount(q(&qm, "amount")) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
@@ -185,7 +221,7 @@ pub async fn swap_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> R
 
 /// `/swap/done`: the wallet just transacted, so its cached balances are refreshed next time they are looked at.
 pub async fn swap_done(h: HeaderMap) -> Response {
-    if let Some(w) = cookie_wallet(&h) {
+    for w in [cookie_wallet(&h), cookie_sol(&h)].into_iter().flatten() {
         crate::walletcache::mark_stale(&w);
     }
     StatusCode::NO_CONTENT.into_response()
@@ -211,6 +247,31 @@ pub async fn swap_find(State(app): State<App>, Query(qm): Q) -> Response {
 pub async fn swap_catalog(State(app): State<App>, Query(qm): Q) -> Response {
     let chain = q(&qm, "chain");
     let reply = |v: Value| (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "public, max-age=300")], v.to_string()).into_response();
+    if chain.eq_ignore_ascii_case("solana") {
+        // The most traded Solana tokens; search finds any other through Jupiter (find_token).
+        const POPULAR: [(&str, &str, &str); 14] = [
+            ("SOL", "Solana", "So11111111111111111111111111111111111111112"),
+            ("USDC", "USD Coin", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"),
+            ("USDT", "Tether USD", "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"),
+            ("JUP", "Jupiter", "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN"),
+            ("JitoSOL", "Jito Staked SOL", "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn"),
+            ("mSOL", "Marinade Staked SOL", "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So"),
+            ("BONK", "Bonk", "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"),
+            ("WIF", "dogwifhat", "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm"),
+            ("RAY", "Raydium", "4k3Dyjzvzp8eMZWUXbBCjEvwSkkk59S5iCNLY3QrkX6R"),
+            ("ORCA", "Orca", "orcaEKTdK7LKz57vaAYr9QeNsVEPfiu6QeMU1kektZE"),
+            ("JTO", "Jito", "jtojtomepa8beP8AuQc6eXt5FriJwfFMwQx2v2f9mCL"),
+            ("PYTH", "Pyth Network", "HZ1JovNiVvGrGNiiYvEozEVgZ58xaU3RKwX8eACQBCt3"),
+            ("WETH", "Wrapped Ether (Wormhole)", "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs"),
+            ("cbBTC", "Coinbase Wrapped BTC", "cbbtcf3aa214zXHbiAZQwf4122FBYbraNdFqgw4iMij"),
+        ];
+        let mints: Vec<String> = POPULAR.iter().map(|x| x.2.to_string()).collect();
+        let px = crate::solana::prices(&app.http, &mints).await;
+        let rows: Vec<Value> = POPULAR.iter().map(|(sym, name, m)| json!({
+            "symbol": sym, "name": name, "address": if *sym == "SOL" { "SOL" } else { m }, "priceUsd": px.get(*m), "logo": format!("/logo/token/solana/{m}"),
+        })).collect();
+        return reply(json!({ "popular": rows.iter().take(6).cloned().collect::<Vec<_>>(), "tokens": rows, "rwa": [] }));
+    }
     let id = match crate::lite::token_chain_id(chain) {
         Some(id) => id,
         None => match crate::builders::resolve_lifi_chain(&app.http, chain).await {
@@ -277,10 +338,11 @@ pub(super) const FILL_JS: &str = r#"(function(){var el=document.getElementById('
 const SWAP_JS: &str = r##"(function(){var root=document.getElementById('sw');if(!root||root.dataset.init)return;root.dataset.init='1';
 var $=function(i){return document.getElementById(i)};var QUICK=['ETH','USDC','USDT','WBTC','DAI'];
 var short=function(v){return /^0x[0-9a-fA-F]{40}$/.test(v)?v.slice(0,6)+'...'+v.slice(-4):v};
-var isNative=function(a){return !a||a==='native'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
+var isNative=function(a){return !a||a==='native'||a==='SOL'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
+var onSol=function(){return String(s.chain).toLowerCase()==='solana'};var defTo=function(sym,ch){return String(ch).toLowerCase()==='solana'?(sym==='USDC'?'SOL':'USDC'):(sym==='USDC'?'ETH':'USDC')};
 var s={chain:root.dataset.chain,from:root.dataset.from,to:root.dataset.to,amount:root.dataset.amount||''};s.fromSym=short(s.from);s.toSym=short(s.to);
-var tokens=[],tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
-var cw=function(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};
+var tokens=[],tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
+var cw=function(){var ck=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};var w=ck('btb_wallet');if(onSol()){var sw=ck('btb_sol');return sw||(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?w:'')}return /^0x/i.test(w)?w:''};
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var sameChain=function(t){var c=String(s.chain).toLowerCase();return String(t.chainId)===c||String(t.chain).toLowerCase()===c||String(t.chain).toLowerCase().replace(/ chain$/,'')===c};
 var fmt=function(x){var n=parseFloat(x);if(!isFinite(n))return '0';if(n>=1000)return Math.round(n).toLocaleString('en-US');return String(parseFloat(n.toPrecision(6)))};
@@ -301,12 +363,12 @@ function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}
  q.innerHTML='<div class="qcard"><div class="skel" style="height:150px;margin:8px 0"></div></div>';setGo('Getting quote...',true);ctl=new AbortController();
  fetch('/swap/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){q.innerHTML=h;var w=q.querySelector('.qwrap');
   if(w&&w.dataset.ok){$('sw-get').textContent=w.dataset.getamt;$('sw-get').className='big';$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;$('sw-to').innerHTML=esc(s.toSym)+chev();
-   var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':'Connect wallet'),!!over)}
+   var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
   else{$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
 function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
 var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;quote();paint2()});
 function paint2(){var t=mine();if(t){$('sw-bal').innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}}
-document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max');if(m){e.preventDefault();var t=mine();if(t){var b=parseFloat(t.balance);if(isNative(t.address))b=b*0.99;s.amount=String(parseFloat(b.toPrecision(12)));paint();quote()}}});
+document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max');if(m){e.preventDefault();var t=mine();if(t){s.amount=String(t.max!=null?t.max:t.balance);paint();quote()}}});
 $('sw-chain').addEventListener('change',function(e){s.chain=e.target.value;paint();quote()});
 $('sw-flip').addEventListener('click',function(){var a=[s.from,s.fromSym];s.from=s.to;s.fromSym=s.toSym;s.to=a[0];s.toSym=a[1];paint();quote()});
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})},busy=false;
@@ -345,8 +407,8 @@ $('sw-from').addEventListener('click',function(){open('from')});$('sw-to').addEv
 $('sw-close').addEventListener('click',function(){sheet.hidden=true});sheet.addEventListener('click',function(e){if(e.target===sheet)sheet.hidden=true});
 $('sw-chips').addEventListener('click',function(e){var b=e.target.closest('button[data-c]');if(!b)return;pkChain=b.dataset.c;render(search.value.trim())});
 list.addEventListener('click',function(e){var tb=e.target.closest('button[data-tab]');if(tb){pkTab=tb.dataset.tab;list.scrollTop=0;render(search.value.trim());return}var b=e.target.closest('.trow');if(!b)return;var k=b.dataset.k,v,sym;if(k==='more'){more[b.dataset.sec]=true;render(search.value.trim());return}
- if(k==='m'){var t=tokens[+b.dataset.i];sym=t.symbol;v=isNative(t.address)?t.symbol:t.address;if(side==='from'&&!sameChain(t)){s.chain=String(t.chain);var d=sym==='USDC'?'ETH':'USDC';s.to=d;s.toSym=d}}
- else{if(k==='s'){sym=b.dataset.s;v=sym}else{sym=b.dataset.sym;v=b.dataset.a||sym}if(side==='from'&&pkChain!=='all'&&pkChain.toLowerCase()!==String(s.chain).toLowerCase()&&!sameChainName(pkChain)){s.chain=pkChain;var d2=sym==='USDC'?'ETH':'USDC';s.to=d2;s.toSym=d2}}
+ if(k==='m'){var t=tokens[+b.dataset.i];sym=t.symbol;v=isNative(t.address)?t.symbol:t.address;if(side==='from'&&!sameChain(t)){s.chain=String(t.chain).toLowerCase()==='solana'?'solana':String(t.chain);var d=defTo(sym,s.chain);s.to=d;s.toSym=d}}
+ else{if(k==='s'){sym=b.dataset.s;v=sym}else{sym=b.dataset.sym;v=b.dataset.a||sym}if(side==='from'&&pkChain!=='all'&&pkChain.toLowerCase()!==String(s.chain).toLowerCase()&&!sameChainName(pkChain)){s.chain=pkChain;var d2=defTo(sym,pkChain);s.to=d2;s.toSym=d2}}
  if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
 paint();loadTokens();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
 
@@ -515,9 +577,9 @@ search.addEventListener('input',function(){render(search.value.trim())});
 list.addEventListener('click',function(e){var tb=e.target.closest('button[data-tab]');if(tb){pkTab=tb.dataset.tab;list.scrollTop=0;render(search.value.trim());return}
  var b=e.target.closest('.trow');if(!b)return;var k=b.dataset.k;if(k==='more'){more[curCid()+':'+b.dataset.sec]=true;render(search.value.trim());return}
  var sym=b.dataset.sym,v=b.dataset.a||sym;if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
-document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#br-max');if(m){e.preventDefault();var t=mine();if(t){var b=parseFloat(t.balance);if(isNative(t.address))b=b*0.99;s.amount=String(parseFloat(b.toPrecision(12)));paint();quote()}}});
+document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#br-max');if(m){e.preventDefault();var t=mine();if(t){s.amount=String(t.max!=null?t.max:t.balance);paint();quote()}}});
 $('br-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}if(signUrl)location.href=signUrl});
-fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];paint()}).catch(function(){});
+fetch('/swap/tokens?vm=evm',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];paint()}).catch(function(){});
 paint();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
 
 /// `/swap/bridge/quote`: the built bridge route as an HTML fragment (uses a preview wallet when none is connected).

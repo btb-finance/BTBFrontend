@@ -493,7 +493,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
                 "limit": { "type": "integer", "minimum": 1, "maximum": 500 }
             }, "required": ["chain"] }, "annotations": read }),
         json!({ "name": "pool_price", "title": "Live pool price",
-            "description": "A pool's live price both ways (token1 per token0 and back), read from the pool on chain every 10 seconds. Pool key like base:0x... or chain plus pool address / V4 id.",
+            "description": "A pool's live price both ways (token1 per token0 and back), read from the pool on chain every 10 seconds. Pool key like base:0x... or chain plus pool address / V4 id. Solana: Orca and Raydium concentrated pools (solana:ADDRESS), read from the pool account.",
             "inputSchema": { "type": "object", "properties": {
                 "pool": { "type": "string" }, "chain": { "type": "string" }
             }, "required": ["pool"] }, "annotations": read }),

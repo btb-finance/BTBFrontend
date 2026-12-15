@@ -28,6 +28,8 @@ const RANGES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 25.0, 0.0];
 
 
 const PREVIEW: &str = "0x000000000000000000000000000000000000dEaD";
+/// A Solana address that holds nothing, for building previews before a wallet is connected.
+const PREVIEW_SOL: &str = "11111111111111111111111111111111";
 
 /// The live price of a pool (cached 15s so range tweaks & typing don't re-run on-chain RPCs).
 /// Pools listed by a DefiLlama id have none under that id, so they are found through the
@@ -56,6 +58,17 @@ async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     let sym = s(&det["tokens"][0], "symbol").to_string();
     let b = api_uncounted(app, "build_add_liquidity", args(&[("pool", json!(pool)), ("wallet", json!(PREVIEW)), ("token", json!(sym)), ("amount", json!("1"))])).await?;
     let addr = s(&b, "poolAddress").to_string();
+    if let (Some(p10), Some(dep)) = (b["price1Per0"].as_f64().filter(|x| *x > 0.0), b["deposit"].as_object()) {
+        // Pools the build reads straight from the chain (Uniswap V4) carry their own price.
+        let toks: Vec<(String, String)> = dep.iter().map(|(k, v)| (k.clone(), s(v, "address").to_string())).collect();
+        if toks.len() == 2 {
+            return save(json!({
+                "chainId": b["chainId"], "chain": det["chain"], "pool": addr, "pair": b["pair"], "dex": det["dex"],
+                "token0": { "address": toks[0].1, "symbol": toks[0].0 }, "token1": { "address": toks[1].1, "symbol": toks[1].0 },
+                "price1Per0": p10, "price0Per1": 1.0 / p10, "source": "pool",
+            }));
+        }
+    }
     if !addr.is_empty() {
         let chain_id = b["chainId"].as_i64().unwrap_or(0).to_string();
         if let Ok(p) = api_uncounted(app, "pool_price", args(&[("pool", json!(addr)), ("chain", json!(chain_id))])).await {
@@ -118,7 +131,8 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let amount = fnum(&qm, "amount").unwrap_or(0.0);
     let mut custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")).filter(|(lo, hi)| hi > lo) } else { None };
     let range: f64 = if q(&qm, "range") == "full" { 0.0 } else { q(&qm, "range").parse().unwrap_or(5.0) };
-    let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
+    let sol = crate::soldex_key(&args(&[("pool", json!(pool))])).is_some();
+    let wallet = if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
     let price = match live_price(&app, &pool).await {
         Ok(p) => p,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
@@ -134,15 +148,21 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let chain = s(&price, "chain").to_string();
     let syms = [s(&price["token0"], "symbol").to_string(), s(&price["token1"], "symbol").to_string()];
     let token = syms[side].clone();
-    let (u0, u1) = futures::join!(
-        api_uncounted(&app, "token_price", args(&[("chain", json!(chain)), ("token", json!(syms[0]))])),
-        api_uncounted(&app, "token_price", args(&[("chain", json!(chain)), ("token", json!(syms[1]))])),
-    );
-    let usd = [u0.ok().and_then(|t| t["priceUsd"].as_f64()).unwrap_or(0.0), u1.ok().and_then(|t| t["priceUsd"].as_f64()).unwrap_or(0.0)];
+    let usd = if sol {
+        let mints = [s(&price["token0"], "address").to_string(), s(&price["token1"], "address").to_string()];
+        let px = crate::solana::prices(&app.http, &mints).await;
+        [px.get(&mints[0]).copied().unwrap_or(0.0), px.get(&mints[1]).copied().unwrap_or(0.0)]
+    } else {
+        let (u0, u1) = futures::join!(
+            api_uncounted(&app, "token_price", args(&[("chain", json!(chain)), ("token", json!(syms[0]))])),
+            api_uncounted(&app, "token_price", args(&[("chain", json!(chain)), ("token", json!(syms[1]))])),
+        );
+        [u0.ok().and_then(|t| t["priceUsd"].as_f64()).unwrap_or(0.0), u1.ok().and_then(|t| t["priceUsd"].as_f64()).unwrap_or(0.0)]
+    };
     let p = price["price1Per0"].as_f64().unwrap_or(0.0);
     // A build needs an amount; without one it still runs on 1 unit (for balances), and its amounts are not shown.
     let probe = amount <= 0.0;
-    let bw = wallet.clone().unwrap_or_else(|| PREVIEW.to_string());
+    let bw = wallet.clone().unwrap_or_else(|| if sol { PREVIEW_SOL } else { PREVIEW }.to_string());
     let mut a = args(&[("pool", json!(pool)), ("wallet", json!(bw)), ("token", json!(token)), ("amount", json!(if probe { "1".to_string() } else { q(&qm, "amount").to_string() }))]);
     match custom {
         Some((lo, hi)) => {
@@ -188,6 +208,8 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     match &built {
         Ok(b) => {
             out["balances"] = json!({ syms[0].clone(): b["deposit"][&syms[0]]["walletBalance"], syms[1].clone(): b["deposit"][&syms[1]]["walletBalance"] });
+            let mx = |k: &str| crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance"));
+            out["max"] = json!({ syms[0].clone(): mx(&syms[0]), syms[1].clone(): mx(&syms[1]) });
             if !probe {
                 out["deposit"] = b["deposit"].clone();
                 let missing: Vec<String> = b["missingTokens"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
@@ -226,7 +248,9 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
 
 /// `/pools/lp/build`: the deposit's steps for the connected wallet, for the page to send to the wallet itself.
 pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
+    let sol = crate::soldex_key(&args(&[("pool", json!(q(&qm, "pool")))])).is_some();
+    let wallet = if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
+    let Some(wallet) = wallet else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     if !swap_page::valid_amount(q(&qm, "amount")) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
     }
@@ -249,11 +273,50 @@ pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
     if let Some(m) = r["missingTokens"].as_array().and_then(|m| m.first()).and_then(|m| m.as_str()) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": format!("The wallet does not hold enough {m} yet.") }));
     }
+    if sol {
+        // Solana is signed on the sign page, which builds the transaction fresh when the wallet signs.
+        if r["simulation"]["status"] == "reverted" {
+            return reply(StatusCode::BAD_REQUEST, json!({ "error": "The dry run failed on Solana, so nothing was prepared. Try a different amount or range." }));
+        }
+        return match r["signLink"].as_str() {
+            Some(link) => reply(StatusCode::OK, json!({ "fallback": link })),
+            None => reply(StatusCode::BAD_REQUEST, json!({ "error": r["signLinkWithheld"].as_str().unwrap_or("No sign link could be made on this server.") })),
+        };
+    }
     swap_page::plan_response(&app, &wallet, &r).await
 }
 
 /// `/pools/lp/zap`: zap from any single token on the pool's chain (including 3rd tokens) directly into the LP position.
 pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    if let Some(pool_id) = crate::soldex_key(&args(&[("pool", json!(q(&qm, "pool")))])) {
+        // Solana: Jupiter swaps into the pool's tokens, then the deposit, as one multi-step sign link.
+        let Some(wallet) = cookie_sol(&h) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a Solana wallet first." })) };
+        let amount: f64 = q(&qm, "amount").parse().unwrap_or(0.0);
+        let tok = q(&qm, "token").to_string();
+        let from = if crate::solana::is_address(&tok) { tok.clone() } else if tok.eq_ignore_ascii_case("SOL") || tok.eq_ignore_ascii_case("WSOL") { crate::solana::SOL_MINT.to_string() } else {
+            match api_uncounted(&app, "pool_price", args(&[("pool", json!(q(&qm, "pool")))])).await {
+                Ok(pp) => (0..2).map(|i| &pp[format!("token{i}").as_str()]).find(|t| s(t, "symbol").eq_ignore_ascii_case(&tok)).map(|t| s(t, "address").to_string()).unwrap_or_default(),
+                Err(_) => String::new(),
+            }
+        };
+        if from.is_empty() {
+            return reply(StatusCode::BAD_REQUEST, json!({ "error": "Pick a Solana token to zap from." }));
+        }
+        let mut a = args(&[("wallet", json!(wallet))]);
+        match if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None } {
+            Some((lo, hi)) => {
+                a.insert("minPrice".into(), json!(lo));
+                a.insert("maxPrice".into(), json!(hi));
+            }
+            None => {
+                a.insert("rangePct".into(), if q(&qm, "range") == "full" { Value::Null } else { json!(q(&qm, "range").parse::<f64>().unwrap_or(5.0)) });
+            }
+        }
+        return match crate::soldex::zap_link(&app.http, &a, &pool_id, &from, amount).await {
+            Ok(r) => reply(StatusCode::OK, json!({ "fallback": r["signLink"] })),
+            Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
+        };
+    }
     let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     if !swap_page::valid_amount(q(&qm, "amount")) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
@@ -326,7 +389,9 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     pg.extra_js = Some(JS);
     let tlogo = |addr: &str, sym: &str| {
         let letter = sym.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
-        let img = if addr.starts_with("0x") { format!(r#"<img src="/logo/token/{}/{}" alt="" loading="lazy" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else { String::new() };
+        // EVM logos come through BTB's logo proxy; Solana pools carry the DEX's own logo links.
+        let listed = toks.iter().position(|t| t == addr).and_then(|i| p.token_logos.as_ref().and_then(|l| l.get(i).cloned().flatten())).filter(|u| u.starts_with("https://"));
+        let img = if addr.starts_with("0x") || chain.eq_ignore_ascii_case("solana") { format!(r#"<img src="/logo/token/{}/{}" alt="" loading="lazy" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else if let Some(u) = listed { format!(r#"<img src="{}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(&u)) } else { String::new() };
         format!(r#"<span class="ulogo"><em>{}</em>{img}</span>"#, esc(&letter))
     };
     let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label>{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0"><span class="tkb stat">{}{}</span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), tlogo(addr, sym), esc(sym));
@@ -396,7 +461,8 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;f
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool;
 var nudge='',wasN=false,st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0;
-var cw=function(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};
+var SOL=String(r.dataset.chain).toLowerCase()==='solana';
+var cw=function(){var g=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};if(!SOL)return g('btb_wallet');var s=g('btb_sol')||g('btb_wallet');return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)?s:''};
 var px=function(x){x=+x;if(!isFinite(x))return '-';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(5)))};
 var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(6)))};
 var usd=function(x){x=+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<0?'-':'')+'$'+(a>=100?Math.round(a).toLocaleString('en-US'):a.toFixed(2))};
@@ -446,9 +512,10 @@ r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)
  if(b.classList.contains('alr')){st.mode='range';st.range=b.dataset.r;load()}
  else if(b.classList.contains('stp')){nudge=b.dataset.n+'&dir='+b.dataset.d;st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');load()}
  else if(b.dataset.u){st.usd=b.dataset.u;var cs=r.querySelectorAll('.simchips button');for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);load()}
- else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=plan.balances&&plan.balances[plan.syms[k]];if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);load()}}});
+ else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);load()}}});
 async function add(){if(busy)return;busy=true;var done=false;say('');
  try{var side=st.side,amtv=st.amt[side];var sym=function(k){return plan.syms[k]};
+  if(SOL&&plan&&plan.zap){go('Preparing...',true);var rz=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pz=await rz.json();if(!rz.ok)throw new Error(Pz.error||'Could not build the zap');location.href=Pz.fallback;return}
   if(plan&&plan.zap){var z=plan.zap;go('Preparing swap...',true);var r1=await fetch('/swap/build?chain='+plan.chainId+'&from='+enc(z.from)+'&to='+enc(z.to)+'&amount='+enc(z.swapAmount),{credentials:'same-origin',cache:'no-store'});var P1=await r1.json();if(!r1.ok)throw new Error(P1.error||'Could not build the swap');
    if(P1.fallback){location.href=P1.fallback;return}
    say('Swap '+amt(z.swapAmount)+' '+z.from+' for '+z.to);await window.btbRun(P1,{go:go,say:say});amtv=z.lpAmount;go('Waiting for balances...',true);await new Promise(function(f){setTimeout(f,3500)})}
@@ -474,9 +541,10 @@ function say(t,c){var m=$('bg-msg');m.textContent=t||'';m.className='swmsg'+(c?'
 function go(t,d){var b=$('bg-go');b.textContent=t;b.disabled=!!d}
 function ready(){var a=parseFloat($('bg-amt').value);if(!sel||!(a>0)){go('Enter an amount',true);return}go(sameChain(sel)?'Zap '+sel.symbol+' into pool':'Bridge to '+CNAME+' & Zap',false)}
 function close(){$('bg').hidden=true}
-$('al-bring').addEventListener('click',async function(){if(!document.cookie.match(/btb_wallet=/)){var w=$('walletbtn');if(w)w.click();return}
+var SOLP=CH==='solana';if(SOLP){var bb=$('al-bring');if(bb)bb.textContent='Zap from any Solana token'}
+$('al-bring').addEventListener('click',async function(){if(!document.cookie.match(SOLP?/btb_sol=|btb_wallet=[1-9A-HJ-NP-Za-km-z]{32}/:/btb_wallet=0x/)){var w=$('walletbtn');if(w)w.click();return}
  $('bg').hidden=false;$('bg-form').hidden=true;say('');$('bg-list').innerHTML='<div class="ph2">Loading your wallet tokens...</div><div class="skel" style="height:48px;margin:6px"></div><div class="skel" style="height:48px;margin:6px"></div>';
- try{var x=await fetch('/swap/tokens?minUsd=0.05',{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
+ try{var x=await fetch('/swap/tokens?minUsd=0.05'+(SOLP?'&vm=solana':'&vm=evm'),{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
   var same=[],other=[];list.forEach(function(t,i){t._i=i;(sameChain(t)?same:other).push(t)});
   var mk=function(t){var ico='<span class="bgico">'+tlogo(t.chain,t.address,t.symbol,'md')+'<img class="cbg" src="/logo/chain/'+enc(t.chain)+'" alt="" loading="lazy" onerror="this.remove()"></span>';
    return '<button type="button" class="bgrow" data-i="'+t._i+'"><span class="bgl">'+ico+'<span><b>'+esc(t.symbol)+'</b><i>'+esc(cn(t.chain))+'</i></span></span><span class="tr"><b>'+esc(amt(t.balance))+'</b><i>'+usd(t.usd)+'</i></span></button>'};
@@ -493,7 +561,7 @@ $('bg-list').addEventListener('click',function(e){var b=e.target.closest('.bgrow
  $('bg-to').hidden=sc;
  if(!sc){$('bg-to').innerHTML=S.map(function(t,i){return '<button type="button" data-t="'+esc(t)+'" class="'+(t===to?'on':'')+'">'+tlogo(CH,A[i],t,'')+'<span>Get '+esc(t)+'</span></button>'}).join('')}
  ready()});
-$('bg-form').addEventListener('click',function(e){if(e.target.id==='bg-max'&&sel){$('bg-amt').value=sel.balance;ready();return}var b=e.target.closest('#bg-to button');if(b){to=b.dataset.t;var cs=$('bg-to').children;for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b)}});
+$('bg-form').addEventListener('click',function(e){if(e.target.id==='bg-max'&&sel){$('bg-amt').value=sel.max||sel.balance;ready();return}var b=e.target.closest('#bg-to button');if(b){to=b.dataset.t;var cs=$('bg-to').children;for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b)}});
 $('bg-amt').addEventListener('input',function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(v!==e.target.value)e.target.value=v;ready()});
 $('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=true;var done=false;say('');
  try{var native=/^0x0+$/.test(sel.address),tok=native?sel.symbol:sel.address;

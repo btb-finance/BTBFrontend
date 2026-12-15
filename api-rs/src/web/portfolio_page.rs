@@ -80,7 +80,8 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let state = match p["inRange"].as_bool() { Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
     let auto = if p["autoManaged"].as_bool() == Some(true) { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
-    let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| format!(" · #{}", esc(t))).unwrap_or_default();
+    let sol = s(p, "chain") == "Solana";
+    let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if sol && t.len() > 10 { format!(" · {}..{}", esc(&t[..4]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
     let mut h = format!(
         r#"<div class="lp"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>"#,
         esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain"))
@@ -114,7 +115,12 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     }
     // Open the position to collect, remove or close it (only the wallet's own, not a BTB smart wallet's).
     let id = s(p, "tokenId");
-    if manage && !id.is_empty() && s(p, "heldBy") != "BTB smart wallet" {
+    if manage && sol {
+        // Withdrawing and collecting on Solana happen on the DEX for now; adding more opens the same Add page.
+        let site = if s(p, "dex") == "Orca" { "https://www.orca.so/portfolio" } else { "https://raydium.io/portfolio/?tab=Concentrated" };
+        let pool = s(p, "pool").trim_start_matches("solana:");
+        h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end;gap:8px"><a class="btn" href="/pools/solana/{}/add">Add more</a><a class="btn" href="{site}" target="_blank" rel="noopener">Manage on {}</a></div>"#, esc(&urlenc(pool)), esc(s(p, "dex"))));
+    } else if manage && !id.is_empty() && s(p, "heldBy") != "BTB smart wallet" {
         let slug = s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase();
         h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end"><a class="btn" href="/lp/{}/{}?dex={}">Manage</a></div>"#, esc(&urlenc(&slug)), esc(&urlenc(id)), esc(&urlenc(s(p, "dex")))));
     }

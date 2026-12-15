@@ -292,8 +292,24 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
             opportunities.push(json!({
                 "type": "idle_stablecoin", "chain": "Solana", "token": sym, "amount": t["amount"], "usd": t["usd"],
                 "message": format!("{} {} on Solana earns nothing in the wallet.", t["amount"].as_str().unwrap_or(""), sym),
-                "act": [], "howToAct": "compare_yield with chain solana lists where it can earn; Solana deposit builders are coming.",
+                "act": [], "howToAct": "compare_yield with chain solana lists where it can earn; build_add_liquidity opens an Orca or Raydium position with it.",
             }));
+        }
+    }
+    // LP positions out of range earn nothing until the price comes back.
+    let mut warnings = Vec::new();
+    let mut lp_usd = 0.0;
+    for g in p["protocols"].as_array().into_iter().flatten() {
+        for pos in g["positions"].as_array().into_iter().flatten().filter(|x| x["kind"] == "lp") {
+            lp_usd += f(&pos["usd"]);
+            let d = &pos["detail"];
+            if d["inRange"] == false && f(&d["valueUsd"]) >= 5.0 {
+                warnings.push(json!({
+                    "type": "lp_out_of_range", "chain": "Solana", "dex": d["dex"], "pair": d["pair"], "tokenId": d["tokenId"], "usd": d["valueUsd"],
+                    "message": format!("{} {} position ({}) is out of range and earns no fees.", d["dex"].as_str().unwrap_or(""), d["pair"].as_str().unwrap_or(""), money(f(&d["valueUsd"]))),
+                    "howToAct": "Withdraw it on the DEX and open a new range around the price with build_add_liquidity.",
+                }));
+            }
         }
     }
     let headline = format!(
@@ -303,10 +319,14 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
     );
     Ok(json!({
         "wallet": wallet, "chain": "Solana", "headline": headline, "netWorthUsd": r2(net),
-        "breakdown": { "protocolsUsd": r2(protocols), "debtUsd": 0, "liquidityPoolsUsd": 0, "walletUsd": r2(wallet_usd) },
-        "warnings": [], "opportunities": opportunities,
-        "holdings": { "protocols": p["protocols"], "walletTokens": p["walletTokens"] },
+        "breakdown": { "protocolsUsd": r2(protocols), "debtUsd": 0, "liquidityPoolsUsd": r2(lp_usd), "walletUsd": r2(wallet_usd) },
+        "warnings": warnings, "opportunities": opportunities,
+        "holdings": {
+            "liquidityPools": p["protocols"].as_array().into_iter().flatten().flat_map(|g| g["positions"].as_array().cloned().unwrap_or_default()).filter(|x| x["kind"] == "lp").map(|x| x["detail"].clone()).collect::<Vec<_>>(),
+            "protocols": p["protocols"].as_array().into_iter().flatten().filter(|g| !g["positions"].as_array().is_some_and(|ps| !ps.is_empty() && ps.iter().all(|x| x["kind"] == "lp"))).cloned().collect::<Vec<_>>(),
+            "walletTokens": p["walletTokens"],
+        },
         "sources": { "solana": "ok" },
-        "howToAct": "Solana build tools (swaps, Pump launches and fee claims) are being added. Not financial advice.",
+        "howToAct": "On Solana BTB builds swaps (build_swap), Orca and Raydium deposits (build_add_liquidity), Pump launches and fee claims. Not financial advice.",
     }))
 }

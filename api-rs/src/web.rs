@@ -1461,7 +1461,9 @@ const r=await fetch(P.routes[s.tool],{method:'POST',headers:{'content-type':'app
 if(!r.ok||!j.transaction){say((j.error&&j.error.message)||'BTB could not build this step.');return}
 if(j.simulation&&j.simulation.status==='reverted'){say('The dry run failed on Solana. Nothing was sent.');return}
 say('Step '+s.n+': confirm in '+wallet.name+'.');const[o]=await wallet.features['solana:signAndSendTransaction'].signAndSendTransaction({account:acct,chain:'solana:mainnet',transaction:fromB64(j.transaction.data)});
-const sig=b58(o.signature);await fetch('/api/v1/sign-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:P.id,step:s.n,hash:sig})}).catch(()=>{});s.done=true;say('Step '+s.n+' sent.')}
+const sig=b58(o.signature);await fetch('/api/v1/sign-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:P.id,step:s.n,hash:sig})}).catch(()=>{});s.done=true;say('Step '+s.n+' sent.');
+if(P.steps.some(x=>!x.done)){say('Step '+s.n+' sent. Waiting for it to confirm before the next step...');let ok=false;for(let k=0;k<45&&!ok;k++){await new Promise(f=>setTimeout(f,1500));try{const t=await (await fetch('/api/v1/tools/tx_status?chain=solana&hash='+encodeURIComponent(sig),{cache:'no-store'})).json();if(t.status==='failed'){say('Step '+s.n+' failed on Solana, so the next step was not sent.');return}ok=t.status==='confirmed'}catch(_){}}
+if(!ok){say('Step '+s.n+' has not confirmed yet. Press Sign again in a moment to continue with the next step.');return}}}
 catch(e){say(/reject|cancel|denied/i.test(e&&e.message||'')?'Declined in your wallet. Nothing was sent.':'The wallet could not send it: '+(e&&e.message||''));return}}
 say('All sent. Checking on chain...');setTimeout(()=>location.reload(),3000)};draw()})();"#;
 
@@ -1652,7 +1654,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         body.push_str(&note("Queued in the Safe. Other owners sign it in the Safe app; this page updates on its own.", false));
         pg.refresh = Some(15);
     } else if solana {
-        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap" });
+        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap", "build_add_liquidity": "/api/v1/build/add-liquidity" });
         let plan_js = json!({ "id": plan["id"], "wallet": w, "steps": js_steps, "routes": routes }).to_string().replace('<', "\\u003c");
         body.push_str(&format!(r#"<div class="signbar"><div id="wallets" style="display:flex;flex-wrap:wrap;gap:8px"></div><div><button id="sign" class="go big" hidden>Sign</button></div><span id="msg" class="muted" role="status" aria-live="polite">Connect the Solana wallet {} to sign. Each step is built fresh and checked when you sign.</span></div><script type="application/json" id="plan">{plan_js}</script>"#, esc(&short(&w))));
         pg.extra_js = Some(SOL_JS);
@@ -3047,22 +3049,27 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
         api_uncounted(&app, "dex_summary", args(&[("minTvlUsd", json!(100_000))])),
     );
     pg.tools.extend(["top_pools", "chain_summary", "dex_summary"]);
+    let chain_rows = chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default();
     let mut chain_opts = vec![(String::new(), "All chains".to_string())];
-    chain_opts.extend(chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default().iter().map(|c| (s(c, "chain").to_string(), format!("{} ({})", s(c, "chain"), c["all"]["pools"]))));
+    chain_opts.extend(chain_rows.iter().map(|c| (s(c, "chain").to_string(), format!("{} ({})", s(c, "chain"), c["all"]["pools"]))));
+    let chain_logos: Vec<String> = std::iter::once(String::new()).chain(chain_rows.iter().map(|c| s(c, "logo").to_string())).collect();
+    let dex_rows: Vec<Value> = dexes.as_ref().ok().and_then(|d| d["dexes"].as_array().cloned()).unwrap_or_default().into_iter().take(60).collect();
     let mut dex_opts = vec![(String::new(), "All DEXes".to_string())];
-    dex_opts.extend(dexes.as_ref().ok().and_then(|d| d["dexes"].as_array().cloned()).unwrap_or_default().iter().take(40).map(|d| (s(d, "dex").to_string(), format!("{} ({})", shown_dex(s(d, "dex")), d["pools"]))));
+    dex_opts.extend(dex_rows.iter().map(|d| (s(d, "dex").to_string(), format!("{} ({})", shown_dex(s(d, "dex")), d["pools"]))));
+    let dex_logos: Vec<String> = std::iter::once(String::new()).chain(dex_rows.iter().map(|d| s(d, "logo").to_string())).collect();
     let sorts: Vec<(String, String)> = [("fees", "Fees, 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume, 24h")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let risks: Vec<(String, String)> = [("", "Any risk"), ("A", "A only"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let mins: Vec<(String, String)> = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("10000", "TVL $10K+"), ("0", "Any TVL")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect();
     let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
     let mut body = format!(
         r#"<section class="bar"><h1 class="sr">{}</h1>
-<form class="filters" action="/pools" method="get"><input type="hidden" name="q" value="{}">{}{}{}{}{}<label class="chk" title="Stable pairs only"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable</label><label class="chk" title="Real world assets only"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">RWA</label></form></section>"#,
+<form class="filters" action="/pools" method="get"><div class="pq"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" name="q" value="{}" placeholder="Search a token, pair or pool address" autocomplete="off" aria-label="Search pools"><button type="submit" class="btn primary">Search</button></div>{}{}{}{}{}<label class="chk" title="Stable pairs only"><input type="checkbox" name="stable" value="1"{} onchange="this.form.submit()">Stable</label><label class="chk" title="Real world assets only"><input type="checkbox" name="rwa" value="1"{} onchange="this.form.submit()">RWA</label></form></section>"#,
         if rwa { "Real world asset pools" } else { "Pools" },
-        esc(&query), picker::field("chain", &chain, &chain_opts, "Chain"), picker::field("dex", &dex, &dex_opts, "DEX"), select("sort", &sort, &sorts), select("risk", &risk, &risks), select("min", &min_cur, &mins),
+        esc(&query), picker::field_logos("chain", &chain, &chain_opts, &chain_logos, "Chain"), picker::field_logos("dex", &dex, &dex_opts, &dex_logos, "DEX"), select("sort", &sort, &sorts), select("risk", &risk, &risks), select("min", &min_cur, &mins),
         if stable { " checked" } else { "" }, if rwa { " checked" } else { "" }
     );
     body.insert_str(0, picker::STYLE);
+    body.insert_str(0, r#"<style>.bar .filters{flex-wrap:wrap}.filters .pq{grid-column:1/-1;flex:1 1 100%;display:flex;align-items:center;gap:10px;height:48px;padding:0 6px 0 14px;border-radius:12px;background:var(--card2);border:1px solid var(--line);color:var(--mute)}.filters .pq:focus-within{border-color:var(--blue)}.filters .pq input{flex:1;min-width:0;height:100%;border:0;background:none;color:var(--text);font:inherit;outline:none;padding:0}.filters .pq .btn{height:36px!important;flex:none;width:auto!important;padding:0 16px;font-size:14px!important;grid-column:auto}.filters .pq input{height:100%!important;border:0!important;background:none!important;border-radius:0!important;width:auto!important}.filters .pq svg{flex:none}</style>"#);
     body.push_str(picker::sheet());
     pg.extra_js = Some(picker::JS);
     match list {

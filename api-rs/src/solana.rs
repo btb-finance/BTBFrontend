@@ -11,7 +11,7 @@ pub const SOL_MINT: &str = "So11111111111111111111111111111111111111112";
 const PUMP_PROGRAM: &str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P";
 const PUMP_AMM_PROGRAM: &str = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 pub(crate) const TOKEN_PROGRAM: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const ATA_PROGRAM: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+pub(crate) const ATA_PROGRAM: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 /// Rent-exempt minimum of an account with no data: the part of a creator vault that is not fees.
 const RENT_EMPTY: u64 = 890_880;
 const STABLES: &[&str] = &["USDC", "USDT", "USDG", "PYUSD", "USDS", "USD1", "FDUSD"];
@@ -20,7 +20,7 @@ const STABLES: &[&str] = &["USDC", "USDT", "USDG", "PYUSD", "USDS", "USD1", "FDU
 pub fn is_address(s: &str) -> bool {
     (32..=44).contains(&s.len()) && bs58::decode(s).into_vec().map(|b| b.len() == 32).unwrap_or(false)
 }
-fn key(s: &str) -> [u8; 32] {
+pub(crate) fn key(s: &str) -> [u8; 32] {
     let mut k = [0u8; 32];
     k.copy_from_slice(&bs58::decode(s).into_vec().unwrap_or_else(|_| vec![0; 32])[..32]);
     k
@@ -209,7 +209,7 @@ pub async fn prices(http: &reqwest::Client, mints: &[String]) -> HashMap<String,
     out
 }
 /// Jupiter token info (symbol, name, verified) for mints, 100 per request.
-async fn token_info(http: &reqwest::Client, mints: &[String]) -> HashMap<String, Value> {
+pub(crate) async fn token_info(http: &reqwest::Client, mints: &[String]) -> HashMap<String, Value> {
     let mut out = HashMap::new();
     let pages = futures::future::join_all(mints.chunks(100).map(|c| get_json(http, format!("https://lite-api.jup.ag/tokens/v2/search?query={}", c.join(","))))).await;
     for p in pages.into_iter().flatten() {
@@ -223,7 +223,7 @@ async fn token_info(http: &reqwest::Client, mints: &[String]) -> HashMap<String,
 }
 
 /// DefiLlama prices and symbols for Solana mints, 80 per request (no tight rate limit).
-async fn llama(http: &reqwest::Client, mints: &[String]) -> (HashMap<String, f64>, HashMap<String, Value>) {
+pub(crate) async fn llama(http: &reqwest::Client, mints: &[String]) -> (HashMap<String, f64>, HashMap<String, Value>) {
     let mut px = HashMap::new();
     let mut info = HashMap::new();
     let pages = futures::future::join_all(mints.chunks(80).map(|c| {
@@ -307,7 +307,7 @@ async fn holdings_rpc(http: &reqwest::Client, wallet: &str) -> Result<Value, Str
 }
 
 pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, String> {
-    let (holdings, fees) = futures::join!(get_json(http, format!("https://lite-api.jup.ag/ultra/v1/holdings/{wallet}")), creator_fees(http, wallet));
+    let (holdings, fees, lps) = futures::join!(get_json(http, format!("https://lite-api.jup.ag/ultra/v1/holdings/{wallet}")), creator_fees(http, wallet), crate::soldex::positions(http, wallet));
     // Jupiter's free API throttles quickly; the Solana RPC gives the same balances in three calls.
     let holdings = match holdings {
         Ok(h) => h,
@@ -388,6 +388,18 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
             wallet_tokens.push(row);
         }
     }
+    // Orca and Raydium positions: the tokens in each range plus fees not yet collected.
+    let lps = lps.unwrap_or_default();
+    for r in &lps {
+        let usd = r["valueUsd"].as_f64().unwrap_or(0.0) + r["uncollectedFeesUsd"].as_f64().unwrap_or(0.0);
+        let dex: &'static str = if r["dex"] == "Orca" { "Orca" } else { "Raydium" };
+        let g = groups.entry(dex).or_insert((if dex == "Orca" { "orca" } else { "raydium" }, "Dexs", 0.0, vec![]));
+        g.2 += usd;
+        let state = if r["inRange"] == true { "in range" } else { "out of range" };
+        g.3.push(json!({ "chain": "Solana", "chainId": "solana", "kind": "lp", "name": format!("{} position ({state})", r["pair"].as_str().unwrap_or("")), "symbol": r["pair"], "usd": r2(usd), "detail": r }));
+        total_protocols += usd;
+        add_kind("lp", usd);
+    }
     let (curve_fees, amm_fees) = fees.unwrap_or((0.0, 0.0));
     let fees_sol = curve_fees + amm_fees;
     if fees_sol > 0.0 {
@@ -415,7 +427,7 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
         "walletTokens": wallet_tokens,
         "notCounted": unpriced,
         "pumpCreatorFees": { "sol": r2(fees_sol), "usd": r2(fees_sol * sol_px), "bondingCurveSol": r2(curve_fees), "pumpSwapSol": r2(amm_fees), "claim": "Claim with build_pump_claim (free). One transaction covers your own vaults and up to four shared coins; it says what is left for the next one." },
-        "coverage": { "chain": "Solana", "protocols": ["Jupiter (JUP)", "Meteora (MET)", "Pump (coins and creator fees)", "STKESOL"], "hiddenTokens": hidden, "notReadHereYet": ["Meteora liquidity positions"] },
+        "coverage": { "chain": "Solana", "protocols": ["Orca positions", "Raydium positions", "Jupiter (JUP)", "Meteora (MET)", "Pump (coins and creator fees)", "STKESOL"], "hiddenTokens": hidden, "notReadHereYet": ["Meteora liquidity positions"] },
         "notes": ["Public on-chain data, read-only. Balances from Jupiter's holdings API, prices from Jupiter; tokens without a price or worth under a cent are hidden (often spam)."],
     }))
 }
@@ -548,7 +560,7 @@ pub async fn simulate(http: &reqwest::Client, tx_b64: &str) -> Value {
     }
 }
 
-const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
+pub(crate) const SYSTEM_PROGRAM: &str = "11111111111111111111111111111111";
 
 /// Claim every Pump creator fee the wallet has: bonding curve (SOL) and PumpSwap (wrapped SOL, unwrapped here).
 pub async fn build_pump_claim(http: &reqwest::Client, wallet: &str) -> Result<Value, String> {
@@ -728,7 +740,7 @@ pub async fn lookup_table(http: &reqwest::Client, addr: &str) -> Vec<String> {
     d[56..].chunks_exact(32).map(|c| bs58::encode(c).into_string()).collect()
 }
 
-async fn account_data(http: &reqwest::Client, addr: &str) -> Result<Vec<u8>, String> {
+pub(crate) async fn account_data(http: &reqwest::Client, addr: &str) -> Result<Vec<u8>, String> {
     let r = rpc(http, "getAccountInfo", json!([addr, { "encoding": "base64" }])).await?;
     let b64 = r["value"]["data"][0].as_str().ok_or("account not found")?;
     base64::Engine::decode(&base64::engine::general_purpose::STANDARD, b64).map_err(|e| e.to_string())
@@ -736,7 +748,7 @@ async fn account_data(http: &reqwest::Client, addr: &str) -> Result<Vec<u8>, Str
 
 // ---- launching a Pump coin ----
 
-const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+pub(crate) const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 const MAYHEM_PROGRAM: &str = "MAyhSmzXzV1pTf7LsNkrNwkWKTo4ougAJ1PPg47MD4e";
 const PUMP_FEES_PROGRAM: &str = "pfeeUxB6jkeY1Hxd7CsFCAjcbHA9rWtchMGdZ6VojVZ";
 /// BTB's Solana wallet: receives BTB's share of creator fees on coins launched through BTB.

@@ -156,9 +156,9 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_positions",
         "title": "Wallet LP positions",
-        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. Public on-chain data, read-only.",
+        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. A Solana address reads its Orca Whirlpools and Raydium concentrated positions the same way (amounts, range, fees not yet collected). Public on-chain data, read-only.",
         "inputSchema": { "type": "object", "properties": {
-            "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The wallet address." },
+            "address": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet address: 0x, or a Solana address." },
             "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood, arc or unichain." }
         }, "required": ["address"] },
         "annotations": read,
@@ -593,7 +593,10 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "price" => crate::worldprice::price(args, ctx.http).await,
         "price_list" => crate::worldprice::price_list(args),
         "token" => crate::assets::token(args),
-        "pool_price" => crate::prices::pool_price(args),
+        "pool_price" => match crate::soldex_key(args) {
+            Some(id) => crate::soldex::pool_price(ctx.http, &id).await.map_err(ToolError),
+            None => crate::prices::pool_price(args),
+        },
         "wallet_activity" => crate::activity::wallet_activity(args, ctx.http).await,
         "btb_pairs" => Ok(crate::btbpairs::btb_pairs(ctx.http).await),
         "build_btb_pair_seed" => crate::btbpairs::build_seed(args, ctx.http).await,
@@ -717,7 +720,10 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
                 _ => Err(bad("launchpad must be clanker, zora, pons or flap (Pump on Solana is build_pump_launch)")),
             }
         }
-        "wallet_positions" => crate::positions::wallet_positions(args, ctx).await,
+        "wallet_positions" => match args.get("address").or(args.get("wallet")).and_then(|v| v.as_str()).map(str::trim).filter(|w| crate::solana::is_address(w)) {
+            Some(w) => crate::soldex::positions_tool(ctx.http, w).await.map_err(ToolError),
+            None => crate::positions::wallet_positions(args, ctx).await,
+        },
         "wallet_tokens" | "token_balance" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
             // A Solana wallet: its tokens from the Solana portfolio read, in the same shape as the EVM answer.
@@ -906,7 +912,14 @@ fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolErr
     let mut rows: Vec<Value> = groups
         .into_iter()
         .map(|(dex, ps)| {
-            let tvl: f64 = ps.iter().map(|p| p.tvl()).sum();
+            // A pool reporting more than $1T is a broken feed row, not money: left out of the total.
+            let tvl: f64 = ps.iter().map(|p| p.tvl()).filter(|t| *t < 1e12).sum();
+            // The DEX's logo: the one most of its pools carry.
+            let logo = {
+                let mut c: indexmap::IndexMap<&str, usize> = indexmap::IndexMap::new();
+                for l in ps.iter().filter_map(|p| p.dex_logo.as_deref()) { *c.entry(l).or_default() += 1; }
+                c.into_iter().max_by_key(|x| x.1).map(|x| x.0.to_string())
+            };
             // Likely wash or bot volume is left out of the fee and volume totals (its fees are not real LP income).
             // So are pools claiming more than 5% of their TVL in fees in one day (1,825% a year): not real LP income.
             let real: Vec<&&Pool> = ps.iter().filter(|p| !pool_risk_ref(p).reasons.iter().any(|r| r.contains("wash")) && p.fees_24h_usd.unwrap_or(0.0) <= p.tvl() * 0.05).collect();
@@ -920,7 +933,7 @@ fn dex_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolErr
             chains.dedup();
             let top = real.iter().max_by(|x, y| x.fees_24h_usd.unwrap_or(0.0).total_cmp(&y.fees_24h_usd.unwrap_or(0.0)));
             json!({
-                "dex": dex, "pools": ps.len(), "chains": chains,
+                "dex": dex, "logo": logo, "pools": ps.len(), "chains": chains,
                 "tvlUsd": num(js_round(tvl)), "volume24hUsd": num(js_round(vol)), "fees24hUsd": num(js_round(fees)),
                 "feeAprPct": if real_tvl > 0.0 { num(round2(fees * 365.0 / real_tvl * 100.0)) } else { Value::Null },
                 "washPoolsLeftOut": washed,
@@ -969,7 +982,7 @@ fn chain_summary(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolE
         .iter()
         .map(|(chain, ps)| {
             let stable: Vec<&Pool> = ps.iter().copied().filter(|p| p.stable()).collect();
-            json!({ "chain": chain, "all": sum(ps), "stablePairs": sum(&stable) })
+            json!({ "chain": chain, "logo": crate::logos::chain_logo_path(chain), "all": sum(ps), "stablePairs": sum(&stable) })
         })
         .collect();
     Ok(json!({ "updatedAt": updated(snap), "chains": chains }))

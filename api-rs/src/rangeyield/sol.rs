@@ -13,14 +13,14 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 
-const ORCA: &str = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
-const RAYDIUM: &str = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK";
+pub(crate) const ORCA: &str = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc";
+pub(crate) const RAYDIUM: &str = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK";
 const MAX_POOLS: usize = 300;
 /// A pool whose ±7% window spans more tick arrays than this is skipped (very fine spacing: too many reads).
 const MAX_ARRAYS_PER_POOL: i64 = 32;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Orca,
     Raydium,
 }
@@ -78,19 +78,19 @@ fn decode_pool(kind: Kind, d: &[u8]) -> Option<State> {
     Some(State { tick: i32_at(d, tk)?, sqrt_p: sqrt as f64 / 2f64.powi(64), spacing, g0: u128_at(d, f0)?, g1: u128_at(d, f1)? })
 }
 
-fn ticks_per_array(kind: Kind) -> i64 {
+pub(crate) fn ticks_per_array(kind: Kind) -> i64 {
     match kind {
         Kind::Orca => 88,
         Kind::Raydium => 60,
     }
 }
 
-fn array_start(kind: Kind, tick: i64, spacing: i64) -> i64 {
+pub(crate) fn array_start(kind: Kind, tick: i64, spacing: i64) -> i64 {
     let span = ticks_per_array(kind) * spacing;
     tick.div_euclid(span) * span
 }
 
-fn array_address(kind: Kind, pool: &str, start: i64) -> Option<String> {
+pub(crate) fn array_address(kind: Kind, pool: &str, start: i64) -> Option<String> {
     let pool_key: [u8; 32] = bs58::decode(pool).into_vec().ok()?.try_into().ok()?;
     Some(match kind {
         Kind::Orca => crate::solana::pda(&[b"tick_array", &pool_key, start.to_string().as_bytes()], ORCA),
@@ -99,7 +99,7 @@ fn array_address(kind: Kind, pool: &str, start: i64) -> Option<String> {
 }
 
 /// Initialized ticks of one tick-array account: tick -> (fee growth outside 0, outside 1).
-fn decode_ticks(kind: Kind, d: &[u8], spacing: i64) -> HashMap<i64, (u128, u128)> {
+pub(crate) fn decode_ticks(kind: Kind, d: &[u8], spacing: i64) -> HashMap<i64, (u128, u128)> {
     let mut out = HashMap::new();
     match kind {
         Kind::Raydium => {

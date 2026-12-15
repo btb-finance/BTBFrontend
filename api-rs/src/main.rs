@@ -26,6 +26,20 @@ mod extra;
 mod indexers;
 mod overview;
 mod solana;
+mod soldex;
+
+/// A Solana pool address from a tool's `pool` ("solana:ADDR") or `pool` plus `chain` "solana".
+pub fn soldex_key(a: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
+    let pool = a.get("pool")?.as_str()?.trim();
+    let chain = a.get("chain").and_then(|c| c.as_str()).unwrap_or("").trim().to_lowercase();
+    let id = match pool.split_once(':') {
+        Some((c, i)) if c.eq_ignore_ascii_case("solana") => i,
+        Some(_) => return None,
+        None if chain == "solana" => pool,
+        None => return None,
+    };
+    crate::solana::is_address(id).then(|| id.to_string())
+}
 mod portfolio;
 mod btb;
 mod btbpairs;

@@ -380,7 +380,7 @@ pub fn pool_link(p: &Pool) -> String {
 /// Whether btb.finance can open this pool's Add-liquidity flow.
 /// Whether build_add_liquidity can build a deposit for this pool (a position manager BTB knows on its chain).
 pub fn addable(p: &Pool) -> bool {
-    mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
+    (p.chain == "Solana" && (p.project == "orca-whirlpools" || p.project == "raydium-clmm")) || mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
 }
 
 /// The DEX btb.finance would add liquidity with (src/lib/pools.ts mintTarget), or None.

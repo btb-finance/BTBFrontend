@@ -1037,12 +1037,12 @@ pub fn definitions() -> Vec<Value> {
     let wallet = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     vec![
         json!({ "name": "build_add_liquidity", "title": "Build an LP deposit (unsigned)",
-            "description": "The unsigned transactions to open a concentrated liquidity position in a pool: exact approvals if needed, then the mint, sized from an amount of one of its tokens with the matching amount of the other, for a range around the price, with wallet balances and a dry run. Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga) on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc, Aerodrome and Aero Slipstream, UP and Ramses. Pools listed by DefiLlama id are found through the DEX's factory. Returns a signLink for the person. Nothing is signed or sent.",
+            "description": "The unsigned transactions to open a concentrated liquidity position in a pool: exact approvals if needed, then the mint, sized from an amount of one of its tokens with the matching amount of the other, for a range around the price, with wallet balances and a dry run. On Solana: Orca Whirlpools and Raydium concentrated pools, in one transaction with a Solana wallet (SOL is wrapped for you). On EVM: Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga) on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc, Aerodrome and Aero Slipstream, UP and Ramses; Uniswap V4 pools without hooks on Ethereum, Base, BNB Chain, Unichain, Robinhood Chain and Arc, by their 32-byte pool id (\"ethereum:0x...\" works even for pools not listed), with native ETH sent as value and Permit2 approvals. Pools listed by DefiLlama id are found through the DEX's factory. Returns a signLink for the person. Nothing is signed or sent.",
             "inputSchema": { "type": "object", "properties": {
                 "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\"), or its address or id." },
                 "chain": { "type": "string", "description": "Chain, when pool is a bare address or id." },
-                "wallet": wallet.clone(),
-                "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH)." },
+                "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: a 0x address, or a Solana address for a Solana pool." },
+                "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH; ETH itself on a Uniswap V4 pool that holds native ETH)." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The other token's amount is computed for the range." },
                 "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. null = full range. Default 5." },
                 "minPrice": { "type": ["number", "string"], "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
@@ -1323,11 +1323,35 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let http = ctx.http;
     let id = opt_str(a, "pool")?.ok_or_else(|| bad("pool is required"))?;
     let chain_arg = opt_str(a, "chain")?;
-    let p = crate::pools::find_pool(&ctx.snap.pools, chain_arg.as_deref(), &id).ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
+    let found = crate::pools::find_pool(&ctx.snap.pools, chain_arg.as_deref(), &id);
+    if found.is_none() {
+        // Any Uniswap V4 pool by its 32-byte id ("ethereum:0x..." or the id plus chain), listed or not.
+        let (c, pid) = match id.split_once(':') { Some((c, i)) => (Some(c.to_string()), i.to_string()), None => (chain_arg.clone(), id.clone()) };
+        let chain = c.as_deref().and_then(token_chain_id);
+        if let (Some(chain), true) = (chain, pid.len() == 66 && pid.starts_with("0x") && pid[2..].chars().all(|x| x.is_ascii_hexdigit())) {
+            if let Some((posm, sv)) = crate::positions::v4_of(chain) {
+                let wallet = wallet_arg(a)?;
+                return build_add_v4(a, "", &crate::portfolio::chain_label(chain), &pid.to_lowercase(), chain, &wallet, posm, sv, ctx).await;
+            }
+        }
+    }
+    let p = found.ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
+    if p.chain == "Solana" {
+        if p.project != "orca-whirlpools" && p.project != "raydium-clmm" {
+            return Err(ToolError(format!("BTB builds Solana deposits on Orca and Raydium concentrated pools; {} is not built here yet.", p.dex.as_deref().unwrap_or(&p.project))));
+        }
+        return crate::soldex::build_add(http, a, &p.id, &p.pair).await.map_err(ToolError);
+    }
     let wallet = wallet_arg(a)?;
     let token_arg = opt_str(a, "token")?.ok_or_else(|| bad("token is required: which of the pool's two tokens the amount is in"))?;
     let amount_arg = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
     let chain = pool_chain_id(p).ok_or_else(|| ToolError("BTB does not know this pool's chain.".into()))?;
+    if p.id.len() == 66 && p.id.starts_with("0x") {
+        return match crate::positions::v4_of(chain) {
+            Some((posm, sv)) => build_add_v4(a, &p.pair, &p.chain, &p.id.to_lowercase(), chain, &wallet, posm, sv, ctx).await,
+            None => Err(ToolError(format!("BTB does not build Uniswap V4 deposits on {} yet.", p.chain))),
+        };
+    }
     let cands = lp_candidates(p);
     if cands.is_empty() {
         return Err(ToolError(format!("BTB cannot build a deposit for {} on {} yet (Uniswap V4 and Algebra pools are not built here).", p.dex.as_deref().unwrap_or(&p.project), p.chain)));
@@ -1483,4 +1507,239 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let title = format!("Add liquidity to {}", p.pair);
     let sims = last_sim(n, &r["simulation"]);
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
+}
+
+// ---- Uniswap V4 ----
+
+/// Permit2: the same address on every chain. V4's PositionManager takes tokens through it.
+const PERMIT2: &str = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+const V4_MINT_POSITION: u8 = 0x02;
+const V4_SETTLE_PAIR: u8 = 0x0d;
+const V4_SWEEP: u8 = 0x14;
+
+/// ABI `bytes` body: length word, then the data padded to whole words.
+fn abi_bytes(d: &[u8]) -> String {
+    let h: String = d.iter().map(|b| format!("{b:02x}")).collect();
+    let pad = (64 - h.len() % 64) % 64;
+    format!("{:064x}{h}{}", d.len(), "0".repeat(pad))
+}
+
+/// `modifyLiquidities(abi.encode(actions, params), deadline)` for the V4 PositionManager.
+fn v4_modify(actions: &[u8], params: &[String], deadline: u128) -> String {
+    // params is bytes[]: count, one offset per item (from the start of the offsets), then each item as bytes.
+    let items: Vec<String> = params.iter().map(|p| abi_bytes(&bytes(p))).collect();
+    let mut arr = format!("{:064x}", items.len());
+    let mut off = 32 * items.len();
+    for it in &items {
+        arr.push_str(&format!("{off:064x}"));
+        off += it.len() / 2;
+    }
+    arr.push_str(&items.concat());
+    let acts = abi_bytes(actions);
+    // unlockData = abi.encode(bytes actions, bytes[] params): two offsets, then the two bodies.
+    let unlock = format!("{:064x}{:064x}{acts}{arr}", 64, 64 + acts.len() / 2);
+    let unlock_bytes = bytes(&unlock);
+    format!("0x{}{:064x}{}{}", sel_hex("modifyLiquidities(bytes,uint256)"), 64, pad_u(deadline), abi_bytes(&unlock_bytes)).replace("0x0x", "0x")
+}
+
+/// `build_add_liquidity` for a Uniswap V4 pool (a 32-byte pool id): Permit2 approvals for the exact amounts, then one
+/// `modifyLiquidities` that mints the position and pays both tokens (native ETH is sent with it and the rest swept back).
+#[allow(clippy::too_many_arguments)]
+/// How much of a wallet balance a Max button may use: native coins keep enough back for the network fee (and on
+/// Solana the rent of new accounts); tokens can be used in full. Rounded down, never up, so it never exceeds the
+/// balance. One rule for every page and tool.
+pub fn spend_max(chain: &str, token: &str, balance: &str) -> String {
+    let Ok(b) = balance.trim().parse::<f64>() else { return balance.to_string() };
+    let t = token.trim().to_lowercase();
+    let c = chain.trim().to_lowercase();
+    let native = t.is_empty() || t == "native" || t == "sol" || t == crate::solana::SOL_MINT.to_lowercase() || t.trim_start_matches("0x").chars().all(|x| x == '0') || t == "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    if !native {
+        return balance.trim().to_string();
+    }
+    let keep = match c.as_str() {
+        "solana" => crate::soldex::SOL_RESERVE,
+        "ethereum" | "1" => 0.002,
+        _ => 0.0003,
+    };
+    let left = (b - keep).max(0.0);
+    // Down to 9 decimals, as plain text.
+    let s = format!("{:.9}", (left * 1e9).floor() / 1e9);
+    let s = s.trim_end_matches('0').trim_end_matches('.').to_string();
+    if s.is_empty() { "0".into() } else { s }
+}
+
+async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &str, id: &str, chain: i64, wallet: &str, posm: &str, state_view: &str, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let http = ctx.http;
+    let id = id.to_string();
+    let token_arg = opt_str(a, "token")?.ok_or_else(|| bad("token is required: which of the pool's two tokens the amount is in"))?;
+    let amount_arg = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
+    let key25 = format!("{:0<64}", &id[2..52]);
+    let r = crate::positions::mc(http, chain, &[
+        (posm.to_string(), bytes(&format!("{}{key25}", sel_hex("poolKeys(bytes25)")))),
+        (state_view.to_string(), bytes(&format!("{}{}", sel_hex("getSlot0(bytes32)"), &id[2..]))),
+    ]).await;
+    let (Some(k), Some(s0)) = (r.first().cloned().flatten(), r.get(1).cloned().flatten()) else {
+        return Err(ToolError("Could not read this V4 pool on chain. Try again in a moment.".into()));
+    };
+    let (c0, c1) = (a_word(&k, 0).unwrap_or_default(), a_word(&k, 1).unwrap_or_default());
+    let fee = i_word(&k, 2).unwrap_or(0);
+    let spacing = i_word(&k, 3).unwrap_or(0);
+    let hooks = a_word(&k, 4).unwrap_or_default();
+    let zero = "0x0000000000000000000000000000000000000000";
+    if spacing <= 0 || (c0 == zero && c1 == zero) {
+        return Err(ToolError("BTB could not find this V4 pool's key (its tokens, fee, spacing and hook) on the PositionManager.".into()));
+    }
+    let sqrt_price = w_word(&s0, 0).unwrap_or(W::ZERO);
+    let tick = i_word(&s0, 1).unwrap_or(0);
+    if sqrt_price.is_zero() {
+        return Err(ToolError("This pool has no price yet.".into()));
+    }
+    let native_sym = if chain == 56 { "BNB" } else { "ETH" };
+
+    // Both currencies: symbol, decimals, balance; for tokens also what Permit2 and the PositionManager may already take.
+    let now = chrono::Utc::now().timestamp() as u128;
+    let mut info: Vec<(String, u32, W, W, W, u128)> = Vec::new(); // symbol, decimals, balance, erc20 allowance to Permit2, permit2 amount, permit2 expiry
+    for c in [&c0, &c1] {
+        if c == zero {
+            let bal = native_balance(http, chain, wallet).await;
+            info.push((native_sym.to_string(), 18, W::from(bal), W::MAX, W::MAX, u128::MAX));
+            continue;
+        }
+        let reads = vec![
+            (c.clone(), bytes(&sel_hex("symbol()"))),
+            (c.clone(), bytes(&sel_hex("decimals()"))),
+            (c.clone(), bytes(&format!("{}{}", sel_hex("balanceOf(address)"), pad_addr(wallet)))),
+            (c.clone(), bytes(&format!("{}{}{}", sel_hex("allowance(address,address)"), pad_addr(wallet), pad_addr(PERMIT2)))),
+            (PERMIT2.to_string(), bytes(&format!("{}{}{}{}", sel_hex("allowance(address,address,address)"), pad_addr(wallet), pad_addr(c), pad_addr(posm)))),
+        ];
+        let t = crate::positions::mc(http, chain, &reads).await;
+        let g = |j: usize| t.get(j).cloned().flatten();
+        let sym = g(0).and_then(|x| { let h: String = x.iter().map(|y| format!("{y:02x}")).collect(); crate::swap::decode_string(&format!("0x{h}")) }).unwrap_or_else(|| "?".into());
+        let dec = g(1).and_then(|x| i_word(&x, 0)).filter(|d| (0..=36).contains(d)).unwrap_or(18) as u32;
+        let p2 = g(4);
+        info.push((sym, dec, g(2).and_then(|x| w_word(&x, 0)).unwrap_or(W::ZERO), g(3).and_then(|x| w_word(&x, 0)).unwrap_or(W::ZERO),
+            p2.as_ref().and_then(|x| w_word(x, 0)).unwrap_or(W::ZERO), p2.as_ref().and_then(|x| w_word(x, 1)).map(|e| e.to::<u128>()).unwrap_or(0)));
+    }
+    let want = token_arg.trim().to_lowercase();
+    let listed: Vec<String> = listed_pair.split('-').map(|x| x.trim().to_lowercase()).filter(|x| !x.is_empty()).collect();
+    let pair = if listed_pair.is_empty() { format!("{}-{}", info[0].0, info[1].0) } else { listed_pair.to_string() };
+    let matches = |i: usize| {
+        let c = if i == 0 { &c0 } else { &c1 };
+        let native = c == zero && (want == native_sym.to_lowercase() || want == format!("w{}", native_sym.to_lowercase()) || want == "native");
+        native || want == *c || want == info[i].0.to_lowercase() || listed.get(i).is_some_and(|l| *l == want)
+    };
+    let side: u8 = if matches(0) { 0 } else if matches(1) { 1 } else {
+        return Err(ToolError(format!("token must be {} or {}.", info[0].0, info[1].0)));
+    };
+    let amount = parse_w(&amount_arg, info[side as usize].1).filter(|x| !x.is_zero()).ok_or_else(|| bad("amount must be a plain number above zero, e.g. \"100\" or \"0.5\""))?;
+    let pct = match a.get("rangePct") {
+        Some(Value::Null) => None,
+        Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
+        None => Some(5.0),
+    };
+    let price_arg = |k: &str| a.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).filter(|x| x.is_finite());
+    let custom = match (price_arg("minPrice"), price_arg("maxPrice")) {
+        (Some(lo), Some(hi)) if lo > 0.0 && hi > lo => Some((lo, hi)),
+        (None, None) => None,
+        _ => return Err(bad("give both minPrice and maxPrice (above zero, minPrice below maxPrice), or neither")),
+    };
+    let (tl, tu) = match custom {
+        Some((lo, hi)) => {
+            let k = 10f64.powi(info[1].1 as i32 - info[0].1 as i32);
+            let ln = 1.0001f64.ln();
+            let lower = usable((((lo * k).ln() / ln).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
+            let mut upper = usable((((hi * k).ln() / ln).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
+            if upper <= lower {
+                upper = lower + spacing;
+            }
+            (lower, upper)
+        }
+        None => range_ticks(tick, spacing, pct),
+    };
+    let (amt0, amt1) = add_amounts(sqrt_price, tl, tu, side, amount);
+    if amt0.is_zero() && amt1.is_zero() {
+        return Err(ToolError("The range is entirely on the other side of the price: deposit the other token instead.".into()));
+    }
+    let liquidity = liq_for(sqrt_price, tl, tu, amt0, amt1);
+    if liquidity.is_zero() {
+        return Err(ToolError("That amount is too small for this range.".into()));
+    }
+    let bps = a.get("slippageBps").and_then(|v| v.as_u64()).map(|b| b.clamp(1, 3000) as u32).unwrap_or(if chain == 4663 { 500 } else { 50 });
+    // The most each side may take: the amount plus slippage, so a small move before it confirms still fits.
+    let cap = |x: W| if x.is_zero() { W::ZERO } else { x * W::from(10_000 + bps) / W::from(10_000u32) + W::from(1u8) };
+    let (max0, max1) = (cap(amt0), cap(amt1));
+
+    let mut calls = Vec::new();
+    let expiry = now + 30 * 24 * 3600;
+    for (i, (c, need)) in [(&c0, max0), (&c1, max1)].into_iter().enumerate() {
+        if c == zero || need.is_zero() {
+            continue;
+        }
+        let (sym, dec, _, erc_allow, p2_amt, p2_exp) = &info[i];
+        if *erc_allow < need {
+            calls.push(Call { to: c.clone(), data: format!("0x095ea7b3{}{}", pad_addr(PERMIT2), pad_w(need)), value: 0, gas: None, label: format!("Approve exactly {} {sym} for Permit2", fmt_w(need, *dec)) });
+        }
+        if *p2_amt < need || *p2_exp <= now + 600 {
+            let data = format!("0x{}{}{}{}{}", sel_hex("approve(address,address,uint160,uint48)"), pad_addr(c), pad_addr(posm), pad_w(need), pad_u(expiry)).replace("0x0x", "0x");
+            calls.push(Call { to: PERMIT2.to_string(), data, value: 0, gas: None, label: format!("Let the Uniswap V4 position manager take exactly {} {sym} through Permit2 (30 days)", fmt_w(need, *dec)) });
+        }
+    }
+    let owner = wallet.to_lowercase();
+    let pool_key = format!("{}{}{}{}{}", pad_addr(&c0), pad_addr(&c1), pad_i(fee), pad_i(spacing), pad_addr(&hooks));
+    let mint = format!("{pool_key}{}{}{}{}{}{}{:064x}{:064x}", pad_i(tl), pad_i(tu), pad_w(liquidity), pad_w(max0), pad_w(max1), pad_addr(&owner), 12 * 32, 0);
+    let settle = format!("{}{}", pad_addr(&c0), pad_addr(&c1));
+    let native_side = if c0 == zero { Some(max0) } else { None };
+    let mut actions = vec![V4_MINT_POSITION, V4_SETTLE_PAIR];
+    let mut params = vec![mint, settle];
+    if native_side.is_some() {
+        actions.push(V4_SWEEP);
+        params.push(format!("{}{}", pad_addr(zero), pad_addr(&owner)));
+    }
+    let deadline = now + 1200;
+    let data = v4_modify(&actions, &params, deadline);
+    let value: u128 = native_side.map(|x| x.to::<u128>()).unwrap_or(0);
+    let range_label = if custom.is_some() { "custom range".to_string() } else { match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) } };
+    calls.push(Call { to: posm.to_string(), data, value, gas: None, label: format!("Open the {pair} position on Uniswap V4 ({range_label})") });
+
+    let price1per0 = {
+        let sp = sqrt_price.to_string().parse::<f64>().unwrap_or(0.0) / 2f64.powi(96);
+        sp * sp * 10f64.powi(info[0].1 as i32 - info[1].1 as i32)
+    };
+    let (sym0, dec0, bal0, ..) = info[0].clone();
+    let (sym1, dec1, bal1, ..) = info[1].clone();
+    // The amount typed is exact: its cap stops at the balance, so Max works. Only the other side needs the margin.
+    let (max0, max1) = if side == 0 && amt0 <= bal0 { (max0.min(bal0), max1) } else if side == 1 && amt1 <= bal1 { (max0, max1.min(bal1)) } else { (max0, max1) };
+    let short: Vec<&str> = [(bal0 < max0).then_some(sym0.as_str()), (bal1 < max1).then_some(sym1.as_str())].into_iter().flatten().collect();
+    let sim = if !short.is_empty() {
+        json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap).", short.join(" and ")) })
+    } else {
+        flow(http, chain, wallet, &calls).await
+    };
+    let n = calls.len();
+    let mut deposit = Map::new();
+    deposit.insert(sym0.clone(), json!({ "address": c0, "amount": fmt_w(amt0, dec0), "max": fmt_w(max0, dec0), "walletBalance": fmt_w(bal0, dec0) }));
+    deposit.insert(sym1.clone(), json!({ "address": c1, "amount": fmt_w(amt1, dec1), "max": fmt_w(max1, dec1), "walletBalance": fmt_w(bal1, dec1) }));
+    let mut r = json!({
+        "pool": format!("{}:{}", chain_name.to_lowercase().replace(' ', ""), id), "poolAddress": id, "pair": pair, "dex": "Uniswap V4", "chainId": chain, "wallet": wallet, "price1Per0": price1per0, "price0Per1": if price1per0 > 0.0 { 1.0 / price1per0 } else { 0.0 },
+        "poolKey": { "currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": hooks },
+        "deposit": deposit,
+        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
+        "slippageBps": bps, "missingTokens": short, "simulation": sim, "transactions": tx_out(&calls, chain, wallet), "expiresInSeconds": 1200,
+        "afterwards": "The position NFT goes to the wallet. wallet_positions shows it with its fees.",
+        "notes": [
+            "Sign and send the transactions in step order from the wallet; wait for each to confirm.",
+            "Uniswap V4 takes tokens through Permit2: one approval of the exact amount to Permit2, then a Permit2 allowance for the position manager.",
+            if native_side.is_some() { "Native ETH is sent with the deposit; whatever the position does not use comes back in the same transaction." } else { "The mint deadline is 20 minutes." },
+            if hooks != zero { "This pool has a hook contract: it runs code on every deposit and swap. Check what it does before depositing." } else { "This pool has no hook." },
+            "Concentrated ranges earn more but leave the range when price moves; impermanent loss applies to non-stable pairs.",
+            "Nothing was signed or sent. Not financial advice.",
+        ],
+    });
+    if !short.is_empty() {
+        r["signLinkWithheld"] = json!(format!("Wallet does not hold enough {}. Swap for it first, then rebuild to get a sign link.", short.join(" and ")));
+        return Ok(r);
+    }
+    let title = format!("Add liquidity to {pair}");
+    let sims = last_sim(n, &r["simulation"]);
+    Ok(with_sign_link(r, &title, wallet, &sims, None))
 }
