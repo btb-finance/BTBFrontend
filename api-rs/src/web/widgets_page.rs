@@ -5,12 +5,12 @@ use super::*;
 
 /// (title, what it shows, prompt)
 const PROMPTS: &[(&str, &str, &str)] = &[
-    ("Prices", "ETH, BTC and BTB in dollars", "Make a Home Screen widget from the BTB Finance connector. Call price for ETH, BTC and BTB and show each with its dollar price in large type. Show the data directly on refresh, without a Claude summary."),
-    ("Best USDC yield", "Top places to earn on USDC", "Make a Home Screen widget from the BTB Finance connector. Call compare_yield for USDC and show the top 3: protocol, chain and APY, highest first. Add a small risk label when the result has one."),
-    ("My wallet", "Total value and today's change", "Make a Home Screen widget from the BTB Finance connector. Call wallet_overview for my wallet 0xYOUR_ADDRESS and show the total value in dollars at the top, then the three biggest holdings. Mark the money values as private."),
-    ("My LP positions", "In range or out of range", "Make a Home Screen widget from the BTB Finance connector. Call wallet_positions for 0xYOUR_ADDRESS and list each liquidity position: pair, chain, value and whether it is in range, with out of range ones first in red. On Android, let me scroll the list."),
-    ("Gas now", "Ethereum and Base gas", "Make a Home Screen widget from the BTB Finance connector. Call gas_prices and show the current gas on Ethereum and Base, with the cost of a simple swap in dollars."),
-    ("BTB weekly payout", "Your points and Friday's split", "Make a Home Screen widget from the BTB Finance connector. Call btb_rewards for 0xYOUR_ADDRESS and show my points this week, the time left until Friday's payout, and what I received last week."),
+    ("Prices", "ETH, BTC and SOL in dollars", "Make a Home Screen widget from the BTB Market Data connector. Call price for ETH, BTC and SOL and show each with its dollar price in large type. Show the data directly on refresh, without a Claude summary."),
+    ("Best USDC yield", "Top places to earn on USDC", "Make a Home Screen widget from the BTB Market Data connector. Call compare_yield for USDC and show the top 3: protocol, chain and APY, highest first. Add a small risk label when the result has one."),
+    ("Gas now", "Ethereum and Base gas", "Make a Home Screen widget from the BTB Market Data connector. Call gas_prices and show the current gas on Ethereum and Base, with the cost of a simple swap in dollars."),
+    ("Top pools", "Best fee pools with a risk grade", "Make a Home Screen widget from the BTB Market Data connector. Call top_pools sorted by fees with the lowest risk grades and list the top 5: pair, chain, APR and risk grade. On Android, let me scroll the list."),
+    ("ETH staking", "Where staking ETH pays most", "Make a Home Screen widget from the BTB Market Data connector. Call staking_rates for ETH and show the top 4 with their APY, highest first."),
+    ("Market mood", "Crypto sentiment today", "Make a Home Screen widget from the BTB Market Data connector. Call market_sentiment and show the score and its label in large type, with one short line on why."),
 ];
 
 pub async fn widgets() -> Response {
@@ -40,9 +40,9 @@ pub async fn widgets() -> Response {
 .wgs{{color:var(--mute);font-size:13px}}.wgq{{margin:2px 0 0;color:var(--mute);font-size:13px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}}
 .wgx a{{color:var(--gold);font-weight:600}}.wgm a{{font:600 13px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}}
 </style><div class="wg">
-<section class="wgx"><span class="wge">New: Claude widgets</span><h1>BTB on your Home Screen</h1><p>Ask Claude for a widget and it builds one from BTB data: prices, the best yields, your wallet and your LP positions. It keeps itself up to date.</p>
-<ol><li><b>Connect BTB Finance in Claude.</b> Settings, Connectors, Add custom connector, then paste <code id="wgurl">https://mcp.btb.finance/mcp</code> <button type="button" data-copy="wgurl">Copy</button></li>
-<li><b>Ask for a widget</b> in the Claude app on your phone. Copy a prompt below and put in your wallet address, or describe your own.</li>
+<section class="wgx"><span class="wge">New: Claude widgets</span><h1>BTB on your Home Screen</h1><p>Ask Claude for a widget and it builds one from BTB market data: prices, the best yields, pools, gas and staking rates. It keeps itself up to date.</p>
+<ol><li><b>Connect BTB Market Data in Claude.</b> Settings, Connectors, Add custom connector, then paste <code id="wgurl">https://mcp.btb.finance/mcp/data</code> <button type="button" data-copy="wgurl">Copy</button></li>
+<li><b>Ask for a widget</b> in the Claude app on your phone. Copy a prompt below, or describe your own.</li>
 <li><b>Add it to your Home Screen.</b> On Android pick a size in the chat and tap Add to home screen. On iPhone, edit the Home Screen, add a widget and choose Claude.</li></ol></section>
 <ul class="wgl">{cards}</ul>
 <section class="wgx"><h2>How refresh works</h2><ul>
@@ -50,7 +50,7 @@ pub async fn widgets() -> Response {
 <li><b>Open Claude once a week.</b> If the app is not opened for about a week, widgets pause until you do.</li>
 <li><b>Data straight from BTB.</b> The prompts ask the widget to show our numbers directly, so a refresh does not spend a Claude answer. A widget that asks Claude to summarise counts toward your plan, up to 30 times a day per widget.</li>
 <li><b>Beta.</b> For Claude Pro, Max and Ultra, on iPhone and iPad with iOS 26.4 or later and Android 12 or later. Android widgets can scroll and take typing; iPhone widgets show and tap.</li>
-<li><b>Read only.</b> A widget shows data. Swaps and deposits still open a sign link in your own wallet.</li></ul></section>
+<li><b>Market data only.</b> Claude widgets do not take connectors that handle money, so widgets use BTB Market Data: it only reads public market data, never wallets or transactions. For swaps, deposits and your wallet, use the full BTB Finance connector in a Claude chat.</li></ul></section>
 <section class="wgx wgm"><h2>For builders</h2><p>Every tool is also a plain URL with no key, the same data the connector serves:</p><ul>
 <li><a href="/api/v1/tools/price?symbol=ETH">/api/v1/tools/price?symbol=ETH</a></li>
 <li><a href="/api/v1/tools/compare_yield?token=USDC">/api/v1/tools/compare_yield?token=USDC</a></li>

@@ -212,6 +212,8 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     let tokens: usize = messages.iter().map(|m| m["content"].as_str().map(|c| c.len()).unwrap_or(0)).sum::<usize>() / 4;
     let window = list.iter().find(|m| m.id == used).map(|m| m.ctx).filter(|c| *c > 0).unwrap_or(32_000) as f64;
     let context = json!({ "tokens": tokens, "window": window, "pct": ((tokens as f64 / window * 1000.0).round() / 10.0).min(100.0) });
-    let extra = json!({ "model": used, "context": context, "charts": charts, "cards": cards, "plan": plan.as_ref().map(|p| p.json()), "thought": thought, "actions": actions, "ran": { "tools": ran, "ms": total_ms, "rows": total_rows, "wall": started.elapsed().as_millis() as u64 } });
+    // When the chosen model was busy or failed and a backup answered, say which one was chosen so the line under the answer is honest.
+    let chosen = if wanted != super::config::AUTO_FREE && !used.is_empty() && used != wanted && !used.starts_with(wanted.trim_end_matches(":free")) { Value::String(wanted.clone()) } else { Value::Null };
+    let extra = json!({ "model": used, "chosen": chosen, "context": context, "charts": charts, "cards": cards, "plan": plan.as_ref().map(|p| p.json()), "thought": thought, "actions": actions, "ran": { "tools": ran, "ms": total_ms, "rows": total_rows, "wall": started.elapsed().as_millis() as u64 } });
     let _ = tx.send(Ev::Done { reply, steps, model: used, extra });
 }

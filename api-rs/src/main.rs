@@ -14,6 +14,7 @@ mod aero;
 mod alerts;
 mod lastrun;
 mod feedgen;
+mod mcpdata;
 mod watchdog;
 mod autotools;
 mod builders;
@@ -401,6 +402,7 @@ async fn run() {
         .route("/api/v1/pricing", get(|State(app): State<App>| async move { json_response(StatusCode::OK, &x402::pricing_json(&app.http).await) }))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
+        .route("/mcp/data", post(mcpdata::mcp_data).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
         .route("/api/v1/admin/rewards/import", post(rewards_import))
         .route("/api/v1/admin/rewards/award", post(rewards_award))

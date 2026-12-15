@@ -1865,7 +1865,7 @@ async fn build_home(app: &App, base: &str) -> String {
     ));
 
     // Claude widgets: the same data on a phone's Home Screen.
-    body.push_str(r#"<section class="hm-widget"><div><b>Put it on your Home Screen</b><span>Create your own phone widget with Claude: prices, the best yields, your wallet or your LP positions, kept up to date from BTB.</span></div><a class="btn go" href="/widgets">Make a widget</a></section>"#);
+    body.push_str(r#"<section class="hm-widget"><div><b>Put it on your Home Screen</b><span>Create your own phone widget with Claude: prices, the best yields, pools or gas, kept up to date from BTB.</span></div><a class="btn go" href="/widgets">Make a widget</a></section>"#);
 
     // 2. Replace Your Entire Web3 Infra Stack
     body.push_str(r#"<section id="apps"><div class="hm-head"><h2>Use BTB data in your apps instead of running your own stack.</h2><p>Most teams pay for RPC nodes, wallet APIs, subgraphs, and compute servers before shipping a single screen. BTB gives you all of it from one endpoint.</p></div>

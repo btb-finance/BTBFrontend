@@ -28,7 +28,7 @@ pub(super) async fn free_models(app: &App) -> Vec<Model> {
             let free = id.ends_with(":free") || id == AUTO_FREE || (m["pricing"]["prompt"].as_str() == Some("0") && m["pricing"]["completion"].as_str() == Some("0"));
             let tools = m["supported_parameters"].as_array().map(|p| p.iter().any(|x| x == "tools")).unwrap_or(false);
             let text_out = m["architecture"]["output_modalities"].as_array().map(|o| o.iter().any(|x| x == "text")).unwrap_or(true);
-            ((free && tools && text_out) || id == AUTO_FREE).then(|| Model { id: id.to_string(), name: m["name"].as_str().unwrap_or(id).to_string(), ctx: m["context_length"].as_i64().unwrap_or(0) })
+            ((free && tools && text_out) || id == AUTO_FREE).then(|| Model { id: id.to_string(), name: clean_name(m["name"].as_str().unwrap_or(id)), ctx: m["context_length"].as_i64().unwrap_or(0) })
         }).collect();
         out.sort_by(|a, b| (b.id == AUTO_FREE).cmp(&(a.id == AUTO_FREE)).then(b.ctx.cmp(&a.ctx)).then(a.name.cmp(&b.name)));
         out.dedup_by(|a, b| a.id == b.id);
@@ -41,7 +41,7 @@ pub(super) async fn free_models(app: &App) -> Vec<Model> {
         }
         _ => {
             let c = models_cache().lock().unwrap();
-            if c.1.is_empty() { vec![Model { id: AUTO_FREE.into(), name: "Auto (best free)".into(), ctx: 0 }] } else { c.1.clone() }
+            if c.1.is_empty() { vec![Model { id: AUTO_FREE.into(), name: "Auto".into(), ctx: 0 }] } else { c.1.clone() }
         }
     }
 }
@@ -49,7 +49,7 @@ pub(super) async fn free_models(app: &App) -> Vec<Model> {
 pub async fn models(State(app): State<App>) -> Response {
     let list = free_models(&app).await;
     let configured = crate::keys::get("OPENROUTER_API_KEY").is_some();
-    let rows: Vec<Value> = list.iter().map(|m| json!({ "id": m.id, "name": if m.id == AUTO_FREE { "Auto (best free)".to_string() } else { m.name.clone() }, "ctx": m.ctx })).collect();
+    let rows: Vec<Value> = list.iter().map(|m| json!({ "id": m.id, "name": if m.id == AUTO_FREE { "Auto".to_string() } else { m.name.clone() }, "ctx": m.ctx })).collect();
     ([("content-type", "application/json"), ("cache-control", "no-store")], json!({ "models": rows, "default": rows.first().map(|m| m["id"].clone()), "configured": configured }).to_string()).into_response()
 }
 
@@ -77,4 +77,20 @@ pub(super) async fn chat_once(app: &App, key: &str, model: &str, messages: &[Val
     let mut msg = msg;
     msg["_model"] = json!(real);
     Ok(msg)
+}
+
+/// "NVIDIA: Nemotron 3 Ultra (free)" shows as "NVIDIA: Nemotron 3 Ultra": every model here is free, so the tag says nothing.
+fn clean_name(n: &str) -> String {
+    let t = n.trim();
+    let t = t.strip_suffix("(free)").or_else(|| t.strip_suffix("(Free)")).unwrap_or(t);
+    t.trim_end().to_string()
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn free_tag_is_dropped() {
+        assert_eq!(super::clean_name("NVIDIA: Nemotron 3 Ultra (free)"), "NVIDIA: Nemotron 3 Ultra");
+        assert_eq!(super::clean_name("Liquid: LFM 7B"), "Liquid: LFM 7B");
+    }
 }

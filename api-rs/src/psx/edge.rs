@@ -306,7 +306,27 @@ const INSTRUCTIONS: &str = "Pakistan Stock Exchange data. Quotes are delayed by 
 
 const INSTRUCTIONS_SIGNED_IN: &str = "Pakistan Stock Exchange data, and the user's own PSX Lens account. The user signed in and approved this connection, so portfolio tools act on their account directly: no api_key is needed. You can create, edit and delete their portfolios and trades; a deletion cannot be undone, so confirm with the user before deleting anything. Nothing here places orders or moves money. Quotes are delayed by design and labelled so; prices are not corporate-action adjusted.";
 
-static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| serde_json::from_str(TOOLS_JSON).unwrap_or_default());
+static TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
+    let mut tools: Vec<Value> = serde_json::from_str(TOOLS_JSON).unwrap_or_default();
+    for t in tools.iter_mut() {
+        let name = t["name"].as_str().unwrap_or("").to_string();
+        t["annotations"] = annotations_for(&name);
+    }
+    tools
+});
+
+/// MCP tool annotations. Clients (Claude's Home Screen widgets among them) only run a tool in the background when it is
+/// marked read-only, so every tool that maps to a GET says so; tools that change portfolios or trades do not, and deleting
+/// or editing is marked destructive.
+fn annotations_for(name: &str) -> Value {
+    let read = tool_target(name, &json!({"symbol": "X", "symbols": "X", "id": "x", "portfolio_id": "x", "trade_id": "x"})).is_some_and(|(m, _)| m == "GET");
+    if read {
+        json!({"readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true})
+    } else {
+        let destructive = name.starts_with("delete_") || name.starts_with("edit_");
+        json!({"readOnlyHint": false, "destructiveHint": destructive, "idempotentHint": false, "openWorldHint": false})
+    }
+}
 static AI_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| serde_json::from_str(AI_TOOLS_JSON).unwrap_or_default());
 
 /// The PSX MCP tools (name, description, inputSchema, and `method` for writes), for the BTB MCP server to list.
@@ -677,6 +697,20 @@ pub fn routes_prefixed() -> Router<crate::App> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_tool_says_whether_it_only_reads() {
+        for t in super::tool_definitions() {
+            let n = t["name"].as_str().unwrap();
+            let ro = t["annotations"]["readOnlyHint"].as_bool();
+            assert!(ro.is_some(), "{n} has no readOnlyHint");
+            let writes = ["create_portfolio_account", "record_trade", "record_trades", "create_portfolio", "rename_portfolio", "delete_portfolio", "edit_trade", "delete_trade"];
+            assert_eq!(ro, Some(!writes.contains(&n)), "{n}");
+        }
+        let d = super::tool_definitions();
+        let del = d.iter().find(|t| t["name"] == "delete_trade").unwrap();
+        assert_eq!(del["annotations"]["destructiveHint"], true);
+    }
 
     #[test]
     fn ask_gets_market_reads_only() {
