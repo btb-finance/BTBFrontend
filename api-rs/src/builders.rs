@@ -1044,9 +1044,9 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: a 0x address, or a Solana address for a Solana pool." },
                 "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH; ETH itself on a Uniswap V4 pool that holds native ETH)." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The other token's amount is computed for the range." },
-                "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. null = full range. Default 5." },
-                "minPrice": { "type": ["number", "string"], "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
-                "maxPrice": { "type": ["number", "string"], "description": "Upper edge of a custom range, same unit as minPrice." },
+                "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. 0 (or null) = full range. Default 5." },
+                "minPrice": { "type": "number", "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
+                "maxPrice": { "type": "number", "description": "Upper edge of a custom range, same unit as minPrice." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
             }, "required": ["pool", "wallet", "token", "amount"] },
             "annotations": w.clone() }),
@@ -1424,6 +1424,8 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let amount = parse_w(&amount_arg, if side == 0 { dec0 } else { dec1 }).filter(|x| !x.is_zero()).ok_or_else(|| bad("amount must be a plain number above zero, e.g. \"100\" or \"0.5\""))?;
     let pct = match a.get("rangePct") {
         Some(Value::Null) => None,
+        // 0 also means full range: some clients cannot send null.
+        Some(v) if v.as_f64() == Some(0.0) => None,
         Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
         None => Some(5.0),
     };
@@ -1634,6 +1636,8 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
     let amount = parse_w(&amount_arg, info[side as usize].1).filter(|x| !x.is_zero()).ok_or_else(|| bad("amount must be a plain number above zero, e.g. \"100\" or \"0.5\""))?;
     let pct = match a.get("rangePct") {
         Some(Value::Null) => None,
+        // 0 also means full range: some clients cannot send null.
+        Some(v) if v.as_f64() == Some(0.0) => None,
         Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
         None => Some(5.0),
     };

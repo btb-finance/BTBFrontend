@@ -1453,13 +1453,13 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
     let id = id?;
     Some(match method {
         "initialize" => rpc_result(&id, json!({
-            "protocolVersion": msg["params"]["protocolVersion"].as_str().unwrap_or("2025-11-25"),
+            "protocolVersion": mcp_version(msg["params"]["protocolVersion"].as_str()),
             "capabilities": mcp_capabilities(),
             "serverInfo": mcp_server_info(),
             "instructions": INSTRUCTIONS,
         })),
         "server/discover" => rpc_result(&id, json!({
-            "supportedProtocolVersions": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+            "supportedProtocolVersions": MCP_VERSIONS,
             "capabilities": mcp_capabilities(),
             "serverInfo": mcp_server_info(),
             "instructions": INSTRUCTIONS,
@@ -1478,6 +1478,9 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
             }
         }
         "resources/list" => rpc_result(&id, json!({ "resources": mcp_resources_list() })),
+        // Asked during setup by clients that read resources (ChatGPT among them); an error here fails their setup.
+        "resources/templates/list" => rpc_result(&id, json!({ "resourceTemplates": [] })),
+        "logging/setLevel" => rpc_result(&id, json!({})),
         "resources/read" => {
             let uri = msg["params"]["uri"].as_str().unwrap_or("");
             match mcp_resource_read(app, uri).await {
@@ -1885,4 +1888,13 @@ mod feed_cache_tests {
         super::feedgen::bump();
         assert!(!super::ttl_ready_ok("compare_yield", old, g), "a feed refreshed: rebuilt");
     }
+}
+
+/// MCP protocol versions this server speaks, newest first.
+pub const MCP_VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
+
+/// The version to answer `initialize` with: the client's own when this server speaks it, else the latest this
+/// server knows (the client then decides whether it can go on), as the MCP spec asks.
+pub fn mcp_version(asked: Option<&str>) -> &'static str {
+    asked.and_then(|v| MCP_VERSIONS.iter().find(|x| **x == v).copied()).unwrap_or("2025-11-25")
 }

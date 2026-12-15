@@ -464,7 +464,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         "wallet": addr.clone(),
         "token": { "type": "string", "description": "The token you hold and want to start from: one of the pool's two tokens (address or symbol)." },
         "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The right share is swapped into the other token." },
-        "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of the range around the price in %. null = full range. Default 5." },
+        "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of the range around the price in %. 0 (or null) = full range. Default 5." },
         "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
     });
     let _ = &mut zap_props;
@@ -495,7 +495,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Whole units of tokenIn to bridge and deposit." },
                 "pool": { "type": "string", "description": "Destination pool key (e.g. robinhood:0x... or base:0x...)." },
                 "wallet": addr,
-                "rangePct": { "type": ["number", "null"], "minimum": 0.1, "maximum": 500, "description": "Half width of LP range in %. Default 5." },
+                "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of LP range in %. Default 5." },
                 "slippageBps": { "type": "integer", "minimum": 10, "maximum": 3000 }
             }, "required": ["fromChain", "tokenIn", "amount", "pool", "wallet"] },
             "annotations": write.clone() }),

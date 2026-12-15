@@ -326,6 +326,8 @@ pub async fn pool_price(http: &reqwest::Client, id: &str) -> Result<Value, Strin
 fn range_of(a: &Map<String, Value>, p: &Pool) -> Result<(i32, i32, Option<f64>, Option<(f64, f64)>), String> {
     let pct = match a.get("rangePct") {
         Some(Value::Null) => None,
+        // 0 also means full range: some clients cannot send null.
+        Some(v) if v.as_f64() == Some(0.0) => None,
         Some(v) => Some(v.as_f64().unwrap_or(5.0).clamp(0.1, 500.0)),
         None => Some(5.0),
     };

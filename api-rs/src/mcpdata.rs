@@ -35,7 +35,7 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
     let method = m["method"].as_str().unwrap_or("");
     match method {
         "initialize" => Some(rpc_result(&id, json!({
-            "protocolVersion": m["params"]["protocolVersion"].as_str().unwrap_or("2025-11-25"),
+            "protocolVersion": crate::mcp_version(m["params"]["protocolVersion"].as_str()),
             "capabilities": { "tools": { "listChanged": false } },
             "serverInfo": server_info(),
             "instructions": INSTRUCTIONS,
@@ -46,6 +46,8 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
         }
         "prompts/list" => Some(rpc_result(&id, json!({ "prompts": [] }))),
         "resources/list" => Some(rpc_result(&id, json!({ "resources": [] }))),
+        "resources/templates/list" => Some(rpc_result(&id, json!({ "resourceTemplates": [] }))),
+        "logging/setLevel" => Some(rpc_result(&id, json!({}))),
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
             if !allowed(name) {
