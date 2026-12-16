@@ -418,6 +418,7 @@ async fn run() {
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/mcp/data", post(mcpdata::mcp_data).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
+        .route("/api/v1/solana/send", post(solana_send))
         .route("/api/v1/admin/rewards/import", post(rewards_import))
         .route("/api/v1/admin/rewards/award", post(rewards_award))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
@@ -1612,6 +1613,22 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
 
 /// POST {id, step, hash}: a step of a sign link was sent. Anyone can report; the sign_status tool checks every hash on
 /// chain (sent from the link's wallet, to the step's contract) before believing it.
+/// Sends a Solana transaction the wallet and any extra key have already signed (the sign page signs a new
+/// position or mint key after the wallet, as Phantom asks, so the wallet cannot send it itself). Only relays:
+/// it cannot sign or change anything, and the network rejects a transaction with a missing signature.
+async fn solana_send(State(app): State<App>, body: Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    let tx = v["transaction"].as_str().unwrap_or("");
+    let raw = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, tx).unwrap_or_default();
+    if raw.is_empty() || raw.len() > 1232 {
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {transaction: base64 of a signed Solana transaction, up to 1232 bytes}.");
+    }
+    match crate::solana::rpc(&app.http, "sendTransaction", json!([tx, { "encoding": "base64", "preflightCommitment": "confirmed", "maxRetries": 5 }])).await {
+        Ok(sig) => json_response(StatusCode::OK, &json!({ "signature": sig })),
+        Err(e) => rest_error(StatusCode::BAD_GATEWAY, "send_failed", &e),
+    }
+}
+
 async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let id = v["id"].as_str().unwrap_or("");

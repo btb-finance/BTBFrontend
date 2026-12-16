@@ -407,11 +407,21 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     };
     let short_of: Vec<String> = [(spendable(0, bal0) < max0).then(|| s0.clone()), (spendable(1, bal1) < max1).then(|| s1.clone())].into_iter().flatten().collect();
 
-    // The position NFT's key: random, used once to sign this transaction, never stored.
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
-    let nft_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-    let nft = bs58::encode(nft_key.verifying_key().to_bytes()).into_string();
+    // The position NFT's key. With positionMint the caller made it and signs after the wallet (Phantom flags a
+    // transaction another key signed first); otherwise it is made here, used once to sign, and never stored.
+    let given = s("positionMint").filter(|k| crate::solana::is_address(k));
+    let nft_key = if given.is_some() {
+        None
+    } else {
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+        Some(ed25519_dalek::SigningKey::from_bytes(&seed))
+    };
+    let nft = match (&given, &nft_key) {
+        (Some(k), _) => k.clone(),
+        (None, Some(k)) => bs58::encode(k.verifying_key().to_bytes()).into_string(),
+        (None, None) => unreachable!(),
+    };
     let nft_account = ata(&wallet, &nft, TOKEN_2022);
     let pool_key = key(&p.id);
 
@@ -448,6 +458,19 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
             ixs.push(Ix { program: TOKEN_PROGRAM.into(), accounts: vec![m(&user[i], false, true)], data: vec![17] });
         }
         if !existed {
+            unwrap = Some(user[i].clone());
+        }
+    }
+
+    // The pool program touches both token accounts even when one side deposits nothing, so any that is missing is
+    // created first (idempotent; a wrapped-SOL one made only for this is closed again at the end).
+    for i in 0..2 {
+        let wrapped = p.mint[i] == SOL_MINT && (if i == 0 { max0 } else { max1 }) > 0.0;
+        if exists(i) || wrapped {
+            continue;
+        }
+        ixs.push(Ix { program: ATA_PROGRAM.into(), accounts: vec![m(&wallet, true, true), m(&user[i], false, true), m(&wallet, false, false), m(&p.mint[i], false, false), m(SYSTEM_PROGRAM, false, false), m(&p.prog[i], false, false)], data: vec![1] });
+        if p.mint[i] == SOL_MINT {
             unwrap = Some(user[i].clone());
         }
     }
@@ -526,8 +549,8 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let blockhash = blockhash?;
     let (msg, signers) = crate::solana::v0_message(&wallet, &ixs, &blockhash, None);
     use ed25519_dalek::Signer;
-    let nft_sig = nft_key.sign(&msg).to_bytes();
-    let tx = crate::solana::with_signatures(&msg, &signers, &[(nft.clone(), nft_sig)]);
+    let sigs: Vec<(String, [u8; 64])> = nft_key.iter().map(|k| (nft.clone(), k.sign(&msg).to_bytes())).collect();
+    let tx = crate::solana::with_signatures(&msg, &signers, &sigs);
     let sim = if short_of.is_empty() { crate::solana::simulate(http, &tx).await } else { json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap with chain solana).", short_of.join(" and ")) }) };
 
     let human = |raw: f64, i: usize| fmt_amt(raw, p.dec[i]);
@@ -556,7 +579,8 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
         "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": p.tick, "inRangeNow": p.tick >= tl && p.tick < tu,
             "priceLow": if full { Value::Null } else { sig(sqrt_at(tl).powi(2) * k) }, "priceHigh": if full { Value::Null } else { sig(sqrt_at(tu).powi(2) * k) }, "priceNow": sig(p.price()), "unit": format!("{s1} per {s0}") },
         "slippageBps": bps, "missingTokens": short_of, "positionNft": nft, "steps": steps, "simulation": sim,
-        "transaction": { "encoding": "base64", "format": "v0", "signer": wallet, "data": tx, "recentBlockhash": blockhash, "signedBy": [nft],
+        "transaction": { "encoding": "base64", "format": "v0", "signer": wallet, "data": tx, "recentBlockhash": blockhash, "signedBy": if given.is_some() { json!([]) } else { json!([nft]) },
+            "stillToSign": if given.is_some() { json!([wallet, nft]) } else { json!([wallet]) },
             "expires": "About 60 to 90 seconds after it was built: sign and send right away, or build again." },
         "afterwards": "The position NFT goes to the wallet. wallet_positions shows it with its fees.",
         "notes": [

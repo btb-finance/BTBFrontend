@@ -770,6 +770,8 @@ pub struct Launch {
     pub symbol: String,
     pub uri: String,
     pub dev_buy_sol: f64,
+    /// The coin's mint address when the caller made the key and signs after the wallet; None makes one here.
+    pub mint: Option<String>,
 }
 
 /// One transaction that creates a Pump coin (Token-2022, SOL curve), sets the creator-fee split with BTB's
@@ -782,10 +784,19 @@ pub async fn build_pump_launch(http: &reqwest::Client, l: Launch) -> Result<Valu
     let sharing = share_bps > 0 && is_address(&treasury) && treasury != wallet;
 
     // The coin's mint key: random, used once to sign this transaction, never stored.
-    let mut seed = [0u8; 32];
-    getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
-    let mint_key = ed25519_dalek::SigningKey::from_bytes(&seed);
-    let mint = bs58::encode(mint_key.verifying_key().to_bytes()).into_string();
+    // With l.mint the caller signs for it after the wallet (Phantom flags a transaction another key signed first).
+    let mint_key = if l.mint.is_some() {
+        None
+    } else {
+        let mut seed = [0u8; 32];
+        getrandom::fill(&mut seed).map_err(|e| e.to_string())?;
+        Some(ed25519_dalek::SigningKey::from_bytes(&seed))
+    };
+    let mint = match (&l.mint, &mint_key) {
+        (Some(m), _) => m.clone(),
+        (None, Some(k)) => bs58::encode(k.verifying_key().to_bytes()).into_string(),
+        (None, None) => unreachable!(),
+    };
 
     let global = pda(&[b"global"], PUMP_PROGRAM);
     let g = account_data(http, &global).await?;
@@ -901,8 +912,8 @@ pub async fn build_pump_launch(http: &reqwest::Client, l: Launch) -> Result<Valu
     let lut = (!lut_keys.is_empty()).then(|| (lut_addr.as_str(), lut_keys.as_slice()));
     let (msg, signers) = v0_message(wallet, &ixs, &blockhash, lut);
     use ed25519_dalek::Signer;
-    let mint_sig = mint_key.sign(&msg).to_bytes();
-    let tx = with_signatures(&msg, &signers, &[(mint.clone(), mint_sig)]);
+    let sigs: Vec<(String, [u8; 64])> = mint_key.iter().map(|k| (mint.clone(), k.sign(&msg).to_bytes())).collect();
+    let tx = with_signatures(&msg, &signers, &sigs);
     let size = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &tx).map(|b| b.len()).unwrap_or(0);
     if size > 1232 {
         return Err(format!("The launch transaction is {size} bytes, over Solana's 1232 limit (lookup table {}). Try a shorter name, symbol or metadata link.", if lut.is_some() { "used" } else { "unavailable" }));
@@ -926,7 +937,7 @@ pub async fn build_pump_launch(http: &reqwest::Client, l: Launch) -> Result<Valu
         "cost": format!("Network fees and rent, about 0.02 to 0.03 SOL{}", if buy_lamports > 0 { format!(", plus the first buy of up to {} SOL", l.dev_buy_sol) } else { String::new() }),
         "steps": steps,
         "simulation": sim,
-        "transaction": { "encoding": "base64", "format": "v0", "signers": signers, "signedBy": [mint], "data": tx, "recentBlockhash": blockhash, "bytes": size,
+        "transaction": { "encoding": "base64", "format": "v0", "signers": signers, "signedBy": if mint_key.is_some() { json!([mint]) } else { json!([]) }, "data": tx, "recentBlockhash": blockhash, "bytes": size,
             "expires": "About 60 to 90 seconds after it was built. It is already signed by the new coin's mint key, so the wallet must not change the blockhash: sign and send right away, or call build_pump_launch again (that makes a new mint address)." },
         "notes": [
             "Nothing was sent. The creator's wallet signs as fee payer; the mint key was made for this coin only and is not kept.",
@@ -947,7 +958,7 @@ mod launch_live {
         let http = reqwest::Client::new();
         let wallet = std::env::var("LAUNCH_WALLET").unwrap();
         for dev in [0.0, 0.05] {
-            let v = super::build_pump_launch(&http, super::Launch { wallet: wallet.clone(), name: "Test Coin".into(), symbol: "TEST".into(), uri: "https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG".into(), dev_buy_sol: dev }).await;
+            let v = super::build_pump_launch(&http, super::Launch { wallet: wallet.clone(), name: "Test Coin".into(), symbol: "TEST".into(), uri: "https://ipfs.io/ipfs/QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG".into(), dev_buy_sol: dev, mint: None }).await;
             match v {
                 Ok(v) => {
                     println!("dev {dev}: bytes {} sim {}", v["transaction"]["bytes"], v["simulation"]);

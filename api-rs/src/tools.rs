@@ -88,7 +88,8 @@ fn build_definitions() -> Vec<Value> {
             "telegram": { "type": "string", "description": "Optional https link." },
             "website": { "type": "string", "description": "Optional https link." },
             "metadataUri": { "type": "string", "maxLength": 200, "description": "Only if you host the metadata JSON yourself (https or ipfs). Otherwise leave it out and BTB pins it from the fields above." },
-            "devBuySol": { "type": "number", "minimum": 0, "maximum": 85, "description": "SOL to spend on the creator's first buy, in the same transaction. Default 0." }
+            "devBuySol": { "type": "number", "minimum": 0, "maximum": 85, "description": "SOL to spend on the creator's first buy, in the same transaction. Default 0." },
+            "mint": { "type": "string", "description": "Optional: the address of a fresh key you made for the coin's mint. The transaction then comes back unsigned by it: have the wallet sign first, then add the mint key's signature and send. Leave out and BTB makes and signs with a one-time mint key (some wallets, Phantom included, warn about a transaction another key signed first)." }
         }, "required": ["wallet", "name", "symbol"] },
         "annotations": read,
     }));
@@ -660,7 +661,11 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             if !(0.0..=85.0).contains(&dev) {
                 return Err(bad("devBuySol must be between 0 and 85"));
             }
-            crate::solana::build_pump_launch(ctx.http, crate::solana::Launch { wallet: w.trim().to_string(), name, symbol, uri, dev_buy_sol: dev })
+            let mint = opt_str(args, "mint")?.map(|m| m.trim().to_string());
+            if mint.as_deref().is_some_and(|m| !crate::solana::is_address(m)) {
+                return Err(bad("mint must be a Solana address (a fresh key the caller signs with after the wallet), or left out"));
+            }
+            crate::solana::build_pump_launch(ctx.http, crate::solana::Launch { wallet: w.trim().to_string(), name, symbol, uri, dev_buy_sol: dev, mint })
                 .await
                 .map_err(ToolError)
         }

@@ -1451,20 +1451,32 @@ const W=[];const add=(...ws)=>{for(const w of ws){if(w.chains&&w.chains.some(c=>
 const api={register:add};window.addEventListener('wallet-standard:register-wallet',e=>{try{e.detail(api)}catch(_){}});try{window.dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:api}))}catch(_){}
 const B58='123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';const b58=u=>{let n=0n;for(const b of u)n=n*256n+BigInt(b);let s='';while(n>0n){s=B58[Number(n%58n)]+s;n/=58n}for(const b of u){if(b!==0)break;s='1'+s}return s};
 const fromB64=b=>Uint8Array.from(atob(b),c=>c.charCodeAt(0));let wallet=null,acct=null;
+const toB64=u=>{let s='';for(const b of u)s+=String.fromCharCode(b);return btoa(s)};
+const KEYARG={build_add_liquidity:'positionMint',build_pump_launch:'mint'};
+async function freshKey(){try{const k=await crypto.subtle.generateKey({name:'Ed25519'},false,['sign','verify']);const pub=new Uint8Array(await crypto.subtle.exportKey('raw',k.publicKey));return{k,pub,addr:b58(pub)}}catch(_){return null}}
+const cu=(u,o)=>{let v=0,sh=0,n=0;for(;;){const b=u[o+n];v|=(b&127)<<sh;n++;if(!(b&128))break;sh+=7}return[v,n]};
+async function addSig(t,fk){const[ns,a]=cu(t,0),ms=a+64*ns,m=t.subarray(ms);let o=(m[0]&128)?1:0;const req=m[o];o+=3;const[,b]=cu(m,o);o+=b;
+for(let i=0;i<req;i++){const k=m.subarray(o+32*i,o+32*i+32);if(k.every((x,j)=>x===fk.pub[j])){t.set(new Uint8Array(await crypto.subtle.sign('Ed25519',fk.k.privateKey,m)),a+64*i);return true}}return false}
 function draw(){const box=$('wallets');if(!box||acct)return;box.innerHTML='';if(!W.length){box.textContent='No Solana wallet found in this browser. Open Phantom, Solflare or Backpack, then reload.';return}
 for(const w of W){const b=document.createElement('button');b.className='btn';b.textContent=w.name;b.onclick=()=>connect(w);box.appendChild(b)}}
 async function connect(w){try{const r=await w.features['standard:connect'].connect();acct=r.accounts.find(a=>a.address===P.wallet)||r.accounts[0];wallet=w;
 if(!acct||acct.address!==P.wallet){say('Connected '+(acct&&acct.address)+', but this is for '+P.wallet+'. Switch account in '+w.name+'.');acct=null;return}
 $('wallets').innerHTML='';$('sign').hidden=false;say('Connected '+w.name+'. Press Sign.')}catch(_){say('Not connected.')}}
 $('sign').onclick=async()=>{for(const s of P.steps){if(s.done)continue;try{say('Step '+s.n+': building it fresh and checking it...');
-const r=await fetch(P.routes[s.tool],{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(s.args)});const j=await r.json();
-if(!r.ok||!j.transaction){say((j.error&&j.error.message)||'BTB could not build this step.');return}
-if(j.simulation&&j.simulation.status==='reverted'){say('The dry run failed on Solana. Nothing was sent.');return}
-say('Step '+s.n+': confirm in '+wallet.name+'.');const[o]=await wallet.features['solana:signAndSendTransaction'].signAndSendTransaction({account:acct,chain:'solana:mainnet',transaction:fromB64(j.transaction.data)});
-const sig=b58(o.signature);await fetch('/api/v1/sign-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:P.id,step:s.n,hash:sig})}).catch(()=>{});s.done=true;say('Step '+s.n+' sent.');
+const fk=KEYARG[s.tool]&&wallet.features['solana:signTransaction']?await freshKey():null;const args=Object.assign({},s.args);if(fk)args[KEYARG[s.tool]]=fk.addr;
+const r=await fetch(P.routes[s.tool],{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(args)});const j=await r.json();
+if(!r.ok||!j.transaction){say((j.error&&j.error.message)||j.signLinkWithheld||'BTB could not build this step.');return}
+if(j.simulation&&j.simulation.status==='reverted'){say('The dry run failed on Solana, so nothing was sent.'+(j.simulation.logs?' Last log: '+j.simulation.logs.slice(-1)[0]:''));return}
+if(j.simulation&&j.simulation.status==='skipped'){say(j.simulation.reason||'The dry run could not run, so nothing was sent.');return}
+say('Step '+s.n+': confirm in '+wallet.name+'.');let sig;
+if(fk){const[o]=await wallet.features['solana:signTransaction'].signTransaction({account:acct,chain:'solana:mainnet',transaction:fromB64(j.transaction.data)});
+const t=new Uint8Array(o.signedTransaction);if(!await addSig(t,fk)){say('The wallet changed the transaction in a way BTB cannot finish. Nothing was sent.');return}
+say('Step '+s.n+': sending...');const q=await fetch('/api/v1/solana/send',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({transaction:toB64(t)})});const z=await q.json().catch(()=>({}));
+if(!q.ok||!z.signature){say('Solana did not accept it, so nothing happened: '+((z.error&&z.error.message)||'unknown error'));return}sig=z.signature}
+else{const[o]=await wallet.features['solana:signAndSendTransaction'].signAndSendTransaction({account:acct,chain:'solana:mainnet',transaction:fromB64(j.transaction.data)});sig=b58(o.signature)}await fetch('/api/v1/sign-status',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:P.id,step:s.n,hash:sig})}).catch(()=>{});s.done=true;say('Step '+s.n+' sent.');
 if(P.steps.some(x=>!x.done)){say('Step '+s.n+' sent. Waiting for it to confirm before the next step...');let ok=false;for(let k=0;k<45&&!ok;k++){await new Promise(f=>setTimeout(f,1500));try{const t=await (await fetch('/api/v1/tools/tx_status?chain=solana&hash='+encodeURIComponent(sig),{cache:'no-store'})).json();if(t.status==='failed'){say('Step '+s.n+' failed on Solana, so the next step was not sent.');return}ok=t.status==='confirmed'}catch(_){}}
 if(!ok){say('Step '+s.n+' has not confirmed yet. Press Sign again in a moment to continue with the next step.');return}}}
-catch(e){say(/reject|cancel|denied/i.test(e&&e.message||'')?'Declined in your wallet. Nothing was sent.':'The wallet could not send it: '+(e&&e.message||''));return}}
+catch(e){say(/reject|cancel|denied/i.test(e&&e.message||'')?'Declined in your wallet. Nothing was sent.':'The wallet stopped it, so nothing was sent ('+((e&&e.message)||'no reason given')+'). Press Sign to try again with a fresh build.');return}}
 say('All sent. Checking on chain...');setTimeout(()=>location.reload(),3000)};draw()})();"#;
 
 async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -> Response {

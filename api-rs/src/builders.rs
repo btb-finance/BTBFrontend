@@ -1047,7 +1047,8 @@ pub fn definitions() -> Vec<Value> {
                 "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. 0 (or null) = full range. Default 5." },
                 "minPrice": { "type": "number", "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
                 "maxPrice": { "type": "number", "description": "Upper edge of a custom range, same unit as minPrice." },
-                "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
+                "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." },
+                "positionMint": { "type": "string", "description": "Solana only, optional: the address of a fresh key you made for the position NFT. The transaction then comes back unsigned by it: have the wallet sign first, then add that key's signature and send. Leave out and BTB makes and signs with a one-time key (some wallets, Phantom included, warn about a transaction another key signed first)." }
             }, "required": ["pool", "wallet", "token", "amount"] },
             "annotations": w.clone() }),
         json!({ "name": "build_swap", "title": "Build a swap (unsigned)",
@@ -1333,6 +1334,13 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
                 let wallet = wallet_arg(a)?;
                 return build_add_v4(a, "", &crate::portfolio::chain_label(chain), &pid.to_lowercase(), chain, &wallet, posm, sv, ctx).await;
             }
+        }
+    }
+    if found.is_none() {
+        // Any Orca Whirlpool or Raydium CLMM pool by its address ("solana:<address>"), listed or not.
+        let (c, pid) = match id.split_once(':') { Some((c, i)) => (Some(c.to_string()), i.to_string()), None => (chain_arg.clone(), id.clone()) };
+        if c.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("solana")) && crate::solana::is_address(&pid) && crate::soldex::read_pool(http, &pid).await.is_ok() {
+            return crate::soldex::build_add(http, a, &pid, "").await.map_err(ToolError);
         }
     }
     let p = found.ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;

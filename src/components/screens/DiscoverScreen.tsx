@@ -18,6 +18,7 @@ import { Button } from '../Button';
 import { Icon } from '../Icon';
 import { PickerSheet } from '../PickerSheet';
 import { DiscoverStatusBanner } from '../DiscoverStatusBanner';
+import { StaleDataNotice } from '../StaleDataNotice';
 import { ChainLogo } from '../ChainLogo';
 import { Glass } from '../Glass';
 import { Spinner } from '../Spinner';
@@ -699,6 +700,7 @@ export function DiscoverScreen() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      <StaleDataNotice isMobile={isMobile} />
       <DiscoverStatusBanner isMobile={isMobile} />
       <div style={{ display: 'flex', gap: 10, flexWrap: isMobile ? 'wrap' : 'nowrap' }}>
         <SearchBox mobile={isMobile}>

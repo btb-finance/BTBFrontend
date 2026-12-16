@@ -107,7 +107,41 @@ async fn token(http: &reqwest::Client, q: &str) -> Result<Value, ToolError> {
     if is_sol {
         return Ok(json!({ "id": SOL, "symbol": "SOL", "name": "Solana", "decimals": 9, "isVerified": true }));
     }
+    // A mint address works even when Jupiter's search is busy or rate limited: read the mint on chain.
+    if crate::solana::is_address(trimmed) {
+        if let Some(t) = mint_on_chain(http, trimmed).await {
+            return Ok(t);
+        }
+    }
     Err(ToolError(format!("No Solana token \"{q}\". Use find_token with chain solana, or pass the mint address.")))
+}
+
+/// Well known mints, so the common pairs never depend on the search.
+fn known(mint: &str) -> Option<(&'static str, &'static str)> {
+    match mint {
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" => Some(("USDC", "USD Coin")),
+        "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB" => Some(("USDT", "USDT")),
+        _ => None,
+    }
+}
+
+/// A mint read from the chain: its decimals and token program (Token or Token-2022), or None if it is no mint.
+async fn mint_on_chain(http: &reqwest::Client, mint: &str) -> Option<Value> {
+    const TOKEN: &str = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+    const TOKEN_2022: &str = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+    let r = crate::solana::rpc(http, "getAccountInfo", json!([mint, { "encoding": "base64" }])).await.ok()?;
+    let v = &r["value"];
+    let owner = v["owner"].as_str()?;
+    if owner != TOKEN && owner != TOKEN_2022 {
+        return None;
+    }
+    let data = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, v["data"][0].as_str()?).ok()?;
+    // Mint layout: decimals at byte 44, initialized flag at 45.
+    if data.len() < 82 || data[45] != 1 {
+        return None;
+    }
+    let (symbol, name) = known(mint).map(|(s, n)| (s.to_string(), n.to_string())).unwrap_or_else(|| (format!("{}...{}", &mint[..4], &mint[mint.len() - 4..]), "Unlisted token".into()));
+    Some(json!({ "id": mint, "symbol": symbol, "name": name, "decimals": data[44], "isVerified": known(mint).is_some(), "tokenProgram": owner }))
 }
 
 pub async fn token_check(mint: &str, http: &reqwest::Client) -> Result<Value, ToolError> {
@@ -296,3 +330,4 @@ async fn mint_only(http: &reqwest::Client, mint: &str) -> Option<Value> {
         "verdict": format!("{} warning{}", flags.len(), if flags.len() > 1 { "s" } else { "" }),
         "note": "Tokens airdropped unasked with no market are usually spam or bait for a scam site: do not visit links in their names, and do not try to sell them on unknown sites." }))
 }
+
