@@ -89,7 +89,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             let _ = tx.send(Ev::Thought(thought.clone()));
         }
         messages.push(json!({ "role": "assistant", "content": msg["content"].as_str().unwrap_or(""), "tool_calls": calls }));
-        let seen = messages.iter().filter(|m| m["role"] == "tool" || m["role"] == "assistant").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" ").to_lowercase();
+        let mut seen = messages.iter().filter(|m| m["role"] == "tool" || m["role"] == "assistant").map(|m| m["content"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>().join(" ").to_lowercase();
         // One round of tool calls is one step of the plan.
         let had_plan = plan.is_some();
         let step_i = plan.as_ref().map(|p| plan_round.min(p.steps.len() - 1));
@@ -126,8 +126,8 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                 messages.push(json!({ "role": "tool", "tool_call_id": id, "content": text }));
                 continue;
             }
-            let label = step_label(&name);
-            let doing = step_doing(&name);
+            let label = labels::step_label_for(&name, &args);
+            let doing = labels::step_doing_for(&name, &args);
             if !steps.contains(&label) {
                 steps.push(label.clone());
             }
@@ -142,13 +142,16 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         }
         let budget = (left() - 8).clamp(3, 30) as u64;
         let mut outs: Vec<Option<exec::Outcome>> = (0..jobs.len()).map(|_| None).collect();
-        let read_ix: Vec<usize> = jobs.iter().enumerate().filter(|(_, j)| !j.name.starts_with("build_")).map(|(i, _)| i).collect();
+        let read_ix: Vec<usize> = jobs.iter().enumerate().filter(|(_, j)| !exec::is_build_call(&j.name)).map(|(i, _)| i).collect();
         let reads = futures::future::join_all(read_ix.iter().map(|&i| exec::call(&app, &jobs[i].name, jobs[i].args.clone(), &wallet, &offered, &seen, budget))).await;
         for (k, o) in reads.into_iter().enumerate() {
+            if o.ok {
+                seen.push_str(&o.text.to_lowercase());
+            }
             outs[read_ix[k]] = Some(o);
         }
         for (i, j) in jobs.iter().enumerate() {
-            if j.name.starts_with("build_") {
+            if exec::is_build_call(&j.name) {
                 outs[i] = Some(exec::call(&app, &j.name, j.args.clone(), &wallet, &offered, &seen, (left() - 8).clamp(3, 30) as u64).await);
             }
         }

@@ -132,7 +132,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
         m.entry(s(r, "tool").to_string()).or_default().push(s(r, "path").to_string());
         m
     });
-    let builds = tools_list.iter().filter(|t| s(t, "name").starts_with("build_")).count();
+    let builds = crate::registry_tools::group_actions("build").len();
 
     // ---- the generated sections ----
     let code = |id: &str, text: &str| format!(r#"<div class="cblock"><pre id="{id}">{}</pre><button type="button" class="cbtn" data-copy="{id}">Copy</button></div>"#, esc(text));
@@ -185,7 +185,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
     for t in &tools_list {
         let name = s(t, "name");
         let desc = s(t, "description");
-        let build = name.starts_with("build_");
+        let build = name == "build" || name.starts_with("build_");
         let schema = &t["inputSchema"];
         let required: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
         let mut params = String::new();
@@ -202,6 +202,8 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
         ));
     }
 
+    let compat_html = r#"<p>Existing tool names (such as <span class="mono">search_pools</span>, <span class="mono">gas_prices</span>, or <span class="mono">build_swap</span>) still work over MCP and at <span class="mono">/api/v1/tools/{name}</span> with the same output. New features are added as grouped actions only; use <span class="mono">find_tool</span> or <span class="mono">GET /api/v1/tools</span> to see every group and action.</p>"#.to_string();
+
     let faq: String = FAQ.iter().map(|(q, a)| format!(r#"<details class="faq"><summary>{}</summary><p>{}</p></details>"#, esc(q), esc(a))).collect();
     let contact = r##"<p>Write to <a href="mailto:hello@btb.finance">hello@btb.finance</a>. Read the <a href="/terms">Terms</a>, the <a href="/risk">Risks</a> and the <a href="/privacy">Privacy</a> page.</p>"##;
 
@@ -210,7 +212,8 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
     let mut all: Vec<Out> = MANUAL.iter().map(|m| Out { group: m.group, id: m.id.into(), title: m.title.into(), summary: m.summary.into(), body: m.body.into() }).collect();
     all.push(Out { group: "For developers and AI", id: "connect".into(), title: "Connect your AI".into(), summary: "One address, any app that speaks MCP.".into(), body: connect });
     all.push(Out { group: "For developers and AI", id: "routes".into(), title: "REST routes".into(), summary: "The same tools over plain HTTP.".into(), body: routes });
-    all.push(Out { group: "For developers and AI", id: "tools".into(), title: "Tools".into(), summary: "Every tool with its arguments.".into(), body: tools });
+    all.push(Out { group: "For developers and AI", id: "tools".into(), title: "Tools".into(), summary: "Grouped tools and find_tool.".into(), body: tools });
+    all.push(Out { group: "For developers and AI", id: "older-names".into(), title: "Older names still work".into(), summary: "Compatible names over MCP and /api/v1/tools/{name}.".into(), body: compat_html });
     all.push(Out { group: "Help", id: "faq".into(), title: "Questions".into(), summary: String::new(), body: faq });
     all.push(Out { group: "Help", id: "contact".into(), title: "Contact".into(), summary: String::new(), body: contact.into() });
 

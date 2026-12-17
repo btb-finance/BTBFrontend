@@ -17,10 +17,16 @@ pub fn bad(msg: impl Into<String>) -> ToolError {
 const CHAIN_DESC: &str = "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"robinhood\", 8453. Omit for all chains.";
 const RISK_DESC: &str = "Worst risk grade to include (A safest). Default: all.";
 
-/// tools/list entries: name, title, description, JSON Schema of the arguments, hints (memoized once).
+/// Unified MCP tools/list entries: grouped tools plus find_tool (memoized once).
 pub fn definitions() -> Vec<Value> {
     static DEFS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
-    DEFS.get_or_init(build_definitions).clone()
+    DEFS.get_or_init(crate::registry_tools::grouped_definitions).clone()
+}
+
+/// Legacy per-action tool definitions (kept for schema lookup by registry_tools and compatibility).
+pub fn legacy_definitions() -> Vec<Value> {
+    static LEGACY: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    LEGACY.get_or_init(build_definitions).clone()
 }
 
 fn build_definitions() -> Vec<Value> {
@@ -42,6 +48,9 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::portfolio::definitions(&read));
     more.extend(crate::overview::definitions(&read));
     more.extend(crate::rwa::definitions(&read));
+    more.extend(crate::funding::definitions(&read));
+    more.extend(crate::scanners::definitions(&read));
+    more.extend(crate::stocktracker::definitions(&read));
     let write = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
     more.extend(crate::contracts::definitions(&read, &write));
     more.extend(crate::merkl::definitions(&read, &write));
@@ -320,19 +329,7 @@ fn build_definitions() -> Vec<Value> {
 }
 
 pub fn has(name: &str) -> bool {
-    matches!(
-        name,
-        "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "pool_details" | "compare_pools" | "best_pools_for" | "estimate_lp_earnings"
-            | "token_safety" | "lp_plan" | "add_liquidity_link" | "compare_yield"
-            | "list_protocols" | "get_protocol" | "quick_token_check" | "bridge_status" | "safe_audit" | "wallet_approvals"
-            | "perp_markets" | "perp_positions" | "perp_history" | "address_screen" | "token_holders" | "prediction_markets" | "protocol_tvl" | "stablecoin_flows"
-            | "defi_hacks" | "gas_prices" | "resolve_name" | "market_sentiment"
-            | "lending_rates" | "staking_rates" | "tx_status" | "rwa_tokens" | "get_abi" | "read_contract" | "build_tx" | "explain_tx" | "merkl_incentives" | "build_merkl_claim" | "borrow_options" | "loan_health" | "build_borrow" | "build_repay" | "lp_range_sim" | "pendle_markets" | "aero_allocate" | "token_price" | "pool_price" | "price" | "price_list" | "token" | "wallet_activity" | "btb_rewards" | "btb_pairs" | "build_btb_pair_seed" | "build_aero_allocate"
-            | "find_token" | "quote_swap" | "sign_status"
-            | "wallet_portfolio" | "wallet_overview" | "build_pump_claim" | "build_pump_launch" | "build_token_launch" | "build_launch_claim" | "build_btb" | "wallet_tokens" | "token_balance" | "wallet_positions"
-            | "build_swap" | "build_add_liquidity" | "build_zap_liquidity" | "build_bridge_and_zap" | "smart_lps" | "auto_manage_status" | "auto_manage_setup" | "build_lend" | "build_withdraw" | "build_vault_deposit" | "build_vault_withdraw" | "build_bridge"
-            | "create_alert" | "list_alerts" | "delete_alert" | "wallet_pnl"
-    )
+    crate::registry_tools::is_valid_tool_or_group(name)
 }
 
 /// What a tool call can reach: the warm snapshot, and Convex for token safety scans (a public read query).
@@ -478,6 +475,13 @@ fn is_ens_name(s: &str) -> bool {
 }
 
 pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if crate::registry_tools::is_meta(name) || crate::registry_tools::is_group(name) {
+        return crate::registry_tools::dispatch_grouped(name, args, ctx).await;
+    }
+    call_legacy(name, args, ctx).await
+}
+
+pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let mut fixed = normalize(name, args);
     // A name like vitalik.eth in place of a wallet or address: resolved through ENS first, for every tool but
     // resolve_name itself (which reads names both ways).
@@ -582,6 +586,17 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "bridge_status" => crate::lite::bridge_status(args, ctx.http).await,
         "lending_rates" => crate::rates::lending(args, ctx.rates, ctx.http).await,
         "rwa_tokens" => crate::rwa::rwa_tokens(args),
+        "funding_rates" => crate::funding::funding_rates(args),
+        "funding_arb" => crate::funding::funding_arb(args),
+        "funding_basis_scan" => crate::scanners::funding_basis_scan(args, ctx).await,
+        "price_gap_scan" => crate::scanners::price_gap_scan(args, ctx).await,
+        "depeg_watch" => crate::scanners::depeg_watch(args, ctx).await,
+        "liquidations_upcoming" => crate::scanners::liquidations_upcoming(args, ctx).await,
+        "new_listings" => crate::scanners::new_listings(args, ctx).await,
+        "tokenized_stocks" => crate::stocktracker::tokenized_stocks(args, ctx).await,
+        "stock_tokens" => crate::stocktracker::stock_tokens(args, ctx).await,
+        "stock_markets" => crate::stocktracker::stock_markets(args, ctx).await,
+        "stock_venues" => crate::stocktracker::stock_venues(args, ctx).await,
         "get_abi" => crate::contracts::get_abi(args, ctx.http).await,
         "read_contract" => crate::contracts::read_contract(args, ctx.http).await,
         "build_tx" => crate::contracts::build_tx(args, ctx.http).await,

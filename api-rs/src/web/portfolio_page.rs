@@ -8,7 +8,7 @@ use super::*;
 use axum::http::{HeaderValue, header};
 
 /// Build tools a suggestion may call from this page, each returning a sign link for the wallet.
-const BUILDERS: &[&str] = &["build_lend", "build_withdraw", "build_vault_deposit", "build_vault_withdraw", "build_add_liquidity", "build_zap_liquidity", "build_swap"];
+const BUILDERS: &[&str] = &["build_lend", "build_withdraw", "build_vault_deposit", "build_vault_withdraw", "build_add_liquidity", "build_zap_liquidity", "build_swap", "build_tx"];
 
 fn count(v: &Value) -> usize {
     v.as_array().map(|a| a.len()).unwrap_or(0)
@@ -158,8 +158,61 @@ pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
         return bad(pg.render(&format!(r#"<section class="bar"><h1>Not a wallet address</h1></section>{}<a class="btn" href="/portfolio?change=1">Try again</a>"#, note("Use an EVM address (0x, 42 characters) or a Solana address.", true))));
     }
     pg.tools.push("wallet_overview");
+    pg.tools.push("wallet_approvals");
+    pg.tools.push("gas_prices");
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
-    let js = r#"(function(){var el=document.getElementById('pf');if(!el||el.dataset.state==='ready')return;var w=el.dataset.w;function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}setTimeout(poll,1200)})();"#;
+    let js = r#"(function(){
+var el=document.getElementById('pf');if(!el)return;var w=el.dataset.w;
+function hydrateExtras(){
+  var ap=document.getElementById('pf-approvals');
+  if(ap&&!ap.dataset.loaded&&w&&w.indexOf('0x')===0){
+    ap.dataset.loaded='1';
+    fetch('/api/v1/tools/wallet_approvals?chain=all&wallet='+encodeURIComponent(w))
+      .then(function(r){return r.json()}).then(function(d){
+        var exp=d.exposedByRisk||{};var list=d.approvals||[];
+        var h='<div class="pfmeta"><span>High: <b>$'+((exp.high||0).toFixed(2))+'</b></span><span>Medium: <b>$'+((exp.medium||0).toFixed(2))+'</b></span><span>Low: <b>$'+((exp.low||0).toFixed(2))+'</b></span><span>Active: <b>'+(d.activeCount||0)+'</b></span></div>';
+        if(!list.length){h+='<div class="pad muted">No active approvals found across '+((d.chainsScanned||7))+' chains.</div>';}
+        else{
+          h+='<div class="rows">';
+          list.slice(0,12).forEach(function(a){
+            var args=JSON.stringify({chain:String(a.chainId),to:a.revokeTo,data:a.revokeCalldata,value:'0',summary:'Revoke '+a.token+' approval for '+a.spenderName});
+            var href='/portfolio/'+encodeURIComponent(w)+'/do?tool=build_tx&args='+encodeURIComponent(args);
+            var cls=a.risk==='high'?'bad':(a.risk==='medium'?'warn':'ok');
+            h+='<div class="prow"><div class="a">'+a.token+' <span class="badge '+cls+'">'+a.risk+'</span></div><div class="v">$'+(a.exposedUsd||0).toFixed(2)+'</div><div class="b">'+a.spenderName+' on '+a.chain+(a.unlimited?' (unlimited)':'')+'</div><div class="c"><a class="btn" href="'+href+'">Revoke</a></div></div>';
+          });
+          h+='</div>';
+        }
+        ap.innerHTML=h;
+      }).catch(function(){ap.innerHTML='<div class="pad muted">Could not load approvals right now.</div>';});
+  }
+  var gs=document.getElementById('pf-gas');
+  if(gs&&!gs.dataset.loaded){
+    gs.dataset.loaded='1';
+    fetch('/api/v1/tools/gas_prices').then(function(r){return r.json()}).then(function(d){
+      var chains=d.chains||[];var hist=d.ethBaseFeeHistoryGwei||[];
+      var h='';
+      if(hist.length){
+        var mx=Math.max.apply(null,hist.concat([0.0001]));
+        h+='<div class="gaschart" title="Last 24 Ethereum base fees (gwei)">';
+        hist.forEach(function(v){var pct=Math.max(8,Math.round(v/mx*100));h+='<span style="height:'+pct+'%" title="'+v.toFixed(2)+' gwei"></span>';});
+        h+='</div><div class="muted" style="font-size:12px;margin:4px 0 10px">Ethereum last '+hist.length+' base fees (max '+mx.toFixed(2)+' gwei)</div>';
+      }
+      h+='<div class="rows">';
+      chains.forEach(function(c){
+        var swap=(c.estCostUsd&&c.estCostUsd.swap!=null)?'$'+Number(c.estCostUsd.swap).toFixed(4):'n/a';
+        var sub=c.gasPriceGwei!=null?(c.gasPriceGwei+' gwei'):(c.baseFeeLamports!=null?(c.baseFeeLamports+' lamports'):'');
+        h+='<div class="prow"><div class="a">'+c.chain+'</div><div class="v">'+swap+'</div><div class="b">'+sub+'</div><div class="c">est. swap</div></div>';
+      });
+      h+='</div>';
+      gs.innerHTML=h;
+    }).catch(function(){gs.innerHTML='<div class="pad muted">Could not load gas prices right now.</div>';});
+  }
+}
+hydrateExtras();
+if(el.dataset.state==='ready')return;
+function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;hydrateExtras();if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
+setTimeout(poll,1200);
+})();"#;
     pg.extra_js = Some(js);
     ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
 }
@@ -318,6 +371,16 @@ pub(super) const STYLE: &str = r#"<style>
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:13px;color:var(--soft);margin-top:8px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
 details.more>summary{cursor:pointer;color:var(--blue);padding:8px 2px;list-style:none}details.more>summary::-webkit-details-marker{display:none}
 .sample{background:var(--card2);border:1px solid var(--line2);border-radius:12px;padding:12px 16px;margin:12px 0;color:var(--soft);font-size:13.5px}
+.pfgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:14px 0}
+.pfcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.pfcard h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pfmeta{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12.5px;color:var(--mute);margin:6px 0 10px;font-family:"JetBrains Mono",ui-monospace,monospace}
+.pfmeta b{color:var(--text)}
+.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;text-transform:uppercase;margin-left:6px}
+.badge.bad{background:rgba(255,107,107,.18);color:var(--red)}.badge.warn{background:rgba(246,196,83,.18);color:var(--gold)}.badge.ok{background:rgba(79,209,165,.18);color:var(--green)}
+.hfbar{height:6px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:6px}.hfbar i{display:block;height:100%;border-radius:3px;background:var(--green)}.hfbar.warn i{background:var(--gold)}.hfbar.bad i{background:var(--red)}
+.gaschart{display:flex;align-items:flex-end;gap:3px;height:44px;padding:6px 0}.gaschart span{flex:1;background:var(--blue);border-radius:2px 2px 0 0;min-height:4px;opacity:.85}
+@media (max-width:860px){.pfgrid{grid-template-columns:1fr}}
 @media (max-width:640px){.pfhero .big{font-size:38px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px;border-radius:0;border-left-width:3px;border-right:0;margin-left:-6px;margin-right:-6px;padding:12px 12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left;margin-bottom:8px}.pfbar .btn{min-height:36px}}
 </style>"#;
 
@@ -351,6 +414,9 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     }
 
 
+    let net_worth = num(&o["netWorthUsd"]);
+    let chg_pct = num(&o["change24hPct"]);
+    let blended_apy = num(&o["blendedApyPct"]);
     let collect = num(&b["uncollectedFeesUsd"]) + num(&b["stakingRewardsUsd"]);
     let mut cells = vec![("In protocols", dollars(num(&b["protocolsUsd"]))), ("Liquidity pools", dollars(num(&b["liquidityPoolsUsd"]))), ("In the wallet", dollars(num(&b["walletUsd"])))];
     if collect >= 0.01 {
@@ -360,6 +426,71 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         cells.push(("Debt", dollars(num(&b["debtUsd"]))));
     }
     body.push_str(&format!(r#"<div class="strip">{}</div>"#, cells.iter().map(|(k, v)| format!(r#"<div><div class="k">{k}</div><div class="v">{v}</div></div>"#)).collect::<String>()));
+
+    // Four-card overview grid: Net worth, DeFi positions summary, Approvals, Gas.
+    let moved_html = if o["movedMostToday"].is_object() {
+        let m = &o["movedMostToday"];
+        format!(r#"<span>Moved most today: <b>{} ({:+.2}%)</b></span>"#, esc(s(m, "symbol")), num(&m["change24hPct"]))
+    } else {
+        String::new()
+    };
+    let card_net = format!(
+        r#"<div class="pfcard"><h2><span>Net worth</span><span style="font-family:'JetBrains Mono',monospace">{}</span></h2><div class="pfmeta"><span>24h: <b>{:+.2}%</b></span><span>Blended APY: <b>{:.2}%</b></span>{moved_html}</div><div class="pfmeta"><span>Wallet: <b>{:.1}%</b></span><span>DeFi: <b>{:.1}%</b></span><span>Borrowed: <b>{:.1}%</b></span></div></div>"#,
+        dollars(net_worth),
+        chg_pct,
+        blended_apy,
+        num(&b["walletSharePct"]),
+        num(&b["defiSharePct"]),
+        num(&b["borrowedSharePct"]),
+    );
+
+    // Card 2: DeFi positions (Aave health bar, staking, Pendle, LPs summary).
+    let mut defi_rows = String::new();
+    for g in o["holdings"]["protocols"].as_array().into_iter().flatten() {
+        let proto = s(g, "protocol");
+        for p in g["positions"].as_array().into_iter().flatten() {
+            if let Some(hf) = p["healthFactor"].as_f64() {
+                let pct = ((hf / 3.0) * 100.0).clamp(8.0, 100.0);
+                let cls = if hf < 1.25 { " bad" } else if hf < 1.6 { " warn" } else { "" };
+                let drop = p["liquidationDropPct"].as_f64().map(|d| format!(" · {:.1}% buffer", d)).unwrap_or_default();
+                defi_rows.push_str(&format!(
+                    r#"<div class="prow"><div class="a">{} ({})</div><div class="v">HF {:.2}</div><div class="b">Supplied {} · Borrowed {}{drop}<div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div></div><div class="c">{}</div></div>"#,
+                    esc(proto), esc(s(p, "chain")), hf, dollars(num(&p["suppliedUsd"])), dollars(num(&p["borrowedUsd"])),
+                    p["apyPct"].as_f64().map(|a| format!("{a:.2}% APY")).unwrap_or_default()
+                ));
+            } else if let Some(mat) = p["maturity"].as_str() {
+                defi_rows.push_str(&prow(
+                    &format!("{proto} {}", s(p, "symbol")),
+                    &format!("Maturity {mat}"),
+                    &dollars(num(&p["usd"])),
+                    &p["apyPct"].as_f64().map(|a| format!("{a:.2}% APY")).unwrap_or_else(|| "Pendle".into()),
+                ));
+            }
+        }
+    }
+    if defi_rows.is_empty() {
+        defi_rows = format!(
+            r#"<div class="pad muted">{} liquidity position{}, {} protocol group{}.</div>"#,
+            count(&o["holdings"]["liquidityPools"]),
+            if count(&o["holdings"]["liquidityPools"]) == 1 { "" } else { "s" },
+            count(&o["holdings"]["protocols"]),
+            if count(&o["holdings"]["protocols"]) == 1 { "" } else { "s" },
+        );
+    } else {
+        defi_rows = format!(r#"<div class="rows">{defi_rows}</div>"#);
+    }
+    let card_defi = format!(r#"<div class="pfcard"><h2><span>DeFi positions</span><span class="muted" style="font-size:12.5px">Blended {:.2}% APY</span></h2>{defi_rows}</div>"#, blended_apy);
+    let card_approvals = if demo {
+        r#"<div class="pfcard"><h2><span>Approvals</span><span class="muted" style="font-size:12.5px">Sample</span></h2><div class="pfmeta"><span>High: <b>$0.00</b></span><span>Medium: <b>$1.54</b></span><span>Low: <b>$0.00</b></span></div><div class="pad muted">Connect your wallet to scan live ERC-20 approvals across all chains.</div></div>"#.to_string()
+    } else {
+        r#"<div class="pfcard"><h2><span>Approvals</span><span class="muted" style="font-size:12.5px">All chains</span></h2><div id="pf-approvals" class="pad muted">Scanning ERC-20 approvals...</div></div>"#.to_string()
+    };
+    let card_gas = if demo {
+        r#"<div class="pfcard"><h2><span>Gas</span><span class="muted" style="font-size:12.5px">EVM + Solana</span></h2><div class="pad muted">Live swap costs and 24-block Ethereum base fee chart load on live wallet pages.</div></div>"#.to_string()
+    } else {
+        r#"<div class="pfcard"><h2><span>Gas</span><span class="muted" style="font-size:12.5px">EVM + Solana</span></h2><div id="pf-gas" class="pad muted">Loading live gas prices...</div></div>"#.to_string()
+    };
+    body.push_str(&format!(r#"<div class="pfgrid">{card_net}{card_defi}{card_approvals}{card_gas}</div>"#));
 
     // Where idle money could earn more, with the action one tap away.
     let opps = o["opportunities"].as_array().cloned().unwrap_or_default();

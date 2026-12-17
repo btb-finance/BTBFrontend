@@ -5,16 +5,7 @@
 
 use super::*;
 
-/// The tools this connector lists and runs. Read-only market data; no wallet, build, sign, swap quote or alert tools.
-pub const DATA_TOOLS: &[&str] = &[
-    "price", "price_list", "token_price", "token", "find_token", "quick_token_check", "token_safety",
-    "compare_yield", "lending_rates", "staking_rates", "pendle_markets", "merkl_incentives",
-    "top_pools", "search_pools", "pool_details", "pool_price", "compare_pools", "best_pools_for", "estimate_lp_earnings", "lp_range_sim",
-    "gas_prices", "market_sentiment", "protocol_tvl", "list_protocols", "get_protocol", "dex_summary", "chain_summary",
-    "rwa_tokens", "stablecoin_flows", "defi_hacks", "perp_markets", "prediction_markets", "btb_pairs",
-];
-
-const INSTRUCTIONS: &str = "BTB Market Data: read-only crypto and DeFi market data across Ethereum, Base, BNB Chain, Arbitrum, Solana and more. Token prices, yields on any token (compare_yield), lending and staking rates, liquidity pools with a risk grade (A best .. E worst), gas, protocol TVL and token safety checks. This connector only reads public market data: it does not read wallets, build or sign transactions, or move money. Not financial advice.";
+const INSTRUCTIONS: &str = "BTB Market Data: read-only crypto and DeFi market data across Ethereum, Base, BNB Chain, Arbitrum, Solana and more. Token prices, yields, lending and staking rates, liquidity pools with risk grades, gas, protocol TVL, tokenized stocks and token safety checks. This connector only reads public market data: it does not read wallets, build or sign transactions, or move money. Not financial advice.";
 
 fn server_info() -> Value {
     json!({
@@ -26,8 +17,9 @@ fn server_info() -> Value {
     })
 }
 
+/// Built from the unified registry (`registry_tools`): only read-only public market data actions.
 pub fn allowed(name: &str) -> bool {
-    DATA_TOOLS.contains(&name)
+    crate::registry_tools::is_market_data_allowed(name, None)
 }
 
 async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta) -> Option<Value> {
@@ -41,8 +33,7 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
             "instructions": INSTRUCTIONS,
         }))),
         "tools/list" => {
-            let tools: Vec<Value> = tools::definitions().into_iter().filter(|t| t["name"].as_str().is_some_and(allowed)).collect();
-            Some(rpc_result(&id, json!({ "tools": tools })))
+            Some(rpc_result(&id, json!({ "tools": crate::registry_tools::market_data_definitions() })))
         }
         "prompts/list" => Some(rpc_result(&id, json!({ "prompts": [] }))),
         "resources/list" => Some(rpc_result(&id, json!({ "resources": [] }))),
@@ -50,7 +41,8 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
         "logging/setLevel" => Some(rpc_result(&id, json!({}))),
         "tools/call" => {
             let name = m["params"]["name"].as_str().unwrap_or("");
-            if !allowed(name) {
+            let args_map = m["params"]["arguments"].as_object();
+            if !crate::registry_tools::is_market_data_allowed(name, args_map) {
                 return Some(rpc_error(&id, -32602, &format!("{name} is not part of BTB Market Data. It reads market data only; the full BTB Finance connector is at https://mcp.btb.finance/mcp")));
             }
             paid_rpc(app, m, client, caller, meta).await
@@ -88,18 +80,17 @@ pub async fn mcp_data(State(app): State<App>, h: HeaderMap, body: Bytes) -> Resp
 mod tests {
     #[test]
     fn data_tools_only_read() {
-        for n in super::DATA_TOOLS {
-            assert!(!n.starts_with("build_") && !n.starts_with("wallet_") && !n.contains("alert") && !n.contains("sign"), "{n}");
-        }
-        for t in crate::tools::definitions() {
+        for t in crate::registry_tools::market_data_definitions() {
             let n = t["name"].as_str().unwrap();
-            if super::allowed(n) {
-                assert_eq!(t["annotations"]["readOnlyHint"], true, "{n} must be read-only");
-            }
+            assert_ne!(n, "build");
+            assert_ne!(n, "wallet");
+            assert_ne!(n, "manage");
+            assert_eq!(t["annotations"]["readOnlyHint"], true, "{n} must be read-only");
         }
-        let listed: Vec<String> = crate::tools::definitions().iter().filter_map(|t| t["name"].as_str().map(String::from)).collect();
-        for n in super::DATA_TOOLS {
-            assert!(listed.iter().any(|l| l == n), "{n} is not a BTB tool");
-        }
+        assert!(!crate::registry_tools::is_market_data_allowed("build", None));
+        assert!(!crate::registry_tools::is_market_data_allowed("wallet", None));
+        assert!(!crate::registry_tools::is_market_data_allowed("manage", None));
+        assert!(crate::registry_tools::is_market_data_allowed("token", None));
+        assert!(crate::registry_tools::is_market_data_allowed("price", None));
     }
 }

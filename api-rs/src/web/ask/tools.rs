@@ -6,13 +6,14 @@ use super::*;
 pub(super) fn to_model_tools(defs: Vec<Value>, wallet: bool) -> Vec<Value> {
     defs.into_iter().filter_map(|t| {
         let name = t["name"].as_str()?.to_string();
-        if HIDDEN.contains(&name.as_str()) || (name.starts_with("build_") && !wallet) {
+        let is_build = name == "build" || name.starts_with("build_");
+        if HIDDEN.contains(&name.as_str()) || (is_build && !wallet) {
             return None;
         }
         let mut params = t["inputSchema"].clone();
         if let Some(o) = params.as_object_mut() {
             o.remove("$schema");
-            if name.starts_with("build_") {
+            if is_build {
                 if let Some(p) = o.get_mut("properties").and_then(|p| p.as_object_mut()) {
                     p.remove("wallet");
                     p.remove("recipient");
@@ -52,22 +53,24 @@ pub(super) fn is_addr(v: &str) -> bool {
 
 /// Checks a model cannot talk its way past: an address it passes to a build tool must have come from a tool result.
 pub(super) fn guard_build(name: &str, args: &Map<String, Value>, seen: &str) -> Result<(), String> {
+    let flat = if name == "build" { crate::registry_tools::flatten_group_args(args) } else { args.clone() };
     let known = |a: &str| a.eq_ignore_ascii_case(BTB_ETH) || seen.contains(&a.to_lowercase());
     let mut addrs: Vec<String> = Vec::new();
     for k in ["address", "tokenIn", "tokenOut", "token", "vault", "pool"] {
-        if let Some(v) = args.get(k).and_then(|v| v.as_str()) {
+        if let Some(v) = flat.get(k).and_then(|v| v.as_str()) {
             if is_addr(v) {
                 addrs.push(v.to_string());
             }
         }
     }
     if let Some(a) = addrs.iter().find(|a| !known(a)) {
-        return Err(format!("Error: the address {a} did not come from a tool. Look it up first (find_token, get_protocol, compare_yield), then build again."));
+        return Err(format!("Error: the address {a} did not come from a tool. Look it up first (token/find, market/get_protocol, yield/compare), then build again."));
     }
-    if name == "build_tx" {
-        let f = args.get("function").and_then(|v| v.as_str()).unwrap_or("");
+    let is_raw_tx = name == "build_tx" || (name == "build" && args.get("action").and_then(|v| v.as_str()) == Some("tx"));
+    if is_raw_tx {
+        let f = flat.get("function").and_then(|v| v.as_str()).unwrap_or("");
         if f.to_lowercase().starts_with("approve") || f.to_lowercase().starts_with("increaseallowance") {
-            let huge = args.get("args").and_then(|a| a.as_array()).map(|a| a.iter().any(|x| {
+            let huge = flat.get("args").and_then(|a| a.as_array()).map(|a| a.iter().any(|x| {
                 let s = x.as_str().map(String::from).unwrap_or_else(|| x.to_string());
                 s.len() > 70 || (s.len() >= 60 && s.chars().all(|c| c.is_ascii_digit()) && s.starts_with(['1', '2', '3', '4', '5', '6', '7', '8', '9']) && s.len() > 75)
             })).unwrap_or(false);
@@ -112,9 +115,8 @@ mod tests {
     #[test]
     fn tools_hide_wallet_and_hidden() {
         let with = to_model_tools(crate::tools::definitions(), true);
-        assert!(with.iter().all(|t| t["function"]["name"] != "build_add_liquidity"));
-        let swap = with.iter().find(|t| t["function"]["name"] == "build_swap").expect("build_swap offered with a wallet");
-        assert!(swap["function"]["parameters"]["properties"].get("wallet").is_none());
-        assert!(to_model_tools(crate::tools::definitions(), false).iter().all(|t| !t["function"]["name"].as_str().unwrap().starts_with("build_")));
+        let bld = with.iter().find(|t| t["function"]["name"] == "build").expect("build offered with a wallet");
+        assert!(bld["function"]["parameters"]["properties"].get("wallet").is_none());
+        assert!(to_model_tools(crate::tools::definitions(), false).iter().all(|t| t["function"]["name"] != "build"));
     }
 }

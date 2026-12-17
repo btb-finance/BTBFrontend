@@ -229,7 +229,7 @@ pub async fn price(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Val
         return Err(bad("symbol is required, like BTC, AAPL or psx:OGDC"));
     }
     let chain = opt_str(a, "chain")?;
-    let missing = || ToolError(format!("No price for \"{sym}\". GET /api/v1/price/list (free) lists every covered symbol; for a token by address use token_price with its chain."));
+    let missing = || ToolError(format!("No price for \"{sym}\". GET /api/v1/token/price_list (free) lists every covered symbol; for a token by address use token with action onchain_price and its chain."));
     match market.as_deref() {
         Some("psx") => return psx(&sym).ok_or_else(missing),
         Some("stock") => return stock(http, &sym).await.ok_or_else(missing),

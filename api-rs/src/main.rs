@@ -67,9 +67,13 @@ mod rangesim;
 mod rangeyield;
 mod rates;
 mod registry;
+mod registry_tools;
 mod snapshot;
 mod store;
 mod rwa;
+mod funding;
+mod scanners;
+mod stocktracker;
 mod safe;
 mod signlink;
 mod sim;
@@ -336,7 +340,12 @@ async fn run() {
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
+    {
+        let h = http.clone();
+        tokio::spawn(async move { let _ = rwa::refresh_coinbase(&h).await; });
+    }
     assets::start(http.clone());
+    funding::start(http.clone(), app.index.clone());
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
@@ -417,6 +426,7 @@ async fn run() {
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
         .route("/mcp", post(mcp).get(mcp_get))
         .route("/mcp/data", post(mcpdata::mcp_data).get(mcp_get))
+        .route("/mcp/{group}", post(mcp_group).get(mcp_get))
         .route("/api/v1/sign-status", post(sign_report))
         .route("/api/v1/solana/send", post(solana_send))
         .route("/api/v1/admin/rewards/import", post(rewards_import))
@@ -1099,7 +1109,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/bridge-and-zap", "build_bridge_and_zap", &[]);
     let r = route_tool!(r, "/api/v1/build/merkl-claim", "build_merkl_claim", &[]);
     let r = route_tool!(r, "/api/v1/build/tx", "build_tx", &[]);
-    route_tool!(r, "/api/v1/tokens/{chain}/{token}/safety", "token_safety", &[])
+    let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/safety", "token_safety", &[]);
+    r.route("/api/v1/{group}/{action}", get(api_group_get).post(api_group_post))
 }
 
 /// Anything not moved yet: the same request to the TypeScript server, answer passed through.
@@ -1741,23 +1752,75 @@ async fn api_bridge_chains(State(app): State<App>) -> Response {
         .into_response()
 }
 
-/// GET /api/v1/tools: every MCP tool is automatically a REST endpoint at GET/POST /api/v1/tools/{name}.
+/// GET /api/v1/tools: lists the unified grouped tools (/api/v1/{group}/{action}) plus compatible older tool names.
 async fn api_tools_list(h: HeaderMap) -> Response {
     let base = base_url(&h);
-    let defs = tools::definitions();
-    let list: Vec<Value> = defs
-        .into_iter()
-        .map(|mut d| {
-            let name = d["name"].as_str().unwrap_or("").to_string();
-            d["restEndpoint"] = json!(format!("{base}/api/v1/tools/{name}"));
-            d
+    let groups: Vec<Value> = registry_tools::GROUPS
+        .iter()
+        .map(|g| {
+            let actions: Vec<Value> = registry_tools::group_actions(g.name)
+                .into_iter()
+                .map(|a| json!({
+                    "action": a.action,
+                    "summary": a.summary,
+                    "readOnly": a.read_only,
+                    "restEndpoint": format!("{base}/api/v1/{}/{}", a.group, a.action),
+                    "compatibleName": a.legacy,
+                }))
+                .collect();
+            json!({
+                "group": g.name,
+                "title": g.title,
+                "summary": g.summary,
+                "readOnly": g.read_only,
+                "mcpEndpoint": format!("{base}/mcp/{}", g.name),
+                "actions": actions,
+            })
         })
         .collect();
+    let compat: Vec<Value> = registry_tools::ACTIONS
+        .iter()
+        .map(|a| json!({
+            "name": a.legacy,
+            "restEndpoint": format!("{base}/api/v1/tools/{}", a.legacy),
+            "grouped": {
+                "restEndpoint": format!("{base}/api/v1/{}/{}", a.group, a.action),
+                "mcpTool": a.group,
+                "action": a.action,
+            },
+        }))
+        .collect();
     json_response(StatusCode::OK, &json!({
-        "count": list.len(),
-        "howToCall": "Every tool is both an MCP tool (POST / or /api/mcp) and a REST endpoint (GET /api/v1/tools/{name}?arg=... or POST /api/v1/tools/{name} with a JSON body).",
-        "tools": list,
+        "howToCall": "Call grouped actions over REST at GET/POST /api/v1/{group}/{action} or over MCP using the grouped tool name with action and args. Use find_tool to search actions and inspect full schemas. Older tool names at /api/v1/tools/{name} continue to work.",
+        "groups": groups,
+        "compatibleNames": compat,
     }))
+}
+
+fn attach_legacy_headers(mut resp: Response, name: &str) -> Response {
+    if let Some(spec) = registry_tools::find_by_legacy(name) {
+        let repl = format!("/api/v1/{}/{}", spec.group, spec.action);
+        if let Ok(v) = axum::http::HeaderValue::from_str(&repl) {
+            resp.headers_mut().insert(axum::http::header::HeaderName::from_static("x-btb-replacement"), v);
+        }
+    }
+    resp
+}
+
+async fn api_group_get(State(app): State<App>, Path((group, action)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri) -> Response {
+    let Some(spec) = registry_tools::find_action(&group, &action) else {
+        return rest_error(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."));
+    };
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, rest(app, spec.legacy, &[], HashMap::new(), q, None, h, m, u)).await
+}
+
+async fn api_group_post(State(app): State<App>, Path((group, action)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes) -> Response {
+    let Some(spec) = registry_tools::find_action(&group, &action) else {
+        return rest_error(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."));
+    };
+    let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    ACCEPT_ENCODING.scope(enc, rest(app, spec.legacy, &[], HashMap::new(), q, Some(body), h, m, u)).await
 }
 
 async fn api_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri) -> Response {
@@ -1765,7 +1828,8 @@ async fn api_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q)
         return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
     }
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, None, h, m, u)).await
+    let resp = ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, None, h, m, u)).await;
+    attach_legacy_headers(resp, &name)
 }
 
 async fn api_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes) -> Response {
@@ -1773,7 +1837,52 @@ async fn api_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q
         return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
     }
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-    ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, Some(body), h, m, u)).await
+    let resp = ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, Some(body), h, m, u)).await;
+    attach_legacy_headers(resp, &name)
+}
+
+async fn mcp_group_one(app: &App, spec: &'static registry_tools::GroupSpec, m: Value, client: &str, caller: &Caller, meta: &ReqMeta) -> Option<Value> {
+    let id = m.get("id").cloned().unwrap_or(Value::Null);
+    match m["method"].as_str().unwrap_or("") {
+        "tools/list" => Some(rpc_result(&id, json!({ "tools": [registry_tools::group_tool_def(spec), registry_tools::find_tool_def()] }))),
+        "tools/call" => {
+            let name = m["params"]["name"].as_str().unwrap_or("");
+            let ok = name == spec.name || name == "find_tool" || registry_tools::find_by_legacy(name).is_some_and(|a| a.group == spec.name);
+            if !ok {
+                return Some(rpc_error(&id, -32602, &format!("{name} is not in /mcp/{}. Use /mcp for all groups.", spec.name)));
+            }
+            paid_rpc(app, m, client, caller, meta).await
+        }
+        _ => paid_rpc(app, m, client, caller, meta).await,
+    }
+}
+
+/// Per-group MCP endpoint (`/mcp/{group}`, e.g. `/mcp/stocks`, `/mcp/wallet`): exposes only that group plus `find_tool`.
+async fn mcp_group(State(app): State<App>, Path(group): Path<String>, h: HeaderMap, body: Bytes) -> Response {
+    let Some(spec) = registry_tools::GROUPS.iter().find(|g| g.name == group) else {
+        return json_response(StatusCode::NOT_FOUND, &rpc_error(&Value::Null, -32602, &format!("Unknown MCP group \"{group}\".")));
+    };
+    let client = stats::client_of(h.get("user-agent").and_then(|v| v.to_str().ok()).unwrap_or(""));
+    let Ok(parsed) = serde_json::from_slice::<Value>(&body) else {
+        return json_response(StatusCode::BAD_REQUEST, &rpc_error(&Value::Null, -32700, "Parse error"));
+    };
+    let caller = Caller::Anonymous(client_ip(&h));
+    let meta = req_meta(&h, "mcp", None);
+    match parsed {
+        Value::Array(batch) => {
+            let mut out = Vec::new();
+            for m in batch {
+                if let Some(r) = mcp_group_one(&app, spec, m, client, &caller, &meta).await {
+                    out.push(r);
+                }
+            }
+            if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
+        }
+        m => match mcp_group_one(&app, spec, m, client, &caller, &meta).await {
+            Some(r) => json_response(StatusCode::OK, &r),
+            None => StatusCode::ACCEPTED.into_response(),
+        },
+    }
 }
 
 async fn x402_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, u: axum::http::Uri) -> Response {

@@ -116,12 +116,12 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "gas_prices",
-            "title": "Live multi-chain EVM gas prices & tx costs",
-            "description": "Live gas price (gwei) and estimated USD cost for a transfer, swap, and LP mint across Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Gnosis, and Robinhood Chain.",
+            "title": "Live multi-chain gas prices & tx costs",
+            "description": "Live gas price (gwei or lamports), estimated USD cost for a transfer, swap, and LP mint across Ethereum, Base, Arbitrum, Optimism, Polygon, BNB Chain, Gnosis, Robinhood Chain, and Solana, plus the last 24 Ethereum base fees for history charts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "chain": { "type": "string", "description": "Optional single chain (e.g. ethereum, base, polygon, gnosis). Omit for all major chains." }
+                    "chain": { "type": "string", "description": "Optional single chain (e.g. ethereum, base, polygon, gnosis, solana). Omit for all major chains." }
                 }
             },
             "annotations": read
@@ -787,16 +787,93 @@ const GAS_CHAINS: &[(i64, &str, &str, f64)] = &[
     (4663, "Robinhood Chain", "ETH", 2500.0),
 ];
 
-pub async fn gas_prices(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
-    let want_id = opt_str(a, "chain")?.and_then(|c| token_chain_id(&c));
-    let targets: Vec<(i64, &str, &str, f64)> = match want_id {
-        Some(id) => GAS_CHAINS.iter().copied().filter(|(cid, _, _, _)| *cid == id).collect(),
-        None => GAS_CHAINS.to_vec(),
+async fn fetch_eth_base_fee_history(http: &reqwest::Client) -> Vec<f64> {
+    let req = json!({
+        "jsonrpc": "2.0", "id": 1, "method": "eth_feeHistory",
+        "params": ["0x18", "latest", [50]]
+    });
+    let Ok(r) = rpcpool::post(http, 1, &req, Duration::from_secs(6)).await else { return Vec::new() };
+    let mut out = Vec::new();
+    for hex in r["result"]["baseFeePerGas"].as_array().into_iter().flatten().take(24) {
+        if let Some(s) = hex.as_str() {
+            if let Ok(wei) = u128::from_str_radix(s.trim_start_matches("0x"), 16) {
+                let gwei = wei as f64 / 1e9;
+                out.push((gwei * 10000.0).round() / 10000.0);
+            }
+        }
+    }
+    out
+}
+
+async fn fetch_solana_gas(http: &reqwest::Client) -> Value {
+    let sol_usd = crate::prices::by_symbol("SOL")
+        .into_iter()
+        .max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl))
+        .map(|(_, _, p)| p.usd)
+        .filter(|p| p.is_finite() && *p > 1.0)
+        .unwrap_or(150.0);
+    let rpc_url = std::env::var("SOLANA_RPC_URL").unwrap_or_else(|_| "https://api.mainnet-beta.solana.com".into());
+    let mut prio_micro_lamports = 10_000u64;
+    if let Ok(resp) = http
+        .post(&rpc_url)
+        .timeout(Duration::from_secs(6))
+        .json(&json!({ "jsonrpc": "2.0", "id": 1, "method": "getRecentPrioritizationFees", "params": [] }))
+        .send()
+        .await
+    {
+        if let Ok(v) = resp.json::<Value>().await {
+            let mut fees: Vec<u64> = v["result"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x["prioritizationFee"].as_u64())
+                .filter(|&f| f > 0)
+                .collect();
+            if !fees.is_empty() {
+                fees.sort_unstable();
+                prio_micro_lamports = fees[fees.len() / 2];
+            }
+        }
+    }
+    let base_lamports = 5_000.0f64;
+    // Compute unit estimates: transfer ~5k CU, swap ~120k CU, LP mint ~250k CU
+    let cost_usd = |cu: f64| -> f64 {
+        let lamports = base_lamports + (prio_micro_lamports as f64 * cu) / 1_000_000.0;
+        let usd = (lamports / 1e9) * sol_usd;
+        (usd * 100_000.0).round() / 100_000.0
     };
-    if targets.is_empty() {
-        return Err(bad("Unsupported chain for gas_prices (use ethereum, base, arbitrum, optimism, polygon, bnb, gnosis, robinhood)"));
+    json!({
+        "chainId": "solana",
+        "chain": "Solana",
+        "nativeToken": "SOL",
+        "baseFeeLamports": base_lamports as u64,
+        "priorityFeeMicroLamports": prio_micro_lamports,
+        "estCostUsd": {
+            "transfer": cost_usd(5_000.0),
+            "swap": cost_usd(120_000.0),
+            "lpMint": cost_usd(250_000.0),
+        }
+    })
+}
+
+pub async fn gas_prices(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    let chain_raw = opt_str(a, "chain")?;
+    let want_solana_only = chain_raw.as_deref().is_some_and(|c| matches!(c.trim().to_lowercase().as_str(), "solana" | "sol"));
+    let include_solana = chain_raw.is_none() || want_solana_only;
+    let want_id = if want_solana_only { None } else { chain_raw.as_deref().and_then(token_chain_id) };
+    let targets: Vec<(i64, &str, &str, f64)> = if want_solana_only {
+        Vec::new()
+    } else {
+        match want_id {
+            Some(id) => GAS_CHAINS.iter().copied().filter(|(cid, _, _, _)| *cid == id).collect(),
+            None => GAS_CHAINS.to_vec(),
+        }
+    };
+    if targets.is_empty() && !include_solana {
+        return Err(bad("Unsupported chain for gas_prices (use ethereum, base, arbitrum, optimism, polygon, bnb, gnosis, robinhood, solana)"));
     }
 
+    let include_eth_history = targets.iter().any(|(cid, _, _, _)| *cid == 1);
     let futs = targets.into_iter().map(|(cid, name, sym, approx_usd)| async move {
         let req = json!([
             { "jsonrpc": "2.0", "id": 1, "method": "eth_gasPrice", "params": [] },
@@ -833,8 +910,21 @@ pub async fn gas_prices(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
         }))
     });
 
-    let chains: Vec<Value> = futures::future::join_all(futs).await.into_iter().flatten().collect();
-    Ok(json!({ "count": chains.len(), "chains": chains }))
+    let (evm_res, sol_res, eth_base_fees) = futures::join!(
+        futures::future::join_all(futs),
+        async { if include_solana { Some(fetch_solana_gas(http).await) } else { None } },
+        async { if include_eth_history { fetch_eth_base_fee_history(http).await } else { Vec::new() } }
+    );
+
+    let mut chains: Vec<Value> = evm_res.into_iter().flatten().collect();
+    if let Some(sol) = sol_res {
+        chains.push(sol);
+    }
+    Ok(json!({
+        "count": chains.len(),
+        "chains": chains,
+        "ethBaseFeeHistoryGwei": eth_base_fees,
+    }))
 }
 
 // ---- 8. On-chain ENS resolve_name ----

@@ -17,6 +17,8 @@ use std::time::Instant;
 type Q = Query<HashMap<String, String>>;
 
 mod portfolio_page;
+mod funding_page;
+mod stocks_page;
 pub(crate) mod ask;
 mod docs_page;
 mod picker;
@@ -100,6 +102,12 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/portfolio/{w}", get(portfolio_page::wallet_page))
         .route("/portfolio/{w}/data", get(portfolio_page::wallet_data))
         .route("/portfolio/{w}/do", get(portfolio_page::do_action))
+        .route("/funding", get(funding_page::page))
+        .route("/tokenized-stocks", get(stocks_page::index))
+        .route("/tokenized-stocks/venues", get(stocks_page::venues))
+        .route("/tokenized-stocks/networks", get(stocks_page::networks))
+        .route("/tokenized-stocks/issuers", get(stocks_page::issuers))
+        .route("/tokenized-stocks/perpetuals", get(stocks_page::perpetuals))
         .route("/search/live", get(search_live))
         .route("/pools", get(pools_page))
         .route("/pools/lp/plan", get(pool_lp::lp_plan))

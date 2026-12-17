@@ -86,13 +86,56 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         )
             .into_response();
     }
-    let defs: HashMap<String, Value> = tools::definitions()
+    let defs: HashMap<String, Value> = tools::legacy_definitions()
         .into_iter()
         .filter_map(|d| Some((d["name"].as_str()?.to_string(), d)))
         .collect();
     let mut paths = Map::new();
 
+    // Primary unified grouped REST endpoints: /api/v1/{group}/{action}
+    for spec in crate::registry_tools::ACTIONS {
+        let gpath = format!("/api/v1/{}/{}", spec.group, spec.action);
+        let schema = crate::registry_tools::legacy_schema(spec.legacy);
+        let params = params_from_schema(&gpath, &schema, &[]);
+        let ok_resp = json!({ "200": { "description": "JSON response" } });
+        paths.insert(
+            gpath,
+            json!({
+                "get": {
+                    "operationId": format!("get_{}_{}", spec.group, spec.action),
+                    "summary": spec.summary,
+                    "tags": [spec.group],
+                    "parameters": params,
+                    "responses": ok_resp
+                },
+                "post": {
+                    "operationId": format!("post_{}_{}", spec.group, spec.action),
+                    "summary": format!("{} (JSON body)", spec.summary),
+                    "tags": [spec.group],
+                    "requestBody": { "content": { "application/json": { "schema": schema } } },
+                    "responses": ok_resp
+                }
+            }),
+        );
+        // Older tool name remains callable at /api/v1/tools/{name}.
+        let lpath = format!("/api/v1/tools/{}", spec.legacy);
+        paths.insert(
+            lpath,
+            json!({
+                "get": {
+                    "operationId": format!("compat_get_{}", spec.legacy),
+                    "summary": format!("{} (same as /api/v1/{}/{})", spec.summary, spec.group, spec.action),
+                    "tags": ["Compatible Names"],
+                    "responses": ok_resp
+                }
+            }),
+        );
+    }
+
     for (path, tool, renames) in crate::rest_route_list() {
+        if paths.contains_key(path) {
+            continue;
+        }
         let def = defs.get(tool);
         let summary = def.and_then(|d| d["title"].as_str()).unwrap_or(tool);
         let desc = def.and_then(|d| d["description"].as_str()).unwrap_or("");

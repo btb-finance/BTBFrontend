@@ -58,6 +58,19 @@ CREATE TABLE IF NOT EXISTS market_history (
   market_id text NOT NULL, hour bigint NOT NULL, apy_base double precision NOT NULL, apy_reward double precision NOT NULL,
   tvl_usd double precision NOT NULL, PRIMARY KEY (market_id, hour)
 );
+CREATE TABLE IF NOT EXISTS funding_history (
+  venue text NOT NULL, symbol text NOT NULL, hour bigint NOT NULL,
+  rate_8h_pct double precision NOT NULL, apr_pct double precision NOT NULL,
+  mark_price double precision, open_interest_usd double precision, volume_24h_usd double precision,
+  PRIMARY KEY (venue, symbol, hour)
+);
+CREATE INDEX IF NOT EXISTS funding_history_sym ON funding_history (symbol, hour);
+CREATE TABLE IF NOT EXISTS stock_market_daily (
+  day text NOT NULL, chain text NOT NULL, venue text NOT NULL, issuer text NOT NULL,
+  symbol text NOT NULL, volume_usd double precision NOT NULL, liquidity_usd double precision NOT NULL,
+  trades bigint NOT NULL, fees_usd double precision NOT NULL, after_hours_volume_usd double precision NOT NULL,
+  PRIMARY KEY (day, chain, venue, issuer, symbol)
+);
 "#;
 
 impl Index {
@@ -185,5 +198,33 @@ impl Index {
             .unwrap_or_default()
             .into_iter()
             .collect()
+    }
+
+    /// Persist normalized hourly funding rates to Postgres when DATABASE_URL is configured.
+    pub async fn record_funding(&self, rows: &[(String, String, f64, f64, Option<f64>, Option<f64>, Option<f64>)]) {
+        let Some(db) = &self.db else { return };
+        if rows.is_empty() {
+            return;
+        }
+        let hour = chrono::Utc::now().timestamp() / 3600;
+        for chunk in rows.chunks(500) {
+            let v: Vec<&str> = chunk.iter().map(|r| r.0.as_str()).collect();
+            let s: Vec<&str> = chunk.iter().map(|r| r.1.as_str()).collect();
+            let h: Vec<i64> = vec![hour; chunk.len()];
+            let r8: Vec<f64> = chunk.iter().map(|r| r.2).collect();
+            let apr: Vec<f64> = chunk.iter().map(|r| r.3).collect();
+            let mp: Vec<Option<f64>> = chunk.iter().map(|r| r.4).collect();
+            let oi: Vec<Option<f64>> = chunk.iter().map(|r| r.5).collect();
+            let vol: Vec<Option<f64>> = chunk.iter().map(|r| r.6).collect();
+            let _ = sqlx::query(
+                "INSERT INTO funding_history (venue, symbol, hour, rate_8h_pct, apr_pct, mark_price, open_interest_usd, volume_24h_usd)
+                 SELECT * FROM UNNEST($1::text[],$2::text[],$3::bigint[],$4::float8[],$5::float8[],$6::float8[],$7::float8[],$8::float8[])
+                 ON CONFLICT (venue, symbol, hour) DO UPDATE SET rate_8h_pct=EXCLUDED.rate_8h_pct, apr_pct=EXCLUDED.apr_pct,
+                 mark_price=EXCLUDED.mark_price, open_interest_usd=EXCLUDED.open_interest_usd, volume_24h_usd=EXCLUDED.volume_24h_usd",
+            )
+            .bind(&v).bind(&s).bind(&h).bind(&r8).bind(&apr).bind(&mp).bind(&oi).bind(&vol)
+            .execute(db)
+            .await;
+        }
     }
 }

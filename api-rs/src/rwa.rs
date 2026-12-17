@@ -2,7 +2,7 @@
 //! estate...) with who issues them and their contract on every chain, from CoinGecko's RWA categories. Built in the
 //! background and refreshed every 12 hours; calls read the built catalog.
 
-use crate::tools::{opt_str, ToolError};
+use crate::tools::{opt_bool, opt_str, ToolError};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{LazyLock, RwLock};
@@ -112,17 +112,62 @@ fn chain_alias(s: &str) -> String {
     }
 }
 
+pub fn chain_id_of(chain: &str) -> Option<i64> {
+    match chain {
+        "ethereum" => Some(1),
+        "optimism" => Some(10),
+        "bsc" => Some(56),
+        "gnosis" => Some(100),
+        "unichain" => Some(130),
+        "polygon" => Some(137),
+        "sonic" => Some(146),
+        "hyperevm" => Some(999),
+        "base" => Some(8453),
+        "arbitrum" => Some(42161),
+        "avalanche" => Some(43114),
+        "linea" => Some(59144),
+        "berachain" => Some(80094),
+        "scroll" => Some(534352),
+        _ => None,
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-struct Token {
-    id: String,
-    name: String,
-    symbol: String,
-    types: Vec<String>,
-    issuer: Option<String>,
-    market_cap: f64,
-    price: Option<f64>,
-    change_30d: Option<f64>,
-    chains: BTreeMap<String, String>,
+pub struct Token {
+    pub id: String,
+    pub name: String,
+    pub symbol: String,
+    pub types: Vec<String>,
+    pub issuer: Option<String>,
+    pub market_cap: f64,
+    pub price: Option<f64>,
+    #[serde(default)]
+    pub nav_price: Option<f64>,
+    #[serde(default)]
+    pub total_supply: Option<f64>,
+    #[serde(default)]
+    pub isin: Option<String>,
+    #[serde(default)]
+    pub nav_feed_address: Option<String>,
+    #[serde(default)]
+    pub source: Option<String>,
+    pub change_30d: Option<f64>,
+    pub chains: BTreeMap<String, String>,
+}
+
+/// Snapshot of the current RWA catalog for other modules (such as the tokenized stocks tracker).
+pub fn catalog_snapshot() -> Option<(i64, Vec<Token>)> {
+    let g = CATALOG.read().unwrap();
+    g.as_ref().map(|c| (c.built_at, c.tokens.clone()))
+}
+
+/// Resolved underlying ticker and plain name helpers for other modules.
+pub fn underlying_of(t: &Token) -> Option<String> {
+    underlying(t)
+}
+
+pub fn plain_name_of(t: &Token) -> String {
+    plain_name(t)
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -197,7 +242,214 @@ async fn cg(http: &reqwest::Client, path: &str) -> Option<Value> {
     None
 }
 
-/// Builds the catalog: every coin in the RWA type and issuer categories, with its contracts per chain.
+const COINBASE_STOCKS_URL: &str = "https://api.coinbase.com/v1/tokenized-stocks";
+const COINBASE_NAV_FEEDS_URL: &str = "https://api.coinbase.com/v1/tokenized-stocks/nav-feeds";
+
+#[derive(Clone)]
+struct CoinbaseToken {
+    contract_address: String,
+    symbol: String,
+    name: String,
+    total_supply: f64,
+    isin: Option<String>,
+    asset_type: String,
+}
+
+fn json_f64(v: &Value) -> Option<f64> {
+    v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse::<f64>().ok()))
+}
+
+/// Fetches all Coinbase tokenized stocks on Base using page_token pagination (no API key required).
+async fn fetch_coinbase_stocks(http: &reqwest::Client) -> Vec<CoinbaseToken> {
+    let mut out = Vec::new();
+    let mut page_token: Option<String> = None;
+    for _ in 0..20 {
+        let mut url = format!("{COINBASE_STOCKS_URL}?page_size=500&include_zero_supply=true");
+        if let Some(ref pt) = page_token {
+            url.push_str(&format!("&page_token={pt}"));
+        }
+        let Ok(resp) = http.get(&url).timeout(Duration::from_secs(30)).header("accept", "application/json").send().await else {
+            break;
+        };
+        if !resp.status().is_success() {
+            break;
+        }
+        let Ok(v) = resp.json::<Value>().await else { break };
+        let Some(rows) = v["tokens"].as_array() else { break };
+        for r in rows {
+            let Some(addr) = r["contract_address"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let Some(sym) = r["symbol"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let name = r["name"].as_str().unwrap_or(sym).to_string();
+            let total_supply = json_f64(&r["total_supply"]).unwrap_or(0.0);
+            let isin = r["isin"].as_str().filter(|s| !s.is_empty()).map(String::from);
+            let inst = r["underlying_instrument_type"].as_str().unwrap_or("").to_lowercase();
+            let asset_type = if inst.contains("etf") || inst.contains("etp") { "etf" } else { "stock" }.to_string();
+            out.push(CoinbaseToken {
+                contract_address: addr.to_string(),
+                symbol: sym.to_uppercase(),
+                name,
+                total_supply,
+                isin,
+                asset_type,
+            });
+        }
+        page_token = v["next_page_token"].as_str().filter(|s| !s.is_empty()).map(String::from);
+        if page_token.is_none() {
+            break;
+        }
+    }
+    out
+}
+
+/// Fetches Coinbase NAV feeds (contract_address -> (nav_feed_address, optional nav_price)).
+/// When nav_price is absent from the JSON, reads latestRoundData() from the Base NAV feed contracts in batches.
+async fn fetch_coinbase_nav_feeds(http: &reqwest::Client) -> HashMap<String, (Option<String>, Option<f64>)> {
+    let mut feeds: HashMap<String, (Option<String>, Option<f64>)> = HashMap::new();
+    let mut page_token: Option<String> = None;
+    for _ in 0..20 {
+        let mut url = format!("{COINBASE_NAV_FEEDS_URL}?page_size=500");
+        if let Some(ref pt) = page_token {
+            url.push_str(&format!("&page_token={pt}"));
+        }
+        let Ok(resp) = http.get(&url).timeout(Duration::from_secs(30)).header("accept", "application/json").send().await else {
+            break;
+        };
+        if !resp.status().is_success() {
+            break;
+        }
+        let Ok(v) = resp.json::<Value>().await else { break };
+        let Some(rows) = v["nav_feeds"].as_array() else { break };
+        for r in rows {
+            let Some(addr) = r["contract_address"].as_str().filter(|s| !s.is_empty()) else { continue };
+            let feed_addr = r["nav_feed_address"].as_str().filter(|s| !s.is_empty()).map(String::from);
+            let nav_price = json_f64(&r["nav_price"]).filter(|p| p.is_finite() && *p > 0.0);
+            feeds.insert(addr.to_lowercase(), (feed_addr, nav_price));
+        }
+        page_token = v["next_page_token"].as_str().filter(|s| !s.is_empty()).map(String::from);
+        if page_token.is_none() {
+            break;
+        }
+    }
+    // For feeds that returned an on-chain Chainlink-style nav_feed_address without a JSON nav_price,
+    // batch-query latestRoundData() (0xfeaf968c) on Base (chain 8453) via rpcpool.
+    let to_query: Vec<(String, String)> = feeds
+        .iter()
+        .filter_map(|(tok, (fa, px))| if px.is_none() { fa.as_ref().map(|f| (tok.clone(), f.clone())) } else { None })
+        .collect();
+    for chunk in to_query.chunks(50) {
+        let batch: Vec<Value> = chunk
+            .iter()
+            .enumerate()
+            .map(|(i, (_, feed))| json!({
+                "jsonrpc": "2.0", "id": i, "method": "eth_call",
+                "params": [{ "to": feed, "data": "0xfeaf968c" }, "latest"]
+            }))
+            .collect();
+        if let Ok(Value::Array(resps)) = crate::rpcpool::post(http, 8453, &Value::Array(batch), Duration::from_secs(12)).await {
+            for r in resps {
+                let Some(idx) = r["id"].as_u64().map(|x| x as usize) else { continue };
+                let Some((tok, _)) = chunk.get(idx) else { continue };
+                let Some(hex) = r["result"].as_str().and_then(|s| s.strip_prefix("0x")) else { continue };
+                // latestRoundData returns (uint80 roundId, int256 answer, uint256 startedAt, uint256 updatedAt, uint80 answeredInRound)
+                // Word 1 (bytes 32..64, hex chars 64..128) is answer (8 decimals for USD Chainlink feeds).
+                if hex.len() >= 128 {
+                    if let Ok(raw) = u128::from_str_radix(&hex[96..128], 16) {
+                        let px = (raw as f64) / 1e8;
+                        if px.is_finite() && px > 0.0 && px < 1_000_000.0 {
+                            if let Some(entry) = feeds.get_mut(tok) {
+                                entry.1 = Some((px * 10_000.0).round() / 10_000.0);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    feeds
+}
+
+/// Fast Coinbase-only merge into the loaded catalog so Coinbase tokenized stocks appear within seconds of startup
+/// without waiting for CoinGecko's 20-category loop.
+pub async fn refresh_coinbase(http: &reqwest::Client) -> usize {
+    let (cb_tokens, cb_nav) = tokio::join!(fetch_coinbase_stocks(http), fetch_coinbase_nav_feeds(http));
+    if cb_tokens.is_empty() {
+        return 0;
+    }
+    let mut tokens = {
+        let g = CATALOG.read().unwrap();
+        g.as_ref().map(|c| c.tokens.clone()).unwrap_or_default()
+    };
+    let mut by_chain_addr: HashMap<(String, String), usize> = HashMap::new();
+    for (idx, t) in tokens.iter().enumerate() {
+        for (c, a) in &t.chains {
+            by_chain_addr.insert((c.clone(), a.to_lowercase()), idx);
+        }
+    }
+    let mut added = 0usize;
+    for cb in cb_tokens {
+        let addr_lc = cb.contract_address.to_lowercase();
+        let (nav_feed_addr, nav_price) = cb_nav.get(&addr_lc).cloned().unwrap_or((None, None));
+        if let Some(&idx) = by_chain_addr.get(&("base".to_string(), addr_lc.clone())) {
+            let t = &mut tokens[idx];
+            if t.issuer.is_none() {
+                t.issuer = Some("Coinbase".into());
+            }
+            if t.nav_price.is_none() {
+                t.nav_price = nav_price;
+            }
+            if t.nav_feed_address.is_none() {
+                t.nav_feed_address = nav_feed_addr;
+            }
+            t.total_supply = Some(cb.total_supply);
+            if t.isin.is_none() {
+                t.isin = cb.isin;
+            }
+            if !t.types.iter().any(|x| x == &cb.asset_type) {
+                t.types.push(cb.asset_type);
+            }
+            if t.market_cap <= 0.0 {
+                if let Some(px) = t.price.or(t.nav_price) {
+                    t.market_cap = px * cb.total_supply;
+                }
+            }
+            t.source = Some("coingecko+coinbase".into());
+        } else {
+            let id = format!("coinbase-{addr_lc}");
+            let market_cap = nav_price.map(|p| p * cb.total_supply).unwrap_or(0.0);
+            let mut chains = BTreeMap::new();
+            chains.insert("base".to_string(), cb.contract_address);
+            by_chain_addr.insert(("base".to_string(), addr_lc), tokens.len());
+            tokens.push(Token {
+                id,
+                name: cb.name,
+                symbol: cb.symbol,
+                types: vec![cb.asset_type],
+                issuer: Some("Coinbase".into()),
+                market_cap,
+                price: None,
+                nav_price,
+                total_supply: Some(cb.total_supply),
+                isin: cb.isin,
+                nav_feed_address: nav_feed_addr,
+                source: Some("coinbase".into()),
+                change_30d: None,
+                chains,
+            });
+            added += 1;
+        }
+    }
+    tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
+    let n = tokens.len();
+    let cat = Catalog { built_at: chrono::Utc::now().timestamp(), tokens };
+    if let Ok(text) = serde_json::to_string(&cat) {
+        let _ = std::fs::write(cache_file(), text);
+    }
+    *CATALOG.write().unwrap() = Some(cat);
+    tracing::info!(total = n, added, "Coinbase tokenized stocks merged into RWA catalog");
+    n
+}
+
+/// Builds the catalog: every coin in the RWA type and issuer categories, plus Coinbase tokenized stocks on Base.
 pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
     let mut by_id: HashMap<String, Token> = HashMap::new();
     let pace = || tokio::time::sleep(Duration::from_millis(2_500));
@@ -215,6 +467,11 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
                     issuer: None,
                     market_cap: c["market_cap"].as_f64().unwrap_or(0.0),
                     price: c["current_price"].as_f64(),
+                    nav_price: None,
+                    total_supply: None,
+                    isin: None,
+                    nav_feed_address: None,
+                    source: Some("coingecko".into()),
                     change_30d: c["price_change_percentage_30d_in_currency"].as_f64(),
                     chains: BTreeMap::new(),
                 });
@@ -228,50 +485,50 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
             }
         }
     }
-    if by_id.is_empty() {
-        anyhow::bail!("CoinGecko answered nothing");
-    }
     // Well-known funds missing from CoinGecko's categories, found by name.
-    for (q, ty) in [("franklin onchain", "money-market-fund"), ("benji", "money-market-fund"), ("wisdomtree government money market", "money-market-fund"), ("superstate", "treasury")] {
-        let Some(v) = cg(http, &format!("search?query={}", q.replace(' ', "%20"))).await else { continue };
-        let ids: Vec<String> = v["coins"].as_array().into_iter().flatten().filter(|c| c["name"].as_str().is_some_and(|n| q.split(' ').all(|w| n.to_lowercase().contains(w)) || n.to_lowercase().contains("franklin") || n.to_lowercase().contains("wisdomtree"))).filter_map(|c| c["id"].as_str().map(String::from)).filter(|id| !by_id.contains_key(id)).take(5).collect();
-        pace().await;
-        if ids.is_empty() {
-            continue;
-        }
-        let Some(rows) = cg(http, &format!("coins/markets?vs_currency=usd&ids={}&price_change_percentage=30d", ids.join(","))).await else { continue };
-        for c in rows.as_array().into_iter().flatten() {
-            let Some(id) = c["id"].as_str() else { continue };
-            by_id.entry(id.to_string()).or_insert_with(|| Token {
-                id: id.to_string(), name: c["name"].as_str().unwrap_or("").to_string(), symbol: c["symbol"].as_str().unwrap_or("").to_uppercase(),
-                types: vec![ty.to_string()], issuer: None, market_cap: c["market_cap"].as_f64().unwrap_or(0.0), price: c["current_price"].as_f64(),
-                change_30d: c["price_change_percentage_30d_in_currency"].as_f64(), chains: BTreeMap::new(),
-            });
-        }
-        pace().await;
-    }
-    for (cat, issuer) in ISSUER_CATEGORIES {
-        for page in 1..=4 {
-            let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}")).await else { break };
-            let rows = v.as_array().cloned().unwrap_or_default();
-            for c in &rows {
-                if let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) {
-                    t.issuer = Some(issuer.to_string());
-                }
+    if !by_id.is_empty() {
+        for (q, ty) in [("franklin onchain", "money-market-fund"), ("benji", "money-market-fund"), ("wisdomtree government money market", "money-market-fund"), ("superstate", "treasury")] {
+            let Some(v) = cg(http, &format!("search?query={}", q.replace(' ', "%20"))).await else { continue };
+            let ids: Vec<String> = v["coins"].as_array().into_iter().flatten().filter(|c| c["name"].as_str().is_some_and(|n| q.split(' ').all(|w| n.to_lowercase().contains(w)) || n.to_lowercase().contains("franklin") || n.to_lowercase().contains("wisdomtree"))).filter_map(|c| c["id"].as_str().map(String::from)).filter(|id| !by_id.contains_key(id)).take(5).collect();
+            pace().await;
+            if ids.is_empty() {
+                continue;
+            }
+            let Some(rows) = cg(http, &format!("coins/markets?vs_currency=usd&ids={}&price_change_percentage=30d", ids.join(","))).await else { continue };
+            for c in rows.as_array().into_iter().flatten() {
+                let Some(id) = c["id"].as_str() else { continue };
+                by_id.entry(id.to_string()).or_insert_with(|| Token {
+                    id: id.to_string(), name: c["name"].as_str().unwrap_or("").to_string(), symbol: c["symbol"].as_str().unwrap_or("").to_uppercase(),
+                    types: vec![ty.to_string()], issuer: None, market_cap: c["market_cap"].as_f64().unwrap_or(0.0), price: c["current_price"].as_f64(),
+                    nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: Some("coingecko".into()),
+                    change_30d: c["price_change_percentage_30d_in_currency"].as_f64(), chains: BTreeMap::new(),
+                });
             }
             pace().await;
-            if rows.len() < 250 {
-                break;
+        }
+        for (cat, issuer) in ISSUER_CATEGORIES {
+            for page in 1..=4 {
+                let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}")).await else { break };
+                let rows = v.as_array().cloned().unwrap_or_default();
+                for c in &rows {
+                    if let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) {
+                        t.issuer = Some(issuer.to_string());
+                    }
+                }
+                pace().await;
+                if rows.len() < 250 {
+                    break;
+                }
             }
         }
-    }
-    // Contracts per chain, from the full coin list in one call.
-    if let Some(list) = cg(http, "coins/list?include_platform=true").await {
-        for c in list.as_array().into_iter().flatten() {
-            let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) else { continue };
-            for (platform, addr) in c["platforms"].as_object().into_iter().flatten() {
-                if let Some(a) = addr.as_str().filter(|a| !a.is_empty()) {
-                    t.chains.insert(chain_name(platform), a.to_string());
+        // Contracts per chain, from the full coin list in one call.
+        if let Some(list) = cg(http, "coins/list?include_platform=true").await {
+            for c in list.as_array().into_iter().flatten() {
+                let Some(t) = c["id"].as_str().and_then(|id| by_id.get_mut(id)) else { continue };
+                for (platform, addr) in c["platforms"].as_object().into_iter().flatten() {
+                    if let Some(a) = addr.as_str().filter(|a| !a.is_empty()) {
+                        t.chains.insert(chain_name(platform), a.to_string());
+                    }
                 }
             }
         }
@@ -284,6 +541,74 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
             let hay = format!("{} {}", t.name, t.symbol).to_lowercase();
             t.issuer = ISSUER_NAMES.iter().find(|(k, _)| hay.contains(k)).map(|(_, v)| v.to_string());
         }
+    }
+
+    // Merge Coinbase tokenized stocks on Base (by chain + lowercased contract address).
+    let (cb_tokens, cb_nav) = tokio::join!(fetch_coinbase_stocks(http), fetch_coinbase_nav_feeds(http));
+    if !cb_tokens.is_empty() {
+        let mut by_chain_addr: HashMap<(String, String), String> = HashMap::new();
+        for (id, t) in &by_id {
+            for (c, a) in &t.chains {
+                by_chain_addr.insert((c.clone(), a.to_lowercase()), id.clone());
+            }
+        }
+        for cb in cb_tokens {
+            let addr_lc = cb.contract_address.to_lowercase();
+            let (nav_feed_addr, nav_price) = cb_nav.get(&addr_lc).cloned().unwrap_or((None, None));
+            if let Some(existing_id) = by_chain_addr.get(&("base".to_string(), addr_lc.clone())).cloned() {
+                if let Some(t) = by_id.get_mut(&existing_id) {
+                    // CoinGecko wins for market data; Coinbase fills gaps and adds issuer/supply/NAV.
+                    if t.issuer.is_none() {
+                        t.issuer = Some("Coinbase".into());
+                    }
+                    if t.nav_price.is_none() {
+                        t.nav_price = nav_price;
+                    }
+                    if t.nav_feed_address.is_none() {
+                        t.nav_feed_address = nav_feed_addr;
+                    }
+                    t.total_supply = Some(cb.total_supply);
+                    if t.isin.is_none() {
+                        t.isin = cb.isin;
+                    }
+                    if !t.types.iter().any(|x| x == &cb.asset_type) {
+                        t.types.push(cb.asset_type);
+                    }
+                    if t.market_cap <= 0.0 {
+                        if let Some(px) = t.price.or(t.nav_price) {
+                            t.market_cap = px * cb.total_supply;
+                        }
+                    }
+                    t.source = Some("coingecko+coinbase".into());
+                }
+            } else {
+                let id = format!("coinbase-{addr_lc}");
+                let market_cap = nav_price.map(|p| p * cb.total_supply).unwrap_or(0.0);
+                let mut chains = BTreeMap::new();
+                chains.insert("base".to_string(), cb.contract_address);
+                by_chain_addr.insert(("base".to_string(), addr_lc), id.clone());
+                by_id.insert(id.clone(), Token {
+                    id,
+                    name: cb.name,
+                    symbol: cb.symbol,
+                    types: vec![cb.asset_type],
+                    issuer: Some("Coinbase".into()),
+                    market_cap,
+                    price: None,
+                    nav_price,
+                    total_supply: Some(cb.total_supply),
+                    isin: cb.isin,
+                    nav_feed_address: nav_feed_addr,
+                    source: Some("coinbase".into()),
+                    change_30d: None,
+                    chains,
+                });
+            }
+        }
+    }
+
+    if by_id.is_empty() {
+        anyhow::bail!("Both CoinGecko and Coinbase answered nothing");
     }
     let mut tokens: Vec<Token> = by_id.into_values().collect();
     tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
@@ -319,6 +644,8 @@ fn access(t: &Token) -> Value {
         ("KYC with Ondo to mint or redeem", "US persons excluded for most Ondo products", "Mint and redeem with Ondo; some trade on DEXes")
     } else if i.contains("xstocks") || i.contains("bstocks") || i.contains("kraken") {
         ("none to trade on DEXes; KYC to mint or redeem with the issuer", "not offered to US persons", "Trade on DEXes and exchanges")
+    } else if i.contains("coinbase") {
+        ("KYC to mint or redeem with Coinbase Onchain SPV Ltd; permissionless on Base DEXes", "not offered to US persons", "Trade on Base DEXes or mint/redeem as an eligible holder through Coinbase")
     } else if i.contains("robinhood") {
         ("a Robinhood account (EU customers) to buy; on-chain transfers on Robinhood Chain", "not offered to US persons", "Robinhood app; DEX pools on Robinhood Chain")
     } else if i.contains("paxos") || i.contains("tether") || i.contains("matrixdock") {
@@ -333,12 +660,38 @@ fn access(t: &Token) -> Value {
     json!({ "kyc": kyc, "usPersons": us, "howToBuy": how, "note": "Summary of the issuer's usual terms; check its own pages before buying." })
 }
 
+/// Resolve token price in order: live on-chain pool price (prices.rs), then CoinGecko, then Coinbase NAV feed.
+pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Option<&'static str>) {
+    let keys: Vec<(i64, String)> = t
+        .chains
+        .iter()
+        .filter(|(c, _)| chain_filter.is_none_or(|f| c.as_str() == f))
+        .filter_map(|(c, a)| chain_id_of(c).map(|cid| (cid, a.to_lowercase())))
+        .collect();
+    if !keys.is_empty() {
+        let live = crate::prices::by_address(&keys);
+        if let Some((_, _, best)) = live.iter().max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl)) {
+            if best.usd.is_finite() && best.usd > 0.0 {
+                return (Some((best.usd * 10_000.0).round() / 10_000.0), Some("pool"));
+            }
+        }
+    }
+    if let Some(p) = t.price.filter(|p| p.is_finite() && *p > 0.0) {
+        return (Some(p), Some("coingecko"));
+    }
+    if let Some(p) = t.nav_price.filter(|p| p.is_finite() && *p > 0.0) {
+        return (Some(p), Some("nav_feed"));
+    }
+    (None, None)
+}
+
 pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let chain = opt_str(a, "chain")?.map(|c| chain_alias(&c)).filter(|c| c != "all" && !c.is_empty());
     let ty = opt_str(a, "type")?.map(|t| t.trim().to_lowercase());
     let issuer = opt_str(a, "issuer")?.map(|t| t.trim().to_lowercase());
     let q = opt_str(a, "query")?.map(|t| t.trim().to_lowercase());
     let min_cap = a.get("minMarketCapUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let include_zero_supply = opt_bool(a, "include_zero_supply")?.unwrap_or(false);
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 500) as usize;
     let guard = CATALOG.read().unwrap();
     let Some(cat) = guard.as_ref() else {
@@ -347,6 +700,7 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let matches: Vec<&Token> = cat
         .tokens
         .iter()
+        .filter(|t| include_zero_supply || t.total_supply.is_none_or(|s| s > 0.0))
         .filter(|t| chain.as_ref().is_none_or(|c| t.chains.contains_key(c)))
         .filter(|t| ty.as_ref().is_none_or(|x| t.types.iter().any(|y| y == x || y.contains(x.as_str()))))
         .filter(|t| issuer.as_ref().is_none_or(|x| t.issuer.as_deref().is_some_and(|i| i.to_lowercase().contains(x.as_str()))))
@@ -381,25 +735,39 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
         .take(limit)
         .map(|t| {
             let shown: Vec<Value> = t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).map(|(c, addr)| with_market(c, addr)).collect();
-            json!({
+            let (price_usd, price_source) = resolve_price(t, chain.as_deref());
+            let mut row = json!({
                 "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer,
-                "marketCapUsdAllChains": round(t.market_cap), "priceUsd": t.price,
+                "marketCapUsdAllChains": round(t.market_cap),
+                "priceUsd": price_usd,
+                "priceSource": price_source,
                 "yieldFromPrice30dPct": yield_30d(t), "access": access(t),
                 "chains": shown, "otherChains": if chain.is_some() { t.chains.len().saturating_sub(1) } else { 0 },
-                "coingecko": format!("https://www.coingecko.com/en/coins/{}", t.id),
-            })
+            });
+            if let Some(m) = row.as_object_mut() {
+                if let Some(sup) = t.total_supply {
+                    m.insert("totalSupply".into(), json!(sup));
+                }
+                if let Some(isin) = &t.isin {
+                    m.insert("isin".into(), json!(isin));
+                }
+                if !t.id.starts_with("coinbase-") {
+                    m.insert("coingecko".into(), json!(format!("https://www.coingecko.com/en/coins/{}", t.id)));
+                }
+            }
+            row
         })
         .collect();
     Ok(json!({
         "updatedAt": chrono::DateTime::from_timestamp(cat.built_at, 0).map(|d| d.to_rfc3339()),
-        "filters": { "chain": chain, "type": ty, "issuer": issuer, "query": q, "minMarketCapUsd": min_cap },
+        "filters": { "chain": chain, "type": ty, "issuer": issuer, "query": q, "minMarketCapUsd": min_cap, "include_zero_supply": include_zero_supply },
         "matched": matches.len(), "returned": tokens.len(),
         "totalMarketCapUsd": round(matches.iter().map(|t| t.market_cap).sum()),
         "byType": by_type.iter().map(|(k, (n, m))| json!({ "type": k, "tokens": n, "marketCapUsd": round(*m) })).collect::<Vec<_>>(),
         "byChain": chains.iter().take(20).map(|(k, (n, m))| json!({ "chain": k, "tokens": n, "marketCapOfTheseTokensAllChainsUsd": round(*m) })).collect::<Vec<_>>(),
         "marketCapNote": "Market caps are each token's total across every chain (CoinGecko has no per-chain supply), so a token on five chains counts in each chain's row; use them to rank tokens, not to size one chain.",
         "tokens": tokens,
-        "note": "From CoinGecko's RWA categories, refreshed every 12 hours. Issuer comes from the issuer's CoinGecko ecosystem or the token name, and is null when neither says. Many RWA tokens can only be bought or redeemed after KYC with the issuer; check before suggesting a purchase.",
+        "note": "Merged from CoinGecko RWA categories and Coinbase tokenized stocks on Base, refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then CoinGecko, then NAV feed.",
     }))
 }
 
@@ -414,6 +782,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "issuer": { "type": "string", "description": "Part of the issuer's name, e.g. \"Ondo\", \"BlackRock\", \"Robinhood\", \"xStocks\"." },
             "query": { "type": "string", "description": "Part of the token name, or its exact symbol (e.g. \"BUIDL\", \"PAXG\")." },
             "minMarketCapUsd": { "type": "number", "minimum": 0, "description": "Skip tokens smaller than this. Default 0." },
+            "include_zero_supply": { "type": "boolean", "description": "Include tokenized stocks whose on-chain supply is currently 0. Default false." },
             "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Tokens to return, largest first. Default 50." }
         } },
         "annotations": read,
@@ -545,7 +914,7 @@ pub fn stock_tickers() -> Vec<(String, String, usize, f64)> {
 mod underlying_test {
     use super::*;
     fn tok(sym: &str, name: &str, issuer: Option<&str>) -> Token {
-        Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), change_30d: None, chains: BTreeMap::new() }
+        Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new() }
     }
     #[test]
     fn tickers() {
