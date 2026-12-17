@@ -85,20 +85,131 @@ fn render(quick: &Result<Value, String>, scan: Option<&Value>) -> String {
     h
 }
 
-/// `/scan`: the form answers at once; the check fills in.
-pub async fn scan(Query(qm): Q) -> Response {
-    let chain = chain_of(&qm);
+/// `/scan`: the form answers at once with instant snapshot pools & actions; the security check fills in.
+pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
+    let mut chain = chain_of(&qm);
     let token = q(&qm, "token");
-    let mut pg = Page::new("Scan", "scan", None);
+    let mut pg = Page::new("Token Safety Scanner & Address Lookup", "scan", None);
     pg.tools.extend(["quick_token_check", "token_safety", "find_token"]);
     pg.extra_js = Some(super::swap_page::FILL_JS);
+
+    // Instant snapshot lookup (zero RPCs) so pasted token addresses like USDC render live pools,
+    // clickable CTAs, and rich Google snippets immediately in the initial HTML.
+    let mut matched_sym = String::new();
+    let mut matched_chain = String::new();
+    let mut top_pools: Vec<(String, String, String, String, f64, f64, bool)> = Vec::new();
+    if !token.is_empty() {
+        let tl = token.to_lowercase();
+        if let Some(sn) = crate::snapshot_now(&app).await {
+            let mut hits: Vec<&crate::pools::Pool> = sn
+                .pools
+                .iter()
+                .filter(|p| {
+                    p.underlying_tokens
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|a| a.eq_ignore_ascii_case(&tl))
+                        || p.id.eq_ignore_ascii_case(&tl)
+                })
+                .collect();
+            hits.sort_by(|a, b| b.tvl_usd.unwrap_or(0.0).partial_cmp(&a.tvl_usd.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
+            if let Some(first) = hits.first() {
+                matched_chain = first.chain.clone();
+                if !qm.contains_key("chain") {
+                    let cl = first.chain.to_lowercase();
+                    if let Some((v, _)) = CHAINS.iter().find(|(v, l)| *v == cl || l.to_lowercase() == cl) {
+                        chain = *v;
+                    }
+                }
+                if let Some(idx) = first.underlying_tokens.as_deref().unwrap_or(&[]).iter().position(|a| a.eq_ignore_ascii_case(&tl)) {
+                    if let Some(sym) = first.pair.split(['-', '/']).nth(idx) {
+                        matched_sym = sym.trim().to_string();
+                    }
+                }
+            }
+            for p in hits.into_iter().take(6) {
+                let dex = shown_dex(&format!("{} {}", p.dex.as_deref().unwrap_or(&p.project), p.version.as_deref().unwrap_or("")).trim());
+                let href = format!("/pools/{}/{}", urlenc(&p.chain.to_lowercase()), urlenc(&p.id));
+                top_pools.push((p.pair.clone(), p.chain.clone(), dex, href, p.apy.unwrap_or(0.0), p.tvl_usd.unwrap_or(0.0), crate::pools::addable(p)));
+            }
+        }
+    }
+
+    let short_tok = if token.len() > 14 { format!("{}...{}", &token[..6], &token[token.len() - 4..]) } else { token.to_string() };
+    let title_s: String;
+    let desc_s: String;
+    let canon_s: String;
+    if !token.is_empty() {
+        let best_apr = top_pools.iter().map(|p| p.4).fold(0.0_f64, f64::max);
+        let best_tvl = top_pools.first().map(|p| usd(p.5)).unwrap_or_default();
+        if !matched_sym.is_empty() {
+            title_s = format!("{matched_sym} ({short_tok}) Safety Check, Price & Top Pools on {matched_chain}");
+            desc_s = format!(
+                "Live {matched_sym} ({token}) token safety scan, honeypot check, and top DeFi liquidity pools on {matched_chain} (up to {}% APR, {best_tvl} TVL). Swap, check risks, or add liquidity on BTB.",
+                pct_plain(best_apr)
+            );
+            canon_s = format!("/scan?token={}&chain={}", urlenc(&token.to_lowercase()), urlenc(chain));
+            pg.canonical = Some(&canon_s);
+        } else {
+            title_s = format!("{short_tok} Token Safety Check & Liquidity Pools");
+            desc_s = format!("Check token safety, honeypot risk, buy/sell taxes, holders, and live DeFi liquidity pools for {token} on BTB.");
+            pg.canonical = Some("/scan");
+            pg.noindex = true;
+        }
+        pg.title = &title_s;
+        pg.desc = Some(&desc_s);
+    } else {
+        desc_s = "Scan any EVM or Solana token address for honeypot risk, buy/sell taxes, proxy contracts, holder concentration, and live DeFi liquidity pools on BTB.".to_string();
+        pg.desc = Some(&desc_s);
+    }
+
     let opts: String = CHAINS.iter().map(|(v, l)| format!(r#"<option value="{v}"{}>{l}</option>"#, if *v == chain { " selected" } else { "" })).collect();
+    let mut quick_actions = String::new();
+    let mut pools_html = String::new();
+    if !token.is_empty() {
+        let label = if !matched_sym.is_empty() { matched_sym.clone() } else { short_tok.clone() };
+        let ask_q = format!("Analyze token {token} on {chain}: safety, price, and best pools");
+        let wallet_btn = if is_wallet(token) {
+            format!(r#"<a class="btn" href="/portfolio/{}">Open as wallet</a>"#, urlenc(token))
+        } else {
+            String::new()
+        };
+        quick_actions = format!(
+            r#"<div class="ais left" style="margin:0 0 14px"><a class="btn go" href="/swap?chain={chain}&amp;tokenOut={}">Swap {}</a><a class="btn" href="/pools?q={}">All pools</a><a class="btn" href="/ask?q={}">Ask BTB</a>{wallet_btn}</div>"#,
+            urlenc(token), esc(&label), urlenc(token), urlenc(&ask_q)
+        );
+        if !top_pools.is_empty() {
+            let rows: String = top_pools
+                .iter()
+                .map(|(pair, ch, dex, href, apr, tvl, can_add)| {
+                    let act = if *can_add { format!(r#"<a class="btn go" href="{href}/add">Add LP</a>"#) } else { format!(r#"<a class="btn" href="{href}">View</a>"#) };
+                    format!(
+                        r#"<tr><td><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:12px">{} · {}</div></td><td class="n up">{}%</td><td class="n">{}</td><td class="acts">{act}</td></tr>"#,
+                        esc(pair), esc(ch), esc(dex), pct_plain(*apr), usd(*tvl)
+                    )
+                })
+                .collect();
+            pools_html = format!(
+                r#"<section class="panel" style="margin-top:16px"><div class="ph"><h2>Top liquidity pools for {}</h2><a class="btn" href="/pools?q={}">See all</a></div><div class="scroll"><table><thead><tr><th>Pool</th><th class="n">APR</th><th class="n">TVL</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#,
+                esc(&label), urlenc(token)
+            );
+        }
+    }
+
+    let heading = if !matched_sym.is_empty() {
+        format!("{matched_sym} ({short_tok}) on {matched_chain}")
+    } else if !token.is_empty() {
+        format!("Scan {short_tok}")
+    } else {
+        "Token safety scanner".to_string()
+    };
     let result = if token.is_empty() { String::new() } else { super::swap_page::pending(&format!("/scan/data?chain={chain}&token={}", urlenc(token))) };
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Scan</h1><form class="scform" method="get" action="/scan"><input name="token" aria-label="Token name or address" placeholder="Token name or address" value="{}" autocomplete="off" spellcheck="false"><select name="chain" aria-label="Select network">{opts}</select><button class="btn go" type="submit">Check token</button></form>{result}"#,
-        esc(token)
+        r#"{STYLE}<h1 style="margin:4px 0 12px;font-size:24px">{}</h1><form class="scform" method="get" action="/scan"><input name="token" aria-label="Token name or address" placeholder="Token name or address" value="{}" autocomplete="off" spellcheck="false"><select name="chain" aria-label="Select network">{opts}</select><button class="btn go" type="submit">Check token</button></form>{quick_actions}{result}{pools_html}"#,
+        esc(&heading), esc(token)
     );
-    ok(pg.render(&body), "no-store")
+    ok(pg.render(&body), "public, max-age=30")
 }
 
 /// `/scan/data`: the checks as a fragment.

@@ -514,26 +514,6 @@ pub(super) const STYLE: &str = r#"<style>
 @media (max-width:640px){.pf-big{font-size:34px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left}}
 </style>"#;
 
-/// One warning from `wallet_overview`, said in plain words with its action.
-fn alert_html(w: &Value, demo: bool) -> String {
-    let sev = match s(w, "severity") { "danger" => "danger", "warning" => "warn", _ => "info" };
-    let action = |label: &str, href: Option<&str>| -> String { href.map(|h| format!(r#"<a class="btn" href="{}">{}</a>"#, esc(if demo { "/portfolio" } else { h }), label)).unwrap_or_default() };
-    let (title, sub, btn) = match s(w, "type") {
-        "lp_out_of_range" => (
-            format!("<b>{}</b> is out of range", esc(s(w, "pair"))),
-            format!("{} on {} · {} not earning fees{}", esc(&shown_dex(s(w, "dex"))), esc(s(w, "chain")), dollars(num(&w["valueUsd"])), if w["autoManaged"].as_bool() == Some(true) { " · auto-management will move it" } else { "" }),
-            action(if w["autoManaged"].as_bool() == Some(true) { "View" } else { "Manage" }, w["manageLink"].as_str()),
-        ),
-        "aave_health" => (
-            format!("<b>Aave on {}</b>: health factor {:.2}", esc(s(w, "chain")), num(&w["healthFactor"])),
-            format!("Below 1 the loan can be liquidated. Repay some of the {} borrowed or add collateral.", dollars(num(&w["borrowedUsd"]))),
-            String::new(),
-        ),
-        _ => (esc(s(w, "message")), String::new(), String::new()),
-    };
-    format!(r#"<div class="alert {sev}"><div class="t">{title}{}</div>{btn}</div>"#, if sub.is_empty() { String::new() } else { format!("<div>{sub}</div>") })
-}
-
 /// Shared compressed token icon (`/logo/token/{chain}/{address}`) + optional corner chain icon (`/logo/chain/{chain}`),
 /// with crisp 2-letter monogram fallback if no logo exists.
 fn token_ico(chain_id: i64, chain_name: &str, addr: &str, sym: &str, small: bool) -> String {

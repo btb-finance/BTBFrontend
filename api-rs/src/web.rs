@@ -196,6 +196,32 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/icon.png", get(|| async { png(LOGO_192) }))
         .route("/apple-icon.png", get(|| async { png(LOGO_192) }))
         .route("/opengraph-image", get(|| async { png(LOGO_512) }))
+        .route("/{addr}", get(resolve_address))
+}
+
+/// Smart resolver when a user or Google link opens `/{address}` directly:
+/// pool address -> `/pools/{chain}/{id}`, token address -> `/scan?token={addr}&chain={chain}`,
+/// wallet address -> `/portfolio/{addr}`, anything else -> 404.
+async fn resolve_address(State(app): State<App>, Path(addr): Path<String>) -> Response {
+    if !is_wallet(&addr) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if let Some(sn) = crate::snapshot_now(&app).await {
+        let al = addr.to_lowercase();
+        if let Some(p) = sn.pools.iter().find(|p| p.id.eq_ignore_ascii_case(&al)) {
+            return redirect_perm(&format!("/pools/{}/{}", urlenc(&p.chain.to_lowercase()), urlenc(&p.id)));
+        }
+        let mut tok_hits: Vec<&crate::pools::Pool> = sn
+            .pools
+            .iter()
+            .filter(|p| p.underlying_tokens.as_deref().unwrap_or(&[]).iter().any(|t| t.eq_ignore_ascii_case(&al)))
+            .collect();
+        tok_hits.sort_by(|a, b| b.tvl_usd.unwrap_or(0.0).partial_cmp(&a.tvl_usd.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some(p) = tok_hits.first() {
+            return redirect_perm(&format!("/scan?token={}&chain={}", urlenc(&addr), urlenc(&p.chain.to_lowercase())));
+        }
+    }
+    redirect(&format!("/portfolio/{}", urlenc(&addr)))
 }
 
 // ---- calling the API ----
@@ -1252,7 +1278,8 @@ const GOTO=[
 ];
 const ic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
 const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
-const paintGoto=(q)=>{const lq=(q||'').toLowerCase();const items=GOTO.filter(g=>!lq||g.l.toLowerCase().includes(lq)||g.u.includes(lq));let h='';if(/^0x[0-9a-fA-F]{40}$/.test(q)||/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q)){h+='<div class="cmd-sec">Address</div><a class="on" href="/portfolio/'+esc(q)+'"><span class="cmd-l">'+ic('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>')+'<span>Open portfolio for <b class="mono">'+esc(q.slice(0,8)+'...'+q.slice(-4))+'</b></span></span></a>'}if(items.length){h+='<div class="cmd-sec">Go to</div>'+items.map((g,idx)=>'<a'+(idx===0&&!h?' class="on"':'')+' href="'+g.u+'"><span class="cmd-l">'+ic(g.s)+'<span>'+g.l+'</span></span><span class="cmd-keys"><kbd>'+g.k[0]+'</kbd><kbd>'+g.k[1]+'</kbd></span></a>').join('')}r.innerHTML=h;r.hidden=false;cur=0};
+const isAddr=q=>/^0x[0-9a-fA-F]{40}$/.test(q)||/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
+const paintGoto=(q,hasPools)=>{const lq=(q||'').toLowerCase();const items=GOTO.filter(g=>!lq||g.l.toLowerCase().includes(lq)||g.u.includes(lq));let h='';if(isAddr(q)){const sh=esc(q.slice(0,8)+'...'+q.slice(-4)),eq=encodeURIComponent(q);const scan='<a'+(hasPools?' class="on"':'')+' href="/scan?token='+eq+'"><span class="cmd-l">'+ic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Scan token safety &amp; pools for <b class="mono">'+sh+'</b></span></span></a>';const port='<a'+(!hasPools?' class="on"':'')+' href="/portfolio/'+eq+'"><span class="cmd-l">'+ic('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>')+'<span>Open wallet portfolio <b class="mono">'+sh+'</b></span></span></a>';const swap='<a href="/swap?tokenOut='+eq+'"><span class="cmd-l">'+ic('<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>')+'<span>Swap token <b class="mono">'+sh+'</b></span></span></a>';const ask='<a href="/ask?q='+encodeURIComponent('Analyze '+q)+'"><span class="cmd-l">'+ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>')+'<span>Ask BTB about <b class="mono">'+sh+'</b></span></span></a>';h+='<div class="cmd-sec">'+(hasPools?'Token &amp; address':'Address')+'</div>'+(hasPools?scan+swap+port+ask:port+scan+ask)}if(items.length){h+='<div class="cmd-sec">Go to</div>'+items.map((g,idx)=>'<a'+(idx===0&&!h?' class="on"':'')+' href="'+g.u+'"><span class="cmd-l">'+ic(g.s)+'<span>'+g.l+'</span></span><span class="cmd-keys"><kbd>'+g.k[0]+'</kbd><kbd>'+g.k[1]+'</kbd></span></a>').join('')}r.innerHTML=h;r.hidden=false;cur=0};
 const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;paintGoto(i.value.trim());i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true};
 window.__openSearch=openP;
 B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});
@@ -1261,7 +1288,7 @@ let gAt=0;
 addEventListener('keydown',e=>{const inInp=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||document.activeElement.isContentEditable;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();P.hidden?openP():closeP();return}if(e.key==='Escape'&&!P.hidden){closeP();return}if(inInp)return;if(e.key==='/'){e.preventDefault();openP();return}const k=e.key.toLowerCase();if(k==='g'){gAt=Date.now();return}if(Date.now()-gAt<900){const hit=GOTO.find(x=>x.k[1].toLowerCase()===k);if(hit){e.preventDefault();gAt=0;window.__go?window.__go(hit.u):(location.href=hit.u)}}});
 let t=0,c=null,cur=0;
 const lg=(l,sym)=>{const s=String(l||''),u=s.indexOf('https://')===0||s.indexOf('/logo/')===0?'<img src="'+esc(s)+'" alt="" loading="lazy" onerror="this.remove()">':'';return '<span class="tl2"><em>'+esc(String(sym||'?').charAt(0).toUpperCase())+'</em>'+u+'</span>'};
-function paint(d,q){paintGoto(q);const ps=d.pools||[];if(ps.length){r.innerHTML+='<div class="cmd-sec">Pools &amp; tokens</div>'+ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="cmd-l"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b> <i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span></span><span class="hr"><b>'+esc(p.apr)+' APR</b> <i>'+esc(p.tvl)+'</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'')}cur=0}
+function paint(d,q){const ps=d.pools||[];paintGoto(q,ps.length>0);if(ps.length){r.innerHTML+='<div class="cmd-sec">Pools &amp; tokens</div>'+ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="cmd-l"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b> <i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span></span><span class="hr"><b>'+esc(p.apr)+' APR</b> <i>'+esc(p.tvl)+'</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'')}cur=0}
 function run(){const q=i.value.trim();paintGoto(q);if(!q)return;if(c)c.abort();c=new AbortController();fetch('/search/live?q='+encodeURIComponent(q),{signal:c.signal,cache:'no-store'}).then(x=>x.json()).then(d=>{if(i.value.trim()===q)paint(d,q)}).catch(()=>{})}
 i.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(run,90)});
 i.addEventListener('keydown',e=>{const a=[...r.querySelectorAll('a')];if(e.key==='Escape'){closeP();B.focus();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!a.length)return;e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:-1)+a.length)%a.length;a.forEach((x,k)=>x.classList.toggle('on',k===cur));a[cur].scrollIntoView({block:'nearest'});return}if(e.key==='Enter'){e.preventDefault();if(cur>=0&&a[cur]){a[cur].click();return}const q=i.value.trim();closeP();location.href=q?'/pools?q='+encodeURIComponent(q):'/pools'}});
@@ -1978,7 +2005,7 @@ async fn build_home(app: &App, base: &str) -> String {
         quick(&app, "btb_rewards", Map::new()),
     );
     pg.tools.extend(["borrow_options", "compare_yield", "rwa_tokens", "top_pools"]);
-    let (npools, _, nprotos, nrwa, _, ntools) = cov;
+    let (npools, _, nprotos, nrwa, _, _) = cov;
     let f = |v: &Value| v.as_f64().unwrap_or(0.0);
     let top_pool_obj = pools.as_ref().and_then(|p| p["pools"].get(0).cloned());
     let ans_yield = yieldq.as_ref().and_then(|y| y["markets"].get(0).cloned()).map(|m| format!("{} pays {}% APY on USDC{} with {} TVL. Want a dry-run deposit link?", if s(&m, "name").contains(s(&m, "protocol")) { s(&m, "name").to_string() } else { format!("{} ({})", s(&m, "name"), s(&m, "protocol")) }, pct_plain(f(&m["baseApyPct"])), if f(&m["rewardApyPct"]) > 0.0 { format!(" (+{}% rewards)", pct_plain(f(&m["rewardApyPct"]))) } else { String::new() }, usd(f(&m["tvlUsd"]))));
@@ -3425,7 +3452,11 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     if let Some(c) = d["apyChange1dPct"].as_f64() { facts.push(("APR change, 1 day", format!("{}%", pct_plain(c)))); }
     let facts: String = facts.iter().map(|(k, v)| format!(r#"<tr><td class="muted">{k}</td><td class="n">{}</td></tr>"#, esc(v))).collect();
     let reasons: String = d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(|r| format!("<li>{}</li>", esc(r))).collect();
-    let tokens: String = d["tokens"].as_array().into_iter().flatten().map(|t| format!(r#"<tr><td><b>{}</b><div class="mono muted" style="font-size:11.5px;white-space:normal;overflow-wrap:anywhere">{}</div></td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(s(t, "address")), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| s(&t["safety"], "note").to_string())))).collect();
+    let tokens: String = d["tokens"].as_array().into_iter().flatten().map(|t| {
+        let addr = s(t, "address");
+        let href = format!("/scan?token={}&chain={}", urlenc(addr), urlenc(&chain));
+        format!(r#"<tr><td><a href="{href}"><b>{}</b><div class="mono muted" style="font-size:11.5px;white-space:normal;overflow-wrap:anywhere">{}</div></a></td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(addr), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| s(&t["safety"], "note").to_string())))
+    }).collect();
     body.push_str(&format!(r#"<div class="cols2"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:16px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
         d["aprNote"].as_str().map(|n| format!(r#"<div class="pad">{}</div>"#, note(n, true))).unwrap_or_default(),
         if reasons.is_empty() { "<li>No deductions.</li>".into() } else { reasons }));

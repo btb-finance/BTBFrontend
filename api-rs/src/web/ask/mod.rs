@@ -32,7 +32,7 @@ mod sign;
 pub(crate) mod store;
 mod tools;
 
-use {agent::*, config::*, events::*, labels::*, limits::*, models::*, prompt::*, tools::*};
+use {agent::*, config::*, events::*, limits::*, models::*, prompt::*, tools::*};
 
 pub use http::{chat, chat_delete, chats, send, share, share_state, shared_data, sign_steps};
 pub use models::models;

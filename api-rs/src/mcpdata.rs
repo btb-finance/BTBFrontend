@@ -17,11 +17,6 @@ fn server_info() -> Value {
     })
 }
 
-/// Built from the unified registry (`registry_tools`): only read-only public market data actions.
-pub fn allowed(name: &str) -> bool {
-    crate::registry_tools::is_market_data_allowed(name, None)
-}
-
 async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta) -> Option<Value> {
     let id = m.get("id").cloned().unwrap_or(Value::Null);
     let method = m["method"].as_str().unwrap_or("");

@@ -11,7 +11,9 @@
 
 use crate::tools::{self, Ctx, ToolError};
 use serde_json::{json, Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(test)]
+use std::collections::HashSet;
 use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug)]
@@ -482,12 +484,8 @@ pub fn is_valid_tool_or_group(name: &str) -> bool {
     is_meta(name) || is_group(name) || find_by_legacy(name).is_some()
 }
 
-/// All legacy tool names mapped to `(group, action)`.
-pub fn legacy_mapping() -> Vec<(&'static str, &'static str, &'static str)> {
-    ACTIONS.iter().map(|a| (a.legacy, a.group, a.action)).collect()
-}
-
 /// Verify registry integrity (used by unit tests).
+#[cfg(test)]
 pub fn audit_unmapped() -> (Vec<String>, Vec<String>) {
     let mapped: HashSet<&str> = ACTIONS.iter().map(|a| a.legacy).collect();
     let legacy_defs = tools::legacy_definitions();
