@@ -552,6 +552,7 @@ pub async fn collect_once(http: &reqwest::Client, store: &Index) -> (usize, usiz
         match res {
             Ok(mut list) if !list.is_empty() => {
                 reporting.push(name.to_string());
+                list.retain(|r| r.apr_pct.is_finite() && r.apr_pct.abs() <= 5_000.0);
                 rows.append(&mut list);
             }
             _ => failed.push(name.to_string()),

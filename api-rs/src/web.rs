@@ -19,6 +19,8 @@ type Q = Query<HashMap<String, String>>;
 mod portfolio_page;
 mod funding_page;
 mod stocks_page;
+mod scanners_page;
+mod intel_page;
 pub(crate) mod ask;
 mod docs_page;
 mod picker;
@@ -103,6 +105,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/portfolio/{w}/data", get(portfolio_page::wallet_data))
         .route("/portfolio/{w}/do", get(portfolio_page::do_action))
         .route("/funding", get(funding_page::page))
+        .route("/scanners", get(scanners_page::page))
+        .route("/intel", get(intel_page::page))
         .route("/tokenized-stocks", get(stocks_page::index))
         .route("/tokenized-stocks/venues", get(stocks_page::venues))
         .route("/tokenized-stocks/networks", get(stocks_page::networks))
@@ -145,6 +149,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn", get(earn_page::earn))
         .route("/earn/data", get(earn_page::data))
         .route("/earn/build", get(earn_page::build))
+        .route("/earn/{asset}", get(earn_page::earn_asset))
         .route("/simulate", get(sim_nft_page::simulate_page))
         .route("/nft", get(sim_nft_page::nft_page))
         .route("/stake", get(|| async { redirect_perm("/earn") }))
@@ -1066,10 +1071,11 @@ header .nw{height:44px;padding:0 16px 0 3px;font-size:15px;gap:8px}header .nw::b
 header .hbar .hb{min-width:38px;padding:0 8px}header .hbar .hb:hover{background:var(--card2)}
 header .wal{order:8!important;height:44px;padding:3px 10px 3px 3px;gap:6px;border:1px solid var(--line2);border-radius:999px;background:var(--card)}header .wal .av{width:36px;height:36px}header .wal.off{padding:0 18px}
 header .hbar .nw+.hb{margin-left:0}
-.hsearch-pill{display:inline-flex!important;align-items:center;gap:8px;height:36px!important;padding:0 10px 0 12px!important;border-radius:10px!important;background:var(--card)!important;border:1px solid var(--line2)!important;color:var(--mute)!important;font-size:13px!important;min-width:210px;justify-content:space-between}
-.hsearch-pill:hover{border-color:var(--soft)!important;color:var(--text)!important}
-.hsearch-pill .hst{display:inline-flex;align-items:center;gap:8px}
-.hsearch-pill kbd{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--card2);border:1px solid var(--line);color:var(--mute)}
+.hsearch-pill{display:inline-flex!important;align-items:center;gap:8px;height:38px!important;padding:0 10px 0 12px!important;border-radius:999px!important;background:transparent!important;border:0!important;color:var(--mute)!important;font-size:13px!important;min-width:200px;max-width:280px;justify-content:space-between;white-space:nowrap!important;flex-wrap:nowrap!important}
+.hsearch-pill:hover{background:var(--card2)!important;color:var(--text)!important}
+.hsearch-pill .hst{display:inline-flex;align-items:center;gap:8px;min-width:0;white-space:nowrap;overflow:hidden}
+.hsearch-pill .hsp-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hsearch-pill kbd{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--card2);border:1px solid var(--line);color:var(--mute);flex:none}
 .hsp{position:fixed;inset:0;z-index:95;background:rgba(10,12,16,.46);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:min(13vh,110px) 12px 16px}.hsp[hidden]{display:none}
 .cmd-panel{width:min(560px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.42);overflow:hidden;display:flex;flex-direction:column}
 html[data-theme=light] .cmd-panel{box-shadow:0 24px 64px rgba(18,21,26,.16)}
@@ -1082,7 +1088,8 @@ html[data-theme=light] .cmd-panel{box-shadow:0 24px 64px rgba(18,21,26,.16)}
 .cmd-sec{font-size:11.5px;color:var(--mute);font-weight:500;padding:8px 10px 4px}
 .cmd-list a{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:10px;color:var(--text);font-size:14px}
 .cmd-list a:hover,.cmd-list a.on{background:var(--card2)}
-.cmd-l{display:flex;align-items:center;gap:10px;min-width:0}
+.cmd-l{display:flex;align-items:center;gap:10px;min-width:0;flex:1;overflow:hidden}
+.cmd-l>span:not(.pl2):not(.hl){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cmd-l svg{color:var(--soft);flex:none}
 .cmd-keys{display:inline-flex;gap:4px;flex:none}
 .cmd-keys kbd{font-size:11px;min-width:22px;text-align:center;padding:2px 5px;border-radius:5px;background:var(--bg2);border:1px solid var(--line);color:var(--mute)}
@@ -1091,9 +1098,9 @@ html[data-theme=light] .cmd-panel{box-shadow:0 24px 64px rgba(18,21,26,.16)}
 .cmd-foot kbd{font-size:11px;padding:1px 5px;border-radius:4px;background:var(--card);border:1px solid var(--line);color:var(--soft)}
 @media (max-width:720px){.hsearch-pill{min-width:0;padding:0 10px!important}.hsearch-pill span.hsp-lbl,.hsearch-pill kbd{display:none}}
 .hsr{margin-top:6px;max-height:min(60vh,520px);overflow:auto}.hsr[hidden]{display:none}
-.hsr a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--text)}.hsr a:hover,.hsr a.on{background:var(--card)}.hsr .hl{min-width:0;flex:1}.hsr .hl b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hl i{display:block;font-style:normal;color:var(--mute);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hr{text-align:right;flex:none}.hsr .hr b{display:block;font-size:14px}.hsr .hr i{display:block;font-style:normal;color:var(--mute);font-size:12px}.hsr .hm{padding:12px;color:var(--mute);font-size:14px}.hsr .hmore{justify-content:center;color:var(--soft);font-weight:600}
-.hsr .tl2{position:relative;width:26px;height:26px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--card2)}.hsr .tl2+.tl2{margin-left:-10px}.hsr .tl2 em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.hsr .tl2 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}.hsr .pl2{display:inline-flex;flex:none}
-@media (max-width:640px){.hsp{top:48px;right:8px}}
+.cmd-list .hl{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}.cmd-list .hl b{display:block;font-size:14px;font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cmd-list .hl i{display:block;font-style:normal;color:var(--mute);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cmd-list .hr{text-align:right;flex:none;display:flex;flex-direction:column;gap:1px}.cmd-list .hr b{display:block;font-size:13.5px;font-weight:600;color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}.cmd-list .hr i{display:block;font-style:normal;color:var(--mute);font-size:12px;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}.cmd-list .hm{padding:12px;color:var(--mute);font-size:14px}.cmd-list .hmore{justify-content:center;color:var(--accent);font-weight:600;font-size:13px}
+.cmd-list .pl2{display:inline-flex;align-items:center;flex:none}.cmd-list .tl2{position:relative;width:26px;height:26px;border-radius:50%;background:var(--well);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--card);flex:none}.cmd-list .tl2+.tl2{margin-left:-9px}.cmd-list .tl2 em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute);line-height:1}.cmd-list .tl2 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff;display:block}
+@media (max-width:640px){.hsp{padding:12px 10px 16px}.cmd-panel{width:100%}}
 /* No dead space under the content: a slim footer, one line of links. */
 footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!important;gap:4px 20px!important;font-size:12.5px}
 @media (max-width:1000px){footer{margin-top:16px!important;padding-top:8px!important;padding-bottom:8px!important;gap:2px 16px!important}footer>span{display:none}footer a{display:inline-flex;align-items:center;min-height:28px}}
@@ -1271,6 +1278,8 @@ const GOTO=[
  {l:'Earn & yields',u:'/earn',k:['G','E'],s:'<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'},
  {l:'Funding arb',u:'/funding',k:['G','F'],s:'<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>'},
  {l:'Tokenized stocks',u:'/tokenized-stocks/venues',k:['G','S'],s:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>'},
+ {l:'Scanners',u:'/scanners',k:['G','C'],s:'<path d="M3 12h4l3-7 4 14 3-7h4"/>'},
+ {l:'Market intel',u:'/intel',k:['G','I'],s:'<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>'},
  {l:'Swap',u:'/swap',k:['G','X'],s:'<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>'},
  {l:'Bridge',u:'/swap/bridge',k:['G','B'],s:'<circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8 12h8"/>'},
  {l:'Ask BTB',u:'/ask',k:['G','A'],s:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'},
@@ -1413,6 +1422,10 @@ fn nav_svg(id: &str) -> String {
         "rwa" => r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#,
         "data" => r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#,
         "scan" => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
+        "funding" => r#"<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>"#,
+        "tokenized-stocks" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>"#,
+        "scanners" => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
+        "intel" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>"#,
         "allocate" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#,
         "smart-lps" => r#"<path d="M12 2l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 14.8 7 17.4l1.1-5.6L4 7.9l5.6-.7z"/>"#,
         "developers" => r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#,
@@ -1436,7 +1449,7 @@ impl<'a> Page<'a> {
         let nav = [
             brand.to_string(),
             group("Use", &[link("/overview", "Overview", "overview"), link("/portfolio", "Portfolio", "portfolio"), link("/pools", "Pools", "pools"), link("/swap", "Swap", "swap"), link("/earn", "Earn", "earn"), link("/mine", "Mine", "mine"), link("/ask", "Ask", "ask")], false),
-            group("Explore", &[link("/scan", "Scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/smart-lps", "Smart LPs", "smart-lps"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
+            group("Explore", &[link("/funding", "Funding", "funding"), link("/tokenized-stocks/venues", "Stocks", "tokenized-stocks"), link("/scanners", "Scanners", "scanners"), link("/intel", "Intel", "intel"), link("/scan", "Token scan", "scan"), link("/allocate", "Allocate", "allocate"), link("/smart-lps", "Smart LPs", "smart-lps"), link("/dexes", "DEXes", "dexes"), link("/rwa", "RWA", "rwa"), link("/data", "Data", "data")], false),
             group("Build", &[link("/developers", "Developers", "developers"), link("/try", "Try it", "try"), link("/docs", "Docs", "docs"), link("/pricing", "Pricing", "pricing")], false),
             format!(r#"<div class="ng nbot">{}<button type="button" class="nprof" id="nprof" title="Wallet"><span class="av" id="npav">?</span><span class="npt"><b id="npn">Connect wallet</b><i id="npi">Not connected</i></span></button></div>"#, link("/account", "Account", "account")),
         ].join("");
@@ -1444,10 +1457,10 @@ impl<'a> Page<'a> {
         let theme_js = THEME_JS;
         let ic = |d: &str| format!(r#"<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{d}</svg>"#);
         let tab = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" });
-        let more_on = ["overview", "earn", "allocate", "scan", "dexes", "data", "rwa", "developers", "try", "pricing", "docs", "account"].contains(&self.nav);
+        let more_on = ["overview", "earn", "funding", "tokenized-stocks", "scanners", "intel", "allocate", "scan", "dexes", "data", "rwa", "developers", "try", "pricing", "docs", "account"].contains(&self.nav);
         let sheet = |href: &str, label: &str, id: &str, icon: String| format!(r#"<a href="{href}"{}>{icon}<span>{label}</span></a>"#, if self.nav == id { r#" class="on""# } else { "" });
         let tabbar = format!(
-            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}{}{}<a href="/install" id="installapp" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><rect x="4" y="18" width="16" height="3" rx="1"/></svg><span>Install app</span></a></div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
+            r#"<nav class="tabbar" aria-label="Menu">{}{}{}{}<details class="more"><summary{}>{}<span>More</span></summary><div class="sheet">{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}<a href="/install" id="installapp" hidden><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><rect x="4" y="18" width="16" height="3" rx="1"/></svg><span>Install app</span></a></div></details></nav><script>document.addEventListener("click",function(e){{var d=document.querySelector(".tabbar details");if(d&&d.open&&!d.contains(e.target))d.open=false}})</script>"#,
             tab("/portfolio", "Portfolio", "portfolio", ic(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#)),
             tab("/pools", "Pools", "pools", ic(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#)),
             tab("/swap", "Swap", "swap", ic(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#)),
@@ -1455,6 +1468,10 @@ impl<'a> Page<'a> {
             if more_on { r#" class="on""# } else { "" },
             ic(r#"<circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/>"#),
             sheet("/earn", "Earn", "earn", ic(r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#)),
+            sheet("/funding", "Funding", "funding", ic(r#"<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>"#)),
+            sheet("/tokenized-stocks/venues", "Stocks", "tokenized-stocks", ic(r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>"#)),
+            sheet("/scanners", "Scanners", "scanners", ic(r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#)),
+            sheet("/intel", "Intel", "intel", ic(r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>"#)),
             sheet("/ask", "Ask", "ask", ic(r#"<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/>"#)),
             sheet("/allocate", "Allocate", "allocate", ic(r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#)),
             sheet("/scan", "Scan", "scan", ic(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#)),
@@ -1486,6 +1503,8 @@ impl<'a> Page<'a> {
             "rwa" => Some("/rwa"),
             "ask" => Some("/ask"),
             "funding" => Some("/funding"),
+            "scanners" => Some("/scanners"),
+            "intel" => Some("/intel"),
             "smart-lps" => Some("/smart-lps"),
             "mine" => Some("/mine"),
             "overview" => Some("/overview"),
