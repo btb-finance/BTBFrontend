@@ -310,6 +310,8 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/overview", "hourly", "0.9"),
     ("/pools", "hourly", "0.9"),
     ("/funding", "hourly", "0.9"),
+    ("/scanners", "hourly", "0.9"),
+    ("/intel", "hourly", "0.9"),
     ("/tokenized-stocks/venues", "daily", "0.85"),
     ("/tokenized-stocks/networks", "daily", "0.85"),
     ("/tokenized-stocks/issuers", "daily", "0.85"),
