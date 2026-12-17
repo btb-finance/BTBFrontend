@@ -1288,41 +1288,61 @@ async fn mcp_resource_read(app: &App, uri: &str) -> Option<Value> {
     Some(json!({ "contents": [{ "uri": uri, "mimeType": mime, "text": text }] }))
 }
 
-/// `GET /.well-known/ard.json`: Agentic Resource Discovery (ARD) manifest.
+/// `GET /.well-known/ard.json`: Agentic Resource Discovery (ARD v0.91) manifest.
 async fn ard_manifest_json(h: HeaderMap) -> Response {
     let base = base_url(&h);
     json_response(StatusCode::OK, &json!({
-        "schemaVersion": "1.0",
-        "name": "BTB Finance",
-        "description": "Free multi-chain DeFi API and MCP server for wallet portfolios, LP positions, liquidity pools, funding rates, tokenized stocks, swaps, bridging, and unsigned transactions.",
+        "specVersion": "0.91",
+        "host": {
+            "displayName": "BTB Finance",
+            "identifier": "btb.finance"
+        },
         "entries": [
             {
-                "id": "mcp",
-                "name": "BTB Finance MCP Server",
-                "type": "mcp",
+                "identifier": "urn:air:btb.finance:mcp:defi",
+                "displayName": "BTB Finance MCP Server",
+                "type": "application/json",
                 "url": format!("{base}/mcp"),
-                "description": "Streamable HTTP MCP server with grouped DeFi tools and find_tool discovery."
+                "description": "Streamable HTTP MCP server with grouped DeFi tools and find_tool discovery across 50+ chains.",
+                "representativeQueries": [
+                    "What is the best place to earn USDC yield today?",
+                    "Find top WETH-USDC liquidity pools on Base",
+                    "Show live crypto funding rate arbitrage opportunities",
+                    "Check wallet portfolio, DeFi positions, and token approvals"
+                ]
             },
             {
-                "id": "openapi",
-                "name": "BTB Finance OpenAPI 3.0 Spec",
-                "type": "openapi",
+                "identifier": "urn:air:btb.finance:openapi:rest",
+                "displayName": "BTB Finance OpenAPI 3.0 Spec",
+                "type": "application/json",
                 "url": format!("{base}/openapi.json"),
-                "description": "Machine-readable REST API specification for all BTB Finance endpoints."
+                "description": "Machine-readable REST API specification for all BTB Finance endpoints.",
+                "representativeQueries": [
+                    "Fetch OpenAPI schema for BTB DeFi REST endpoints",
+                    "Call multi-chain liquidity pool and yield APIs over REST"
+                ]
             },
             {
-                "id": "llms",
-                "name": "BTB Finance llms.txt",
-                "type": "llms-txt",
+                "identifier": "urn:air:btb.finance:llms:guide",
+                "displayName": "BTB Finance llms.txt",
+                "type": "text/plain",
                 "url": format!("{base}/llms.txt"),
-                "description": "Concise guide for AI agents covering MCP, REST, and pricing."
+                "description": "Concise guide for AI agents covering MCP, REST, live yield pages, and transaction signing.",
+                "representativeQueries": [
+                    "How do AI agents connect to BTB Finance?",
+                    "List BTB Finance DeFi data endpoints and MCP tools"
+                ]
             },
             {
-                "id": "agent-card",
-                "name": "BTB Finance A2A Agent Card",
-                "type": "agent-card",
+                "identifier": "urn:air:btb.finance:a2a:agent-card",
+                "displayName": "BTB Finance A2A Agent Card",
+                "type": "application/json",
                 "url": format!("{base}/.well-known/agent-card.json"),
-                "description": "Agent-to-Agent discovery card and x402 payment metadata."
+                "description": "Agent-to-Agent discovery card and x402 payment metadata.",
+                "representativeQueries": [
+                    "Discover BTB Finance A2A agent capabilities and x402 pricing",
+                    "Check BTB Finance agent authentication and rate limits"
+                ]
             }
         ]
     }))

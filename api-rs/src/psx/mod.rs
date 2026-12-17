@@ -315,7 +315,7 @@ pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
                 let h = req.headers();
                 let host = h.get("x-forwarded-host").or_else(|| h.get("host")).and_then(|v| v.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
                 if let Some(to) = web_redirect(&host, &path, req.uri().query()) {
-                    return axum::response::Redirect::permanent(&to).into_response();
+                    return (axum::http::StatusCode::MOVED_PERMANENTLY, [(axum::http::header::LOCATION, to)]).into_response();
                 }
             }
             let site = site_of(&req);

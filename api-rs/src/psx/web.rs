@@ -409,7 +409,7 @@ impl Page {
             format!(r#"<script>(function(){{var d=false;function go(){{if(d)return;d=true;var s=document.createElement("script");s.async=true;s.crossOrigin="anonymous";s.src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ADSENSE}";document.head.appendChild(s)}}["pointerdown","keydown","scroll"].forEach(function(e){{addEventListener(e,go,{{once:true,passive:true}})}});addEventListener("load",function(){{setTimeout(go,2000)}},{{once:true}})}})();</script>"#)
         };
         let html = format!(
-            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}">{canon_tag}{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}">{og_url_tag}<meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{ogimg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{ogimg}"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"></noscript><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script>{inner}<script src="/_psx/app.js?v={ver}" defer></script>{ads_loader}</body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}">{canon_tag}{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}">{og_url_tag}<meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{ogimg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{ogimg}"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="ard" type="application/json" href="/.well-known/ard.json"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"></noscript><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script>{inner}<script src="/_psx/app.js?v={ver}" defer></script>{ads_loader}</body></html>"#,
             title = esc(&self.title),
             desc = esc(&self.description),
             canon_tag = canon_tag,
@@ -578,7 +578,7 @@ fn bytes(ct: &'static str, cc: &'static str, b: &'static [u8]) -> Response {
 
 async fn robots() -> Response {
     let body = format!(
-        "User-Agent: GPTBot\nUser-Agent: OAI-SearchBot\nUser-Agent: ChatGPT-User\nAllow: /\n\nUser-Agent: ClaudeBot\nUser-Agent: Claude-SearchBot\nUser-Agent: Claude-User\nUser-Agent: anthropic-ai\nAllow: /\n\nUser-Agent: PerplexityBot\nUser-Agent: Perplexity-User\nAllow: /\n\nUser-Agent: Google-Extended\nUser-Agent: Applebot-Extended\nUser-Agent: Bytespider\nUser-Agent: cohere-ai\nUser-Agent: YouBot\nUser-Agent: Amazonbot\nAllow: /\n\nUser-Agent: *\nAllow: /\nDisallow: /portfolio\nDisallow: /oauth/\nDisallow: /embed/\nDisallow: /developers/dashboard\nDisallow: /ask/send\nDisallow: /ask/chats\nDisallow: /ask/chat\nDisallow: /ask/models\nDisallow: /ask/share\nDisallow: /ask/s/\nDisallow: /api/\nDisallow: /*?_rsc=\nDisallow: /*&_rsc=\n\nSitemap: {SITE}/sitemap.xml\n"
+        "User-Agent: GPTBot\nUser-Agent: OAI-SearchBot\nUser-Agent: ChatGPT-User\nAllow: /\n\nUser-Agent: ClaudeBot\nUser-Agent: Claude-SearchBot\nUser-Agent: Claude-User\nUser-Agent: anthropic-ai\nAllow: /\n\nUser-Agent: PerplexityBot\nUser-Agent: Perplexity-User\nAllow: /\n\nUser-Agent: Google-Extended\nUser-Agent: Applebot-Extended\nUser-Agent: Bytespider\nUser-Agent: cohere-ai\nUser-Agent: YouBot\nUser-Agent: Amazonbot\nAllow: /\n\nUser-Agent: *\nAllow: /\nDisallow: /portfolio\nDisallow: /oauth/\nDisallow: /embed/\nDisallow: /developers/dashboard\nDisallow: /ask/send\nDisallow: /ask/chats\nDisallow: /ask/chat\nDisallow: /ask/models\nDisallow: /ask/share\nDisallow: /ask/s/\nDisallow: /api/\nDisallow: /v1/\nDisallow: /*?_rsc=\nDisallow: /*&_rsc=\n\nSitemap: {SITE}/sitemap.xml\n"
     );
     text("text/plain; charset=utf-8", "public, max-age=3600", body)
 }
@@ -631,6 +631,53 @@ https://psxlens.com/stocks/{SYMBOL}, for example [OGDC](https://psxlens.com/stoc
 - [Compare](https://psxlens.com/compare): companies side by side
 - [API access](https://psxlens.com/api-access): keys and connecting an AI assistant
 ";
+
+async fn ard_json() -> Response {
+    let v = serde_json::json!({
+        "specVersion": "0.91",
+        "host": {
+            "displayName": "PSX Lens",
+            "identifier": "psxlens.com"
+        },
+        "entries": [
+            {
+                "identifier": "urn:air:psxlens.com:mcp:market",
+                "displayName": "PSX Lens Market Data MCP Server",
+                "type": "application/json",
+                "url": "https://api.psxlens.com/mcp",
+                "description": "Keyless Streamable HTTP MCP server for Pakistan Stock Exchange prices, dividends, KSE-100, screener, and financials.",
+                "representativeQueries": [
+                    "What is the KSE-100 index level today?",
+                    "Check OGDC share price and dividend history on PSX",
+                    "Screen high dividend yield PSX stocks"
+                ]
+            },
+            {
+                "identifier": "urn:air:psxlens.com:openapi:rest",
+                "displayName": "PSX Lens OpenAPI Spec",
+                "type": "application/json",
+                "url": "https://api.psxlens.com/openapi.json",
+                "description": "OpenAPI specification for Pakistan Stock Exchange REST endpoints.",
+                "representativeQueries": [
+                    "Fetch PSX Lens REST API OpenAPI schema",
+                    "Query Pakistan Stock Exchange dividend calendar via REST"
+                ]
+            },
+            {
+                "identifier": "urn:air:psxlens.com:llms:guide",
+                "displayName": "PSX Lens llms.txt",
+                "type": "text/plain",
+                "url": "https://psxlens.com/llms.txt",
+                "description": "Plain-language guide to PSX Lens pages, MCP endpoints, and citation rules.",
+                "representativeQueries": [
+                    "How do AI assistants connect to PSX Lens?",
+                    "Where can I read PSX Lens documentation?"
+                ]
+            }
+        ]
+    });
+    text("application/json; charset=utf-8", "public, max-age=3600", v.to_string())
+}
 
 async fn llms() -> Response {
     text("text/plain; charset=utf-8", "public, max-age=86400", LLMS.to_string())
@@ -885,7 +932,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/", get(home::page))
         .route("/about", get(static_route!("about", "about.html", "")))
         .route("/contact", get(static_route!("contact", "contact.html", "")))
-        .route("/support", get(|| async { axum::response::Redirect::permanent("/contact") }))
+        .route("/support", get(|| async { (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, "/contact")]) }))
         .route("/privacy", get(static_route!("privacy", "privacy.html", "")))
         .route("/terms", get(static_route!("terms", "terms.html", "")))
         .route("/license", get(static_route!("license", "license.html", "")))
@@ -935,6 +982,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/robots.txt", get(robots))
         .route("/sitemap.xml", get(sitemap))
         .route("/manifest.webmanifest", get(manifest))
+        .route("/.well-known/ard.json", get(ard_json))
         .route("/llms.txt", get(llms))
         .route("/ads.txt", get(ads_txt))
         .route("/_psx/app.css", get(css))

@@ -951,7 +951,7 @@ pub async fn dividends(Query(q): Q) -> Response {
         if !scope.is_empty() {
             b.push_str(&format!(r#"<input type="hidden" name="scope" value="{scope}">"#));
         }
-        b.push_str(&format!(r#"<input name="symbol" value="{}" placeholder="Ticker, e.g. OGDC" class="tnum h-[38px] min-w-0 flex-1 rounded-[10px] bg-panel2 px-3 text-[13px] sm:w-[220px] sm:flex-none uppercase text-ink placeholder:normal-case placeholder:text-muted3 focus:outline-none focus:ring-2 focus:ring-accent/50"><button type="submit" class="h-[38px] rounded-[10px] bg-accent px-4 text-[12.5px] font-bold text-onaccent hover:bg-accentdeep">Show record</button><span class="flex w-full flex-wrap gap-1.5">"#, esc(&symbol)));
+        b.push_str(&format!(r#"<input name="symbol" aria-label="Stock ticker symbol" value="{}" placeholder="Ticker, e.g. OGDC" class="tnum h-[38px] min-w-0 flex-1 rounded-[10px] bg-panel2 px-3 text-[13px] sm:w-[220px] sm:flex-none uppercase text-ink placeholder:normal-case placeholder:text-muted3 focus:outline-none focus:ring-2 focus:ring-accent/50"><button type="submit" class="h-[38px] rounded-[10px] bg-accent px-4 text-[12.5px] font-bold text-onaccent hover:bg-accentdeep">Show record</button><span class="flex w-full flex-wrap gap-1.5">"#, esc(&symbol)));
         for r in payers.iter().take(8) {
             let s = r.at("symbol").st();
             b.push_str(&format!(r##"<a href="/dividends?symbol={s}{}#record" class="inline-flex h-[32px] items-center rounded-[9px] px-2.5 text-[12.5px] font-semibold {}">{s}</a>"##, if scope.is_empty() { String::new() } else { format!("&scope={scope}") }, if s == symbol { "bg-ink text-bg" } else { "bg-panel2 text-ink3 hover:text-ink" }, s = esc(s)));

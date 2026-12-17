@@ -398,7 +398,7 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 <p class="nav">Community: <a href="https://discord.gg/bqFEPA56Tc">Discord</a> · <a href="https://x.com/BTB_Finance">X @BTB_Finance</a> · <a href="https://github.com/btb-finance">GitHub</a> · <a href="mailto:hello@btb.finance">hello@btb.finance</a></p>
 </div>
 <div id="swagger-ui"></div>
-<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js"></script>
+<script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" defer></script>
 <script>window.onload=function(){{SwaggerUIBundle({{url:"/openapi.json",dom_id:"#swagger-ui",deepLinking:true,defaultModelsExpandDepth:-1,docExpansion:"list"}})}};</script>
 </body></html>"##,
         base = esc(&base),

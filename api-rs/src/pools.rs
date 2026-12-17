@@ -522,14 +522,18 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
             .enumerate()
             .map(|(i, u)| {
                 let u = u.as_ref()?;
-                if let (Some(c), Some(a)) = (cid, p.underlying_tokens.as_ref().and_then(|ts| ts.get(i)))
-                    && a.len() == 42
-                    && a.starts_with("0x")
-                {
-                    Some(crate::logos::token_logo_path(c, a))
-                } else {
-                    Some(u.clone())
+                if let Some(a) = p.underlying_tokens.as_ref().and_then(|ts| ts.get(i)) {
+                    if let Some(c) = cid
+                        && a.len() == 42
+                        && a.starts_with("0x")
+                    {
+                        return Some(crate::logos::token_logo_path(c, a));
+                    }
+                    if p.chain.eq_ignore_ascii_case("solana") && crate::solana::is_address(a) {
+                        return Some(format!("/logo/token/solana/{a}"));
+                    }
                 }
+                Some(u.clone())
             })
             .collect();
         m.insert("tokenLogos".into(), json!(proxied));

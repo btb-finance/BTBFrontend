@@ -119,14 +119,14 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
         r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}">
 <select id="sw-chain" aria-label="Select network" hidden></select>
 <div class="swapbox">
-<div class="fld"><div class="fh"><label>You pay <span id="sw-cl" class="cl"></span></label><span id="sw-bal"></span></div><div class="rw"><input id="sw-amount" class="big" inputmode="decimal" placeholder="0" autocomplete="off"><button type="button" id="sw-from" class="tkb"></button></div></div>
+<div class="fld"><div class="fh"><label for="sw-amount">You pay <span id="sw-cl" class="cl"></span></label><span id="sw-bal"></span></div><div class="rw"><input id="sw-amount" class="big" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Amount to pay"><button type="button" id="sw-from" class="tkb" aria-label="Select token to pay"></button></div></div>
 <button type="button" class="flip" id="sw-flip" aria-label="Swap sides">&#8645;</button>
-<div class="fld"><div class="fh"><label>You get</label><span id="sw-getusd"></span></div><div class="rw"><div id="sw-get" class="big dim">0</div><button type="button" id="sw-to" class="tkb"></button></div></div>
+<div class="fld"><div class="fh"><label>You get</label><span id="sw-getusd"></span></div><div class="rw"><div id="sw-get" class="big dim">0</div><button type="button" id="sw-to" class="tkb" aria-label="Select token to receive"></button></div></div>
 <div id="sw-q"></div>
 <button type="button" id="sw-go" class="btn go" style="height:50px" disabled>Enter an amount</button>
 <div id="sw-msg" class="swmsg" role="status" aria-live="polite"></div>
 </div>
-<div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" placeholder="Search a token or paste an address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
+<div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Search a token or paste an address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
         tabs("swap"), esc(chain), esc(from), esc(to), esc(q(&qm, "amount"))
     );
     pg.extra_js = Some(SWAP_JS);
@@ -502,7 +502,7 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
 <div id="br-q"></div>
 <button type="button" class="btn go" id="br-go" style="height:48px" disabled>Enter an amount</button>
 </div>
-<div class="pick" id="sw-sheet" hidden><div class="pk"><div class="pkh"><input id="sw-search" placeholder="Search token name, symbol or 0x..." autocomplete="off" spellcheck="false"><button type="button" class="btn" id="sw-close">Close</button></div><div id="sw-list"></div></div></div>
+<div class="pick" id="sw-sheet" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Search token name, symbol or 0x..." autocomplete="off" spellcheck="false"><button type="button" class="btn" id="sw-close">Close</button></div><div id="sw-list"></div></div></div>
 <script id="br-init" type="application/json">{init}</script>"#,
         tabs("bridge"),
         chain_select("br-fc", "fromChain", &from_id, &chain_opts),
