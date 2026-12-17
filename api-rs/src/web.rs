@@ -47,7 +47,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/app", get(app_start))
         .route("/sw.js", get(service_worker))
         .route("/offline", get(offline))
-        .route("/logo.png", get(|| async { png(LOGO_192) }))
+        .route("/logo.png", get(logo_small_opt))
         .route("/favicon.png", get(|| async { png(LOGO_192) }))
         .route("/favicon.ico", get(|| async { png(LOGO_192) }))
         .route("/logo-512.png", get(|| async { png(LOGO_512) }))
@@ -60,7 +60,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/home-safety-v2.webp", get(|| async { webp(HOME_SAFETY_V2) }))
         .route("/developers", get(dev_page::developers_page))
         .route("/developers/examples", get(dev_page::examples_page))
-        .route("/api/docs", get(dev_page::developers_page))
+        .route("/api/docs", get(|| async { redirect_perm("/developers") }))
         .route("/openapi.json", get(dev_page::openapi_json))
         .route("/alternatives", get(seo_pages::alternatives_page))
         .route("/compare", get(seo_pages::alternatives_page))
@@ -95,7 +95,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/sign/{token}/qr.svg", get(sign_qr))
         // Links from the first version: sign links keep working, the old app pages go to the data pages.
         .route("/s", get(|| async { page_only(sign_redirect()) }))
-        .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect(&format!("/sign/{t}")) }))
+        .route("/s/{token}", get(|Path(t): Path<String>| async move { redirect_perm(&format!("/sign/{t}")) }))
         .route("/portfolio", get(portfolio_page::entry))
         .route("/notifications", get(portfolio_page::notifications))
         .route("/portfolio/demo", get(portfolio_page::demo))
@@ -147,7 +147,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn/build", get(earn_page::build))
         .route("/simulate", get(sim_nft_page::simulate_page))
         .route("/nft", get(sim_nft_page::nft_page))
-        .route("/stake", get(|| async { redirect("/earn") }))
+        .route("/stake", get(|| async { redirect_perm("/earn") }))
         .route("/lp/data", get(lp_manage::data))
         .route("/lp/build", get(lp_manage::build))
         .route("/lp/{chain}/{id}", get(lp_manage::page))
@@ -157,10 +157,10 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/simulate/xp", post(sim_nft_page::simulate_xp))
         .route("/btb-pairs", get(pairs_page::page))
         .route("/btb-pairs/data", get(pairs_page::data))
-        .route("/opos-pairs", get(|| async { redirect("/btb-pairs") }))
+        .route("/opos-pairs", get(|| async { redirect_perm("/btb-pairs") }))
         .route("/checkins", get(pairs_page::checkins))
         .route("/btb-pairs/seed", get(pairs_page::seed))
-        .route("/opos-seed", get(|| async { redirect("/btb-pairs/seed") }))
+        .route("/opos-seed", get(|| async { redirect_perm("/btb-pairs/seed") }))
         .route("/swap", get(swap_page::swap_page))
         .route("/swap/bridge", get(swap_page::bridge_page))
         .route("/swap/go", get(swap_page::swap_go))
@@ -172,27 +172,27 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/swap/catalog", get(swap_page::swap_catalog))
         .route("/swap/bridge/quote", get(swap_page::bridge_quote))
         .route("/dexes", get(dexes_page))
-        .route("/dexes/apr", get(|| async { redirect("/dexes") }))
-        .route("/dexes/bridge", get(|| async { redirect("/swap/bridge") }))
+        .route("/dexes/apr", get(|| async { redirect_perm("/dexes") }))
+        .route("/dexes/bridge", get(|| async { redirect_perm("/swap/bridge") }))
         .route("/rwa", get(rwa_page))
-        .route("/protocols", get(|| async { redirect("/data#protocols") }))
-        .route("/call", get(|| async { redirect("/try") }))
+        .route("/protocols", get(|| async { redirect_perm("/data#protocols") }))
+        .route("/call", get(|| async { redirect_perm("/try") }))
         // Old app paths: the pages that moved or were folded into others, so no old link or search result dead ends.
-        .route("/agents", get(|| async { redirect("/docs") }))
-        .route("/agents/docs", get(|| async { redirect("/docs") }))
-        .route("/agents/protocols", get(|| async { redirect("/data#protocols") }))
-        .route("/agents/protocols/{slug}", get(|| async { redirect("/data#protocols") }))
-        .route("/agents/playground", get(|| async { redirect("/try") }))
+        .route("/agents", get(|| async { redirect_perm("/docs") }))
+        .route("/agents/docs", get(|| async { redirect_perm("/docs") }))
+        .route("/agents/protocols", get(|| async { redirect_perm("/data#protocols") }))
+        .route("/agents/protocols/{slug}", get(|| async { redirect_perm("/data#protocols") }))
+        .route("/agents/playground", get(|| async { redirect_perm("/try") }))
         .route("/vs/{slug}", get(seo_pages::vs_slug_page))
-        .route("/bridge", get(|| async { redirect("/swap/bridge") }))
-        .route("/home", get(|| async { redirect("/overview") }))
+        .route("/bridge", get(|| async { redirect_perm("/swap/bridge") }))
+        .route("/home", get(|| async { redirect_perm("/overview") }))
         // Old app tabs: Mine replaced the dashboard, Pools the discover list, Ask the agent, Allocate the vote tab.
-        .route("/dashboard", get(|| async { redirect("/mine") }))
-        .route("/discover", get(|| async { redirect("/pools") }))
-        .route("/agent", get(|| async { redirect("/ask") }))
-        .route("/vote", get(|| async { redirect("/allocate") }))
-        .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
-        .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect(&format!("/pools?chain={}", urlenc(&c))) }))
+        .route("/dashboard", get(|| async { redirect_perm("/mine") }))
+        .route("/discover", get(|| async { redirect_perm("/pools") }))
+        .route("/agent", get(|| async { redirect_perm("/ask") }))
+        .route("/vote", get(|| async { redirect_perm("/allocate") }))
+        .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect_perm(&format!("/pools?chain={}", urlenc(&c))) }))
+        .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect_perm(&format!("/pools?chain={}", urlenc(&c))) }))
         .route("/icon.png", get(|| async { png(LOGO_192) }))
         .route("/apple-icon.png", get(|| async { png(LOGO_192) }))
         .route("/opengraph-image", get(|| async { png(LOGO_512) }))
@@ -261,6 +261,9 @@ pub(crate) fn shown_dex(name: &str) -> String {
 
 fn redirect(to: &str) -> Response {
     (StatusCode::SEE_OTHER, [("location", to.to_string())]).into_response()
+}
+fn redirect_perm(to: &str) -> Response {
+    (StatusCode::MOVED_PERMANENTLY, [("location", to.to_string())]).into_response()
 }
 fn page_only(body: String) -> Response {
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "public, max-age=3600")], body).into_response()
@@ -391,12 +394,39 @@ if(r.mode==='navigate'){e.respondWith(fetch(r).catch(()=>caches.match('/offline'
 }
 
 async fn offline() -> Response {
-    let pg = Page::new("Offline", "", None);
+    let mut pg = Page::new("Offline", "", None);
+    pg.noindex = true;
     ok(pg.render(r#"<section class="hero" style="padding:60px 16px"><h1>You are offline</h1><p>BTB needs a connection for live prices and your wallet. Reconnect and try again.</p><a class="btn go" href="/">Try again</a></section>"#), "public, max-age=3600")
 }
 
 fn png(b: &'static [u8]) -> Response {
-    (StatusCode::OK, [("content-type", "image/png"), ("cache-control", "public, max-age=604800")], b).into_response()
+    (StatusCode::OK, [("content-type", "image/png"), ("cache-control", "public, max-age=31536000, immutable")], b).into_response()
+}
+
+async fn logo_small_opt(h: HeaderMap) -> Response {
+    use std::sync::OnceLock;
+    static WEBP: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    static PNG72: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    let want_webp = h.get("accept").and_then(|v| v.to_str().ok()).map(|s| s.contains("image/webp")).unwrap_or(false);
+    if want_webp {
+        if let Some(bytes) = WEBP.get_or_init(|| {
+            let img = image::load_from_memory(LOGO_192).ok()?.resize(72, 72, image::imageops::FilterType::Lanczos3);
+            let mut buf = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut buf, image::ImageFormat::WebP).ok()?;
+            Some(buf.into_inner())
+        }) {
+            return (StatusCode::OK, [("content-type", "image/webp"), ("cache-control", "public, max-age=31536000, immutable"), ("vary", "Accept")], bytes.clone()).into_response();
+        }
+    }
+    if let Some(bytes) = PNG72.get_or_init(|| {
+        let img = image::load_from_memory(LOGO_192).ok()?.resize(72, 72, image::imageops::FilterType::Lanczos3);
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, image::ImageFormat::Png).ok()?;
+        Some(buf.into_inner())
+    }) {
+        return (StatusCode::OK, [("content-type", "image/png"), ("cache-control", "public, max-age=31536000, immutable"), ("vary", "Accept")], bytes.clone()).into_response();
+    }
+    png(LOGO_192)
 }
 
 fn webp(b: &'static [u8]) -> Response {
@@ -408,7 +438,7 @@ fn asset(ct: &'static str, b: &'static [u8]) -> Response {
 }
 
 const CSS: &str = r#"
-:root{--bg:#0B0C0F;--bg2:#101216;--card:#131519;--card2:#1A1D22;--line:#22262C;--line2:#2D3239;--text:#ECEFF4;--soft:#B3BAC6;--mute:#8791A0;--gold:#7C9BFF;--gold2:#8FA9FF;--blue:#7C9BFF;--green:#5BC79E;--red:#E5826A;--r:12px}
+:root{--bg:#0B0C0F;--bg2:#101216;--well:#0E1014;--card:#13161B;--card2:#1A1E24;--line:#23272F;--line2:#2F3540;--text:#F1F3F6;--soft:#B4BCC8;--mute:#858F9E;--accent:#F0611E;--accent-soft:rgba(240,97,30,.15);--gold:#7C9BFF;--gold2:#8FA9FF;--blue:#7C9BFF;--green:#2EC48A;--green-soft:rgba(46,196,138,.14);--amber:#E09A24;--amber-soft:rgba(224,154,36,.15);--red:#EB5757;--red-soft:rgba(235,87,87,.15);--r:14px}
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;background:#0B0B0D;color-scheme:dark}
 html,body{max-width:100%;overflow-x:clip}
@@ -418,14 +448,19 @@ td.wrap,.fake,.mcpurl span,.msg,.qchip{overflow-wrap:anywhere}
 body{margin:0;background:var(--bg);color:var(--text);font-family:"Inter","IBM Plex Sans",system-ui,sans-serif;font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
 body{background:radial-gradient(900px 500px at 85% -10%,rgba(110,168,255,.08),transparent 60%) no-repeat,radial-gradient(800px 420px at 0% 0%,rgba(124,155,255,.06),transparent 60%) no-repeat,var(--bg)}
 a{color:var(--blue);text-decoration:none}a:hover{color:#A9C9FF}
-.mono,td.n,th.n,input,select,textarea,code,kbd,pre{font-family:"JetBrains Mono",ui-monospace,monospace}
+.mono,td.n,th.n,td.num,th.num,.v,input,select,textarea,code,kbd,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.hatch-orange{background:repeating-linear-gradient(-45deg,var(--accent),var(--accent) 4px,rgba(240,97,30,.45) 4px,rgba(240,97,30,.45) 8px)}
+.hatch-green{background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,rgba(16,163,111,.4) 4px,rgba(16,163,111,.4) 8px)}
+.hatch-red{background:repeating-linear-gradient(-45deg,var(--red),var(--red) 4px,rgba(220,56,44,.4) 4px,rgba(220,56,44,.4) 8px)}
+.hatch-amber{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,rgba(201,130,18,.4) 4px,rgba(201,130,18,.4) 8px)}
+.hatch-gray{background:repeating-linear-gradient(-45deg,var(--line2),var(--line2) 4px,var(--card2) 4px,var(--card2) 8px)}
 .shell{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
-header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(clamp(16px,3vw,56px),calc((100vw - 2200px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:12px 12px;min-height:60px}
+header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(clamp(16px,2.5vw,28px),calc((100vw - 1240px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;min-height:56px}
 .brand{display:flex;align-items:center;gap:12px;font-weight:700;font-size:16px;color:var(--text);letter-spacing:.01em}.brand:hover{color:var(--text)}
 .logo{width:32px;height:32px;border-radius:50%;box-shadow:0 4px 18px rgba(124,155,255,.35)}
 nav{display:flex;flex-wrap:wrap;gap:4px 4px;align-items:center}
-nav a{color:var(--soft);padding:8px 12px;border-radius:8px;font-size:13.5px}nav a:hover{color:var(--text);background:var(--card)}nav a.on{color:var(--text);background:var(--card2)}
-main{flex:1;width:100%;max-width:2200px;margin:0 auto;padding:0 clamp(16px,3vw,56px)}
+nav a{color:var(--soft);padding:7px 11px;border-radius:8px;font-size:13.5px}nav a:hover{color:var(--text);background:var(--card)}nav a.on{color:var(--text);background:var(--card2)}
+main{flex:1;width:100%;max-width:1240px;margin:0 auto;padding:0 clamp(16px,2.5vw,28px)}
 input,select,textarea{height:38px;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;color:var(--text);padding:0 12px;font-size:13px;min-width:0}
 textarea{height:auto;padding:12px 12px}
 input:focus,select:focus,textarea:focus{outline:2px solid rgba(124,155,255,.45);border-color:var(--gold)}
@@ -438,11 +473,11 @@ h1{margin:0;font-size:24px;font-weight:700;letter-spacing:-.01em}
 h2{margin:0;font-size:15px;font-weight:600}
 h3{margin:0;font-size:15px;font-weight:600}
 .muted{color:var(--mute)}
-.bar{padding:24px 0 16px;display:flex;flex-direction:column;gap:12px}
-.section{padding:56px 0 8px}
+.bar{padding:16px 0 12px;display:flex;flex-direction:column;gap:8px}
+.section{padding:24px 0 8px}
 .eyebrow{font-family:"JetBrains Mono",monospace;font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
-.section>h2,.title{font-size:28px;font-weight:700;letter-spacing:-.015em;margin:8px 0 12px}
-.lead{color:var(--soft);font-size:16px;max-width:720px;margin:0 0 24px}
+.section>h2,.title{font-size:24px;font-weight:700;letter-spacing:-.015em;margin:6px 0 8px}
+.lead{color:var(--soft);font-size:15px;max-width:720px;margin:0 0 16px}
 .strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:8px 0 16px}
 .strip>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 16px;min-width:0}
 .k{color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.08em}
@@ -470,13 +505,13 @@ form.row{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end}
 form.row label{display:flex;flex-direction:column;gap:8px;font-size:11.5px;color:var(--mute);text-transform:uppercase;letter-spacing:.07em}
 .fn{border-bottom:1px solid var(--line);padding:12px 16px}
 .fn summary{cursor:pointer;font-family:"JetBrains Mono",monospace;font-size:12.5px}
-footer{border-top:1px solid var(--line);margin-top:56px;padding:24px max(clamp(16px,3vw,56px),calc((100vw - 2200px)/2));display:flex;flex-wrap:wrap;gap:8px 24px;color:var(--mute);font-size:13px}
+footer{border-top:1px solid var(--line);margin-top:32px;padding:18px max(clamp(16px,2.5vw,28px),calc((100vw - 1240px)/2));display:flex;flex-wrap:wrap;gap:8px 20px;color:var(--mute);font-size:13px}
 footer a{color:var(--soft)}
 .vh{position:absolute;left:-9999px}
-.hero{padding:72px 0 40px;text-align:center}
-.hero h1{font-size:54px;line-height:1.05;letter-spacing:-.03em;max-width:900px;margin:0 auto}
+.hero{padding:28px 0 20px;text-align:center}
+.hero h1{font-size:44px;line-height:1.06;letter-spacing:-.03em;max-width:860px;margin:0 auto}
 .hero h1 em{font-style:normal;background:linear-gradient(90deg,#FF8A7A,var(--gold),#FF4D55);-webkit-background-clip:text;background-clip:text;color:transparent}
-.hero p{font-size:18px;color:var(--soft);max-width:720px;margin:20px auto 32px}
+.hero p{font-size:16.5px;color:var(--soft);max-width:680px;margin:14px auto 22px}
 .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:var(--card);border-radius:999px;padding:8px 16px;font-size:12.5px;color:var(--soft);margin-bottom:24px}
 .pill b{color:var(--green);font-weight:600}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
@@ -604,85 +639,81 @@ pre.code{padding-right:78px}
 .sumcard .amt{font-family:"JetBrains Mono",monospace;font-size:22px;font-weight:600}
 .sumcard .side{border-left:1px solid var(--line);padding-left:16px}
 @media (max-width:900px){.sumcard{grid-template-columns:minmax(0,1fr)}.sumcard .arrow{transform:rotate(90deg);justify-self:start}.sumcard .side{border-left:0;padding-left:0}}
-.cta{position:relative;overflow:hidden;margin:56px 0 0;padding:68px 36px;border-radius:22px;text-align:center;background:radial-gradient(ellipse 58% 82% at 50% 50%,rgba(11,12,15,.42),rgba(11,12,15,.78)),url(/home-cta-3d.webp) center/cover no-repeat;border:1px solid rgba(124,155,255,.22);box-shadow:0 24px 80px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.08)}
-.cta .ctalogo{width:176px;height:176px;margin:0 auto 14px;display:block;border-radius:50%;object-fit:cover;mix-blend-mode:lighten;-webkit-mask-image:radial-gradient(circle,#000 54%,transparent 74%);mask-image:radial-gradient(circle,#000 54%,transparent 74%);filter:drop-shadow(0 14px 36px rgba(124,155,255,.28))}
-.bcard .art3d{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-top:auto;display:block;border:1px solid rgba(255,255,255,.07);box-shadow:0 16px 40px rgba(0,0,0,.35)}
+.cta{position:relative;overflow:hidden;margin:24px 0 0;padding:34px 28px;border-radius:16px;text-align:center;background:var(--card);border:1px solid var(--line)}
+.bcard .art3d{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-top:auto;display:block;border:1px solid rgba(255,255,255,.07)}
 /* ---- Rewritten Home Page (.hm-*) ---- */
-.hm-wrap{display:flex;flex-direction:column;gap:84px;padding:12px 0 40px;overflow-x:clip}
-.hm-head{display:flex;flex-direction:column;gap:12px;max-width:760px;margin-bottom:28px}
-.hm-head h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(30px,3.4vw,44px);line-height:1.06;letter-spacing:-.03em;margin:0;color:var(--text)}
-.hm-head p{font-size:16.5px;line-height:1.6;color:var(--soft);margin:0}
-.hm-hero{position:relative;display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:44px;align-items:center;padding:44px 0 8px}
-.hm-hero::before{content:"";position:absolute;inset:-36px -48px -24px -24px;background:url(/home-hero-3d.webp) right center/cover no-repeat;opacity:.64;pointer-events:none;z-index:0;-webkit-mask-image:radial-gradient(ellipse 78% 84% at 72% 48%,#000 30%,transparent 80%);mask-image:radial-gradient(ellipse 78% 84% at 72% 48%,#000 30%,transparent 80%)}
+.hm-wrap{display:flex;flex-direction:column;gap:36px;padding:10px 0 24px;overflow-x:clip}
+.hm-head{display:flex;flex-direction:column;gap:6px;max-width:760px;margin-bottom:16px}
+.hm-head h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(24px,2.8vw,34px);line-height:1.1;letter-spacing:-.025em;margin:0;color:var(--text)}
+.hm-head p{font-size:15px;line-height:1.55;color:var(--soft);margin:0}
+.hm-hero{position:relative;display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:28px;align-items:center;padding:18px 0 4px}
 .hm-hero>*{position:relative;z-index:1}
-.hm-hero-l{display:flex;flex-direction:column;gap:20px}
-.hm-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(40px,4.5vw,62px);line-height:1.02;letter-spacing:-.035em;margin:0}
-.hm-hero h1 em{font-style:normal;background:linear-gradient(95deg,#A9C2FF 0%,#7C9BFF 50%,#5BC79E 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.hm-sub{font-size:17.5px;line-height:1.6;color:var(--soft);margin:0;max-width:590px}
-.hm-ctas{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
-.hm-endbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:rgba(16,18,22,.86);border:1px solid var(--line2);border-radius:12px;padding:8px 10px 8px 14px;max-width:560px;backdrop-filter:blur(10px)}
+.hm-hero-l{display:flex;flex-direction:column;gap:14px}
+.hm-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(34px,3.8vw,50px);line-height:1.05;letter-spacing:-.035em;margin:0}
+.hm-hero h1 em{font-style:normal;color:var(--accent)}
+.hm-sub{font-size:15.5px;line-height:1.55;color:var(--soft);margin:0;max-width:560px}
+.hm-ctas{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.hm-endbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--card);border:1px solid var(--line2);border-radius:12px;padding:7px 10px 7px 14px;max-width:540px}
 .hm-endbar .lbl{font-size:11.5px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.06em}
 .hm-endbar code{font-size:13px;color:var(--text);flex:1;min-width:160px;overflow-wrap:anywhere}
 .hm-endbar button{height:30px;padding:0 12px;font-size:12px;border-radius:8px}
-.hm-term{background:rgba(16,18,23,.84);border:1px solid rgba(124,155,255,.22);border-radius:20px;overflow:hidden;box-shadow:0 28px 80px rgba(0,0,0,.48),inset 0 1px 0 rgba(255,255,255,.07);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}
-.hm-termbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.55)}
-.hm-tabs{display:inline-flex;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:3px;gap:3px}
-.hm-tab{height:28px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:var(--soft);font-size:12.5px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
+.hm-term{background:var(--card);border:1px solid var(--line2);border-radius:16px;overflow:hidden}
+.hm-termbar{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--well)}
+.hm-tabs{display:inline-flex;background:var(--bg2);border:1px solid var(--line);border-radius:9px;padding:3px;gap:3px}
+.hm-tab{height:26px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--soft);font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,color .15s}
 .hm-tab:hover{color:var(--text);transform:none}
-.hm-tab.on{background:var(--card2);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.hm-tab.on{background:var(--card);color:var(--text);border:1px solid var(--line)}
 .hm-termstatus{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:12px;color:var(--green);font-family:"JetBrains Mono",monospace}
-.hm-jsonpane{padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-height:368px;justify-content:space-between}
-.hm-jsonpane pre{margin:0;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:12.5px;line-height:1.55;color:var(--text);overflow-x:auto}
+.hm-jsonpane{padding:14px 16px;display:flex;flex-direction:column;gap:10px;min-height:0;justify-content:space-between}
+.hm-jsonpane pre{margin:0;background:var(--bg2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;font-size:12px;line-height:1.5;color:var(--text);overflow-x:auto}
 .hm-jsonmeta{display:flex;flex-wrap:wrap;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);font-family:"JetBrains Mono",monospace}
 .hm-jsonmeta b{color:var(--green);font-weight:600}
-.hm-telem{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin-top:-44px}
-.hm-widget{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:20px;padding:18px 20px;border-radius:18px;background:var(--card);border:1px solid var(--line)}.hm-widget div{display:flex;flex-direction:column;gap:4px;min-width:0}.hm-widget b{font-size:17px}.hm-widget span{color:var(--soft);font-size:14.5px;line-height:1.5}.hm-widget .btn{flex:none}
+.hm-telem{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:0}
+.hm-widget{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:0;padding:16px 18px;border-radius:14px;background:var(--card);border:1px solid var(--line)}.hm-widget div{display:flex;flex-direction:column;gap:3px;min-width:0}.hm-widget b{font-size:15.5px}.hm-widget span{color:var(--soft);font-size:13.5px;line-height:1.45}.hm-widget .btn{flex:none}
 @media (max-width:640px){.hm-widget{flex-direction:column;align-items:flex-start}}
-.hm-tcard{background:linear-gradient(180deg,rgba(26,29,34,.7),rgba(19,21,25,.9));border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:flex;flex-direction:column;gap:4px}
-.hm-tcard b{font-family:"JetBrains Mono",monospace;font-size:28px;font-weight:700;color:var(--text);letter-spacing:-.02em}
-.hm-tcard span{font-size:13.5px;font-weight:600;color:var(--soft)}
+.hm-tcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:3px}
+.hm-tcard b{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:26px;font-weight:700;color:var(--text);letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.hm-tcard span{font-size:13px;font-weight:600;color:var(--soft)}
 .hm-tcard small{font-size:12px;color:var(--mute)}
-.hm-stack-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:24px;align-items:stretch}
-.hm-compare{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px;display:flex;flex-direction:column;justify-content:space-between;gap:18px}
-.hm-crow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:center;padding:14px 16px;background:var(--bg2);border:1px solid var(--line);border-radius:14px}
-.hm-crow b{display:block;font-size:15px;color:var(--text);margin-bottom:3px}
-.hm-crow span{display:block;font-size:13px;color:var(--soft);line-height:1.45}
-.hm-cbadge{font-family:"JetBrains Mono",monospace;font-size:11.5px;font-weight:600;color:var(--green);background:rgba(91,199,158,.1);border:1px solid rgba(91,199,158,.28);border-radius:999px;padding:5px 11px;white-space:nowrap}
-.hm-artcard{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:20px;display:flex;flex-direction:column;gap:14px;justify-content:center}
-.hm-artcard img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;border:1px solid rgba(255,255,255,.07);display:block}
-.hm-artcap{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:12.5px;color:var(--mute);padding:0 4px}
-.hm-pillars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.hm-pcard{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:30px;display:flex;flex-direction:column;gap:16px}
-.hm-pcard h3{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:28px;line-height:1.12;letter-spacing:-.025em;margin:0}
-.hm-pcard p{font-size:15.5px;line-height:1.6;color:var(--soft);margin:0}
-.hm-pcard img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:14px;margin-top:auto;border:1px solid rgba(255,255,255,.07);box-shadow:0 18px 44px rgba(0,0,0,.35)}
-.hm-live-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px}
-.hm-lcard{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:28px;display:flex;flex-direction:column;gap:18px}
-.hm-lcard h3{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:24px;margin:0}
-.hm-bars{display:flex;flex-direction:column;gap:11px}
-.hm-brow{display:grid;grid-template-columns:130px minmax(0,1fr) 72px;gap:12px;align-items:center;font-size:13.5px}
+.hm-stack-grid{display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,1fr);gap:16px;align-items:stretch}
+.hm-compare{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;justify-content:space-between;gap:14px}
+.hm-crow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 14px;background:var(--well);border:1px solid var(--line);border-radius:12px}
+.hm-crow b{display:block;font-size:14px;color:var(--text);margin-bottom:2px}
+.hm-crow span{display:block;font-size:12.5px;color:var(--soft);line-height:1.4}
+.hm-cbadge{font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:600;color:var(--green);background:var(--green-soft);border-radius:999px;padding:4px 10px;white-space:nowrap}
+.hm-artcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;display:flex;flex-direction:column;gap:12px;justify-content:center}
+.hm-artcap{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:12px;color:var(--mute);padding:0 2px}
+.hm-pillars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.hm-pcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:12px}
+.hm-pcard h3{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:21px;line-height:1.15;letter-spacing:-.02em;margin:0}
+.hm-pcard p{font-size:14px;line-height:1.55;color:var(--soft);margin:0}
+.hm-live-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px}
+.hm-lcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px;display:flex;flex-direction:column;gap:14px}
+.hm-lcard h3{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:19px;margin:0}
+.hm-bars{display:flex;flex-direction:column;gap:9px}
+.hm-brow{display:grid;grid-template-columns:120px minmax(0,1fr) 68px;gap:10px;align-items:center;font-size:13px}
 .hm-brow .nm{font-weight:600;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hm-btrack{height:10px;background:var(--bg2);border:1px solid var(--line);border-radius:999px;overflow:hidden}
-.hm-bfill{height:100%;border-radius:999px;background:linear-gradient(90deg,var(--gold),var(--green))}
-.hm-brow .val{font-family:"JetBrains Mono",monospace;font-size:13px;font-weight:600;color:var(--text);text-align:right}
-.hm-potgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-.hm-potbox{background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:16px}
-.hm-potbox .v{font-size:22px;margin-top:6px}
-.hm-wkchart{display:flex;align-items:flex-end;gap:10px;height:128px;padding:16px 14px 10px;background:var(--bg2);border:1px solid var(--line);border-radius:14px;margin-top:auto}
-.hm-wkcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
-.hm-wkbar{width:100%;max-width:34px;border-radius:6px 6px 2px 2px;background:linear-gradient(180deg,var(--gold),rgba(124,155,255,.25));min-height:6px}
-.hm-wkcol:last-child .hm-wkbar{background:linear-gradient(180deg,var(--green),rgba(91,199,158,.28))}
+.hm-btrack{height:8px;background:var(--well);border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.hm-bfill{height:100%;border-radius:999px;background:var(--accent)}
+.hm-brow .val{font-family:"JetBrains Mono",monospace;font-size:12.5px;font-weight:600;color:var(--text);text-align:right}
+.hm-potgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.hm-potbox{background:var(--well);border:1px solid var(--line);border-radius:12px;padding:14px}
+.hm-potbox .v{font-size:20px;margin-top:4px}
+.hm-wkchart{display:flex;align-items:flex-end;gap:8px;height:108px;padding:12px 12px 8px;background:var(--well);border:1px solid var(--line);border-radius:12px;margin-top:auto}
+.hm-wkcol{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:5px;height:100%;justify-content:flex-end}
+.hm-wkbar{width:100%;max-width:30px;border-radius:5px 5px 2px 2px;background:var(--line2);min-height:6px}
+.hm-wkcol:last-child .hm-wkbar{background:var(--accent)}
 .hm-wkcol span{font-family:"JetBrains Mono",monospace;font-size:10.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.hm-conn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
-.hm-matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.hm-mcard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:24px;display:flex;flex-direction:column;gap:12px;transition:border-color .15s,transform .15s}
-.hm-mcard:hover{border-color:rgba(124,155,255,.45);transform:translateY(-2px)}
-.hm-mcard h3{font-size:18px;font-weight:700;margin:0;color:var(--text)}
-.hm-mcard p{font-size:14px;line-height:1.55;color:var(--soft);margin:0}
-.hm-mchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:6px}
-.hm-mchip{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--gold);background:rgba(124,155,255,.08);border:1px solid rgba(124,155,255,.22);border-radius:8px;padding:4px 9px;transition:background .15s,border-color .15s}
-.hm-mchip:hover{background:rgba(124,155,255,.18);border-color:var(--gold);color:#fff}
-.hm-faqgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.hm-conn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.hm-matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.hm-mcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;display:flex;flex-direction:column;gap:10px;transition:border-color .15s}
+.hm-mcard:hover{border-color:var(--line2)}
+.hm-mcard h3{font-size:16px;font-weight:700;margin:0;color:var(--text)}
+.hm-mcard p{font-size:13.5px;line-height:1.5;color:var(--soft);margin:0}
+.hm-mchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto;padding-top:4px}
+.hm-mchip{font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--soft);background:var(--well);border:1px solid var(--line);border-radius:7px;padding:3px 8px}
+.hm-mchip:hover{border-color:var(--accent);color:var(--accent)}
+.hm-faqgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .hm-faqcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px 24px}
 .hm-faqcard h3{font-size:16px;font-weight:600;margin:0 0 8px;color:var(--text)}
 .hm-faqcard p{font-size:14px;line-height:1.6;color:var(--soft);margin:0}
@@ -746,14 +777,14 @@ html[data-theme=light] .cta .btn:not(.go):hover{background:var(--card2);border-c
   .cta h2{font-size:24px;margin-bottom:14px}
 }
 /* ---- Redesigned Pricing Page (.pr-*) ---- */
-.pr-wrap{display:flex;flex-direction:column;gap:64px;padding:32px 0 40px}
-.pr-hero{display:flex;flex-direction:column;gap:14px;max-width:780px}
-.pr-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(36px,4.2vw,54px);line-height:1.04;letter-spacing:-.035em;margin:0}
-.pr-hero h1 em{font-style:normal;background:linear-gradient(95deg,#A9C2FF 0%,#7C9BFF 50%,#5BC79E 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.pr-hero p{font-size:17px;line-height:1.6;color:var(--soft);margin:0}
-.pr-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;align-items:stretch}
-.pr-card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px 24px;display:flex;flex-direction:column;gap:16px;position:relative;overflow:hidden}
-.pr-card.hot{background:linear-gradient(180deg,rgba(124,155,255,.11),rgba(19,21,25,.98) 42%);border-color:rgba(124,155,255,.55);box-shadow:0 20px 60px rgba(0,0,0,.35),0 0 0 1px rgba(124,155,255,.2)}
+.pr-wrap{display:flex;flex-direction:column;gap:28px;padding:16px 0 24px}
+.pr-hero{display:flex;flex-direction:column;gap:8px;max-width:760px}
+.pr-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(30px,3.6vw,44px);line-height:1.06;letter-spacing:-.03em;margin:0}
+.pr-hero h1 em{font-style:normal;color:var(--accent)}
+.pr-hero p{font-size:15.5px;line-height:1.55;color:var(--soft);margin:0}
+.pr-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:stretch}
+.pr-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden}
+.pr-card.hot{background:var(--card);border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .pr-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
 .pr-top h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:20px;font-weight:700;margin:0;color:var(--text)}
 .pr-badge{font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:var(--bg2);border:1px solid var(--line2);color:var(--soft)}
@@ -864,28 +895,28 @@ html[data-theme=light] .pr-ecard.btb{background:var(--card)}
   .tr-out{padding:12px;font-size:11.5px;max-height:360px}
 }
 /* ---- Redesigned Data Catalog (/data, .dt-*) ---- */
-.dt-wrap{display:flex;flex-direction:column;gap:48px;padding:32px 0 40px}
-.dt-hero{display:flex;flex-direction:column;gap:14px;max-width:820px}
-.dt-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(34px,4vw,52px);line-height:1.05;letter-spacing:-.035em;margin:0}
-.dt-hero h1 em{font-style:normal;background:linear-gradient(95deg,#A9C2FF 0%,#7C9BFF 50%,#5BC79E 100%);-webkit-background-clip:text;background-clip:text;color:transparent}
-.dt-hero p{font-size:16.5px;line-height:1.6;color:var(--soft);margin:0}
-.dt-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
-.dt-stat{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;gap:4px}
-.dt-stat b{font-family:"JetBrains Mono",monospace;font-size:24px;font-weight:700;color:var(--text)}
-.dt-stat span{font-size:12.5px;color:var(--mute)}
-.dt-nav{display:flex;flex-wrap:wrap;gap:8px}
-.dt-pill{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line2);color:var(--soft);font-size:13px;font-weight:500;transition:border-color .15s,color .15s,background .15s}
-.dt-pill:hover{border-color:var(--gold);color:var(--text);background:var(--card2)}
-.dt-pill span{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--mute);background:var(--bg2);padding:1px 7px;border-radius:999px}
-.dt-list{display:flex;flex-direction:column;gap:22px}
-.dt-card{background:var(--card);border:1px solid var(--line);border-radius:22px;overflow:hidden;scroll-margin-top:80px}
-.dt-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;padding:22px 26px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.35)}
-.dt-head-l{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
-.dt-head h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:24px;font-weight:700;margin:0;color:var(--text)}
+.dt-wrap{display:flex;flex-direction:column;gap:24px;padding:16px 0 24px}
+.dt-hero{display:flex;flex-direction:column;gap:8px;max-width:780px}
+.dt-hero h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(28px,3.4vw,42px);line-height:1.06;letter-spacing:-.03em;margin:0}
+.dt-hero h1 em{font-style:normal;color:var(--accent)}
+.dt-hero p{font-size:15px;line-height:1.55;color:var(--soft);margin:0}
+.dt-stats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.dt-stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:3px}
+.dt-stat b{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:22px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
+.dt-stat span{font-size:12px;color:var(--mute)}
+.dt-nav{display:flex;flex-wrap:wrap;gap:6px}
+.dt-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:var(--card);border:1px solid var(--line2);color:var(--soft);font-size:12.5px;font-weight:500}
+.dt-pill:hover{border-color:var(--accent);color:var(--text);background:var(--card2)}
+.dt-pill span{font-family:"JetBrains Mono",monospace;font-size:11px;color:var(--mute);background:var(--bg2);padding:1px 6px;border-radius:999px}
+.dt-list{display:flex;flex-direction:column;gap:14px}
+.dt-card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;scroll-margin-top:72px}
+.dt-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--well)}
+.dt-head-l{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.dt-head h2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:19px;font-weight:700;margin:0;color:var(--text)}
 .dt-grid{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:0}
-.dt-left{padding:22px 26px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:16px;min-width:0}
-.dt-left p{margin:0;color:var(--soft);font-size:14.5px;line-height:1.6}
-.dt-right{padding:22px 26px;background:rgba(11,12,15,.22);display:flex;flex-direction:column;gap:14px;min-width:0}
+.dt-left{padding:16px 18px;border-right:1px dashed var(--line);display:flex;flex-direction:column;gap:12px;min-width:0}
+.dt-left p{margin:0;color:var(--soft);font-size:14px;line-height:1.55}
+.dt-right{padding:16px 18px;background:var(--well);display:flex;flex-direction:column;gap:12px;min-width:0}
 .dt-tbl{width:100%;border-collapse:collapse}
 .dt-tbl th{font-size:11.5px;color:var(--mute);padding:8px 10px;border-bottom:1px solid var(--line)}
 .dt-tbl td{padding:10px 10px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}
@@ -921,11 +952,11 @@ html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(
   .dt-tbl td:nth-child(4){margin-left:auto}
 }
 /* ---- Redesigned Account Console (/account, .ac-*) ---- */
-.ac-wrap{display:flex;flex-direction:column;gap:28px;padding:32px 0 48px}
-.ac-gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:24px;align-items:stretch}
-.ac-gcard{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:36px 34px;display:flex;flex-direction:column;gap:18px;position:relative;overflow:hidden}
-.ac-gcard.hero-in{background:radial-gradient(ellipse 70% 80% at 90% 10%,rgba(124,155,255,.12),transparent 65%),var(--card);border-color:rgba(124,155,255,.26)}
-.ac-gcard h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(32px,3.6vw,46px);line-height:1.05;letter-spacing:-.035em;margin:0}
+.ac-wrap{display:flex;flex-direction:column;gap:18px;padding:16px 0 28px}
+.ac-gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:stretch}
+.ac-gcard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:14px;position:relative;overflow:hidden}
+.ac-gcard.hero-in{background:var(--card);border-color:var(--line2)}
+.ac-gcard h1{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:clamp(28px,3.2vw,38px);line-height:1.06;letter-spacing:-.03em;margin:0}
 .ac-gcard p{font-size:16px;line-height:1.6;color:var(--soft);margin:0}
 .ac-trust{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:13px;color:var(--mute);margin-top:4px}
 .ac-trust span{display:inline-flex;align-items:center;gap:6px}
@@ -1009,8 +1040,30 @@ header .nw{height:44px;padding:0 16px 0 3px;font-size:15px;gap:8px}header .nw::b
 header .hbar .hb{min-width:38px;padding:0 8px}header .hbar .hb:hover{background:var(--card2)}
 header .wal{order:8!important;height:44px;padding:3px 10px 3px 3px;gap:6px;border:1px solid var(--line2);border-radius:999px;background:var(--card)}header .wal .av{width:36px;height:36px}header .wal.off{padding:0 18px}
 header .hbar .nw+.hb{margin-left:0}
-.hsp{position:fixed;top:64px;right:max(8px,calc((100vw - 2200px)/2));z-index:85;width:min(460px,calc(100vw - 16px));background:var(--card2);border:1px solid var(--line2);border-radius:18px;box-shadow:0 18px 48px rgba(0,0,0,.45);padding:8px}.hsp[hidden]{display:none}
-.hsp input{width:100%;height:46px;padding:0 16px;border-radius:12px;background:var(--card);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:15px;-webkit-appearance:none;appearance:none}.hsp input::placeholder{color:var(--mute)}.hsp input:focus{outline:0;border-color:var(--text)}.hsp input::-webkit-search-cancel-button{display:none}
+.hsearch-pill{display:inline-flex!important;align-items:center;gap:8px;height:36px!important;padding:0 10px 0 12px!important;border-radius:10px!important;background:var(--card)!important;border:1px solid var(--line2)!important;color:var(--mute)!important;font-size:13px!important;min-width:210px;justify-content:space-between}
+.hsearch-pill:hover{border-color:var(--soft)!important;color:var(--text)!important}
+.hsearch-pill .hst{display:inline-flex;align-items:center;gap:8px}
+.hsearch-pill kbd{font-size:11px;padding:1px 6px;border-radius:5px;background:var(--card2);border:1px solid var(--line);color:var(--mute)}
+.hsp{position:fixed;inset:0;z-index:95;background:rgba(10,12,16,.46);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:min(13vh,110px) 12px 16px}.hsp[hidden]{display:none}
+.cmd-panel{width:min(560px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.42);overflow:hidden;display:flex;flex-direction:column}
+html[data-theme=light] .cmd-panel{box-shadow:0 24px 64px rgba(18,21,26,.16)}
+.cmd-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+.cmd-top svg{color:var(--mute);flex:none}
+.cmd-top input{flex:1;height:32px;padding:0;border:0!important;background:transparent!important;color:var(--text);font:inherit;font-size:15px;outline:0!important;-webkit-appearance:none;appearance:none}
+.cmd-top input::placeholder{color:var(--mute)}.cmd-top input::-webkit-search-cancel-button{display:none}
+.cmd-esc{height:24px!important;padding:0 7px!important;font-size:11px!important;border-radius:6px!important;background:var(--card2)!important;border:1px solid var(--line)!important;color:var(--mute)!important;font-family:"JetBrains Mono",monospace}
+.cmd-list{max-height:min(54vh,420px);overflow:auto;padding:6px}
+.cmd-sec{font-size:11.5px;color:var(--mute);font-weight:500;padding:8px 10px 4px}
+.cmd-list a{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:9px 10px;border-radius:10px;color:var(--text);font-size:14px}
+.cmd-list a:hover,.cmd-list a.on{background:var(--card2)}
+.cmd-l{display:flex;align-items:center;gap:10px;min-width:0}
+.cmd-l svg{color:var(--soft);flex:none}
+.cmd-keys{display:inline-flex;gap:4px;flex:none}
+.cmd-keys kbd{font-size:11px;min-width:22px;text-align:center;padding:2px 5px;border-radius:5px;background:var(--bg2);border:1px solid var(--line);color:var(--mute)}
+.cmd-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;border-top:1px solid var(--line);background:var(--well);font-size:12px;color:var(--mute)}
+.cmd-foot span{display:inline-flex;align-items:center;gap:6px}
+.cmd-foot kbd{font-size:11px;padding:1px 5px;border-radius:4px;background:var(--card);border:1px solid var(--line);color:var(--soft)}
+@media (max-width:720px){.hsearch-pill{min-width:0;padding:0 10px!important}.hsearch-pill span.hsp-lbl,.hsearch-pill kbd{display:none}}
 .hsr{margin-top:6px;max-height:min(60vh,520px);overflow:auto}.hsr[hidden]{display:none}
 .hsr a{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:12px;color:var(--text)}.hsr a:hover,.hsr a.on{background:var(--card)}.hsr .hl{min-width:0;flex:1}.hsr .hl b{display:block;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hl i{display:block;font-style:normal;color:var(--mute);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hsr .hr{text-align:right;flex:none}.hsr .hr b{display:block;font-size:14px}.hsr .hr i{display:block;font-style:normal;color:var(--mute);font-size:12px}.hsr .hm{padding:12px;color:var(--mute);font-size:14px}.hsr .hmore{justify-content:center;color:var(--soft);font-weight:600}
 .hsr .tl2{position:relative;width:26px;height:26px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center;border:2px solid var(--card2)}.hsr .tl2+.tl2{margin-left:-10px}.hsr .tl2 em{font-style:normal;font-size:10px;font-weight:700;color:var(--mute)}.hsr .tl2 img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}.hsr .pl2{display:inline-flex;flex:none}
@@ -1110,10 +1163,28 @@ header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}heade
 .hb.wal{padding:0 16px;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;color:var(--text)}.hb.wal.off{background:var(--text);border-color:transparent;color:var(--bg);font-family:inherit;font-weight:600}
 .badge{position:absolute;top:2px;right:2px;min-width:15px;height:15px;padding:0 3.5px;border-radius:999px;background:var(--gold);color:#fff;font-size:9.5px;font-weight:700;line-height:15px;text-align:center;pointer-events:none}
 .i-sun{display:none}html[data-theme=light] .i-sun{display:block}html[data-theme=light] .i-moon{display:none}
-.sheetbox{position:fixed;top:64px;right:max(8px,calc((100vw - 2200px)/2));z-index:80;width:min(400px,calc(100vw - 16px));max-height:72vh;overflow:auto;background:var(--card2);border:1px solid var(--line2);border-radius:14px;box-shadow:0 18px 48px rgba(0,0,0,.5);padding:8px}.sheetbox[hidden]{display:none}
-#walletmenu{width:min(260px,calc(100vw - 16px))}#walletmenu a,#walletmenu button{display:block;width:100%;text-align:left;padding:12px 12px;border:0;background:none;color:var(--text);font:inherit;font-size:15px;border-radius:10px;cursor:pointer}#walletmenu a:hover,#walletmenu button:hover{background:var(--card)}
-.sheetbox .alert{margin:8px 0!important;border-radius:12px!important;border-right:1px solid var(--line)!important}.sheetbox h3{margin:8px 8px 4px;font-size:13px;color:var(--mute);font-weight:600;text-transform:uppercase;letter-spacing:.06em}.sheetbox .empty{padding:16px 12px;color:var(--mute)}
-html[data-theme=light]{--bg:#F7F8FA;--bg2:#EEF0F4;--card:#FFFFFF;--card2:#F2F4F7;--line:#E6E9EE;--line2:#D6DBE3;--text:#14171C;--soft:#434B58;--mute:#6A7585;--gold:#3358D6;--gold2:#3358D6;--blue:#3358D6;--green:#0E8F66;--red:#C4452A;color-scheme:light;background:#F7F8FA}
+.sheetbox{position:fixed;top:62px;right:max(12px,calc((100vw - 2200px)/2));z-index:85;width:min(390px,calc(100vw - 16px));max-height:76vh;overflow:auto;background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 20px 54px rgba(0,0,0,.38);padding:0}.sheetbox[hidden]{display:none}
+html[data-theme=light] .sheetbox{box-shadow:0 20px 54px rgba(18,21,26,.14)}
+#walletmenu{width:min(296px,calc(100vw - 16px))}
+.wm-head{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.wm-av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:700;font-size:14px;color:#fff;flex:none}
+.wm-id b{display:block;font-size:14.5px;color:var(--text)}.wm-id span{display:block;font-family:"JetBrains Mono",monospace;font-size:12px;color:var(--mute)}
+.wm-sec{padding:6px;border-bottom:1px solid var(--line)}.wm-sec:last-child{border-bottom:0}
+#walletmenu a,#walletmenu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:9px 10px;border:0;background:none;color:var(--text);font:inherit;font-size:13.5px;font-weight:500;border-radius:9px;cursor:pointer}
+#walletmenu a:hover,#walletmenu button:hover{background:var(--card2)}
+.wm-l{display:inline-flex;align-items:center;gap:10px}.wm-l svg{color:var(--soft);flex:none}
+.nf-head{display:flex;align-items:center;justify-content:space-between;padding:13px 16px;border-bottom:1px solid var(--line)}
+.nf-head b{font-size:14.5px;color:var(--text)}.nf-head button{height:auto!important;padding:0!important;border:0!important;background:none!important;color:var(--mute)!important;font-size:12.5px!important;cursor:pointer}.nf-head button:hover{color:var(--text)!important}
+.nf-item{display:flex;align-items:flex-start;gap:12px;padding:12px 16px;border-bottom:1px dashed var(--line);color:var(--text);text-decoration:none}
+.nf-item:hover{background:var(--card2);color:var(--text)}.nf-item:last-child{border-bottom:0}
+.nf-ico{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;flex:none;margin-top:2px}
+.nf-ico.bad{background:var(--red-soft);color:var(--red)}.nf-ico.warn{background:var(--amber-soft);color:var(--amber)}.nf-ico.ok{background:var(--green-soft);color:var(--green)}
+.nf-body{flex:1;min-width:0}.nf-body b{display:block;font-size:13.5px;font-weight:600;color:var(--text)}.nf-body p{margin:3px 0 0;font-size:12.5px;color:var(--mute);line-height:1.4}
+.nf-meta{display:flex;align-items:center;gap:6px;flex:none;font-size:11.5px;color:var(--mute);margin-top:2px}
+.nf-dot{width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.nf-foot{display:block;text-align:center;padding:11px 16px;border-top:1px solid var(--line);font-size:13px;font-weight:500;color:var(--soft);background:var(--well)}.nf-foot:hover{color:var(--text)}
+.sheetbox .empty{padding:22px 16px;color:var(--mute);text-align:center;font-size:13.5px}
+html[data-theme=light]{--bg:#F7F8FA;--bg2:#F1F3F6;--well:#F4F5F7;--card:#FFFFFF;--card2:#F3F5F8;--line:#E7EAF0;--line2:#D6DBE4;--text:#12151A;--soft:#47505E;--mute:#6E7887;--accent:#F0611E;--accent-soft:rgba(240,97,30,.12);--gold:#3358D6;--gold2:#3358D6;--blue:#3358D6;--green:#109868;--green-soft:rgba(16,152,104,.12);--amber:#C57B10;--amber-soft:rgba(197,123,16,.13);--red:#D63B30;--red-soft:rgba(214,59,48,.12);color-scheme:light;background:#F7F8FA}
 html[data-theme=light] header{background:rgba(255,255,255,.94)}html[data-theme=light] .tabbar{background:rgba(255,255,255,.96)}html[data-theme=light] body{background:var(--bg)}
 html[data-theme=light] .sheetbox{box-shadow:0 18px 48px rgba(20,23,28,.18)}html[data-theme=light] .hero2::before{opacity:.14}html[data-theme=light] .hero-r .chat{background:rgba(255,255,255,.88)}
 @media (max-width:640px){header .hbar{height:40px}header .hbar .hb{height:34px}header .hbar .badge{top:0;right:0;min-width:13px;height:13px;padding:0 3px;font-size:8.5px;line-height:13px}header .nw{height:40px}header .nw::before{width:32px;height:32px}header .wal{height:40px}header .wal .av{width:32px;height:32px}header nav{display:none}.sheetbox{top:58px;right:8px}}
@@ -1167,16 +1238,34 @@ document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest
 document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#nprof')){const w=document.getElementById('walletbtn');if(w)w.click()}});(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||window.top!==window)return;const close=()=>{w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow=''};
 document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}if(u.origin!==location.origin||!/^\/pools\/[^\/]+\/[^\/]+\/add\/?$/.test(u.pathname))return;e.preventDefault();e.stopPropagation();u.searchParams.set('embed','1');f.src=u.pathname+u.search+u.hash;w.hidden=false;document.documentElement.style.overflow='hidden'},true);
 document.getElementById('drx').addEventListener('click',close);document.getElementById('drb').addEventListener('click',close);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)close()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
-(()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn');if(!i||!r||!P||!B)return;const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true;r.hidden=true};B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});addEventListener('keydown',e=>{if(e.key==='/'&&!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&!document.activeElement.isContentEditable){e.preventDefault();openP()}});let t=0,c=null,cur=-1;const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+(()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn'),E=document.getElementById('hsesc');if(!i||!r||!P||!B)return;
+const GOTO=[
+ {l:'Overview',u:'/portfolio',k:['G','O'],s:'<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>'},
+ {l:'Pools',u:'/pools',k:['G','P'],s:'<circle cx="9" cy="12" r="5"/><circle cx="15" cy="12" r="5"/>'},
+ {l:'Earn & yields',u:'/earn',k:['G','E'],s:'<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>'},
+ {l:'Funding arb',u:'/funding',k:['G','F'],s:'<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>'},
+ {l:'Tokenized stocks',u:'/tokenized-stocks/venues',k:['G','S'],s:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>'},
+ {l:'Swap',u:'/swap',k:['G','X'],s:'<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>'},
+ {l:'Bridge',u:'/swap/bridge',k:['G','B'],s:'<circle cx="5" cy="12" r="3"/><circle cx="19" cy="12" r="3"/><path d="M8 12h8"/>'},
+ {l:'Ask BTB',u:'/ask',k:['G','A'],s:'<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'},
+ {l:'API Docs',u:'/docs',k:['G','D'],s:'<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>'}
+];
+const ic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
+const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+const paintGoto=(q)=>{const lq=(q||'').toLowerCase();const items=GOTO.filter(g=>!lq||g.l.toLowerCase().includes(lq)||g.u.includes(lq));let h='';if(/^0x[0-9a-fA-F]{40}$/.test(q)||/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q)){h+='<div class="cmd-sec">Address</div><a class="on" href="/portfolio/'+esc(q)+'"><span class="cmd-l">'+ic('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>')+'<span>Open portfolio for <b class="mono">'+esc(q.slice(0,8)+'...'+q.slice(-4))+'</b></span></span></a>'}if(items.length){h+='<div class="cmd-sec">Go to</div>'+items.map((g,idx)=>'<a'+(idx===0&&!h?' class="on"':'')+' href="'+g.u+'"><span class="cmd-l">'+ic(g.s)+'<span>'+g.l+'</span></span><span class="cmd-keys"><kbd>'+g.k[0]+'</kbd><kbd>'+g.k[1]+'</kbd></span></a>').join('')}r.innerHTML=h;r.hidden=false;cur=0};
+const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;paintGoto(i.value.trim());i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true};
+window.__openSearch=openP;
+B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});
+if(E)E.addEventListener('click',()=>closeP());
+let gAt=0;
+addEventListener('keydown',e=>{const inInp=/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)||document.activeElement.isContentEditable;if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();P.hidden?openP():closeP();return}if(e.key==='Escape'&&!P.hidden){closeP();return}if(inInp)return;if(e.key==='/'){e.preventDefault();openP();return}const k=e.key.toLowerCase();if(k==='g'){gAt=Date.now();return}if(Date.now()-gAt<900){const hit=GOTO.find(x=>x.k[1].toLowerCase()===k);if(hit){e.preventDefault();gAt=0;window.__go?window.__go(hit.u):(location.href=hit.u)}}});
+let t=0,c=null,cur=0;
 const lg=(l,sym)=>{const s=String(l||''),u=s.indexOf('https://')===0||s.indexOf('/logo/')===0?'<img src="'+esc(s)+'" alt="" loading="lazy" onerror="this.remove()">':'';return '<span class="tl2"><em>'+esc(String(sym||'?').charAt(0).toUpperCase())+'</em>'+u+'</span>'};
-function paint(d,q){const ps=d.pools||[];if(!ps.length){r.innerHTML='<div class="hm">'+(d.error?esc(d.error):'No pools match "'+esc(q)+'"')+'</div>';r.hidden=false;return}
- r.innerHTML=ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b><i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span><span class="hr"><b>'+esc(p.apr)+' APR</b><i>'+esc(p.tvl)+' TVL</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'');r.hidden=false;cur=-1}
-function run(){const q=i.value.trim();if(!q){r.hidden=true;r.innerHTML='';return}if(c)c.abort();c=new AbortController();fetch('/search/live?q='+encodeURIComponent(q),{signal:c.signal,cache:'no-store'}).then(x=>x.json()).then(d=>{if(i.value.trim()===q)paint(d,q)}).catch(()=>{})}
+function paint(d,q){paintGoto(q);const ps=d.pools||[];if(ps.length){r.innerHTML+='<div class="cmd-sec">Pools &amp; tokens</div>'+ps.map(p=>{const s=String(p.pair||'').split(/[-/]/),L=p.logos||[];return '<a href="'+esc(p.href)+'"><span class="cmd-l"><span class="pl2">'+lg(L[0],s[0])+lg(L[1],s[1])+'</span><span class="hl"><b>'+esc(p.pair)+'</b> <i>'+esc(p.chain)+' · '+esc(p.dex)+'</i></span></span><span class="hr"><b>'+esc(p.apr)+' APR</b> <i>'+esc(p.tvl)+'</i></span></a>'}).join('')+(d.total>ps.length?'<a class="hmore" href="/pools?q='+encodeURIComponent(q)+'">See all '+d.total+' results</a>':'')}cur=0}
+function run(){const q=i.value.trim();paintGoto(q);if(!q)return;if(c)c.abort();c=new AbortController();fetch('/search/live?q='+encodeURIComponent(q),{signal:c.signal,cache:'no-store'}).then(x=>x.json()).then(d=>{if(i.value.trim()===q)paint(d,q)}).catch(()=>{})}
 i.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(run,90)});
-
-i.addEventListener('keydown',e=>{const a=[...r.querySelectorAll('a')];if(e.key==='Escape'){closeP();B.focus();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!a.length)return;e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:-1)+a.length)%a.length;a.forEach((x,k)=>x.classList.toggle('on',k===cur));a[cur].scrollIntoView({block:'nearest'});return}
- if(e.key==='Enter'){e.preventDefault();if(cur>=0&&a[cur]){a[cur].click();return}const q=i.value.trim();r.hidden=true;location.href=q?'/pools?q='+encodeURIComponent(q):'/pools'}});
-document.addEventListener('click',e=>{if(!e.target.closest('#hs,#hsbtn'))closeP()});
+i.addEventListener('keydown',e=>{const a=[...r.querySelectorAll('a')];if(e.key==='Escape'){closeP();B.focus();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!a.length)return;e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:-1)+a.length)%a.length;a.forEach((x,k)=>x.classList.toggle('on',k===cur));a[cur].scrollIntoView({block:'nearest'});return}if(e.key==='Enter'){e.preventDefault();if(cur>=0&&a[cur]){a[cur].click();return}const q=i.value.trim();closeP();location.href=q?'/pools?q='+encodeURIComponent(q):'/pools'}});
+P.addEventListener('click',e=>{if(e.target===P)closeP()});
 r.addEventListener('click',e=>{if(e.target.closest('a'))setTimeout(()=>{closeP();i.value=''},50)});})();document.addEventListener('click',e=>{const rb=e.target.closest&&e.target.closest('.nrail');if(rb){const on=document.documentElement.toggleAttribute('data-rail');try{localStorage.setItem('btb-rail',on?'1':'0')}catch(_){}return}const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=__label;(()=>{const cache=new Map(),TTL=20000,MAXAGE=600000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|assets\/|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
 async function pull(u){const k=key(u);const r=await fetch(u.href,{credentials:'same-origin'});if(!r.ok||!/text\/html/.test(r.headers.get('content-type')||''))throw 0;const e={html:await r.text(),at:Date.now(),url:new URL(r.url)};cache.set(k,e);return e}
 async function load(u,force){const k=key(u),c=cache.get(k),age=c?Date.now()-c.at:0;if(c&&!force&&age<MAXAGE){if(age>TTL&&!c.busy){c.busy=1;pull(u).catch(()=>{c.busy=0})}return c}return pull(u)}
@@ -1200,21 +1289,54 @@ const avs=a=>'linear-gradient(135deg,hsl('+hue(a)+' 78% 62%),hsl('+((hue(a)+70)%
 const prim=()=>cw()||cs();
 const letter=a=>cw()===a?a.slice(2,3).toUpperCase():'S';
 function np(){const w=prim(),n=$('npn'),i=$('npi'),a=$('npav');if(!n)return;if(w){a.textContent=letter(w);a.style.background=avs(w);n.textContent=sh(w);const nw=$('networth');i.textContent=(nw&&nw.textContent?nw.textContent+' net worth':'Connected')+(cw()&&cs()?' · 2 wallets':'')}else{a.textContent='?';a.style.background='';n.textContent='Connect wallet';i.textContent='Not connected'}}window.__np=np;
-function paintW(){np();const w=prim();if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+avs(w)+'">'+letter(w)+'</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
+function paintW(){np();const w=prim();if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+avs(w)+'">'+letter(w)+'</span><span class="mono" style="font-size:13px;font-weight:500">'+sh(w)+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
 const go=p=>window.__go?window.__go(p):(location.href=p);
-async function connectEth(){try{const e=window.ethereum;if(!e){wm.innerHTML='<div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a>';wm.hidden=false;return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
+async function connectEth(){try{const e=window.ethereum;if(!e){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a></div>';wm.hidden=false;return}const a=(await e.request({method:'eth_requestAccounts'}))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+a)}catch(_){}}
 function solProvider(){return (window.phantom&&window.phantom.solana)||window.solflare||(window.backpack&&window.backpack.solana)||window.solana||null}
-async function connectSol(){try{const p=solProvider();if(!p){wm.innerHTML='<div class="wnote">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then try again.</div><a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer">Get Phantom</a>';wm.hidden=false;return}const r=await p.connect();const pk=String((r&&r.publicKey)||p.publicKey||'');if(!isSol(pk))return;document.cookie='btb_sol='+pk+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+pk)}catch(_){}}
-function menu(){const e=cw(),s=cs();wm.innerHTML='<a href="/portfolio">Portfolio</a>'
- +(e?'<div class="wrow"><span><b>Ethereum</b><i>'+sh(e)+'</i></span><button type="button" data-a="eth-change">Change</button><button type="button" data-a="eth-off">Disconnect</button></div>':'<button type="button" data-a="eth-connect">Connect Ethereum wallet</button>')
- +(s?'<div class="wrow"><span><b>Solana</b><i>'+sh(s)+'</i></span><button type="button" data-a="sol-change">Change</button><button type="button" data-a="sol-off">Disconnect</button></div>':'<button type="button" data-a="sol-connect">Connect Solana wallet</button>');wm.hidden=!wm.hidden;nf.hidden=true}
+async function connectSol(){try{const p=solProvider();if(!p){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then try again.</div><a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer">Get Phantom</a></div>';wm.hidden=false;return}const r=await p.connect();const pk=String((r&&r.publicKey)||p.publicKey||'');if(!isSol(pk))return;document.cookie='btb_sol='+pk+'; path=/; max-age=31536000; SameSite=Lax';paintW();bell();go('/portfolio/'+pk)}catch(_){}}
+const wic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
+function menu(){const e=cw(),s=cs(),w=prim();
+ let h='';
+ if(w){
+  const exp=e?'https://etherscan.io/address/'+e:'https://solscan.io/account/'+s;
+  const expName=e?'View on Etherscan':'View on Solscan';
+  h+='<div class="wm-head"><span class="wm-av" style="background:'+avs(w)+'">'+letter(w)+'</span><div class="wm-id"><b>'+(e&&s?'2 wallets':(e?'Ethereum':'Solana'))+'</b><span>'+sh(w)+'</span></div></div>'
+   +'<div class="wm-sec">'
+   +'<button type="button" data-a="copy"><span class="wm-l">'+wic('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')+'<span>Copy address</span></span></button>'
+   +'<a href="/portfolio"><span class="wm-l">'+wic('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18"/>')+'<span>Portfolio</span></span></a>'
+   +'<a href="'+exp+'" target="_blank" rel="noopener noreferrer"><span class="wm-l">'+wic('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>')+'<span>'+expName+'</span></span></a>'
+   +'</div>'
+   +'<div class="wm-sec">'
+   +(e?'<button type="button" data-a="eth-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Ethereum wallet</span></span></button>':'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum</span></span></button>')
+   +(s?'<button type="button" data-a="sol-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Solana wallet</span></span></button>':'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana</span></span></button>')
+   +'<a href="/account"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>')+'<span>API Account</span></span></a>'
+   +'</div>'
+   +'<div class="wm-sec">'
+   +'<button type="button" data-a="theme"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>')+'<span>Theme</span></span><span class="muted">&rsaquo;</span></button>'
+   +'<button type="button" data-a="keys"><span class="wm-l">'+wic('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M8 12h.01M12 12h.01M16 12h.01M7 16h10"/>')+'<span>Keyboard shortcuts</span></span><kbd>⌘K</kbd></button>'
+   +'</div>'
+   +'<div class="wm-sec">'
+   +'<button type="button" data-a="disconnect"><span class="wm-l">'+wic('<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>')+'<span>Disconnect</span></span></button>'
+   +'</div>';
+ }else{
+  h+='<div class="wm-sec">'
+   +'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum wallet</span></span></button>'
+   +'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana wallet</span></span></button>'
+   +'<a href="/portfolio?change=1"><span class="wm-l">'+wic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Paste an address</span></span></a>'
+   +'</div>'
+   +'<div class="wm-sec">'
+   +'<button type="button" data-a="theme"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2"/>')+'<span>Theme</span></span><span class="muted">&rsaquo;</span></button>'
+   +'<button type="button" data-a="keys"><span class="wm-l">'+wic('<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 16h10"/>')+'<span>Keyboard shortcuts</span></span><kbd>⌘K</kbd></button>'
+   +'</div>';
+ }
+ wm.innerHTML=h;wm.hidden=!wm.hidden;nf.hidden=true}
 wb.onclick=()=>menu();
-wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='eth-off'||k==='sol-off'){document.cookie=(k==='eth-off'?'btb_wallet':'btb_sol')+'=; path=/; max-age=0';if(k==='sol-off'){try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}}paintW();bell();go(cw()||cs()?'/portfolio':'/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
+wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w);const s=a.querySelector('span:last-child');if(s){s.textContent='Copied';setTimeout(()=>{s.textContent='Copy address'},1200)}}return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='theme')tb.click();else if(k==='keys')window.__openSearch&&window.__openSearch();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>{const de=document.documentElement,l=de.getAttribute('data-theme')==='light';if(l)de.removeAttribute('data-theme');else de.setAttribute('data-theme','light');try{localStorage.setItem('btb-theme',l?'dark':'light')}catch(_){}};
 async function bell(){try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}np();nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(c<0)setTimeout(bell,6000)}catch(_){}}
-bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true};nf.onclick=e=>{if(e.target.closest('a'))nf.hidden=true};
+bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true;if(!nf.hidden&&!nf.innerHTML)bell()};nf.onclick=e=>{if(e.target.closest('[data-nf-read]')){nf.querySelectorAll('.nf-dot').forEach(d=>d.remove());bg.hidden=true;return}if(e.target.closest('a'))nf.hidden=true};
 addEventListener('click',e=>{if(!e.target.closest('#notifs,#bellbtn'))nf.hidden=true;if(!e.target.closest('#walletmenu,#walletbtn'))wm.hidden=true},true);
-paintW();bell();setInterval(bell,60000)})();
+paintW();if(prim()){bell();setInterval(bell,60000)}})();
 (()=>{const T=['/portfolio','/pools','/swap','/mine'],p=location.pathname,q=p+location.search;
 const tabOf=u=>T.find(t=>u===t||u.startsWith(t+'/'))||null,cur=tabOf(p);let ss;try{ss=sessionStorage}catch(_){ss=null}
 const get=k=>{try{return ss&&ss.getItem(k)}catch(_){return null}},put=(k,v)=>{try{ss&&ss.setItem(k,v)}catch(_){}};
@@ -1247,6 +1369,7 @@ struct Page<'a> {
     extra_js: Option<&'a str>,
     desc: Option<&'a str>,
     canonical: Option<&'a str>,
+    noindex: bool,
 }
 
 /// The icon shown beside a menu item in the desktop sidebar.
@@ -1277,7 +1400,7 @@ fn nav_svg(id: &str) -> String {
 
 impl<'a> Page<'a> {
     fn new(title: &'a str, nav: &'a str, wallet: Option<&'a str>) -> Self {
-        Page { title, nav, wallet, tools: vec![], refresh: None, extra_js: None, desc: None, canonical: None }
+        Page { title, nav, wallet, tools: vec![], refresh: None, extra_js: None, desc: None, canonical: None, noindex: false }
     }
     fn render(&self, body: &str) -> String {
         let link = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}" title="{label}"{}>{}<span>{label}</span></a>"#, if self.nav == id { r#" class="on" aria-current="page""# } else { "" }, nav_svg(id));
@@ -1324,10 +1447,42 @@ impl<'a> Page<'a> {
         let spec = SPEC_RULES;
         let extra = self.extra_js.map(|j| format!("<script data-page>{}{j}</script>", swap_page::RUN_JS)).unwrap_or_default();
         let desc = self.desc.unwrap_or("Free multi-chain DeFi API & MCP server (alternative to DeBank, Moralis & Zerion): wallet portfolios, LP positions & P&L, liquidity pools, compressed 2 KB token logos, swaps, 59-chain bridge, and unsigned transaction builders.");
-        let canon = self.canonical.map(|p| format!(r#"<link rel="canonical" href="https://btb.finance{p}">"#)).unwrap_or_default();
+        let default_canon = match self.nav {
+            "home" => Some(""),
+            "data" => Some("/data"),
+            "try" => Some("/try"),
+            "pricing" => Some("/pricing"),
+            "status" => Some("/status"),
+            "account" => Some("/account"),
+            "pools" => Some("/pools"),
+            "dexes" => Some("/dexes"),
+            "rwa" => Some("/rwa"),
+            "ask" => Some("/ask"),
+            "funding" => Some("/funding"),
+            "smart-lps" => Some("/smart-lps"),
+            "mine" => Some("/mine"),
+            "overview" => Some("/overview"),
+            "earn" => Some("/earn"),
+            "portfolio" => Some("/portfolio"),
+            "widgets" => Some("/widgets"),
+            "scan" => Some("/scan"),
+            "swap" => Some("/swap"),
+            "allocate" => Some("/allocate"),
+            "docs" => Some("/docs"),
+            "developers" => Some("/developers"),
+            "tokenized-stocks" => Some("/tokenized-stocks"),
+            "report" => Some("/report"),
+            _ => None,
+        };
+        let canon = self.canonical.or(default_canon).map(|p| format!(r#"<link rel="canonical" href="https://btb.finance{p}">"#)).unwrap_or_default();
+        let robots_meta = if self.noindex {
+            r#"<meta name="robots" content="noindex, nofollow">"#
+        } else {
+            r#"<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">"#
+        };
         let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, 59-chain LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance","email":"hello@btb.finance","sameAs":["https://x.com/BTB_Finance","https://discord.gg/bqFEPA56Tc","https://github.com/btb-finance"]}}</script>"#;
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt">{ld_json}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript><link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb" id="hsbtn" type="button" aria-label="Search" title="Search"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="search" hidden><input id="hsq" type="search" placeholder="Search pools and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><div class="hsr" id="hsr" hidden></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><aside class="drp" role="dialog" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></aside></div>{tabbar}<script src="/assets/app/{build}/site.js"></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json">{ld_json}<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&family=JetBrains+Mono:wght@400;600;700&display=swap"></noscript><link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav><span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages, actions, tokens..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Esc</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js"></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
             esc(self.title),
             esc(desc),
             esc(self.title),
@@ -1337,7 +1492,20 @@ impl<'a> Page<'a> {
 }
 
 fn ok(body: String, cache: &'static str) -> Response {
-    (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", cache)], body).into_response()
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("cache-control", cache),
+            ("strict-transport-security", "max-age=31536000; includeSubDomains"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "strict-origin-when-cross-origin"),
+            ("cross-origin-opener-policy", "same-origin-allow-popups"),
+            ("x-frame-options", "SAMEORIGIN"),
+        ],
+        body,
+    )
+        .into_response()
 }
 fn bad(body: String) -> Response {
     (StatusCode::BAD_REQUEST, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], body).into_response()
@@ -1360,7 +1528,8 @@ async fn root_get(State(app): State<App>, h: HeaderMap) -> Response {
 // ---- sign ----
 
 fn sign_redirect() -> String {
-    let pg = Page::new("Sign", "", None);
+    let mut pg = Page::new("Sign", "", None);
+    pg.noindex = true;
     pg.render(r#"<section class="bar"><h1>Opening...</h1><span class="muted">If nothing happens, this link has nothing to sign in it. Ask whoever sent it for a new one.</span></section><script>if(location.hash.length>1)location.replace('/sign/'+location.hash.slice(1))</script>"#)
 }
 
@@ -1489,6 +1658,7 @@ say('All sent. Checking on chain...');setTimeout(()=>location.reload(),3000)};dr
 
 async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -> Response {
     let mut pg = Page::new("Review and sign", "", None);
+    pg.noindex = true;
     pg.tools.extend(["sign_status", "explain_tx"]);
     let plan = match signlink::open(&token) {
         signlink::Opened::Ok(p) => p,
@@ -1852,7 +2022,7 @@ async fn build_home(app: &App, base: &str) -> String {
 
     let terminal = format!(
         r#"<div class="hm-term" aria-label="Live BTB Engine preview">
-<div class="hm-termbar"><div class="hm-tabs" role="tablist"><button type="button" class="hm-tab on" data-hmtab="ai">AI Agent (MCP)</button><button type="button" class="hm-tab" data-hmtab="app">Your App (REST JSON)</button></div><span class="hm-termstatus"><span class="dot"></span>Live engine</span></div>
+<div class="hm-termbar"><div class="hm-tabs" role="tablist"><button type="button" class="hm-tab on" role="tab" aria-selected="true" data-hmtab="ai">AI Agent (MCP)</button><button type="button" class="hm-tab" role="tab" aria-selected="false" data-hmtab="app">Your App (REST JSON)</button></div><span class="hm-termstatus"><span class="dot"></span>Live engine</span></div>
 <div data-hmpane="ai"><div class="msgs" id="msgs" style="height:320px;min-height:0;overflow-y:auto"><div class="msg me">{}</div><div class="toolchip"><span class="spin"></span>BTB Engine · <span class="mono">{}</span></div><div class="msg ai">{}</div></div><div class="composer"><span id="typing" class="muted">Ask anything across 50+ chains &amp; Solana…</span><span class="send">&#8593;</span></div></div>
 <div data-hmpane="app" hidden><div class="hm-jsonpane"><pre class="mono">curl -s '{}/api/v1/pools?sortBy=fees&amp;maxRisk=B&amp;limit=1'
 
@@ -1881,7 +2051,7 @@ async fn build_home(app: &App, base: &str) -> String {
 <div class="hm-tcard"><b>{npools}</b><span>Liquidity pools</span><small>Wash &amp; spoofed volume filtered out</small></div>
 <div class="hm-tcard"><b>{nprotos}</b><span>Protocols</span><small>DEXes, lending, vaults &amp; staking</small></div>
 <div class="hm-tcard"><b>50+</b><span>Chains</span><small>EVM networks plus Solana</small></div>
-<div class="hm-tcard"><b>{ntools}</b><span>Tools</span><small>Same data on MCP and REST</small></div>
+<div class="hm-tcard"><b>MCP &amp; REST</b><span>Unified API</span><small>Grouped actions, same live data</small></div>
 </section>"#,
         esc(&claude), esc(&base), terminal
     ));
@@ -1900,15 +2070,55 @@ async fn build_home(app: &App, base: &str) -> String {
 </div>
 <div class="hm-ctas"><a class="btn go" href="/account">Create API key</a><a class="btn" href="/data">Datasets</a><a class="btn" href="/pricing">Pricing</a><a class="btn" href="/docs">API docs</a></div>
 </div>
-<div class="hm-artcard"><img src="/home-infra-3d.webp" alt="Your App connects to BTB replacing RPCs, Indexers, Wallet APIs, and CPU/GPU servers" loading="lazy"><div class="hm-artcap"><span>REST &amp; MCP</span><span class="mono">JSON · x402 USDC · API Key</span></div></div>
+<div class="hm-artcard" style="padding:20px;display:flex;flex-direction:column;gap:14px;justify-content:space-between">
+<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--mute)"><span style="font-weight:600;color:var(--text)">One endpoint replaces four stacks</span><span style="display:inline-flex;align-items:center;gap:6px;color:var(--green)"><i style="width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block"></i>Live</span></div>
+<div style="display:grid;grid-template-columns:1fr auto 1fr;gap:12px;align-items:center">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);font-size:12.5px;color:var(--mute)">Archive RPC nodes</div>
+<div style="padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);font-size:12.5px;color:var(--mute)">Wallet &amp; LP indexers</div>
+<div style="padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);font-size:12.5px;color:var(--mute)">Analytics &amp; APR servers</div>
+<div style="padding:10px 12px;border:1px dashed var(--line2);border-radius:10px;background:var(--bg2);font-size:12.5px;color:var(--mute)">Per-protocol ABI builders</div>
+</div>
+<div style="font-family:'JetBrains Mono',monospace;font-size:18px;color:var(--accent);font-weight:700">&rarr;</div>
+<div style="padding:16px;border:1px solid var(--accent);border-radius:12px;background:var(--card);display:flex;flex-direction:column;gap:10px">
+<div style="font-weight:700;font-size:15px">BTB Finance API</div>
+<div style="font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--soft)">/mcp<br>/api/v1/&#123;group&#125;/&#123;action&#125;</div>
+<div style="height:6px;border-radius:3px" class="hatch-orange"></div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;font-size:11px">
+<span style="padding:2px 8px;border-radius:999px;background:var(--green-soft);color:var(--green)">50+ chains</span>
+<span style="padding:2px 8px;border-radius:999px;background:var(--card2);color:var(--soft)">JSON</span>
+<span style="padding:2px 8px;border-radius:999px;background:var(--accent-soft);color:var(--accent)">x402 USDC</span>
+</div>
+</div>
+</div>
+<div class="hm-artcap"><span>REST &amp; MCP</span><span class="mono">Zero infra to run</span></div>
+</div>
 </div></section>"#);
 
     // 3. Two Core Pillars
     body.push_str(&format!(
         r#"<section><div class="hm-head"><h2>Every chain read. Every transaction checked.</h2><p>Numbers come straight from on-chain state, and transactions are simulated before you sign.</p></div>
 <div class="hm-pillars">
-<div class="hm-pcard"><h3>One connection reads everything on chain.</h3><p>Point your AI or app at BTB once to query {npools} liquidity pools, {nrwa} tokenized real-world assets, lending markets, wallets, and token contracts.</p><img src="/home-hub-3d.webp" alt="Your AI connects to BTB for Wallets, Pools, Yields, Borrowing, RWA, and Transactions" loading="lazy"></div>
-<div class="hm-pcard"><h3>Simulated on chain. Never signed blind.</h3><p>BTB never holds keys. Every prepared transaction is dry-run on live state, decoded call by call, and shown as exact balance changes before you sign in your wallet.</p><img src="/home-safety-v2.webp" alt="1. Dry run, 2. Decoded, 3. Pay and get, 4. You sign" loading="lazy"></div>
+<div class="hm-pcard"><h3>One connection reads everything on chain.</h3><p>Point your AI or app at BTB once to query {npools} liquidity pools, {nrwa} tokenized real-world assets, lending markets, wallets, and token contracts.</p>
+<div style="margin-top:auto;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--well);display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-family:'JetBrains Mono',monospace;font-size:12px">
+<a href="/pools" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>pool</b><div style="color:var(--mute);font-size:11px;margin-top:2px">search, top, sim</div></a>
+<a href="/portfolio/demo" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>wallet</b><div style="color:var(--mute);font-size:11px;margin-top:2px">overview, approvals</div></a>
+<a href="/earn" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>yield</b><div style="color:var(--mute);font-size:11px;margin-top:2px">compare, pendle</div></a>
+<a href="/funding" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>perps</b><div style="color:var(--mute);font-size:11px;margin-top:2px">funding, arb</div></a>
+<a href="/tokenized-stocks/venues" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>stocks</b><div style="color:var(--mute);font-size:11px;margin-top:2px">venues, issuers</div></a>
+<a href="/docs" style="padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--text)"><b>build</b><div style="color:var(--mute);font-size:11px;margin-top:2px">swap, bridge, tx</div></a>
+</div></div>
+<div class="hm-pcard"><h3>Simulated on chain. Never signed blind.</h3><p>BTB never holds keys. Every prepared transaction is dry-run on live state, decoded call by call, and shown as exact balance changes before you sign in your wallet.</p>
+<div style="margin-top:auto;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--well);display:flex;flex-direction:column;gap:10px">
+<div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;font-size:12px;text-align:center">
+<div style="padding:8px 6px;border:1px solid var(--line);border-radius:8px;background:var(--card)"><b style="color:var(--accent)">1</b><div style="color:var(--soft);margin-top:2px">Dry run</div></div>
+<div style="padding:8px 6px;border:1px solid var(--line);border-radius:8px;background:var(--card)"><b style="color:var(--accent)">2</b><div style="color:var(--soft);margin-top:2px">Decoded</div></div>
+<div style="padding:8px 6px;border:1px solid var(--line);border-radius:8px;background:var(--card)"><b style="color:var(--accent)">3</b><div style="color:var(--soft);margin-top:2px">Balance diff</div></div>
+<div style="padding:8px 6px;border:1px solid var(--green);border-radius:8px;background:var(--green-soft)"><b style="color:var(--green)">4</b><div style="color:var(--green);margin-top:2px;font-weight:600">You sign</div></div>
+</div>
+<div style="height:6px;border-radius:3px" class="hatch-green"></div>
+<div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--mute)"><span>Reverting steps withhold the sign link</span><span style="color:var(--green);font-weight:600">Non-custodial</span></div>
+</div></div>
 </div></section>"#
     ));
 
@@ -2016,7 +2226,7 @@ async fn build_home(app: &App, base: &str) -> String {
 
     // 8. Closing Banner
     body.push_str(&format!(
-        r#"<section class="cta"><img class="ctalogo" src="/home-btb-3d.webp" width="176" height="176" alt="BTB Finance" loading="lazy"><h2>Start using BTB in minutes.</h2><p style="color:#C7D0DF;max-width:540px;margin:0 auto 24px;font-size:16px">Connect BTB to your AI assistant or grab an API key for your app.</p><div class="ais"><a class="btn go big" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/try">Try it</a></div></section>"#,
+        r#"<section class="cta"><div style="width:52px;height:52px;border-radius:14px;background:var(--accent);color:#fff;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:18px;display:grid;place-items:center;margin:0 auto 16px">BTB</div><h2>Start using BTB in minutes.</h2><p style="color:var(--soft);max-width:540px;margin:0 auto 24px;font-size:16px">Connect BTB to your AI assistant or grab an API key for your app.</p><div class="ais"><a class="btn go big" style="background:var(--accent);color:#fff" href="{}">Add to Claude</a><a class="btn big" href="/account">Get an API key</a><a class="btn big" href="/portfolio/demo">Portfolio demo</a><a class="btn big" href="/try">Try it</a></div></section>"#,
         esc(&claude)
     ));
 
@@ -2183,7 +2393,7 @@ async fn data(State(app): State<App>, h: HeaderMap) -> Response {
 
     body.push_str(&format!(
         r#"</div>
-<section class="cta"><img class="ctalogo" src="/home-btb-3d.webp" width="176" height="176" alt="BTB Finance" loading="lazy"><h2>Query every chain from one endpoint.</h2><p style="color:#C7D0DF;max-width:520px;margin:0 auto 24px;font-size:16px">Test any dataset live in the playground, create a free 120 req/min API key, or connect BTB straight to Claude.</p><div class="ais"><a class="btn go big" href="/try">Open playground</a><a class="btn big" href="/account">Get API key</a><a class="btn big" href="{}">Add to Claude</a></div></section>
+<section class="cta"><div style="width:48px;height:48px;border-radius:12px;background:var(--accent);color:#fff;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;display:grid;place-items:center;margin:0 auto 14px">BTB</div><h2>Query every chain from one endpoint.</h2><p style="color:var(--soft);max-width:520px;margin:0 auto 24px;font-size:16px">Test any dataset live in the playground, create a free 120 req/min API key, or connect BTB straight to Claude.</p><div class="ais"><a class="btn go big" style="background:var(--accent);color:#fff" href="/try">Open playground</a><a class="btn big" href="/account">Get API key</a><a class="btn big" href="{}">Add to Claude</a></div></section>
 </div>"#,
         esc(&claude)
     ));
@@ -2404,6 +2614,7 @@ fn try_example_args(tool: &str) -> &'static str {
 
 async fn try_it(State(_app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Interactive API & MCP Playground", "try", None);
+    pg.noindex = true;
     let base = crate::base_url(&h);
     let mut list: Vec<Value> = tools::definitions()
         .into_iter()
@@ -2669,7 +2880,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
     // 7. Signature 3D Closing Banner
     body.push_str(&format!(
-        r#"<section class="cta"><img class="ctalogo" src="/home-btb-3d.webp" width="176" height="176" alt="BTB Finance" loading="lazy"><h2>Start free. Scale on demand.</h2><p style="color:#C7D0DF;max-width:520px;margin:0 auto 24px;font-size:16px">Generate an API key with your wallet in 10 seconds, or plug BTB straight into Claude with zero setup.</p><div class="ais"><a class="btn go big" href="/account">Create free API key</a><a class="btn big" href="{}">Add to Claude</a><a class="btn big" href="/try">Try playground</a></div></section>"#,
+        r#"<section class="cta"><div style="width:48px;height:48px;border-radius:12px;background:var(--accent);color:#fff;font-family:'JetBrains Mono',monospace;font-weight:700;font-size:16px;display:grid;place-items:center;margin:0 auto 14px">BTB</div><h2>Start free. Scale on demand.</h2><p style="color:var(--soft);max-width:520px;margin:0 auto 24px;font-size:16px">Generate an API key with your wallet in 10 seconds, or plug BTB straight into Claude with zero setup.</p><div class="ais"><a class="btn go big" style="background:var(--accent);color:#fff" href="/account">Create free API key</a><a class="btn big" href="{}">Add to Claude</a><a class="btn big" href="/try">Try playground</a></div></section>"#,
         esc(&claude)
     ));
 
@@ -2679,6 +2890,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
 async fn status(State(app): State<App>) -> Response {
     let mut pg = Page::new("Status", "status", None);
+    pg.noindex = true;
     pg.refresh = Some(60);
     let snap = crate::snapshot_now(&app).await;
     let updated = snap.as_ref().and_then(|s| s.updated_at).and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64));
@@ -2804,6 +3016,7 @@ $('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});l
 
 async fn account(h: HeaderMap) -> Response {
     let mut pg = Page::new("Account & API Keys — BTB Finance", "account", None);
+    pg.noindex = true;
     pg.extra_js = Some(ACCOUNT_JS);
     let base = crate::base_url(&h);
     let body = format!(
@@ -2865,7 +3078,7 @@ async fn account(h: HeaderMap) -> Response {
 <div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:12px">Checked every 5 min</span></div>
 <div class="ac-cbody">
 <form class="ac-formrow" onsubmit="return false">
-<select id="al-kind" style="flex:1 1 160px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
+<select id="al-kind" aria-label="Alert type" style="flex:1 1 160px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
 <input id="al-target" placeholder="Token (WETH) or pool key" style="flex:1 1 160px">
 <input id="al-thresh" type="number" step="any" placeholder="Target ($ or %)" style="flex:1 1 130px;min-width:120px">
 <input id="al-hook" placeholder="Webhook URL (optional)" style="flex:1 1 200px">
@@ -2969,8 +3182,16 @@ fn qs(m: &[(&str, String)]) -> String {
     m.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| format!("{k}={}", urlenc(v))).collect::<Vec<_>>().join("&")
 }
 fn select(name: &str, cur: &str, opts: &[(String, String)]) -> String {
+    let label = match name {
+        "sort" => "Sort pools by",
+        "risk" => "Filter by risk grade",
+        "min" => "Minimum TVL",
+        "chain" => "Filter by chain",
+        "dex" => "Filter by DEX",
+        _ => name,
+    };
     let o: String = opts.iter().map(|(v, l)| format!(r#"<option value="{}"{}>{}</option>"#, esc(v), if v == cur { " selected" } else { "" }, esc(l))).collect();
-    format!(r#"<select name="{name}" onchange="this.form.submit()">{o}</select>"#)
+    format!(r#"<select name="{name}" aria-label="{label}" onchange="this.form.submit()">{o}</select>"#)
 }
 
 /// Two overlapping round token logos for a pool row (a grey circle with the first letter where a logo is unknown).
@@ -2979,7 +3200,7 @@ fn pair_logos(p: &Value) -> String {
     let logos = p["tokenLogos"].as_array();
     let one = |i: usize| -> String {
         let letter = names.get(i).and_then(|n| n.chars().next()).map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
-        let img = logos.and_then(|l| l.get(i)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://") || u.starts_with("/logo/")).map(|u| format!(r#"<img src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
+        let img = logos.and_then(|l| l.get(i)).and_then(|u| u.as_str()).filter(|u| u.starts_with("https://") || u.starts_with("/logo/")).map(|u| format!(r#"<img src="{}" alt="" width="24" height="24" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">"#, esc(u))).unwrap_or_default();
         format!(r#"<span class="tli"><em>{}</em>{img}</span>"#, esc(&letter))
     };
     format!(r#"<span class="pl">{}{}</span>"#, one(0), one(1))
@@ -2988,7 +3209,14 @@ fn pair_logos(p: &Value) -> String {
 /// A 14px logo for the chain or DEX line (nothing when unknown or it fails to load).
 fn mini(url: Option<&str>) -> String {
     match url.filter(|u| u.starts_with("https://") || u.starts_with("/logo/")) {
-        Some(u) => format!(r#"<img class="mi" src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u)),
+        Some(u) => {
+            let sized = if u.starts_with("https://icons.llamao.fi/icons/") && !u.contains('?') {
+                format!("{u}?w=32&h=32")
+            } else {
+                u.to_string()
+            };
+            format!(r#"<img class="mi" src="{}" alt="" width="14" height="14" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">"#, esc(&sized))
+        }
         None => String::new(),
     }
 }
@@ -3114,6 +3342,25 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
             body.push_str(r#"<p class="muted" style="font-size:12.5px">APR is the measured return of a ±5% range where available, else base plus rewards. * marks APRs from few days of data. "vs hold" is what a ±5% range made against just holding both tokens.</p>"#);
         }
     }
+    let pg_title: String = match (dex.is_empty(), chain.is_empty(), rwa, stable) {
+        (false, false, _, _) => format!("Top {} Liquidity Pools on {} (Live APR & TVL)", shown_dex(&dex), chain),
+        (false, true, _, _) => format!("Top {} Liquidity Pools (Live APR & TVL)", shown_dex(&dex)),
+        (true, false, _, _) => format!("Top DeFi Liquidity Pools on {} (Live APR & TVL)", chain),
+        (true, true, true, _) => "Tokenized Real World Asset (RWA) Liquidity Pools".into(),
+        (true, true, false, true) => "Top Stablecoin Liquidity Pools (Live APR & TVL)".into(),
+        _ => "Top DeFi Liquidity Pools (Live APR, TVL & Risk Grades)".into(),
+    };
+    let pg_desc: String = {
+        let scope = match (dex.is_empty(), chain.is_empty()) {
+            (false, false) => format!("{} liquidity pools on {}", shown_dex(&dex), chain),
+            (false, true) => format!("{} liquidity pools across all chains", shown_dex(&dex)),
+            (true, false) => format!("DeFi liquidity pools on {}", chain),
+            (true, true) => "multi-chain DeFi liquidity pools".into(),
+        };
+        format!("Compare live {scope} ranked by 24h fees, measured ±5% APR, TVL, and risk grade. Simulate LP ranges and add liquidity in one click on BTB.")
+    };
+    pg.title = &pg_title;
+    pg.desc = Some(&pg_desc);
     let rendered = pg.render(&body);
     if snap_id != 0 {
         if let Ok(mut g) = CACHE.write() {
@@ -3128,7 +3375,10 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
 
 async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
     let title: String;
+    let desc: String;
+    let canon = format!("/pools/{}/{}", urlenc(&chain), urlenc(&id));
     let mut pg = Page::new("Pool", "pools", None);
+    pg.canonical = Some(&canon);
     let key = format!("{chain}:{id}");
     let amt: f64 = qm.get("amount").and_then(|a| a.parse().ok()).filter(|a: &f64| *a > 0.0).unwrap_or(1000.0);
     let (d, sim, link) = futures::join!(
@@ -3139,18 +3389,33 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     pg.tools.extend(["pool_details", "lp_range_sim", "add_liquidity_link"]);
     let d = match d {
         Ok(d) => d,
-        Err(e) => return ok(pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note(&e, true))), "no-store"),
+        Err(e) => {
+            pg.noindex = true;
+            return (StatusCode::NOT_FOUND, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note(&e, true)))).into_response();
+        }
     };
-    title = format!("{} on {}", s(&d, "pair"), s(&d, "chain"));
+    let pair = s(&d, "pair");
+    let chain_s = s(&d, "chain");
+    let dex_s = shown_dex(s(&d, "dex"));
+    let apr_s = pct(&d["aprPct"]);
+    let tvl_s = usd_v(&d["tvlUsd"]);
+    let fees_s = usd_v(&d["fees24hUsd"]);
+    let risk_s = s(&d, "risk");
+    let fee_s = d["feePct"].as_f64().map(|f| format!("{}% fee", pct_plain(f))).unwrap_or_else(|| "n/a fee".into());
+    title = format!("{pair} ({dex_s} on {chain_s}) {apr_s} APR, {tvl_s} TVL");
+    desc = format!("Live {pair} liquidity pool on {dex_s} ({chain_s}, {fee_s}): {apr_s} APR, {tvl_s} TVL, {fees_s} 24h fees, Risk Grade {risk_s}. Simulate LP range earnings and add liquidity in one click.");
+    let heading = format!("{pair} on {chain_s}");
+    let ask_q = format!("Is {pair} on {dex_s} ({chain_s}) a good pool for $1,000?");
     let add = if link.as_ref().ok().map(|l| l["canAddOnBtb"] == true).unwrap_or(false) { format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id)) } else { link.as_ref().ok().and_then(|l| l["link"].as_str().map(String::from)).unwrap_or_else(|| s(&d, "link").to_string()) };
     let mut body = format!(
-        r#"<section class="bar"><a class="muted" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} fee · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn" href="/try?tool=pool_details&amp;args={}">Same data as JSON</a></div></section>
+        r#"<section class="bar"><a class="muted" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn" href="/ask?q={}">Ask AI about this pool</a><a class="btn" href="/try?tool=pool_details&amp;args={}">API JSON</a></div></section>
 <div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:12px">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:12px">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:12px">score {}</div></div></div>"#,
-        esc(&title), risk_badge(s(&d, "risk")), esc(&shown_dex(s(&d, "dex"))), d["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))).unwrap_or_else(|| "n/a".into()), esc(&short(s(&d, "poolAddressOrId"))),
-        esc(&add), esc(&urlenc(&json!({ "pool": key }).to_string())),
-        pct(&d["aprPct"]), esc(s(&d, "aprKind")), usd_v(&d["tvlUsd"]), usd_v(&d["fees24hUsd"]), usd_v(&d["volume24hUsd"]), esc(s(&d, "risk")), d["riskScore"]
+        esc(&heading), risk_badge(risk_s), esc(&dex_s), esc(&fee_s), esc(&short(s(&d, "poolAddressOrId"))),
+        esc(&add), esc(&urlenc(&ask_q)), esc(&urlenc(&json!({ "pool": key }).to_string())),
+        apr_s, esc(s(&d, "aprKind")), tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
     );
     pg.title = &title;
+    pg.desc = Some(&desc);
     let mut facts = vec![
         ("Base APR (fees)", pct(&d["baseAprPct"])), ("Reward APR", pct(&d["rewardAprPct"])),
         ("Days measured", d["measuredDays"].as_f64().map(|x| format!("{x}")).unwrap_or_else(|| "n/a".into())),
@@ -3177,7 +3442,7 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
             body.push_str(&format!(r#"<div class="bcard flat">{}<div class="isoscroll narrow">{t}</div></div>"#, chip("Fee APR by range width", crate::iso::CYAN)));
         }
         body.push_str(&format!(
-            r#"<section class="panel"><div class="ph"><h2>Which range? {} for {} days</h2><form action="" method="get" class="row"><input name="amount" value="{amt}" style="width:110px" inputmode="decimal"><button>Simulate</button></form></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">Time in range</th><th class="n">Fees</th><th class="n">Rebalances</th><th class="n">Loss at a typical move</th><th class="n">Net vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:12.5px">Volatility {}% a day ({}). APR anchored on {}.</div></section>"#,
+            r#"<section class="panel"><div class="ph"><h2>Which range? {} for {} days</h2><form action="" method="get" class="row"><input name="amount" aria-label="Simulation amount in USD" value="{amt}" style="width:110px" inputmode="decimal"><button>Simulate</button></form></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">Time in range</th><th class="n">Fees</th><th class="n">Rebalances</th><th class="n">Loss at a typical move</th><th class="n">Net vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:12.5px">Volatility {}% a day ({}). APR anchored on {}.</div></section>"#,
             usd(amt), sv["days"], sv["dailyVolatilityPct"], esc(s(sv, "volatilitySource")), esc(s(sv, "aprAnchor"))
         ));
     }
@@ -3195,7 +3460,14 @@ async fn dexes_page(State(app): State<App>, Query(qm): Q) -> Response {
             return ok(hit, "public, max-age=120");
         }
     }
-    let mut pg = Page::new("APR per DEX", "dexes", None);
+    let dex_title = if chain.is_empty() { "Top DeFi DEXes by Fee APR & TVL".to_string() } else { format!("Top DEXes on {chain} by Fee APR & TVL") };
+    let dex_desc = if chain.is_empty() {
+        "Compare decentralized exchanges across 50+ chains by TVL, 24h fees, and measured LP fee APR on BTB.".to_string()
+    } else {
+        format!("Compare live DEX liquidity, 24h fees, and measured LP fee APR across decentralized exchanges on {chain}.")
+    };
+    let mut pg = Page::new(&dex_title, "dexes", None);
+    pg.desc = Some(&dex_desc);
     let mut a = args(&[("minTvlUsd", json!(10_000))]);
     if !chain.is_empty() { a.insert("chain".into(), json!(chain)); }
     let (v, chains) = futures::join!(api(&app, "dex_summary", a), api_uncounted(&app, "chain_summary", Map::new()));

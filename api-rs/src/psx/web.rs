@@ -316,8 +316,11 @@ pub fn body(v: &Arc<Value>) -> &Value {
 
 /// The "data unavailable" note shown in place of a section.
 pub fn unavailable() -> String {
-    r#"<div class="mx-auto max-w-[720px] px-4 py-10"><p class="rounded-card bg-panel px-5 py-6 text-[14px] text-muted">Data unavailable right now. Please try again in a minute.</p></div>"#.to_string()
+    format!(r#"<div class="mx-auto max-w-[720px] px-4 py-10"><p class="rounded-card bg-panel px-5 py-6 text-[14px] text-muted">{UNAVAILABLE}</p></div>"#)
 }
+
+/// The note's text. A page that carries it is never cached (see `Page::render`): a failed fetch must not be held as a good page.
+const UNAVAILABLE: &str = "Data unavailable right now. Please try again in a minute.";
 
 // ---------------------------------------------------------------- page document
 
@@ -376,7 +379,21 @@ const PREFS_SCRIPT: &str = r#"(function(){try{var t=localStorage.getItem("psxlen
 
 impl Page {
     fn render(self, chip: String, strip: String) -> Response {
-        let canonical = format!("{SITE}{}", if self.canonical == "/" { "/".to_string() } else { self.canonical.clone() });
+        let canonical = if self.canonical.is_empty() {
+            String::new()
+        } else {
+            format!("{SITE}{}", if self.canonical == "/" { "/".to_string() } else { self.canonical.clone() })
+        };
+        let canon_tag = if canonical.is_empty() || self.status == StatusCode::NOT_FOUND {
+            String::new()
+        } else {
+            format!(r#"<link rel="canonical" href="{}">"#, esc(&canonical))
+        };
+        let og_url_tag = if canonical.is_empty() || self.status == StatusCode::NOT_FOUND {
+            String::new()
+        } else {
+            format!(r#"<meta property="og:url" content="{}">"#, esc(&canonical))
+        };
         let ogt = self.og_title.clone().unwrap_or_else(|| self.title.clone());
         let ogd = self.og_description.clone().unwrap_or_else(|| self.description.clone());
         let robots = if self.noindex { r#"<meta name="robots" content="noindex, nofollow">"# } else { r#"<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">"# };
@@ -386,11 +403,17 @@ impl Page {
             let (pre, post) = lens::shell(self.active);
             format!("{}{}{}", pre.replace("@@CHIPSTRIP@@", &strip).replace("@@CHIP@@", &chip), self.body, post)
         };
+        let ads_loader = if self.bare {
+            String::new()
+        } else {
+            format!(r#"<script>(function(){{var d=false;function go(){{if(d)return;d=true;var s=document.createElement("script");s.async=true;s.crossOrigin="anonymous";s.src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ADSENSE}";document.head.appendChild(s)}}["pointerdown","keydown","scroll"].forEach(function(e){{addEventListener(e,go,{{once:true,passive:true}})}});addEventListener("load",function(){{setTimeout(go,2000)}},{{once:true}})}})();</script>"#)
+        };
         let html = format!(
-            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}"><link rel="canonical" href="{canon}">{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}"><meta property="og:url" content="{canon}"><meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{ogimg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{ogimg}"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script><script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client={ads}" crossorigin="anonymous"></script>{inner}<script src="/_psx/app.js?v={ver}" defer></script></body></html>"#,
+            r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{title}</title><meta name="description" content="{desc}">{canon_tag}{robots}<meta name="application-name" content="PSX Lens"><meta name="category" content="finance"><meta name="google-adsense-account" content="{ads}"><meta property="og:title" content="{ogt}"><meta property="og:description" content="{ogd}">{og_url_tag}<meta property="og:site_name" content="PSX Lens"><meta property="og:locale" content="en_PK"><meta property="og:type" content="{ogtype}"><meta property="og:image" content="{ogimg}"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="{ogt}"><meta name="twitter:description" content="{ogd}"><meta name="twitter:image" content="{ogimg}"><link rel="icon" href="/icon.png" type="image/png"><link rel="shortcut icon" href="/favicon.ico"><link rel="apple-touch-icon" href="/apple-icon.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Geist+Mono:wght@400;500&display=swap"></noscript><style>:root{{--font-jakarta:"Plus Jakarta Sans";--font-geist-mono:"Geist Mono"}}</style><link rel="stylesheet" href="/_psx/app.css?v={ver}">{head}</head><body class="antialiased"><script>{prefs}</script>{inner}<script src="/_psx/app.js?v={ver}" defer></script>{ads_loader}</body></html>"#,
             title = esc(&self.title),
             desc = esc(&self.description),
-            canon = esc(&canonical),
+            canon_tag = canon_tag,
+            og_url_tag = og_url_tag,
             robots = robots,
             ads = ADSENSE,
             ogt = esc(&ogt),
@@ -401,11 +424,20 @@ impl Page {
             head = self.head,
             prefs = PREFS_SCRIPT,
             inner = inner,
+            ads_loader = ads_loader,
         );
         let mut h = HeaderMap::new();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/html; charset=utf-8"));
-        let cc = format!("public, max-age=0, s-maxage={}, stale-while-revalidate={}", self.ttl, self.ttl * 5);
+        // A page missing a section is not stored anywhere, so the next visit tries again instead of reusing it for hours.
+        let cc = if self.ttl == 0 || self.body.contains(UNAVAILABLE) { "no-store".to_string() } else { format!("public, max-age=0, s-maxage={}, stale-while-revalidate={}", self.ttl, self.ttl * 5) };
         h.insert(header::CACHE_CONTROL, HeaderValue::from_str(&cc).unwrap_or(HeaderValue::from_static("no-cache")));
+        h.insert(header::STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000; includeSubDomains"));
+        h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+        h.insert(header::REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+        h.insert(header::HeaderName::from_static("cross-origin-opener-policy"), HeaderValue::from_static("same-origin-allow-popups"));
+        if !self.bare {
+            h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+        }
         (self.status, h, html).into_response()
     }
 }
@@ -432,7 +464,7 @@ pub async fn not_found() -> Response {
         r#"<div class="enter mx-auto flex max-w-[720px] flex-col gap-5 px-4 py-10 sm:py-16"><span class="w-fit rounded-full bg-panel2 px-3 py-1 text-[12.5px] font-semibold text-muted">404</span><h1 class="display text-[27px] text-ink sm:text-[44px]">This page does not exist</h1><p class="text-[14px] leading-relaxed text-muted sm:text-[16px]">Looking for a company? Search by ticker or name.</p>{}<div class="grid grid-cols-2 gap-2">{grid}</div></div>"#,
         search_box()
     );
-    let mut p = Page::new("Page not found — PSX Lens", "Page not found.", "/", "", body);
+    let mut p = Page::new("Page not found — PSX Lens", "Page not found.", "", "", body);
     p.noindex = true;
     p.status = StatusCode::NOT_FOUND;
     p.ttl = 60;
@@ -546,7 +578,7 @@ fn bytes(ct: &'static str, cc: &'static str, b: &'static [u8]) -> Response {
 
 async fn robots() -> Response {
     let body = format!(
-        "User-Agent: GPTBot\nUser-Agent: OAI-SearchBot\nUser-Agent: ChatGPT-User\nAllow: /\n\nUser-Agent: ClaudeBot\nUser-Agent: Claude-SearchBot\nUser-Agent: Claude-User\nUser-Agent: anthropic-ai\nAllow: /\n\nUser-Agent: PerplexityBot\nUser-Agent: Perplexity-User\nAllow: /\n\nUser-Agent: Google-Extended\nUser-Agent: Applebot-Extended\nUser-Agent: Bytespider\nUser-Agent: cohere-ai\nUser-Agent: YouBot\nUser-Agent: Amazonbot\nAllow: /\n\nUser-Agent: *\nAllow: /\nDisallow: /portfolio\nDisallow: /api/\nDisallow: /*?_rsc=\nDisallow: /*&_rsc=\n\nHost: {SITE}\nSitemap: {SITE}/sitemap.xml\n"
+        "User-Agent: GPTBot\nUser-Agent: OAI-SearchBot\nUser-Agent: ChatGPT-User\nAllow: /\n\nUser-Agent: ClaudeBot\nUser-Agent: Claude-SearchBot\nUser-Agent: Claude-User\nUser-Agent: anthropic-ai\nAllow: /\n\nUser-Agent: PerplexityBot\nUser-Agent: Perplexity-User\nAllow: /\n\nUser-Agent: Google-Extended\nUser-Agent: Applebot-Extended\nUser-Agent: Bytespider\nUser-Agent: cohere-ai\nUser-Agent: YouBot\nUser-Agent: Amazonbot\nAllow: /\n\nUser-Agent: *\nAllow: /\nDisallow: /portfolio\nDisallow: /oauth/\nDisallow: /embed/\nDisallow: /developers/dashboard\nDisallow: /ask/send\nDisallow: /ask/chats\nDisallow: /ask/chat\nDisallow: /ask/models\nDisallow: /ask/share\nDisallow: /ask/s/\nDisallow: /api/\nDisallow: /*?_rsc=\nDisallow: /*&_rsc=\n\nSitemap: {SITE}/sitemap.xml\n"
     );
     text("text/plain; charset=utf-8", "public, max-age=3600", body)
 }
@@ -610,7 +642,7 @@ async fn ads_txt() -> Response {
 
 async fn sitemap() -> Response {
     let mut urls: Vec<(String, &'static str, &'static str)> = Vec::new();
-    let st = [("/", "hourly", "1.0"), ("/market-summary", "daily", "0.9"), ("/screener", "daily", "0.9"), ("/dividends", "daily", "0.9"), ("/dividends/this-week", "daily", "0.8"), ("/sectors", "daily", "0.8"), ("/compare", "weekly", "0.7"), ("/api-access", "monthly", "0.6"), ("/learn", "weekly", "0.8")];
+    let st = [("/", "hourly", "1.0"), ("/market-summary", "daily", "0.9"), ("/screener", "daily", "0.9"), ("/dividends", "daily", "0.9"), ("/dividends/this-week", "daily", "0.8"), ("/sectors", "daily", "0.8"), ("/compare", "weekly", "0.7"), ("/ask", "weekly", "0.7"), ("/widgets", "monthly", "0.7"), ("/api-access", "monthly", "0.6"), ("/learn", "weekly", "0.8")];
     for (p, c, pr) in st {
         urls.push((p.to_string(), c, pr));
     }
@@ -672,48 +704,177 @@ async fn sitemap() -> Response {
     text("application/xml; charset=utf-8", "public, max-age=3600", x)
 }
 
+fn minify_css(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    let chars: Vec<char> = src.chars().collect();
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    let mut space = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if let Some(q) = quote {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                i += 1;
+                out.push(chars[i]);
+            } else if c == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            if space && !out.is_empty() {
+                out.push(' ');
+            }
+            space = false;
+            quote = Some(c);
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_whitespace() {
+            space = true;
+            i += 1;
+            continue;
+        }
+        let punct = matches!(c, '{' | '}' | ';' | ',' | '>' | '~');
+        if space && !punct && !out.is_empty() {
+            let prev = out.as_bytes()[out.len() - 1];
+            if !matches!(prev, b'{' | b'}' | b':' | b';' | b',' | b'>' | b'~' | b'(') {
+                out.push(' ');
+            }
+        }
+        space = false;
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+fn minify_js(src: &str) -> String {
+    let mut out = String::with_capacity(src.len());
+    for line in src.lines() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(t);
+    }
+    out
+}
+
+fn shrunk_img(cache_key: &str, raw: &'static [u8], max_px: u32, want_webp: bool) -> (&'static str, Vec<u8>) {
+    static CACHE: OnceLock<Mutex<HashMap<String, (&'static str, Vec<u8>)>>> = OnceLock::new();
+    let key = format!("{cache_key}:{max_px}:{}", if want_webp { "w" } else { "p" });
+    let map = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(g) = map.lock()
+        && let Some(hit) = g.get(&key)
+    {
+        return hit.clone();
+    }
+    let res = (|| -> Option<(&'static str, Vec<u8>)> {
+        let img = image::load_from_memory(raw).ok()?;
+        let resized = if img.width() > max_px || img.height() > max_px {
+            img.resize(max_px, max_px, image::imageops::FilterType::Lanczos3)
+        } else {
+            img
+        };
+        let mut buf = std::io::Cursor::new(Vec::new());
+        if want_webp && resized.write_to(&mut buf, image::ImageFormat::WebP).is_ok() {
+            let v = buf.into_inner();
+            if v.len() < raw.len() {
+                return Some(("image/webp", v));
+            }
+        }
+        let mut pbuf = std::io::Cursor::new(Vec::new());
+        if resized.write_to(&mut pbuf, image::ImageFormat::Png).is_ok() {
+            let v = pbuf.into_inner();
+            if v.len() < raw.len() {
+                return Some(("image/png", v));
+            }
+        }
+        None
+    })()
+    .unwrap_or(("image/png", raw.to_vec()));
+    if let Ok(mut g) = map.lock() {
+        g.insert(key, res.clone());
+    }
+    res
+}
+
 async fn css() -> Response {
+    static MIN: OnceLock<String> = OnceLock::new();
+    let body = MIN.get_or_init(|| minify_css(CSS)).as_str();
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/css; charset=utf-8"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
-    (StatusCode::OK, h, CSS).into_response()
+    (StatusCode::OK, h, body).into_response()
 }
 
 async fn js() -> Response {
+    static MIN: OnceLock<String> = OnceLock::new();
+    let body = MIN.get_or_init(|| minify_js(JS)).as_str();
     let mut h = HeaderMap::new();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/javascript; charset=utf-8"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
-    (StatusCode::OK, h, JS).into_response()
+    (StatusCode::OK, h, body).into_response()
 }
 
-async fn logo(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
+async fn logo(headers: HeaderMap, axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let key = file.trim_end_matches(".png");
+    let want_webp = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).map(|s| s.contains("image/webp")).unwrap_or(false);
     match logos::LOGOS.iter().find(|(s, _)| *s == key) {
-        Some((_, b)) => bytes("image/png", "public, max-age=604800", b),
+        Some((_, b)) => {
+            let (ct, data) = shrunk_img(key, b, 64, want_webp);
+            let mut h = HeaderMap::new();
+            h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+            h.insert(header::VARY, HeaderValue::from_static("Accept"));
+            (StatusCode::OK, h, data).into_response()
+        }
         None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 
-async fn brand_mark() -> Response {
-    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/brand-mark.png")))
+async fn brand_mark(headers: HeaderMap) -> Response {
+    let want_webp = headers.get(header::ACCEPT).and_then(|v| v.to_str().ok()).map(|s| s.contains("image/webp")).unwrap_or(false);
+    let raw = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/brand-mark.png"));
+    let (ct, data) = shrunk_img("__brand_mark", raw, 64, want_webp);
+    let mut h = HeaderMap::new();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ct));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=31536000, immutable"));
+    h.insert(header::VARY, HeaderValue::from_static("Accept"));
+    (StatusCode::OK, h, data).into_response()
 }
 async fn icon_png() -> Response {
-    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/icon.png")))
+    bytes("image/png", "public, max-age=31536000, immutable", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/icon.png")))
 }
 async fn apple_icon() -> Response {
-    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/apple-icon.png")))
+    bytes("image/png", "public, max-age=31536000, immutable", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/apple-icon.png")))
 }
 async fn favicon() -> Response {
-    bytes("image/x-icon", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/favicon.ico")))
+    bytes("image/x-icon", "public, max-age=31536000, immutable", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/favicon.ico")))
 }
 async fn og_image() -> Response {
     bytes("image/png", "public, max-age=86400", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/opengraph-image.png")))
 }
 async fn logo_small() -> Response {
-    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-logo.png")))
+    bytes("image/png", "public, max-age=31536000, immutable", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-logo.png")))
 }
 async fn wordmark() -> Response {
-    bytes("image/png", "public, max-age=604800", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-wordmark.png")))
+    bytes("image/png", "public, max-age=31536000, immutable", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/public/psxlens-wordmark.png")))
 }
 
 // ---------------------------------------------------------------- router

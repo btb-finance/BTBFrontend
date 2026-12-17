@@ -440,6 +440,7 @@ async fn run() {
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
         .route("/.well-known/mcp/server-card.json", get(mcp_server_card))
         .route("/.well-known/mcp.json", get(mcp_server_card))
+        .route("/.well-known/ard.json", get(ard_manifest_json))
         .route("/.well-known/ai-catalog.json", get(ai_catalog_json))
         .route("/.well-known/ai-plugin.json", get(ai_plugin_json))
         .route("/.well-known/agent.json", get(a2a_agent_card))
@@ -1285,6 +1286,46 @@ async fn mcp_resource_read(app: &App, uri: &str) -> Option<Value> {
         _ => return None,
     };
     Some(json!({ "contents": [{ "uri": uri, "mimeType": mime, "text": text }] }))
+}
+
+/// `GET /.well-known/ard.json`: Agentic Resource Discovery (ARD) manifest.
+async fn ard_manifest_json(h: HeaderMap) -> Response {
+    let base = base_url(&h);
+    json_response(StatusCode::OK, &json!({
+        "schemaVersion": "1.0",
+        "name": "BTB Finance",
+        "description": "Free multi-chain DeFi API and MCP server for wallet portfolios, LP positions, liquidity pools, funding rates, tokenized stocks, swaps, bridging, and unsigned transactions.",
+        "entries": [
+            {
+                "id": "mcp",
+                "name": "BTB Finance MCP Server",
+                "type": "mcp",
+                "url": format!("{base}/mcp"),
+                "description": "Streamable HTTP MCP server with grouped DeFi tools and find_tool discovery."
+            },
+            {
+                "id": "openapi",
+                "name": "BTB Finance OpenAPI 3.0 Spec",
+                "type": "openapi",
+                "url": format!("{base}/openapi.json"),
+                "description": "Machine-readable REST API specification for all BTB Finance endpoints."
+            },
+            {
+                "id": "llms",
+                "name": "BTB Finance llms.txt",
+                "type": "llms-txt",
+                "url": format!("{base}/llms.txt"),
+                "description": "Concise guide for AI agents covering MCP, REST, and pricing."
+            },
+            {
+                "id": "agent-card",
+                "name": "BTB Finance A2A Agent Card",
+                "type": "agent-card",
+                "url": format!("{base}/.well-known/agent-card.json"),
+                "description": "Agent-to-Agent discovery card and x402 payment metadata."
+            }
+        ]
+    }))
 }
 
 /// `GET /.well-known/ai-catalog.json`: domain-level AI & agent discovery catalog.

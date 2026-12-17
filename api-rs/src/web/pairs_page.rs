@@ -28,6 +28,7 @@ fn whole(x: f64) -> String {
 
 pub async fn page() -> Response {
     let mut pg = Page::new("BTB pairs", "mine", None);
+    pg.canonical = Some("/btb-pairs");
     pg.desc = Some("Every BTB pool pair on Ethereum: liquidity, fees earned, LP ownership and the tax that funds the Friday BTB payout.");
     pg.tools.push("btb_pairs");
     pg.extra_js = Some(super::swap_page::FILL_JS);
@@ -86,7 +87,9 @@ mod tests {
 /// `/checkins`: the admin view of daily check-ins and wallets that look like one person. Only for a signed-in wallet
 /// (sign in at /account) listed in ADMIN_WALLETS.
 pub async fn checkins(h: HeaderMap) -> Response {
-    let pg = Page::new("Check-ins", "mine", None);
+    let mut pg = Page::new("Check-ins", "mine", None);
+    pg.canonical = Some("/checkins");
+    pg.noindex = true;
     let Some(w) = crate::accounts::session_wallet(&h).filter(|w| crate::rewards::is_admin(w)) else {
         return ok(pg.render(r#"<h1>Check-ins</h1><p class="sub">Admins only. <a href="/account">Sign in</a> with an admin wallet.</p>"#), "no-store");
     };
@@ -115,6 +118,8 @@ pub async fn checkins(h: HeaderMap) -> Response {
 /// wallet pays unless another payer (the Safe) is typed in.
 pub async fn seed(h: HeaderMap) -> Response {
     let mut pg = Page::new("Seed a BTB pair", "mine", None);
+    pg.canonical = Some("/btb-pairs/seed");
+    pg.noindex = true;
     pg.tools.push("build_btb_pair_seed");
     let w = cookie_wallet(&h).unwrap_or_default();
     let body = format!(

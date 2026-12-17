@@ -108,6 +108,7 @@ async fn lookup(app: &App, h: &HeaderMap, qm: &HashMap<String, String>) -> Resul
 /// `/lp/{chain}/{id}`: the page answers at once and the position fills in.
 pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
     let mut pg = Page::new("Position", "portfolio", None);
+    pg.noindex = true;
     pg.tools.push("wallet_positions");
     pg.tools.push("build_tx");
     pg.extra_js = Some(JS);

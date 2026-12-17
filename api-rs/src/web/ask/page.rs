@@ -75,7 +75,7 @@ pub fn markup(psx: bool) -> String {
 <div class="shs" id="ask-share" hidden><div class="shp"><div class="shh"><b>Share chat</b><button type="button" id="share-x" aria-label="Close">&times;</button></div><div class="shsub" id="share-title"></div>
 <div class="seg" id="share-seg"><button type="button" data-m="me" class="on">Only me</button><button type="button" data-m="all">Anyone</button></div><div class="shnote" id="share-note">Only you can open this chat.</div>
 <div class="shlink" id="share-link" hidden><span id="share-url"></span><button type="button" id="share-copy">Copy</button></div>
-<div class="shrow" id="share-exp" hidden><span>Link expires</span><select id="share-days"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">Never</option></select></div>
+<div class="shrow" id="share-exp" hidden><span>Link expires</span><select id="share-days" aria-label="Share link expiry"><option value="1">1 day</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">Never</option></select></div>
 <div class="shprev"><div class="shk">Preview</div><div id="share-prev"></div></div><div class="shfoot">Anyone with the link can read the questions, answers, charts and previews in this chat. Do not share chats with private details.</div></div></div>
 <div class="hist" id="ask-hist" hidden><div class="hp"><div class="hh"><b>Your chats</b><button type="button" id="ask-hist-x" class="btn">Close</button></div><div class="hl" id="ask-hl"></div><div class="hf"><span id="ask-hnote"></span><button type="button" id="ask-del-all">Delete all</button></div></div></div>"#,
         css(),
@@ -109,6 +109,7 @@ fn shared_js(id: &str) -> &'static str {
 /// `/ask/s/{id}`: a shared chat, read only. The page is the same for every id; the script fetches the chat and the server decides.
 pub async fn shared_page(Path(id): Path<String>) -> Response {
     let mut pg = Page::new("Shared chat", "ask", None);
+    pg.noindex = true;
     pg.extra_js = Some(shared_js(&id));
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
     let body = format!(

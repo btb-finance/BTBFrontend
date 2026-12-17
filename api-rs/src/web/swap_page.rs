@@ -117,7 +117,7 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
     let to = if q(&qm, "to").is_empty() { if on_sol { "USDC" } else { "ETH" } } else { q(&qm, "to") };
     let body = format!(
         r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}">
-<select id="sw-chain" hidden></select>
+<select id="sw-chain" aria-label="Select network" hidden></select>
 <div class="swapbox">
 <div class="fld"><div class="fh"><label>You pay <span id="sw-cl" class="cl"></span></label><span id="sw-bal"></span></div><div class="rw"><input id="sw-amount" class="big" inputmode="decimal" placeholder="0" autocomplete="off"><button type="button" id="sw-from" class="tkb"></button></div></div>
 <button type="button" class="flip" id="sw-flip" aria-label="Swap sides">&#8645;</button>
@@ -476,6 +476,7 @@ fn sym_label(v: &str) -> String {
 /// `/swap/bridge`: move a token across any of LI.FI's supported EVM chains, with interactive token picker and live quotes.
 pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Bridge", "swap", None);
+    pg.canonical = Some("/swap/bridge");
     let from_raw = if q(&qm, "fromChain").is_empty() { "base" } else { q(&qm, "fromChain") };
     let to_raw = if q(&qm, "toChain").is_empty() { "ethereum" } else { q(&qm, "toChain") };
     let lifi = crate::builders::lifi_chains(&app.http).await;

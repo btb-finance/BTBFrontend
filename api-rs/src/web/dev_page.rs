@@ -377,6 +377,8 @@ pub async fn developers_page(h: HeaderMap) -> Response {
         r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API reference</title>
+<meta name="description" content="Interactive OpenAPI reference for the BTB Finance multi-chain DeFi API and MCP server."/>
+<link rel="canonical" href="https://btb.finance/developers"/>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"/>
 <style>
 body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}}
@@ -401,20 +403,47 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 </body></html>"##,
         base = esc(&base),
     );
-    (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "public, max-age=300")], html).into_response()
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("cache-control", "public, max-age=300"),
+            ("strict-transport-security", "max-age=31536000; includeSubDomains"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "strict-origin-when-cross-origin"),
+            ("cross-origin-opener-policy", "same-origin-allow-popups"),
+            ("x-frame-options", "SAMEORIGIN"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 /// `GET /developers/examples`: copy-paste snippets for the common jobs, each one checked against the live API.
 pub async fn examples_page(h: HeaderMap) -> Response {
     let base = esc(&crate::base_url(&h));
     let html = EXAMPLES.replace("{BASE}", &base);
-    (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "public, max-age=300")], html).into_response()
+    (
+        StatusCode::OK,
+        [
+            ("content-type", "text/html; charset=utf-8"),
+            ("cache-control", "public, max-age=300"),
+            ("strict-transport-security", "max-age=31536000; includeSubDomains"),
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "strict-origin-when-cross-origin"),
+            ("cross-origin-opener-policy", "same-origin-allow-popups"),
+            ("x-frame-options", "SAMEORIGIN"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 const EXAMPLES: &str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API examples</title>
 <meta name="description" content="Copy-paste examples for the BTB Finance API: live pool APRs and risk grades, lending rates, LP range simulation, out-of-range webhooks and wallet LP positions."/>
+<link rel="canonical" href="https://btb.finance/developers/examples"/>
 <style>
 body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff;color:#0b0f16}
 .top{background:#0b0f16;color:#e6ecf5;padding:22px 24px}

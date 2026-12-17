@@ -39,8 +39,9 @@ fn render(d: &Doc) -> String {
     h
 }
 
-fn page(nav_title: &str, d: &Doc) -> Response {
-    let pg = Page::new(nav_title, "", None);
+fn page(nav_title: &str, canonical: &str, d: &Doc) -> Response {
+    let mut pg = Page::new(nav_title, "", None);
+    pg.canonical = Some(canonical);
     ok(pg.render(&render(d)), "public, max-age=3600")
 }
 
@@ -159,13 +160,13 @@ const TERMS: Doc = Doc {
 };
 
 pub async fn privacy() -> Response {
-    page("Privacy", &PRIVACY)
+    page("Privacy", "/privacy", &PRIVACY)
 }
 pub async fn risk() -> Response {
-    page("Risks", &RISK)
+    page("Risks", "/risk", &RISK)
 }
 pub async fn install() -> Response {
-    page("Install the app", &INSTALL)
+    page("Install the app", "/install", &INSTALL)
 }
 
 const INSTALL: Doc = Doc {
@@ -192,7 +193,7 @@ const INSTALL: Doc = Doc {
 };
 
 pub async fn terms() -> Response {
-    page("Terms of use", &TERMS)
+    page("Terms of use", "/terms", &TERMS)
 }
 
 fn text(body: String, ctype: &'static str) -> Response {
@@ -204,23 +205,51 @@ pub async fn llms() -> Response {
 }
 
 pub async fn robots() -> Response {
+    let disallow = "\
+Disallow: /checkins\n\
+Disallow: /sign/\n\
+Disallow: /s/\n\
+Disallow: /api/x402/\n\
+Disallow: /api/v1/account\n\
+Disallow: /api/v1/admin\n\
+Disallow: /notifications\n\
+Disallow: /search/live\n\
+Disallow: /portfolio/0x\n\
+Disallow: /ask/send\n\
+Disallow: /ask/chats\n\
+Disallow: /ask/chat\n\
+Disallow: /ask/models\n\
+Disallow: /ask/share\n\
+Disallow: /ask/sign\n\
+Disallow: /pools/lp/\n\
+Disallow: /lp/\n\
+Disallow: /swap/go\n\
+Disallow: /swap/quote\n\
+Disallow: /swap/build\n\
+Disallow: /swap/done\n\
+Disallow: /swap/tokens\n\
+Disallow: /swap/find\n\
+Disallow: /swap/catalog\n\
+Disallow: /swap/bridge/quote\n\
+Disallow: /earn/data\n\
+Disallow: /earn/build\n\
+Disallow: /mine/data\n\
+Disallow: /mine/checkin\n\
+Disallow: /overview/data\n\
+Disallow: /scan/data\n\
+Disallow: /allocate/data\n\
+Disallow: /smart-lps/data\n\
+Disallow: /btb-pairs/data\n";
     let body = format!(
-        "User-agent: OAI-SearchBot\nAllow: /\n\n\
-         User-agent: ChatGPT-User\nAllow: /\n\n\
-         User-agent: GPTBot\nAllow: /\n\n\
-         User-agent: PerplexityBot\nAllow: /\n\n\
-         User-agent: Perplexity-User\nAllow: /\n\n\
-         User-agent: ClaudeBot\nAllow: /\n\n\
-         User-agent: Claude-SearchBot\nAllow: /\n\n\
-         User-agent: Claude-Web\nAllow: /\n\n\
-         User-agent: Googlebot\nAllow: /\n\n\
-         User-agent: Google-Extended\nAllow: /\n\n\
-         User-agent: Bingbot\nAllow: /\n\n\
-         User-agent: Applebot\nAllow: /\n\n\
-         User-agent: Meta-ExternalAgent\nAllow: /\n\n\
-         User-agent: DuckAssistBot\nAllow: /\n\n\
-         User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\nDisallow: /checkins\n\n\
-         Host: {SITE}\n\
+        "User-agent: OAI-SearchBot\nAllow: /\n{disallow}\n\
+         User-agent: ChatGPT-User\nAllow: /\n{disallow}\n\
+         User-agent: GPTBot\nAllow: /\n{disallow}\n\
+         User-agent: PerplexityBot\nAllow: /\n{disallow}\n\
+         User-agent: Perplexity-User\nAllow: /\n{disallow}\n\
+         User-agent: ClaudeBot\nAllow: /\n{disallow}\n\
+         User-agent: Claude-SearchBot\nAllow: /\n{disallow}\n\
+         User-agent: Claude-Web\nAllow: /\n{disallow}\n\
+         User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\n{disallow}\n\
          Sitemap: {SITE}/sitemap.xml\n"
     );
     text(body, "text/plain; charset=utf-8")
@@ -260,6 +289,7 @@ pub async fn llms_full() -> Response {
 const SITEMAP: &[(&str, &str, &str)] = &[
     ("", "daily", "1.0"),
     ("/developers", "daily", "0.95"),
+    ("/developers/examples", "weekly", "0.85"),
     ("/vs", "weekly", "0.95"),
     ("/vs/metrix-finance", "weekly", "0.95"),
     ("/vs/drippy-finance", "weekly", "0.9"),
@@ -277,7 +307,13 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/use-cases/token-logo-api", "weekly", "0.9"),
     ("/use-cases/defi-mcp-server", "weekly", "0.9"),
     ("/report", "hourly", "0.95"),
+    ("/overview", "hourly", "0.9"),
     ("/pools", "hourly", "0.9"),
+    ("/funding", "hourly", "0.9"),
+    ("/tokenized-stocks/venues", "daily", "0.85"),
+    ("/tokenized-stocks/networks", "daily", "0.85"),
+    ("/tokenized-stocks/issuers", "daily", "0.85"),
+    ("/tokenized-stocks/perpetuals", "daily", "0.85"),
     ("/simulate", "daily", "0.9"),
     ("/nft", "daily", "0.8"),
     ("/swap", "daily", "0.85"),
@@ -288,12 +324,12 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/rwa", "daily", "0.75"),
     ("/scan", "weekly", "0.7"),
     ("/allocate", "daily", "0.7"),
+    ("/btb-pairs", "daily", "0.7"),
+    ("/ask", "weekly", "0.8"),
+    ("/widgets", "monthly", "0.7"),
     ("/data", "weekly", "0.8"),
-    ("/try", "weekly", "0.8"),
     ("/docs", "weekly", "0.8"),
     ("/pricing", "monthly", "0.75"),
-    ("/account", "monthly", "0.6"),
-    ("/status", "daily", "0.4"),
     ("/terms", "monthly", "0.3"),
     ("/risk", "monthly", "0.3"),
     ("/privacy", "monthly", "0.3"),

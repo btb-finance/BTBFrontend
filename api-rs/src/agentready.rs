@@ -14,7 +14,8 @@ use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
 /// Sent on every HTML page of the BTB site, so an agent finds the API without reading the page.
-const LINK: &str = "</.well-known/api-catalog>; rel=\"api-catalog\", \
+const LINK: &str = "</.well-known/ard.json>; rel=\"ard\"; type=\"application/json\", \
+</.well-known/api-catalog>; rel=\"api-catalog\", \
 </openapi.json>; rel=\"service-desc\"; type=\"application/json\", \
 </developers>; rel=\"service-doc\"; type=\"text/html\", \
 </llms.txt>; rel=\"describedby\"; type=\"text/plain\", \
@@ -289,5 +290,5 @@ static WEBMCP_JS: LazyLock<String> = LazyLock::new(|| {
 
 /// `GET /webmcp.js`.
 pub async fn webmcp_js() -> Response {
-    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=3600")], WEBMCP_JS.as_str()).into_response()
+    ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8"), (header::CACHE_CONTROL, "public, max-age=86400, stale-while-revalidate=604800")], WEBMCP_JS.as_str()).into_response()
 }

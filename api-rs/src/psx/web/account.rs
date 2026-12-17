@@ -206,6 +206,9 @@ pub async fn me_app(headers: HeaderMap, axum::extract::Path(func): axum::extract
     }
     let b: Value = serde_json::from_slice(&body).unwrap_or(Value::Object(Default::default()));
     let token = cookie(&headers, SESSION_COOKIE);
+    if func == "viewer" && token.is_none() {
+        return json_resp(StatusCode::OK, &serde_json::json!({"data": {"authenticated": false}}));
+    }
     let Some((st, j)) = account_post(&format!("/v1/me/app/{func}"), &b, token.as_deref(), &[]).await else {
         return json_resp(StatusCode::BAD_GATEWAY, &serde_json::json!({"error": {"code": "SOURCE_UNAVAILABLE", "message": "the account service did not answer"}}));
     };

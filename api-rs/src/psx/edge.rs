@@ -670,7 +670,7 @@ pub fn routes() -> Router<crate::App> {
     let cache1h = [("cache-control", "public, max-age=3600")];
     Router::new()
         .route("/", get(home))
-        .route("/robots.txt", get(move || async move { text_resp("User-agent: *\nAllow: /\n\n# Agents: read https://api.psxlens.com/llms.txt first.\n# MCP endpoint: https://api.psxlens.com/mcp\n# OpenAPI: https://api.psxlens.com/openapi.json\n", "text/plain; charset=utf-8", &cache1h) }))
+        .route("/robots.txt", get(move || async move { text_resp("User-agent: GPTBot\nUser-agent: OAI-SearchBot\nUser-agent: ChatGPT-User\nUser-agent: ClaudeBot\nUser-agent: Claude-SearchBot\nUser-agent: Claude-User\nUser-agent: PerplexityBot\nUser-agent: Perplexity-User\nAllow: /\nDisallow: /mcp/portfolio\nDisallow: /internal/\n\nUser-agent: *\nAllow: /llms.txt\nAllow: /openapi.json\nAllow: /docs\nDisallow: /mcp/portfolio\nDisallow: /internal/\nDisallow: /v1/\n\n# Agents: read https://api.psxlens.com/llms.txt first.\n# MCP endpoint: https://api.psxlens.com/mcp\n# OpenAPI: https://api.psxlens.com/openapi.json\n", "text/plain; charset=utf-8", &cache1h) }))
         .route("/health", get(|| async { json_resp(200, &json!({"ok": true, "service": "psx-lens", "surface": "btb-api", "version": "0.1.0"}), &[]) }))
         .route("/ready", get(ready))
         .route("/v1/edge", get(ready))

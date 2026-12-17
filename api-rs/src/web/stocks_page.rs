@@ -7,28 +7,29 @@
 use super::*;
 
 const STYLE: &str = r#"<style>
-.stnav{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 18px}
-.stnav a{padding:7px 14px;border-radius:999px;border:1px solid var(--line2);color:var(--soft);font-size:13.5px}
-.stnav a.on{background:var(--card2);color:var(--text);font-weight:600}
+.stnav{display:inline-flex;flex-wrap:wrap;gap:4px;margin:12px 0 16px;padding:4px;background:var(--well);border:1px solid var(--line);border-radius:12px}
+.stnav a{padding:7px 14px;border-radius:8px;color:var(--soft);font-size:13.5px;font-weight:500}
+.stnav a.on{background:var(--card);color:var(--text);font-weight:600;border:1px solid var(--line)}
 .ststrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
-.ststat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.ststat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 .ststat .k{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
-.ststat .v{font-size:24px;font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;margin:4px 0}
+.ststat .v{font-size:26px;font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace;margin:4px 0;font-variant-numeric:tabular-nums}
 .ststat .sub{font-size:12px;color:var(--mute)}
 .stspark{width:100%;height:26px;margin-top:6px;display:block}
 .stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0}
-.stbox{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.stbox h3{margin:0 0 10px;font-size:14px;color:var(--soft)}
+.stbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.stbox h3{margin:0 0 10px;font-size:13.5px;color:var(--soft)}
 .stlist{list-style:none;margin:0;padding:0;font-size:13px}
-.stlist li{display:flex;justify-content:space-between;gap:8px;padding:5px 0;border-bottom:1px solid var(--line)}
+.stlist li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
 .stlist li:last-child{border-bottom:0}
-.sttbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:13.5px;margin-top:10px}
-.sttbl th,.sttbl td{padding:9px 12px;border-bottom:1px solid var(--line);text-align:left}
-.sttbl th{color:var(--mute);font-weight:500;font-size:12px}
-.sttbl td.num,.sttbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}
-.stnote{background:var(--card2);border:1px solid var(--line2);border-radius:12px;padding:12px 16px;margin:14px 0;font-size:13px;color:var(--soft)}
-.stpill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;background:var(--card2);border:1px solid var(--line2);color:var(--soft)}
-.stpill.ok{color:var(--green)}.stpill.warn{color:var(--gold)}
+.sttbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:13.5px;margin-top:10px}
+.sttbl th,.sttbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left}
+.sttbl th{color:var(--mute);font-weight:500;font-size:12px;border-bottom:1px solid var(--line);background:transparent}
+.sttbl tr:last-child td{border-bottom:0}
+.sttbl td.num,.sttbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.stnote{background:var(--well);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:14px 0;font-size:13px;color:var(--soft)}
+.stpill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:600;background:var(--card2);color:var(--soft)}
+.stpill.ok{background:var(--green-soft);color:var(--green)}.stpill.warn{background:var(--amber-soft);color:var(--amber)}
 </style>"#;
 
 fn nav(active: &str) -> String {
@@ -87,7 +88,7 @@ fn top5_card(title: &str, rows: &[Value], name_key: &str, val_key: &str, as_usd:
 
 /// `/tokenized-stocks` redirects to `/tokenized-stocks/venues`.
 pub async fn index() -> Response {
-    redirect("/tokenized-stocks/venues")
+    redirect_perm("/tokenized-stocks/venues")
 }
 
 /// `/tokenized-stocks/venues`
@@ -105,6 +106,7 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
     let mkts = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
 
     let mut pg = Page::new("Tokenized stocks venues", "tokenized-stocks", None);
+    pg.canonical = Some("/tokenized-stocks/venues");
     pg.tools.push("stock_venues");
     pg.tools.push("stock_markets");
 
@@ -178,6 +180,7 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
 pub async fn networks(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
     let mut pg = Page::new("Tokenized stocks networks", "tokenized-stocks", None);
+    pg.canonical = Some("/tokenized-stocks/networks");
     pg.tools.push("tokenized_stocks");
 
     let h = &data["headline"];
@@ -234,6 +237,7 @@ pub async fn networks(State(app): State<App>) -> Response {
 pub async fn issuers(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
     let mut pg = Page::new("Tokenized stocks issuers", "tokenized-stocks", None);
+    pg.canonical = Some("/tokenized-stocks/issuers");
     pg.tools.push("tokenized_stocks");
 
     let h = &data["headline"];
@@ -282,6 +286,7 @@ pub async fn issuers(State(app): State<App>) -> Response {
 pub async fn perpetuals(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
     let mut pg = Page::new("Stock and index perpetuals", "tokenized-stocks", None);
+    pg.canonical = Some("/tokenized-stocks/perpetuals");
     pg.tools.push("stock_markets");
 
     let p = &data["perpetuals"];

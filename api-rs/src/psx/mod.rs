@@ -318,12 +318,19 @@ pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
                     return axum::response::Redirect::permanent(&to).into_response();
                 }
             }
-            let target = match site_of(&req) {
+            let site = site_of(&req);
+            let target = match site {
                 Site::Web if !path.starts_with("/v1/") => web_site,
                 Site::Api if edge_path(&path) => edge_site,
                 _ => main,
             };
-            let r: Response = target.oneshot(req).await.unwrap_or_else(|e| match e {});
+            let mut r: Response = target.oneshot(req).await.unwrap_or_else(|e| match e {});
+            if site == Site::Api {
+                r.headers_mut().insert(
+                    axum::http::header::HeaderName::from_static("x-robots-tag"),
+                    axum::http::HeaderValue::from_static("noindex, nofollow"),
+                );
+            }
             r
         }
     })

@@ -32,7 +32,7 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     let pg = Page::new("Portfolio", "portfolio", None);
     let bad_input = !typed.is_empty();
     let body = format!(
-        r#"<section class="hero" style="padding:40px 16px"><h1>Your portfolio</h1>
+        r#"<section class="hero" style="padding:28px 16px 20px"><h1>Your portfolio</h1>
 <form class="walletform" method="get" action="/portfolio"><input name="wallet" placeholder="0x... or a Solana address" value="{}" autocomplete="off" spellcheck="false"><button class="btn go" type="submit">Show portfolio</button><button class="btn" type="button" id="connect">Connect wallet</button></form>{}<div id="msg" class="muted" style="margin-top:12px"></div></section>
 <style>.walletform{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}}.walletform input{{flex:1 1 320px;max-width:520px;height:46px}}.walletform .btn,.walletform button{{height:46px;padding:0 16px}}.wp{{max-width:640px;margin:12px auto 0}}@media (max-width:640px){{.wp{{font-size:15px;line-height:1.55;text-align:left}}.walletform{{flex-direction:column;align-items:stretch}}.walletform input,.walletform button{{width:100%;max-width:none;height:48px;flex:0 0 auto}}.hero h1{{text-align:left}}}}</style>
 "#,
@@ -151,6 +151,7 @@ fn current_view(app: &App, wallet: &str) -> (&'static str, String) {
 /// and fills the rest in by itself.
 pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>) -> Response {
     let mut pg = Page::new("Portfolio", "portfolio", Some(&wallet));
+    pg.noindex = true;
     if wallet == "all" && !(cookie_wallet(&h).filter(|w| is_evm(w)).is_some() && cookie_sol(&h).is_some()) {
         return redirect("/portfolio");
     }
@@ -163,49 +164,82 @@ pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     let js = r#"(function(){
 var el=document.getElementById('pf');if(!el)return;var w=el.dataset.w;
+function wireHoldings(){
+  var q=document.getElementById('pf-hq'),net=document.getElementById('pf-hnet'),dust=document.getElementById('pf-hdust');
+  var rows=document.querySelectorAll('.pf-hrow');
+  if(!q||!rows.length||q.dataset.wired)return;q.dataset.wired='1';
+  function apply(){
+    var s=(q.value||'').toLowerCase().trim(),c=(net&&net.value)||'all',hd=dust&&dust.checked;
+    rows.forEach(function(r){
+      var ok=true;
+      if(s&&r.dataset.q.indexOf(s)<0)ok=false;
+      if(c!=='all'&&r.dataset.c!==c)ok=false;
+      if(hd&&Number(r.dataset.usd)<1)ok=false;
+      r.style.display=ok?'':'none';
+    });
+  }
+  q.addEventListener('input',apply);
+  if(net)net.addEventListener('change',apply);
+  if(dust)dust.addEventListener('change',apply);
+}
 function hydrateExtras(){
+  wireHoldings();
   var ap=document.getElementById('pf-approvals');
   if(ap&&!ap.dataset.loaded&&w&&w.indexOf('0x')===0){
     ap.dataset.loaded='1';
-    fetch('/api/v1/tools/wallet_approvals?chain=all&wallet='+encodeURIComponent(w))
+    fetch('/api/v1/wallet/approvals?chain=all&wallet='+encodeURIComponent(w))
       .then(function(r){return r.json()}).then(function(d){
         var exp=d.exposedByRisk||{};var list=d.approvals||[];
-        var h='<div class="pfmeta"><span>High: <b>$'+((exp.high||0).toFixed(2))+'</b></span><span>Medium: <b>$'+((exp.medium||0).toFixed(2))+'</b></span><span>Low: <b>$'+((exp.low||0).toFixed(2))+'</b></span><span>Active: <b>'+(d.activeCount||0)+'</b></span></div>';
+        var hi=Number(exp.high||0),md=Number(exp.medium||0),lo=Number(exp.low||0),tot=hi+md+lo;
+        var flagged=hi+md;
+        var pHi=tot>0?(hi/tot*100):0,pMd=tot>0?(md/tot*100):0,pLo=tot>0?(lo/tot*100):0;
+        var h='<div class="pf-in"><div class="pf-aptop"><div class="k">Exposed to flagged spenders</div><div class="pf-big2">$'+flagged.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})+'</div>';
+        if(tot>0){h+='<div class="pf-seg"><span class="hatch-red" style="width:'+pHi.toFixed(1)+'%"></span><span class="hatch-amber" style="width:'+pMd.toFixed(1)+'%"></span><span class="seg-low" style="width:'+pLo.toFixed(1)+'%"></span></div>';}
+        h+='<div class="pf-apcols"><div><span class="sq red"></span>High risk<b>$'+hi.toFixed(2)+'</b></div><div><span class="sq amb"></span>Medium risk<b>$'+md.toFixed(2)+'</b></div><div><span class="sq gry"></span>Low risk<b>$'+lo.toFixed(2)+'</b></div></div></div>';
         if(!list.length){h+='<div class="pad muted">No active approvals found across '+((d.chainsScanned||7))+' chains.</div>';}
         else{
-          h+='<div class="rows">';
-          list.slice(0,12).forEach(function(a){
+          list.slice(0,10).forEach(function(a){
             var args=JSON.stringify({chain:String(a.chainId),to:a.revokeTo,data:a.revokeCalldata,value:'0',summary:'Revoke '+a.token+' approval for '+a.spenderName});
             var href='/portfolio/'+encodeURIComponent(w)+'/do?tool=build_tx&args='+encodeURIComponent(args);
             var cls=a.risk==='high'?'bad':(a.risk==='medium'?'warn':'ok');
-            h+='<div class="prow"><div class="a">'+a.token+' <span class="badge '+cls+'">'+a.risk+'</span></div><div class="v">$'+(a.exposedUsd||0).toFixed(2)+'</div><div class="b">'+a.spenderName+' on '+a.chain+(a.unlimited?' (unlimited)':'')+'</div><div class="c"><a class="btn" href="'+href+'">Revoke</a></div></div>';
+            var bcls=a.risk==='high'?'btn orange':'btn';
+            var sub=(a.unlimited?'Unlimited':'Limited')+' · '+a.chain+(a.idleDays?' · Idle '+a.idleDays+'d':'');
+            var tUrl=a.tokenAddress?'/logo/token/'+encodeURIComponent(String(a.chainId))+'/'+encodeURIComponent(String(a.tokenAddress).toLowerCase()):'';
+            var cSlug=String(a.chain||'').toLowerCase().split(' ')[0];
+            var cUrl=cSlug?'/logo/chain/'+encodeURIComponent(cSlug):'';
+            var ico='<span class="pf-ico"><em>'+String(a.token||'?').slice(0,2)+'</em>'+(tUrl?'<img src="'+tUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+(cUrl?'<img class="pf-chb" src="'+cUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>';
+            h+='<div class="pf-aprow"><div class="pf-apleft">'+ico+'<div><div class="pf-aptit"><b>'+a.token+'</b> &rarr; <span>'+a.spenderName+'</span></div><div class="pf-apsub"><span class="badge '+cls+'">'+a.risk+' risk</span> <span>'+sub+'</span></div></div></div><div class="pf-apright"><span class="mono muted">$'+Number(a.exposedUsd||0).toFixed(2)+'</span><a class="'+bcls+'" href="'+href+'">Revoke</a></div></div>';
           });
-          h+='</div>';
         }
+        h+='</div><div class="pf-trayfoot"><span>'+(d.activeCount||0)+' approvals · '+(d.chainsScanned||7)+' chains scanned</span></div>';
         ap.innerHTML=h;
-      }).catch(function(){ap.innerHTML='<div class="pad muted">Could not load approvals right now.</div>';});
+      }).catch(function(){ap.innerHTML='<div class="pf-in pad muted">Could not load approvals right now.</div>';});
   }
   var gs=document.getElementById('pf-gas');
   if(gs&&!gs.dataset.loaded){
     gs.dataset.loaded='1';
-    fetch('/api/v1/tools/gas_prices').then(function(r){return r.json()}).then(function(d){
+    fetch('/api/v1/market/gas').then(function(r){return r.json()}).then(function(d){
       var chains=d.chains||[];var hist=d.ethBaseFeeHistoryGwei||[];
-      var h='';
+      var bt={Ethereum:'~12s',Base:'~2s',Arbitrum:'~1s',Optimism:'~2s',Polygon:'~2s','BNB Chain':'~3s',Gnosis:'~5s','Robinhood Chain':'~2s',Solana:'~1s'};
+      var h='<div class="pf-in">';
       if(hist.length){
+        var last=hist[hist.length-1],avg=hist.reduce(function(a,b){return a+b},0)/hist.length;
         var mx=Math.max.apply(null,hist.concat([0.0001]));
-        h+='<div class="gaschart" title="Last 24 Ethereum base fees (gwei)">';
-        hist.forEach(function(v){var pct=Math.max(8,Math.round(v/mx*100));h+='<span style="height:'+pct+'%" title="'+v.toFixed(2)+' gwei"></span>';});
-        h+='</div><div class="muted" style="font-size:12px;margin:4px 0 10px">Ethereum last '+hist.length+' base fees (max '+mx.toFixed(2)+' gwei)</div>';
+        h+='<div class="pf-ghead"><div><div class="k">Ethereum base fee</div><div class="pf-gbig">'+last.toFixed(2)+' <span>gwei</span></div></div><div class="pf-gright"><div>Last '+hist.length+' blocks</div><div>avg '+avg.toFixed(2)+'</div></div></div><div class="gaschart">';
+        hist.forEach(function(v,idx){var pct=Math.max(14,Math.round(v/mx*100));var cls=idx===hist.length-1?' class="hatch-orange"':'';h+='<span'+cls+' style="height:'+pct+'%" title="'+v.toFixed(2)+' gwei"></span>';});
+        h+='</div>';
       }
-      h+='<div class="rows">';
       chains.forEach(function(c){
-        var swap=(c.estCostUsd&&c.estCostUsd.swap!=null)?'$'+Number(c.estCostUsd.swap).toFixed(4):'n/a';
-        var sub=c.gasPriceGwei!=null?(c.gasPriceGwei+' gwei'):(c.baseFeeLamports!=null?(c.baseFeeLamports+' lamports'):'');
-        h+='<div class="prow"><div class="a">'+c.chain+'</div><div class="v">'+swap+'</div><div class="b">'+sub+'</div><div class="c">est. swap</div></div>';
+        var swap=(c.estCostUsd&&c.estCostUsd.swap!=null)?'$'+Number(c.estCostUsd.swap).toFixed(c.estCostUsd.swap<0.01?4:2):'n/a';
+        var unit=c.gasPriceGwei!=null?(Number(c.gasPriceGwei).toFixed(c.gasPriceGwei<1?4:2)+' gwei'):(c.priorityFeeMicroLamports!=null?(c.priorityFeeMicroLamports+' uL'):'');
+        var sec=bt[c.chain]||'~2s';
+        var cSlug=String(c.chain||'').toLowerCase().split(' ')[0];
+        var cUrl='/logo/chain/'+encodeURIComponent(cSlug==='bnb'?'bsc':cSlug);
+        h+='<div class="pf-grow"><div class="pf-gname"><span class="pf-ico sm"><em>'+String(c.chain||'?').slice(0,2)+'</em><img src="'+cUrl+'" alt="" loading="lazy" onerror="this.remove()"></span><b>'+c.chain+'</b></div><div class="pf-gmeta"><span class="mono muted">'+unit+'</span><span class="muted">'+sec+'</span><b class="mono pf-gcost">'+swap+'</b></div></div>';
       });
       h+='</div>';
       gs.innerHTML=h;
-    }).catch(function(){gs.innerHTML='<div class="pad muted">Could not load gas prices right now.</div>';});
+    }).catch(function(){gs.innerHTML='<div class="pf-in pad muted">Could not load gas prices right now.</div>';});
   }
 }
 hydrateExtras();
@@ -323,65 +357,161 @@ pub async fn notifications(State(app): State<App>, h: HeaderMap, Query(qm): Q) -
     }
 }
 
-/// The notification list for an overview: every warning with its action, then a pointer to the earning suggestions.
+/// The notification list for an overview: styled like the clean Swiss-grid notification popover.
 fn notifications_html(o: &Value, demo: bool) -> (usize, String) {
     let warns = o["warnings"].as_array().cloned().unwrap_or_default();
-    let mut html = String::from(STYLE);
+    let mut html = String::from(r#"<div class="nf-head"><b>Notifications</b><button type="button" data-nf-read="1">Mark all as read</button></div>"#);
     if warns.is_empty() {
         html.push_str(r#"<div class="empty">Nothing needs attention</div>"#);
     } else {
-        html.push_str(r#"<h3>Needs attention</h3>"#);
-        html.push_str(&warns.iter().map(|w| alert_html(w, demo)).collect::<String>());
+        html.push_str(r#"<div style="display:none">Needs attention</div>"#);
+        for w in &warns {
+            let sev = match s(w, "severity") { "danger" => "bad", "warning" => "warn", _ => "warn" };
+            let ico = if sev == "bad" {
+                r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>"#
+            } else {
+                r#"<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>"#
+            };
+            let (title, sub, href) = match s(w, "type") {
+                "lp_out_of_range" => (
+                    format!("<b>{}</b> is out of range", esc(s(w, "pair"))),
+                    format!("{} on {} · {} not earning fees", esc(&shown_dex(s(w, "dex"))), esc(s(w, "chain")), dollars(num(&w["valueUsd"]))),
+                    if demo { "/portfolio".to_string() } else { w["manageLink"].as_str().unwrap_or("/portfolio").to_string() },
+                ),
+                "aave_health" => (
+                    format!("<b>Aave on {}</b> health factor {:.2}", esc(s(w, "chain")), num(&w["healthFactor"])),
+                    format!("Below 1 the loan can be liquidated. {} borrowed.", dollars(num(&w["borrowedUsd"]))),
+                    "/portfolio".to_string(),
+                ),
+                _ => (format!("<b>{}</b>", esc(s(w, "message"))), String::new(), "/portfolio".to_string()),
+            };
+            html.push_str(&format!(
+                r#"<a class="nf-item" href="{}"><span class="nf-ico {sev}">{ico}</span><div class="nf-body">{title}<p>{sub}</p></div><span class="nf-meta"><span>Now</span><i class="nf-dot"></i></span></a>"#,
+                esc(&href)
+            ));
+        }
     }
     let earn = count(&o["opportunities"]);
     if earn > 0 {
-        html.push_str(&format!(r#"<h3>Earn more</h3><a class="opp" style="display:block;color:var(--text)" href="/portfolio">{earn} way{} to earn more on idle money</a>"#, if earn == 1 { "" } else { "s" }));
+        html.push_str(&format!(
+            r#"<a class="nf-item" href="/portfolio#earnmore"><span class="nf-ico ok"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg></span><div class="nf-body"><b>{earn} way{} to earn more</b><p>Idle stablecoins or higher yield vaults available.</p></div><span class="nf-meta"><i class="nf-dot"></i></span></a>"#,
+            if earn == 1 { "" } else { "s" }
+        ));
     }
+    html.push_str(r#"<a class="nf-foot" href="/portfolio">View portfolio</a>"#);
     (warns.len(), html)
 }
 
 /// `/portfolio/demo`: a made-up wallet, so the page can be seen without connecting anything.
 pub async fn demo() -> Response {
     let mut pg = Page::new("Portfolio sample", "portfolio", None);
+    pg.canonical = Some("/portfolio/demo");
     pg.tools.push("wallet_overview");
     ok(pg.render(&render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true)), "public, max-age=300")
 }
 
 pub(super) const STYLE: &str = r#"<style>
-.pfbar{display:flex!important;flex-direction:row!important;align-items:center!important;justify-content:space-between;gap:12px;flex-wrap:nowrap;text-align:left!important}.pfbar>div{text-align:left!important}.pfbar h1{margin:0}
-.pfhero{padding:16px 4px 8px}.pfhero .big{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
-.pfhero p{margin:8px 0 0;color:var(--soft);max-width:760px}
-.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:24px 0 8px}.pfh h2{margin:0;font-size:17px}
+.pfbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0 12px}
+.pfbar h1{margin:0;font-size:26px;letter-spacing:-.02em}
+.pfbar .pfsub{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px;margin-top:3px}
+.pfbar .pfacts{display:flex;flex-wrap:wrap;gap:8px}
+.btn.orange{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}.btn.orange:hover{opacity:.92;color:#fff;border-color:var(--accent)}
+.pf-live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:12.5px;font-weight:500}.pf-live i{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
+.pf-tray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:14px 0}
+.pf-trayhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 8px}
+.pf-trayhead h2{margin:0;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.pf-trayhead .sub{font-size:13px;color:var(--mute);font-weight:400}
+.pf-trayfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 6px;font-size:12.5px;color:var(--mute)}
+.pf-in{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.pf-nwgrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+.pf-nwleft{padding:20px 22px;border-right:1px dashed var(--line)}
+.pf-nwright{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+.pf-big{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:48px;font-weight:700;letter-spacing:-.035em;line-height:1.05;font-variant-numeric:tabular-nums}
+.pf-big .cents{color:var(--mute);font-weight:600;letter-spacing:-.02em}
+.pf-big2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:30px;font-weight:700;letter-spacing:-.025em;margin:4px 0 12px;font-variant-numeric:tabular-nums}
+.pf-lbl{font-size:12.5px;font-weight:500;color:var(--mute);margin:0 0 8px}
+.pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:13px;font-weight:600;margin-top:10px;font-variant-numeric:tabular-nums}
+.pf-delta.up{background:var(--green-soft);color:var(--green)}.pf-delta.dn{background:var(--red-soft);color:var(--red)}.pf-delta.flat{background:var(--card2);color:var(--mute)}
+.pf-mgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px dashed var(--line);margin-top:20px}
+.pf-mcell{padding:12px 14px 4px 0;border-bottom:1px dashed var(--line)}
+.pf-mcell:nth-child(odd){padding-right:16px;border-right:1px dashed var(--line)}
+.pf-mcell:nth-child(even){padding-left:16px}
+.pf-mcell:nth-last-child(-n+2){border-bottom:0;padding-bottom:0}
+.pf-mcell .mk{font-size:12.5px;color:var(--mute);white-space:nowrap}
+.pf-mcell .mv{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:19px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
+.pf-seg{display:flex;gap:3px;height:10px;border-radius:5px;overflow:hidden;margin:8px 0 12px;background:var(--card2)}
+.pf-seg span{display:block;height:100%;border-radius:3px;min-width:3px}
+.seg-wal{background:var(--text)}.seg-defi{background:var(--accent)}.seg-low{background:var(--mute)}
+.pf-crows{display:flex;flex-direction:column;gap:7px;font-size:13px}
+.pf-crow{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px}
+.pf-crow b{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}
+.sq{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:6px;vertical-align:-1px}
+.sq.wal{background:var(--text)}.sq.defi{background:var(--accent)}.sq.red{background:var(--red)}.sq.amb{background:var(--amber)}.sq.gry{background:var(--mute)}
+.pf-alloc{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));border-top:1px solid var(--line)}
+.pf-aslice{padding:12px 14px;border-right:1px dashed var(--line);border-bottom:1px dashed var(--line)}
+.pf-aslice .nm{font-size:12.5px;color:var(--soft);display:flex;align-items:center;gap:6px}
+.pf-aslice .nums{display:flex;align-items:baseline;justify-content:space-between;margin-top:6px;font-family:"JetBrains Mono",ui-monospace,monospace}
+.pf-aslice .nums b{font-size:16px}.pf-aslice .nums span{font-size:12px;color:var(--mute)}
+.pf-htool{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.pf-htool input{height:34px;flex:1 1 180px;max-width:260px}.pf-htool select{height:34px}
+.pf-dust{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--soft);cursor:pointer;margin-left:auto}
+.pf-htbl{width:100%;border-collapse:collapse;font-size:13.5px}
+.pf-htbl th{font-size:11.5px;color:var(--mute);font-weight:500;padding:9px 14px;border-bottom:1px solid var(--line);background:transparent;text-transform:none;letter-spacing:0}
+.pf-htbl td{padding:11px 14px;border-bottom:1px dashed var(--line)}
+.pf-htbl tr:last-child td{border-bottom:0}
+.pf-barmini{display:inline-flex;align-items:center;gap:8px;min-width:96px}
+.pf-barmini i{display:block;width:54px;height:6px;border-radius:3px;background:var(--card2);overflow:hidden;position:relative}
+.pf-barmini b{display:block;height:100%;background:var(--soft);border-radius:3px}
+.pf-ico{position:relative;width:30px;height:30px;border-radius:50%;background:var(--card2);border:1px solid var(--line2);display:inline-grid;place-items:center;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11px;font-weight:700;color:var(--text);flex:none}
+.pf-ico em{font-style:normal}
+.pf-ico>img:not(.pf-chb){position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
+.pf-ico .pf-chb{position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card);object-fit:cover}
+.pf-ico.sm{width:24px;height:24px;font-size:10px}.pf-ico.sm .pf-chb{width:12px;height:12px}
+.pf-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
+.pf-posrow{display:grid;grid-template-columns:minmax(150px,.9fr) minmax(180px,1.5fr) auto;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px dashed var(--line)}
+.pf-posrow:last-child{border-bottom:0}
+.pf-apy{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--green-soft);color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;font-weight:600;margin-top:4px}
+.pf-aptop{padding:16px 16px 12px;border-bottom:1px solid var(--line)}
+.pf-apcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12.5px;color:var(--mute)}
+.pf-apcols b{display:block;color:var(--text);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px;margin-top:2px}
+.pf-aprow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px dashed var(--line)}
+.pf-aprow:last-child{border-bottom:0}
+.pf-apleft{display:flex;align-items:center;gap:10px;min-width:0}
+.pf-aptit{font-size:13.5px}.pf-apsub{font-size:12px;color:var(--mute);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pf-apright{display:flex;align-items:center;gap:10px;flex:none}
+.pf-ghead{display:flex;justify-content:space-between;align-items:flex-end;padding:16px 16px 6px}
+.pf-gbig{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:32px;font-weight:700;line-height:1.1}.pf-gbig span{font-size:14px;color:var(--mute);font-weight:400}
+.pf-gright{text-align:right;font-size:12px;color:var(--mute);font-family:"JetBrains Mono",ui-monospace,monospace}
+.gaschart{display:flex;align-items:flex-end;gap:3px;height:54px;padding:8px 16px 14px;border-bottom:1px dashed var(--line)}
+.gaschart span{flex:1;background:var(--line2);border-radius:3px 3px 0 0;min-height:6px}
+.pf-grow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px dashed var(--line);font-size:13.5px}
+.pf-grow:last-child{border-bottom:0}
+.pf-gname{display:flex;align-items:center;gap:10px}
+.pf-gmeta{display:flex;align-items:center;gap:14px;font-size:12.5px}
+.pf-gcost{color:var(--accent);min-width:58px;text-align:right}
+.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:16px}
 .alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 16px;margin:8px 0}
-.alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--gold)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
+.alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--amber)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
 .alert .t,.opp .t{min-width:0}.alert .t b,.opp .t b{color:var(--text);font-weight:600}.alert .t div,.opp .t div{color:var(--mute);font-size:13px;margin-top:2px}.opp .t p{margin:0;color:var(--soft);font-size:14px;line-height:1.45}
 .alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;margin-bottom:8px;text-align:right}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
 .prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}
-.prow .b{color:var(--mute);font-size:12.5px;min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:12.5px;color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--gold)}
-@media (max-width:640px){.rows{border-radius:0;border-left:0;border-right:0;margin-left:-6px;margin-right:-6px}}
-.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
+.prow .b{color:var(--mute);font-size:12.5px;min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:12.5px;color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
+.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
 .lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:12.5px;margin-left:8px}
-.lp .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}.lp .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.lp .c{text-align:right;font-size:12.5px;color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--gold)}
-.rng{grid-column:1/-1;margin-top:8px}.rng .track{position:relative;height:6px;border-radius:3px;background:var(--line2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:3px;background:rgba(79,209,165,.4)}
-.rng{max-width:560px}.rng.out .fill{background:rgba(124,155,255,.28)}
-.rng i{position:absolute;top:-4px;width:3px;height:14px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--gold)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:8px;font-family:"JetBrains Mono",ui-monospace,monospace}.rng .lbl b{color:var(--text);font-weight:500}
-.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:13px;color:var(--soft);margin-top:8px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
-details.more>summary{cursor:pointer;color:var(--blue);padding:8px 2px;list-style:none}details.more>summary::-webkit-details-marker{display:none}
-.sample{background:var(--card2);border:1px solid var(--line2);border-radius:12px;padding:12px 16px;margin:12px 0;color:var(--soft);font-size:13.5px}
-.pfgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:14px 0}
-.pfcard{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
-.pfcard h2{margin:0 0 10px;font-size:16px;display:flex;align-items:center;justify-content:space-between;gap:8px}
-.pfmeta{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12.5px;color:var(--mute);margin:6px 0 10px;font-family:"JetBrains Mono",ui-monospace,monospace}
-.pfmeta b{color:var(--text)}
-.badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;text-transform:uppercase;margin-left:6px}
-.badge.bad{background:rgba(255,107,107,.18);color:var(--red)}.badge.warn{background:rgba(246,196,83,.18);color:var(--gold)}.badge.ok{background:rgba(79,209,165,.18);color:var(--green)}
-.hfbar{height:6px;border-radius:3px;background:var(--line2);overflow:hidden;margin-top:6px}.hfbar i{display:block;height:100%;border-radius:3px;background:var(--green)}.hfbar.warn i{background:var(--gold)}.hfbar.bad i{background:var(--red)}
-.gaschart{display:flex;align-items:flex-end;gap:3px;height:44px;padding:6px 0}.gaschart span{flex:1;background:var(--blue);border-radius:2px 2px 0 0;min-height:4px;opacity:.85}
-@media (max-width:860px){.pfgrid{grid-template-columns:1fr}}
-@media (max-width:640px){.pfhero .big{font-size:38px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px;border-radius:0;border-left-width:3px;border-right:0;margin-left:-6px;margin-right:-6px;padding:12px 12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left;margin-bottom:8px}.pfbar .btn{min-height:36px}}
+.lp .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}.lp .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.lp .c{text-align:right;font-size:12.5px;color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
+.rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,rgba(46,196,138,.45) 4px,rgba(46,196,138,.45) 8px)}
+.rng.out .fill{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,rgba(224,154,36,.4) 4px,rgba(224,154,36,.4) 8px)}
+.rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:7px;font-family:"JetBrains Mono",ui-monospace,monospace}.rng .lbl b{color:var(--text);font-weight:600}
+.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:12.5px;color:var(--soft);margin-top:6px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600}
+.badge.bad{background:var(--red-soft);color:var(--red)}.badge.warn{background:var(--amber-soft);color:var(--amber)}.badge.ok{background:var(--card2);color:var(--soft)}
+.hfbar{height:8px;border-radius:4px;background:var(--card2);overflow:hidden;margin:6px 0}.hfbar i{display:block;height:100%;border-radius:4px;background:var(--green)}.hfbar.warn i{background:var(--amber)}.hfbar.bad i{background:var(--red)}
+.sample{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:13px;display:flex;justify-content:space-between;align-items:center}
+@media (max-width:900px){.pf-nwgrid,.pf-2col{grid-template-columns:1fr}.pf-nwleft{border-right:0;border-bottom:1px dashed var(--line)}.pf-posrow{grid-template-columns:1fr}}
+@media (max-width:640px){.pf-big{font-size:34px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left}}
 </style>"#;
 
 /// One warning from `wallet_overview`, said in plain words with its action.
@@ -404,93 +534,156 @@ fn alert_html(w: &Value, demo: bool) -> String {
     format!(r#"<div class="alert {sev}"><div class="t">{title}{}</div>{btn}</div>"#, if sub.is_empty() { String::new() } else { format!("<div>{sub}</div>") })
 }
 
+/// Shared compressed token icon (`/logo/token/{chain}/{address}`) + optional corner chain icon (`/logo/chain/{chain}`),
+/// with crisp 2-letter monogram fallback if no logo exists.
+fn token_ico(chain_id: i64, chain_name: &str, addr: &str, sym: &str, small: bool) -> String {
+    let mono: String = sym.chars().take(2).collect();
+    let cls = if small { "pf-ico sm" } else { "pf-ico" };
+    let tok_img = if !addr.is_empty() && addr != "native" && chain_id > 0 {
+        format!(r#"<img src="{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::logos::token_logo_path(chain_id, addr)))
+    } else if !chain_name.is_empty() && (addr == "native" || addr.is_empty()) {
+        format!(r#"<img src="{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::logos::chain_logo_path(chain_name)))
+    } else {
+        String::new()
+    };
+    let ch_badge = if !chain_name.is_empty() && !addr.is_empty() && addr != "native" {
+        format!(r#"<img class="pf-chb" src="{}" alt="" width="14" height="14" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::logos::chain_logo_path(chain_name)))
+    } else {
+        String::new()
+    };
+    format!(r#"<span class="{cls}"><em>{}</em>{tok_img}{ch_badge}</span>"#, esc(&mono))
+}
+
+fn chain_ico(chain_name: &str, small: bool) -> String {
+    let mono: String = chain_name.chars().take(2).collect();
+    let cls = if small { "pf-ico sm" } else { "pf-ico" };
+    let img = if !chain_name.is_empty() {
+        format!(r#"<img src="{}" alt="" width="22" height="22" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::logos::chain_logo_path(chain_name)))
+    } else {
+        String::new()
+    };
+    format!(r#"<span class="{cls}"><em>{}</em>{img}</span>"#, esc(&mono))
+}
+
+/// Format `$109,280.96` with muted `.96` fractional cents like the Swiss-grid portfolio hero.
+fn hero_dollars(x: f64) -> String {
+    let sign = if x < 0.0 { "-" } else { "" };
+    let abs = x.abs();
+    let whole = abs.floor() as u64;
+    let cents = ((abs - abs.floor()) * 100.0).round() as u64;
+    let (whole, cents) = if cents >= 100 { (whole + 1, 0) } else { (whole, cents) };
+    format!(r#"{sign}${}<span class="cents">.{cents:02}</span>"#, thousands(whole))
+}
+
 /// The whole wallet page. `demo` renders a sample: its buttons lead back to the entry page and nothing is built.
 fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     let b = &o["breakdown"];
     let mut body = String::from(STYLE);
-    body.push_str(r#"<h1 class="sr">Portfolio</h1>"#);
     if demo {
-        body.push_str(r#"<div class="sample">Sample data. <a href="/portfolio?change=1">Use your wallet</a></div>"#);
+        body.push_str(r#"<div class="sample"><span>Sample data</span><a class="btn" href="/portfolio?change=1">Use your wallet</a></div>"#);
     }
 
-
     let net_worth = num(&o["netWorthUsd"]);
+    let chg_usd = num(&o["change24hUsd"]);
     let chg_pct = num(&o["change24hPct"]);
     let blended_apy = num(&o["blendedApyPct"]);
+    let wal_usd = num(&b["walletUsd"]);
+    let proto_usd = num(&b["protocolsUsd"]);
+    let lp_usd = num(&b["liquidityPoolsUsd"]);
+    let defi_usd = proto_usd + lp_usd;
+    let debt_usd = num(&b["debtUsd"]);
     let collect = num(&b["uncollectedFeesUsd"]) + num(&b["stakingRewardsUsd"]);
-    let mut cells = vec![("In protocols", dollars(num(&b["protocolsUsd"]))), ("Liquidity pools", dollars(num(&b["liquidityPoolsUsd"]))), ("In the wallet", dollars(num(&b["walletUsd"])))];
+    let toks = o["holdings"]["walletTokens"].as_array().cloned().unwrap_or_default();
+    let lps = o["holdings"]["liquidityPools"].as_array().cloned().unwrap_or_default();
+    let protos = o["holdings"]["protocols"].as_array().cloned().unwrap_or_default();
+
+    let mut net_set: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for t in &toks {
+        let c = s(t, "chain");
+        if !c.is_empty() { net_set.insert(c.to_string()); }
+    }
+    for p in &lps {
+        let c = s(p, "chain");
+        if !c.is_empty() { net_set.insert(c.to_string()); }
+    }
+
+    // Top bar (Screenshot 1 header)
+    let short_w = if wallet.len() > 12 { format!("{}...{}", &wallet[..6], &wallet[wallet.len() - 4..]) } else { wallet.to_string() };
+    body.push_str(&format!(
+        r#"<div class="pfbar"><div><h1>Portfolio</h1><div class="pfsub"><span class="mono">{}</span><span>{} network{}</span><span class="pf-live"><i></i>Live</span></div></div><div class="pfacts"><a class="btn" href="/swap/bridge">Bridge</a><a class="btn" href="/pools">Add LP</a><a class="btn" href="/ask">Ask BTB</a><a class="btn orange" href="/swap">Swap</a></div></div>"#,
+        esc(&short_w),
+        net_set.len().max(1),
+        if net_set.len() == 1 { "" } else { "s" }
+    ));
+
+    // Card 1: Net worth & Composition (Screenshot 1)
+    let delta_cls = if chg_pct > 0.01 { "up" } else if chg_pct < -0.01 { "dn" } else { "flat" };
+    let delta_arrow = if chg_pct > 0.01 { "&#8599;" } else if chg_pct < -0.01 { "&#8600;" } else { "" };
+    let gross = (wal_usd + defi_usd + debt_usd).max(0.01);
+    let w_pct = (wal_usd / gross * 100.0).clamp(0.0, 100.0);
+    let d_pct = (defi_usd / gross * 100.0).clamp(0.0, 100.0);
+    let b_pct = (debt_usd / gross * 100.0).clamp(0.0, 100.0);
+
+    let mut cells = vec![("In protocols", dollars(proto_usd)), ("Liquidity pools", dollars(lp_usd)), ("In the wallet", dollars(wal_usd))];
     if collect >= 0.01 {
         cells.push(("To collect", dollars(collect)));
     }
-    if num(&b["debtUsd"]) > 0.0 {
-        cells.push(("Debt", dollars(num(&b["debtUsd"]))));
+    if debt_usd > 0.0 {
+        cells.push(("Debt", dollars(debt_usd)));
     }
-    body.push_str(&format!(r#"<div class="strip">{}</div>"#, cells.iter().map(|(k, v)| format!(r#"<div><div class="k">{k}</div><div class="v">{v}</div></div>"#)).collect::<String>()));
+    let strip_html: String = cells.iter().map(|(k, v)| format!(r#"<div class="pf-mcell"><div class="mk">{k}</div><div class="mv">{v}</div></div>"#)).collect();
 
-    // Four-card overview grid: Net worth, DeFi positions summary, Approvals, Gas.
     let moved_html = if o["movedMostToday"].is_object() {
         let m = &o["movedMostToday"];
-        format!(r#"<span>Moved most today: <b>{} ({:+.2}%)</b></span>"#, esc(s(m, "symbol")), num(&m["change24hPct"]))
+        let mp = num(&m["change24hPct"]);
+        let mc = if mp >= 0.0 { "var(--green)" } else { "var(--red)" };
+        let sym_m = s(m, "symbol");
+        let ch_m = s(m, "chain");
+        let ico_m = toks
+            .iter()
+            .find(|t| s(t, "symbol").eq_ignore_ascii_case(sym_m))
+            .map(|t| token_ico(t["chainId"].as_i64().unwrap_or(0), s(t, "chain"), s(t, "address"), sym_m, true))
+            .unwrap_or_else(|| chain_ico(ch_m, true));
+        format!(
+            r#"<div style="border-top:1px dashed var(--line);padding-top:12px"><div class="pf-lbl">Moved most today</div><div class="pf-crow">{ico_m}<b>{}</b><span style="color:{mc};font-weight:600;font-variant-numeric:tabular-nums">{:+.2}%</span><span class="muted" style="font-variant-numeric:tabular-nums">{}</span></div></div>"#,
+            esc(sym_m),
+            mp,
+            dollars(num(&m["usd"])),
+        )
     } else {
         String::new()
     };
-    let card_net = format!(
-        r#"<div class="pfcard"><h2><span>Net worth</span><span style="font-family:'JetBrains Mono',monospace">{}</span></h2><div class="pfmeta"><span>24h: <b>{:+.2}%</b></span><span>Blended APY: <b>{:.2}%</b></span>{moved_html}</div><div class="pfmeta"><span>Wallet: <b>{:.1}%</b></span><span>DeFi: <b>{:.1}%</b></span><span>Borrowed: <b>{:.1}%</b></span></div></div>"#,
-        dollars(net_worth),
-        chg_pct,
-        blended_apy,
-        num(&b["walletSharePct"]),
-        num(&b["defiSharePct"]),
-        num(&b["borrowedSharePct"]),
-    );
 
-    // Card 2: DeFi positions (Aave health bar, staking, Pendle, LPs summary).
-    let mut defi_rows = String::new();
-    for g in o["holdings"]["protocols"].as_array().into_iter().flatten() {
-        let proto = s(g, "protocol");
-        for p in g["positions"].as_array().into_iter().flatten() {
-            if let Some(hf) = p["healthFactor"].as_f64() {
-                let pct = ((hf / 3.0) * 100.0).clamp(8.0, 100.0);
-                let cls = if hf < 1.25 { " bad" } else if hf < 1.6 { " warn" } else { "" };
-                let drop = p["liquidationDropPct"].as_f64().map(|d| format!(" · {:.1}% buffer", d)).unwrap_or_default();
-                defi_rows.push_str(&format!(
-                    r#"<div class="prow"><div class="a">{} ({})</div><div class="v">HF {:.2}</div><div class="b">Supplied {} · Borrowed {}{drop}<div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div></div><div class="c">{}</div></div>"#,
-                    esc(proto), esc(s(p, "chain")), hf, dollars(num(&p["suppliedUsd"])), dollars(num(&p["borrowedUsd"])),
-                    p["apyPct"].as_f64().map(|a| format!("{a:.2}% APY")).unwrap_or_default()
-                ));
-            } else if let Some(mat) = p["maturity"].as_str() {
-                defi_rows.push_str(&prow(
-                    &format!("{proto} {}", s(p, "symbol")),
-                    &format!("Maturity {mat}"),
-                    &dollars(num(&p["usd"])),
-                    &p["apyPct"].as_f64().map(|a| format!("{a:.2}% APY")).unwrap_or_else(|| "Pendle".into()),
-                ));
-            }
-        }
-    }
-    if defi_rows.is_empty() {
-        defi_rows = format!(
-            r#"<div class="pad muted">{} liquidity position{}, {} protocol group{}.</div>"#,
-            count(&o["holdings"]["liquidityPools"]),
-            if count(&o["holdings"]["liquidityPools"]) == 1 { "" } else { "s" },
-            count(&o["holdings"]["protocols"]),
-            if count(&o["holdings"]["protocols"]) == 1 { "" } else { "s" },
-        );
-    } else {
-        defi_rows = format!(r#"<div class="rows">{defi_rows}</div>"#);
-    }
-    let card_defi = format!(r#"<div class="pfcard"><h2><span>DeFi positions</span><span class="muted" style="font-size:12.5px">Blended {:.2}% APY</span></h2>{defi_rows}</div>"#, blended_apy);
-    let card_approvals = if demo {
-        r#"<div class="pfcard"><h2><span>Approvals</span><span class="muted" style="font-size:12.5px">Sample</span></h2><div class="pfmeta"><span>High: <b>$0.00</b></span><span>Medium: <b>$1.54</b></span><span>Low: <b>$0.00</b></span></div><div class="pad muted">Connect your wallet to scan live ERC-20 approvals across all chains.</div></div>"#.to_string()
-    } else {
-        r#"<div class="pfcard"><h2><span>Approvals</span><span class="muted" style="font-size:12.5px">All chains</span></h2><div id="pf-approvals" class="pad muted">Scanning ERC-20 approvals...</div></div>"#.to_string()
-    };
-    let card_gas = if demo {
-        r#"<div class="pfcard"><h2><span>Gas</span><span class="muted" style="font-size:12.5px">EVM + Solana</span></h2><div class="pad muted">Live swap costs and 24-block Ethereum base fee chart load on live wallet pages.</div></div>"#.to_string()
-    } else {
-        r#"<div class="pfcard"><h2><span>Gas</span><span class="muted" style="font-size:12.5px">EVM + Solana</span></h2><div id="pf-gas" class="pad muted">Loading live gas prices...</div></div>"#.to_string()
-    };
-    body.push_str(&format!(r#"<div class="pfgrid">{card_net}{card_defi}{card_approvals}{card_gas}</div>"#));
+    body.push_str(&format!(
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Net worth</h2><span class="muted" style="font-size:12.5px">Blended <b style="color:var(--text)">{blended_apy:.1}% APY</b></span></div>
+<div class="pf-in pf-nwgrid">
+  <div class="pf-nwleft">
+    <div class="pf-big">{}</div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="pf-delta {delta_cls}">{delta_arrow} {:+.2}%</span><span class="muted" style="font-size:13px;font-variant-numeric:tabular-nums">{} past 24h</span></div>
+    <div class="pf-mgrid">{strip_html}</div>
+  </div>
+  <div class="pf-nwright">
+    <div>
+      <div class="pf-lbl">Composition</div>
+      <div class="pf-seg"><span class="seg-wal" style="width:{w_pct:.1}%"></span><span class="seg-defi" style="width:{d_pct:.1}%"></span>{}</div>
+      <div class="pf-crows">
+        <div class="pf-crow"><span class="sq wal"></span><span>In wallets</span><b>{}</b><span class="muted">{w_pct:.0}%</span></div>
+        <div class="pf-crow"><span class="sq defi"></span><span>In DeFi</span><b>{}</b><span class="muted">{d_pct:.0}%</span></div>
+        {}
+      </div>
+    </div>
+    {moved_html}
+  </div>
+</div>
+<div class="pf-trayfoot"><span>Live on-chain prices &middot; BTB</span><span>Wallets + DeFi &minus; debt</span></div></div>"#,
+        hero_dollars(net_worth),
+        chg_pct,
+        dollars(chg_usd),
+        if debt_usd > 0.0 { format!(r#"<span class="hatch-red" style="width:{b_pct:.1}%"></span>"#) } else { String::new() },
+        dollars(wal_usd),
+        dollars(defi_usd),
+        if debt_usd > 0.0 { format!(r#"<div class="pf-crow"><span class="sq red"></span><span>Borrowed</span><b style="color:var(--red)">-{}</b><span class="muted">{b_pct:.0}%</span></div>"#, dollars(debt_usd)) } else { String::new() },
+    ));
 
     // Where idle money could earn more, with the action one tap away.
     let opps = o["opportunities"].as_array().cloned().unwrap_or_default();
@@ -498,46 +691,156 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         body.push_str(r#"<div class="pfh" id="earnmore"><h2>Could earn more</h2></div>"#);
         for p in opps.iter().take(8) {
             let go = if demo { Some("/portfolio".to_string()) } else { do_link(wallet, &p["act"]) };
-            let btn = go.map(|l| format!(r#"<a class="btn go" href="{}">Do this</a>"#, esc(&l))).unwrap_or_default();
+            let btn = go.map(|l| format!(r#"<a class="btn orange" href="{}">Do this</a>"#, esc(&l))).unwrap_or_default();
             let more = if count(&p["act"]) > 1 { " Then a second step follows." } else { "" };
             let gain = p["extraPerYearUsd"].as_f64().map(|x| format!(r#"<div class="gain">+{}/yr</div>"#, dollars(x))).unwrap_or_default();
             body.push_str(&format!(r#"<div class="opp"><div class="t"><p>{}{more}</p></div><div>{gain}{btn}</div></div>"#, esc(s(p, "message"))));
         }
     }
 
-    // Liquidity positions.
-    let lps = o["holdings"]["liquidityPools"].as_array().cloned().unwrap_or_default();
-    body.push_str(r#"<div class="pfh" id="lps"><h2>Liquidity positions</h2><a class="btn go" href="/pools">Add liquidity</a></div>"#);
-    if lps.is_empty() {
-        body.push_str(r#"<div class="pad muted">No liquidity positions</div>"#);
-    } else {
-        let rows: String = lps.iter().map(|p| lp_card(p, !demo)).collect();
-        body.push_str(&format!(r#"<div class="rows">{rows}</div>"#));
+    // Card 2: Assets — Allocation bar + Holdings table with Search/Network/Hide dust (Screenshots 2 & 3)
+    let alloc_total = (defi_usd + wal_usd).max(0.01);
+    let mut slices: Vec<(String, f64, &str)> = Vec::new();
+    if defi_usd > 0.0 {
+        slices.push(("DeFi positions".into(), defi_usd, "var(--accent)"));
+    }
+    let shades = ["var(--text)", "var(--soft)", "var(--mute)", "var(--line2)"];
+    let mut top_sum = defi_usd;
+    for (i, t) in toks.iter().take(4).enumerate() {
+        let u = num(&t["usd"]);
+        if u > 0.0 {
+            slices.push((s(t, "symbol").to_string(), u, shades[i % shades.len()]));
+            top_sum += u;
+        }
+    }
+    if alloc_total - top_sum > 0.5 {
+        slices.push(("Everything else".into(), (alloc_total - top_sum).max(0.0), "var(--line)"));
+    }
+    if !slices.is_empty() {
+        let bar_segs: String = slices.iter().map(|(_, u, col)| format!(r#"<span style="width:{:.1}%;background:{col}"></span>"#, (u / alloc_total * 100.0).max(1.5))).collect();
+        let legend: String = slices.iter().map(|(nm, u, col)| {
+            format!(r#"<div class="pf-aslice"><div class="nm"><span class="sq" style="background:{col}"></span>{}</div><div class="nums"><b>{:.1}%</b><span>{}</span></div></div>"#, esc(nm), u / alloc_total * 100.0, dollars(*u))
+        }).collect();
+        body.push_str(&format!(
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Allocation <span class="sub">{} slices &middot; {}</span></h2></div><div class="pf-in"><div style="padding:14px 16px"><div class="pf-seg" style="height:12px;margin:0">{bar_segs}</div></div><div class="pf-alloc">{legend}</div></div></div>"#,
+            slices.len(),
+            dollars(alloc_total),
+        ));
     }
 
-    // Protocol positions.
-    let rows: String = o["holdings"]["protocols"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+    if !toks.is_empty() {
+        let tok_total: f64 = toks.iter().map(|t| num(&t["usd"])).sum::<f64>().max(0.01);
+        let opts: String = net_set.iter().map(|c| format!(r#"<option value="{}">{}</option>"#, esc(&c.to_lowercase()), esc(c))).collect();
+        let mut hrows = String::new();
+        for t in &toks {
+            let sym = s(t, "symbol");
+            let ch = s(t, "chain");
+            let usd_v = num(&t["usd"]);
+            let share = (usd_v / tok_total * 100.0).clamp(0.0, 100.0);
+            let px = t["priceUsd"].as_f64().map(dollars).unwrap_or_else(|| "n/a".into());
+            let chg_cell = match t["change24hPct"].as_f64() {
+                Some(c) if c > 0.01 => format!(r#"<span style="color:var(--green)">&#8599; +{c:.1}%</span>"#),
+                Some(c) if c < -0.01 => format!(r#"<span style="color:var(--red)">&#8600; {c:.1}%</span>"#),
+                Some(_) => r#"<span class="muted">0.0%</span>"#.into(),
+                None => r#"<span class="muted">-</span>"#.into(),
+            };
+            let cid = t["chainId"].as_i64().unwrap_or(0);
+            let addr = s(t, "address");
+            let ico = token_ico(cid, ch, addr, sym, false);
+            hrows.push_str(&format!(
+                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:12px">{}</div></div></div></td><td class="n">{px}</td><td class="n">{chg_cell}</td><td class="n">{} {}</td><td class="n"><span class="pf-barmini"><i><b style="width:{share:.0}%"></b></i><span class="muted">{share:.0}%</span></span></td><td class="n"><b>{}</b></td></tr>"#,
+                esc(&sym.to_lowercase()),
+                esc(&ch.to_lowercase()),
+                esc(&ch.to_lowercase()),
+                esc(sym),
+                esc(ch),
+                esc(&amount(s(t, "amount"))),
+                esc(sym),
+                dollars(usd_v),
+            ));
+        }
+        body.push_str(&format!(
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} tokens across {} networks</span></h2><span class="muted" style="font-size:12.5px">In the wallet</span></div>
+<div class="pf-in"><div class="pf-htool"><input id="pf-hq" type="search" aria-label="Search tokens" placeholder="Search tokens"><select id="pf-hnet" aria-label="Filter by network"><option value="all">All networks</option>{opts}</select><label class="pf-dust"><input id="pf-hdust" type="checkbox"> Hide dust</label></div>
+<div class="scroll"><table class="pf-htbl"><thead><tr><th>Asset</th><th class="n">Price</th><th class="n">24h</th><th class="n">Balance</th><th class="n">Of tokens</th><th class="n">Value</th></tr></thead><tbody>{hrows}</tbody></table></div></div></div>"#,
+            toks.len(),
+            net_set.len().max(1),
+        ));
+    }
+
+    // Card 3: Yield & risk — DeFi positions (Screenshot 4)
+    let mut defi_rows = String::new();
+    for g in &protos {
+        let proto = s(g, "protocol");
+        for p in g["positions"].as_array().into_iter().flatten() {
+            if let Some(hf) = p["healthFactor"].as_f64() {
+                let pct = ((hf / 3.0) * 100.0).clamp(10.0, 100.0);
+                let cls = if hf < 1.25 { " bad" } else if hf < 1.6 { " warn" } else { "" };
+                let drop = p["liquidationDropPct"].as_f64().map(|d| format!("Buffer {d:.1}% &middot; safe above 1.5")).unwrap_or_else(|| "Safe above 1.5".into());
+                let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
+                defi_rows.push_str(&format!(
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px">{}<div><b>{}</b><div class="muted" style="font-size:12px">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="muted">Health factor</span><b class="mono" style="color:var(--green)">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:12px">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:700">{}</div>{apy_pill}</div></div>"#,
+                    chain_ico(s(p, "chain"), false),
+                    esc(proto),
+                    esc(s(p, "chain")),
+                    dollars(num(&p["suppliedUsd"]) - num(&p["borrowedUsd"])),
+                ));
+            } else if let Some(mat) = p["maturity"].as_str() {
+                let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
+                defi_rows.push_str(&format!(
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px"><span class="pf-ico">PE</span><div><b>{proto}</b><div class="muted" style="font-size:12px">{} &middot; Fixed yield</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="muted">Matures {mat}</span></div><div class="hfbar"><i class="hatch-gray" style="width:45%"></i></div><div class="muted" style="font-size:12px">{}</div></div><div style="text-align:right"><div class="mono" style="font-weight:700">{}</div>{apy_pill}</div></div>"#,
+                    esc(s(p, "chain")),
+                    esc(s(p, "symbol")),
+                    dollars(num(&p["usd"])),
+                ));
+            }
+        }
+    }
+
+    // Liquidity positions inside Yield & risk tray.
+    body.push_str(&format!(
+        r#"<div class="pf-tray" id="lps"><div class="pf-trayhead"><h2>Liquidity positions <span class="sub">{} open &middot; {} at work</span></h2><a class="btn orange" href="/pools">Add liquidity</a></div><div class="pf-in">{defi_rows}{}"#,
+        lps.len(),
+        dollars(defi_usd),
+        if lps.is_empty() {
+            r#"<div class="pad muted">No liquidity positions</div>"#.to_string()
+        } else {
+            lps.iter().map(|p| lp_card(p, !demo)).collect::<String>()
+        },
+    ));
+    body.push_str(&format!(r#"</div><div class="pf-trayfoot"><span>Blended <b style="color:var(--text)">{blended_apy:.1}% APY</b></span><a href="/pools">All pools</a></div></div>"#));
+
+    // Protocol positions summary
+    let proto_rows: String = protos
         .iter()
         .filter(|p| num(&p["usd"]) >= 1.0)
         .take(40)
         .map(|p| prow(s(p, "protocol"), s(p, "category"), &money_cell(&p["usd"]), &format!("{} position{}", count(&p["positions"]), if count(&p["positions"]) == 1 { "" } else { "s" })))
         .collect();
-    if !rows.is_empty() {
-        body.push_str(&format!(r#"<div class="pfh"><h2>In protocols</h2></div><div class="rows">{rows}</div>"#));
+    if !proto_rows.is_empty() {
+        body.push_str(&format!(r#"<div class="pf-tray"><div class="pf-trayhead"><h2>In protocols</h2></div><div class="pf-in">{proto_rows}</div></div>"#));
     }
 
-    // Tokens in the wallet.
-    let toks = o["holdings"]["walletTokens"].as_array().cloned().unwrap_or_default();
-    if !toks.is_empty() {
-        let rows: String = toks.iter().map(|t| prow(s(t, "symbol"), s(t, "chain"), &money_cell(&t["usd"]), &esc(&amount(s(t, "amount"))))).collect();
-        body.push_str(&format!(r#"<div class="pfh"><h2>In the wallet</h2></div><div class="rows">{rows}</div>"#));
-    }
+    // Cards 4 & 5: Approvals & Gas side-by-side (Screenshots 5 & 6)
+    let card_approvals = if demo {
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Approvals <span class="sub">Sample</span></h2></div><div class="pf-in"><div class="pf-aptop"><div class="k">Exposed to flagged spenders</div><div class="pf-big2">$1.54</div><div class="pf-seg"><span class="hatch-amber" style="width:100%"></span></div><div class="pf-apcols"><div><span class="sq red"></span>High risk<b>$0.00</b></div><div><span class="sq amb"></span>Medium risk<b>$1.54</b></div><div><span class="sq gry"></span>Low risk<b>$0.00</b></div></div></div><div class="pf-aprow"><div class="pf-apleft"><span class="pf-ico">US</span><div><div class="pf-aptit"><b>USDC</b> &rarr; <span>Uniswap Universal Router</span></div><div class="pf-apsub"><span class="badge warn">Medium risk</span> <span>Unlimited &middot; Base</span></div></div></div><div class="pf-apright"><a class="btn" href="/portfolio?change=1">Revoke</a></div></div></div><div class="pf-trayfoot"><span>Connect your wallet to scan live ERC-20 approvals across all chains</span></div></div>"#.to_string()
+    } else {
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Approvals <span class="sub">All chains</span></h2></div><div id="pf-approvals"><div class="pf-in pad muted">Scanning ERC-20 approvals...</div></div></div>"#.to_string()
+    };
+    let card_gas = if demo {
+        format!(
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Gas <span class="sub">Cost of a swap</span></h2><span class="pf-live"><i></i>Live</span></div><div class="pf-in"><div class="pf-ghead"><div><div class="k">Ethereum base fee</div><div class="pf-gbig">10.1 <span>gwei</span></div></div><div class="pf-gright"><div>Last 24 blocks</div><div>avg 9.91</div></div></div><div class="gaschart"><span style="height:68%"></span><span style="height:72%"></span><span style="height:70%"></span><span style="height:74%"></span><span style="height:78%"></span><span style="height:82%"></span><span style="height:76%"></span><span style="height:80%"></span><span style="height:84%"></span><span style="height:79%"></span><span style="height:75%"></span><span class="hatch-orange" style="height:81%"></span></div><div class="pf-grow"><div class="pf-gname">{}<b>Ethereum</b></div><div class="pf-gmeta"><span class="mono muted">10.1 gwei</span><span class="muted">~12s</span><b class="mono pf-gcost">$2.31</b></div></div><div class="pf-grow"><div class="pf-gname">{}<b>Base</b></div><div class="pf-gmeta"><span class="mono muted">0.0133 gwei</span><span class="muted">~2s</span><b class="mono pf-gcost">$0.03</b></div></div><div class="pf-grow"><div class="pf-gname">{}<b>Solana</b></div><div class="pf-gmeta"><span class="mono muted">6,250 uL</span><span class="muted">~1s</span><b class="mono pf-gcost">$0.0025</b></div></div></div></div>"#,
+            chain_ico("ethereum", true),
+            chain_ico("base", true),
+            chain_ico("solana", true),
+        )
+    } else {
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Gas <span class="sub">Cost of a swap</span></h2><span class="pf-live"><i></i>Live</span></div><div id="pf-gas"><div class="pf-in pad muted">Loading live gas prices...</div></div></div>"#.to_string()
+    };
+    body.push_str(&format!(r#"<div class="pf-2col">{card_approvals}{card_gas}</div>"#));
 
     let age = o["dataAge"]["ageMinutes"].as_u64().map(|m| if m == 0 { "just now".to_string() } else { format!("{m} min ago") }).unwrap_or_default();
-    body.push_str(&format!(r#"<div class="pad muted" style="font-size:12px">{}<a href="/try?tool=wallet_overview&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("Updated {age} · ") }, esc(&urlenc(&json!({ "wallet": wallet }).to_string()))));
+    body.push_str(&format!(r#"<div class="pad muted" style="font-size:12px">{}<a href="/try?tool=wallet&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("Updated {age} · ") }, esc(&urlenc(&json!({ "action": "overview", "wallet": wallet }).to_string()))));
     body
 }
 
@@ -577,6 +880,7 @@ fn sample_overview() -> Value {
 /// `/portfolio/{wallet}/do?tool=...&args={json}`: build one suggested action and send the person to its sign link.
 pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query(qm): Q) -> Response {
     let mut pg = Page::new("Portfolio", "portfolio", Some(&wallet));
+    pg.noindex = true;
     let back = format!("/portfolio/{wallet}");
     let tool = q(&qm, "tool");
     let fail = |pg: &Page, msg: &str| bad(pg.render(&format!(r#"<section class="bar"><h1>That action could not be built</h1></section>{}<a class="btn" href="{}">Back to portfolio</a>"#, note(msg, true), esc(&back))));

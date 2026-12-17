@@ -242,7 +242,9 @@ pub async fn stock_card(Path(raw): Path<String>) -> Response {
         pe: ans.at("expensive").at("pe").f().map(|p| format!("{p:.1}\u{d7}")).unwrap_or_default(),
         yield_pct: ans.at("pays").at("yield_pct").f().map(|y| format!("{y:.2}%")).unwrap_or_default(),
     };
-    let Ok(Some(png)) = tokio::task::spawn_blocking(move || render(&card)).await else { return StatusCode::INTERNAL_SERVER_ERROR.into_response() };
+    let Ok(Some(png)) = tokio::task::spawn_blocking(move || render(&card)).await else {
+        return super::bytes("image/png", "public, max-age=3600", include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/psx/web/src/app/opengraph-image.png")));
+    };
     let png = Arc::new(png);
     // Only real stocks are kept (a made-up symbol would otherwise fill the cache), and never more than 400 cards.
     if v.at("company").at("name").is_present()

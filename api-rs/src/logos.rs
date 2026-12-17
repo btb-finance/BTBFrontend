@@ -277,7 +277,7 @@ fn img_response(img: CachedImg) -> Response {
         StatusCode::OK,
         [
             ("content-type", img.mime),
-            ("cache-control", "public, max-age=604800, immutable"),
+            ("cache-control", "public, max-age=31536000, immutable"),
             ("access-control-allow-origin", "*"),
         ],
         img.bytes,

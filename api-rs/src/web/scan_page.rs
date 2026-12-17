@@ -95,7 +95,7 @@ pub async fn scan(Query(qm): Q) -> Response {
     let opts: String = CHAINS.iter().map(|(v, l)| format!(r#"<option value="{v}"{}>{l}</option>"#, if *v == chain { " selected" } else { "" })).collect();
     let result = if token.is_empty() { String::new() } else { super::swap_page::pending(&format!("/scan/data?chain={chain}&token={}", urlenc(token))) };
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Scan</h1><form class="scform" method="get" action="/scan"><input name="token" placeholder="Token name or address" value="{}" autocomplete="off" spellcheck="false"><select name="chain">{opts}</select><button class="btn go" type="submit">Check token</button></form>{result}"#,
+        r#"{STYLE}<h1 class="sr">Scan</h1><form class="scform" method="get" action="/scan"><input name="token" aria-label="Token name or address" placeholder="Token name or address" value="{}" autocomplete="off" spellcheck="false"><select name="chain" aria-label="Select network">{opts}</select><button class="btn go" type="submit">Check token</button></form>{result}"#,
         esc(token)
     );
     ok(pg.render(&body), "no-store")

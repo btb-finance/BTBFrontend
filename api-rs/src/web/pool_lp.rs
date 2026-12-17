@@ -361,7 +361,9 @@ pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Re
 /// live price, balances, and range estimates fill in asynchronously from `/pools/lp/plan`.
 pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>) -> Response {
     let key = format!("{chain}:{id}");
+    let canon = format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id));
     let mut pg = Page::new("Add liquidity", "pools", None);
+    pg.canonical = Some(&canon);
     pg.tools.extend(["pool_details", "pool_price", "lp_range_sim", "build_add_liquidity"]);
     let back = format!("/pools/{}/{}", urlenc(&chain), urlenc(&id));
     let snap = crate::snapshot_now(&app).await;
@@ -370,9 +372,11 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
         sn.pools.iter().find(|p| crate::pools::pool_key(p).to_lowercase() == ql || p.id.eq_ignore_ascii_case(&id))
     });
     let Some(p) = p_opt else {
-        return ok(pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note("Pool not found in the current snapshot.", true))), "no-store");
+        pg.noindex = true;
+        return (StatusCode::NOT_FOUND, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], pg.render(&format!(r#"<section class="bar"><h1>Pool not found</h1></section>{}<a class="btn" href="/pools">All pools</a>"#, note("Pool not found in the current snapshot.", true)))).into_response();
     };
     if !crate::pools::addable(p) {
+        pg.noindex = true;
         return ok(pg.render(&format!(r#"<section class="bar"><a class="muted" href="{back}">&larr; Pool</a><h1>Add liquidity</h1></section>{}<a class="btn" href="{back}">Back to the pool</a>"#, note("Liquidity cannot be added to this pool here yet.", true))), "no-store");
     }
     let mut parts = p.pair.split(['-', '/']);
@@ -384,14 +388,18 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     let cname = p.chain.clone();
     let dex_lbl = shown_dex(&format!("{} {}", p.dex.as_deref().unwrap_or(&p.project), p.version.as_deref().unwrap_or("")).trim());
     let fee = crate::pools::fee_pct(p).map(|f| format!("{}%", pct_plain(f))).unwrap_or_default();
-    let title = format!("Add liquidity {s0} / {s1}");
+    let tvl_s = usd(p.tvl_usd.unwrap_or(0.0));
+    let apr_s = format!("{}%", pct_plain(p.apy.unwrap_or(0.0)));
+    let title = format!("Add Liquidity {s0}/{s1} on {dex_lbl} ({cname}) {fee} | LP Range Simulator");
+    let desc = format!("Simulate concentrated LP earnings and deposit into {s0}/{s1} ({fee}) on {dex_lbl} ({cname}). Live {apr_s} APR, {tvl_s} TVL, impermanent loss preview, and one-click zap from any token.");
     pg.title = &title;
+    pg.desc = Some(&desc);
     pg.extra_js = Some(JS);
     let tlogo = |addr: &str, sym: &str| {
         let letter = sym.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
         // EVM logos come through BTB's logo proxy; Solana pools carry the DEX's own logo links.
         let listed = toks.iter().position(|t| t == addr).and_then(|i| p.token_logos.as_ref().and_then(|l| l.get(i).cloned().flatten())).filter(|u| u.starts_with("https://"));
-        let img = if addr.starts_with("0x") || chain.eq_ignore_ascii_case("solana") { format!(r#"<img src="/logo/token/{}/{}" alt="" loading="lazy" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else if let Some(u) = listed { format!(r#"<img src="{}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(&u)) } else { String::new() };
+        let img = if addr.starts_with("0x") || chain.eq_ignore_ascii_case("solana") { format!(r#"<img src="/logo/token/{}/{}" alt="" width="24" height="24" loading="lazy" decoding="async" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else if let Some(u) = listed { format!(r#"<img src="{}" alt="" width="24" height="24" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(&u)) } else { String::new() };
         format!(r#"<span class="ulogo"><em>{}</em>{img}</span>"#, esc(&letter))
     };
     let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label>{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0"><span class="tkb stat">{}{}</span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), tlogo(addr, sym), esc(sym));

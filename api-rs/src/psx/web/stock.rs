@@ -494,7 +494,7 @@ pub async fn embed(Path(raw): Path<String>) -> Response {
         c = chg.map(|c| format!(r#"<span class="tnum text-[14px] font-bold {}">{} {}</span>"#, if c >= 0.0 { "text-up" } else { "text-down" }, arrow(Some(c)), pct(Some(c)))).unwrap_or_default(),
         y = pays.at("yield_pct").f().map(|y| format!("Yield {}", yld(Some(y)))).unwrap_or_else(|| "Delayed price".into())
     );
-    let mut p = Page::new(&titled(&format!("{symbol} price card")), "PSX Lens price card.", &format!("/stocks/{symbol}"), "", b);
+    let mut p = Page::new(&titled(&format!("{symbol} price card")), "PSX Lens price card.", "", "", b);
     p.noindex = true;
     p.bare = true;
     p.ttl = 900;

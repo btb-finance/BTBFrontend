@@ -234,7 +234,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
     let body = format!(
         r##"{STYLE}<div class="docs" id="docs"><aside class="dtoc"><label for="dq" class="vh">Search the docs</label><input id="dq" class="dq" type="search" placeholder="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections">{nav}</nav></aside>
 <details class="dtoc-m"><summary>Sections</summary><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav">{nav}</nav></details>
-<article class="dbody">{sections}<p id="dnone" class="muted" hidden>Nothing in the docs matches that.</p></article></div>"##
+<article class="dbody"><h1 class="vh">BTB Documentation</h1>{sections}<p id="dnone" class="muted" hidden>Nothing in the docs matches that.</p></article></div>"##
     );
     if let Ok(mut g) = BODY_CACHE.write() {
         if g.len() > 64 {
@@ -246,14 +246,14 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
 }
 
 const STYLE: &str = r#"<style>
-.docs{display:grid;grid-template-columns:240px minmax(0,1fr);gap:32px;align-items:start;max-width:1120px}
-.dtoc{position:sticky;top:76px;max-height:calc(100vh - 96px);overflow:auto;padding-bottom:16px}
-.dtoc input,.dtoc-m input{width:100%;height:40px;border-radius:12px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
-.dgroup{margin-top:16px}.dg{font-size:12.5px;font-weight:600;color:var(--mute);padding:0 12px 4px}
-.dnav a{display:block;padding:8px 12px;border-radius:10px;color:var(--soft);font-size:14px;line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
-.dtoc-m{display:none;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 12px;margin:0 0 16px}.dtoc-m summary{display:flex;justify-content:space-between;align-items:center;height:48px;cursor:pointer;list-style:none;font-weight:600}.dtoc-m summary::-webkit-details-marker{display:none}.dtoc-m[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}.dtoc-m .dnav{max-height:50vh;overflow:auto;padding-bottom:8px}
-.dbody{min-width:0;max-width:760px}
-.dsec{padding:0 0 32px;margin:0 0 32px;border-bottom:1px solid var(--line);scroll-margin-top:76px}.dsec[hidden]{display:none}
+.docs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:12px 0 24px}
+.dtoc{position:sticky;top:68px;max-height:calc(100vh - 84px);overflow:auto;padding-bottom:12px}
+.dtoc input,.dtoc-m input{width:100%;height:38px;border-radius:10px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
+.dgroup{margin-top:12px}.dg{font-size:12px;font-weight:600;color:var(--mute);padding:0 10px 4px}
+.dnav a{display:block;padding:7px 10px;border-radius:8px;color:var(--soft);font-size:13.5px;line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
+.dtoc-m{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 12px;margin:0 0 12px}.dtoc-m summary{display:flex;justify-content:space-between;align-items:center;height:44px;cursor:pointer;list-style:none;font-weight:600}.dtoc-m summary::-webkit-details-marker{display:none}.dtoc-m[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}.dtoc-m .dnav{max-height:50vh;overflow:auto;padding-bottom:8px}
+.dbody{min-width:0}
+.dsec{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--line);scroll-margin-top:72px}.dsec[hidden]{display:none}
 .dsec h2{font-size:24px;margin:0 0 4px;letter-spacing:-.015em}.dsec h3{font-size:16px;margin:24px 0 4px}
 .dsec .lead{color:var(--soft);margin:0 0 16px;font-size:15px}
 .dsec p,.dsec li{line-height:1.65;font-size:15px}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}

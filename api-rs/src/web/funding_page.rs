@@ -33,14 +33,17 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     let mut body = String::from(
         r#"<style>
 .fgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0}
-.fcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.fcard{background:var(--well);border:1px solid var(--line);border-radius:14px;padding:5px}
+.fcard>div{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
 .fcard .k{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
-.fcard .v{font-size:24px;font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;margin-top:4px}
+.fcard .v{font-size:26px;font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace;margin-top:4px;font-variant-numeric:tabular-nums}
+.ftray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:16px 0}
 .ftbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:13.5px}
-.ftbl th,.ftbl td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}
-.ftbl th{color:var(--mute);font-weight:500;font-size:12px}
-.ftbl td.num,.ftbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}
-.riskbox{background:var(--card2);border:1px solid var(--line2);border-left:3px solid var(--gold);border-radius:12px;padding:14px 16px;margin:16px 0}
+.ftbl th,.ftbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left}
+.ftbl th{color:var(--mute);font-weight:500;font-size:12px;border-bottom:1px solid var(--line);background:transparent}
+.ftbl tr:last-child td{border-bottom:0}
+.ftbl td.num,.ftbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.riskbox{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:12px;padding:14px 16px;margin:16px 0}
 .riskbox ul{margin:8px 0 0;padding-left:18px;color:var(--soft);font-size:13.5px}
 </style>"#,
     );
@@ -51,7 +54,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     ));
 
     body.push_str(&format!(
-        r#"<div class="fgrid"><div class="fcard"><div class="k">Venues reporting</div><div class="v">{} of {}</div></div><div class="fcard"><div class="k">Opportunities</div><div class="v">{}</div></div><div class="fcard"><div class="k">Markets tracked</div><div class="v">{}</div></div></div>"#,
+        r#"<div class="fgrid"><div class="fcard"><div><div class="k">Venues reporting</div><div class="v">{} of {}</div></div></div><div class="fcard"><div><div class="k">Opportunities</div><div class="v">{}</div></div></div><div class="fcard"><div><div class="k">Markets tracked</div><div class="v">{}</div></div></div></div>"#,
         arb["reporting"].as_u64().unwrap_or(0),
         arb["tracked"].as_u64().unwrap_or(15),
         arb["matched"].as_u64().unwrap_or(0),
