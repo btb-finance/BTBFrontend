@@ -7,9 +7,18 @@
 - [MCP server](https://btb.finance/api/mcp): Streamable HTTP, no key. Works in Claude, ChatGPT, Grok, Gemini, Perplexity, Le Chat, Claude Code, Cursor and any MCP client. Claude Code: `claude mcp add --transport http btb https://btb.finance/api/mcp`
 - [REST API](https://btb.finance/api/v1): the same tools as JSON over HTTP. Any tool by name: `POST /api/v1/tools/<name>`. 20 calls a minute per IP without a key, 120 with a free key from `POST https://btb.finance/api/v1/keys`.
 - [OpenAPI spec](https://btb.finance/api/v1/openapi.json): every endpoint and argument, for SDK generators and function calling.
-- [Docs](https://btb.finance/agents/docs): setup per assistant, tool reference, how transactions work, a full example of an agent signing with its own wallet.
-- [Playground](https://btb.finance/agents/playground): try any tool in the browser.
-- [Protocols](https://btb.finance/agents/protocols): the protocol registry with official contract addresses.
+- [Docs](https://btb.finance/docs): setup per assistant, tool reference, how transactions work, a full example of an agent signing with its own wallet.
+- [Playground](https://btb.finance/try): try any tool in the browser.
+- [Protocols](https://btb.finance/data): live datasets and the protocol registry with official contract addresses.
+
+## Live pages
+
+- [Best USDC yields](https://btb.finance/earn/usdc): live USDC lending, Morpho/Yearn vault, Pendle fixed-rate, and savings APYs across chains.
+- [Best ETH yields](https://btb.finance/earn/eth), [USDT](https://btb.finance/earn/usdt), [WBTC](https://btb.finance/earn/wbtc), [SOL](https://btb.finance/earn/sol), [Staking](https://btb.finance/earn/staking): live ranked DeFi and liquid staking yields.
+- [Funding rate arbitrage](https://btb.finance/funding): live normalized 8h perpetual funding rates and arbitrage spreads across 15 CEX and DEX perp venues.
+- [Tokenized stocks](https://btb.finance/tokenized-stocks/venues): on-chain equities by venue, network, issuer, and stock perpetuals.
+- [Liquidity pools](https://btb.finance/pools): wash-filtered DeFi pools ranked by 24h fees, measured ±5% range APR, TVL, and risk grade.
+- [Token safety scanner](https://btb.finance/scan): paste any EVM or Solana address for honeypot checks, taxes, holders, and live pools.
 
 ## What to call
 

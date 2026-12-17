@@ -21,14 +21,30 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     let arb = api_uncounted(&app, "funding_arb", arb_args).await.unwrap_or_else(|_| json!({}));
     let rates = api_uncounted(&app, "funding_rates", rate_args).await.unwrap_or_else(|_| json!({}));
 
-    let mut pg = Page::new("Funding arbitrage", "funding", None);
-    pg.tools.push("funding_arb");
-    pg.tools.push("funding_rates");
-
     let coverage = s(&arb, "coverage");
     let opps = arb["opportunities"].as_array().cloned().unwrap_or_default();
     let rate_rows = rates["rates"].as_array().cloned().unwrap_or_default();
     let risks = arb["risks"].as_array().cloned().unwrap_or_default();
+
+    let (title_s, desc_s) = if let Some(top) = opps.first() {
+        let sym = s(top, "symbol");
+        let apr = top["aprPct"].as_f64().unwrap_or(0.0);
+        let lv = s(top, "longVenue");
+        let sv = s(top, "shortVenue");
+        (
+            format!("Live Crypto Funding Rate Arbitrage Today (Up to {apr:.1}% APR)"),
+            format!("Top live perp funding arbitrage today: Long {sym} on {lv} and Short on {sv} for {apr:.1}% APR. Normalized 8h funding rates across {} live CEX and DEX perp venues on BTB.", arb["reporting"].as_u64().unwrap_or(0)),
+        )
+    } else {
+        (
+            "Live Crypto Funding Rate Arbitrage & Perp Funding Rates".to_string(),
+            "Compare live normalized 8h perpetual funding rates and delta-neutral arbitrage spreads across 15 CEX and DEX venues on BTB.".to_string(),
+        )
+    };
+    let mut pg = Page::new(&title_s, "funding", None);
+    pg.desc = Some(&desc_s);
+    pg.tools.push("funding_arb");
+    pg.tools.push("funding_rates");
 
     let mut body = String::from(
         r#"<style>

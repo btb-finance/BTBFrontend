@@ -145,6 +145,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn", get(earn_page::earn))
         .route("/earn/data", get(earn_page::data))
         .route("/earn/build", get(earn_page::build))
+        .route("/earn/{asset}", get(earn_page::earn_asset))
         .route("/simulate", get(sim_nft_page::simulate_page))
         .route("/nft", get(sim_nft_page::nft_page))
         .route("/stake", get(|| async { redirect_perm("/earn") }))

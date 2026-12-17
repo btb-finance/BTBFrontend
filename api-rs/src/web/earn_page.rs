@@ -124,15 +124,22 @@ fn opts(list: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 fn filters_bar(token: &str, chain: &str, kind: &str, protocol: &str, sort: &str, min: &str, steady: bool) -> String {
+    let pills: String = TOKENS
+        .iter()
+        .map(|t| {
+            let href = format!("/earn/{}", t.to_lowercase());
+            format!(r#"<a class="btn{}" href="{href}">{t}</a>"#, if t.eq_ignore_ascii_case(token) { " go" } else { "" })
+        })
+        .collect();
     let tok_opts: Vec<(String, String)> = TOKENS.iter().map(|x| ((*x).to_string(), (*x).to_string())).collect();
     if token.eq_ignore_ascii_case("staking") {
         return format!(
-            r#"<section class="bar"><h1 class="sr">Earn</h1><form class="filters" action="/earn" method="get">{}</form></section>"#,
+            r#"<section class="bar"><div class="ais left" style="margin:0 0 10px">{pills}</div><form class="filters" action="/earn" method="get">{}</form></section>"#,
             select("token", token, &tok_opts)
         );
     }
     format!(
-        r#"<section class="bar"><h1 class="sr">Earn</h1><form class="filters" action="/earn" method="get">{}{}{}{}{}{}<label class="chk" title="Steady rate only"><input type="checkbox" name="steady" value="1"{} onchange="this.form.submit()">Steady</label></form></section>"#,
+        r#"<section class="bar"><div class="ais left" style="margin:0 0 10px">{pills}</div><form class="filters" action="/earn" method="get">{}{}{}{}{}{}<label class="chk" title="Steady rate only"><input type="checkbox" name="steady" value="1"{} onchange="this.form.submit()">Steady</label></form></section>"#,
         select("token", token, &tok_opts),
         select("chain", chain, &opts(&CHAINS)),
         select("kind", kind, &opts(&KINDS)),
@@ -154,38 +161,29 @@ fn parse_filters(qm: &HashMap<String, String>) -> (&'static str, &'static str, &
     (token, chain, kind, protocol, sort, min, steady)
 }
 
-/// `/earn`: the page answers at once; the list fills in.
-pub async fn earn(Query(qm): Q) -> Response {
-    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
-    let mut pg = Page::new("Earn", "earn", None);
-    pg.tools.extend(["compare_yield", "staking_rates", "build_lend", "build_vault_deposit"]);
-    pg.extra_js = Some(JS);
-    let u = format!(
-        "/earn/data?token={}&chain={}&kind={}&protocol={}&sort={}&min={}&steady={}",
-        urlenc(token), urlenc(chain), urlenc(kind), urlenc(protocol), urlenc(sort), urlenc(min), if steady { "1" } else { "" }
-    );
-    let body = format!(
-        r#"{STYLE}{}<div id="eq" data-u="{}"><div class="rows erows"><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div><div class="skel" style="height:64px;margin:8px"></div></div></div><div id="emsg" class="emsg swmsg"></div>"#,
-        filters_bar(token, chain, kind, protocol, sort, min, steady),
-        esc(&u)
-    );
-    ok(pg.render(&body), "no-store")
-}
-
-/// `/earn/data`: the ranked rows as a fragment (cached 60s per filter combo).
-pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
+async fn build_rows(app: &App, token: &str, chain: &str, kind: &str, protocol: &str, sort: &str, min: &str, steady: bool, wallet: bool) -> (String, Option<(f64, String, String, String)>, usize) {
+    static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String, Option<(f64, String, String, String)>, usize)>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
-    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
     let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
-    let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).is_some();
     let ck = format!("{token}|{chain}|{kind}|{protocol}|{sort}|{min}|{steady}|{wallet}");
-    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, s)| s.clone())) {
-        return super::swap_page::fragment(hit);
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _, _, _)| t.elapsed().as_secs() < 60).map(|(_, s, top, n)| (s.clone(), top.clone(), *n))) {
+        return hit;
     }
+    let mut best: Option<(f64, String, String, String)> = None;
+    let mut count = 0usize;
     let html = if token == "Staking" {
-        match api(&app, "staking_rates", Map::new()).await {
-            Ok(v) => format!(r#"<div class="rows erows">{}</div>"#, staking_rows(&v)),
+        match api(app, "staking_rates", Map::new()).await {
+            Ok(v) => {
+                let list = v["rates"].as_array().cloned().unwrap_or_default();
+                count = list.len();
+                for x in &list {
+                    let apy = num(&x["stakingApyPct"]);
+                    if best.as_ref().map(|b| apy > b.0).unwrap_or(true) {
+                        best = Some((apy, format!("{} {}", s(x, "token"), s(x, "protocol")), s(x, "chain").to_string(), usd(num(&x["tvlUsd"]))));
+                    }
+                }
+                format!(r#"<div class="rows erows">{}</div>"#, staking_rows(&v))
+            }
             Err(e) => note(&e, true),
         }
     } else {
@@ -197,14 +195,22 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
             if steady {
                 a.insert("stableOnly".into(), json!(true));
             }
-            api(&app, "compare_yield", a)
+            api(app, "compare_yield", a)
         };
         let mut out = String::new();
         let mut failed: Option<String> = None;
         let per_cap = |default_cap: usize| if !protocol.is_empty() || !kind.is_empty() { 25 } else { default_cap };
-        let render_sec = |out: &mut String, failed: &mut Option<String>, title: &str, sub: &str, per: usize, r: Result<Value, String>| match r {
+        let mut render_sec = |out: &mut String, failed: &mut Option<String>, title: &str, sub: &str, per: usize, r: Result<Value, String>| match r {
             Ok(v) => {
-                let rows: String = per_protocol(ordered(&v["markets"]), per).iter().map(|m| row(m, wallet)).collect();
+                let items = per_protocol(ordered(&v["markets"]), per);
+                count += items.len();
+                for m in &items {
+                    let apy = num(&m["totalApyPct"]).max(num(&m["baseApyPct"]));
+                    if best.as_ref().map(|b| apy > b.0).unwrap_or(true) {
+                        best = Some((apy, s(m, "protocol").to_string(), s(m, "chain").to_string(), usd(num(&m["tvlUsd"]))));
+                    }
+                }
+                let rows: String = items.iter().map(|m| row(m, wallet)).collect();
                 if !rows.is_empty() {
                     out.push_str(&format!(r#"<div class="esec"><b>{title}</b><span class="muted">{sub}</span></div><div class="rows erows">{rows}</div>"#));
                 }
@@ -232,10 +238,93 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
     };
     if let Ok(mut g) = CACHE.write() {
         if g.len() > 256 {
-            g.retain(|_, (t, _)| t.elapsed().as_secs() < 60);
+            g.retain(|_, (t, _, _, _)| t.elapsed().as_secs() < 60);
         }
-        g.insert(ck, (std::time::Instant::now(), html.clone()));
+        g.insert(ck, (std::time::Instant::now(), html.clone(), best.clone(), count));
     }
+    (html, best, count)
+}
+
+async fn render_earn_page(app: &App, h: &HeaderMap, token: &'static str, chain: &'static str, kind: &'static str, protocol: &'static str, sort: &'static str, min: &'static str, steady: bool, canon_override: Option<&str>) -> Response {
+    let wallet = cookie_wallet(h).filter(|w| is_evm(w)).is_some();
+    let (rows_html, best, count) = build_rows(app, token, chain, kind, protocol, sort, min, steady, wallet).await;
+    let is_staking = token == "Staking";
+    let (title_s, desc_s, h1_s, summary_s) = match &best {
+        Some((apy, proto, ch, tvl)) if is_staking => (
+            format!("Best Crypto Staking Yields Today (Up to {} APY)", pc(*apy)),
+            format!("Live crypto liquid staking yields across {count} protocols. Top staking rate today is {} on {proto} ({ch}, {tvl} TVL). Compare ETH, SOL, and multi-chain staking on BTB.", pc(*apy)),
+            "Best crypto staking yields today".to_string(),
+            format!("Top live staking rate today is {} on {} ({}, {} TVL) across {} tracked staking options.", pc(*apy), esc(proto), esc(ch), esc(tvl), count),
+        ),
+        Some((apy, proto, ch, tvl)) => (
+            format!("Best Place to Earn {token} Yield Today (Up to {} APY)", pc(*apy)),
+            format!("Compare {count} live {token} DeFi yields across Aave, Morpho, Compound, Pendle, Euler, and Kamino. Top live {token} rate today is {} on {proto} ({ch}, {tvl} TVL). Deposit directly on BTB.", pc(*apy)),
+            format!("Best place to earn {token} yield today"),
+            format!("Top live {token} yield today is {} on {} ({}, {} TVL). Compare {} live lending, vault, fixed-rate, and savings rates below and deposit in one click.", pc(*apy), esc(proto), esc(ch), esc(tvl), count),
+        ),
+        None if is_staking => (
+            "Best Crypto Staking Yields Today (ETH, SOL & Liquid Staking)".to_string(),
+            "Compare live liquid staking yields for ETH, SOL, and major proof-of-stake tokens across DeFi on BTB.".to_string(),
+            "Best crypto staking yields today".to_string(),
+            "Compare live liquid staking rates across Ethereum, Solana, and major chains.".to_string(),
+        ),
+        None => (
+            format!("Best Place to Earn {token} Yield Today (Live DeFi APY)"),
+            format!("Compare live {token} yields across lending markets, vaults, Pendle fixed rates, and savings protocols on BTB."),
+            format!("Best place to earn {token} yield today"),
+            format!("Compare live {token} lending, vault, Pendle fixed-rate, and savings yields across chains."),
+        ),
+    };
+    let faq_ld = json!({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": [{
+            "@type": "Question",
+            "name": if is_staking { "Where can I earn the highest crypto staking yield today?".to_string() } else { format!("Where is the best place to earn {token} yield today?") },
+            "acceptedAnswer": { "@type": "Answer", "text": summary_s }
+        }]
+    });
+    let mut pg = Page::new(&title_s, "earn", None);
+    pg.desc = Some(&desc_s);
+    if let Some(c) = canon_override {
+        pg.canonical = Some(c);
+    }
+    pg.tools.extend(["compare_yield", "staking_rates", "build_lend", "build_vault_deposit"]);
+    pg.extra_js = Some(JS);
+    let ask_q = if is_staking { "What are the safest crypto staking yields today?".to_string() } else { format!("What is the best place to earn {token} yield today?") };
+    let body = format!(
+        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar" style="padding-bottom:6px"><h1 style="margin:0 0 6px;font-size:26px">{}</h1><p class="muted" style="margin:0 0 10px;max-width:76ch;line-height:1.5">{summary_s}</p><div class="ais left"><a class="btn" href="/ask?q={}">Ask BTB AI</a><a class="btn" href="/pools?q={}">Compare LP pools</a><a class="btn" href="/funding">Funding arb</a></div></section>{}<div id="eq" data-ssr="1">{rows_html}</div><div id="emsg" class="emsg swmsg"></div>"#,
+        faq_ld.to_string().replace('<', "\\u003c"),
+        esc(&h1_s),
+        urlenc(&ask_q),
+        urlenc(if is_staking { "ETH" } else { token }),
+        filters_bar(token, chain, kind, protocol, sort, min, steady),
+    );
+    ok(pg.render(&body), if wallet { "no-store" } else { "public, max-age=60" })
+}
+
+/// `/earn`: server-rendered live yields (instant for humans, Google, Gemini, ChatGPT, and Perplexity).
+pub async fn earn(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
+    let canon = if qm.is_empty() { "/earn".to_string() } else { format!("/earn/{}", token.to_lowercase()) };
+    render_earn_page(&app, &h, token, chain, kind, protocol, sort, min, steady, Some(&canon)).await
+}
+
+/// `/earn/{asset}`: dedicated SEO & AI-search landing page (e.g. `/earn/usdc`, `/earn/eth`, `/earn/staking`).
+pub async fn earn_asset(State(app): State<App>, h: HeaderMap, Path(asset): Path<String>, Query(qm): Q) -> Response {
+    let Some(token) = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(&asset)).copied() else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (_, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
+    let canon = format!("/earn/{}", token.to_lowercase());
+    render_earn_page(&app, &h, token, chain, kind, protocol, sort, min, steady, Some(&canon)).await
+}
+
+/// `/earn/data`: the ranked rows as a fragment (cached 60s per filter combo).
+pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
+    let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).is_some();
+    let (html, _, _) = build_rows(&app, token, chain, kind, protocol, sort, min, steady, wallet).await;
     super::swap_page::fragment(html)
 }
 
@@ -262,7 +351,7 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
 const JS: &str = r##"(function(){var r=document.getElementById('eq');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},busy=false;
 function say(t,c){var m=$('emsg');m.textContent=t||'';m.className='emsg swmsg'+(c?' '+c:'')}
-fetch(r.dataset.u,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.text()}).then(function(h){r.innerHTML=h}).catch(function(){r.innerHTML=''});
+if(r.dataset.u&&!r.dataset.ssr)fetch(r.dataset.u,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.text()}).then(function(h){r.innerHTML=h}).catch(function(){r.innerHTML=''});
 r.addEventListener('click',async function(e){
  var o=e.target.closest('[data-open]');if(o){o.closest('.erow').classList.add('open');var i=o.closest('.erow').querySelector('input');if(i&&!/Mobi|Android|iPhone/.test(navigator.userAgent))i.focus();return}
  var m=e.target.closest('[data-max]');if(m){m.closest('.erow').querySelector('input').value='max';return}

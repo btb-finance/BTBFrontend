@@ -105,8 +105,9 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
     let data = api_uncounted(&app, "stock_venues", a).await.unwrap_or_else(|_| json!({}));
     let mkts = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
 
-    let mut pg = Page::new("Tokenized stocks venues", "tokenized-stocks", None);
+    let mut pg = Page::new("Tokenized Stocks On-Chain: Live Venues, Market Cap & Volume", "tokenized-stocks", None);
     pg.canonical = Some("/tokenized-stocks/venues");
+    pg.desc = Some("Compare every on-chain tokenized stock venue (Coinbase, Ondo, Backed, Dinari, Swarm, Hyperliquid) by market cap, 24h volume, and listed equities on BTB.");
     pg.tools.push("stock_venues");
     pg.tools.push("stock_markets");
 
@@ -179,8 +180,9 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
 /// `/tokenized-stocks/networks`
 pub async fn networks(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("Tokenized stocks networks", "tokenized-stocks", None);
+    let mut pg = Page::new("Tokenized Stocks by Blockchain Network (Ethereum, Base, Solana, Arbitrum)", "tokenized-stocks", None);
     pg.canonical = Some("/tokenized-stocks/networks");
+    pg.desc = Some("Compare tokenized stock supply, market cap, and active venues across Ethereum, Base, Solana, Arbitrum, and Gnosis on BTB.");
     pg.tools.push("tokenized_stocks");
 
     let h = &data["headline"];
@@ -236,8 +238,9 @@ pub async fn networks(State(app): State<App>) -> Response {
 /// `/tokenized-stocks/issuers`
 pub async fn issuers(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("Tokenized stocks issuers", "tokenized-stocks", None);
+    let mut pg = Page::new("Tokenized Stock Issuers: Ondo, Backed, Coinbase, Dinari & Swarm", "tokenized-stocks", None);
     pg.canonical = Some("/tokenized-stocks/issuers");
+    pg.desc = Some("Compare tokenized equity issuers by on-chain market cap, circulating supply, and supported networks on BTB.");
     pg.tools.push("tokenized_stocks");
 
     let h = &data["headline"];
@@ -285,8 +288,9 @@ pub async fn issuers(State(app): State<App>) -> Response {
 /// `/tokenized-stocks/perpetuals`
 pub async fn perpetuals(State(app): State<App>) -> Response {
     let data = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("Stock and index perpetuals", "tokenized-stocks", None);
+    let mut pg = Page::new("On-Chain Stock & Index Perpetuals (NVDA, AAPL, TSLA, SPY Perps)", "tokenized-stocks", None);
     pg.canonical = Some("/tokenized-stocks/perpetuals");
+    pg.desc = Some("Live on-chain stock and equity index perpetual futures: prices, funding rates, open interest, and 24h volume across DEX perp venues on BTB.");
     pg.tools.push("stock_markets");
 
     let p = &data["perpetuals"];
