@@ -233,7 +233,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
     let sections: String = all.iter().map(|o| format!(r#"<section class="dsec" id="{}"><h2>{}</h2>{}{}</section>"#, o.id, esc(&o.title), if o.summary.is_empty() { String::new() } else { format!(r#"<p class="lead">{}</p>"#, esc(&o.summary)) }, o.body)).collect();
     let body = format!(
         r##"{STYLE}<div class="docs" id="docs"><aside class="dtoc"><label for="dq" class="vh">Search the docs</label><input id="dq" class="dq" type="search" placeholder="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections">{nav}</nav></aside>
-<details class="dtoc-m"><summary>Sections</summary><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav">{nav}</nav></details>
+<details class="dtoc-m"><summary>Sections</summary><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections mobile">{nav}</nav></details>
 <article class="dbody"><h1 class="vh">BTB Documentation</h1>{sections}<p id="dnone" class="muted" hidden>Nothing in the docs matches that.</p></article></div>"##
     );
     if let Ok(mut g) = BODY_CACHE.write() {

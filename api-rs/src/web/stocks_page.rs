@@ -18,7 +18,7 @@ const STYLE: &str = r#"<style>
 .stspark{width:100%;height:26px;margin-top:6px;display:block}
 .stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0}
 .stbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
-.stbox h3{margin:0 0 10px;font-size:13.5px;color:var(--soft)}
+.stbox h2{margin:0 0 10px;font-size:13.5px;color:var(--soft)}
 .stlist{list-style:none;margin:0;padding:0;font-size:13px}
 .stlist li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
 .stlist li:last-child{border-bottom:0}
@@ -83,7 +83,7 @@ fn top5_card(title: &str, rows: &[Value], name_key: &str, val_key: &str, as_usd:
             })
             .collect()
     };
-    format!(r#"<div class="stbox"><h3>{title}</h3><ul class="stlist">{items}</ul></div>"#)
+    format!(r#"<div class="stbox"><h2>{title}</h2><ul class="stlist">{items}</ul></div>"#)
 }
 
 /// `/tokenized-stocks` redirects to `/tokenized-stocks/venues`.

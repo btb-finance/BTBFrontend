@@ -36,7 +36,7 @@ fn tile(icon: &str, value: &str, label: &str) -> String {
 
 /// A round logo: the image when there is one, the first letter under it otherwise (or when the image fails to load).
 fn logo(url: Option<&str>, letter: &str) -> String {
-    let img = url.filter(|u| u.starts_with("https://") || u.starts_with('/')).map(|u| format!(r#"<img src="{}" alt="" loading="lazy" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
+    let img = url.filter(|u| u.starts_with("https://") || u.starts_with('/')).map(|u| format!(r#"<img src="{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">"#, esc(u))).unwrap_or_default();
     format!(r#"<span class="lg">{}{img}</span>"#, esc(&letter.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
 }
 
@@ -47,7 +47,7 @@ fn proto_icon(name: &str) -> String {
         .iter().find(|(k, _)| n.contains(k)).map(|(_, v)| *v);
     let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
     match slug {
-        Some(sl) => format!(r#"<span class="pi">{}<img src="https://icons.llamao.fi/icons/protocols/{sl}?w=48&amp;h=48" alt="" loading="lazy" onerror="this.remove()"></span>"#, esc(&letter)),
+        Some(sl) => format!(r#"<span class="pi">{}<img src="https://icons.llamao.fi/icons/protocols/{sl}?w=32&amp;h=32" alt="" width="16" height="16" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'"></span>"#, esc(&letter)),
         None => format!(r#"<span class="pi">{}</span>"#, esc(&letter)),
     }
 }
