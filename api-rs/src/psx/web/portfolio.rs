@@ -131,7 +131,7 @@ pub async fn authorize(headers: HeaderMap, Query(sp): Query<HashMap<String, Stri
 
 /// An uncached read (consent decisions must not use a stale client record).
 async fn fetch_fresh(path: &str) -> Option<Value> {
-    let r = client().get(format!("{}{}", api_base(), path)).header("accept", "application/json").send().await.ok()?;
+    let r = client().get(format!("{}{}", api_base(), path)).header("accept", "application/json").header("x-internal-key", crate::psx::edge::internal_key()).send().await.ok()?;
     if !r.status().is_success() {
         return None;
     }

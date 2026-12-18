@@ -240,7 +240,7 @@ fn create_limited() -> Response {
 // ------------------------------------------------------------------ middleware
 
 /// Per-process secret that loopback calls (the MCP tools) send so they are not counted against 127.0.0.1.
-fn internal_key() -> &'static str {
+pub(crate) fn internal_key() -> &'static str {
     static K: OnceLock<String> = OnceLock::new();
     K.get_or_init(|| std::env::var("PSX_INTERNAL_KEY").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| format!("{}{}", crate::psx::accounts::compact_uuid(), crate::psx::accounts::compact_uuid())))
 }

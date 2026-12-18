@@ -67,9 +67,7 @@ pub async fn account_post(path: &str, body: &Value, token: Option<&str>, extra: 
     for (k, v) in extra {
         req = req.header(*k, *v);
     }
-    if let Ok(k) = std::env::var("PSX_INTERNAL_KEY") {
-        req = req.header("x-internal-key", k);
-    }
+    req = req.header("x-internal-key", crate::psx::edge::internal_key());
     let r = req.send().await.ok()?;
     let st = StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let b = r.bytes().await.ok()?;

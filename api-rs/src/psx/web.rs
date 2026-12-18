@@ -287,9 +287,7 @@ pub async fn fetch(path: &str, ttl: u64) -> Option<Arc<Value>> {
     }
     let url = format!("{}{}", api_base(), path);
     let mut req = client().get(&url).header("accept", "application/json");
-    if let Ok(k) = std::env::var("PSX_INTERNAL_KEY") {
-        req = req.header("x-internal-key", k);
-    }
+    req = req.header("x-internal-key", crate::psx::edge::internal_key());
     let got = match req.send().await {
         Ok(r) if r.status().is_success() => r.bytes().await.ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).map(Arc::new),
         _ => None,
