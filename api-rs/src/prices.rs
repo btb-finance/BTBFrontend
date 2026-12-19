@@ -362,12 +362,16 @@ fn usd(st: &mut Store, chain: i64, now: Instant) {
     }
     let deep: Vec<&PoolPx> = pools.iter().filter(|p| p.tvl >= MIN_PRICE_TVL).collect();
     let mut counts: HashMap<String, (usize, usize, bool)> = HashMap::new();
+    // Tokens priced only from a last trade price (no pool with liquidity at its price). They keep that price for
+    // token_price, labelled low confidence, but never price another token: a stale price would pass on as "live".
+    let mut stale: HashSet<String> = HashSet::new();
     // Hop by hop: every pool linking an unpriced token to a priced one is a candidate; the TVL-weighted median of the
     // candidates is the price, so one odd pool cannot set it.
     for _ in 0..4 {
         let mut cands: HashMap<String, Vec<(f64, f64, String, String, bool)>> = HashMap::new();
         for p in &deep {
-            match (price.get(&p.token0), price.get(&p.token1)) {
+            let base = |t: &String| price.get(t).filter(|_| !stale.contains(t));
+            match (base(&p.token0), base(&p.token1)) {
                 (Some(x), None) => cands.entry(p.token1.clone()).or_default().push((x.0 / p.price1_per0, p.tvl, p.pool.clone(), p.symbol1.clone(), p.active)),
                 (None, Some(y)) => cands.entry(p.token0.clone()).or_default().push((y.0 * p.price1_per0, p.tvl, p.pool.clone(), p.symbol0.clone(), p.active)),
                 _ => {}
@@ -397,6 +401,9 @@ fn usd(st: &mut Store, chain: i64, now: Instant) {
             // The price shown comes from the deepest pool that agrees with the median.
             let best = near.iter().max_by(|a, b| a.1.total_cmp(&b.1)).copied().unwrap_or(&c[0]);
             counts.insert(t.clone(), (c.len(), near.len(), live));
+            if !live {
+                stale.insert(t.clone());
+            }
             price.insert(t, (best.0, best.2.clone(), best.1, false, best.3.clone()));
         }
     }
@@ -408,13 +415,15 @@ fn usd(st: &mut Store, chain: i64, now: Instant) {
 
 // ---- reading ----
 
-/// Live USD prices for (chain, token) keys that were read in the last two minutes.
+/// Live USD prices for (chain, token) keys that were read in the last two minutes. Only prices backed by a pool with
+/// liquidity at its price: a last trade price can be off by any amount (sUSDS once read 4.7e48 USD), so callers fall
+/// back to their other source instead.
 pub fn usd_of(keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
     let st = STORE.read().unwrap();
     keys.iter()
         .filter_map(|(c, a)| {
             let k = (*c, a.to_lowercase());
-            st.tokens.get(&k).filter(|t| t.at.elapsed() < Duration::from_mins(2)).map(|t| (k, t.usd))
+            st.tokens.get(&k).filter(|t| t.live && t.at.elapsed() < Duration::from_mins(2)).map(|t| (k, t.usd))
         })
         .collect()
 }

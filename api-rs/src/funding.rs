@@ -794,6 +794,7 @@ pub fn funding_arb(a: &Map<String, Value>) -> Result<Value, ToolError> {
             }
             let spot_px = crate::prices::by_symbol(&r.symbol)
                 .into_iter()
+                .filter(|(_, _, t)| t.live)
                 .max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl))
                 .map(|(_, _, p)| p.usd)
                 .filter(|p| p.is_finite() && *p > 0.0);

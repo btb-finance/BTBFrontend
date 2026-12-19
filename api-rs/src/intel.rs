@@ -808,6 +808,7 @@ async fn fetch_eth_base_fee_history(http: &reqwest::Client) -> Vec<f64> {
 async fn fetch_solana_gas(http: &reqwest::Client) -> Value {
     let sol_usd = crate::prices::by_symbol("SOL")
         .into_iter()
+        .filter(|(_, _, t)| t.live)
         .max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl))
         .map(|(_, _, p)| p.usd)
         .filter(|p| p.is_finite() && *p > 1.0)

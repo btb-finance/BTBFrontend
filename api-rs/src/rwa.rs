@@ -670,7 +670,7 @@ pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Opt
         .collect();
     if !keys.is_empty() {
         let live = crate::prices::by_address(&keys);
-        if let Some((_, _, best)) = live.iter().max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl)) {
+        if let Some((_, _, best)) = live.iter().filter(|x| x.2.live).max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl)) {
             if best.usd.is_finite() && best.usd > 0.0 {
                 return (Some((best.usd * 10_000.0).round() / 10_000.0), Some("pool"));
             }
