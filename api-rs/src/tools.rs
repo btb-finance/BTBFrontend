@@ -318,6 +318,7 @@ fn build_definitions() -> Vec<Value> {
         }),
     ];
     list.extend(more);
+    list.extend(crate::scan::definitions(&read));
     // The Claude directory asks for annotations.title (a human name for the listing): copy each tool's title there.
     for d in &mut list {
         let title = d["title"].as_str().map(String::from).or_else(|| d["name"].as_str().map(String::from));
@@ -548,6 +549,7 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
             Ok(crate::rangesim::simulate(p, amount, days, &ranges))
         }
         "token_safety" => token_safety(args, ctx).await,
+        "token_scan" => crate::scan::token_scan(args, ctx).await,
         "lp_plan" => lp_plan(args, snap),
         "add_liquidity_link" => add_liquidity_link(args, snap),
         "compare_yield" => crate::yields::compare(args, ctx).await,

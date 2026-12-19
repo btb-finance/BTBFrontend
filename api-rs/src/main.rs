@@ -72,6 +72,7 @@ mod snapshot;
 mod store;
 mod rwa;
 mod funding;
+mod scan;
 mod scanners;
 mod stocktracker;
 mod safe;
@@ -1111,6 +1112,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/merkl-claim", "build_merkl_claim", &[]);
     let r = route_tool!(r, "/api/v1/build/tx", "build_tx", &[]);
     let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/safety", "token_safety", &[]);
+    let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/scan", "token_scan", &[]);
     r.route("/api/v1/{group}/{action}", get(api_group_get).post(api_group_post))
 }
 

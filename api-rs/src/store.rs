@@ -71,6 +71,23 @@ CREATE TABLE IF NOT EXISTS stock_market_daily (
   trades bigint NOT NULL, fees_usd double precision NOT NULL, after_hours_volume_usd double precision NOT NULL,
   PRIMARY KEY (day, chain, venue, issuer, symbol)
 );
+CREATE TABLE IF NOT EXISTS token_scan_daily (
+  chain text NOT NULL, token text NOT NULL, day text NOT NULL,
+  score double precision NOT NULL, holders bigint, top10_share double precision,
+  price_usd double precision, market_cap_usd double precision,
+  liquidity_usd double precision NOT NULL, volume_24h_usd double precision NOT NULL,
+  cohorts jsonb, concentration jsonb, top_holder_addrs jsonb,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (chain, token, day)
+);
+CREATE TABLE IF NOT EXISTS smart_money_wallets (
+  chain text NOT NULL, wallet text NOT NULL,
+  wins bigint NOT NULL DEFAULT 0, losses bigint NOT NULL DEFAULT 0,
+  total_realized_pnl_usd double precision NOT NULL DEFAULT 0,
+  tokens_seen jsonb NOT NULL DEFAULT '[]'::jsonb,
+  updated_at bigint NOT NULL,
+  PRIMARY KEY (chain, wallet)
+);
 "#;
 
 impl Index {
