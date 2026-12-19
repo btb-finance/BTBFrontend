@@ -448,8 +448,11 @@ impl FundingVenue for KrakenFuturesVenue {
             let mut out = Vec::new();
             for r in v["tickers"].as_array().into_iter().flatten() {
                 let Some(sym) = r["symbol"].as_str().filter(|s| s.starts_with("PF_")) else { continue };
-                let Some(rate) = f_val(&r["fundingRate"]) else { continue };
+                // Kraken's ticker fundingRate is absolute (quote currency per contract per hour),
+                // not a fraction: divide by the mark price to get the relative hourly rate.
                 let mark = f_val(&r["markPrice"]);
+                let Some(abs_rate) = f_val(&r["fundingRate"]) else { continue };
+                let Some(rate) = mark.filter(|m| *m > 0.0).map(|m| abs_rate / m) else { continue };
                 let oi = f_val(&r["openInterest"]).and_then(|o| mark.map(|m| r2(o * m)));
                 let vol = f_val(&r["volumeQuote"]).map(r2);
                 out.push(make_row(
