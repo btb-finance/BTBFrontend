@@ -61,6 +61,14 @@ async fn chain_file(http: &reqwest::Client, url: &str) -> anyhow::Result<Vec<Poo
     Ok(serde_json::from_str::<PoolList>(&text)?.pools)
 }
 
+/// No real pool holds $1T or more: such a row is a broken token price (one WETH-XUSD pool once reported $4.7e31 and
+/// made Ethereum's TVL absurd). Left out before the duplicate check, so a broken twin never beats the real row.
+const MAX_POOL_TVL_USD: f64 = 1e12;
+
+fn sane_tvl(p: &Pool) -> bool {
+    p.tvl_usd.is_some_and(|t| t.is_finite() && (0.0..MAX_POOL_TVL_USD).contains(&t))
+}
+
 pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Snapshot> {
     #[derive(Deserialize)]
     struct Reply {
@@ -86,7 +94,7 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
     let files = futures::future::join_all(index.chains.iter().map(|c| chain_file(http, &c.url))).await;
     // Chain files are the full lists; the top list fills in for a chain whose file could not be read.
     let mut by_key: IndexMap<String, Pool> = IndexMap::new();
-    for p in files.into_iter().flat_map(|f| f.unwrap_or_default()).chain(top.pools) {
+    for p in files.into_iter().flat_map(|f| f.unwrap_or_default()).chain(top.pools).filter(sane_tvl) {
         let k = pool_key(&p);
         // A few pools are listed twice under two DEX labels: keep the row with more TVL.
         match by_key.get(&k) {
@@ -96,7 +104,7 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
             }
         }
     }
-    let mut pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
+    let mut pools: Vec<Pool> = by_key.into_values().collect();
     merkl_overlay(http, &mut pools).await;
     let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
     chains.sort();
@@ -108,6 +116,9 @@ fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
     let mut by_key: IndexMap<String, Pool> = IndexMap::new();
     for r in rows {
         let Ok(p) = serde_json::from_value::<Pool>(r.clone()) else { continue };
+        if !sane_tvl(&p) {
+            continue;
+        }
         let k = pool_key(&p);
         match by_key.get(&k) {
             Some(had) if had.tvl() >= p.tvl() => {}
@@ -116,7 +127,7 @@ fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
             }
         }
     }
-    let pools: Vec<Pool> = by_key.into_values().filter(|p| p.tvl_usd.is_some_and(f64::is_finite)).collect();
+    let pools: Vec<Pool> = by_key.into_values().collect();
     let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
     chains.sort();
     chains.dedup();
@@ -220,5 +231,34 @@ async fn merkl_overlay(http: &reqwest::Client, pools: &mut [Pool]) {
                 p.apy_reward = Some(*apr);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn broken_tvl_rows_are_left_out() {
+        let rows = vec![
+            json!({ "id": "0xAA", "project": "uniswap-v3", "chain": "Ethereum", "pair": "WETH-XUSD", "tvlUsd": 4.7e31 }),
+            json!({ "id": "0xbb", "project": "uniswap-v3", "chain": "Ethereum", "pair": "WETH-USDC", "tvlUsd": 2.5e8 }),
+            json!({ "id": "0xcc", "project": "uniswap-v3", "chain": "Ethereum", "pair": "A-B", "tvlUsd": -5.0 }),
+        ];
+        let snap = build_snapshot(&rows, 0.0);
+        assert_eq!(snap.pools.len(), 1);
+        assert_eq!(snap.pools[0].pair, "WETH-USDC");
+    }
+
+    #[test]
+    fn broken_twin_does_not_beat_the_real_row() {
+        let rows = vec![
+            json!({ "id": "0xAA", "project": "uniswap-v3", "chain": "Ethereum", "pair": "WETH-USDC", "tvlUsd": 2.5e8 }),
+            json!({ "id": "0xaa", "project": "uniswap", "chain": "Ethereum", "pair": "WETH-USDC", "tvlUsd": 9e30 }),
+        ];
+        let snap = build_snapshot(&rows, 0.0);
+        assert_eq!(snap.pools.len(), 1);
+        assert_eq!(snap.pools[0].tvl(), 2.5e8);
     }
 }
