@@ -206,25 +206,78 @@ pub async fn price_gap_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     }))
 }
 
+/// A number argument given as a number (JSON, MCP) or as text (a REST query string such as `?minDeviationPct=0.5`).
+fn num_arg(a: &Map<String, Value>, k: &str) -> Option<f64> {
+    match a.get(k)? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+    .filter(|x| x.is_finite())
+}
+
+/// Ethereum liquid staking tokens and the call that gives each one's value in ETH (18 decimals).
+const LST_RATE_CALLS: &[(&str, &str, &str)] = &[
+    ("WSTETH", "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0", "0x035faf82"), // stEthPerToken()
+    ("RETH", "0xae78736cd615f374d3085123a210448e74fc6393", "0xe6aa216c"),   // getExchangeRate()
+    ("CBETH", "0xbe9895146f7af43049ca1c1ae358b0541ea49704", "0x3ba0b9a9"),  // exchangeRate()
+    ("WEETH", "0xcd5fe23c85820f7b72d0926fc9b05b43e359b7ee", "0x679aefce"),  // getRate()
+];
+
+static LST_RATES: std::sync::LazyLock<std::sync::Mutex<(Option<std::time::Instant>, HashMap<String, f64>)>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new((None, HashMap::new())));
+
+/// Each token's exchange rate to ETH, read from its own contract on Ethereum in one batch and kept 10 minutes. A rate
+/// that fails to read, or reads outside 0.5 to 3, is left out (and the last good one kept).
+async fn lst_rates(http: &reqwest::Client) -> HashMap<String, f64> {
+    {
+        let g = LST_RATES.lock().unwrap();
+        if g.0.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(600)) {
+            return g.1.clone();
+        }
+    }
+    let body: Vec<Value> = LST_RATE_CALLS
+        .iter()
+        .enumerate()
+        .map(|(i, (_, to, data))| json!({ "jsonrpc": "2.0", "id": i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
+        .collect();
+    let mut fresh: HashMap<String, f64> = HashMap::new();
+    if let Ok(Value::Array(replies)) = crate::rpcpool::post(http, 1, &Value::Array(body), std::time::Duration::from_secs(8)).await {
+        for r in replies {
+            let Some(i) = r["id"].as_u64().map(|i| i as usize) else { continue };
+            let Some((sym, _, _)) = LST_RATE_CALLS.get(i) else { continue };
+            let Some(hex) = r["result"].as_str().map(|h| h.trim_start_matches("0x")) else { continue };
+            let digits = hex.trim_start_matches('0');
+            if digits.is_empty() || digits.len() > 32 {
+                continue;
+            }
+            let Ok(raw) = u128::from_str_radix(digits, 16) else { continue };
+            let rate = raw as f64 / 1e18;
+            if (0.5..3.0).contains(&rate) {
+                fresh.insert(sym.to_string(), rate);
+            }
+        }
+    }
+    let mut g = LST_RATES.lock().unwrap();
+    for (k, v) in fresh {
+        g.1.insert(k, v);
+    }
+    g.0 = Some(std::time::Instant::now());
+    g.1.clone()
+}
+
 /// 3. `depeg_watch`: stablecoins, LSTs, and LRTs compared against their target peg or reference asset.
 pub async fn depeg_watch(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let min_dev_pct = a.get("minDeviationPct").and_then(|v| v.as_f64()).unwrap_or(0.15).max(0.01);
-    let trade_usd = a.get("tradeSizeUsd").and_then(|v| v.as_f64()).unwrap_or(10_000.0).max(100.0);
+    let min_dev_pct = num_arg(a, "minDeviationPct").unwrap_or(0.15).max(0.01);
+    let trade_usd = num_arg(a, "tradeSizeUsd").unwrap_or(10_000.0).max(100.0);
     let gas_map = gas_by_chain(ctx.http).await;
+    let rates = lst_rates(ctx.http).await;
 
     const STABLES: &[&str] = &["USDC", "USDT", "DAI", "USDS", "USDE", "PYUSD", "FDUSD", "FRAX", "GHO", "LUSD", "CRVUSD", "USDG", "RLUSD", "USD1"];
-    // (symbol, category, ref_symbol, approx_fair_ratio_to_ref)
-    const LSTS: &[(&str, &str, &str, f64)] = &[
-        ("STETH", "lst", "WETH", 1.0),
-        ("WSTETH", "lst", "WETH", 1.19),
-        ("RETH", "lst", "WETH", 1.12),
-        ("CBETH", "lst", "WETH", 1.09),
-        ("WEETH", "lrt", "WETH", 1.06),
-        ("EZETH", "lrt", "WETH", 1.03),
-        ("RSETH", "lrt", "WETH", 1.03),
-        ("JITOSOL", "lst", "SOL", 1.16),
-        ("MSOL", "lst", "SOL", 1.24),
-    ];
+    // (symbol, category, ref_symbol). The fair ratio to the reference is each token's own exchange rate, read on
+    // chain (lst_rates); stETH rebases, so its fair ratio is 1. A token whose rate cannot be read is left out rather
+    // than compared with a guess: these rates grow every day, so a fixed number soon shows a false premium.
+    const LSTS: &[(&str, &str, &str)] = &[("STETH", "lst", "WETH"), ("WSTETH", "lst", "WETH"), ("RETH", "lst", "WETH"), ("CBETH", "lst", "WETH"), ("WEETH", "lrt", "WETH")];
 
     let mut rows: Vec<Value> = Vec::new();
     let mut reporting = 0usize;
@@ -267,8 +320,9 @@ pub async fn depeg_watch(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
     let eth_px = ref_price("WETH");
     let sol_px = ref_price("SOL");
 
-    for (sym, cat, ref_sym, fair_ratio) in LSTS {
+    for (sym, cat, ref_sym) in LSTS {
         let Some(ref_px) = (if *ref_sym == "WETH" { eth_px } else { sol_px }) else { continue };
+        let fair_ratio = if *sym == "STETH" { 1.0 } else if let Some(r) = rates.get(*sym) { *r } else { continue };
         let entries = crate::prices::by_symbol(sym);
         let Some((cid, addr, best)) = entries.into_iter().filter(|(_, _, t)| t.live && t.usd > 0.0).max_by(|a, b| a.2.pool_tvl.total_cmp(&b.2.pool_tvl)) else {
             continue;
@@ -288,7 +342,8 @@ pub async fn depeg_watch(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
             "address": addr,
             "priceUsd": r4(best.usd),
             "impliedRatio": r4(implied_ratio),
-            "referenceRatio": fair_ratio,
+            "referenceRatio": r4(fair_ratio),
+            "referenceRatioSource": if *sym == "STETH" { "rebasing, 1:1" } else { "on-chain exchange rate" },
             "deviationPct": r4(dev_pct),
             "direction": if dev_pct < 0.0 { "discount" } else { "premium" },
             "gasUsd": gas_map.get(&cid).copied().unwrap_or(0.25),
@@ -499,4 +554,31 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "annotations": read
         }),
     ]
+}
+
+#[cfg(test)]
+mod depeg_arg_tests {
+    use super::*;
+
+    #[test]
+    fn number_args_accept_text_from_query_strings() {
+        let a: Map<String, Value> = serde_json::from_value(json!({ "minDeviationPct": "0.5", "tradeSizeUsd": 2500, "bad": "x" })).unwrap();
+        assert_eq!(num_arg(&a, "minDeviationPct"), Some(0.5));
+        assert_eq!(num_arg(&a, "tradeSizeUsd"), Some(2500.0));
+        assert_eq!(num_arg(&a, "bad"), None);
+        assert_eq!(num_arg(&a, "missing"), None);
+    }
+}
+
+#[cfg(test)]
+mod lst_rate_live {
+    /// Reads the real rates from Ethereum. Network: run with `cargo test lst_rates_read_live -- --ignored`.
+    #[tokio::test]
+    #[ignore]
+    async fn lst_rates_read_live() {
+        let r = super::lst_rates(&reqwest::Client::new()).await;
+        println!("{r:?}");
+        assert_eq!(r.len(), 4);
+        assert!(r["WSTETH"] > 1.2 && r["WSTETH"] < 1.4);
+    }
 }

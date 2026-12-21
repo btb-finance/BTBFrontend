@@ -54,7 +54,7 @@ pub const GROUPS: &[GroupSpec] = &[
 
 pub const ACTIONS: &[ActionSpec] = &[
     // ---- token ----
-    ActionSpec { group: "token", action: "price", legacy: "price", summary: "World USD price for any crypto, stock, ETF or forex symbol", read_only: true, market_data: true, example: r#"{"symbol":"ETH"}"# },
+    ActionSpec { group: "token", action: "price", legacy: "price", summary: "World USD price for a crypto, stock or ETF symbol", read_only: true, market_data: true, example: r#"{"symbol":"ETH"}"# },
     ActionSpec { group: "token", action: "onchain_price", legacy: "token_price", summary: "Live on-chain DEX pool price for a token address or symbol", read_only: true, market_data: true, example: r#"{"chain":"base","token":"USDC"}"# },
     ActionSpec { group: "token", action: "price_list", legacy: "price_list", summary: "List symbols covered by the live price feed", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "token", action: "info", legacy: "token", summary: "Token details, contracts across chains and live market view", read_only: true, market_data: true, example: r#"{"query":"AERO"}"# },
