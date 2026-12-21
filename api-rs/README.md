@@ -2,6 +2,8 @@
 
 # BTB Finance MCP server and DeFi API
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-btb-finance-btbfrontend-5fc7a07f/badge.svg)](https://www.tensorblock.co/mcp/servers/github-btb-finance-btbfrontend-5fc7a07f)
+
 A remote MCP server and REST API for DeFi on 50+ EVM chains and Solana. Written in Rust, stateless, no sign up.
 
 - MCP (Streamable HTTP): `https://mcp.btb.finance/`
