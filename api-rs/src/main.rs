@@ -616,6 +616,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
         }
         m.insert("tokenLogos".into(), logos::mem_stats());
         m.insert("psxAnswerCache".into(), edgecache::mem_stats());
+        m.insert("psxBulkAnswers".into(), psx::api_market::bulk_mem_stats());
         m.insert("psxPageInputs".into(), psx::web::mem_stats());
         m.insert("contractAbis".into(), contracts::mem_stats());
         m

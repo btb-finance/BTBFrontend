@@ -1630,8 +1630,40 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
     Ok(json!({ "date": d, "universe": scope, "count": rows.len(), "final": is_final, "data": rows }))
 }
 
-static BULK_CACHE: LazyLock<Mutex<HashMap<String, (Instant, Value)>>> = LazyLock::new(Default::default);
+/// Finished bulk answers, kept as text only: the same answer as a JSON tree takes over ten times the memory (250 MB for a
+/// 19 MB answer), and a few of those filled the server on 2026-12-22.
 static BULK_BYTES_CACHE: LazyLock<Mutex<HashMap<String, (Instant, bytes::Bytes)>>> = LazyLock::new(Default::default);
+const BULK_TTL: Duration = Duration::from_secs(600);
+/// The most memory all kept bulk answers may take together.
+const BULK_CAP: usize = 48 << 20;
+
+/// Keeps an answer, dropping expired ones and then the oldest until it fits; one too big for the cap is not kept.
+fn bulk_keep(c: &mut HashMap<String, (Instant, bytes::Bytes)>, key: String, b: bytes::Bytes, cap: usize) {
+    c.retain(|_, (at, _)| at.elapsed() < BULK_TTL);
+    c.remove(&key);
+    if b.len() > cap {
+        return;
+    }
+    while c.values().map(|(_, b)| b.len()).sum::<usize>() + b.len() > cap {
+        let Some(oldest) = c.iter().min_by_key(|(_, (at, _))| *at).map(|(k, _)| k.clone()) else { break };
+        c.remove(&oldest);
+    }
+    c.insert(key, (Instant::now(), b));
+}
+
+/// Drops expired bulk answers (called on a timer, so they go even when nobody asks again).
+pub fn bulk_drop_expired() {
+    BULK_BYTES_CACHE.lock().unwrap().retain(|_, (at, _)| at.elapsed() < BULK_TTL);
+}
+
+/// For /health.
+pub fn bulk_mem_stats() -> Value {
+    let c = BULK_BYTES_CACHE.lock().unwrap();
+    crate::memreport::line(c.len(), c.iter().map(|(k, (_, b))| k.len() + b.len()).sum())
+}
+
+/// Where the symbols go in the answer's text.
+const DATA_SLOT: &str = "@@bulk-data@@";
 
 fn respond_bytes(h: &HeaderMap, cache: Cache, body: bytes::Bytes) -> Response {
     let cc = match cache {
@@ -1653,18 +1685,13 @@ fn eod_bulk_http(h: &HeaderMap, symbols: Option<&str>, limit: Option<f64>, from:
     let lim = clamp(limit, 250.0, 1.0, 1500.0);
     let loaded = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| text(&f, "retrieved_at").map(String::from)).unwrap_or_default();
     let key = format!("{}|{lim}|{}|{}|{scope}|{complete}|{loaded}", symbols.unwrap_or(""), from.unwrap_or(""), to.unwrap_or(""));
-    if let Some((at, b)) = BULK_BYTES_CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(600) {
+    if let Some((at, b)) = BULK_BYTES_CACHE.lock().unwrap().get(&key) && at.elapsed() < BULK_TTL {
         return respond_bytes(h, Cache::Reference, b.clone());
     }
     match eod_bulk(symbols, limit, from, to, scope, complete) {
-        Ok(v) => {
-            let b = bytes::Bytes::from(crate::psx::js_numbers(v).to_string());
-            let mut c = BULK_BYTES_CACHE.lock().unwrap();
-            c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
-            if c.len() >= 32 {
-                c.clear();
-            }
-            c.insert(key, (Instant::now(), b.clone()));
+        Ok(text) => {
+            let b = bytes::Bytes::from(text.into_boxed_str().into_boxed_bytes());
+            bulk_keep(&mut BULK_BYTES_CACHE.lock().unwrap(), key, b.clone(), BULK_CAP);
             respond_bytes(h, Cache::Reference, b)
         }
         Err(e) => respond(h, Cache::Reference, Err(e)),
@@ -1673,20 +1700,17 @@ fn eod_bulk_http(h: &HeaderMap, symbols: Option<&str>, limit: Option<f64>, from:
 
 /// `/v1/eod/bulk`: the last `limit` (default 250) complete candles of every listed instrument, in one call, as parallel arrays
 /// per symbol. With `complete=true` (default) a candle with a missing field or an impossible high or low is skipped and an older
-/// one takes its place, so each symbol gets `limit` usable candles wherever its history has that many.
-pub fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>, scope: &str, complete: bool) -> Res {
+/// one takes its place, so each symbol gets `limit` usable candles wherever its history has that many. The answer is written
+/// as text one symbol at a time, so the whole market never sits in memory as a JSON tree.
+fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>, scope: &str, complete: bool) -> Result<String, (u16, Value)> {
     let limit = clamp(limit, 250.0, 1.0, 1500.0);
-    let loaded = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| text(&f, "retrieved_at").map(String::from)).unwrap_or_default();
-    let key = format!("{}|{limit}|{}|{}|{scope}|{complete}|{loaded}", symbols.unwrap_or(""), from.unwrap_or(""), to.unwrap_or(""));
-    if let Some((at, v)) = BULK_CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(600) {
-        return Ok(v.clone());
-    }
     let list: Vec<(String, String)> = match symbols.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => raw.split(',').filter_map(render::normalize_symbol).map(|s| (s, String::new())).collect(),
         None => scan_symbols(scope),
     };
     let session = eod_session();
-    let mut data = Map::new();
+    let mut data = String::from("{");
+    let mut done = std::collections::HashSet::new();
     let (mut thin, mut no_bar, mut skipped_total) = (Vec::<String>::new(), Vec::<String>::new(), 0usize);
     for (sym, _) in &list {
         let all = price_rows(sym, from, to, 5000);
@@ -1720,19 +1744,31 @@ pub fn eod_bulk(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, t
         if !all.iter().any(|r| text(r, "trade_date") == Some(session.as_str())) {
             no_bar.push(sym.clone());
         }
-        data.insert(sym.clone(), columns(take));
+        if done.insert(sym.as_str()) {
+            if done.len() > 1 {
+                data.push(',');
+            }
+            data.push_str(&json!(sym).to_string());
+            data.push(':');
+            data.push_str(&crate::psx::js_numbers(columns(take)).to_string());
+        }
     }
+    data.push('}');
     let status = eod_status().unwrap_or(Value::Null);
     let out = json!({
-        "symbols": data.len(), "universe": if symbols.is_some() { "requested" } else { scope }, "candles_per_symbol": limit as u64, "order": "oldest_first", "adjusted": false, "complete_candles_only": complete,
+        "symbols": done.len(), "universe": if symbols.is_some() { "requested" } else { scope }, "candles_per_symbol": limit as u64, "order": "oldest_first", "adjusted": false, "complete_candles_only": complete,
         "session": status["session"], "final": status["final"],
-        "fewer_candles_than_asked": thin, "no_bar_on_session": no_bar, "incomplete_candles_skipped": skipped_total, "data": data,
+        "fewer_candles_than_asked": thin, "no_bar_on_session": no_bar, "incomplete_candles_skipped": skipped_total, "data": DATA_SLOT,
         "note": "Raw prices as traded. Columns line up by index. A symbol has a bar only on days it traded. Use /v1/eod/status to know when the day's data is final.",
     });
-    let mut cache = BULK_CACHE.lock().unwrap();
-    cache.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(600));
-    cache.insert(key, (Instant::now(), out.clone()));
-    Ok(out)
+    let out = crate::psx::js_numbers(out).to_string();
+    let slot = format!("\"data\":\"{DATA_SLOT}\"");
+    let (head, tail) = out.split_once(&slot).unwrap_or((&out, ""));
+    let mut text = String::with_capacity(head.len() + data.len() + tail.len() + 8);
+    for part in [head, "\"data\":", &data, tail] {
+        text.push_str(part);
+    }
+    Ok(text)
 }
 
 type Q = Query<HashMap<String, String>>;
@@ -1912,6 +1948,24 @@ mod tests {
         assert_eq!(slugify("OIL & GAS  Co."), "oil-gas-co");
     }
 
+    fn bulk_json(symbols: Option<&str>, limit: Option<f64>, from: Option<&str>, to: Option<&str>, scope: &str, complete: bool) -> Value {
+        serde_json::from_str(&eod_bulk(symbols, limit, from, to, scope, complete).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn bulk_answers_stay_under_the_cap() {
+        let mut c = HashMap::new();
+        for i in 0..5 {
+            bulk_keep(&mut c, format!("k{i}"), bytes::Bytes::from(vec![0u8; 40]), 100);
+        }
+        assert_eq!(c.len(), 2);
+        assert!(c.contains_key("k4") && c.contains_key("k3"), "the newest stay");
+        bulk_keep(&mut c, "big".into(), bytes::Bytes::from(vec![0u8; 101]), 100);
+        assert!(!c.contains_key("big"));
+        bulk_keep(&mut c, "k4".into(), bytes::Bytes::from(vec![0u8; 60]), 100);
+        assert_eq!(c.values().map(|(_, b)| b.len()).sum::<usize>(), 100, "a repeated key is counted once");
+    }
+
     #[tokio::test]
     async fn scanner_routes_give_every_stock_in_one_call() {
         store::put("companies", vec![json!({"symbol": "ZZE1", "name": "Eod Test", "eligible": true, "listing_status": "listed"})]).await;
@@ -1920,7 +1974,7 @@ mod tests {
             json!({"symbol": "ZZE1", "trade_date": "2026-11-03", "open": 100, "high": 111, "low": 99, "close": 110, "volume": 20, "ldcp": 100, "source": "psx"}),
             json!({"symbol": "ZZE1", "trade_date": "2026-11-04", "open": 110, "high": null, "low": null, "close": 105, "volume": 30, "ldcp": 110, "source": "psx"}),
         ]).await;
-        let b = eod_bulk(Some("ZZE1"), Some(2.0), None, None, "listed", false).unwrap();
+        let b = bulk_json(Some("ZZE1"), Some(2.0), None, None, "listed", false);
         assert_eq!(b["symbols"], json!(1));
         assert_eq!(b["data"]["ZZE1"]["close"], json!([110, 105]));
         assert_eq!(b["data"]["ZZE1"]["date"], json!(["2026-11-03", "2026-11-04"]));
@@ -1949,10 +2003,10 @@ mod tests {
         assert!(candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 32.48, "volume": 809}), None), "PSX 19.1(a) carry-forward close == ldcp is valid");
         assert!(candle_ok(&json!({"open": 808.01, "high": 808.1, "low": 808.01, "close": 812.69, "volume": 7}), Some(812.69)), "PSX 19.1(a) carry-forward falls back to prior session close when ldcp absent");
         assert!(!candle_ok(&json!({"open": 30.05, "high": 32.45, "low": 30.05, "close": 32.48, "ldcp": 31.0, "volume": 809}), Some(32.48)), "explicit ldcp takes precedence over prev_close");
-        let b = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", true).unwrap();
+        let b = bulk_json(Some("ZZE2"), Some(3.0), None, None, "listed", true);
         assert_eq!(b["data"]["ZZE2"]["date"], json!(["2026-10-01", "2026-10-06", "2026-10-07"]), "two broken candles skipped, an older good one fills in");
         assert_eq!(b["incomplete_candles_skipped"], json!(2));
-        let raw = eod_bulk(Some("ZZE2"), Some(3.0), None, None, "listed", false).unwrap();
+        let raw = bulk_json(Some("ZZE2"), Some(3.0), None, None, "listed", false);
         assert_eq!(raw["data"]["ZZE2"]["date"], json!(["2026-10-05", "2026-10-06", "2026-10-07"]));
 
         // scope=scanner includes ordinary, etf, gem, preference and excludes debt, right, other, delisted.
@@ -1971,6 +2025,46 @@ mod tests {
         }
         for drop in ["ZZSCDBT", "ZZSCRGT", "ZZSCDEL"] {
             assert!(!scanner_syms.contains(drop), "scope=scanner should exclude {drop}");
+        }
+    }
+
+    /// cargo test --release bulk_memory -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn bulk_memory() {
+        use std::io::BufRead;
+        let live = crate::memreport::live_mb;
+        let mut rows = vec![];
+        for l in std::io::BufReader::new(flate2::read::GzDecoder::new(crate::psx::MARKET_SEED)).lines().map_while(Result::ok) {
+            if let Some((t, d)) = crate::psx::store::parse_d1_line(&l) && ["daily_prices", "companies"].contains(&t.as_str()) {
+                rows.push((t, d));
+            }
+            if rows.len() >= 20_000 {
+                for (t, d) in rows.drain(..) {
+                    store::put(&t, vec![d]).await;
+                }
+            }
+        }
+        for (t, d) in rows.drain(..) {
+            store::put(&t, vec![d]).await;
+        }
+        drop(rows);
+        println!("listed in the seed: {}", scan_symbols("listed").len());
+        // The live store lists every symbol: list each one that has bars.
+        let syms: std::collections::BTreeSet<String> = store::session_closes().into_iter().map(|r| r.1).collect();
+        for s in &syms {
+            if store::get("companies", s).is_none() {
+                store::put("companies", vec![json!({"symbol": s, "name": s, "eligible": true, "listing_status": "listed", "instrument_kind": "ordinary"})]).await;
+            }
+        }
+        println!("loaded {} bars, {} symbols, listed {}, live {} MB", store::count("daily_prices"), syms.len(), scan_symbols("listed").len(), live());
+        for n in [250.0, 1500.0] {
+            let (a, t) = (live(), std::time::Instant::now());
+            let r = eod_bulk_http(&HeaderMap::new(), None, Some(n), None, None, "listed", false);
+            let took = t.elapsed();
+            let held = live() - a;
+            let body = axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap();
+            println!("limit {n}: keeps {held} MB for an answer of {} MB, {took:?}, hash {:x}", body.len() / 1_048_576, body.iter().fold(0u64, |h, b| h.wrapping_mul(1099511628211) ^ *b as u64));
         }
     }
 }

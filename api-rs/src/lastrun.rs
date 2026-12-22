@@ -79,6 +79,7 @@ pub fn start() {
     tokio::spawn(async {
         for beat in 1u64.. {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            crate::psx::api_market::bulk_drop_expired();
             if beat % 20 == 0 {
                 give_back();
             }
