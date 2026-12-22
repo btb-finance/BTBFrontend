@@ -173,32 +173,70 @@ fn missed(chain: i64) -> Vec<(String, f64, u32)> {
     vec![]
 }
 
+/// Every ERC-20 a wallet holds on a chain with an indexer; empty on the other chains. Blockscout first, then Alchemy,
+/// which also answers for wallets holding thousands of spam tokens, where Blockscout runs out of time.
 async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
     const BLOCKSCOUT: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
-    if BLOCKSCOUT.contains(&chain) {
-        let Some(key) = crate::keys::get("BLOCKSCOUT_API_KEY") else { return missed(chain) };
-        let url = format!("https://api.blockscout.com/{chain}/api/v2/addresses/{wallet}/token-balances?apikey={key}");
-        let Some(v) = crate::positions::blockscout_get(http, &url).await.filter(Value::is_array) else { return missed(chain) };
-        return v.as_array().into_iter().flatten().filter(|t| t["token"]["type"] == "ERC-20").filter_map(|t| {
-            let a = t["token"]["address_hash"].as_str()?.to_lowercase();
-            let raw: f64 = t["value"].as_str()?.parse().ok()?;
-            let dec = t["token"]["decimals"].as_str().and_then(|d| d.parse().ok()).unwrap_or(18);
-            (raw > 0.0).then_some((a, raw, dec))
-        }).collect();
+    if BLOCKSCOUT.contains(&chain) && let Some(l) = blockscout_tokens(http, chain, wallet).await {
+        return l;
     }
-    let net = match chain { 8453 => "base-mainnet", 56 => "bnb-mainnet", 130 => "unichain-mainnet", _ => return vec![] };
-    let Some(key) = crate::keys::get("ALCHEMY_KEY") else { return missed(chain) };
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "alchemy_getTokenBalances", "params": [wallet, "erc20"] });
-    let Ok(r) = http.post(format!("https://{net}.g.alchemy.com/v2/{key}")).json(&body).timeout(Duration::from_secs(15)).send().await else { return missed(chain) };
-    let Ok(v) = r.json::<Value>().await else { return missed(chain) };
-    if !v["result"]["tokenBalances"].is_array() {
-        return missed(chain);
+    let net = match chain {
+        1 => "eth-mainnet",
+        10 => "opt-mainnet",
+        56 => "bnb-mainnet",
+        130 => "unichain-mainnet",
+        8453 => "base-mainnet",
+        42161 => "arb-mainnet",
+        _ if BLOCKSCOUT.contains(&chain) => return missed(chain),
+        _ => return vec![],
+    };
+    match crate::keys::get("ALCHEMY_KEY") {
+        Some(key) => alchemy_tokens(http, &format!("https://{net}.g.alchemy.com/v2/{key}"), wallet).await.unwrap_or_else(|| missed(chain)),
+        None => missed(chain),
     }
-    v["result"]["tokenBalances"].as_array().into_iter().flatten().filter_map(|t| {
-        let a = t["contractAddress"].as_str()?.to_lowercase();
-        let raw = u128::from_str_radix(t["tokenBalance"].as_str()?.trim_prefix("0x"), 16).ok()? as f64;
-        (raw > 0.0).then_some((a, raw, 18))
-    }).collect()
+}
+
+async fn blockscout_tokens(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
+    let key = crate::keys::get("BLOCKSCOUT_API_KEY")?;
+    let url = format!("https://api.blockscout.com/{chain}/api/v2/addresses/{wallet}/token-balances?apikey={key}");
+    let v = crate::positions::blockscout_get(http, &url).await?;
+    Some(v.as_array()?.iter().filter(|t| t["token"]["type"] == "ERC-20").filter_map(|t| {
+        let a = t["token"]["address_hash"].as_str()?.to_lowercase();
+        let raw: f64 = t["value"].as_str()?.parse().ok()?;
+        let dec = t["token"]["decimals"].as_str().and_then(|d| d.parse().ok()).unwrap_or(18);
+        (raw > 0.0).then_some((a, raw, dec))
+    }).collect())
+}
+
+/// Alchemy lists 100 tokens a page. None when a page fails or the list does not end: half a list is not the list.
+async fn alchemy_tokens(http: &reqwest::Client, url: &str, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
+    let mut out = Vec::new();
+    let mut page: Option<String> = None;
+    for _ in 0..60 {
+        let mut params = vec![json!(wallet), json!("erc20")];
+        params.extend(page.take().map(|k| json!({ "pageKey": k })));
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "alchemy_getTokenBalances", "params": params });
+        let mut v = Value::Null;
+        for wait in [400, 1200, 0] {
+            if let Ok(r) = http.post(url).json(&body).timeout(Duration::from_secs(10)).send().await {
+                v = r.json().await.unwrap_or(Value::Null);
+            }
+            if v["result"]["tokenBalances"].is_array() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+        }
+        out.extend(v["result"]["tokenBalances"].as_array()?.iter().filter_map(|t| {
+            let a = t["contractAddress"].as_str()?.to_lowercase();
+            let raw = u128::from_str_radix(t["tokenBalance"].as_str()?.trim_prefix("0x"), 16).ok()? as f64;
+            (raw > 0.0).then_some((a, raw, 18))
+        }));
+        match v["result"]["pageKey"].as_str() {
+            Some(k) if !k.is_empty() => page = Some(k.to_string()),
+            _ => return Some(out),
+        }
+    }
+    None
 }
 
 struct Pair { lp: String, t0: String, t1: String, r0: f64, r1: f64, share: f64, dex: (&'static str, &'static str) }
@@ -396,4 +434,37 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
         g.positions.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
     }
     Found { groups, counted }
+}
+
+#[cfg(test)]
+mod token_list_tests {
+    use super::*;
+    use axum::{routing::post, Json, Router};
+
+    async fn serve(pages: usize, broken: Option<usize>) -> String {
+        let app = Router::new().route("/", post(move |Json(b): Json<Value>| async move {
+            let n: usize = b["params"][2]["pageKey"].as_str().and_then(|k| k.parse().ok()).unwrap_or(0);
+            if broken == Some(n) {
+                return Json(json!({ "error": { "message": "rate limited" } }));
+            }
+            let mut r = json!({ "tokenBalances": [{ "contractAddress": format!("0xAB{n}"), "tokenBalance": "0x5" }, { "contractAddress": "0xzero", "tokenBalance": "0x0" }] });
+            if n + 1 < pages {
+                r["pageKey"] = json!((n + 1).to_string());
+            }
+            Json(json!({ "result": r }))
+        }));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(l, app).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn every_page_is_read_or_none_is_kept() {
+        let http = reqwest::Client::new();
+        let all = alchemy_tokens(&http, &serve(3, None).await, "0x1").await.unwrap();
+        assert_eq!(all.iter().map(|t| t.0.as_str()).collect::<Vec<_>>(), ["0xab0", "0xab1", "0xab2"]);
+        assert!(alchemy_tokens(&http, &serve(3, Some(1)).await, "0x1").await.is_none(), "a page that fails");
+        assert!(alchemy_tokens(&http, &serve(1000, None).await, "0x1").await.is_none(), "a list that never ends");
+    }
 }
