@@ -545,6 +545,64 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
     }
 }
 
+/// One position as auto management (autolp.rs) needs it: what it is, and its pool's live state.
+#[derive(Clone, Debug)]
+pub(crate) struct One {
+    pub protocol: &'static str,
+    pub algebra: bool,
+    pub token0: String,
+    pub token1: String,
+    pub sym0: String,
+    pub sym1: String,
+    pub dec0: u32,
+    pub dec1: u32,
+    /// The pool's fee in hundredths of a bip, and its tick spacing.
+    pub fee: i64,
+    pub spacing: i64,
+    pub tick_lower: i64,
+    pub tick_upper: i64,
+    pub liquidity: u128,
+    pub pool: String,
+    pub sqrt_price: f64,
+    pub tick: i64,
+    pub amount0: f64,
+    pub amount1: f64,
+    pub fees0: f64,
+    pub fees1: f64,
+}
+
+/// Those positions of one manager, in order. An error when any part of the read is missing: auto management acts on the
+/// answer, so half a position is worth less than none.
+pub(crate) async fn read_exact(http: &reqwest::Client, chain: i64, npm: &str, ids: &[u128]) -> Result<Vec<One>, String> {
+    let d = DEXES.iter().find(|d| d.chain == chain && d.npm.eq_ignore_ascii_case(npm)).ok_or("unknown position manager")?;
+    let mut ps = read_positions(http, d, ZERO, ids).await;
+    if ps.len() != ids.len() {
+        return Err("could not read the position".into());
+    }
+    enrich(http, chain, &mut ps).await;
+    let tokens: Vec<String> = ps.iter().flat_map(|p| [p.token0.clone(), p.token1.clone()]).collect();
+    let meta = token_meta(http, chain, &tokens).await;
+    ps.iter()
+        .map(|p| {
+            let pool = p.pool.clone().filter(|_| p.sqrt_price > 0.0).ok_or("could not read the pool")?;
+            // token_meta answers "?" when a token did not answer; its decimals are a guess then.
+            let of = |t: &String| meta.get(t).filter(|m| m.0 != "?").cloned().ok_or("could not read the tokens");
+            let ((sym0, dec0), (sym1, dec1)) = (of(&p.token0)?, of(&p.token1)?);
+            let (amount0, amount1) = amounts(p);
+            let spacing = match p.layout {
+                Layout::Slip | Layout::Compact => p.fee_or_spacing,
+                Layout::Algebra => 60,
+                Layout::V3 => match p.fee_or_spacing { 100 => 1, 200 => 4, 50 | 500 => 10, 1000 => 20, 2000 => 40, 3000 => 60, 10_000 => 200, 20_000 => 400, _ => 0 },
+            };
+            Ok(One {
+                protocol: p.protocol, algebra: p.layout == Layout::Algebra, token0: p.token0.clone(), token1: p.token1.clone(), sym0, sym1, dec0, dec1,
+                fee: p.fee_ppm.unwrap_or(p.fee_or_spacing), spacing, tick_lower: p.tick_lower, tick_upper: p.tick_upper, liquidity: p.liquidity, pool,
+                sqrt_price: p.sqrt_price, tick: p.tick, amount0, amount1, fees0: p.fees0, fees1: p.fees1,
+            })
+        })
+        .collect()
+}
+
 // ---- staking ----
 
 /// Remembered pool -> gauge lists (they only grow), per chain and source, refreshed with only the new indexes.
@@ -950,6 +1008,9 @@ fn round_sig(x: f64) -> Value {
 }
 
 async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<Value> {
+    if let Some(jobs) = crate::autolp::jobs_of(wallet).await {
+        return jobs;
+    }
     let r = http
         .post(format!("{}/api/query", convex.trim_end_matches('/')))
         .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": wallet }, "format": "json" }))

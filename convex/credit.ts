@@ -1,5 +1,6 @@
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { moved } from "./rewardsExport";
 
 /**
  * The wallet's BTB balance inside the app. Fast range checks and agent
@@ -14,6 +15,8 @@ export async function creditRow(ctx: QueryCtx | MutationCtx, address: string) {
 }
 
 async function claimableRows(ctx: QueryCtx | MutationCtx, address: string) {
+  // After the rewards moved, Rust sends these shares out itself: spending them here too would pay them twice.
+  if (moved()) return [];
   const rows = await ctx.db.query("rewardPayouts").withIndex("by_wallet", (q) => q.eq("walletAddress", address.toLowerCase())).collect();
   return rows.filter((r) => r.state === "claimable").sort((a, b) => a.createdAt - b.createdAt);
 }

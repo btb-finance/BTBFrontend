@@ -59,7 +59,18 @@ fn pool() -> &'static Pool {
 }
 
 /// The nodes to try for one call, in order: the best three (ranked, not resting) rotated so calls spread, then the rest.
+/// Tests against a local copy of Base read it instead of the public nodes: AUTOLP_FORK=http://127.0.0.1:...
+#[cfg(test)]
+pub(crate) fn test_fork(chain: i64) -> Option<&'static str> {
+    static FORK: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    FORK.get_or_init(|| std::env::var("AUTOLP_FORK").ok()).as_deref().filter(|_| chain == 8453)
+}
+
 fn order(chain: i64) -> Vec<&'static str> {
+    #[cfg(test)]
+    if let Some(url) = test_fork(chain) {
+        return vec![url];
+    }
     let now = Instant::now();
     let p = pool();
     let map = p.chains.lock().unwrap();

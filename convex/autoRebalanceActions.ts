@@ -22,6 +22,7 @@ import {
   AGENT_BATCH_ABI, GROW_OBSERVATIONS_ABI, MIN_OBSERVATIONS, encodeAgentBatch, hasPriceHistory, isFarmManager, observationsNext, type AgentStep, sweepStep, lpConfig, packPosition, unpackPosition, rebalanceBtb, rebalanceParams, stakeAdapterFor,
 } from "./autoRebalanceConfig";
 import { loadLiveRpcs } from "./liveRpcs";
+import { autoMoved } from "./autoMove";
 import { firstGood, freshClients, receiptAnywhere } from "../src/lib/freshReads";
 
 /** Reads or sends that fail this many times in a row pause the row. */
@@ -249,6 +250,8 @@ export function deploymentFor(chainId: number, positionManager: string): V3Deplo
 }
 
 function agentAccount() {
+  // Checked where the key is read, so nothing here can sign once the Rust server looks after the positions.
+  if (autoMoved()) throw new Error("Auto management moved to the Rust API");
   const key = process.env.REBALANCE_AGENT_KEY;
   if (!key) throw new Error("REBALANCE_AGENT_KEY is not set");
   const account = privateKeyToAccount(key as `0x${string}`);
@@ -772,6 +775,10 @@ async function push(ctx: ActionCtx, address: string, label: string, kind: string
 export const syncJob = action({
   args: { id: v.id("autoRebalances") },
   handler: async (ctx, { id }): Promise<{ ok: boolean; state?: "held" | "staked" | "gone" | "checking" }> => {
+    if (autoMoved()) {
+      await ctx.runAction(internal.autoMove.forward, { command: { kind: "sync", id } });
+      return { ok: true, state: "checking" };
+    }
     await loadLiveRpcs(ctx);
     const job = await ctx.runQuery(internal.autoRebalance.get, { id });
     const client = job ? getChainClient(job.chainId) : null;
@@ -803,6 +810,7 @@ export const syncJob = action({
 export const check = internalAction({
   args: { id: v.id("autoRebalances"), gen: v.float64(), retry: v.optional(v.boolean()) },
   handler: async (ctx, { id, gen, retry }) => {
+    if (autoMoved()) return;
     await loadLiveRpcs(ctx);
     const job = await ctx.runQuery(internal.autoRebalance.get, { id });
     if (!job || !job.active || job.gen !== gen) return;

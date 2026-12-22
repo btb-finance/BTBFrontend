@@ -10,7 +10,8 @@
 //!   week's XP after the one-person-one-share rule (`counted_points`).
 //! - Payout: Disperse `disperseTokenSimple`, up to `BATCH` wallets a transaction, max fee `REWARDS_MAX_GWEI` (default
 //!   0.05). A transaction that waits is sent again with the same nonce, never a second time with a new one; one that
-//!   waits three days shows on /health.
+//!   waits three days shows on /health. A transaction and what it pays are stored together before it is sent. When only
+//!   a person can tell whether shares were paid, payouts stop (`hold`) until one has looked.
 //! - Until the Convex data is imported (`/api/v1/admin/rewards/import`) this module is off: check-in answers "soon"
 //!   and `btb_rewards` keeps reading Convex.
 
@@ -108,7 +109,7 @@ async fn meta_set(db: &PgPool, key: &str, value: Value) {
         .await;
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
@@ -195,7 +196,7 @@ async fn once(db: &PgPool, wallet: &str, day: i64, key: &str, xp: f64) -> bool {
 
 // ── Chain reads ─────────────────────────────────────────────────────────────
 
-async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {
+pub(crate) async fn rpc(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Value, String> {
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
     let v = crate::rpcpool::post(http, chain, &body, Duration::from_secs(12)).await?;
     if let Some(err) = v.get("error").filter(|e| !e.is_null()) {
@@ -213,7 +214,7 @@ fn word_addr(a: &str) -> String {
 fn word_u(x: U256) -> String {
     format!("{:064x}", x)
 }
-fn parse_u(v: &Value) -> Option<U256> {
+pub(crate) fn parse_u(v: &Value) -> Option<U256> {
     let s = v.as_str()?.trim_start_matches("0x");
     if s.is_empty() {
         return Some(U256::ZERO);
@@ -411,8 +412,36 @@ pub fn seen(http: &reqwest::Client, chain: i64, hash: &str) {
     tokio::spawn(verify_tx(http, chain, hash));
 }
 
+/// Hashes being followed now. Anyone can report one and each is followed for up to 20 minutes, so: once each, and at most
+/// this many at a time (one left out can be reported again).
+const MAX_CHECKING: usize = 300;
+static CHECKING: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+
+struct Checking(String);
+
+impl Checking {
+    fn start(key: &str) -> Option<Checking> {
+        let mut m = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+        (m.len() < MAX_CHECKING && m.insert(key.to_string())).then(|| Checking(key.to_string()))
+    }
+}
+
+impl Drop for Checking {
+    fn drop(&mut self) {
+        CHECKING.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.0);
+    }
+}
+
+/// The title of the BTB step a transaction is, when BTB built it.
+async fn built_title(db: &PgPool, chain: i64, tx: &Value) -> Option<String> {
+    sqlx::query_scalar("SELECT title FROM rw_built WHERE chain = $1 AND wallet = $2 AND to_addr = $3 AND data_hash = $4")
+        .bind(chain).bind(tx["from"].as_str().unwrap_or("").to_lowercase()).bind(tx["to"].as_str().unwrap_or("").to_lowercase()).bind(data_hash(tx["input"].as_str().unwrap_or("0x")))
+        .fetch_optional(db).await.ok().flatten()
+}
+
 async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     let Some(db) = db() else { return };
+    let Some(_checking) = Checking::start(&format!("{chain}:{hash}")) else { return };
     let key = format!("tx:{chain}:{hash}");
     let done: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM rw_awards WHERE day = 0 AND key = $1)").bind(&key).fetch_one(db).await.unwrap_or(true);
     if done {
@@ -420,7 +449,15 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     }
     // Wait for it to confirm: up to 20 minutes.
     let mut receipt = Value::Null;
+    let mut known = false;
     for i in 0..40 {
+        // Nodes know a transaction before it confirms: stop at once when it is not one of ours.
+        if !known && let Ok(tx) = rpc(&http, chain, "eth_getTransactionByHash", json!([hash])).await && !tx.is_null() {
+            if built_title(db, chain, &tx).await.is_none() {
+                return;
+            }
+            known = true;
+        }
         if let Ok(r) = rpc(&http, chain, "eth_getTransactionReceipt", json!([hash])).await
             && !r.is_null()
         {
@@ -436,11 +473,7 @@ async fn verify_tx(http: reqwest::Client, chain: i64, hash: String) {
     }
     let Ok(tx) = rpc(&http, chain, "eth_getTransactionByHash", json!([hash])).await else { return };
     let from = tx["from"].as_str().unwrap_or("").to_lowercase();
-    let to = tx["to"].as_str().unwrap_or("").to_lowercase();
-    let dh = data_hash(tx["input"].as_str().unwrap_or("0x"));
-    let row: Option<String> = sqlx::query_scalar("SELECT title FROM rw_built WHERE chain = $1 AND wallet = $2 AND to_addr = $3 AND data_hash = $4")
-        .bind(chain).bind(&from).bind(&to).bind(&dh).fetch_optional(db).await.ok().flatten();
-    let Some(title) = row else { return };
+    let Some(title) = built_title(db, chain, &tx).await else { return };
     // Minting BTB Bears pays 1,000 XP a Bear (at most 200), outside the daily cap: count the mints in the receipt.
     let transfer = format!("0x{}", hex::encode(keccak256(b"Transfer(address,address,uint256)")));
     let mint_to = format!("0x{:0>64}", from.trim_start_matches("0x"));
@@ -680,13 +713,18 @@ async fn history(http: &reqwest::Client, wallets: &[String]) -> std::collections
 
 // ── Signing (the rewards treasury key, REWARDS_PRIVATE_KEY) ─────────────────
 
-struct Signer {
+pub(crate) struct Signer {
     key: k256::ecdsa::SigningKey,
-    address: String,
+    pub(crate) address: String,
 }
 
 fn signer() -> Option<Signer> {
-    let raw = crate::keys::get("REWARDS_PRIVATE_KEY")?;
+    signer_from("REWARDS_PRIVATE_KEY")
+}
+
+/// The key in that setting, with its address. The value is never logged.
+pub(crate) fn signer_from(setting: &str) -> Option<Signer> {
+    let raw = crate::keys::get(setting)?;
     let bytes = hex::decode(raw.trim().trim_start_matches("0x")).ok()?;
     let key = k256::ecdsa::SigningKey::from_slice(&bytes).ok()?;
     let address = address_of(&key);
@@ -732,12 +770,12 @@ fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
     out
 }
 
-/// An EIP-1559 transaction on Ethereum, signed: (raw 0x hex, hash).
+/// An EIP-1559 transaction, signed: (raw 0x hex, hash).
 #[allow(clippy::too_many_arguments)]
-fn sign_1559(s: &Signer, nonce: u64, tip: U256, max_fee: U256, gas: u64, to: &str, data: &[u8]) -> Result<(String, String), String> {
+pub(crate) fn sign_1559(chain: u64, s: &Signer, nonce: u64, tip: U256, max_fee: U256, gas: u64, to: &str, data: &[u8]) -> Result<(String, String), String> {
     let to_b = hex::decode(to.trim_start_matches("0x")).map_err(|e| e.to_string())?;
     let mut fields = vec![
-        rlp_uint(U256::from(1u64)),
+        rlp_uint(U256::from(chain)),
         rlp_uint(U256::from(nonce)),
         rlp_uint(tip),
         rlp_uint(max_fee),
@@ -780,8 +818,78 @@ async fn base_fee(http: &reqwest::Client) -> Option<U256> {
     parse_u(&b["baseFeePerGas"])
 }
 
-/// Signs and sends one transaction from the treasury when gas is at or under the cap, and records it.
-async fn send(http: &reqwest::Client, db: &PgPool, s: &Signer, kind: &str, epoch: Option<i64>, to: &str, data: Vec<u8>, recipients: i32, total: U256) -> Result<i64, String> {
+/// What a treasury transaction covers, stored together with it.
+#[derive(Clone, Copy)]
+enum Covers<'a> {
+    Nothing,
+    /// The week whose tax is burned, and how much of it.
+    Burn(i64, u128),
+    /// The queued shares it pays.
+    Payouts(&'a [i64]),
+}
+
+/// A signed transaction, ready to be stored and sent.
+struct Signed {
+    nonce: i64,
+    hash: String,
+    raw: String,
+    recipients: i32,
+    total: U256,
+}
+
+/// Stores a transaction and marks what it covers, all or nothing: a share is never on its way without being marked as
+/// sent (it would be paid twice), and a week is never `burning` without a transaction to follow.
+async fn record_batch(db: &PgPool, kind: &str, t: &Signed, covers: Covers<'_>) -> Result<i64, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let epoch = match covers { Covers::Burn(ep, _) => Some(ep as i32), _ => None };
+    let mut tx = db.begin().await.map_err(e)?;
+    let id: i64 = sqlx::query_scalar("INSERT INTO rw_batches (kind, epoch, nonce, tx_hash, raw_tx, recipients, total_raw, state, created_at, last_sent_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'sent',$8,$8) RETURNING id")
+        .bind(kind).bind(epoch).bind(t.nonce).bind(&t.hash).bind(&t.raw).bind(t.recipients).bind(t.total.to_string()).bind(now_ms())
+        .fetch_one(&mut *tx).await.map_err(e)?;
+    match covers {
+        Covers::Nothing => {}
+        Covers::Burn(ep, amount) => {
+            sqlx::query("UPDATE rw_epochs SET state = 'burning', opos_burned = $2 WHERE epoch = $1").bind(ep as i32).bind(amount.to_string()).execute(&mut *tx).await.map_err(e)?;
+        }
+        Covers::Payouts(ids) => {
+            let n = sqlx::query("UPDATE rw_payouts SET state = 'sent', batch_id = $1 WHERE id = ANY($2) AND state = 'queued'").bind(id).bind(ids).execute(&mut *tx).await.map_err(e)?.rows_affected();
+            if n != ids.len() as u64 {
+                return Err("Some of these shares are already on their way; nothing was sent".into());
+            }
+        }
+    }
+    tx.commit().await.map_err(e)?;
+    Ok(id)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Outcome {
+    Confirmed,
+    Reverted,
+    /// Its nonce went to another transaction, so it can never be mined.
+    Replaced,
+}
+
+/// Closes a transaction and moves what it covered along, all or nothing.
+async fn settle_batch(db: &PgPool, id: i64, outcome: Outcome) -> Result<(), String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let ok = outcome == Outcome::Confirmed;
+    let state = match outcome { Outcome::Confirmed => "confirmed", Outcome::Reverted => "reverted", Outcome::Replaced => "replaced" };
+    let mut tx = db.begin().await.map_err(e)?;
+    let (kind, epoch, hash): (String, Option<i32>, String) = sqlx::query_as("UPDATE rw_batches SET state = $2 WHERE id = $1 RETURNING kind, epoch, tx_hash").bind(id).bind(state).fetch_one(&mut *tx).await.map_err(e)?;
+    if kind == "payout" {
+        sqlx::query("UPDATE rw_payouts SET state = CASE WHEN $2 THEN 'confirmed' ELSE 'queued' END, batch_id = CASE WHEN $2 THEN batch_id END WHERE batch_id = $1").bind(id).bind(ok).execute(&mut *tx).await.map_err(e)?;
+    }
+    if kind == "burn" && let Some(ep) = epoch {
+        sqlx::query("UPDATE rw_epochs SET burn_tx = CASE WHEN $3 THEN $2 ELSE burn_tx END, state = CASE WHEN $3 THEN 'burned' ELSE 'open' END WHERE epoch = $1").bind(ep).bind(&hash).bind(ok).execute(&mut *tx).await.map_err(e)?;
+    }
+    tx.commit().await.map_err(e)
+}
+
+/// Signs one transaction from the treasury, stores it with what it covers, then sends it. A crash or a failed send after
+/// that sends the same transaction again, never a new one.
+#[allow(clippy::too_many_arguments)]
+async fn send(http: &reqwest::Client, db: &PgPool, s: &Signer, kind: &str, to: &str, data: Vec<u8>, recipients: i32, total: U256, covers: Covers<'_>) -> Result<(), String> {
     let data_hex = format!("0x{}", hex::encode(&data));
     let est = rpc(http, 1, "eth_estimateGas", json!([{ "from": s.address, "to": to, "data": data_hex }])).await?;
     let gas = parse_u(&est).ok_or("no gas estimate")?.to::<u64>();
@@ -792,16 +900,16 @@ async fn send(http: &reqwest::Client, db: &PgPool, s: &Signer, kind: &str, epoch
         return Err("The rewards wallet needs more ETH for gas".into());
     }
     let nonce = parse_u(&rpc(http, 1, "eth_getTransactionCount", json!([s.address, "pending"])).await?).ok_or("no nonce")?.to::<u64>();
-    let (raw, hash) = sign_1559(s, nonce, tip(), fee, gas, to, &data)?;
-    let now = now_ms();
-    // Recorded before it is sent, so a crash in between sends the same transaction again rather than a new one.
-    let id: i64 = sqlx::query_scalar("INSERT INTO rw_batches (kind, epoch, nonce, tx_hash, raw_tx, recipients, total_raw, state, created_at, last_sent_at) VALUES ($1,$2,$3,$4,$5,$6,$7,'sent',$8,$8) RETURNING id")
-        .bind(kind).bind(epoch.map(|e| e as i32)).bind(nonce as i64).bind(&hash).bind(&raw).bind(recipients).bind(total.to_string()).bind(now)
-        .fetch_one(db).await.map_err(|e| e.to_string())?;
-    if let Err(e) = rpc(http, 1, "eth_sendRawTransaction", json!([raw])).await {
+    // A node that is behind still answers the last nonce, which is already used.
+    let used: Option<i64> = sqlx::query_scalar("SELECT max(nonce) FROM rw_batches").fetch_one(db).await.map_err(|e| e.to_string())?;
+    let nonce = nonce.max(used.map_or(0, |n| n as u64 + 1));
+    let (raw, hash) = sign_1559(1, s, nonce, tip(), fee, gas, to, &data)?;
+    let signed = Signed { nonce: nonce as i64, hash, raw, recipients, total };
+    record_batch(db, kind, &signed, covers).await?;
+    if let Err(e) = rpc(http, 1, "eth_sendRawTransaction", json!([signed.raw])).await {
         tracing::warn!(error = %e, kind, "rewards send (kept, sent again later)");
     }
-    Ok(id)
+    Ok(())
 }
 
 fn disperse_data(recipients: &[(String, U256)]) -> Vec<u8> {
@@ -844,34 +952,31 @@ pub fn start(http: reqwest::Client) {
 
 async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), String> {
     let e = |e: sqlx::Error| e.to_string();
+    if meta_get(db, "hold").await.is_some_and(|v| !v.is_null()) {
+        return Ok(());
+    }
     // 1. A transaction on its way: wait for it, send it again if nodes dropped it. Nothing else goes out meanwhile.
-    let pending: Option<(i64, String, i64, String, String, i64, i64, Option<i32>)> =
-        sqlx::query_as("SELECT id, kind, nonce, tx_hash, raw_tx, created_at, last_sent_at, epoch FROM rw_batches WHERE state = 'sent' ORDER BY id LIMIT 1").fetch_optional(db).await.map_err(e)?;
-    if let Some((id, kind, nonce, hash, raw, created, last_sent, epoch)) = pending {
+    let pending: Option<(i64, String, i64, String, String, i64, i64)> =
+        sqlx::query_as("SELECT id, kind, nonce, tx_hash, raw_tx, created_at, last_sent_at FROM rw_batches WHERE state = 'sent' ORDER BY id LIMIT 1").fetch_optional(db).await.map_err(e)?;
+    if let Some((id, kind, nonce, hash, raw, created, last_sent)) = pending {
         let receipt = rpc(http, 1, "eth_getTransactionReceipt", json!([hash])).await?;
         if !receipt.is_null() {
             let ok = receipt["status"].as_str() == Some("0x1");
-            sqlx::query("UPDATE rw_batches SET state = $2 WHERE id = $1").bind(id).bind(if ok { "confirmed" } else { "reverted" }).execute(db).await.map_err(e)?;
-            if kind == "payout" {
-                let to = if ok { "confirmed" } else { "queued" };
-                sqlx::query("UPDATE rw_payouts SET state = $2, batch_id = CASE WHEN $2 = 'queued' THEN NULL ELSE batch_id END WHERE batch_id = $1").bind(id).bind(to).execute(db).await.map_err(e)?;
-            }
-            if kind == "burn" && let Some(ep) = epoch {
-                sqlx::query("UPDATE rw_epochs SET burn_tx = $2, state = $3 WHERE epoch = $1").bind(ep).bind(&hash).bind(if ok { "burned" } else { "open" }).execute(db).await.map_err(e)?;
-            }
-            if !ok {
-                return Err(format!("Rewards transaction {hash} reverted"));
-            }
-            return Ok(());
+            settle_batch(db, id, if ok { Outcome::Confirmed } else { Outcome::Reverted }).await?;
+            return if ok { Ok(()) } else { Err(format!("Rewards transaction {hash} reverted")) };
         }
-        // Its nonce used by something else (it can only be this wallet): give its payouts back to the queue.
-        let mined = parse_u(&rpc(http, 1, "eth_getTransactionCount", json!([s.address, "latest"])).await?).unwrap_or_default().to::<u64>() as i64;
-        if mined > nonce {
-            sqlx::query("UPDATE rw_batches SET state = 'replaced' WHERE id = $1").bind(id).execute(db).await.map_err(e)?;
-            sqlx::query("UPDATE rw_payouts SET state = 'queued', batch_id = NULL WHERE batch_id = $1").bind(id).execute(db).await.map_err(e)?;
-            if kind == "burn" && let Some(ep) = epoch {
-                sqlx::query("UPDATE rw_epochs SET state = 'open' WHERE epoch = $1").bind(ep).execute(db).await.map_err(e)?;
+        // Its nonce went to something else. Only a final block counts, and the receipt is asked for once more: this
+        // transaction may have been mined since the first look, and paying its shares again would pay them twice.
+        let final_count = parse_u(&rpc(http, 1, "eth_getTransactionCount", json!([s.address, "finalized"])).await?).unwrap_or_default().to::<u64>() as i64;
+        if final_count > nonce {
+            if !rpc(http, 1, "eth_getTransactionReceipt", json!([hash])).await?.is_null() {
+                return Ok(());
             }
+            // Only the treasury wallet can do that, so a person has to look before anything is paid again.
+            if kind == "payout" {
+                hold(db, &format!("Payout {hash} was replaced by another transaction of the rewards wallet. Check on chain that its shares were not paid before letting it go on.")).await?;
+            }
+            settle_batch(db, id, Outcome::Replaced).await?;
             return Ok(());
         }
         // Same signed transaction again every 30 minutes: never a new nonce, so it can never pay twice.
@@ -885,6 +990,8 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
         return Ok(());
     }
     meta_set(db, "stuck", Value::Null).await;
+    // Nothing is on its way here, so a week still marked `burning` lost its transaction: close it from the start.
+    sqlx::query("UPDATE rw_epochs SET state = 'open' WHERE state = 'burning'").execute(db).await.map_err(e)?;
 
     let gas_ok = base_fee(http).await.is_some_and(|b| b + tip() <= max_fee());
 
@@ -906,8 +1013,7 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
                 return Ok(());
             }
             let data = hex::decode(format!("{}{}", sel("burn(uint256)"), word_u(U256::from(burnable)))).unwrap_or_default();
-            sqlx::query("UPDATE rw_epochs SET state = 'burning', opos_burned = $2 WHERE epoch = $1").bind(due as i32).bind(burnable.to_string()).execute(db).await.map_err(e)?;
-            send(http, db, s, "burn", Some(due), OPOS, data, 0, U256::from(burnable)).await?;
+            send(http, db, s, "burn", OPOS, data, 0, U256::from(burnable), Covers::Burn(due, burnable)).await?;
             return Ok(());
         }
         sqlx::query("UPDATE rw_epochs SET state = 'burned', opos_burned = '0' WHERE epoch = $1").bind(due as i32).execute(db).await.map_err(e)?;
@@ -927,12 +1033,26 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
     let allowance = call(http, BTB, format!("{}{}{}", sel("allowance(address,address)"), word_addr(&s.address), word_addr(DISPERSE)), "latest").await?;
     if allowance < total {
         let data = hex::decode(format!("{}{}{}", sel("approve(address,uint256)"), word_addr(DISPERSE), word_u(U256::MAX))).unwrap_or_default();
-        send(http, db, s, "approve", None, BTB, data, 0, U256::ZERO).await?;
+        send(http, db, s, "approve", BTB, data, 0, U256::ZERO, Covers::Nothing).await?;
         return Ok(());
     }
-    let id = send(http, db, s, "payout", None, DISPERSE, disperse_data(&list), list.len() as i32, total).await?;
     let ids: Vec<i64> = queued.iter().map(|q| q.0).collect();
-    sqlx::query("UPDATE rw_payouts SET state = 'sent', batch_id = $1 WHERE id = ANY($2)").bind(id).bind(&ids).execute(db).await.map_err(e)?;
+    send(http, db, s, "payout", DISPERSE, disperse_data(&list), list.len() as i32, total, Covers::Payouts(&ids)).await
+}
+
+/// Stops the weekly worker until a person has looked; the reason shows on /health. To go on:
+/// `DELETE FROM rw_meta WHERE key = 'hold'`.
+async fn hold(db: &PgPool, why: &str) -> Result<(), String> {
+    tracing::error!(why, "rewards on hold");
+    sqlx::query("INSERT INTO rw_meta (key, value) VALUES ('hold', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        .bind(json!({ "since": now_ms(), "why": why })).execute(db).await.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// After a restore from a backup (backup.rs): shares sent since that backup was made still look unpaid in it, so nothing
+/// is paid until a person has compared them with the chain.
+pub async fn restored(db: &PgPool) -> Result<(), String> {
+    hold(db, "Restored from a backup. Compare the queued shares with the rewards wallet's transactions before letting it go on.").await?;
+    LIVE.store(meta_get(db, "live").await.and_then(|v| v.as_bool()).unwrap_or(false), std::sync::atomic::Ordering::Relaxed);
     Ok(())
 }
 
@@ -1021,7 +1141,7 @@ pub async fn health() -> Value {
         "live": live(), "signer": has_signer(), "maxGwei": to_f(max_fee() * U256::from(1_000_000_000u64)),
         "queuedShares": queued,
         "inFlight": sent.map(|(k, h, at)| json!({ "kind": k, "tx": h, "minutes": (now_ms() - at) / 60_000 })),
-        "stuck": meta_get(db, "stuck").await, "error": meta_get(db, "error").await,
+        "stuck": meta_get(db, "stuck").await, "hold": meta_get(db, "hold").await, "error": meta_get(db, "error").await,
     })
 }
 
@@ -1066,7 +1186,7 @@ async fn convex_page(http: &reqwest::Client, convex: &str, secret: &str, table: 
     Ok((page, if done { None } else { v["value"]["continueCursor"].as_str().map(String::from) }))
 }
 
-async fn convex_all(http: &reqwest::Client, convex: &str, secret: &str, table: &str) -> Result<Vec<Value>, String> {
+pub(crate) async fn convex_all(http: &reqwest::Client, convex: &str, secret: &str, table: &str) -> Result<Vec<Value>, String> {
     let mut out = Vec::new();
     let mut cursor = None;
     loop {
@@ -1212,11 +1332,56 @@ mod tests {
         let s = Signer { address: address_of(&key), key };
         let data = disperse_data(&[("0x1111111111111111111111111111111111111111".into(), U256::from(5u64)), ("0x2222222222222222222222222222222222222222".into(), U256::from(6u64))]);
         assert_eq!(data.len(), 4 + 32 * 9);
-        let (raw, hash) = sign_1559(&s, 3, gwei(0.005), gwei(0.05), 100_000, DISPERSE, &data).unwrap();
+        let (raw, hash) = sign_1559(1, &s, 3, gwei(0.005), gwei(0.05), 100_000, DISPERSE, &data).unwrap();
         assert!(raw.starts_with("0x02") && hash.len() == 66);
         assert_eq!(rlp_bytes(&[0x05]), vec![0x05]);
         assert_eq!(rlp_bytes(&[]), vec![0x80]);
         assert_eq!(rlp_uint(U256::ZERO), vec![0x80]);
         assert_eq!(rlp_len(60, 0x80), vec![0xb8, 60]);
+    }
+
+    #[test]
+    fn a_hash_is_followed_once() {
+        let a = Checking::start("1:0xabc");
+        assert!(a.is_some() && Checking::start("1:0xabc").is_none());
+        drop(a);
+        assert!(Checking::start("1:0xabc").is_some());
+    }
+
+    /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test payouts_never -- --ignored
+    #[tokio::test]
+    #[ignore]
+    async fn payouts_never_go_out_twice() {
+        let db = PgPool::connect(&std::env::var("REWARDS_TEST_DB").unwrap()).await.unwrap();
+        init(&Some(db.clone())).await;
+        let mut ids: Vec<i64> = vec![];
+        for w in ["0xa", "0xb"] {
+            ids.push(sqlx::query_scalar("INSERT INTO rw_payouts (epoch, wallet, amount_raw, state, created_at) VALUES (7, $1, '5', 'queued', 1) RETURNING id").bind(w).fetch_one(&db).await.unwrap());
+        }
+        sqlx::query("INSERT INTO rw_epochs (epoch, state) VALUES (7, 'open')").execute(&db).await.unwrap();
+        let t = |n: i64| Signed { nonce: n, hash: format!("0x{n}"), raw: "0x".into(), recipients: 2, total: U256::from(10u64) };
+        let states = || async { sqlx::query_scalar::<_, String>("SELECT state FROM rw_payouts WHERE epoch = 7 ORDER BY id").fetch_all(&db).await.unwrap().join(",") };
+        let week = || async { sqlx::query_scalar::<_, String>("SELECT state FROM rw_epochs WHERE epoch = 7").fetch_one(&db).await.unwrap() };
+
+        // The shares are marked in the same step as the transaction, so the next look cannot pick them again.
+        let id = record_batch(&db, "payout", &t(1), Covers::Payouts(&ids)).await.unwrap();
+        assert_eq!(states().await, "sent,sent");
+        assert!(record_batch(&db, "payout", &t(2), Covers::Payouts(&ids)).await.is_err());
+        let batches: i64 = sqlx::query_scalar("SELECT count(*) FROM rw_batches").fetch_one(&db).await.unwrap();
+        assert_eq!(batches, 1, "a refused payout leaves no transaction behind");
+        settle_batch(&db, id, Outcome::Reverted).await.unwrap();
+        assert_eq!(states().await, "queued,queued");
+        let id = record_batch(&db, "payout", &t(3), Covers::Payouts(&ids)).await.unwrap();
+        settle_batch(&db, id, Outcome::Confirmed).await.unwrap();
+        assert_eq!(states().await, "confirmed,confirmed");
+
+        // A week burns and closes, or opens again.
+        let id = record_batch(&db, "burn", &t(4), Covers::Burn(7, 9)).await.unwrap();
+        assert_eq!(week().await, "burning");
+        settle_batch(&db, id, Outcome::Reverted).await.unwrap();
+        assert_eq!(week().await, "open");
+        let id = record_batch(&db, "burn", &t(5), Covers::Burn(7, 9)).await.unwrap();
+        settle_batch(&db, id, Outcome::Confirmed).await.unwrap();
+        assert_eq!(week().await, "burned");
     }
 }

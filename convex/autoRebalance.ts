@@ -6,10 +6,11 @@ import { availableFor, spendCredit } from "./credit";
 import { addEpochPoints } from "./rewards";
 import { REBALANCE_XP } from "./xpRules";
 import { sessionWallet } from "./sessions";
+import { autoMoved, passOn } from "./autoMove";
 import { AUTO_CHAIN_NAMES, BATCH_CHECKS, CHECK_INTERVALS, CHECK_BTB, FREE_ACTIONS, isFarmManager, rebalanceBtb, unpackPosition } from "./autoRebalanceConfig";
 
 /** Free-trial rebalances and compounds the owner has left. */
-async function freeLeft(ctx: QueryCtx | MutationCtx, address: string): Promise<number> {
+export async function freeLeft(ctx: QueryCtx | MutationCtx, address: string): Promise<number> {
   const row = await ctx.db.query("autoTrials").withIndex("by_address", (q) => q.eq("address", address.toLowerCase())).unique();
   return Math.max(0, FREE_ACTIONS - (row?.used ?? 0));
 }
@@ -51,7 +52,7 @@ async function useFree(ctx: MutationCtx, address: string): Promise<boolean> {
 }
 
 /** Pay for a rebalance or compound: a free action first, then BTB. */
-async function payAction(ctx: MutationCtx, address: string, cost: number): Promise<{ paid: boolean; btb: number }> {
+export async function payAction(ctx: MutationCtx, address: string, cost: number): Promise<{ paid: boolean; btb: number }> {
   if (await useFree(ctx, address)) return { paid: true, btb: 0 };
   return (await spendCredit(ctx, address, cost)) ? { paid: true, btb: cost } : { paid: false, btb: 0 };
 }
@@ -71,7 +72,7 @@ const validInterval = (min: number) => (CHECK_INTERVALS as readonly number[]).in
  * the row up once `nextCheckAt` passes (convex/autoRebalanceBatch.ts).
  */
 async function timer(ctx: MutationCtx, id: Id<"autoRebalances">, at: number, gen: number, retry?: boolean) {
-  if (BATCH_CHECKS === 'live') return;
+  if (BATCH_CHECKS === 'live' || autoMoved()) return;
   await ctx.scheduler.runAt(at, internal.autoRebalanceActions.check, { id, gen, retry });
 }
 
@@ -89,6 +90,7 @@ async function schedule(ctx: MutationCtx, row: Doc<"autoRebalances">, at: number
 export const wakeShort = internalMutation({
   args: { address: v.string() },
   handler: async (ctx, { address }) => {
+    if (autoMoved()) return passOn(ctx, { kind: "wake", address: address.toLowerCase() });
     const rows = await ctx.db.query("autoRebalances").withIndex("by_address", (q) => q.eq("address", address.toLowerCase())).collect();
     for (const row of rows) if (row.active && row.status === "short") await schedule(ctx, row, Date.now() + 5_000);
   },
@@ -134,6 +136,7 @@ export const changeInterval = mutation({
     if (!validInterval(a.intervalMin)) return { ok: false as const, reason: "Pick one of the listed intervals." };
     const r = await ownedRow(ctx, a.sessionToken, a.id);
     if ("error" in r) return { ok: false as const, reason: r.error };
+    await passOn(ctx, { kind: "change", id: a.id, change: { intervalMin: a.intervalMin } });
     if (!r.row.active) { await ctx.db.patch(r.row._id, { intervalMin: a.intervalMin, updatedAt: Date.now() }); return { ok: true as const }; }
     const from = r.row.lastCheckedAt ?? Date.now();
     await schedule(ctx, r.row, Math.max(Date.now() + 5_000, from + a.intervalMin * 60_000), { intervalMin: a.intervalMin });
@@ -146,6 +149,7 @@ export const setActive = mutation({
   handler: async (ctx, a) => {
     const r = await ownedRow(ctx, a.sessionToken, a.id);
     if ("error" in r) return { ok: false as const, reason: r.error };
+    await passOn(ctx, { kind: "change", id: a.id, change: { active: a.active } });
     if (!a.active) {
       await ctx.db.patch(r.row._id, { active: false, status: "paused", note: undefined, gen: r.row.gen + 1, updatedAt: Date.now() });
       return { ok: true as const };
@@ -168,6 +172,7 @@ export const setGauge = mutation({
     const r = await ownedRow(ctx, a.sessionToken, a.id);
     if ("error" in r) return { ok: false as const, reason: r.error };
     await ctx.db.patch(r.row._id, { gauge: a.gauge?.toLowerCase() ?? undefined, updatedAt: Date.now() });
+    await passOn(ctx, { kind: "change", id: a.id, change: { gauge: a.gauge } });
     return { ok: true as const };
   },
 });
@@ -179,6 +184,7 @@ export const setCompound = mutation({
     const r = await ownedRow(ctx, a.sessionToken, a.id);
     if ("error" in r) return { ok: false as const, reason: r.error };
     await ctx.db.patch(r.row._id, { compound: a.on, updatedAt: Date.now() });
+    await passOn(ctx, { kind: "change", id: a.id, change: { compound: a.on } });
     return { ok: true as const };
   },
 });
@@ -228,6 +234,7 @@ export const stop = mutation({
     const r = await ownedRow(ctx, a.sessionToken, a.id);
     if ("error" in r) return { ok: false as const, reason: r.error };
     await ctx.db.patch(r.row._id, { active: false, status: "stopped", gen: r.row.gen + 1, updatedAt: Date.now() });
+    await passOn(ctx, { kind: "change", id: a.id, change: { stop: true } });
     return { ok: true as const };
   },
 });
@@ -250,13 +257,14 @@ export const upsertVerified = internalMutation({
       active: true, status: "watching", note: undefined, failures: 0,
       ...(a.compound != null ? { compound: a.compound } : {}),
     };
-    if (existing) { await schedule(ctx, existing, now + 5_000, fields); return existing._id; }
+    if (existing) { await schedule(ctx, existing, now + 5_000, fields); await passOn(ctx, { kind: "start", id: existing._id }); return existing._id; }
     const id = await ctx.db.insert("autoRebalances", {
       address, chainId: a.chainId, positionManager: pm, tokenId: a.tokenId, ...fields,
       nextCheckAt: now + 5_000, gen: 0, checks: 0, rebalances: 0, spentBtb: 0, createdAt: now, updatedAt: now,
     });
     const row = (await ctx.db.get(id))!;
     await schedule(ctx, row, now + 5_000);
+    await passOn(ctx, { kind: "start", id });
     return id;
   },
 });
@@ -292,6 +300,7 @@ export const createIfNew = internalMutation({
         wallet: a.wallet.toLowerCase(), label: a.label, gauge: a.gauge?.toLowerCase(), intervalMin: a.intervalMin,
         ...(a.compound != null ? { compound: a.compound } : {}),
       });
+      await passOn(ctx, { kind: "start", id: existing._id });
       return existing._id;
     }
     const id = await ctx.db.insert("autoRebalances", {
@@ -303,6 +312,7 @@ export const createIfNew = internalMutation({
     });
     const row = (await ctx.db.get(id))!;
     await schedule(ctx, row, now + 5_000);
+    await passOn(ctx, { kind: "start", id });
     return id;
   },
 });
@@ -410,6 +420,7 @@ export const restart = internalMutation({
     const row = await ctx.db.get(id);
     if (!row || row.active) return { ok: false as const };
     await schedule(ctx, row, Date.now() + 5_000, { active: true, status: "watching", note: undefined, failures: 0 });
+    await passOn(ctx, { kind: "change", id, change: { active: true } });
     return { ok: true as const };
   },
 });
@@ -426,7 +437,7 @@ export const markGone = internalMutation({
  * A rebalance gives the position a new id. Move the owner's tag on the old id (key `chainId:protocol:tokenId`) to the
  * new one, so a label set on a position stays with it across rebalances.
  */
-async function carryTags(ctx: MutationCtx, owner: string, chainId: number, oldId: string, newId: string) {
+export async function carryTags(ctx: MutationCtx, owner: string, chainId: number, oldId: string, newId: string) {
   if (oldId === newId) return;
   const rows = await ctx.db.query("positionTags").withIndex("by_address", (q) => q.eq("address", owner.toLowerCase())).collect();
   for (const r of rows) {
@@ -474,6 +485,7 @@ export const recordRebalance = internalMutation({
 export const acquireLock = internalMutation({
   args: { chainId: v.float64(), ms: v.float64() },
   handler: async (ctx, { chainId, ms }) => {
+    if (autoMoved()) return false; // the Rust server has the agent's nonces now
     const now = Date.now();
     const lock = await ctx.db.query("rebalanceLocks").withIndex("by_chain", (q) => q.eq("chainId", chainId)).unique();
     if (lock && lock.until > now) return false;
@@ -495,6 +507,7 @@ export const releaseLock = internalMutation({
 export const sweep = internalMutation({
   args: {},
   handler: async (ctx) => {
+    if (autoMoved()) return;
     const now = Date.now();
     const overdue = await ctx.db.query("autoRebalances")
       .withIndex("by_active_next", (q) => q.eq("active", true).lt("nextCheckAt", now - 15 * 60_000)).take(200);

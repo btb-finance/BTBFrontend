@@ -1,6 +1,6 @@
 /**
  * Weekly rewards moved to the Rust API (api-rs/src/rewards.rs) and Postgres. This file is the bridge:
- *  - `page`: a read-only export of the rewards tables, only with CONVEX_EXPORT_SECRET (the same secret is set on Flux).
+ *  - `page`: a read-only export of the rewards tables (and the auto management jobs, convex/autoMove.ts), only with CONVEX_EXPORT_SECRET (the same secret is set on Flux).
  *    The Rust import pages through it once, at the move.
  *  - `moved()`: true once REWARDS_MOVED is set in the Convex environment. From then on Convex stops closing weeks and
  *    sending payouts, and forwards to Rust the XP it still awards and the old site's check-ins.
@@ -11,7 +11,7 @@ import { internalAction, query } from "./_generated/server";
 export const moved = () => !!process.env.REWARDS_MOVED;
 export const apiUrl = () => (process.env.BTB_API_URL || "https://mcp.btb.finance").replace(/\/$/, "");
 
-const TABLES = ["users", "epochPoints", "checkInSignals", "rewardEpochs", "rewardRequests", "rewardPayouts", "dailyAwards"] as const;
+const TABLES = ["users", "epochPoints", "checkInSignals", "rewardEpochs", "rewardRequests", "rewardPayouts", "dailyAwards", "autoRebalances"] as const;
 
 export const page = query({
   args: { secret: v.string(), table: v.string(), cursor: v.union(v.string(), v.null()) },

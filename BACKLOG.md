@@ -39,13 +39,11 @@ Updated 2026-12-17.
 
 ### How to check an item
 
-Run `python3 scripts/backlog_check.py` (standard library only, needs network, read only). Add `--item 1b` for one item, `--api http://localhost:PORT` to test a local api-rs, `--json` for machine output.
+Call the tool on a local api-rs (`POST http://localhost:PORT/api/v1/tools/{name}`) and compare with the live answer from `https://mcp.btb.finance/api/v1/tools/{name}`. An item is ready for owner review when every tool and page it names answers.
 
-* **baseline** checks confirm the starting state described here. They should PASS before you start.
-* **target** checks show PENDING until the item is built, then PASS. An item is ready for owner review when all its target checks pass.
-* **WARN** means a network or access problem on the machine running the check, not a code problem.
+### Already answering live, 2026-12-22
 
-If you pick different tool names than the ones suggested here, update the names in the script in the same change.
+`tokenized_stocks`, `stock_venues`, `stock_tokens`, `stock_markets` (1b), `price_gap_scan`, `depeg_watch`, `new_listings`, `liquidations_upcoming` (2), `funding_rates` and `funding_arb` (2b). Each was called once and answered; whether the items are complete is for the owner to review.
 
 ### Baseline run, 2026-12-17
 
@@ -241,6 +239,24 @@ The user's wallet runs approved adapters; the BTB agent can act but can never ta
 * The adapters are not audited.
 
 **Done when (stage 1)** fork tests on Base show a profitable cycle succeeds, a losing or below minimum cycle reverts, and the agent key cannot move funds out of the wallet.
+
+---
+
+## Switch: auto management of positions, from Convex to Rust
+
+Built and tested 2026-12-22 (`api-rs/src/autolp.rs`, `convex/autoMove.ts`), off until these steps are done. The owner enters every secret.
+
+1. Push, let GitHub build the image, soft reinstall on Flux. Then deploy the Convex side: `npx convex dev --once`.
+2. On Flux set `REBALANCE_AGENT_KEY` (same value as in Convex) and `CONVEX_EXPORT_SECRET` (new, 16 characters or more). In Convex set the same `CONVEX_EXPORT_SECRET`. `/health` must say `autoManage.agentKey: true`.
+3. In Convex set `AUTO_LP_MOVED=1`. Convex stops acting at once.
+4. `curl -X POST -H "x-btb-forward: <the secret>" https://mcp.btb.finance/api/v1/admin/auto-manage/import`. It refuses while Convex still runs, a Convex transaction is on its way, or the key is missing.
+5. `/health` must say `live` and `running` true. The panel on btb.finance keeps working and shows the same positions.
+
+**Back to Convex:** remove `REBALANCE_AGENT_KEY` from Flux first and wait until `inFlight` is empty, then remove `AUTO_LP_MOVED` in Convex. Its copy of every job is current.
+
+**Still in Convex after this:** the BTB balance (alerts, scans, the agent chat and top ups share it), the start of a new job from btb.finance, inbox messages.
+
+**Known limit:** staking rewards of new Aero pools cannot be compounded: the BTB registry lists no price pool for the new AERO token. Needs a transaction of the BTB Safe.
 
 ---
 

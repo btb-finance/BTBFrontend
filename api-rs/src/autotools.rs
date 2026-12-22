@@ -59,28 +59,34 @@ pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
         return Err(bad("address must be a 0x wallet address."));
     }
     let address = address.trim().to_lowercase();
-    let r: Value = ctx
-        .http
-        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
-        .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": address }, "format": "json" }))
-        .timeout(std::time::Duration::from_secs(12))
-        .send()
-        .await
-        .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?
-        .json()
-        .await
-        .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?;
-    let v = &r["value"];
-    if r["status"].as_str() != Some("success") {
-        return Err(ToolError("Auto-management data is not available right now.".into()));
-    }
-    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    // Kept here since the move; before it, Convex answers with the same fields.
+    let (jobs, free, btb) = if let Some(jobs) = crate::autolp::jobs_of(&address).await {
+        let b = crate::autolp::balance_of(ctx.http, ctx.convex, &address).await;
+        (jobs, json!(b.map(|b| b.0)), json!(b.map(|b| b.1)))
+    } else {
+        let r: Value = ctx
+            .http
+            .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
+            .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": address }, "format": "json" }))
+            .timeout(std::time::Duration::from_secs(12))
+            .send()
+            .await
+            .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?
+            .json()
+            .await
+            .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?;
+        if r["status"].as_str() != Some("success") {
+            return Err(ToolError("Auto-management data is not available right now.".into()));
+        }
+        let v = &r["value"];
+        (v["jobs"].as_array().cloned().unwrap_or_default(), v["freeActions"].clone(), v["balance"].clone())
+    };
     let positions: Vec<Value> = jobs
         .iter()
         .map(|j| {
             let every = j["intervalMin"].as_u64().unwrap_or(60);
             json!({
-                "label": j["label"], "chainId": j["chainId"], "tokenId": j["tokenId"], "positionManager": j["positionManager"], "staked": j["gauge"].as_str().map(|g| !g.is_empty()).unwrap_or(false),
+                "id": j["id"], "label": j["label"], "chainId": j["chainId"], "tokenId": j["tokenId"], "positionManager": j["positionManager"], "staked": j["gauge"].as_str().map(|g| !g.is_empty()).unwrap_or(false),
                 "active": j["active"], "status": j["status"], "note": j["note"], "lastInRange": j["lastInRange"],
                 "checkEvery": interval_label(every), "checkBtbPerDay": daily_check_btb(every),
                 "lastCheckedAt": iso(&j["lastCheckedAt"]), "lastRebalancedAt": iso(&j["lastRebalancedAt"]), "nextCheckAt": iso(&j["nextCheckAt"]),
@@ -89,7 +95,7 @@ pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
         })
         .collect();
     let note = if jobs.is_empty() { "No auto-managed positions. See auto_manage_setup." } else { "Pause, stop or change the check interval on btb.finance (Portfolio) after signing in with the wallet." };
-    let mut out = json!({ "address": address, "btbBalance": v["balance"], "freeActionsLeft": v["freeActions"], "positions": positions, "manageLink": "https://btb.finance/portfolio", "note": note });
+    let mut out = json!({ "address": address, "btbBalance": btb, "freeActionsLeft": free, "positions": positions, "manageLink": "https://btb.finance/portfolio", "note": note });
     tidy(&mut out);
     Ok(out)
 }
@@ -368,7 +374,7 @@ pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     Ok(out)
 }
 
-/// `build_bridge_and_zap`: move funds from any of LI.FI's 59 chains directly into a BTB LP pool.
+/// `build_bridge_and_zap`: move funds from any of LI.FI's chains directly into a BTB LP pool.
 /// Stage 1 builds the cross-chain bridge (live signLink); Stage 2 gives the exact pre-filled `build_zap_liquidity` call
 /// to run once `bridge_status` confirms arrival. If already on the pool's chain, delegates directly to `build_zap_liquidity`.
 pub async fn bridge_and_zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -488,7 +494,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": zap_props, "required": ["pool", "wallet", "token", "amount"] },
             "annotations": write.clone() }),
         json!({ "name": "build_bridge_and_zap", "title": "Cross-chain bridge + LP deposit (unsigned)",
-            "description": "Move a token from any of LI.FI's 59 EVM chains into any BTB liquidity pool in one flow: builds Stage 1 (bridge signLink into the destination pool's token) and returns the pre-filled Stage 2 (build_zap_liquidity) call to execute once the bridge arrives.",
+            "description": "Move a token from any of LI.FI's EVM chains into any BTB liquidity pool in one flow: builds Stage 1 (bridge signLink into the destination pool's token) and returns the pre-filled Stage 2 (build_zap_liquidity) call to execute once the bridge arrives.",
             "inputSchema": { "type": "object", "properties": {
                 "fromChain": { "type": "string", "description": "Source chain name, key, or ID (any LI.FI chain, e.g. base, arbitrum, scroll, zksync)." },
                 "tokenIn": { "type": "string", "description": "Token you hold on fromChain (symbol or 0x address)." },

@@ -1,12 +1,10 @@
 //! BTB Finance API for agents, in Rust, built to run long-lived on Flux with its data warm in memory.
 //!
-//! Moved here so far (src/tools.rs): the pool tools (top_pools, search_pools, chain_summary, pool_details, compare_pools,
-//! best_pools_for, estimate_lp_earnings, lp_plan, add_liquidity_link) and token_safety. Every other tool and REST path is
-//! forwarded to the TypeScript connector (UPSTREAM_URL, default https://btb.finance), so this server always offers
-//! the whole API while parts move over one at a time. It holds no secrets.
+//! Every tool and REST path is answered here. Convex is still read for a few stored items (auto-rebalance jobs, smart LPs,
+//! token scans), and rewards until they are moved.
 //!
 //!   POST /api/mcp (or /mcp)  MCP (Streamable HTTP, JSON responses)
-//!   GET  /api/v1/...         REST, same paths and answers as https://btb.finance/api/v1
+//!   GET  /api/v1/...         REST
 //!   GET  /health
 
 mod activity;
@@ -17,6 +15,7 @@ mod feedgen;
 mod mcpdata;
 mod watchdog;
 mod autotools;
+mod autolp;
 mod builders;
 mod iso;
 mod logos;
@@ -149,7 +148,6 @@ fn snapshot_pure(tool: &str) -> bool {
     )
 }
 
-/// Public read tools backed by periodic indexers/feeds: safe to cache for 60s in pre-compressed Bytes.
 /// Tools built only on feeds that refresh every 15 to 60 minutes (yields, lending, staking, Pendle, Merkl): their answers
 /// are kept up to 10 minutes while no feed has stored anything new, instead of the usual 60 seconds.
 fn feed_built(tool: &str) -> bool {
@@ -162,6 +160,7 @@ fn ttl_ready_ok(tool: &str, at: std::time::Instant, generation: u64) -> bool {
     age < 60 || (feed_built(tool) && age < 600 && generation == feedgen::current())
 }
 
+/// Public read tools backed by periodic indexers/feeds: safe to cache for 60s in pre-compressed Bytes.
 fn ttl_public_read(tool: &str) -> bool {
     matches!(
         tool,
@@ -174,10 +173,6 @@ fn ttl_public_read(tool: &str) -> bool {
             | "borrow_options"
             | "merkl_incentives"
             | "btb_rewards"
-            | "market_overview"
-            | "trending_pools"
-            | "top_gainers"
-            | "new_pools"
             | "perp_markets"
             | "prediction_markets"
             | "protocol_tvl"
@@ -303,7 +298,11 @@ async fn run() {
     }
     let convex = std::env::var("CONVEX_URL").unwrap_or_else(|_| "https://grateful-oyster-780.convex.cloud".into());
     let port: u16 = std::env::var("PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8080);
-    watchdog::start(port);
+    // Over stdio nothing listens on the port, so the watchdog would stop a healthy server.
+    let stdio = std::env::args().any(|a| a == "--stdio");
+    if !stdio {
+        watchdog::start(port);
+    }
     let http = reqwest::Client::builder()
         .user_agent("btb-api/0.1")
         .connect_timeout(Duration::from_secs(3))
@@ -339,9 +338,11 @@ async fn run() {
     retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
+    autolp::init(&app.index.db).await;
+    autolp::start(http.clone(), app.convex.clone());
     btbpairs::start(http.clone());
     web::ai_md::spawn_indexnow_ping(app.http.clone());
-    // Pre-warm LI.FI 59-chain registry in the background so the very first /swap/bridge load is instant.
+    // Pre-warm the LI.FI chain list in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
     tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });
     web::ask::store::init(&app.index.db).await;
@@ -361,7 +362,7 @@ async fn run() {
         indexers::every("morpho", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::morpho(&i, &h).await } });
         let (i, h) = (app.index.clone(), http.clone());
         indexers::every("llama", Duration::from_hours(1), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
-        // The Discover pool pipeline moving off Convex, in shadow (src/poolsync.rs): built hourly, compared, not served.
+        // The Discover pool pipeline (src/poolsync.rs): built hourly.
         let (h, cv) = (http.clone(), app.convex.clone());
         indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
         // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
@@ -391,7 +392,7 @@ async fn run() {
         }
     }
 
-    if std::env::args().any(|a| a == "--stdio") {
+    if stdio {
         serve_stdio(app).await;
         return;
     }
@@ -438,6 +439,9 @@ async fn run() {
         .route("/api/v1/solana/send", post(solana_send))
         .route("/api/v1/admin/rewards/import", post(rewards_import))
         .route("/api/v1/admin/rewards/award", post(rewards_award))
+        .route("/api/v1/admin/auto-manage/import", post(auto_import))
+        .route("/api/v1/admin/auto-manage/command", post(auto_command))
+        .route("/api/v1/auto-manage/{id}", post(auto_change))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
         .route("/api/v1/safe/propose", post(safe::http_propose))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
@@ -461,7 +465,8 @@ async fn run() {
         .route("/webmcp.js", get(agentready::webmcp_js))
         .route("/server.json", get(mcp_registry_server_json))
         .merge(psx::data_routes(&app))
-        .fallback(forward_rest)
+        .fallback(no_route)
+        .layer(axum::middleware::from_fn(with_caller))
         .layer(tower_http::cors::CorsLayer::permissive())
         .layer(axum::middleware::from_fn_with_state(app.clone(), web::ai_md::middleware))
         // Fast gzip/brotli (quality 4 instead of Brotli's default archival q=11, cutting compression latency 70-95%).
@@ -479,7 +484,7 @@ async fn run() {
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     tracing::info!(port, "btb-api listening");
     // Keep the slow-to-build answers warm, so nobody ever waits for a cold page: the home page (built from live tool answers),
-    // the pool and DEX pages, the swap token lists and the Smart LPs and Mine data. Every 45 seconds, for each public host.
+    // the pool and DEX pages, the swap token lists and the Smart LPs and Mine data. Every minute, for each public host.
     {
         let http = app.http.clone();
         let hosts: Vec<String> = std::env::var("WARM_HOSTS").unwrap_or_else(|_| format!("mcp.btb.finance,btb.finance,localhost:{port}")).split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
@@ -568,12 +573,16 @@ pub(crate) async fn run_tool_now(app: &App, name: &str, args: &Map<String, Value
     tools::call(name, args, &tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed }).await
 }
 
-/// The Rust pool pipeline (shadow) against the live Convex snapshot.
+/// Compared the Rust pool pipeline with the Convex list while it moved. The served list is the Rust one now, so this
+/// compares it with itself. Announced as going away (Deprecation and Sunset headers): remove it after 2027-03-01.
 async fn pools_shadow(State(app): State<App>) -> Response {
     let snap = app.snap.read().await.clone();
     let live = snap.as_ref().map(|s| s.pools.as_slice()).unwrap_or(&[]);
     let sources: HashMap<String, String> = live.iter().map(|p| (p.id.to_lowercase(), p.source.clone().unwrap_or_else(|| "?".into()))).collect();
-    json_response(StatusCode::OK, &poolsync::compare(live, &sources))
+    let mut r = json_response(StatusCode::OK, &poolsync::compare(live, &sources));
+    r.headers_mut().insert("deprecation", axum::http::HeaderValue::from_static("@1797897600"));
+    r.headers_mut().insert("sunset", axum::http::HeaderValue::from_static("Mon, 01 Mar 2027 00:00:00 GMT"));
+    r
 }
 
 /// The Rust-built Discover rows (full EarnPool shape), optionally one chain: `?chain=Base`. Not read by the site yet.
@@ -626,7 +635,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -819,9 +828,37 @@ fn minute_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 60).unwrap_or(0)
 }
 
-fn client_ip(h: &HeaderMap) -> String {
-    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string());
-    get("cf-connecting-ip").or_else(|| get("x-forwarded-for")).or_else(|| get("x-real-ip")).filter(|s| !s.is_empty()).unwrap_or_else(|| "unknown".into())
+/// The secret Cloudflare adds to every request it passes on (header x-btb-edge, a Transform Rule in each zone). With
+/// EDGE_SECRET set, the caller address Cloudflare names is only believed together with it: anyone can send
+/// cf-connecting-ip straight to the server's own address. Without EDGE_SECRET the header is believed as it is.
+static EDGE_SECRET: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::new(|| std::env::var("EDGE_SECRET").ok().map(|s| s.trim().to_string()).filter(|s| s.len() >= 16));
+
+/// Who is calling, for limits and the hashed caller records.
+pub(crate) fn client_ip(h: &HeaderMap) -> String {
+    caller_address(h, EDGE_SECRET.as_deref())
+}
+
+fn caller_address(h: &HeaderMap, secret: Option<&str>) -> String {
+    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(secret) = secret {
+        let given = h.get("x-btb-edge").map(|v| v.as_bytes()).unwrap_or_default();
+        let same = given.len() == secret.len() && given.iter().zip(secret.as_bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0;
+        if !same {
+            // Not through Cloudflare: nothing the caller wrote names it, so all such calls share one limit.
+            return "direct".into();
+        }
+    }
+    get("cf-connecting-ip").or_else(|| get("x-forwarded-for")).or_else(|| get("x-real-ip")).unwrap_or_else(|| "unknown".into())
+}
+
+tokio::task_local! {
+    /// The address behind the request being answered, for limits deep inside a tool (alerts.rs).
+    pub(crate) static CALLER_IP: String;
+}
+
+async fn with_caller(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let ip = client_ip(req.headers());
+    CALLER_IP.scope(ip, next.run(req)).await
 }
 
 fn has_api_key(h: &HeaderMap, q: &HashMap<String, String>) -> bool {
@@ -829,6 +866,8 @@ fn has_api_key(h: &HeaderMap, q: &HashMap<String, String>) -> bool {
 }
 
 const KEY_PER_MINUTE: u32 = 120;
+/// Sign page reports: one per signed step, so a person never comes near it.
+const REPORTS_PER_MINUTE: u32 = 60;
 
 /// The API key a request carries: x-api-key, Authorization: Bearer, or ?api_key=.
 fn api_key_of(h: &HeaderMap, q: &HashMap<String, String>) -> Option<String> {
@@ -864,6 +903,12 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
     let cost = (x402::price(tool) * 1_000_000.0).round() as i64;
     let paid = cost > 0 && acct.balance >= cost;
     if !paid && let Err(wait) = take_limited(&app, &format!("key:{}", acct.wallet), KEY_PER_MINUTE) {
+        // A free tool has no price to pay, so its only way on is to wait.
+        if cost == 0 {
+            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("This key's limit of {KEY_PER_MINUTE} calls a minute is reached. Retry in {wait}s."));
+            r.headers_mut().insert("retry-after", wait.into());
+            return r;
+        }
         let mut r = x402::payment_required(&app.http, tool, url, &format!("Your key's free limit of {KEY_PER_MINUTE} calls a minute is reached and its balance is empty: top up at /account, retry in {wait}s, or pay for this call with x402.")).await;
         r.headers_mut().insert("retry-after", wait.into());
         return r;
@@ -881,22 +926,6 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
         }
     }
     r
-}
-
-/// Counts one anonymous call; Err(seconds to wait) once the IP is over its minute's limit.
-fn take_anon(app: &App, ip: &str) -> Result<(u32, u64), u64> {
-    let now = minute_now();
-    let mut m = app.limits.lock().map_err(|_| 1u64)?;
-    let e = m.entry(ip.to_string()).or_insert((now, 0));
-    if e.0 != now {
-        *e = (now, 0);
-    }
-    if e.1 >= *ANON_PER_MINUTE {
-        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-        return Err(60 - secs % 60);
-    }
-    e.1 += 1;
-    Ok((*ANON_PER_MINUTE - e.1, (now + 1) * 60))
 }
 
 /// One REST route: path parameters, then the query string, then (POST) the JSON body, as the TypeScript API merges them.
@@ -936,15 +965,15 @@ async fn rest(app: App, tool: &str, rename: &'static [(&'static str, &'static st
         }
         return r;
     }
-    let (remaining, reset) = match take_anon(&app, &client_ip(&headers)) {
+    let (remaining, reset) = match take_limited(&app, &client_ip(&headers), *ANON_PER_MINUTE) {
         Ok(x) => x,
         Err(wait) if x402::price(tool) > 0.0 => {
-            let mut r = x402::payment_required(&app.http, tool, &url, &format!("Free limit of {} calls a minute reached: retry in {wait}s for free, pay for this call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use a key (POST /api/v1/keys).", *ANON_PER_MINUTE)).await;
+            let mut r = x402::payment_required(&app.http, tool, &url, &format!("Free limit of {} calls a minute reached: retry in {wait}s for free, pay for this call with x402 (USDC on Base, Polygon, Arbitrum or Solana), or use a key (sign in at /account).", *ANON_PER_MINUTE)).await;
             r.headers_mut().insert("retry-after", wait.into());
             return r;
         }
         Err(wait) => {
-            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Limit of {} calls a minute reached. Retry in {wait}s, or get a free key (POST /api/v1/keys) for 120 a minute.", *ANON_PER_MINUTE));
+            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Limit of {} calls a minute reached. Retry in {wait}s, or get a free key at /account for {KEY_PER_MINUTE} a minute.", *ANON_PER_MINUTE));
             r.headers_mut().insert("retry-after", wait.into());
             r.headers_mut().insert("x-ratelimit-limit", (*ANON_PER_MINUTE).into());
             r.headers_mut().insert("x-ratelimit-remaining", 0u32.into());
@@ -1009,7 +1038,7 @@ fn rest_catalog(base: &str) -> Value {
         // The server's root answers MCP (POST); /api/mcp stays for clients set up with it.
         "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": base.to_string(), "mcpAlso": format!("{base}/api/mcp"),
         "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Any MCP tool can also be called directly at GET/POST /api/v1/tools/{name}.",
-        "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": "POST /api/v1/keys" },
+        "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": format!("Sign in at {base}/account") },
         "routes": routes,
         "tools": "MCP tools/list at the mcp address describes every tool and its arguments.",
     })
@@ -1124,9 +1153,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     r.route("/api/v1/{group}/{action}", get(api_group_get).post(api_group_post))
 }
 
-/// Anything not moved yet: the same request to the TypeScript server, answer passed through.
-async fn forward_rest(uri: axum::http::Uri) -> Response {
-    let _ = uri;
+/// Any path with no route.
+async fn no_route() -> Response {
     rest_error(StatusCode::NOT_FOUND, "not_found", "Not found. This server answers /api/mcp, /api/v1 and the btb.finance pages.")
 }
 
@@ -1215,7 +1243,7 @@ fn mcp_prompts_list() -> Value {
         {
             "name": "bridge-and-zap",
             "title": "Bridge across chains & deposit into LP",
-            "description": "Move funds from any of LI.FI's 59 EVM chains directly into a target liquidity pool.",
+            "description": "Move funds from any of LI.FI's EVM chains directly into a target liquidity pool.",
             "arguments": [
                 { "name": "fromChain", "description": "Source chain (e.g. arbitrum, scroll, base)", "required": true },
                 { "name": "tokenIn", "description": "Token to bridge (e.g. USDC, ETH)", "required": true },
@@ -1269,7 +1297,7 @@ fn mcp_prompt_get(name: &str, args: &Map<String, Value>) -> Option<Value> {
 fn mcp_resources_list() -> Value {
     json!([
         { "uri": "btb://chains", "name": "Indexed DeFi chains", "description": "Live chain list with pool counts, TVL, and median APRs.", "mimeType": "application/json" },
-        { "uri": "btb://bridge/chains", "name": "LI.FI bridge chains (59)", "description": "All 59 mainnet EVM chains supported for cross-chain bridging.", "mimeType": "application/json" },
+        { "uri": "btb://bridge/chains", "name": "LI.FI bridge chains", "description": "All mainnet EVM chains supported for cross-chain bridging.", "mimeType": "application/json" },
         { "uri": "btb://protocols", "name": "Verified DeFi protocols", "description": "Every protocol in BTB's contract registry.", "mimeType": "application/json" },
         { "uri": "btb://pricing", "name": "API & x402 pricing", "description": "Free tier limits and per-tool USDC pricing.", "mimeType": "application/json" },
         { "uri": "btb://llms.txt", "name": "BTB Agent Guide (llms.txt)", "description": "Plain-text guide to using BTB Finance tools and endpoints.", "mimeType": "text/plain" }
@@ -1384,8 +1412,8 @@ async fn ai_plugin_json(h: HeaderMap) -> Response {
         "schema_version": "v1",
         "name_for_human": "BTB Finance DeFi API",
         "name_for_model": "btb_finance",
-        "description_for_human": "Free multi-chain DeFi data, wallet portfolios, LP positions, liquidity pools, 2 KB token logos, swaps, 59-chain bridging, and alerts.",
-        "description_for_model": "Query live multi-chain DeFi data across 50+ EVM chains and Solana: wallet portfolios, LP positions and P&L, wash-filtered liquidity pools, popular tokens and compressed logos, lending rates, swap quotes, 59-chain LI.FI bridges, alerts, and unsigned dry-run transactions. Permanent free tier (120 req/min with free API key).",
+        "description_for_human": "Free multi-chain DeFi data, wallet portfolios, LP positions, liquidity pools, 2 KB token logos, swaps, LI.FI bridging, and alerts.",
+        "description_for_model": "Query live multi-chain DeFi data across 50+ EVM chains and Solana: wallet portfolios, LP positions and P&L, wash-filtered liquidity pools, popular tokens and compressed logos, lending rates, swap quotes, LI.FI bridges, alerts, and unsigned dry-run transactions. Permanent free tier (120 req/min with free API key).",
         "auth": { "type": "none" },
         "api": { "type": "openapi", "url": format!("{base}/openapi.json") },
         "logo_url": format!("{base}/logo-512.png"),
@@ -1434,7 +1462,7 @@ async fn a2a_agent_card(h: HeaderMap) -> Response {
             { "id": "liquidity-pools", "name": "Liquidity Pools & Range Simulation", "description": "Find wash-filtered pools with risk grades (A-E), fee APRs, and simulate concentrated LP ranges." },
             { "id": "yield-and-lending", "name": "DeFi Yield, Lending & Borrowing", "description": "Compare lending, Morpho/Yearn vaults, Pendle fixed rates, ETH/SOL staking, and borrow options across chains." },
             { "id": "rwa-tokens", "name": "Tokenized Real-World Assets (RWA)", "description": "Track tokenized stocks, treasuries, and commodities with issuers, prices, yields, and access rules." },
-            { "id": "swap-and-bridge", "name": "Swaps & 59-Chain LI.FI Bridge + LP Zap", "description": "Live swap quotes and dry-run unsigned cross-chain bridge and single-token LP zap transactions." },
+            { "id": "swap-and-bridge", "name": "Swaps & LI.FI Bridge + LP Zap", "description": "Live swap quotes and dry-run unsigned cross-chain bridge and single-token LP zap transactions." },
             { "id": "alerts", "name": "Price, APR & LP Range Alerts", "description": "Subscribe to webhook alerts for token prices, pool APRs, and out-of-range LP positions." }
         ]
     })).expect("json"));
@@ -1460,7 +1488,7 @@ async fn mcp_registry_server_json(h: HeaderMap) -> Response {
     json_response(StatusCode::OK, &json!({
         "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
         "name": "finance.btb/defi",
-        "description": "Free multi-chain DeFi API & MCP server: wallet portfolios, LP positions & P&L, wash-filtered pools, 2 KB token logos, swaps, 59-chain LI.FI bridge, lending, RWA, alerts, and dry-run tx builders.",
+        "description": "Free multi-chain DeFi API & MCP server: wallet portfolios, LP positions & P&L, wash-filtered pools, 2 KB token logos, swaps, LI.FI bridge, lending, RWA, alerts, and dry-run tx builders.",
         "version": "1.1.0",
         "websiteUrl": "https://btb.finance",
         "remotes": [
@@ -1477,7 +1505,7 @@ async fn mcp_server_card(h: HeaderMap) -> Response {
         "name": "btb-finance",
         "title": "BTB Finance",
         "version": "1.1.0",
-        "description": "Live multi-chain DeFi data, compressed logos, swaps, 59-chain LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders.",
+        "description": "Live multi-chain DeFi data, compressed logos, swaps, LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders.",
         "websiteUrl": pools::SITE,
         "mcpEndpoint": format!("{base}/"),
         "mcpAlso": format!("{base}/api/mcp"),
@@ -1711,7 +1739,12 @@ async fn solana_send(State(app): State<App>, body: Bytes) -> Response {
     }
 }
 
-async fn sign_report(State(app): State<App>, body: Bytes) -> Response {
+async fn sign_report(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    if let Err(wait) = take_limited(&app, &format!("report:{}", client_ip(&h)), REPORTS_PER_MINUTE) {
+        let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Too many reports. Retry in {wait}s."));
+        r.headers_mut().insert("retry-after", wait.into());
+        return r;
+    }
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let id = v["id"].as_str().unwrap_or("");
     let hash = v["hash"].as_str().unwrap_or("");
@@ -1761,6 +1794,40 @@ async fn rewards_award(h: HeaderMap, body: Bytes) -> Response {
     }
     let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     match rewards::forwarded_award(&v).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
+    }
+}
+
+/// POST, header x-btb-forward: copies the auto managed positions from Convex and moves them here (src/autolp.rs).
+async fn auto_import(State(app): State<App>, h: HeaderMap) -> Response {
+    let given = h.get("x-btb-forward").and_then(|v| v.to_str().ok());
+    if !rewards::secret_ok(given) {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Wrong or missing secret.");
+    }
+    match autolp::import(&app.http, &app.convex, given.unwrap_or_default()).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::CONFLICT, "import_failed", &e),
+    }
+}
+
+/// POST, header x-btb-forward: what an owner changed on btb.finance, passed on by Convex after the move.
+async fn auto_command(h: HeaderMap, body: Bytes) -> Response {
+    if !rewards::secret_ok(h.get("x-btb-forward").and_then(|v| v.to_str().ok())) {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Wrong or missing secret.");
+    }
+    match autolp::command(&serde_json::from_slice(&body).unwrap_or(Value::Null)).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
+    }
+}
+
+/// POST /api/v1/auto-manage/{id} {active?, every?, compound?}: the signed in owner changes one of their positions.
+async fn auto_change(h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>, body: Bytes) -> Response {
+    let Some(w) = accounts::session_wallet(&h) else {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Sign in with the wallet that owns the position first.");
+    };
+    match autolp::owner_change(&w, &id, &serde_json::from_slice(&body).unwrap_or(Value::Null)).await {
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
     }
@@ -2094,4 +2161,22 @@ pub const MCP_VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "
 /// server knows (the client then decides whether it can go on), as the MCP spec asks.
 pub fn mcp_version(asked: Option<&str>) -> &'static str {
     asked.and_then(|v| MCP_VERSIONS.iter().find(|x| **x == v).copied()).unwrap_or("2025-11-25")
+}
+
+#[cfg(test)]
+mod caller_tests {
+    use super::*;
+
+    #[test]
+    fn a_caller_cannot_name_its_own_address() {
+        let secret = Some("0123456789abcdef");
+        let mut h = HeaderMap::new();
+        h.insert("cf-connecting-ip", "1.2.3.4".parse().unwrap());
+        assert_eq!(caller_address(&h, None), "1.2.3.4");
+        assert_eq!(caller_address(&h, secret), "direct");
+        h.insert("x-btb-edge", "0123456789abcdeX".parse().unwrap());
+        assert_eq!(caller_address(&h, secret), "direct");
+        h.insert("x-btb-edge", "0123456789abcdef".parse().unwrap());
+        assert_eq!(caller_address(&h, secret), "1.2.3.4");
+    }
 }

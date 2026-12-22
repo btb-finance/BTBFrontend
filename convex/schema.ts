@@ -185,6 +185,15 @@ export default defineSchema({
     used: v.float64(),
   }).index("by_address", ["address"]),
 
+  // What the Rust auto management charged or did here (convex/autoMove.ts), once per ref.
+  autoCharges: defineTable({
+    ref: v.string(),
+    address: v.string(),
+    paid: v.boolean(),
+    btb: v.float64(),
+    createdAt: v.float64(),
+  }).index("by_ref", ["ref"]),
+
   // One agent transaction in flight per chain, so two rebalances never race for a nonce.
   rebalanceLocks: defineTable({
     chainId: v.float64(),
