@@ -541,14 +541,13 @@ pub async fn protocol_tvl(a: &Map<String, Value>, http: &reqwest::Client) -> Res
         hit
     } else {
         let (tvl_res, fees_res) = futures::join!(
-            http.get("https://api.llama.fi/protocols").timeout(Duration::from_secs(15)).send(),
+            crate::bigjson::fetch(http.get("https://api.llama.fi/protocols").timeout(Duration::from_secs(15)), None, |mut p| {
+                // Only the fields shown below; the rest of each row is large.
+                (f64_of(&p["tvl"]) >= 1_000_000.0).then(|| ["name", "slug", "symbol", "category", "tvl", "change_1d", "change_7d", "mcap", "chains"].into_iter().map(|k| (k.to_string(), p[k].take())).collect::<Value>())
+            }),
             http.get("https://api.llama.fi/overview/fees?excludeTotalDataChart=true&excludeTotalDataChartBreakdown=true").timeout(Duration::from_secs(15)).send(),
         );
-        let tvl_v: Value = tvl_res
-            .map_err(|e| ToolError(format!("DefiLlama protocols error: {e}")))?
-            .json()
-            .await
-            .map_err(|e| ToolError(format!("DefiLlama parse error: {e}")))?;
+        let tvl_rows = tvl_res.map_err(|e| ToolError(format!("DefiLlama protocols error: {e}")))?;
         let mut fees_map: HashMap<String, (f64, f64)> = HashMap::new();
         if let Ok(fr) = fees_res && let Ok(fv) = fr.json::<Value>().await {
             for p in fv["protocols"].as_array().into_iter().flatten() {
@@ -557,10 +556,8 @@ pub async fn protocol_tvl(a: &Map<String, Value>, http: &reqwest::Client) -> Res
                 }
             }
         }
-        let mut built: Vec<Value> = tvl_v
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut built: Vec<Value> = tvl_rows
+            .iter()
             .filter_map(|p| {
                 let tvl = f64_of(&p["tvl"]);
                 if tvl < 1_000_000.0 {

@@ -337,10 +337,12 @@ fn llama_chain_id(c: &str) -> i64 {
 }
 
 pub async fn llama(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    let r = http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)).send().await?;
-    let body: Value = r.json().await?;
+    let rows = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)), Some("data"), |p| {
+        (p["project"].as_str().and_then(llama_project).is_some() && p["exposure"].as_str() == Some("single")).then_some(p)
+    })
+    .await?;
     let mut fresh = Vec::new();
-    for p in body["data"].as_array().cloned().unwrap_or_default() {
+    for p in rows {
         let Some((name, kind)) = p["project"].as_str().and_then(llama_project) else { continue };
         if p["exposure"].as_str() != Some("single") || p["outlier"].as_bool() == Some(true) {
             continue;

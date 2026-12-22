@@ -16,6 +16,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 flate2 = "1"
 brotli = "9"
 mimalloc = { version = "0.1", default-features = false }
+# Only for mi_collect: gives freed memory back to the system (src/lastrun.rs).
+libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"] }
 base64 = "0.23"
 regex = "1"
 anyhow = "1"

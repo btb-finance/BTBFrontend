@@ -205,12 +205,11 @@ fn f(v: &Value, k: &str) -> f64 {
 
 /// Stage 1: DeFiLlama DEX pools, selected and filtered exactly as the TypeScript pipeline does.
 pub async fn llama_dex_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
-    let v: Value = http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)).send().await?.error_for_status()?.json().await?;
-    let rows = v["data"].as_array().cloned().unwrap_or_default();
-    let mut ranked: Vec<&Value> = rows
-        .iter()
-        .filter(|r| r["project"].as_str().and_then(dex_name).is_some() && r["tvlUsd"].as_f64().unwrap_or(0.0) >= MIN_TVL && !EXCLUDED_CHAINS.contains(&r["chain"].as_str().unwrap_or("")))
-        .collect();
+    let rows = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)), Some("data"), |r| {
+        (r["project"].as_str().and_then(dex_name).is_some() && r["tvlUsd"].as_f64().unwrap_or(0.0) >= MIN_TVL && !EXCLUDED_CHAINS.contains(&r["chain"].as_str().unwrap_or(""))).then_some(r)
+    })
+    .await?;
+    let mut ranked: Vec<&Value> = rows.iter().collect();
     ranked.sort_by(|a, b| b["tvlUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["tvlUsd"].as_f64().unwrap_or(0.0)));
     let id = |r: &Value| r["pool"].as_str().unwrap_or("").to_string();
     let mut selected: Vec<&Value> = ranked.iter().take(TOP).copied().collect();
@@ -1148,16 +1147,12 @@ fn norm(s: &str) -> String {
 
 /// DefiLlama's DEX logos, shortest name per normalised key (src/lib/pools.ts fetchDexLogos), then applyLogos.
 async fn apply_dex_logos(http: &reqwest::Client, pools: &mut [Value]) {
-    let list: Vec<Value> = match http.get("https://api.llama.fi/protocols").timeout(Duration::from_secs(30)).send().await {
-        Ok(r) => r.json().await.unwrap_or_default(),
-        Err(_) => vec![],
-    };
     static DEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)dex").unwrap());
     let dex = &*DEX;
-    let mut rows: Vec<(String, String)> = list.iter().filter_map(|p| {
+    let mut rows: Vec<(String, String)> = crate::bigjson::fetch(http.get("https://api.llama.fi/protocols").timeout(Duration::from_secs(30)), None, |p| {
         let (n, l) = (p["name"].as_str()?, p["logo"].as_str()?);
         dex.is_match(p["category"].as_str().unwrap_or("")).then(|| (n.to_string(), l.to_string()))
-    }).collect();
+    }).await.unwrap_or_default();
     rows.sort_by_key(|(n, _)| n.len());
     let mut logos: Vec<(String, String)> = Vec::new();
     let mut seen = HashSet::new();

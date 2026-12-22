@@ -3,8 +3,49 @@
 //! lastRun.thisRun.rssMb. Worked out at most every 5 minutes, since walking big caches costs a little time.
 
 use serde_json::{json, Map, Value};
+use std::alloc::{GlobalAlloc, Layout};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
+
+/// mimalloc, counting the bytes handed out and not yet freed. Next to the process total this tells data we hold from
+/// memory that was freed but not given back to the system.
+pub struct Counting;
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { mimalloc::MiMalloc.alloc(l) };
+        if !p.is_null() {
+            LIVE.fetch_add(l.size(), Relaxed);
+        }
+        p
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        let p = unsafe { mimalloc::MiMalloc.alloc_zeroed(l) };
+        if !p.is_null() {
+            LIVE.fetch_add(l.size(), Relaxed);
+        }
+        p
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        LIVE.fetch_sub(l.size(), Relaxed);
+        unsafe { mimalloc::MiMalloc.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        let q = unsafe { mimalloc::MiMalloc.realloc(p, l, new) };
+        if !q.is_null() {
+            LIVE.fetch_add(new, Relaxed);
+            LIVE.fetch_sub(l.size(), Relaxed);
+        }
+        q
+    }
+}
+
+/// Heap bytes in use right now, in MB.
+pub fn live_mb() -> u64 {
+    (LIVE.load(Relaxed) / 1_048_576) as u64
+}
 
 /// Heap bytes a serde_json Value holds beyond its own 32-byte slot (an estimate: allocator overhead left out).
 pub fn value_bytes(v: &Value) -> usize {

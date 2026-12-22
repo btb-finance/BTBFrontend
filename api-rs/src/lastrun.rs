@@ -77,8 +77,11 @@ pub fn start() {
     }));
 
     tokio::spawn(async {
-        loop {
+        for beat in 1u64.. {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+            if beat % 20 == 0 {
+                give_back();
+            }
             let mut s = state().lock().unwrap();
             s["lastSeen"] = json!(now());
             let mb = rss_mb();
@@ -91,18 +94,26 @@ pub fn start() {
     });
 }
 
+/// Every 10 minutes: hands freed memory back to the system. What it did last is in /health under thisRun.notes.
+fn give_back() {
+    let before = rss_mb();
+    // SAFETY: takes no pointers; mimalloc allows it from any thread at any time.
+    unsafe { libmimalloc_sys::mi_collect(true) };
+    note("gaveBack", json!({ "at": now(), "beforeMb": before, "afterMb": rss_mb(), "liveMb": crate::memreport::live_mb() }));
+}
+
 /// Note a background job starting or ending with the memory at that moment; the last 30 marks are kept on disk, so
 /// after a kill the record shows which job was running and how much it added.
 pub fn job(name: &str, phase: &str) {
     let mb = rss_mb();
-    tracing::info!(job = name, phase, rss_mb = mb, "job memory");
+    tracing::info!(job = name, phase, rss_mb = mb, live_mb = crate::memreport::live_mb(), "job memory");
     crate::watchdog::note(format!("{name}: {phase}"));
     let Ok(mut s) = state().lock() else { return };
     if !s["jobs"].is_array() {
         s["jobs"] = json!([]);
     }
     if let Some(arr) = s["jobs"].as_array_mut() {
-        arr.push(json!({ "at": now(), "job": name, "phase": phase, "rssMb": mb }));
+        arr.push(json!({ "at": now(), "job": name, "phase": phase, "rssMb": mb, "liveMb": crate::memreport::live_mb() }));
         if arr.len() > 30 {
             arr.remove(0);
         }
@@ -132,5 +143,5 @@ pub fn clean(signal: &str) {
 /// How the previous run ended, and this run's memory so far, for /health.
 pub fn report() -> Value {
     let s = state().lock().unwrap();
-    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"], "jobs": s["jobs"], "notes": s["notes"] } })
+    json!({ "previousRun": previous_slot().lock().unwrap().clone(), "thisRun": { "startedAt": s["startedAt"], "rssMb": rss_mb(), "liveMb": crate::memreport::live_mb(), "peakRssMb": s["peakRssMb"], "panics": s["panics"], "jobs": s["jobs"], "notes": s["notes"] } })
 }

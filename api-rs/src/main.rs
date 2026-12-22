@@ -79,6 +79,7 @@ mod safe;
 mod signlink;
 mod sim;
 mod stats;
+mod bigjson;
 mod walletcache;
 mod walletcheck;
 mod retention;
@@ -112,7 +113,7 @@ use std::{collections::HashMap, sync::Arc, time::Duration};
 use tokio::sync::RwLock;
 
 #[global_allocator]
-static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+static GLOBAL: memreport::Counting = memreport::Counting;
 
 tokio::task_local! {
     /// The request's Accept-Encoding, for answers served ready compressed.

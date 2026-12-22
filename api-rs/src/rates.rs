@@ -83,26 +83,13 @@ impl Feed {
         if let Some((at, rows)) = g.as_ref() && at.elapsed() < Duration::from_mins(30) {
             return Ok(rows.clone());
         }
-        let body: Value = http
-            .get("https://yields.llama.fi/pools")
-            .timeout(Duration::from_secs(20))
-            .send()
-            .await
-            .map_err(|e| ToolError(format!("rates feed: {e}")))?
-            .json()
-            .await
-            .map_err(|e| ToolError(format!("rates feed: {e}")))?;
         // Single-asset rows of the lending and liquid-staking projects only.
-        let rows: Vec<Value> = body["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| {
-                let pr = p["project"].as_str().unwrap_or("");
-                (project_name(pr).is_some() || staking(pr).is_some()) && p["exposure"].as_str() == Some("single") && p["apy"].is_number()
-            })
-            .cloned()
-            .collect();
+        let rows: Vec<Value> = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_secs(20)), Some("data"), |p| {
+            let pr = p["project"].as_str().unwrap_or("");
+            ((project_name(pr).is_some() || staking(pr).is_some()) && p["exposure"].as_str() == Some("single") && p["apy"].is_number()).then_some(p)
+        })
+        .await
+        .map_err(|e| ToolError(format!("rates feed: {e}")))?;
         let rows = Arc::new(rows);
         *g = Some((Instant::now(), rows.clone()));
         crate::feedgen::bump();
