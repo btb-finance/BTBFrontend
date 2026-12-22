@@ -364,6 +364,7 @@ pub struct KeyRow {
     pub id: String,
     pub user_id: String,
     pub name: String,
+    #[allow(dead_code)]
     pub key_hash: String,
     pub key_prefix: String,
     pub permissions: Vec<String>,
@@ -775,8 +776,10 @@ pub struct ClientRow {
     pub created_at: String,
     pub owner_user_id: Option<String>,
     pub website: Option<String>,
+    #[allow(dead_code)]
     pub deleted_at: Option<String>,
     pub publishable_key: Option<String>,
+    #[allow(dead_code)]
     pub secret_key_hash: Option<String>,
     pub secret_key_prefix: Option<String>,
     pub google_client_ids: Vec<String>,
@@ -907,7 +910,7 @@ pub async fn exchange(db: &PgPool, f: &Value) -> Res {
     Ok(json!({ "access_token": raw, "token_type": "Bearer", "scope": scope }))
 }
 
-/// Drops codes that expired more than a day ago (call from a daily job).
+/// Drops codes that expired more than a day ago (run daily from psx/mod.rs).
 pub async fn prune_codes(db: &PgPool) -> Result<u64, Fail> {
     let n = sqlx::query("DELETE FROM psx_oauth_codes WHERE expires_at < $1").bind(iso_in(-86_400_000)).execute(db).await.map_err(d)?.rows_affected();
     let m = sqlx::query("DELETE FROM psx_email_codes WHERE created_at < $1").bind(iso_in(-86_400_000)).execute(db).await.map_err(d)?.rows_affected();

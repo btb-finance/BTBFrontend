@@ -428,25 +428,6 @@ fn swap_details(r: &Value) -> String {
     h
 }
 
-#[allow(dead_code)]
-fn quote_card(r: &Value, action: &str) -> String {
-    let row = |label: &str, main: String, sub: String, big: bool| format!(r#"<div class="qr{}"><span>{label}</span><div><b>{}</b>{}</div></div>"#, if big { " qbig" } else { "" }, esc(&main), if sub.is_empty() { String::new() } else { format!("<i>{}</i>", esc(&sub)) });
-    let mut h = String::from(r#"<div class="qcard">"#);
-    h.push_str(&row("You pay", format!("{} {}", plain(&r["sell"]["amount"]), s(&r["sell"], "symbol")), usd_small(&r["sell"]["usd"]), false));
-    h.push_str(&row("You get", format!("{} {}", plain(&r["get"]["amount"]), s(&r["get"], "symbol")), usd_small(&r["get"]["usd"]), true));
-    h.push_str(&row("Rate", s(r, "rate").to_string(), String::new(), false));
-    h.push_str(&row("Price impact", r["priceImpactPct"].as_f64().map(|x| format!("{}%", pct_plain(x))).unwrap_or_default(), String::new(), false));
-    h.push_str(&row("Network fee", usd_small(&r["gasUsd"]), String::new(), false));
-    h.push_str(&row("BTB fee", r["btbFeePct"].as_f64().map(|x| format!("{}%", pct_plain(x))).unwrap_or_default(), String::new(), false));
-    h.push_str(&row("Route", s(r, "route").to_string(), String::new(), false));
-    h.push_str(action);
-    h.push_str("</div>");
-    if let Some(w) = r["warning"].as_str().filter(|w| !w.is_empty()) {
-        h.push_str(&format!(r#"<div class="warnbox">{}</div>"#, note(w, true)));
-    }
-    h
-}
-
 /// `/swap/go`: build the swap for the connected wallet and send the person to its sign link.
 pub async fn swap_go(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let pg = Page::new("Swap", "swap", None);
@@ -467,7 +448,7 @@ pub async fn swap_go(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
 }
 
 fn sym_label(v: &str) -> String {
-    if v.starts_with("0x") && v.len() > 14 {
+    if v.starts_with("0x") && v.len() > 14 && v.is_ascii() {
         format!("{}...{}", &v[..6], &v[v.len() - 4..])
     } else {
         v.to_string()
@@ -654,13 +635,15 @@ mod tests {
     }
 
     #[test]
+    fn labels_survive_any_text() {
+        assert_eq!(sym_label("0x833589fcd6edb6e08f4c7c32d4f71b54bda02913").chars().filter(|c| c.is_ascii_hexdigit()).count(), 9);
+        // From the page address, so anyone can send it: cutting inside a letter would panic.
+        assert!(!sym_label("0xааааааааааааааа").is_empty());
+    }
+
+    #[test]
     fn amounts_and_cards() {
         assert!(valid_amount("10") && valid_amount("0.25") && !valid_amount("0") && !valid_amount("1e3") && !valid_amount("") && !valid_amount("1.") && !valid_amount("-2"));
-        let q = json!({ "sell": { "amount": 10, "symbol": "USDC", "usd": 9.95 }, "get": { "amount": 0.00704, "symbol": "ETH", "usd": 9.87 }, "rate": "1 USDC = 0.000704007 ETH", "priceImpactPct": 0, "btbFeePct": 1.0, "gasUsd": 0, "route": "lunarbase", "warning": "Thin pool" });
-        let h = quote_card(&q, "<a>Swap</a>");
-        for want in ["10 USDC", "$9.95", "0.00704 ETH", "$9.87", "1 USDC = 0.000704007 ETH", "lunarbase", "BTB fee", "Thin pool", "<a>Swap</a>"] {
-            assert!(h.contains(want), "missing {want}");
-        }
         let b = bridge_card(&json!({ "quote": { "send": "10 USDC on Base", "receive": "9.9 USDC", "receiveAtLeast": "9.8 USDC", "feesUsd": 0.12, "gasUsd": 0.01, "eta": "under a minute once the source transaction confirms", "route": "across", "sendUsd": 10.0, "receiveUsd": 9.9 }, "balanceOk": false, "signLink": "https://btb.finance/sign/x", "warnings": ["Quote goes stale"] }), true);
         for want in ["data-getamt=\"9.9\"", "data-balok=\"0\"", "9.8 USDC", "https://btb.finance/sign/x", "Quote goes stale", "across"] {
             assert!(b.contains(want), "missing {want}");

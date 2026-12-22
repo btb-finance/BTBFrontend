@@ -1,4 +1,3 @@
-#![allow(dead_code)] // parts are wired in step by step during the port (deadline 2026-12-18)
 //! PSX Lens, merged into the BTB API (2026-12): Pakistan Stock Exchange data, its collectors, routes and accounts.
 //! Ported from github.com/btb-finance/psxlens (convex/ on Cloudflare Workers + D1), which this replaces.
 
@@ -50,6 +49,18 @@ pub async fn init(app: &crate::App) {
     store::open(app.index.db.clone()).await;
     if let Some(db) = &app.index.db {
         accounts::init(db).await;
+        // Used and expired sign-in codes go once a day.
+        let db = db.clone();
+        tokio::spawn(async move {
+            loop {
+                match accounts::prune_codes(&db).await {
+                    Ok(n) if n > 0 => tracing::info!(codes = n, "psx: old sign-in codes deleted"),
+                    Ok(_) => {}
+                    Err(_) => tracing::warn!("psx: could not delete old sign-in codes"),
+                }
+                tokio::time::sleep(std::time::Duration::from_hours(24)).await;
+            }
+        });
     }
     let _ = HTTP.set(app.http.clone());
     api_stocks::set_discover_hook(discover);

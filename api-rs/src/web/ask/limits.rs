@@ -21,11 +21,6 @@ pub(super) fn allow(ip: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-pub(super) fn client_ip(h: &HeaderMap) -> String {
-    let g = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string()).filter(|s| !s.is_empty());
-    g("cf-connecting-ip").or_else(|| g("x-forwarded-for")).unwrap_or_else(|| "unknown".into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

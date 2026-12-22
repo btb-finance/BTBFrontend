@@ -395,13 +395,6 @@ pub fn session_closes() -> Vec<(String, String, f64, Option<f64>)> {
         .collect()
 }
 
-/// A daily bar's (date, close, volume) for a symbol, oldest first, without building JSON (hot paths).
-pub fn closes(symbol: &str) -> Vec<(String, f64, Option<f64>)> {
-    let st = STORE.read().unwrap();
-    let p = format!("{symbol}|");
-    st.bars.range(p.clone()..).take_while(|(k, _)| k.starts_with(&p)).filter(|(_, b)| !b.c.is_nan()).map(|(k, b)| (k[p.len()..].to_string(), b.c, (!b.v.is_nan()).then_some(b.v))).collect()
-}
-
 // ---- import from a PSX Lens D1 export (wrangler d1 export) ----
 
 /// One row of a D1 export line `INSERT INTO "t" ("_id","_ct","doc") VALUES('id',ct,'{json}');`: (table, doc).
@@ -450,28 +443,6 @@ pub fn parse_d1_line(line: &str) -> Option<(String, Value)> {
         m.insert("_creationTime".into(), serde_json::json!(ct));
     }
     Some((table.to_string(), doc))
-}
-
-/// Every row of a D1 export, grouped by table.
-pub fn read_d1(text: &str) -> HashMap<String, Vec<Value>> {
-    let mut by: HashMap<String, Vec<Value>> = HashMap::new();
-    for line in text.lines() {
-        if let Some((t, d)) = parse_d1_line(line) {
-            by.entry(t).or_default().push(d);
-        }
-    }
-    by
-}
-
-/// Loads the PSX data tables of a D1 export into memory and Postgres. Returns rows per table.
-pub async fn import_d1(by_table: &mut HashMap<String, Vec<Value>>) -> BTreeMap<String, usize> {
-    let mut out = BTreeMap::new();
-    let names: Vec<String> = by_table.keys().filter(|t| static_name(t).is_some()).cloned().collect();
-    for t in names {
-        let docs = by_table.remove(&t).unwrap_or_default();
-        out.insert(t.clone(), put(&t, docs).await);
-    }
-    out
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-//! Safe (multisig) wallets on the sign page: what the Safe is (owners, threshold, nonce, version), what already waits
+//! Safe (multisig) wallets on the sign page: what the Safe is (owners, threshold, nonce), what already waits
 //! in its queue, all steps of a link bundled into one Safe transaction (MultiSendCallOnly), the EIP-712 Safe
 //! transaction an owner signs, proposing it to the Safe Transaction Service so it shows in every owner's queue, and
 //! following it until it runs (queued, ready to execute, executed).
@@ -57,8 +57,6 @@ pub struct Info {
     pub owners: Vec<String>,
     pub threshold: u64,
     pub nonce: u64,
-    #[allow(dead_code)]
-    pub version: String,
 }
 
 /// The Safe at `addr`, or None when it is not one (no code, or no Safe functions).
@@ -69,7 +67,7 @@ pub async fn info(http: &reqwest::Client, chain: i64, addr: &str) -> Option<Info
     }
     let sel = |s: &str| crate::launchpads::selector(s);
     let hex = |s: String| (0..s.len() / 2).filter_map(|i| u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).ok()).collect::<Vec<u8>>();
-    let calls: Vec<(String, Vec<u8>)> = ["getThreshold()", "getOwners()", "nonce()", "VERSION()"].iter().map(|f| (addr.to_string(), hex(sel(f)))).collect();
+    let calls: Vec<(String, Vec<u8>)> = ["getThreshold()", "getOwners()", "nonce()"].iter().map(|f| (addr.to_string(), hex(sel(f)))).collect();
     let r = crate::positions::mc(http, chain, &calls).await;
     let word = |b: &[u8], i: usize| b.get(i * 32..i * 32 + 32).map(U256::from_be_slice);
     let threshold = word(r[0].as_ref()?, 0)?.saturating_to::<u64>();
@@ -78,8 +76,7 @@ pub async fn info(http: &reqwest::Client, chain: i64, addr: &str) -> Option<Info
     let n = word(owners_raw, off)?.saturating_to::<usize>().min(50);
     let owners: Vec<String> = (0..n).filter_map(|i| owners_raw.get((off + 1 + i) * 32 + 12..(off + 2 + i) * 32).map(|b| format!("0x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))).collect();
     let nonce = word(r[2].as_ref()?, 0)?.saturating_to::<u64>();
-    let version = r[3].as_ref().and_then(|b| crate::swap::decode_string(&format!("0x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()))).unwrap_or_default();
-    (threshold > 0 && !owners.is_empty()).then_some(Info { owners, threshold, nonce, version })
+    (threshold > 0 && !owners.is_empty()).then_some(Info { owners, threshold, nonce })
 }
 
 /// Transactions already waiting in the Safe's queue (not executed, at or after the current nonce).

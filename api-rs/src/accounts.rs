@@ -230,35 +230,9 @@ pub async fn get(db: &Option<PgPool>, wallet: &str) -> Account {
     }
 }
 
-/// A new key for the wallet (the old one stops working). The full key is returned only here.
-#[allow(dead_code)]
-pub async fn new_key(db: &Option<PgPool>, wallet: &str) -> String {
-    let mut raw = [0u8; 24];
-    getrandom::fill(&mut raw).expect("random");
-    let key = format!("btb_{}", raw.iter().map(|b| format!("{b:02x}")).collect::<String>());
-    let (h, prefix, w) = (hash(&key), key[..12].to_string(), wallet.to_lowercase());
-    get(db, &w).await;
-    match db {
-        Some(db) => {
-            let _ = sqlx::query("UPDATE api_accounts SET key_hash = $2, key_prefix = $3 WHERE wallet = $1").bind(&w).bind(&h).bind(&prefix).execute(db).await;
-            forget_wallet(&w);
-            if let Ok(mut k) = KEYS.lock() {
-                k.remove(&h);
-            }
-        }
-        None => with_file(|st| {
-            if let Some(a) = st.accounts.get_mut(&w) {
-                a.key_hash = Some(h);
-                a.key_prefix = Some(prefix);
-            }
-        }),
-    }
-    key
-}
-
 fn rand_hex(n: usize) -> String {
     let mut b = vec![0u8; n];
-    let _ = getrandom::fill(&mut b);
+    getrandom::fill(&mut b).expect("random bytes");
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -280,10 +254,11 @@ pub async fn create_named_key(db: &Option<PgPool>, wallet: &str, name: &str) -> 
     let _ = get(db, &w).await;
     match db {
         Some(db) => {
-            let _ = sqlx::query("INSERT INTO api_keys (id, wallet, name, key_hash, key_prefix, created) VALUES ($1, $2, $3, $4, $5, $6)")
+            sqlx::query("INSERT INTO api_keys (id, wallet, name, key_hash, key_prefix, created) VALUES ($1, $2, $3, $4, $5, $6)")
                 .bind(&id).bind(&w).bind(&label).bind(&h).bind(&prefix).bind(created)
                 .execute(db)
-                .await;
+                .await
+                .map_err(|_| "The key could not be saved. Try again in a minute.".to_string())?;
         }
         None => with_file(|st| st.keys.push(rec.clone())),
     }
@@ -431,6 +406,15 @@ pub async fn usage(db: &Option<PgPool>, wallet: &str, limit: i64) -> Vec<Use> {
     }
 }
 
+/// (calls, spent) of a wallet since a time, over every call and not only the listed ones.
+async fn used_since(db: &Option<PgPool>, wallet: &str, since: i64) -> (i64, i64) {
+    let w = wallet.to_lowercase();
+    match db {
+        Some(db) => sqlx::query_as("SELECT count(*), coalesce(sum(cost), 0)::bigint FROM api_usage WHERE wallet = $1 AND at >= $2").bind(&w).bind(since).fetch_one(db).await.unwrap_or_default(),
+        None => with_file(|st| st.usage.iter().filter(|u| u.wallet == w && u.at >= since).fold((0, 0), |(n, sum), u| (n + 1, sum + u.cost))),
+    }
+}
+
 pub async fn topups(db: &Option<PgPool>, wallet: &str) -> Vec<Topup> {
     let w = wallet.to_lowercase();
     match db {
@@ -525,15 +509,24 @@ pub fn verify(wallet: &str, signature: &str) -> Result<String, String> {
     Ok(session_token(&w))
 }
 
-fn secret() -> Vec<u8> {
-    let s = std::env::var("SESSION_SECRET").or_else(|_| std::env::var("SIGN_LINK_SECRET")).or_else(|_| std::env::var("BTB_API_SECRET")).unwrap_or_default();
-    Sha256::digest(format!("btb-session:{s}").as_bytes()).to_vec()
+/// The key that signs session cookies. From SESSION_SECRET or another server secret; without any, a random one that lasts
+/// until the restart, so nobody can sign a cookie of their own.
+fn secret() -> &'static [u8] {
+    static K: LazyLock<Vec<u8>> = LazyLock::new(|| match ["SESSION_SECRET", "SIGN_LINK_SECRET", "BTB_API_SECRET"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty())) {
+        Some(s) => Sha256::digest(format!("btb-session:{s}").as_bytes()).to_vec(),
+        None => {
+            let mut b = vec![0u8; 32];
+            getrandom::fill(&mut b).expect("random bytes");
+            b
+        }
+    });
+    &K
 }
 
 fn session_token(wallet: &str) -> String {
     let exp = now() + 30 * 86_400;
     let body = format!("{wallet}.{exp}");
-    let mut m = <Hmac<Sha256>>::new_from_slice(&secret()).expect("hmac");
+    let mut m = <Hmac<Sha256>>::new_from_slice(secret()).expect("hmac");
     m.update(body.as_bytes());
     let sig: String = m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
     format!("{body}.{sig}")
@@ -546,10 +539,10 @@ pub fn session_wallet(h: &axum::http::HeaderMap) -> Option<String> {
     let mut parts = tok.rsplitn(2, '.');
     let (sig, body) = (parts.next()?, parts.next()?);
     let (wallet, exp) = body.rsplit_once('.')?;
-    if exp.parse::<i64>().ok()? < now() || secret().is_empty() {
+    if exp.parse::<i64>().ok()? < now() {
         return None;
     }
-    let mut m = <Hmac<Sha256>>::new_from_slice(&secret()).ok()?;
+    let mut m = <Hmac<Sha256>>::new_from_slice(secret()).ok()?;
     m.update(body.as_bytes());
     let want: String = m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect();
     (want == sig).then(|| wallet.to_string())
@@ -674,7 +667,7 @@ pub async fn http_google_callback(State(app): State<crate::App>, h: HeaderMap, Q
     }
     let redir = format!("{base}/api/v1/auth/google/callback");
     let form = [("code", code.as_str()), ("client_id", cid.as_str()), ("client_secret", csec.as_str()), ("redirect_uri", redir.as_str()), ("grant_type", "authorization_code")];
-    let Ok(resp) = app.http.post("https://oauth2.googleapis.com/token").form(&form).send().await else { return fail("google") };
+    let Ok(resp) = app.http.post("https://oauth2.googleapis.com/token").form(&form).timeout(Duration::from_secs(20)).send().await else { return fail("google") };
     if !resp.status().is_success() {
         return fail("google");
     }
@@ -714,12 +707,11 @@ pub async fn http_account(State(app): State<crate::App>, h: HeaderMap) -> Respon
     let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
     let db = &app.index.db;
     let (a, ks, u, t) = (get(db, &w).await, list_keys(db, &w).await, usage(db, &w, 50).await, topups(db, &w).await);
-    let day = now() - 86_400;
-    let spent: i64 = u.iter().filter(|x| x.at >= day).map(|x| x.cost).sum();
+    let (calls, spent) = used_since(db, &w, now() - 86_400).await;
     reply(StatusCode::OK, json!({
         "account": account_json(&a),
         "keys": ks.iter().map(|k| json!({ "id": k.id, "name": k.name, "prefix": k.key_prefix, "created": k.created })).collect::<Vec<_>>(),
-        "last24h": { "calls": u.iter().filter(|x| x.at >= day).count(), "spentUsd": spent as f64 / 1e6 },
+        "last24h": { "calls": calls, "spentUsd": spent as f64 / 1e6 },
         "usage": u.iter().map(|x| json!({ "tool": x.tool, "costUsd": x.cost as f64 / 1e6, "at": x.at })).collect::<Vec<_>>(),
         "topups": t.iter().map(|x| json!({ "tx": x.tx, "chainId": x.chain, "usd": x.amount as f64 / 1e6, "at": x.at })).collect::<Vec<_>>(),
         "topup": { "open": durable(db), "payTo": PAY_TO, "chains": TOPUP_CHAINS.iter().map(|(id, n, a)| json!({ "chainId": id, "chain": n, "usdc": a })).collect::<Vec<_>>() },
@@ -780,26 +772,45 @@ mod tests {
         // The nonce is used up: the same signature cannot sign in twice.
         assert!(super::verify(&wallet, &format!("0x{hex}")).is_err());
     }
+
+    /// Writes the account file, so only with a data folder of its own:
+    /// BTB_DATA_DIR=/some/empty/folder cargo test backup_keeps_named_keys -- --ignored
+    #[tokio::test]
+    #[ignore]
+    async fn backup_keeps_named_keys() {
+        assert!(std::env::var("BTB_DATA_DIR").is_ok(), "set BTB_DATA_DIR to an empty folder");
+        let (_, key) = super::create_named_key(&None, "0xAA", "bot").await.unwrap();
+        let saved = super::export(&None).await.unwrap();
+        super::with_file(|st| *st = Default::default());
+        assert!(super::by_key(&None, &key).await.is_none());
+        super::KEYS.lock().unwrap().clear();
+        assert_eq!(super::import(&None, &saved).await.unwrap(), 1);
+        assert_eq!(super::by_key(&None, &key).await.unwrap().wallet, "0xaa");
+    }
 }
 
 // ---- backup and restore (src/backup.rs) ----
 
-pub async fn export(db: &Option<PgPool>) -> Value {
-    match db {
+/// Everything needed to restore the accounts. An error when a table cannot be read: a partial backup would replace a good one.
+pub async fn export(db: &Option<PgPool>) -> Result<Value, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    Ok(match db {
         Some(db) => {
-            let accounts: Vec<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts").fetch_all(db).await.unwrap_or_default();
-            let topups: Vec<(String, i64, String, i64, i64)> = sqlx::query_as("SELECT tx, chain, wallet, amount, at FROM api_topups").fetch_all(db).await.unwrap_or_default();
+            let accounts: Vec<(String, Option<String>, Option<String>, i64, i64)> = sqlx::query_as("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts").fetch_all(db).await.map_err(e)?;
+            let keys: Vec<(String, String, String, String, String, i64, Option<i64>)> = sqlx::query_as("SELECT id, wallet, name, key_hash, key_prefix, created, revoked FROM api_keys").fetch_all(db).await.map_err(e)?;
+            let topups: Vec<(String, i64, String, i64, i64)> = sqlx::query_as("SELECT tx, chain, wallet, amount, at FROM api_topups").fetch_all(db).await.map_err(e)?;
             let since = now() - 90 * 86_400;
-            let usage: Vec<(String, String, i64, i64)> = sqlx::query_as("SELECT wallet, tool, cost, at FROM api_usage WHERE at >= $1").bind(since).fetch_all(db).await.unwrap_or_default();
+            let usage: Vec<(String, String, i64, i64)> = sqlx::query_as("SELECT wallet, tool, cost, at FROM api_usage WHERE at >= $1").bind(since).fetch_all(db).await.map_err(e)?;
             json!({
                 "version": 1, "at": now(),
                 "accounts": accounts.into_iter().map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created }).collect::<Vec<_>>(),
+                "keys": keys.into_iter().map(|(id, wallet, name, key_hash, key_prefix, created, revoked)| ApiKey { id, wallet, name, key_hash, key_prefix, created, revoked }).collect::<Vec<_>>(),
                 "topups": topups.into_iter().map(|(tx, chain, wallet, amount, at)| Topup { tx, chain, wallet, amount, at }).collect::<Vec<_>>(),
                 "usage": usage.into_iter().map(|(wallet, tool, cost, at)| Use { wallet, tool, cost, at }).collect::<Vec<_>>(),
             })
         }
-        None => with_file(|st| json!({ "version": 1, "at": now(), "accounts": st.accounts.values().cloned().collect::<Vec<_>>(), "topups": st.topups, "usage": st.usage })),
-    }
+        None => with_file(|st| json!({ "version": 1, "at": now(), "accounts": st.accounts.values().cloned().collect::<Vec<_>>(), "keys": st.keys, "topups": st.topups, "usage": st.usage })),
+    })
 }
 
 pub async fn is_empty(db: &Option<PgPool>) -> bool {
@@ -812,6 +823,8 @@ pub async fn is_empty(db: &Option<PgPool>) -> bool {
 /// Loads a backup into an empty store. Ok(accounts restored).
 pub async fn import(db: &Option<PgPool>, v: &Value) -> Result<usize, String> {
     let accounts: Vec<Account> = serde_json::from_value(v["accounts"].clone()).map_err(|e| e.to_string())?;
+    // Backups made before named keys were included have none.
+    let keys: Vec<ApiKey> = serde_json::from_value(v["keys"].clone()).unwrap_or_default();
     let topups: Vec<Topup> = serde_json::from_value(v["topups"].clone()).unwrap_or_default();
     let usage: Vec<Use> = serde_json::from_value(v["usage"].clone()).unwrap_or_default();
     if !is_empty(db).await {
@@ -824,6 +837,9 @@ pub async fn import(db: &Option<PgPool>, v: &Value) -> Result<usize, String> {
             for a in &accounts {
                 sqlx::query("INSERT INTO api_accounts (wallet, key_hash, key_prefix, balance, created) VALUES ($1, $2, $3, $4, $5)").bind(&a.wallet).bind(&a.key_hash).bind(&a.key_prefix).bind(a.balance).bind(a.created).execute(&mut *t).await.map_err(|e| e.to_string())?;
             }
+            for k in &keys {
+                sqlx::query("INSERT INTO api_keys (id, wallet, name, key_hash, key_prefix, created, revoked) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING").bind(&k.id).bind(&k.wallet).bind(&k.name).bind(&k.key_hash).bind(&k.key_prefix).bind(k.created).bind(k.revoked).execute(&mut *t).await.map_err(|e| e.to_string())?;
+            }
             for x in &topups {
                 sqlx::query("INSERT INTO api_topups (tx, chain, wallet, amount, at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING").bind(&x.tx).bind(x.chain).bind(&x.wallet).bind(x.amount).bind(x.at).execute(&mut *t).await.map_err(|e| e.to_string())?;
             }
@@ -834,6 +850,7 @@ pub async fn import(db: &Option<PgPool>, v: &Value) -> Result<usize, String> {
         }
         None => with_file(|st| {
             st.accounts = accounts.into_iter().map(|a| (a.wallet.clone(), a)).collect();
+            st.keys = keys;
             st.topups = topups;
             st.usage = usage;
         }),

@@ -15,6 +15,7 @@ use super::metrics::{self, num, text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+#[allow(dead_code)] // the whole public list of error codes, also those no route answers with yet
 pub enum ApiErrorCode {
     DataNotFound,
     DataStale,
@@ -121,8 +122,13 @@ fn field(v: &Value, k: &str) -> Value {
 
 /// The API's quote object from a stored quote doc; field names and layout are load-bearing.
 pub fn quote_json(q: &Value) -> Value {
+    quote_json_on(q, &calendar::today())
+}
+
+/// `quote_json` as of `today` (YYYY-MM-DD), which decides whether the share still trades.
+fn quote_json_on(q: &Value, today: &str) -> Value {
     let change_pct = num(q, "change_pct").map(|c| if c.abs() <= 1.0 { metrics::js_round(c * 10000.0) / 100.0 } else { c });
-    let trading = metrics::trading_status(text(q, "timestamp"), &calendar::today());
+    let trading = metrics::trading_status(text(q, "timestamp"), today);
     let not_trading = trading.trading_status == "not_trading";
     let ca = match q.get("corporate_action") {
         Some(v) if !v.is_null() => v.clone(),
@@ -455,7 +461,7 @@ mod tests {
     #[test]
     fn quote_shape() {
         let q = json!({"symbol": "OGDC", "price": 100.0, "ldcp": 99.0, "change": 1.0, "change_pct": 0.0101, "timestamp": "2026-12-04T15:30:00+05:00", "retrieved_at": "2026-12-04T10:30:00Z", "source": "psx", "data_status": "delayed"});
-        let j = quote_json(&q);
+        let j = quote_json_on(&q, "2026-12-05");
         assert_eq!(j["change_pct"], json!(1.01));
         assert_eq!(j["previous_close"], json!(99.0));
         assert_eq!(j["timezone_abbr"], "PKT");

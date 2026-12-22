@@ -593,7 +593,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     }
 
     // Top bar (Screenshot 1 header)
-    let short_w = if wallet.len() > 12 { format!("{}...{}", &wallet[..6], &wallet[wallet.len() - 4..]) } else { wallet.to_string() };
+    let short_w = if wallet.len() > 12 && wallet.is_ascii() { format!("{}...{}", &wallet[..6], &wallet[wallet.len() - 4..]) } else { wallet.to_string() };
     body.push_str(&format!(
         r#"<div class="pfbar"><div><h1>Portfolio</h1><div class="pfsub"><span class="mono">{}</span><span>{} network{}</span><span class="pf-live"><i></i>Live</span></div></div><div class="pfacts"><a class="btn" href="/swap/bridge">Bridge</a><a class="btn" href="/pools">Add LP</a><a class="btn" href="/ask">Ask BTB</a><a class="btn orange" href="/swap">Swap</a></div></div>"#,
         esc(&short_w),

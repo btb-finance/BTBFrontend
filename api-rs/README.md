@@ -19,7 +19,7 @@ A remote MCP server and REST API for DeFi on 50+ EVM chains and Solana. Written 
 - **Wallets:** portfolios, LP positions, P&L, activity, token approvals, Safe audits
 - **Yields:** lending, staking, Pendle fixed rates, Merkl incentives, vaults
 - **Tokens:** search, price, safety checks, real world assets
-- **Transactions:** swaps, bridges (59 chains), lending, LP adds, token launches. Every build is a dry run and comes back as a sign link. The server never signs and holds no keys.
+- **Transactions:** swaps, bridges, lending, LP adds, token launches. Every build is a dry run and comes back as a sign link. The server never signs and holds no keys.
 
 ## Connect
 

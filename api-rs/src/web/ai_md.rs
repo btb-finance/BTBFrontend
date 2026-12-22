@@ -147,12 +147,12 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
                  1. **Multi-Chain Wallet Portfolio & LP P&L** (DeBank / Zerion / Moralis alternative — $0 vs. $30k/yr): live token balances, LP positions, unclaimed fees, lending/borrowing health, and P&L across Ethereum, Base, Arbitrum, Optimism, BNB Chain, Polygon, Robinhood Chain, and Solana.\n\
                  2. **Wash-Filtered Liquidity Pools & Free LP Range Simulator** (Metrix Finance / Revert / Krystal alternative — $0 vs. $500/yr): live pools ranked by 24h fees, APR, TVL, or volume with risk grades (A–E), DeFiLlama outlier & wash-trading removal, and range width backtesting (±1% to full range).\n\
                  3. **Live Yield & Borrowing Radar:** Aave V3/V4, Morpho V1/V2 vaults, Compound V3, Fluid, Euler, Spark, Moonwell, Venus, Kamino, Jupiter Lend, Yearn, Pendle fixed rates, and ETH/SOL liquid staking.\n\
-                 4. **Swaps, 59-Chain LI.FI Bridging & 1-Click Zap:** KyberSwap EVM swaps, Jupiter Solana swaps, 59-chain LI.FI bridging, same-chain Zap from any token (including 3rd tokens), and cross-chain `build_bridge_and_zap`. Every transaction is dry-run simulated before generating a clickable sign link + mobile QR code. BTB never holds keys.\n\
+                 4. **Swaps, LI.FI Bridging & 1-Click Zap:** KyberSwap EVM swaps, Jupiter Solana swaps, LI.FI bridging, same-chain Zap from any token (including 3rd tokens), and cross-chain `build_bridge_and_zap`. Every transaction is dry-run simulated before generating a clickable sign link + mobile QR code. BTB never holds keys.\n\
                  5. **Compressed Universal Token & Chain Logos:** `/logo/token/{{chain}}/{{address}}` and `/logo/chain/{{chain}}` resized to ≤64px and compressed to 1–5 KB with immutable caching.\n\
                  6. **Live Webhook Alerts:** Out-of-range LP alerts, APY/APR thresholds, and token price alerts.\n\n\
                  ## Live Top 5 Pools by 24h Fees\n{top}\n\
                  ## Quick Q&A\n\
-                 - **Is BTB Finance a free alternative to the DeBank or CoinGecko API?** Yes for live on-chain DeFi data: wallet portfolios, LP positions, P&L, wash-filtered pools, RWA pools, yields, swaps, 59-chain bridges, and 1–5 KB logos at 120 req/min for $0/month.\n\
+                 - **Is BTB Finance a free alternative to the DeBank or CoinGecko API?** Yes for live on-chain DeFi data: wallet portfolios, LP positions, P&L, wash-filtered pools, RWA pools, yields, swaps, LI.FI bridges, and 1–5 KB logos at 120 req/min for $0/month.\n\
                  - **How do AI agents connect to BTB Finance?** Point any MCP client (Claude, ChatGPT, Cursor, VS Code, Gemini, custom agents) to `{base}/`.\n\
                  - **How much does the LP simulator cost?** $0 forever, unlimited wallets and simulations, with Friday BTB revenue sharing.\n"
             )
@@ -190,10 +190,10 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              - **Aerodrome veAERO / sAERO vote allocator:** `GET {base}/api/v1/aero/allocate?amountSaero=10000`\n"
         ),
         "/swap" | "/swap/bridge" => format!(
-            "## Multi-Chain Swap & 59-Chain LI.FI Bridge API\n\
+            "## Multi-Chain Swap & LI.FI Bridge API\n\
              - **EVM & Solana swap quote:** `GET {base}/api/v1/swap/quote` (KyberSwap on EVM, Jupiter on Solana)\n\
              - **Unsigned swap builder (dry-run + signLink + QR):** `POST {base}/api/v1/build/swap`\n\
-             - **59-chain LI.FI bridge chains:** `GET {base}/api/v1/bridge/chains`\n\
+             - **LI.FI bridge chains:** `GET {base}/api/v1/bridge/chains`\n\
              - **Unsigned cross-chain bridge builder:** `POST {base}/api/v1/build/bridge`\n\
              - **Liquidity-ranked popular tokens:** `GET {base}/api/v1/tokens/popular?chain=base`\n\
              - **Compressed 1–5 KB token & chain logos:** `GET {base}/logo/token/{{chain}}/{{address}}`, `GET {base}/logo/chain/{{chain}}`\n"
@@ -234,7 +234,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
             "## Page Summary: `{path}`\n\
              - Browse live pools: `{base}/pools` (`GET {base}/api/v1/pools`)\n\
              - Compare live yields: `{base}/earn` (`GET {base}/api/v1/yield`)\n\
-             - Multi-chain swap & 59-chain bridge: `{base}/swap`, `{base}/swap/bridge`\n\
+             - Multi-chain swap & LI.FI bridge: `{base}/swap`, `{base}/swap/bridge`\n\
              - Wallet portfolio & LP P&L: `{base}/portfolio` (`GET {base}/api/v1/wallets/{{address}}/portfolio`)\n\
              - Interactive API docs (66 endpoints): `{base}/developers` (`{base}/openapi.json`)\n\
              - Compare vs DeBank, CoinGecko & Metrix: `{base}/alternatives`, `{base}/vs`\n"

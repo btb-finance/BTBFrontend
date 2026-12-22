@@ -101,10 +101,6 @@ impl Limiter {
         m.retain(|_, (start, win, _)| now.saturating_sub(*start) < *win);
     }
 
-    /// Number of live counters.
-    pub fn len(&self) -> usize {
-        self.map.lock().unwrap_or_else(|e| e.into_inner()).len()
-    }
 }
 
 static LIMITER: LazyLock<Limiter> = LazyLock::new(Limiter::default);
@@ -164,11 +160,6 @@ fn caller_token(h: &HeaderMap) -> String {
     let auth = h.get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
     let bearer = auth.get(..7).filter(|p| p.eq_ignore_ascii_case("bearer ")).map(|_| auth[7..].trim().to_string());
     bearer.filter(|s| !s.is_empty()).unwrap_or_else(|| h.get("x-api-key").and_then(|v| v.to_str().ok()).unwrap_or("").trim().to_string())
-}
-
-fn client_ip(h: &HeaderMap) -> String {
-    let get = |k: &str| h.get(k).and_then(|v| v.to_str().ok()).map(|s| s.split(',').next().unwrap_or("").trim().to_string());
-    get("cf-connecting-ip").or_else(|| get("x-forwarded-for")).or_else(|| get("x-real-ip")).filter(|s| !s.is_empty()).unwrap_or_else(|| "0.0.0.0".into())
 }
 
 /// The key hash (and account ids) when the token is a valid key or session, cached five minutes.
@@ -258,7 +249,7 @@ fn norm_path(p: &str) -> String {
 async fn check_budget(app: &crate::App, headers: &HeaderMap, method: &Method, path: &str) -> Result<(Gate, Option<KeyInfo>), Response> {
     let token = caller_token(headers);
     let key = verified_key(app, &token).await;
-    let ip = client_ip(headers);
+    let ip = crate::client_ip(headers);
     let now = now_ms();
     let g = gate(&LIMITER, key.as_ref().map(|(h, _)| h.as_str()), &ip, now);
     if !g.ok {
@@ -659,7 +650,7 @@ async fn trigger_refresh(State(app): State<crate::App>, headers: HeaderMap, body
 }
 
 /// The non-data routes: home, docs, health, llms.txt, OpenAPI, OAuth discovery, tool search, MCP and the
-/// ingest trigger. These paths overlap the BTB API's own `/health` and `/mcp`; use `routes_prefixed` to mount under `/psx`.
+/// ingest trigger. These paths overlap the BTB API's own `/health` and `/mcp`, so psx/mod.rs sends them here by host.
 pub fn routes() -> Router<crate::App> {
     let meta = || -> Value {
         json!({"issuer": "https://api.psxlens.com", "authorization_endpoint": "https://psxlens.com/oauth/authorize", "token_endpoint": "https://api.psxlens.com/v1/oauth/token", "registration_endpoint": "https://api.psxlens.com/v1/oauth/register", "response_types_supported": ["code"], "grant_types_supported": ["authorization_code"], "code_challenge_methods_supported": ["S256"], "token_endpoint_auth_methods_supported": ["none"], "scopes_supported": SCOPES})
@@ -687,11 +678,6 @@ pub fn routes() -> Router<crate::App> {
         .route("/mcp", any(|State(app): State<crate::App>, m: Method, h: HeaderMap, b: Bytes| mcp_http(app, m, h, b, false)))
         .route("/mcp/portfolio", any(|State(app): State<crate::App>, m: Method, h: HeaderMap, b: Bytes| mcp_http(app, m, h, b, true)))
         .route("/internal/trigger-refresh", post(trigger_refresh))
-}
-
-/// The same routes mounted under `/psx`, for when the root paths are taken.
-pub fn routes_prefixed() -> Router<crate::App> {
-    Router::new().nest("/psx", routes())
 }
 
 #[cfg(test)]
@@ -756,7 +742,7 @@ mod tests {
         l.hit("x", 1, 60_000, 0);
         l.hit("y", 1, 3_600_000, 0);
         l.clean(120_000);
-        assert_eq!(l.len(), 1);
+        assert_eq!(l.map.lock().unwrap().len(), 1);
     }
 
     #[test]

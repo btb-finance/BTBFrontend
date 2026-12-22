@@ -1,5 +1,4 @@
-#![allow(dead_code)]
-//! Isometric SVG drawings for the site, made in Rust: blocks, document tiles, stacked plates and live towers.
+//! Isometric SVG charts for the site, made in Rust: live towers built from blocks.
 //! Each solid is three flat faces (top bright, left darker, right darkest) on a 30 degree grid: it reads as 3D,
 //! weighs a few KB, and costs the browser nothing to draw.
 
@@ -9,7 +8,6 @@ pub const BLUE: &str = "#3B82F6";
 pub const VIOLET: &str = "#8B8CF8";
 pub const GREEN: &str = "#34D399";
 pub const ORANGE: &str = "#F59E0B";
-pub const WHITE: &str = "#F4F4F6";
 pub const RED: &str = "#EF2B33";
 pub const PALETTE: [&str; 6] = [MAGENTA, CYAN, BLUE, VIOLET, GREEN, ORANGE];
 const INK: &str = "#0B0B0D";
@@ -41,24 +39,6 @@ pub fn block(cx: f64, cy: f64, w: f64, d: f64, h: f64, color: &str) -> String {
     poly(&left, &shade(color, 0.7)) + &poly(&right, &shade(color, 0.48)) + &poly(&top, color)
 }
 
-/// A flat rectangle lying on the plane z of a solid centered on (cx, cy): world corners (x0, y0) to (x1, y1).
-fn face(cx: f64, cy: f64, (x0, y0, x1, y1): (f64, f64, f64, f64), z: f64, fill: &str) -> String {
-    let pts = [p(cx, cy, x0, y0, z), p(cx, cy, x1, y0, z), p(cx, cy, x1, y1, z), p(cx, cy, x0, y1, z)];
-    let pts: Vec<String> = pts.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
-    format!(r#"<polygon points="{}" fill="{fill}"/>"#, pts.join(" "))
-}
-
-/// A document tile: two dark sheets under a colored one, with text lines on top.
-pub fn tile(cx: f64, cy: f64, s: f64, color: &str) -> String {
-    let mut o = block(cx, cy + 14.0, s, s, 7.0, "#2A2A31") + &block(cx, cy + 7.0, s, s, 7.0, "#34343C") + &block(cx, cy, s, s, 9.0, color);
-    for (i, f) in [-0.24, -0.04, 0.16].iter().enumerate() {
-        let y = f * s;
-        let x1 = if i == 2 { 0.02 * s } else { 0.3 * s };
-        o.push_str(&face(cx, cy, (-0.3 * s, y, x1, y + 0.08 * s), 9.0, INK));
-    }
-    o
-}
-
 fn grid(id: &str, w: f64, h: f64) -> String {
     format!(r##"<defs><pattern id="{id}" width="80" height="80" patternUnits="userSpaceOnUse"><path d="M80 0H0V80" fill="none" stroke="#1D1D22" stroke-width="1"/></pattern></defs><rect width="{w}" height="{h}" fill="url(#{id})"/>"##)
 }
@@ -69,82 +49,6 @@ fn text(x: f64, y: f64, size: f64, fill: &str, anchor: &str, t: &str) -> String 
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
-/// A line with a colored dash running along it, toward its end.
-fn wire(d: &str, color: &str, delay: f64) -> String {
-    format!(r#"<path d="{d}" fill="none" stroke="{LINE}" stroke-width="2"/><path class="flow" d="{d}" fill="none" stroke="{color}" stroke-width="4" stroke-linecap="round" style="animation-delay:{delay:.1}s"/>"#)
-}
-
-/// Home: your AI on top, BTB in the middle, six datasets around it, data flowing in.
-pub fn hub() -> String {
-    let (w, h) = (1000.0, 660.0);
-    let mut o = format!(r#"<svg class="iso" viewBox="0 0 {w} {h}" role="img" aria-label="Your AI connects to BTB, which reads wallets, pools, yields, borrowing, real world assets and transactions">"#);
-    o.push_str(&grid("hubgrid", w, h));
-    let rows = [170.0, 370.0, 570.0];
-    let left = [("Wallets", MAGENTA), ("Pools", BLUE), ("Yields", GREEN)];
-    let right = [("Borrowing", CYAN), ("RWA", VIOLET), ("Transactions", ORANGE)];
-    // Wires first, under the solids.
-    o.push_str(&wire("M500 60 V230", RED, 0.0));
-    for (i, y) in rows.iter().enumerate() {
-        let (lx, rx) = if i == 1 { (370.0, 630.0) } else { (500.0, 500.0) };
-        o.push_str(&wire(&format!("M265 {y} H{lx}"), left[i].1, i as f64 * 0.7));
-        o.push_str(&wire(&format!("M735 {y} H{rx}"), right[i].1, 0.35 + i as f64 * 0.7));
-    }
-    o.push_str(&wire("M500 570 V470", WHITE, 1.2));
-    o.push_str(&text(500.0, 44.0, 20.0, "#C9C9D1", "middle", "YOUR AI"));
-    for (i, y) in rows.iter().enumerate() {
-        o.push_str(&tile(200.0, *y - 10.0, 84.0, left[i].1));
-        o.push_str(&text(200.0, y + 72.0, 22.0, "#D4D4DB", "middle", left[i].0));
-        o.push_str(&tile(800.0, *y - 10.0, 84.0, right[i].1));
-        o.push_str(&text(800.0, y + 72.0, 22.0, "#D4D4DB", "middle", right[i].0));
-    }
-    o.push_str(&block(500.0, 385.0, 160.0, 160.0, 14.0, "#1E1E24"));
-    o.push_str(&block(500.0, 372.0, 104.0, 104.0, 104.0, WHITE));
-    o.push_str(r##"<text x="500" y="277" font-size="30" font-weight="800" fill="#0B0B0D" text-anchor="middle" font-family="Inter,system-ui,sans-serif" letter-spacing="1">BTB</text>"##);
-    o.push_str("</svg>");
-    o
-}
-
-/// The BTB mark: a white cube on a dark plinth.
-pub fn mark() -> String {
-    let mut o = String::from(r#"<svg class="iso" viewBox="0 0 240 230" role="img" aria-label="BTB">"#);
-    o.push_str(&block(120.0, 168.0, 150.0, 150.0, 12.0, "#1E1E24"));
-    o.push_str(&block(120.0, 156.0, 96.0, 96.0, 96.0, WHITE));
-    o.push_str(r##"<text x="120" y="70" font-size="26" font-weight="800" fill="#0B0B0D" text-anchor="middle" font-family="Inter,system-ui,sans-serif">BTB</text>"##);
-    o.push_str("</svg>");
-    o
-}
-
-/// Sign links: the layers a transaction passes before it reaches your wallet, the signature on top.
-pub fn layers() -> String {
-    let (w, h) = (720.0, 560.0);
-    let mut o = format!(r#"<svg class="iso" viewBox="0 0 {w} {h}" role="img" aria-label="Every transaction is dry run, decoded and summarized before you sign">"#);
-    o.push_str(&grid("laygrid", w, h));
-    let (cx, pw, pd) = (320.0, 300.0, 220.0);
-    let labels = ["Dry run", "Decoded", "Pay and get", "You sign"];
-    let ys = [470.0, 400.0, 330.0, 250.0];
-    for (i, cy) in ys.iter().enumerate() {
-        let top = i == 3;
-        o.push_str(&block(cx, *cy, pw, pd, 12.0, if top { WHITE } else { "#1C1C22" }));
-        if !top {
-            o.push_str(&face(cx, *cy, (-130.0, -90.0, -20.0, -60.0), 12.0, "#26262D"));
-            o.push_str(&face(cx, *cy, (20.0, 30.0, 130.0, 80.0), 12.0, "#26262D"));
-        }
-        let (lx, ly) = p(cx, *cy, pw / 2.0, -pd / 2.0, 12.0);
-        o.push_str(&text(lx + 26.0, ly + 8.0, 19.0, if top { "#FFFFFF" } else { "#8A8A94" }, "start", labels[i]));
-    }
-    // The top sheet: a header bar, three colored blocks, text lines.
-    let cy = ys[3];
-    o.push_str(&face(cx, cy, (-130.0, -95.0, 130.0, -72.0), 12.0, INK));
-    o.push_str(&face(cx, cy, (-130.0, -55.0, -40.0, 20.0), 12.0, MAGENTA));
-    o.push_str(&face(cx, cy, (-30.0, -55.0, 60.0, 20.0), 12.0, CYAN));
-    o.push_str(&face(cx, cy, (70.0, -55.0, 130.0, 20.0), 12.0, ORANGE));
-    for (i, y) in [38.0, 55.0, 72.0].iter().enumerate() {
-        o.push_str(&face(cx, cy, (-130.0, *y, if i == 2 { 10.0 } else { 90.0 }, y + 8.0), 12.0, "#9A9AA3"));
-    }
-    o.push_str("</svg>");
-    o
 }
 
 /// Live towers: one per item, height by value (square root, so small ones still show), grown in on load.
@@ -184,8 +88,6 @@ pub fn towers(id: &str, items: &[(String, f64, String)]) -> String {
 mod tests {
     #[test]
     fn draws() {
-        assert!(super::hub().contains("<polygon"));
-        assert!(super::layers().ends_with("</svg>"));
         assert!(super::towers("t", &[("A".into(), 1.0, "1%".into()), ("B".into(), 4.0, "4%".into())]).contains("grow"));
         assert_eq!(super::towers("t", &[]), "");
         assert_eq!(super::shade("#FFFFFF", 0.5), "#808080");

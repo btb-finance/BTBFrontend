@@ -74,7 +74,7 @@ fn chain_of(qm: &HashMap<String, String>) -> &'static str {
 }
 
 fn short_addr(a: &str) -> String {
-    if a.len() > 14 {
+    if a.len() > 14 && a.is_ascii() {
         format!("{}…{}", &a[..6], &a[a.len() - 4..])
     } else {
         a.to_string()

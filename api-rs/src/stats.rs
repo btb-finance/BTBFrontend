@@ -336,10 +336,15 @@ fn hash_ip(ip: &str) -> String {
     format!("{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3], d[4], d[5])
 }
 
-/// Drops callers last seen before `cut` (unix seconds) from memory (see retention.rs).
+/// Drops callers last seen before `cut` (unix seconds) and daily rows older than it from memory (see retention.rs): the
+/// report covers 30 days, and old rows would otherwise fill the row limit so new ones stop counting.
 pub fn forget_callers(cut: i64) {
     if let Ok(mut s) = S.lock() {
         s.callers.retain(|_, c| c.last_seen >= cut);
+        if let Some(day) = chrono::DateTime::from_timestamp(cut, 0).map(|d| d.format("%Y-%m-%d").to_string()) {
+            s.daily.retain(|(d, ..), _| *d >= day);
+            s.paid.retain(|(d, ..), _| *d >= day);
+        }
     }
 }
 
@@ -427,7 +432,7 @@ pub fn record_caller(info: CallerInfo<'_>, tool: &str, ok: bool, started: Instan
         return;
     }
     let (caller_id, label) = if let Some(w) = info.wallet {
-        let short = if w.len() > 10 { format!("{}…{}", &w[..6], &w[w.len() - 4..]) } else { w.to_string() };
+        let short = if w.len() > 10 && w.is_ascii() { format!("{}…{}", &w[..6], &w[w.len() - 4..]) } else { w.to_string() };
         (format!("key:{}", w.to_lowercase()), format!("Key {short}"))
     } else {
         let h = hash_ip(info.ip);

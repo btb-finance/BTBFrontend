@@ -68,6 +68,7 @@ const PRIVACY: Doc = Doc {
             ]),
             B::P("<strong>We delete this 30 days after the last request</strong> for that wallet, or the last call from that caller. The cleanup runs once a day. For the first 7 days after a request we refresh the wallet in the background so the next answer is quick. That refresh does not restart the 30 days."),
         ]),
+        ("Backups", &[B::P("Once a day we make an encrypted copy of BTB accounts, points, alerts, saved agent chats and PSX Lens accounts, so a server failure does not lose them. We keep the newest 30 copies. Something you delete stays in the older copies until newer ones replace them. Wallet lookups and API caller records are not in the copies.")]),
         ("What we do not do", &[B::L(&[
             "We do not ask for your name, email or phone number.",
             "We do not sell your data or use it for advertising.",
@@ -289,7 +290,7 @@ pub async fn llms_full() -> Response {
          - Multi-chain wallet portfolio, token balances, concentrated LP positions (Uniswap V3/V4, Aerodrome, PancakeSwap), unclaimed fees, and LP P&L across 40+ EVM chains and Solana.\n\
          - Wash-filtered liquidity pools, measured ±5% range APR, and impermanent loss simulation.\n\
          - Liquidity-ranked popular tokens and ultra-fast 1-5 KB compressed WebP/JPEG logos (`/logo/token/{chain}/{address}`).\n\
-         - Live swaps (KyberSwap EVM, Jupiter Solana) and cross-chain bridging across all 59 LI.FI mainnet EVM chains, plus 1-click cross-chain `build_bridge_and_zap`.\n\
+         - Live swaps (KyberSwap EVM, Jupiter Solana) and cross-chain bridging across all LI.FI mainnet EVM chains, plus 1-click cross-chain `build_bridge_and_zap`.\n\
          - Live price, pool APR, and LP out-of-range webhook alerts (`POST /api/v1/alerts`).\n\
          - Every MCP tool is also callable over REST at `GET/POST /api/v1/tools/{name}`.\n\n\
          ## All Tools (MCP + REST)\n\n"

@@ -9,9 +9,7 @@
 //! scheduled. Both keep working through run_job but are not scheduled (marketRefresh only with PSX_INGEST_MARKET_WATCH=1).
 //! The worker also ran six one-time jobs on the first tick whose freshness row was missing; start() does the same.
 //!
-//! Not ported: reading filing PDFs (no PDF crate in Cargo.toml, so financialsRefresh scans a latin1 view of the
-//! bytes exactly like the TypeScript did; see TODO in financials_refresh) and the OAuth/email-code prune crons
-//! (they belong to accounts).
+//! Not ported: reading filing PDFs.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
@@ -40,10 +38,6 @@ const BATCH: usize = 500;
 
 fn now_iso() -> String {
     Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
-}
-
-fn utc_today() -> String {
-    Utc::now().format("%Y-%m-%d").to_string()
 }
 
 fn utc_days_ago(n: i64) -> String {
@@ -176,15 +170,6 @@ pub async fn get_text(http: &reqwest::Client, path: &str) -> Result<String, Stri
 
 pub async fn post_form(http: &reqwest::Client, path: &str, body: &str) -> Result<String, String> {
     fetch_retry(http, &format!("{}{path}", base()), Some(body)).await
-}
-
-/// A filing PDF as raw bytes.
-pub async fn get_pdf_bytes(http: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
-    let r = http.get(url).header("user-agent", USER_AGENT).timeout(Duration::from_secs(30)).send().await.map_err(|e| e.to_string())?;
-    if !r.status().is_success() {
-        return Err(format!("filing {url} returned HTTP {}", r.status().as_u16()));
-    }
-    r.bytes().await.map(|b| b.to_vec()).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------
@@ -949,11 +934,6 @@ pub async fn rebuild_sectors(computed_at: &str) -> Value {
         stats += 1;
     }
     json!({"sectors": sectors, "sector_stats": stats})
-}
-
-pub async fn push_sector_stats(sector_id: &str, stats: Value, computed_at: &str) -> Value {
-    store::put("sector_stats", vec![json!({"sector_id": sector_id, "stats": stats, "computed_at": computed_at})]).await;
-    json!({"stored": 1})
 }
 
 // ---------------------------------------------------------------------------
@@ -1734,7 +1714,7 @@ pub async fn announcements_refresh(http: &reqwest::Client, pages: Option<usize>)
 }
 
 /// Income statements from company pages for a set of symbols, plus an optional scan of filing PDFs.
-pub async fn financials_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, limit: Option<usize>, scan_filings: Option<usize>) -> Value {
+pub async fn financials_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, limit: Option<usize>) -> Value {
     let started = now_iso();
     let mut symbols = symbols.unwrap_or_default();
     if symbols.is_empty() {
@@ -1757,33 +1737,8 @@ pub async fn financials_refresh(http: &reqwest::Client, symbols: Option<Vec<Stri
             Err(_) => failed += 1,
         }
     }
-    // Best-effort filing scan (parsers only, nothing persisted, as in the TypeScript).
-    let (mut tried, mut with_figures) = (0u64, 0u64);
-    let scan = scan_filings.unwrap_or(0);
-    if scan > 0 {
-        let mut recent: Vec<_> = store::all("announcements").into_iter().filter(|a| fstr(a, "doc_url").is_some_and(|u| !u.is_empty())).collect();
-        recent.sort_by(|a, b| fstr(b, "announcement_date").cmp(&fstr(a, "announcement_date")));
-        recent.truncate(400);
-        let mut ranked: Vec<_> = recent.into_iter().map(|a| (parse::statement_likelihood(fstr(&a, "title").unwrap_or("")), a)).filter(|r| r.0 > 0).collect();
-        ranked.sort_by(|a, b| b.0.cmp(&a.0));
-        for (_, c) in ranked.into_iter().take(scan) {
-            tried += 1;
-            let Some(url) = fstr(&c, "doc_url") else { continue };
-            let Ok(bytes) = get_pdf_bytes(http, url).await else { continue };
-            // TODO: decode the PDF properly (a text extractor crate such as pdf_extract was used by the original Rust
-            // backend, but Cargo.toml has none). A latin1 view only exposes text in uncompressed filings.
-            let text: String = bytes.iter().map(|b| *b as char).collect();
-            if !parse::contains_statements(&text) {
-                continue;
-            }
-            let fig = parse::parse_statement(&text);
-            if fig.equity.is_some() || fig.operating_cf.is_some() {
-                with_figures += 1;
-            }
-        }
-    }
     set_freshness("financials", "fresh", Some(&started), Some(&now_iso())).await;
-    let stats = json!({"financials": financials, "failed": failed, "filingsTried": tried, "filingsWithFigures": with_figures});
+    let stats = json!({"financials": financials, "failed": failed});
     record_ingest_run("financials", &started, &now_iso(), stats.clone()).await;
     stats
 }
@@ -2239,7 +2194,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "dividendsRefresh" => dividends_refresh(http).await,
         "corporateActionsRefresh" => corporate_actions_refresh(http).await,
         "announcementsRefresh" => announcements_refresh(http, usize_arg("pages")).await,
-        "financialsRefresh" => financials_refresh(http, arg_strs(args, "symbols"), usize_arg("limit"), usize_arg("scanFilings")).await,
+        "financialsRefresh" => financials_refresh(http, arg_strs(args, "symbols"), usize_arg("limit")).await,
         "marketSummaryDay" => market_summary_day(http, arg_str(args, "date"), arg_bool(args, "recompute")).await,
         "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45), arg_u64(args, "max").map(|m| m as usize).unwrap_or(120)).await,
         "marketSummaryBackfill" => {

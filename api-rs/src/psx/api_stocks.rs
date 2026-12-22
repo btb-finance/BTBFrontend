@@ -1718,14 +1718,6 @@ fn build_freshness() -> R {
     Ok(json!({"data": merged.into_iter().map(|(_, m)| Value::Object(m)).collect::<Vec<_>>()}))
 }
 
-/// One dataset's freshness row, or null.
-pub fn get_freshness_row(dataset: &str) -> R {
-    Ok(match store::get("dataset_freshness", dataset) {
-        Some(r) => json!({"dataset": r.get("dataset"), "retrieved_at": r.get("retrieved_at"), "status": r.get("status")}),
-        None => Value::Null,
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Screener
 // ---------------------------------------------------------------------------

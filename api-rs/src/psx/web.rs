@@ -43,8 +43,6 @@ const ADSENSE: &str = "ca-pub-2560193854414193";
 const CSS: &str = concat!(include_str!("web/app.css"), include_str!("web/lens.css"));
 const JS: &str = include_str!("web/app.js");
 const META_JSON: &str = include_str!("web/pages/meta.json");
-const DEFAULT_TITLE: &str = "PSX Lens — Pakistan Stock Exchange (PSX) Prices, Dividends and Screening";
-const DEFAULT_DESC: &str = "Free Pakistan Stock Exchange data. Live delayed prices, dividend dates and eligibility, financials, sector valuations, screening and a full API.";
 
 // ---------------------------------------------------------------- escaping and formatting
 
@@ -146,16 +144,6 @@ pub fn yld(n: Option<f64>) -> String {
 /// Fixed decimals, empty when missing.
 pub fn num(n: Option<f64>, dp: usize) -> String {
     n.map(|v| format!("{v:.dp$}")).unwrap_or_default()
-}
-
-/// Tailwind text colour for a signed move.
-pub fn tone(n: Option<f64>) -> &'static str {
-    match n {
-        None => "text-muted2",
-        Some(v) if v > 0.0 => "text-up",
-        Some(v) if v < 0.0 => "text-down",
-        _ => "text-ink3",
-    }
 }
 
 /// Class for a signed move in the app look (lens.css).
@@ -1028,11 +1016,9 @@ mod tests {
     }
 
     #[test]
-    fn formats_dates_and_tone() {
+    fn formats_dates() {
         assert_eq!(long_date("2026-12-05"), "5 December 2026");
         assert_eq!(short_date("2026-12-05"), "5 Dec");
-        assert_eq!(tone(Some(1.0)), "text-up");
-        assert_eq!(tone(Some(-1.0)), "text-down");
         assert_eq!(enc("a b&c"), "a%20b%26c");
     }
 }

@@ -21,7 +21,7 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
     if message.is_empty() {
         return json_reply(StatusCode::BAD_REQUEST, json!({ "error": "Type a question first." }));
     }
-    if let Err(e) = allow(&client_ip(&h)) {
+    if let Err(e) = allow(&crate::client_ip(&h)) {
         return json_reply(StatusCode::TOO_MANY_REQUESTS, json!({ "error": e }));
     }
     // The wallet chip: off means the agent is not given the connected wallet at all.

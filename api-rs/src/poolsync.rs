@@ -1,8 +1,7 @@
-//! The Discover pool pipeline, moving from Convex (convex/discoverRefresh.ts + src/lib/pools.ts) into Rust one stage
-//! at a time. It runs in SHADOW: it builds its own pool list on a schedule while the API keeps serving the Convex
-//! snapshot, and /api/v1/pools/shadow compares the two pool by pool. The API switches to it only when they match.
+//! The Discover pool pipeline: builds the pool list the API serves, on a schedule. Convex is read once only to seed a
+//! first start.
 //!
-//! Stage 1 (this file so far): DeFiLlama's DEX pools, with the exact filters of src/lib/defillama.ts getTopPools and
+//! Stage 1: DeFiLlama's DEX pools, with the exact filters of src/lib/defillama.ts getTopPools and
 //! src/lib/pools.ts fromLlama / getEarnPools: known DEX projects, at least $50k TVL, excluded chains, the top 300 by
 //! TVL plus 12 per chain, 3 per Solana/Sui venue and 12 per gauge project; then the 0.5% daily turnover rule, the
 //! version from the project slug, concentrated liquidity only, ranked by 24h volume.
@@ -1664,7 +1663,7 @@ pub async fn refresh(http: &reqwest::Client, convex: &str) -> anyhow::Result<usi
     Ok(n)
 }
 
-/// How the Rust list compares with the live (Convex) snapshot, per source and per chain.
+/// How the built list compares with the served one, per source and per chain.
 pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
     let guard = shadow().lock().unwrap();
     let Some((at, mine, notes)) = guard.as_ref() else { return json!({ "status": "not built yet" }) };
@@ -1697,7 +1696,7 @@ pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The Rust-built rows, for serving once the switch happens.
+/// The built rows, as served.
 pub fn rows() -> Option<(i64, Vec<Value>)> {
     shadow().lock().unwrap().as_ref().map(|(a, r, _)| (*a, r.clone()))
 }

@@ -72,14 +72,14 @@ description: Read DeFi data and prepare transactions across Ethereum, Base, BNB 
 
 BTB Finance is a free DeFi data and transaction API, served two ways from the same tools:
 
-- MCP (Streamable HTTP): `https://btb.finance/mcp`
-- REST: `POST https://btb.finance/api/v1/tools/{tool}` with the arguments as a JSON body, or the GET routes listed at `https://btb.finance/api/v1`
+- MCP (Streamable HTTP): `https://mcp.btb.finance/mcp`
+- REST: `POST https://mcp.btb.finance/api/v1/tools/{tool}` with the arguments as a JSON body, or the GET routes listed at `https://mcp.btb.finance/api/v1`
 
-The full tool list with schemas is in `https://btb.finance/openapi.json`; a plain text guide is at `https://btb.finance/llms.txt`.
+The full tool list with schemas is in `https://mcp.btb.finance/openapi.json`; a plain text guide is at `https://mcp.btb.finance/llms.txt`.
 
 ## Access
 
-No key is needed for light use. A free API key raises the rate limit: sign in with a wallet at `https://btb.finance/account` and send it as the `x-api-key` header. Heavy calls can also be paid per call with x402 at `https://btb.finance/api/x402/{tool}`. Details: `https://btb.finance/auth.md`.
+No key is needed for light use. A free API key raises the rate limit: sign in with a wallet at `https://mcp.btb.finance/account` and send it as the `x-api-key` header. Heavy calls can also be paid per call with x402 at `https://mcp.btb.finance/api/x402/{tool}`. Details: `https://mcp.btb.finance/auth.md`.
 
 ## Good first calls
 

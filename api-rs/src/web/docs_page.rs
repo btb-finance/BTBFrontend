@@ -172,7 +172,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
         let line = if *id == "rest" { s(&cat, "howToCall").to_string() } else { how.get(id).copied().unwrap_or("").to_string() };
         connect.push_str(&format!(r#"<h3 id="{id}">{}</h3><p class="muted">{}</p>{}"#, esc(name), esc(&line), code(&format!("c-{id}"), text)));
     }
-    let limits = format!("{} requests a minute without a key, {} a minute with a free key (POST /api/v1/keys).", cat["limits"]["anonymousPerMinute"].as_u64().unwrap_or(0), cat["limits"]["withFreeKeyPerMinute"].as_u64().unwrap_or(0));
+    let limits = format!("{} requests a minute without a key, {} a minute with a free key (sign in at /account).", cat["limits"]["anonymousPerMinute"].as_u64().unwrap_or(0), cat["limits"]["withFreeKeyPerMinute"].as_u64().unwrap_or(0));
     connect.push_str(&format!(r#"<p class="muted" style="margin-top:20px">Limits: {}</p>"#, esc(&limits)));
 
     let mut routes = format!(r##"<p class="muted">{} routes. Machine readable: <a href="/api/v1">GET /api/v1</a>. Every route answers with the same JSON as the MCP tool.</p><div class="scroll"><table><thead><tr><th>Path</th><th>Methods</th><th>Tool</th></tr></thead><tbody>"##, cat["routes"].as_array().map(|r| r.len()).unwrap_or(0));

@@ -22,7 +22,7 @@ pub struct SummaryBar {
 
 fn iso_date(raw: &str) -> Option<String> {
     let u = raw.trim().to_uppercase();
-    if u.len() != 9 {
+    if u.len() != 9 || !u.is_ascii() {
         return None;
     }
     let m = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"].iter().position(|x| *x == &u[2..5])? + 1;

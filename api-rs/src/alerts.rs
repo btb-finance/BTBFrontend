@@ -8,6 +8,8 @@ use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const MAX_ALERTS: usize = 500;
+/// New alerts one address can make in a day, so one caller cannot fill the list for everyone.
+const PER_CALLER_DAY: u32 = 25;
 const COOLDOWN_SECS: i64 = 3600;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -57,9 +59,36 @@ fn save(list: &[Alert]) {
     crate::persist::save("alerts", &list.to_vec());
 }
 
+/// Counts one new alert for a caller (memory only, today's numbers); false when it had its share for the day.
+fn take_one(caller: &str, day: i64) -> bool {
+    static MADE: std::sync::LazyLock<Mutex<(i64, std::collections::HashMap<String, u32>)>> = std::sync::LazyLock::new(Default::default);
+    let mut m = MADE.lock().unwrap_or_else(|e| e.into_inner());
+    if m.0 != day {
+        *m = (day, Default::default());
+    }
+    let n = m.1.entry(caller.to_string()).or_insert(0);
+    *n += 1;
+    *n <= PER_CALLER_DAY
+}
+
+/// Every alert with its private parts, for the encrypted backup only.
+pub fn export() -> Value {
+    serde_json::to_value(&*store().lock().unwrap()).unwrap_or(Value::Null)
+}
+
+/// Loads alerts from a backup when there are none here.
+pub fn import(v: &Value) {
+    let Ok(saved) = serde_json::from_value::<Vec<Alert>>(v.clone()) else { return };
+    let mut list = store().lock().unwrap();
+    if list.is_empty() && !saved.is_empty() {
+        *list = saved;
+        save(&list);
+    }
+}
+
 fn random_hex(prefix: &str, n: usize) -> String {
     let mut b = vec![0u8; n];
-    let _ = getrandom::fill(&mut b);
+    getrandom::fill(&mut b).expect("random bytes");
     format!("{prefix}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 
@@ -117,6 +146,10 @@ pub fn create(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let mut list = store().lock().unwrap();
     if list.len() >= MAX_ALERTS {
         return Err(bad("The alert list is full right now. Try again later."));
+    }
+    let caller = crate::CALLER_IP.try_with(Clone::clone).unwrap_or_else(|_| "unknown".into());
+    if !take_one(&caller, alert.created_at / 86_400) {
+        return Err(bad(&format!("Limit of {PER_CALLER_DAY} new alerts a day reached. Try again tomorrow.")));
     }
     list.push(alert.clone());
     save(&list);
@@ -244,7 +277,7 @@ pub fn start(app: crate::App) {
                         let _ = app
                             .http
                             .post(url)
-                            .json(&json!({ "text": msg, "content": msg, "alert": al, "triggeredAt": now }))
+                            .json(&json!({ "text": msg, "content": msg, "alert": public(al), "triggeredAt": now }))
                             .timeout(Duration::from_secs(8))
                             .send()
                             .await;
@@ -326,4 +359,14 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             "annotations": write
         }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn one_caller_cannot_fill_the_list() {
+        let made = (0..100).filter(|_| super::take_one("test-caller", i64::MAX)).count();
+        assert_eq!(made, super::PER_CALLER_DAY as usize);
+        assert!(super::take_one("another", i64::MAX));
+    }
 }

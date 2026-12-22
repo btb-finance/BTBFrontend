@@ -162,12 +162,6 @@ pub fn peer_relative_from(prices: &[Arc<Value>], peers: &[PeerFigures]) -> Value
     })
 }
 
-/// Peer-relative performance from the peers' raw price lists.
-pub fn peer_relative(prices: &[Arc<Value>], peers: &[Vec<Arc<Value>>]) -> Value {
-    let figs: Vec<PeerFigures> = peers.iter().map(|p| peer_figures(p)).collect();
-    peer_relative_from(prices, &figs)
-}
-
 // ---------------------------------------------------------------------------
 // 2. Sector-relative valuation
 // ---------------------------------------------------------------------------

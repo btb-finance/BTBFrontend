@@ -1,7 +1,7 @@
 //! Screener, ready-made screens, sectors, dividends and compare.
 
 use super::*;
-use axum::extract::{Path, Query, RawQuery};
+use axum::extract::{Path, Query};
 
 type Q = Query<HashMap<String, String>>;
 
@@ -29,9 +29,6 @@ fn rows_of(v: &Value) -> &[Value] {
 fn n0(v: &Value) -> String {
     v.f().map(|n| format!("{n:.0}")).unwrap_or_default()
 }
-
-const CHIP_ON: &str = "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors sm:px-3 bg-ink text-bg";
-const CHIP_OFF: &str = "inline-flex h-[34px] items-center gap-1.5 whitespace-nowrap rounded-[10px] px-2.5 text-[12.5px] font-semibold transition-colors sm:px-3 bg-panel2 text-ink3 hover:text-ink";
 
 fn seg_item(on: bool) -> &'static str {
     if on {
@@ -1516,9 +1513,6 @@ async fn fetch_prices(sym: &str, range: &str) -> Vec<(String, f64)> {
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
-
-#[allow(dead_code)]
-fn _unused(_: RawQuery) {}
 
 #[cfg(test)]
 mod find_control_tests {
