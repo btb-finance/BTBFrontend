@@ -5,8 +5,8 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .ptiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
-.ptile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}.ptile .k{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.06em}.ptile .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:20px;font-weight:600;margin-top:4px}.ptile .s{color:var(--mute);font-size:12.5px;margin-top:2px}
-.ptable{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}.ptable th,.ptable td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.ptable th{color:var(--mute);font-weight:500;font-size:12px}.ptable th:first-child,.ptable td:first-child{text-align:left}.ptable td.m{font-family:"JetBrains Mono",ui-monospace,monospace}.pwrap{overflow-x:auto}
+.ptile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}.ptile .k{color:var(--mute);font-size:var(--t-foot);text-transform:none;letter-spacing:0}.ptile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title3);font-weight:600;margin-top:4px}.ptile .s{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
+.ptable{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:var(--t-sub)}.ptable th,.ptable td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.ptable th{color:var(--mute);font-weight:400;font-size:var(--t-foot)}.ptable th:first-child,.ptable td:first-child{text-align:left}.ptable td.m{font-family:var(--mono)}.pwrap{overflow-x:auto}
 @media (max-width:760px){.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.ptable .opt{display:none}}
 @keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:10px;animation:pfp 1.2s ease-in-out infinite}
 </style>"#;
@@ -59,7 +59,7 @@ fn render(r: &Value) -> String {
     h.push_str(r#"</div><div class="pwrap"><table class="ptable"><thead><tr><th>Pair</th><th>Liquidity</th><th class="opt">Fees, day</th><th>Fees, all</th><th class="opt">LP: Safe</th><th class="opt">Burned</th></tr></thead><tbody>"#);
     for p in r["list"].as_array().cloned().unwrap_or_default() {
         h.push_str(&format!(
-            r#"<tr><td><a href="https://etherscan.io/address/{}" target="_blank" rel="noopener">BTB / {}</a><div class="s" style="color:var(--mute);font-size:12px">{}</div></td><td class="m">{} BTB<div style="color:var(--mute);font-size:12px">{}</div></td><td class="m opt">{}</td><td class="m">{}</td><td class="m opt">{}%</td><td class="m opt">{}%</td></tr>"#,
+            r#"<tr><td><a href="https://etherscan.io/address/{}" target="_blank" rel="noopener">BTB / {}</a><div class="s" style="color:var(--mute);font-size:var(--t-foot)">{}</div></td><td class="m">{} BTB<div style="color:var(--mute);font-size:var(--t-foot)">{}</div></td><td class="m opt">{}</td><td class="m">{}</td><td class="m opt">{}%</td><td class="m opt">{}%</td></tr>"#,
             esc(p["pair"].as_str().unwrap_or("")), esc(p["symbol"].as_str().unwrap_or("")), esc(p["dex"].as_str().unwrap_or("")),
             whole(n(&p["valueBtb"])), usd(&p["valueUsd"]),
             p["fees24hBtb"].as_f64().map(|f| format!("{f:.0}")).unwrap_or_else(|| "n/a".into()), whole(n(&p["feesBtb"])),

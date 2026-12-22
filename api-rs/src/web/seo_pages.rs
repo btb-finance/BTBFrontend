@@ -9,24 +9,24 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .seo{max-width:960px;margin:0 auto;padding:16px 0 56px}
-.seo h1{font-size:28px;font-weight:700;letter-spacing:-.02em;margin:0 0 10px;line-height:1.2}
-.seo .lede{color:var(--soft);font-size:15.5px;line-height:1.6;margin:0 0 22px;max-width:740px}
+.seo h1{font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight);margin:0 0 10px;line-height:1.2}
+.seo .lede{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 22px;max-width:740px}
 .seo .acts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:28px}
-.seo h2{font-size:18px;font-weight:700;margin:30px 0 10px;letter-spacing:-.01em}
-.seo p{color:var(--soft);font-size:14.5px;line-height:1.6;margin:0 0 14px}
+.seo h2{font-size:var(--t-title3);font-weight:600;margin:30px 0 10px;letter-spacing:var(--tight)}
+.seo p{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 14px}
 .seo .tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;margin:14px 0 24px}
-.seo table{width:100%;border-collapse:collapse;font-size:13.5px}
+.seo table{width:100%;border-collapse:collapse;font-size:var(--t-sub)}
 .seo th,.seo td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
-.seo th{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);background:var(--card2)}
+.seo th{font-size:var(--t-foot);text-transform:none;letter-spacing:0;color:var(--mute);background:var(--card2)}
 .seo tr:last-child td{border-bottom:0}
 .seo td.hi,.seo th.hi{background:rgba(124,155,255,.07);font-weight:600;color:var(--text)}
-.seo pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
+.seo pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-family:var(--mono);font-size:var(--t-foot);color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
 .seo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0 24px}
 .seo .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.seo .card b{display:block;font-size:15px;margin-bottom:4px;color:var(--text)}
-.seo .card span{font-size:13.5px;color:var(--soft);line-height:1.45}
+.seo .card b{display:block;font-size:var(--t-head);margin-bottom:4px;color:var(--text)}
+.seo .card span{font-size:var(--t-sub);color:var(--soft);line-height:1.45}
 .seo .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
-@media (max-width:640px){.seo h1{font-size:23px}}
+@media (max-width:640px){.seo h1{font-size:var(--t-title2)}}
 </style>"#;
 
 pub struct LpComp {
@@ -228,7 +228,7 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
 
 {math_block}
 
-<p class="muted" style="font-size:12.5px">Pricing checked at {} on {}. {} is a trademark of its owner and is not affiliated with BTB Finance.</p>
+<p class="muted" style="font-size:var(--t-foot)">Pricing checked at {} on {}. {} is a trademark of its owner and is not affiliated with BTB Finance.</p>
 {}
 </div>"#,
         esc(c.headline), esc(c.what), esc(c.name), esc(c.name), esc(c.url), esc(c.checked_on), esc(c.name), seo_links()
@@ -334,7 +334,7 @@ curl -s "https://mcp.btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
 # Tokenized RWA directory
 curl -s "https://mcp.btb.finance/api/v1/rwa?chain=base" | jq</pre>
 
-<p class="muted" style="font-size:12.5px">CoinGecko pricing checked against coingecko.com/en/api/pricing. CoinGecko is a trademark of its owner and is not affiliated with BTB Finance.</p>
+<p class="muted" style="font-size:var(--t-foot)">CoinGecko pricing checked against coingecko.com/en/api/pricing. CoinGecko is a trademark of its owner and is not affiliated with BTB Finance.</p>
 {}
 </div>"#,
         seo_links()

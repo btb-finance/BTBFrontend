@@ -5,29 +5,29 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .shead{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:4px 0 14px}
-.shead h1{margin:0;font-size:26px;font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em}
-.shead .sub{margin:4px 0 0;font-size:13px;color:var(--mute)}
+.shead h1{margin:0;font-size:var(--t-title);font-family:"Inter Tight",Inter,sans-serif;letter-spacing:var(--tight)}
+.shead .sub{margin:4px 0 0;font-size:var(--t-sub);color:var(--mute)}
 .sseg{display:inline-flex;gap:3px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
-.sseg a{height:30px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600;color:var(--soft);white-space:nowrap}
+.sseg a{height:30px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;font-size:var(--t-foot);font-weight:600;color:var(--soft);white-space:nowrap}
 .sseg a:hover{background:var(--card);color:var(--text)}
 .stray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:0 0 16px;scroll-margin-top:70px}
 .skpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .skpi>div{padding:14px 16px;border-right:1px dashed var(--line)}
 .skpi>div:last-child{border-right:0}
-.skpi .k{font-size:11.5px;color:var(--mute);font-weight:500}
-.skpi .v{font-size:22px;font-weight:700;font-family:"Inter Tight","JetBrains Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums}
+.skpi .k{font-size:var(--t-cap);color:var(--mute);font-weight:400}
+.skpi .v{font-size:var(--t-title2);font-weight:600;font-family:var(--font);margin-top:4px;font-variant-numeric:tabular-nums}
 .scard{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .sbar{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.sbar h2{margin:0;font-size:15px;font-weight:600}
-.sbar .sexp{margin:3px 0 0;font-size:12.5px;color:var(--mute);max-width:74ch;line-height:1.45}
+.sbar h2{margin:0;font-size:var(--t-head);font-weight:600}
+.sbar .sexp{margin:3px 0 0;font-size:var(--t-foot);color:var(--mute);max-width:74ch;line-height:1.45}
 .sscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.stbl{width:100%;border-collapse:collapse;font-size:13px;min-width:640px}
+.stbl{width:100%;border-collapse:collapse;font-size:var(--t-sub);min-width:640px}
 .stbl th,.stbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left;vertical-align:middle}
-.stbl th{color:var(--mute);font-weight:500;font-size:11.5px;border-bottom:1px solid var(--line);white-space:nowrap}
+.stbl th{color:var(--mute);font-weight:400;font-size:var(--t-cap);border-bottom:1px solid var(--line);white-space:nowrap}
 .stbl tr:last-child td{border-bottom:0}
 .stbl tbody tr:hover{background:var(--well)}
-.stbl td.num,.stbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
-.spill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
+.stbl td.num,.stbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
+.spill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
 .spill.up{background:rgba(16,185,129,.12);color:var(--green);border-color:rgba(16,185,129,.25)}
 .spill.warn{background:rgba(245,158,11,.12);color:var(--amber);border-color:rgba(245,158,11,.25)}
 .spill.bad{background:rgba(239,68,68,.12);color:var(--red);border-color:rgba(239,68,68,.25)}
@@ -40,7 +40,7 @@ const STYLE: &str = r#"<style>
   .smob{display:block}
   .smcard{padding:12px 14px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
   .smcard:last-child{border-bottom:0}
-  .smmeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--mute);font-family:"JetBrains Mono",ui-monospace,monospace}
+  .smmeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:var(--t-cap);color:var(--mute);font-family:var(--font);font-variant-numeric:tabular-nums}
 }
 </style>"#;
 
@@ -86,10 +86,12 @@ pub async fn page(State(app): State<App>) -> Response {
         esc(s(&depeg, "coverage"))
     ));
     if alerts.is_empty() {
-        body.push_str(r#"<div class="pad muted">All tracked stablecoins and LSTs are currently trading within normal peg bounds.</div>"#);
+        // No price read yet is not the same as "all is well".
+        let none = s(&depeg, "coverage").is_empty() || s(&depeg, "coverage").starts_with("0 of ");
+        body.push_str(if none { r#"<div class="pad muted">Prices are still loading. Check again in a minute.</div>"# } else { r#"<div class="pad muted">All tracked stablecoins and LSTs are currently trading within normal peg bounds.</div>"# });
     } else {
         let mut desk = String::from(r#"<div class="sscroll"><table class="stbl"><thead><tr><th>Asset</th><th>Category</th><th>Chain</th><th class="num">Price</th><th class="num">Deviation</th><th>Direction</th><th></th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="smob">"#);
+        let mut mob = String::from(r#"<div class="smob" data-fold>"#);
         for a in &alerts {
             let sym = s(a, "symbol");
             let cat = s(a, "category");
@@ -122,7 +124,7 @@ pub async fn page(State(app): State<App>) -> Response {
         body.push_str(r#"<div class="pad muted">No significant cross-venue price gaps detected right now.</div>"#);
     } else {
         let mut desk = String::from(r#"<div class="sscroll"><table class="stbl"><thead><tr><th>Token</th><th>Buy chain</th><th>Sell chain</th><th class="num">Gap</th><th class="num">Buy pool TVL</th><th></th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="smob">"#);
+        let mut mob = String::from(r#"<div class="smob" data-fold>"#);
         for g in &gap_rows {
             let sym = s(g, "symbol");
             let gap = g["gapPct"].as_f64().unwrap_or(0.0);
@@ -136,7 +138,7 @@ pub async fn page(State(app): State<App>) -> Response {
                 esc(sym), esc(bch), esc(sch)
             ));
             mob.push_str(&format!(
-                r#"<div class="smcard"><div><b>{}</b><div class="muted" style="font-size:12px">{} &rarr; {}</div></div><span class="spill up">{gap:.2}%</span><div class="smmeta"><span>Buy TVL {btvl}</span><a href="{scan_href}">Inspect &rarr;</a></div></div>"#,
+                r#"<div class="smcard"><div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} &rarr; {}</div></div><span class="spill up">{gap:.2}%</span><div class="smmeta"><span>Buy TVL {btvl}</span><a href="{scan_href}">Inspect &rarr;</a></div></div>"#,
                 esc(sym), esc(bch), esc(sch)
             ));
         }
@@ -153,7 +155,7 @@ pub async fn page(State(app): State<App>) -> Response {
         body.push_str(r#"<div class="pad muted">No elevated lending market stress detected right now.</div>"#);
     } else {
         let mut desk = String::from(r#"<div class="sscroll"><table class="stbl"><thead><tr><th>Asset</th><th>Protocol</th><th>Chain</th><th class="num">Supply APY</th><th class="num">TVL</th><th>Stress</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="smob">"#);
+        let mut mob = String::from(r#"<div class="smob" data-fold>"#);
         for l in &liq_rows {
             let asset = s(l, "asset");
             let proto = s(l, "protocol");
@@ -184,7 +186,7 @@ pub async fn page(State(app): State<App>) -> Response {
         body.push_str(r#"<div class="pad muted">No new pool listings above the TVL floor right now.</div>"#);
     } else {
         let mut desk = String::from(r#"<div class="sscroll"><table class="stbl"><thead><tr><th>Pair</th><th>DEX &amp; Chain</th><th class="num">TVL</th><th class="num">24h Volume</th><th class="num">APR</th><th></th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="smob">"#);
+        let mut mob = String::from(r#"<div class="smob" data-fold>"#);
         for n in &list_rows {
             let pair = s(n, "pair");
             let ch = s(n, "chain");
@@ -199,7 +201,7 @@ pub async fn page(State(app): State<App>) -> Response {
                 esc(pair), esc(&dex), esc(ch)
             ));
             mob.push_str(&format!(
-                r#"<div class="smcard"><div><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:12px">{} · {}</div></div><span class="spill up">{apy:.1}%</span><div class="smmeta"><span>TVL {tvl}</span><span>Vol {vol}</span><a href="{href}">Pool &rarr;</a></div></div>"#,
+                r#"<div class="smcard"><div><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:var(--t-foot)">{} · {}</div></div><span class="spill up">{apy:.1}%</span><div class="smmeta"><span>TVL {tvl}</span><span>Vol {vol}</span><a href="{href}">Pool &rarr;</a></div></div>"#,
                 esc(pair), esc(&dex), esc(ch)
             ));
         }

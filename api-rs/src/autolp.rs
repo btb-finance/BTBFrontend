@@ -11,7 +11,7 @@
 //!   REBALANCE_AGENT_KEY is the agent's key, and this server holds the database lock.
 
 mod engine;
-mod plan;
+pub(crate) mod plan;
 
 use crate::rewards::{now_ms, signer_from, Signer};
 use serde_json::{json, Value};

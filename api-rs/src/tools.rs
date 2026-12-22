@@ -44,6 +44,8 @@ fn build_definitions() -> Vec<Value> {
     {
         let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
         more.extend(crate::autotools::definitions(&read, &w));
+        more.extend(crate::positions::manage::definitions(&read, &w));
+        more.extend(crate::aero::manage::definitions(&read, &w));
     }
     more.extend(crate::portfolio::definitions(&read));
     more.extend(crate::overview::definitions(&read));
@@ -618,6 +620,8 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
         "wallet_activity" => crate::activity::wallet_activity(args, ctx.http).await,
         "btb_pairs" => Ok(crate::btbpairs::btb_pairs(ctx.http).await),
         "build_btb_pair_seed" => crate::btbpairs::build_seed(args, ctx.http).await,
+        "aero_positions" => crate::aero::manage::positions(args, ctx.http).await,
+        "build_aero_claim" => crate::aero::manage::build_claim(args, ctx.http).await,
         "build_aero_allocate" => crate::aero::build_allocate(args, ctx.http).await,
         "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
         "loan_health" => crate::lend::loan_health(args, ctx).await,
@@ -626,7 +630,7 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
         "build_merkl_claim" => crate::merkl::build_claim(args, ctx.http).await,
         "staking_rates" => crate::rates::staking_rates(args, ctx.rates, ctx.http).await,
         "tx_status" => crate::txstatus::tx_status(args, ctx.http, ctx.catalog).await,
-        "find_token" => crate::swap::find_token(args, ctx.http, ctx.tokens).await,
+        "find_token" => crate::swap::find_token(args, ctx.http, ctx.tokens, ctx.snap).await,
         "quote_swap" => crate::swap::quote_swap(args, ctx.http, ctx.tokens).await,
         "sign_status" => crate::signlink::sign_status(args, ctx.http, ctx.catalog, ctx.signed).await,
         "wallet_portfolio" => crate::portfolio::wallet_portfolio(args, ctx).await,
@@ -804,6 +808,8 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
         "build_swap" => crate::builders::build_swap(args, ctx).await,
         "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
         "build_zap_liquidity" => crate::autotools::zap(args, ctx).await,
+        "position_details" => crate::positions::manage::details(args, ctx).await,
+        "build_manage_position" => crate::positions::manage::build(args, ctx).await,
         "build_bridge_and_zap" => crate::autotools::bridge_and_zap(args, ctx).await,
         "create_alert" | "list_alerts" | "delete_alert" => crate::alerts::dispatch(name, args, ctx),
         "wallet_pnl" => crate::pnl::wallet_pnl(args, ctx).await,

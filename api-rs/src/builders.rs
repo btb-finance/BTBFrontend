@@ -1493,12 +1493,15 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     } else {
         flow(http, chain, &wallet, &calls).await
     };
+    // The pool's own price from the read above, in whole tokens.
+    let sqrt = sqrt_price.to_string().parse::<f64>().unwrap_or(0.0) / 2f64.powi(96);
+    let price1per0 = sqrt * sqrt * 10f64.powi(dec0 as i32 - dec1 as i32);
     let n = calls.len();
     let mut deposit = Map::new();
     deposit.insert(sym0.clone(), json!({ "address": t0, "amount": fmt_w(amt0, dec0), "walletBalance": fmt_w(bal0, dec0) }));
     deposit.insert(sym1.clone(), json!({ "address": t1, "amount": fmt_w(amt1, dec1), "walletBalance": fmt_w(bal1, dec1) }));
     let mut r = json!({
-        "pool": format!("{}:{}", p.chain.to_lowercase().replace(' ', ""), p.id), "poolAddress": pool, "pair": p.pair, "dex": dep.label, "chainId": chain, "wallet": wallet,
+        "pool": format!("{}:{}", p.chain.to_lowercase().replace(' ', ""), p.id), "poolAddress": pool, "pair": p.pair, "dex": dep.label, "chainId": chain, "wallet": wallet, "price1Per0": price1per0, "price0Per1": 1.0 / price1per0,
         "deposit": deposit,
         "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
         "slippageBps": bps, "missingTokens": short, "simulation": sim, "transactions": tx_out(&calls, chain, &wallet), "expiresInSeconds": 1200,

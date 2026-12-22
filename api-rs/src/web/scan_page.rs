@@ -29,39 +29,39 @@ const CHAINS: [(&str, &str); 9] = [
 ];
 
 const STYLE: &str = r#"<style>
-.scform{display:grid;grid-template-columns:1fr auto auto;gap:8px;margin:8px 0}
-@media(max-width:680px){.scform{grid-template-columns:1fr}}
-.scform input,.scform select{height:46px;border-radius:12px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 16px;font-size:15px;min-width:0;width:100%}
-.scform .btn{height:46px}
+.schits{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:0 0 12px}.schits:empty{display:none}.schits a{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:10px 16px;border-bottom:1px solid var(--line);color:var(--text)}.schits a:last-child{border-bottom:0}@media (hover:hover){.schits a:hover{background:var(--card2)}}
+.schits .lg{position:relative;width:32px;height:32px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-size:var(--t-foot);color:var(--mute);overflow:hidden}.schits .lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.schits b{display:block;font-weight:600;font-size:var(--t-sub)}.schits span{display:block;color:var(--mute);font-size:var(--t-foot);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.schits .r{text-align:right}.schits .r b{font-weight:400;font-variant-numeric:tabular-nums}
+.scform{margin:8px 0}.scform .tb-q{flex-basis:420px}
 .schero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin:12px 0}
 .scgrade{display:flex;align-items:center;gap:14px;background:var(--card2);border:1px solid var(--line2);border-radius:14px;padding:12px 16px;flex-shrink:0}
-.scletter{width:54px;height:54px;border-radius:14px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-size:28px;font-weight:900;letter-spacing:-1px}
+.scletter{width:54px;height:54px;border-radius:14px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight)}
 .scchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
-.scchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--card2);border:1px solid var(--line);color:var(--soft);text-decoration:none}
+.scchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:var(--t-foot);font-weight:600;background:var(--card2);border:1px solid var(--line);color:var(--soft);text-decoration:none}
 .scchip.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 35%,transparent)}
 .scchip.warn{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
 .scchip.bad{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,transparent)}
 .sckpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 @media(max-width:760px){.sckpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .sctile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;min-width:0}
-.sctile .k{color:var(--mute);font-size:11.5px;text-transform:uppercase;letter-spacing:.3px}
-.sctile .v{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:19px;font-weight:700;margin-top:3px;overflow-wrap:anywhere}
-.sctile .sub{color:var(--mute);font-size:12px;margin-top:4px}
+.sctile .k{color:var(--mute);font-size:var(--t-cap);text-transform:none;letter-spacing:0}
+.sctile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title3);font-weight:600;margin-top:3px;overflow-wrap:anywhere}
+.sctile .sub{color:var(--mute);font-size:var(--t-foot);margin-top:4px}
 .sctile.ok .v{color:var(--green)}.sctile.bad .v{color:var(--red)}.sctile.warn .v{color:var(--gold)}
 .scgrid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
 @media(max-width:820px){.scgrid2{grid-template-columns:1fr}}
 .scpanel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
-.scpanel h2{margin:0 0 4px;font-size:15.5px;font-weight:750}
-.scsub{color:var(--mute);font-size:12px;margin-bottom:12px}
+.scpanel h2{margin:0 0 4px;font-size:var(--t-head);font-weight:600}
+.scsub{color:var(--mute);font-size:var(--t-foot);margin-bottom:12px}
 .scbar{position:relative;height:8px;border-radius:4px;background:var(--card2);margin-top:6px;overflow:hidden}
 .scbar>i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;display:block}
 .scstack{display:flex;height:14px;border-radius:6px;overflow:hidden;gap:2px;margin:10px 0}
-.scrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
+.scrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--t-sub)}
 .scrow:first-of-type{border-top:0}
-.scsig{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;margin-bottom:6px;font-size:13px;background:var(--card2)}
+.scsig{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;margin-bottom:6px;font-size:var(--t-sub);background:var(--card2)}
 .scdot{width:8px;height:8px;border-radius:4px;flex-shrink:0}
 .scdot.ok{background:var(--green)}.scdot.warn{background:var(--gold)}.scdot.bad{background:var(--red)}
-.scmono{font-family:"JetBrains Mono",ui-monospace,monospace}
+.scmono{font-family:var(--mono)}
 .scsvg{width:100%;height:auto;display:block;overflow:visible}
 </style>"#;
 
@@ -101,7 +101,7 @@ fn fmt_delta(v: f64, suffix: &str, invert: bool) -> String {
     let good = if invert { !up } else { up };
     let cls = if good { "ok" } else { "bad" };
     let sign = if up { "+" } else { "" };
-    format!(r#"<span class="scchip {cls}" style="padding:1px 7px;font-size:11px">{sign}{v:.1}{suffix}</span>"#)
+    format!(r#"<span class="scchip {cls}" style="padding:1px 7px;font-size:var(--t-cap)">{sign}{v:.1}{suffix}</span>"#)
 }
 
 fn ordinal(n: f64) -> String {
@@ -332,30 +332,30 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             chips.push_str(&format!(r#"<a class="scchip" href="{}" target="_blank" rel="noreferrer noopener">{} ↗</a>"#, esc(u), esc(lbl)));
         }
     }
-    let cap_html = capped.map(|c| format!(r#"<div style="color:var(--gold);font-size:11.5px;margin-top:2px">Capped: {}</div>"#, esc(c))).unwrap_or_default();
+    let cap_html = capped.map(|c| format!(r#"<div style="color:var(--gold);font-size:var(--t-cap);margin-top:2px">Capped: {}</div>"#, esc(c))).unwrap_or_default();
 
     h.push_str(&format!(
         r#"<div class="schero">
   <div style="min-width:0;flex:1 1 300px">
     <div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap">
-      <span style="font-size:26px;font-weight:900;letter-spacing:-0.6px">{sym}</span>
-      <span class="muted" style="font-size:14px">{name}</span>
+      <span style="font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight)">{sym}</span>
+      <span class="muted" style="font-size:var(--t-sub)">{name}</span>
     </div>
     <div class="scchips">{chips}</div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
       <span class="scchip {stance_cls}">{stance_txt}</span>
-      <span style="font-size:14px;font-weight:650">{headline}</span>
+      <span style="font-size:var(--t-sub);font-weight:600">{headline}</span>
     </div>
-    <div class="muted" style="font-size:12px;margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+    <div class="muted" style="font-size:var(--t-foot);margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
       <span>{sig_count} signal{s_pl}</span>
-      <a href="{refresh_href}" style="color:var(--green);font-weight:700;text-decoration:none">↻ Refresh live data</a>
+      <a href="{refresh_href}" style="color:var(--green);font-weight:600;text-decoration:none">↻ Refresh live data</a>
     </div>
   </div>
   <div class="scgrade">
     <div class="scletter">{letter}</div>
     <div>
-      <div class="muted" style="font-size:11.5px;text-transform:uppercase">BTB Grade</div>
-      <div class="scmono" style="font-size:24px;font-weight:800">{score:.0}<span class="muted" style="font-size:13px"> / 100</span></div>
+      <div class="muted" style="font-size:var(--t-cap);text-transform:none">BTB Grade</div>
+      <div class="scmono" style="font-size:var(--t-title2);font-weight:600">{score:.0}<span class="muted" style="font-size:var(--t-sub)"> / 100</span></div>
       {cap_html}
     </div>
   </div>
@@ -444,7 +444,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
                 None => ("n/a".into(), 0.0, "var(--mute)", "No data".into()),
             };
             cards.push_str(&format!(
-                r#"<div class="sctile"><div class="k">{lbl}</div><div style="display:flex;align-items:baseline;gap:8px;margin-top:3px"><span class="v">{ord_s}</span><span class="muted scmono" style="font-size:12px">{val}</span></div><div class="scbar"><i style="width:{w_pct:.0}%;background:{color}"></i></div><div class="sub">{sub}</div></div>"#
+                r#"<div class="sctile"><div class="k">{lbl}</div><div style="display:flex;align-items:baseline;gap:8px;margin-top:3px"><span class="v">{ord_s}</span><span class="muted scmono" style="font-size:var(--t-foot)">{val}</span></div><div class="scbar"><i style="width:{w_pct:.0}%;background:{color}"></i></div><div class="sub">{sub}</div></div>"#
             ));
         }
         h.push_str(&format!(r#"<section class="scpanel" style="margin:12px 0"><h2>Against {fn_n} scanned tokens</h2><div class="scsub">Percentile ranks across BTB's scanned fleet</div><div class="sckpis" style="margin:0">{cards}</div></section>"#));
@@ -476,7 +476,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             .map(|m| format!(r#"<span title="Fleet median {m:.0}" style="position:absolute;left:{m:.0}%;top:0;bottom:0;width:2px;background:var(--text);opacity:0.6"></span>"#))
             .unwrap_or_default();
         pillars_html.push_str(&format!(
-            r#"<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:13px"><b>{} <span class="muted" style="font-weight:500">{w}%</span></b><span class="scmono" style="font-weight:700">{sc_s}</span></div><div class="scbar"><i style="width:{bar_w:.0}%;background:{col}"></i>{med_mark}</div><div class="muted" style="font-size:11.5px;margin-top:3px">{}</div></div>"#,
+            r#"<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:var(--t-sub)"><b>{} <span class="muted" style="font-weight:400">{w}%</span></b><span class="scmono" style="font-weight:600">{sc_s}</span></div><div class="scbar"><i style="width:{bar_w:.0}%;background:{col}"></i>{med_mark}</div><div class="muted" style="font-size:var(--t-cap);margin-top:3px">{}</div></div>"#,
             esc(lbl), esc(note_s)
         ));
     }
@@ -498,7 +498,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let org = f["organicTraderPct"].as_f64().unwrap_or(0.0);
         let svg = render_flow_svg(f);
         format!(
-            r#"<section class="scpanel"><h2>DEX netflow by UTC hour</h2><div class="scsub">Last {} swaps on deepest pool · {wal} unique wallets ({org:.0}% unique traders)</div><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:22px;font-weight:800;color:var(--{c})">{net_sign}{}</span><span style="color:var(--green);font-size:12.5px">Bought {bu} ({bc})</span><span style="color:var(--red);font-size:12.5px">Sold {su} ({sc})</span></div>{svg}</section>"#,
+            r#"<section class="scpanel"><h2>DEX netflow by UTC hour</h2><div class="scsub">Last {} swaps on deepest pool · {wal} unique wallets ({org:.0}% unique traders)</div><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:var(--t-title2);font-weight:600;color:var(--{c})">{net_sign}{}</span><span style="color:var(--green);font-size:var(--t-foot)">Bought {bu} ({bc})</span><span style="color:var(--red);font-size:var(--t-foot)">Sold {su} ({sc})</span></div>{svg}</section>"#,
             f["trades"].as_u64().unwrap_or(0),
             usd(net.abs()),
             c = if net_cls == "ok" { "green" } else { "red" }
@@ -525,7 +525,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             .map(|(l, v, col)| format!(r#"<div class="scrow"><span style="display:inline-flex;align-items:center;gap:8px"><i style="width:10px;height:10px;border-radius:3px;background:{col};display:inline-block"></i>{l}</span><b class="scmono">{:.1}%</b></div>"#, v * 100.0))
             .collect();
         format!(
-            r#"<section class="scpanel"><h2>Supply concentration</h2><div class="scsub">Burn addresses excluded ({})</div><div class="scmono" style="font-size:22px;font-weight:800">{:.1}% <span class="muted" style="font-size:12px;font-weight:500">held by top 10</span></div><div class="scstack">{segs}</div>{rows}</section>"#,
+            r#"<section class="scpanel"><h2>Supply concentration</h2><div class="scsub">Burn addresses excluded ({})</div><div class="scmono" style="font-size:var(--t-title2);font-weight:600">{:.1}% <span class="muted" style="font-size:var(--t-foot);font-weight:400">held by top 10</span></div><div class="scstack">{segs}</div>{rows}</section>"#,
             esc(d["holderSource"].as_str().unwrap_or("Explorer")),
             parts[0].1 * 100.0
         )
@@ -578,7 +578,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let net_sign = if net_u >= 0.0 { "+" } else { "−" };
         let svg = render_daily_netflow_svg(days_arr);
         h.push_str(&format!(
-            r#"<section class="scpanel" style="margin:12px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">DEX netflow ({n_days}D)</h2><span class="scchip warn">Estimated from daily OHLCV</span></div><div class="scsub">{net_buy_days} of {n_days} net buying days · {buy_pct:.0}% buy share</div><div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:22px;font-weight:800;color:{net_col}">{net_sign}{}</span><span style="color:var(--green);font-size:12.5px">Buy est. {}</span><span style="color:var(--red);font-size:12.5px">Sell est. {}</span></div>{svg}</section>"#,
+            r#"<section class="scpanel" style="margin:12px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap"><h2 style="margin:0">DEX netflow ({n_days}D)</h2><span class="scchip warn">Estimated from daily OHLCV</span></div><div class="scsub">{net_buy_days} of {n_days} net buying days · {buy_pct:.0}% buy share</div><div style="display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:var(--t-title2);font-weight:600;color:{net_col}">{net_sign}{}</span><span style="color:var(--green);font-size:var(--t-foot)">Buy est. {}</span><span style="color:var(--red);font-size:var(--t-foot)">Sell est. {}</span></div>{svg}</section>"#,
             usd(net_u.abs()), usd(buy_u), usd(sell_u)
         ));
     }
@@ -612,7 +612,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
                 format!(r#"<span class="scmono">{}</span>"#, esc(&short_addr(wal)))
             };
             pnl_rows.push_str(&format!(
-                r#"<div class="scrow"><span style="flex:1">{link}</span><span class="scmono" style="color:{col}"><b>{r_s}{}</b> <span class="muted" style="font-size:11.5px">({roi:+.0}% ROI)</span></span></div>"#,
+                r#"<div class="scrow"><span style="flex:1">{link}</span><span class="scmono" style="color:{col}"><b>{r_s}{}</b> <span class="muted" style="font-size:var(--t-cap)">({roi:+.0}% ROI)</span></span></div>"#,
                 usd(r_u.abs())
             ));
         }
@@ -644,12 +644,12 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             let d_col = if dir == "in" || dir == "buy" { "var(--green)" } else { "var(--red)" };
             let wal = mv["wallet"].as_str().unwrap_or("");
             moves_html.push_str(&format!(
-                r#"<div class="scrow"><span style="color:{d_col};font-weight:750;width:36px;text-transform:uppercase">{dir}</span><span class="scmono" style="flex:1">{}</span><b class="scmono">{}</b></div>"#,
+                r#"<div class="scrow"><span style="color:{d_col};font-weight:600;width:36px;text-transform:none">{dir}</span><span class="scmono" style="flex:1">{}</span><b class="scmono">{}</b></div>"#,
                 esc(&short_addr(wal)), usd(mv["usd"].as_f64().unwrap_or(0.0))
             ));
         }
         extra_panels.push(format!(
-            r#"<section class="scpanel"><h2>Whale flow (1%+ wallets)</h2><div class="scsub">{wc} whale{w_pl} holding {ws:.1}% of live supply</div><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:20px;font-weight:800;color:{col}">{sign}{}</span><span style="color:var(--green);font-size:12px">In {}</span><span style="color:var(--red);font-size:12px">Out {}</span></div>{moves_html}</section>"#,
+            r#"<section class="scpanel"><h2>Whale flow (1%+ wallets)</h2><div class="scsub">{wc} whale{w_pl} holding {ws:.1}% of live supply</div><div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:8px"><span class="scmono" style="font-size:var(--t-title3);font-weight:600;color:{col}">{sign}{}</span><span style="color:var(--green);font-size:var(--t-foot)">In {}</span><span style="color:var(--red);font-size:var(--t-foot)">Out {}</span></div>{moves_html}</section>"#,
             usd(net.abs()), usd(inf), usd(outf), w_pl = if wc == 1 { "" } else { "s" }
         ));
     }
@@ -662,7 +662,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let col = if net >= 0.0 { "var(--green)" } else { "var(--red)" };
         let sign = if net >= 0.0 { "+" } else { "−" };
         extra_panels.push(format!(
-            r#"<section class="scpanel"><h2>Smart money netflow</h2><div class="scsub">Self-indexed profitable wallets ({tracked} tracked · {active} active in latest swaps)</div><div class="scmono" style="font-size:20px;font-weight:800;color:{col}">{sign}{}</div><div class="scrow" style="margin-top:8px"><span class="muted">Bought / Sold</span><b class="scmono">{} / {}</b></div></section>"#,
+            r#"<section class="scpanel"><h2>Smart money netflow</h2><div class="scsub">Self-indexed profitable wallets ({tracked} tracked · {active} active in latest swaps)</div><div class="scmono" style="font-size:var(--t-title3);font-weight:600;color:{col}">{sign}{}</div><div class="scrow" style="margin-top:8px"><span class="muted">Bought / Sold</span><b class="scmono">{} / {}</b></div></section>"#,
             usd(net.abs()), usd(buy_u), usd(sell_u)
         ));
     }
@@ -673,7 +673,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let left = ret.get("left").and_then(|v| v.as_u64()).unwrap_or(0);
         let churn = ret.get("churnPct").and_then(|v| v.as_f64()).unwrap_or(0.0);
         extra_panels.push(format!(
-            r#"<section class="scpanel"><h2>Retention &amp; churn</h2><div class="scsub">Top-200 holder set vs {since}</div><div class="scmono" style="font-size:20px;font-weight:800">{churn:.1}% <span class="muted" style="font-size:12px;font-weight:500">churn</span></div><div class="scrow" style="margin-top:8px"><span class="muted">Retained / Arrived / Left</span><b class="scmono">{retained} / +{arrived} / −{left}</b></div></section>"#
+            r#"<section class="scpanel"><h2>Retention &amp; churn</h2><div class="scsub">Top-200 holder set vs {since}</div><div class="scmono" style="font-size:var(--t-title3);font-weight:600">{churn:.1}% <span class="muted" style="font-size:var(--t-foot);font-weight:400">churn</span></div><div class="scrow" style="margin-top:8px"><span class="muted">Retained / Arrived / Left</span><b class="scmono">{retained} / +{arrived} / −{left}</b></div></section>"#
         ));
     }
     if !extra_panels.is_empty() {
@@ -698,7 +698,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
                     format!(r#"<span class="scmono">{}</span>"#, esc(&short_addr(wal)))
                 };
                 rows.push_str(&format!(
-                    r#"<div class="scrow"><span style="color:{col};font-weight:750;width:36px">{}</span><span style="flex:1">{href}</span><b class="scmono">{}</b></div>"#,
+                    r#"<div class="scrow"><span style="color:{col};font-weight:600;width:36px">{}</span><span style="flex:1">{href}</span><b class="scmono">{}</b></div>"#,
                     if buy { "Buy" } else { "Sell" },
                     usd(tr["usd"].as_f64().unwrap_or(0.0))
                 ));
@@ -711,11 +711,11 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             for (i, th) in top_holders.iter().take(10).enumerate() {
                 let addr = th["address"].as_str().unwrap_or("");
                 let sh = th["share"].as_f64().unwrap_or(0.0) * 100.0;
-                let usd_part = th["usd"].as_f64().map(|u| format!(r#"<span class="muted" style="font-size:11.5px"> · {}</span>"#, usd(u))).unwrap_or_default();
+                let usd_part = th["usd"].as_f64().map(|u| format!(r#"<span class="muted" style="font-size:var(--t-cap)"> · {}</span>"#, usd(u))).unwrap_or_default();
                 let tag = th["label"]
                     .as_str()
                     .or_else(|| (th["contract"].as_bool() == Some(true)).then_some("Contract"))
-                    .map(|l| format!(r#" <span class="scchip" style="padding:1px 6px;font-size:10.5px">{}</span>"#, esc(l)))
+                    .map(|l| format!(r#" <span class="scchip" style="padding:1px 6px;font-size:var(--t-cap2)">{}</span>"#, esc(l)))
                     .unwrap_or_default();
                 let link = if !explorer.is_empty() && !addr.is_empty() {
                     format!(r#"<a class="scmono" href="{explorer}/address/{addr}" target="_blank" rel="noreferrer">{}</a>"#, esc(&short_addr(addr)))
@@ -787,7 +787,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let vs_cls = if vs >= 0.0 { "ok" } else { "bad" };
         let vs_sign = if vs >= 0.0 { "+" } else { "−" };
         bottom_cards.push_str(&format!(
-            r#"<section class="scpanel"><h2>LP backtest ({days}d replay)</h2><div class="scsub">$1,000 in suggested range ({lo_pct:.0}% to +{hi_pct:.0}%) vs holding</div><div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="scmono" style="font-size:24px;font-weight:800">{total}</span><span class="scchip {vs_cls}">{vs_sign}{} vs hold ({hold})</span></div><div class="scrow" style="margin-top:8px"><span class="muted">Fees earned</span><b class="scmono" style="color:var(--green)">+{fees}</b></div><div class="scrow"><span class="muted">Days in range</span><b class="scmono">{days_in} of {days}</b></div></section>"#,
+            r#"<section class="scpanel"><h2>LP backtest ({days}d replay)</h2><div class="scsub">$1,000 in suggested range ({lo_pct:.0}% to +{hi_pct:.0}%) vs holding</div><div style="display:flex;align-items:baseline;gap:10px;flex-wrap:wrap"><span class="scmono" style="font-size:var(--t-title2);font-weight:600">{total}</span><span class="scchip {vs_cls}">{vs_sign}{} vs hold ({hold})</span></div><div class="scrow" style="margin-top:8px"><span class="muted">Fees earned</span><b class="scmono" style="color:var(--green)">+{fees}</b></div><div class="scrow"><span class="muted">Days in range</span><b class="scmono">{days_in} of {days}</b></div></section>"#,
             usd(vs.abs())
         ));
     }
@@ -821,7 +821,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             let apr = p["feeApr"].as_f64().map(|a| format!("{:.0}%", a * 100.0)).unwrap_or_else(|| "—".into());
             let url = p["url"].as_str().unwrap_or("#");
             rows.push_str(&format!(
-                r#"<tr><td><b>{sym} / {quote}</b><div class="muted" style="font-size:11.5px">{dex} {ver}</div></td><td class="n">{fee}</td><td class="n">{liq}</td><td class="n">{vol}</td><td class="n up">{apr}</td><td class="acts"><a class="btn" href="{url}" target="_blank" rel="noreferrer">View</a></td></tr>"#,
+                r#"<tr><td><b>{sym} / {quote}</b><div class="muted" style="font-size:var(--t-cap)">{dex} {ver}</div></td><td class="n">{fee}</td><td class="n">{liq}</td><td class="n">{vol}</td><td class="n up">{apr}</td><td class="acts"><a class="btn" href="{url}" target="_blank" rel="noreferrer">View</a></td></tr>"#,
                 sym = esc(sym),
                 quote = esc(quote),
                 dex = esc(dex),
@@ -835,8 +835,77 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         ));
     }
 
-    h.push_str(r#"<div class="muted" style="font-size:11.5px;margin-top:10px">Live data from DexScreener, GeckoTerminal, Blockscout/Ethplorer, GoPlus &amp; Jupiter. Not financial advice.</div>"#);
+    h.push_str(r#"<div class="muted" style="font-size:var(--t-cap);margin-top:10px">Live data from DexScreener, GeckoTerminal, Blockscout/Ethplorer, GoPlus &amp; Jupiter. Not financial advice.</div>"#);
     h
+}
+
+/// Results while the person types; Enter or the button still scans what was typed.
+const LIVE_JS: &str = r#"(function(){var i=document.querySelector('.scform input[name=token]'),o=document.getElementById('schits');if(!i||!o||i._l)return;i._l=1;var t=0,c=null,first=o.innerHTML;
+function get(q,left){fetch('/scan/find?q='+encodeURIComponent(q),{signal:c.signal}).then(function(r){var m=r.headers.get('x-more');return r.text().then(function(h){if(i.value.trim()!==q)return;o.innerHTML=h;if(m&&left)t=setTimeout(function(){get(q,left-1)},700)})}).catch(function(){})}
+i.addEventListener('input',function(){clearTimeout(t);var q=i.value.trim();if(c)c.abort();if(!q){o.innerHTML=first;return}t=setTimeout(function(){c=new AbortController();get(q,2)},100)});
+if(!i.value&&matchMedia('(hover:hover)').matches)i.focus()})();"#;
+static FILL_LIVE_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{}{LIVE_JS}", super::swap_page::FILL_JS));
+
+/// One token to tap.
+fn hit(chain: &str, address: &str, symbol: &str, sub: &str, logo: &str, right: &str) -> String {
+    let img = if logo.is_empty() { String::new() } else { format!(r#"<img src="{}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(logo)) };
+    let label = CHAINS.iter().find(|c| c.0 == chain).map_or(chain, |c| c.1);
+    format!(
+        r#"<a href="/scan?chain={}&amp;token={}"><i class="lg" style="font-style:normal">{}{img}</i><div><b>{}</b><span>{}</span></div><div class="r"><b>{}</b><span>{}</span></div></a>"#,
+        esc(&urlenc(chain)), esc(&urlenc(address)), esc(&symbol.chars().take(1).collect::<String>()), esc(symbol), esc(sub), esc(right), esc(label)
+    )
+}
+
+/// `/scan/find?q=`: tokens matching what is typed so far, as rows.
+pub async fn find(State(app): State<App>, Query(qm): Q) -> Response {
+    let typed = q(&qm, "q").trim().to_string();
+    if typed.is_empty() || typed.len() > 80 {
+        return super::swap_page::fragment(String::new());
+    }
+    let r = api_uncounted(&app, "find_token", args(&[("query", json!(typed)), ("quick", json!(true))])).await;
+    let more = r.as_ref().is_ok_and(|v| v["more"] == true);
+    let rows: String = r.ok().and_then(|v| v["tokens"].as_array().cloned()).unwrap_or_default().iter().map(|t| hit(s(t, "chain"), s(t, "address"), s(t, "symbol"), s(t, "name"), s(t, "logo"), &t["priceUsd"].as_f64().map(fmt_price).unwrap_or_default())).collect();
+    let mut out = super::swap_page::fragment(if rows.is_empty() && more {
+        r#"<div class="pad muted">Searching...</div>"#.into()
+    } else if rows.is_empty() { r#"<div class="pad muted">No token starts with that. Paste its address and press Scan token.</div>"#.into() } else { rows });
+    if more {
+        out.headers_mut().insert("x-more", axum::http::HeaderValue::from_static("1"));
+    }
+    out
+}
+
+/// The tokens traded most today, from the pool snapshot: something to open before anything is typed. Only pools with real
+/// money in them count: volume many times the pool's size is a token trading with itself.
+async fn popular(app: &App) -> String {
+    let Some(sn) = crate::snapshot_now(app).await else { return String::new() };
+    let mut by: HashMap<(String, String), (String, f64)> = HashMap::new();
+    for p in sn.pools.iter().filter(|p| p.stablecoin != Some(true)) {
+        let vol = p.volume_24h_usd.unwrap_or(0.0);
+        let real = vol > 0.0 && p.tvl_usd.is_some_and(|t| t >= 500_000.0 && vol <= t * 10.0);
+        let Some((chain, _)) = CHAINS.iter().find(|(v, l)| p.chain.eq_ignore_ascii_case(v) || p.chain.eq_ignore_ascii_case(l) || (*v == "bnb" && p.chain == "BSC") || (*v == "robinhood" && p.chain == "Robinhood Chain")) else { continue };
+        for (a, sym) in p.underlying_tokens.as_deref().unwrap_or(&[]).iter().zip(p.pair.split(['-', '/'])) {
+            let sym = sym.trim();
+            let u = sym.to_uppercase();
+            if real && !u.contains("USD") && !u.contains("ETH") && !u.contains("BTC") && !u.contains("EUR") && !["SOL", "WSOL", "BNB", "WBNB", "DAI", "FRAX", "GHO", "POL", "WPOL"].contains(&u.as_str()) {
+                by.entry((chain.to_string(), a.clone())).or_insert_with(|| (sym.to_string(), 0.0)).1 += vol;
+            }
+        }
+    }
+    let mut all: Vec<_> = by.into_iter().collect();
+    all.sort_by(|a, b| b.1 .1.total_cmp(&a.1 .1));
+    let mut seen: Vec<String> = Vec::new();
+    let mut rows = String::new();
+    for ((chain, a), (sym, vol)) in all {
+        if seen.len() == 10 {
+            break;
+        }
+        if !seen.contains(&sym) {
+            let logo = crate::lite::token_chain_id(&chain).map(|id| crate::logos::token_logo_path(id, &a)).unwrap_or_default();
+            rows.push_str(&hit(&chain, &a, &sym, "Traded most today", &logo, &usd(vol)));
+            seen.push(sym);
+        }
+    }
+    rows
 }
 
 /// `/scan`: instant snapshot pools & actions; full live scan fills in via `/scan/data`.
@@ -846,7 +915,7 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     let refresh = q(&qm, "refresh") == "1";
     let mut pg = Page::new("Token Analytics & Safety Scanner", "scan", None);
     pg.tools.extend(["token_scan", "quick_token_check", "token_safety", "token_holders", "find_token"]);
-    pg.extra_js = Some(super::swap_page::FILL_JS);
+    pg.extra_js = Some(if token.is_empty() { LIVE_JS } else { FILL_LIVE_JS.as_str() });
 
     let mut matched_sym = String::new();
     let mut matched_chain = String::new();
@@ -917,10 +986,8 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
         pg.desc = Some(&desc_s);
     }
 
-    let opts: String = CHAINS
-        .iter()
-        .map(|(v, l)| format!(r#"<option value="{v}"{}>{l}</option>"#, if *v == chain { " selected" } else { "" }))
-        .collect();
+    let opts: Vec<(String, String)> = CHAINS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect();
+    let net = ui::Pick { name: "chain", title: "Network", cur: chain, none: "", opts: &opts, logos: &[] }.setting();
     let mut quick_actions = String::new();
     let mut pools_html = String::new();
     if !token.is_empty() {
@@ -941,7 +1008,7 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
                 .map(|(pair, ch, dex, href, apr, tvl, can_add)| {
                     let act = if *can_add { format!(r#"<a class="btn go" href="{href}/add">Add LP</a>"#) } else { format!(r#"<a class="btn" href="{href}">View</a>"#) };
                     format!(
-                        r#"<tr><td><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:12px">{} · {}</div></td><td class="n up">{}%</td><td class="n">{}</td><td class="acts">{act}</td></tr>"#,
+                        r#"<tr><td><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:var(--t-foot)">{} · {}</div></td><td class="n up">{}%</td><td class="n">{}</td><td class="acts">{act}</td></tr>"#,
                         esc(pair), esc(ch), esc(dex), pct_plain(*apr), usd(*tvl)
                     )
                 })
@@ -962,9 +1029,11 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     };
     let data_url = format!("/scan/data?chain={chain}&token={}{}", urlenc(token), if refresh { "&refresh=1" } else { "" });
     let result = if token.is_empty() { String::new() } else { super::swap_page::pending(&data_url) };
+    app.tokens.warm(&app.http);
+    let first = if token.is_empty() { popular(&app).await } else { String::new() };
     let body = format!(
-        r#"{STYLE}<h1 style="margin:4px 0 12px;font-size:24px">{}</h1><form class="scform" method="get" action="/scan"><input name="token" aria-label="Token name or address" placeholder="Token name, symbol or 0x / Solana address" value="{}" autocomplete="off" spellcheck="false"><select name="chain" aria-label="Select network">{opts}</select><button class="btn go" type="submit">Scan token</button></form>{quick_actions}{result}{pools_html}"#,
-        esc(&heading), esc(token)
+        r#"{STYLE}<h1 style="margin:4px 0 12px;font-size:var(--t-title2)">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp go" type="submit">Scan token</button></div></form><div class="schits" id="schits">{first}</div>{quick_actions}{result}{pools_html}"#,
+        esc(&heading), ui::search("token", "", token, "Token name, symbol or address")
     );
     ok(pg.render(&body), "public, max-age=30")
 }

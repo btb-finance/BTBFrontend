@@ -4,8 +4,8 @@
 use super::*;
 
 /// Script parts in the order they need each other.
-const JS_PARTS: [&str; 14] = [
-    include_str!("ui/core.js"), include_str!("ui/markdown.js"), include_str!("ui/blocks.js"), include_str!("ui/charts.js"), include_str!("ui/plan.js"), include_str!("ui/approval.js"), include_str!("ui/thinking.js"),
+const JS_PARTS: [&str; 13] = [
+    include_str!("ui/core.js"), include_str!("ui/markdown.js"), include_str!("ui/blocks.js"), include_str!("ui/charts.js"), include_str!("ui/approval.js"), include_str!("ui/thinking.js"),
     include_str!("ui/messages.js"), include_str!("ui/history.js"), include_str!("ui/share.js"), include_str!("ui/composer.js"), include_str!("ui/voice.js"), include_str!("ui/chat.js"), "",
 ];
 const CSS_PARTS: [&str; 8] = [include_str!("ui/base.css"), include_str!("ui/composer.css"), include_str!("ui/charts.css"), include_str!("ui/cards.css"), include_str!("ui/thinking.css"), include_str!("ui/blocks.css"), include_str!("ui/share.css"), include_str!("ui/history.css")];
@@ -66,7 +66,6 @@ pub fn markup(psx: bool) -> String {
 <div class="inp"><form class="comp" id="ask-form"><textarea id="ask-in" rows="1" aria-label="Ask a question" placeholder="Ask about pools, swaps, tokens" autocomplete="off"></textarea>
 <div class="ctl"><button type="button" class="cplus" id="ask-plus" aria-label="More" aria-haspopup="menu">+</button>
 <div class="cmenu" id="ask-menu" hidden role="menu"><button type="button" data-a="new">New chat</button><button type="button" data-a="hist" hidden>History</button><button type="button" data-a="share" hidden>Share chat</button><button type="button" data-a="wallet">Connect a wallet</button></div>
-<button type="button" class="chip" id="chip-plan" aria-pressed="false" title="Show a plan first for bigger jobs">{}<span>Plan</span></button>
 <button type="button" class="chip on" id="chip-wallet" aria-pressed="true" title="Let the agent use your connected wallet">{}<span>My wallet</span></button>
 <input type="hidden" id="ask-model" value=""><button type="button" class="mdl" id="ask-mdl-btn" aria-haspopup="listbox" aria-expanded="false">{}<span id="ask-mdl-lbl">Auto</span><svg class="chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button><div class="mmenu" id="ask-mdl-menu" hidden role="listbox" aria-label="Model"></div><span class="sp"></span>
 <span class="ring" id="ask-ring" title="How much of the model's memory this chat has used"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><circle class="b" cx="11" cy="11" r="8"/><circle class="v" cx="11" cy="11" r="8"/></svg><b>0%</b></span>
@@ -79,7 +78,6 @@ pub fn markup(psx: bool) -> String {
 <div class="shprev"><div class="shk">Preview</div><div id="share-prev"></div></div><div class="shfoot">Anyone with the link can read the questions, answers, charts and previews in this chat. Do not share chats with private details.</div></div></div>
 <div class="hist" id="ask-hist" hidden><div class="hp"><div class="hh"><b>Your chats</b><button type="button" id="ask-hist-x" class="btn">Close</button></div><div class="hl" id="ask-hl"></div><div class="hf"><span id="ask-hnote"></span><button type="button" id="ask-del-all">Delete all</button></div></div></div>"#,
         css(),
-        svg(r#"<path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="m3 6 1.5 1.5L7 5"/><path d="m3 12 1.5 1.5L7 11"/><path d="m3 18 1.5 1.5L7 17"/>"#),
         svg(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#),
         svg(r#"<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/>"#),
     );
@@ -87,14 +85,13 @@ pub fn markup(psx: bool) -> String {
         body.replace("<h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p>", "<h1>Ask about the PSX</h1><p>Prices, dividends, companies and the market, with live PSX Lens data.</p>")
             .replace(r#"placeholder="Ask about pools, swaps, tokens""#, r#"placeholder="Ask about a stock, dividends, the market""#)
             .replace(r#"class="chip on" id="chip-wallet" aria-pressed="true""#, r#"class="chip" id="chip-wallet" aria-pressed="false" hidden"#)
-            .replace(r#"class="chip" id="chip-plan" aria-pressed="false""#, r#"class="chip" id="chip-plan" aria-pressed="false" hidden"#)
     } else {
         body
     }
 }
 
-const SHARED_JS: [&str; 8] = [
-    include_str!("ui/core.js"), include_str!("ui/markdown.js"), include_str!("ui/blocks.js"), include_str!("ui/charts.js"), include_str!("ui/plan.js"), include_str!("ui/thinking.js"),
+const SHARED_JS: [&str; 7] = [
+    include_str!("ui/core.js"), include_str!("ui/markdown.js"), include_str!("ui/blocks.js"), include_str!("ui/charts.js"), include_str!("ui/thinking.js"),
     // The public view has no composer, no wallet and no approval cards: these stand in for what messages.js expects.
     "var models=[];function ring(){}function approvalEl(){return document.createElement('span')}function setHome(){}", include_str!("ui/messages.js"),
 ];

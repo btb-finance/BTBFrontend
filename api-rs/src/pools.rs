@@ -377,9 +377,12 @@ pub fn pool_link(p: &Pool) -> String {
     format!("{SITE}/discover/{}/{}?id={}", chain_slug(&p.chain), pair_slug(&p.pair), encode_uri_component(&p.id))
 }
 
-/// Whether btb.finance can open this pool's Add-liquidity flow.
 /// Whether build_add_liquidity can build a deposit for this pool (a position manager BTB knows on its chain).
 pub fn addable(p: &Pool) -> bool {
+    // Pancake Infinity pools have a 32 byte id like Uniswap V4 but another manager, which is not built here.
+    if p.id.len() == 66 && !p.project.to_lowercase().contains("uniswap") {
+        return false;
+    }
     (p.chain == "Solana" && (p.project == "orca-whirlpools" || p.project == "raydium-clmm")) || mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
 }
 

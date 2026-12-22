@@ -9,24 +9,24 @@ const STYLE: &str = r#"<style>
 .ovk{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:4px 0 16px}
 .ovk>div{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;min-width:0}
 .ovk .ic{flex:none;width:32px;height:32px;border-radius:9px;background:var(--card2);display:grid;place-items:center;color:var(--soft)}
-.ovk .t{min-width:0}.ovk .v{font-size:18px;font-weight:700;line-height:1.2;letter-spacing:-.02em;font-family:"JetBrains Mono",ui-monospace,monospace}.ovk .k{color:var(--mute);font-size:11.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ovk .t{min-width:0}.ovk .v{font-size:var(--t-title3);font-weight:600;line-height:1.2;letter-spacing:var(--tight);font-family:var(--font);font-variant-numeric:tabular-nums}.ovk .k{color:var(--mute);font-size:var(--t-cap);margin-top:2px;line-height:1.25}
 .ovg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .ovs{min-width:0;display:flex;flex-direction:column}
-.ovh{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 2px 7px}.ovh h2{margin:0;display:flex;align-items:center;gap:6px;font-size:14.5px;font-weight:600;letter-spacing:-.01em}.ovh h2 svg{color:var(--mute);flex:none}
-.ovh .bt{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.ovh .bt a{display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line2);font-size:11.5px;font-weight:600;color:var(--text);white-space:nowrap}.ovh .bt a:hover{background:var(--card2)}.ovh .bt a.p{background:var(--text);color:var(--bg);border-color:transparent}.ovh .bt a.soon{color:var(--gold);border-color:var(--gold)}.ovh .bt a.all{border-color:transparent;color:var(--mute);padding:0 4px}
+.ovh{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 2px 7px}.ovh h2{margin:0;display:flex;align-items:center;gap:6px;font-size:var(--t-head);font-weight:600;letter-spacing:var(--tight)}.ovh h2 svg{color:var(--mute);flex:none}
+.ovh .bt{display:flex;align-items:center;gap:5px;flex-wrap:wrap}.ovh .bt a{display:inline-flex;align-items:center;height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line2);font-size:var(--t-cap);font-weight:600;color:var(--text);white-space:nowrap}.ovh .bt a:hover{background:var(--card2)}.ovh .bt a.p{background:var(--text);color:var(--bg);border-color:transparent}.ovh .bt a.soon{color:var(--gold);border-color:var(--gold)}.ovh .bt a.all{border-color:transparent;color:var(--mute);padding:0 4px}
 .ovl{display:grid;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:6px;flex:1;align-content:start}
 .ovrow{display:flex;align-items:center;gap:9px;background:var(--card2);border-radius:10px;padding:7px 10px;min-width:0}
-.ovrow .lg{position:relative;flex:none;width:28px;height:28px;border-radius:50%;background:var(--card);overflow:hidden;display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--mute)}.ovrow .lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+.ovrow .lg{position:relative;flex:none;width:28px;height:28px;border-radius:50%;background:var(--card);overflow:hidden;display:grid;place-items:center;font-size:var(--t-cap);font-weight:600;color:var(--mute)}.ovrow .lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 .ovrow .lg2{display:inline-flex;flex:none}.ovrow .lg2 .lg{width:24px;height:24px;border:1.5px solid var(--card2)}.ovrow .lg2 .lg+.lg{margin-left:-8px}
-.ovrow .m{flex:1;min-width:0}.ovrow .m b{display:block;font-size:13px;font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ovrow .sb{display:flex;align-items:center;gap:5px;margin-top:2px;color:var(--mute);font-size:11.5px;line-height:1.2;min-width:0}.ovrow .sb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ovrow .pi{position:relative;flex:none;width:14px;height:14px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-grid;place-items:center;font-size:8.5px;font-weight:700}.ovrow .pi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-.ovrow .r{flex:none;text-align:right}.ovrow .r b{display:block;font-size:13px;font-weight:600;line-height:1.25;color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace}.ovrow .r span{display:block;margin-top:2px;color:var(--mute);font-size:11.5px;line-height:1.2}
-.ovl .none{padding:14px;color:var(--mute);font-size:12.5px}
+.ovrow .m{flex:1;min-width:0}.ovrow .m b{display:block;font-size:var(--t-sub);font-weight:600;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovrow .sb{display:flex;align-items:center;gap:5px;margin-top:2px;color:var(--mute);font-size:var(--t-cap);line-height:1.2;min-width:0}.ovrow .sb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ovrow .pi{position:relative;flex:none;width:14px;height:14px;border-radius:50%;background:var(--card);overflow:hidden;display:inline-grid;place-items:center;font-size:var(--t-cap2);font-weight:600}.ovrow .pi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.ovrow .r{flex:none;text-align:right}.ovrow .r b{display:block;font-size:var(--t-sub);font-weight:600;line-height:1.25;color:var(--green);font-family:var(--font);font-variant-numeric:tabular-nums}.ovrow .r span{display:block;margin-top:2px;color:var(--mute);font-size:var(--t-cap);line-height:1.2}
+.ovl .none{padding:14px;color:var(--mute);font-size:var(--t-foot)}
 @media (max-width:1180px){.ovg{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:960px){.ovk{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:740px){.ovg{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:640px){.ovk{gap:8px;margin:4px 0 12px}.ovk>div{padding:9px 10px;gap:8px}.ovk .v{font-size:16px}.ovrow{padding:7px 9px;gap:8px}.ovrow .m b,.ovrow .r b{font-size:12.5px}.ovrow .sb,.ovrow .r span{font-size:11px}}
+@media (max-width:640px){.ovk{gap:8px;margin:4px 0 12px}.ovk>div{padding:9px 10px;gap:8px}.ovk .v{font-size:var(--t-head)}.ovrow{padding:7px 9px;gap:8px}.ovrow .m b,.ovrow .r b{font-size:var(--t-foot)}.ovrow .sb,.ovrow .r span{font-size:var(--t-cap)}}
 </style>"#;
 
 /// One metric tile: an icon, the number, what it is.
@@ -41,7 +41,7 @@ fn logo(url: Option<&str>, letter: &str) -> String {
 }
 
 /// The icon of a protocol, from DefiLlama's icon set (the first letter shows when there is none).
-fn proto_icon(name: &str) -> String {
+pub(super) fn proto_icon(name: &str) -> String {
     let n = name.to_lowercase();
     let slug = [("aave", "aave-v3"), ("morpho", "morpho"), ("kamino", "kamino-lend"), ("jupiter", "jupiter-lend"), ("pendle", "pendle"), ("euler", "euler"), ("fluid", "fluid"), ("spark", "sparklend"), ("yearn", "yearn-finance"), ("compound", "compound-v3"), ("moonwell", "moonwell"), ("venus", "venus"), ("lido", "lido"), ("rocket", "rocket-pool"), ("jito", "jito"), ("sanctum", "sanctum"), ("aero", "aerodrome-v2"), ("uniswap", "uniswap-v3"), ("pancake", "pancakeswap-amm-v3"), ("silo", "silo-v2")]
         .iter().find(|(k, _)| n.contains(k)).map(|(_, v)| *v);
@@ -66,7 +66,11 @@ type Act<'a> = (&'a str, String, bool, bool);
 /// A section: a heading with its icon and buttons, and a rounded list of rows.
 fn section(title: &str, icon: &str, rows: Vec<String>, acts: Vec<Act>, all: &str) -> String {
     let buttons: String = acts.iter().map(|(label, to, primary, external)| format!(r#"<a class="{}" href="{}"{}{}>{}</a>"#, if *primary { "p" } else { "" }, esc(to), if *external { r#" target="_blank" rel="noopener noreferrer""# } else { "" }, if label == &"Migrate" { r#" data-soon="1""# } else { "" }, esc(label))).collect();
-    let body: String = if rows.is_empty() { r#"<div class="none">Nothing to show right now</div>"#.to_string() } else { rows.concat() };
+    // Nothing in it: the section takes no room.
+    if rows.is_empty() {
+        return String::new();
+    }
+    let body = rows.concat();
     format!(
         r##"<section class="ovs"><div class="ovh"><h2>{} <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">{icon}</svg></h2><div class="bt">{buttons}<a class="all" href="{}">See all &rarr;</a></div></div><div class="ovl">{body}</div></section>"##,
         esc(title), esc(all)
@@ -77,7 +81,7 @@ fn f(v: &Value) -> f64 {
     v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok())).unwrap_or(0.0)
 }
 
-fn cap_first(t: &str) -> String {
+pub(super) fn cap_first(t: &str) -> String {
     let mut c = t.chars();
     c.next().map(|x| x.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
@@ -175,6 +179,9 @@ fn render(chains: &Result<Value, String>, dexes: &Result<Value, String>, pools: 
     // DEX yields.
     let dx: Vec<String> = dexes.as_ref().ok().and_then(|v| v["dexes"].as_array()).into_iter().flatten().filter(|d| f(&d["feeAprPct"]) > 0.0 && f(&d["tvlUsd"]) >= 100_000_000.0).take(5).map(|d| orow(&logo(d["dexLogo"].as_str().or_else(|| d["topPool"]["dexLogo"].as_str()), s(d, "dex")), &shown_dex(s(d, "dex")), s(d, "dex"), &format!("{} pools", thousands(f(&d["pools"]) as u64)), &format!("{:.1}% APR", f(&d["feeAprPct"])), &format!("{} fees, 24h", usd(f(&d["fees24hUsd"]))))).collect();
     h.push_str(&section("DEX yields", ICON_BARS, dx, vec![("Add liquidity", "/pools".into(), true, false)], "/dexes"));
+    if !h.contains(r#"class="ovl""#) {
+        h.push_str(r#"<div class="none">Nothing to show right now</div>"#);
+    }
     h.push_str("</div>");
     h
 }
@@ -239,7 +246,7 @@ mod tests {
         let dexes = Ok(json!({ "dexes": [{ "dex": "Uniswap V3", "feeAprPct": 17.4, "tvlUsd": 2.0e9, "fees24hUsd": 900000.0 }, { "dex": "Aerodrome Slipstream", "feeAprPct": 9.0, "tvlUsd": 5.0e8, "fees24hUsd": 300000.0 }] }));
         let pools = Ok(json!({ "pools": [{ "pair": "WETH-USDC", "chain": "Base", "fees24hUsd": 120000.0 }, { "pair": "WBTC-WETH", "chain": "Ethereum", "fees24hUsd": 60000.0 }] }));
         let lend = Ok(json!({ "markets": [{ "protocol": "Aave V3", "chain": "Base", "name": "Aave V3 USDC", "totalApyPct": 4.2 }, { "protocol": "Aave V3", "chain": "Base", "name": "x", "totalApyPct": 4.0 }, { "protocol": "Aave V3", "chain": "Ethereum", "name": "y", "totalApyPct": 3.1 }, { "protocol": "Fluid", "chain": "Base", "name": "Fluid USDC", "totalApyPct": 5.0 }] }));
-        let vault = Ok(json!({ "markets": [{ "protocol": "Morpho", "name": "Gauntlet USDC Prime", "totalApyPct": 6.5 }] }));
+        let vault = Ok(json!({ "markets": [{ "protocol": "Morpho", "name": "Gauntlet USDC Prime", "totalApyPct": 6.5, "tvlUsd": 5.0e7 }] }));
         let pendle = Ok(json!({ "markets": [{ "name": "sUSDe", "maturity": "2027-02-25", "fixedApyPct": 4.4 }] }));
         let sol = Ok(json!({ "markets": [{ "protocol": "Kamino", "name": "Main", "totalApyPct": 8.0 }] }));
         let aero = Ok(json!({ "ranked": [{ "pair": "WETH-USDC", "chain": "base", "aprPct": 55.0 }] }));

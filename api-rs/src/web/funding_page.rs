@@ -49,44 +49,44 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     let mut body = String::from(
         r#"<style>
 .fhead{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:4px 0 14px}
-.fhead h1{margin:0;font-size:26px;font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em}
-.fhead .sub{margin:4px 0 0;font-size:13px;color:var(--mute)}
+.fhead h1{margin:0;font-size:var(--t-title);font-family:"Inter Tight",Inter,sans-serif;letter-spacing:var(--tight)}
+.fhead .sub{margin:4px 0 0;font-size:var(--t-sub);color:var(--mute)}
 .fseg{display:inline-flex;gap:3px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:10px}
-.fseg a{height:30px;padding:0 12px;border-radius:7px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600;color:var(--soft);white-space:nowrap}
+.fseg a{height:30px;padding:0 12px;border-radius:7px;display:inline-flex;align-items:center;font-size:var(--t-foot);font-weight:600;color:var(--soft);white-space:nowrap}
 .fseg a:hover{color:var(--text)}
 .fseg a.on{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08);border:1px solid var(--line)}
 .ftray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:0 0 16px}
 .fkpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .fkpi>div{padding:14px 16px;border-right:1px dashed var(--line)}
 .fkpi>div:last-child{border-right:0}
-.fkpi .k{font-size:11.5px;color:var(--mute);font-weight:500}
-.fkpi .v{font-size:22px;font-weight:700;font-family:"Inter Tight","JetBrains Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.fkpi .k{font-size:var(--t-cap);color:var(--mute);font-weight:400}
+.fkpi .v{font-size:var(--t-title2);font-weight:600;font-family:var(--font);margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:var(--tight)}
 .fkpi .v.up{color:var(--green)}
 .fcard{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .fbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line)}
-.fbar h2{margin:0;font-size:15px;font-weight:600}
-.fbar .fmeta{font-size:12px;color:var(--mute)}
-.fq{height:32px!important;padding:0 11px!important;border-radius:8px!important;border:1px solid var(--line2)!important;background:var(--bg2)!important;color:var(--text)!important;font-size:13px!important;width:210px;max-width:100%}
+.fbar h2{margin:0;font-size:var(--t-head);font-weight:600}
+.fbar .fmeta{font-size:var(--t-foot);color:var(--mute)}
+.fq{height:32px!important;padding:0 11px!important;border-radius:8px!important;border:1px solid var(--line2)!important;background:var(--bg2)!important;color:var(--text)!important;font-size:var(--t-sub)!important;width:210px;max-width:100%}
 .fscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.ftbl{width:100%;border-collapse:collapse;font-size:13px;min-width:680px}
+.ftbl{width:100%;border-collapse:collapse;font-size:var(--t-sub);min-width:680px}
 .ftbl th,.ftbl td{padding:11px 14px;border-bottom:1px dashed var(--line);text-align:left;vertical-align:middle}
-.ftbl th{color:var(--mute);font-weight:500;font-size:11.5px;border-bottom:1px solid var(--line);white-space:nowrap}
+.ftbl th{color:var(--mute);font-weight:400;font-size:var(--t-cap);border-bottom:1px solid var(--line);white-space:nowrap}
 .ftbl tr:last-child td{border-bottom:0}
 .ftbl tbody tr:hover{background:var(--well)}
-.ftbl td.num,.ftbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
-.fsym{display:inline-flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px}
-.fbadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
+.ftbl td.num,.ftbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fsym{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:var(--t-sub)}
+.fbadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
 .fbadge.spot{background:rgba(240,97,30,.1);color:var(--accent);border-color:rgba(240,97,30,.24)}
 .fleg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.fleg a{color:var(--text);font-weight:500;text-transform:capitalize}.fleg a:hover{color:var(--accent)}
-.fleg span{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;color:var(--mute)}
-.fapr{display:inline-block;padding:3px 8px;border-radius:7px;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;font-weight:700;background:rgba(16,185,129,.12);color:var(--green)}
+.fleg a{color:var(--text);font-weight:400;text-transform:capitalize}.fleg a:hover{color:var(--accent)}
+.fleg span{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}
+.fapr{display:inline-block;padding:3px 8px;border-radius:7px;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;background:rgba(16,185,129,.12);color:var(--green)}
 .fneg{color:var(--red)}
 .fpos{color:var(--green)}
 .fmob{display:none}
 .frisk{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:11px;padding:14px 16px}
-.frisk b{font-size:13.5px}
-.frisk ul{margin:6px 0 0;padding-left:18px;color:var(--soft);font-size:13px;line-height:1.55}
+.frisk b{font-size:var(--t-sub)}
+.frisk ul{margin:6px 0 0;padding-left:18px;color:var(--soft);font-size:var(--t-sub);line-height:1.55}
 @media (max-width:760px){
   .fkpi{grid-template-columns:repeat(2,minmax(0,1fr))}
   .fkpi>div:nth-child(2){border-right:0}
@@ -96,9 +96,9 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
   .fmcard{padding:12px 14px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
   .fmcard:last-child{border-bottom:0}
   .fmtop{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-  .fmlegs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:2px;padding:8px 10px;background:var(--well);border-radius:8px;font-size:12px}
-  .fmlegs>div span.lbl{display:block;font-size:10.5px;color:var(--mute);margin-bottom:2px}
-  .fmmeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--mute);font-family:"JetBrains Mono",ui-monospace,monospace}
+  .fmlegs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:2px;padding:8px 10px;background:var(--well);border-radius:8px;font-size:var(--t-foot)}
+  .fmlegs>div span.lbl{display:block;font-size:var(--t-cap2);color:var(--mute);margin-bottom:2px}
+  .fmmeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;font-size:var(--t-cap);color:var(--mute);font-family:var(--font);font-variant-numeric:tabular-nums}
   .fq{width:100%}
 }
 </style>"#,
@@ -131,7 +131,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
         body.push_str(r#"<div class="pad muted">No funding arbitrage opportunities above the threshold yet. The collector refreshes every 5 minutes.</div>"#);
     } else {
         let mut desk = String::from(r#"<div class="fscroll"><table class="ftbl" data-nostack="1"><thead><tr><th>Symbol</th><th>Strategy</th><th>Long leg</th><th>Short leg</th><th class="num">Spread APR</th><th class="num">Gap / Basis</th><th class="num">Fees</th><th class="num">Break even</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="fmob">"#);
+        let mut mob = String::from(r#"<div class="fmob" data-fold>"#);
         for o in &opps {
             let sym = s(o, "symbol");
             let kind = s(o, "kind");
@@ -174,7 +174,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
         body.push_str(r#"<div class="pad muted">Waiting for first venue funding snapshot.</div>"#);
     } else {
         let mut desk = String::from(r#"<div class="fscroll"><table class="ftbl" data-nostack="1"><thead><tr><th>Symbol</th><th>Venue</th><th>Interval</th><th class="num">8h rate</th><th class="num">Simple APR</th><th class="num">24h earned</th><th class="num">7d earned</th><th class="num">Open interest</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="fmob">"#);
+        let mut mob = String::from(r#"<div class="fmob" data-fold>"#);
         for r in &rate_rows {
             let sym = s(r, "symbol");
             let venue = s(r, "venue");
@@ -191,7 +191,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
                 esc(&fk), esc(sym), esc(s(r, "tradeUrl")), esc(venue)
             ));
             mob.push_str(&format!(
-                r#"<div class="fmcard" data-fk="{}"><div class="fmtop"><span class="fsym">{}</span><span class="fleg"><a href="{}" target="_blank" rel="noopener">{}</a></span><span class="fbadge">{iv}h</span></div><b class="mono {tone}" style="font-size:13.5px">{apr:+.1}%</b><div class="fmmeta"><span>8h {r8:+.4}%</span><span>24h {e24:+.3}%</span><span>OI {oi}</span></div></div>"#,
+                r#"<div class="fmcard" data-fk="{}"><div class="fmtop"><span class="fsym">{}</span><span class="fleg"><a href="{}" target="_blank" rel="noopener">{}</a></span><span class="fbadge">{iv}h</span></div><b class="tnum {tone}" style="font-size:var(--t-sub)">{apr:+.1}%</b><div class="fmmeta"><span>8h {r8:+.4}%</span><span>24h {e24:+.3}%</span><span>OI {oi}</span></div></div>"#,
                 esc(&fk), esc(sym), esc(s(r, "tradeUrl")), esc(venue)
             ));
         }

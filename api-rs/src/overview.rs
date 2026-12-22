@@ -505,7 +505,8 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
     Ok(json!({
         "wallet": wallet, "chain": "Solana", "headline": headline, "netWorthUsd": r2(net),
         "change24hUsd": 0.0, "change24hPct": 0.0, "blendedApyPct": 0.0, "movedMostToday": Value::Null,
-        "breakdown": { "protocolsUsd": r2(protocols), "debtUsd": 0, "liquidityPoolsUsd": r2(lp_usd), "defiUsd": r2(protocols), "walletUsd": r2(wallet_usd), "walletSharePct": share(wallet_usd), "defiSharePct": share(protocols), "borrowedSharePct": 0.0 },
+        // As on EVM: pool positions are counted on their own line only, and `defiUsd` is both together.
+        "breakdown": { "protocolsUsd": r2((protocols - lp_usd).max(0.0)), "debtUsd": 0, "liquidityPoolsUsd": r2(lp_usd), "defiUsd": r2(protocols), "walletUsd": r2(wallet_usd), "walletSharePct": share(wallet_usd), "defiSharePct": share(protocols), "borrowedSharePct": 0.0 },
         "warnings": warnings, "opportunities": opportunities,
         "holdings": {
             "liquidityPools": p["protocols"].as_array().into_iter().flatten().flat_map(|g| g["positions"].as_array().cloned().unwrap_or_default()).filter(|x| x["kind"] == "lp").map(|x| x["detail"].clone()).collect::<Vec<_>>(),

@@ -7,12 +7,19 @@
 //! Your share per day = (fees + incentives) x yours / (allocated + yours): big stakes dilute small pools.
 
 use crate::tools::{bad, opt_num, opt_str, ToolError};
+
 use serde_json::{json, Map, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+pub mod manage;
+
 const DATA: &str = "https://aero.deftools.xyz/data/v3.json";
+/// AERO and veAERO from before the 2026-10-22 launch; the old AERO upgrades 1 to 1 on aero.xyz.
 const AERO_BASE: &str = "0x940181a94a35a4569e4529a3cdfb74e38fd98631";
+const OLD_LOCKS: &str = "0xebf418fe2512e7e6bd9b87a8f0f294acdc67e6b4";
+/// The amount pools are ranked for when the wallet has nothing staked.
+const EXAMPLE: f64 = 10_000.0;
 
 static CACHE: LazyLock<Mutex<Option<(Instant, Value)>>> = LazyLock::new(Default::default);
 
@@ -37,37 +44,91 @@ fn earn(pay: f64, weight: f64, amt: f64) -> f64 {
     if amt <= 0.0 { 0.0 } else { pay * amt / (weight + amt) }
 }
 
-pub async fn aero_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
-    let wallet = opt_str(a, "wallet")?;
-    let mut amount = opt_num(a, "amountSaero")?;
-    let mut staked = Value::Null;
-    if amount.is_none() {
-        let w = wallet.clone().ok_or_else(|| bad("give amountSaero (how much sAERO to allocate) or a wallet that holds sAERO"))?;
-        let held = crate::extra::saero_of(http, &w).await;
-        let total: f64 = held.iter().map(|(_, x)| x).sum();
-        if total <= 0.0 {
-            return Err(ToolError("This wallet holds no sAERO on Base. Stake AERO on app.aero.xyz first, or pass amountSaero to plan.".into()));
-        }
-        staked = json!(held.iter().map(|(n, x)| json!({ "position": n, "saero": (x * 100.0).round() / 100.0 })).collect::<Vec<_>>());
-        amount = Some(total);
+/// What a gauge pays its voters per day.
+fn pays(g: &Value) -> f64 {
+    g["feesUsdPerDay"].as_f64().unwrap_or(0.0) + g["incentivesUsdPerDay"].as_f64().unwrap_or(0.0)
+}
+
+fn pair(g: &Value) -> String {
+    format!("{}-{}", g["symbol0"].as_str().unwrap_or("?"), g["symbol1"].as_str().unwrap_or("?"))
+}
+
+/// One ranking to make.
+struct Ask {
+    amount: f64,
+    chain: Option<String>,
+    min_pool: f64,
+    steady_only: bool,
+    limit: usize,
+    /// Votes this position already has, by (chain, gauge): taken out of the pool's weight, or it would dilute itself.
+    own: std::collections::HashMap<(String, String), f64>,
+    /// A split of the person's own to value: (gauge on Base, percent).
+    split: Vec<(String, f64)>,
+}
+
+impl Ask {
+    fn new(amount: f64) -> Self {
+        Ask { amount, chain: None, min_pool: 100_000.0, steady_only: false, limit: 10, own: Default::default(), split: vec![] }
     }
-    let amount = amount.unwrap_or(0.0);
-    if amount <= 0.0 {
+}
+
+fn split_of(a: &Map<String, Value>) -> Vec<(String, f64)> {
+    a.get("split").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|x| Some((x["gauge"].as_str()?.to_lowercase(), x["pct"].as_f64()?))).collect()
+}
+
+pub async fn aero_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    let wallet = opt_str(a, "wallet")?.map(|w| w.to_lowercase());
+    let mut q = Ask::new(opt_num(a, "amountSaero")?.unwrap_or(0.0));
+    if a.contains_key("amountSaero") && q.amount <= 0.0 {
         return Err(bad("amountSaero must be above zero"));
     }
-    let chain = opt_str(a, "chain")?.map(|c| c.to_lowercase());
-    let min_pool = opt_num(a, "minPoolSaero")?.unwrap_or(100_000.0);
-    let steady_only = a.get("steadyOnly").and_then(|v| v.as_bool()).unwrap_or(false);
-    let data = scan(http).await?;
+    q.split = split_of(a);
+    let (mut staked, mut example) = (Value::Null, false);
+    if q.amount <= 0.0 {
+        let w = wallet.clone().ok_or_else(|| bad("give amountSaero (how much sAERO to allocate) or a wallet that holds sAERO"))?;
+        let held = manage::held_lately(http, &w).await?;
+        let one = manage::token_id(a);
+        let mine: Vec<&manage::Held> = if one.is_some() { vec![manage::pick(&held, one)?] } else { held.iter().collect() };
+        // A split is made of what can move from here; a ranking of everything the wallet votes with.
+        q.amount = mine.iter().map(|h| if q.split.is_empty() { h.power as f64 / 1e18 } else { h.budget() }).sum();
+        for h in &mine {
+            for (k, x) in manage::own(h) {
+                *q.own.entry(k).or_default() += x;
+            }
+        }
+        if q.amount > 0.0 {
+            staked = json!(mine.iter().map(|h| json!({ "position": format!("sAERO #{}", h.id), "saero": (h.power as f64 / 1e16).round() / 100.0 })).collect::<Vec<_>>());
+        } else {
+            (q.amount, example) = (EXAMPLE, true);
+        }
+    }
+    q.chain = opt_str(a, "chain")?.map(|c| c.to_lowercase());
+    q.min_pool = opt_num(a, "minPoolSaero")?.unwrap_or(q.min_pool);
+    q.steady_only = a.get("steadyOnly").and_then(|v| v.as_bool()).unwrap_or(false);
+    q.limit = opt_num(a, "limit")?.unwrap_or(10.0).clamp(1.0, 50.0) as usize;
+    let mut r = ranked(http, &scan(http).await?, &q).await?;
+    r["wallet"] = json!(wallet);
+    r["yourPositions"] = staked;
+    r["amountIsExample"] = json!(example);
+    if example {
+        r["note"] = json!(format!("{} Pools are ranked for an example of 10,000 sAERO; pass amountSaero for your own amount.", manage::NONE));
+    }
+    Ok(r)
+}
+
+async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, ToolError> {
+    let amount = q.amount;
+    let weigh = |g: &Value| {
+        let k = (g["chain"].as_str().unwrap_or("").to_string(), g["gauge"].as_str().unwrap_or("").to_lowercase());
+        (g["weight"].as_f64().unwrap_or(0.0) - q.own.get(&k).copied().unwrap_or(0.0)).max(0.0)
+    };
     let mut gs: Vec<G> = data["gauges"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter(|g| chain.as_ref().is_none_or(|c| g["chain"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(c) || (c == "op" && x == "optimism"))))
-        .filter(|g| g["weight"].as_f64().unwrap_or(0.0) >= min_pool && g["partial"] != true)
-        .filter(|g| !steady_only || steady(g))
-        .map(|g| G { pay: g["feesUsdPerDay"].as_f64().unwrap_or(0.0) + g["incentivesUsdPerDay"].as_f64().unwrap_or(0.0), weight: g["weight"].as_f64().unwrap_or(0.0), v: g.clone() })
-        .filter(|g| g.pay > 0.0)
+        .filter(|g| q.chain.as_ref().is_none_or(|c| g["chain"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(c) || (c == "op" && x == "optimism"))))
+        .map(|g| G { pay: pays(g), weight: weigh(g), v: g.clone() })
+        .filter(|g| g.weight >= q.min_pool && g.v["partial"] != true && g.pay > 0.0 && (!q.steady_only || steady(&g.v)))
         .collect();
     if gs.is_empty() {
         return Err(ToolError("No pools pass these filters right now.".into()));
@@ -93,7 +154,7 @@ pub async fn aero_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Re
     let row = |g: &G, amt: f64| {
         let day = earn(g.pay, g.weight, amt);
         json!({
-            "chain": g.v["chain"], "pair": format!("{}-{}", g.v["symbol0"].as_str().unwrap_or("?"), g.v["symbol1"].as_str().unwrap_or("?")), "kind": g.v["kind"],
+            "chain": g.v["chain"], "pair": pair(&g.v), "kind": g.v["kind"],
             "pool": g.v["pool"], "gauge": g.v["gauge"],
             "poolPaysUsdPerDay": (g.pay * 100.0).round() / 100.0, "feesUsdPerDay": (g.v["feesUsdPerDay"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0, "incentivesUsdPerDay": (g.v["incentivesUsdPerDay"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0,
             "saeroAllocatedNow": g.weight.round(),
@@ -104,15 +165,25 @@ pub async fn aero_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Re
     };
     let plan: Vec<Value> = top.iter().zip(&alloc).filter(|(_, x)| **x > 0.0).map(|(g, x)| { let mut r = row(g, *x); r["allocateSaero"] = json!(x.round()); r["sharePct"] = json!((x / amount * 100.0).round()); r }).collect();
     let plan_day: f64 = top.iter().zip(&alloc).map(|(g, x)| earn(g.pay, g.weight, *x)).sum();
-    let n = opt_num(a, "limit")?.unwrap_or(10.0).clamp(1.0, 50.0) as usize;
+    // The person's own split, valued the same way.
+    let yours: Vec<Value> = q
+        .split
+        .iter()
+        .filter_map(|(gauge, pct)| {
+            let g = data["gauges"].as_array()?.iter().find(|g| g["chain"] == "base" && g["gauge"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(gauge)))?;
+            Some(json!({ "gauge": gauge, "pair": pair(g), "pct": pct, "usdPerDay": (earn(pays(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0 }))
+        })
+        .collect();
+    let yours_day: f64 = yours.iter().filter_map(|x| x["usdPerDay"].as_f64()).sum();
+    let n = q.limit;
     Ok(json!({
-        "amountSaero": amount.round(), "wallet": wallet, "yourPositions": staked,
+        "amountSaero": amount.round(), "yourSplit": if q.split.is_empty() { Value::Null } else { json!({ "pools": yours, "pct": q.split.iter().map(|x| x.1).sum::<f64>(), "usdPerDay": (yours_day * 100.0).round() / 100.0 }) },
         "aeroPriceUsd": price, "valueUsd": value.map(|v| v.round()),
         "plan": { "split": plan, "usdPerDay": (plan_day * 100.0).round() / 100.0, "aprPct": value.filter(|v| *v > 0.0).map(|v| (plan_day * 365.0 / v * 10000.0).round() / 100.0) },
         "ranked": gs.iter().take(n).map(|g| row(g, amount)).collect::<Vec<_>>(),
         "moveCostUsd": data["moveCostUsd"],
         "dataAsOf": data["checkedAt"], "windowHours": data["windowHours"],
-        "how": "Allocate on app.aero.xyz/markets/allocate (enter the split). A stake can be moved again about 47 hours after it was last allocated on a network; moving across chains costs the moveCostUsd fee.",
+        "how": "build_aero_allocate puts a position's votes on Base pools; other chains go through app.aero.xyz/markets/allocate. Votes can be moved again about 47 hours after the last move on a network; moving across chains costs the moveCostUsd fee.",
         "notes": [
             "Earnings use the last 96 hours of fees plus incentives streaming now, shared pro rata with everyone allocated to the pool, your amount included.",
             "Fees move with trading, and incentives end: steady marks pools that paid at least half their average in most hours of the last week.",
@@ -134,7 +205,9 @@ pub fn definition(read: &Value) -> Value {
     json!({ "name": "aero_allocate", "title": "Where to allocate sAERO",
         "description": "Aero rewards: where staked AERO (sAERO) earns the most when allocated to pools on Base, Ethereum, OP Mainnet, Arbitrum, Ink, Robinhood Chain and Arc. For an amount (or a wallet's own sAERO) it ranks pools by what that amount would earn per day after diluting the pool, gives APR, marks steady pools, and recommends a split across up to three pools. Answers \"where should I allocate my AERO\" and \"how do I earn more fees with sAERO\".",
         "inputSchema": { "type": "object", "properties": {
-            "amountSaero": { "type": "number", "description": "How much sAERO to place. Leave out to use the wallet's sAERO." },
+            "amountSaero": { "type": "number", "description": "How much sAERO to place. Leave out to use the wallet's sAERO (a wallet with none gets an example of 10,000)." },
+            "tokenId": { "type": "string", "description": "With wallet: only this sAERO position." },
+            "split": { "type": "array", "description": "Optional: your own split on Base to value, [{gauge, pct}].", "items": { "type": "object", "properties": { "gauge": { "type": "string" }, "pct": { "type": "number" } } } },
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
             "chain": { "type": "string", "description": "Only this chain: base, ethereum, optimism, arbitrum, ink, robinhood, arc." },
             "steadyOnly": { "type": "boolean", "description": "Only pools that paid steadily over the last week." },
@@ -152,19 +225,6 @@ const MAX_GAUGES: usize = 20;
 fn sel(sig: &str) -> String {
     alloy_primitives::hex::encode(&alloy_primitives::keccak256(sig.as_bytes())[..4])
 }
-fn w(a: &str) -> String {
-    format!("{:0>64}", a.trim_start_matches("0x").to_lowercase())
-}
-fn u(n: u64) -> String {
-    format!("{n:064x}")
-}
-async fn base_call(http: &reqwest::Client, to: &str, data: String) -> Option<alloy_primitives::U256> {
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": format!("0x{data}") }, "latest"] });
-    let v = crate::rpcpool::post(http, 8453, &body, Duration::from_secs(10)).await.ok()?;
-    let s = v["result"].as_str()?.trim_start_matches("0x");
-    alloy_primitives::U256::from_str_radix(s.get(..64)?, 16).ok()
-}
-
 /// The voter's return-to-idle marker: the low 20 bytes of keccak256("DROMOS_DEALLOC_GAUGE").
 fn dealloc_gauge() -> String {
     format!("0x{}", alloy_primitives::hex::encode(&alloy_primitives::keccak256(b"DROMOS_DEALLOC_GAUGE")[12..]))
@@ -216,27 +276,9 @@ fn refusal(reason: &str) -> Option<&'static str> {
 pub async fn build_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
     use alloy_primitives::U256;
     let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required (the owner of the sAERO position)"))?.to_lowercase();
-    let n = base_call(http, ESCROW, format!("{}{}", sel("balanceOf(address)"), w(&wallet))).await.unwrap_or_default().to::<u64>();
-    if n == 0 {
-        return Err(ToolError("This wallet holds no sAERO position on Base. Stake AERO on app.aero.xyz first.".into()));
-    }
-    let mut ids = Vec::new();
-    for i in 0..n.min(20) {
-        if let Some(id) = base_call(http, ESCROW, format!("{}{}{}", sel("tokenOfOwnerByIndex(address,uint256)"), w(&wallet), u(i))).await {
-            ids.push(id);
-        }
-    }
-    let want = a.get("tokenId").and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
-    let id = match want {
-        Some(t) => *ids.iter().find(|x| x.to::<u64>() == t).ok_or_else(|| ToolError(format!("This wallet does not hold sAERO #{t}. It holds {}.", ids.iter().map(|x| format!("#{x}")).collect::<Vec<_>>().join(", "))))?,
-        None => ids[0],
-    };
-    let idw = format!("{id:064x}");
-    let (idle, on_base) = futures::join!(
-        base_call(http, ROOT_VOTER, format!("{}{idw}{}", sel("allocationChainAmounts(uint256,uint256)"), u(0))),
-        base_call(http, ROOT_VOTER, format!("{}{idw}{}", sel("allocationChainAmounts(uint256,uint256)"), u(8453))),
-    );
-    let (idle, on_base) = (idle.unwrap_or_default().to::<u128>(), on_base.unwrap_or_default().to::<u128>());
+    let (list, _) = manage::held(http, &wallet).await?;
+    let h = manage::pick(&list, manage::token_id(a))?;
+    let (id, idle, on_base) = (U256::from(h.id), h.idle, h.on_base);
     let back = a.get("returnToIdle").and_then(|v| v.as_bool()).unwrap_or(false);
     let (data, title, parts) = if back {
         if on_base == 0 {
@@ -250,12 +292,10 @@ pub async fn build_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> R
         }
         // The split: given as [{gauge, pct}], or the best Base split for this amount.
         let picks: Vec<(String, f64)> = match a.get("split").and_then(|v| v.as_array()) {
-            Some(list) => list.iter().filter_map(|x| Some((x["gauge"].as_str()?.to_lowercase(), x["pct"].as_f64()?))).collect(),
+            Some(_) => split_of(a),
             None => {
-                let mut pa = Map::new();
-                pa.insert("amountSaero".into(), json!(total as f64 / 1e18));
-                pa.insert("chain".into(), json!("base"));
-                let plan = aero_allocate(&pa, http).await?;
+                let q = Ask { chain: Some("base".into()), own: manage::own(h), ..Ask::new(h.budget()) };
+                let plan = ranked(http, &scan(http).await?, &q).await?;
                 let rows = plan["plan"]["split"].as_array().cloned().unwrap_or_default();
                 let sum: f64 = rows.iter().filter_map(|r| r["allocateSaero"].as_f64()).sum();
                 rows.iter().filter_map(|r| Some((r["gauge"].as_str()?.to_lowercase(), r["allocateSaero"].as_f64()? / sum.max(1e-9) * 100.0))).collect()
@@ -297,7 +337,7 @@ pub async fn build_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> R
         return Err(ToolError(why.into()));
     }
     let r = json!({
-        "chainId": 8453, "wallet": wallet, "tokenId": id.to_string(), "positions": ids.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
+        "chainId": 8453, "wallet": wallet, "tokenId": id.to_string(), "positions": list.iter().map(|x| x.id.to_string()).collect::<Vec<_>>(),
         "saeroIdle": (idle as f64 / 1e18 * 100.0).round() / 100.0, "saeroOnBase": (on_base as f64 / 1e18 * 100.0).round() / 100.0,
         "allocation": parts, "simulation": crate::sim::summary(&sims),
         "transactions": [{ "step": 1, "label": title.clone(), "chainId": 8453, "from": wallet, "to": ROOT_VOTER, "data": data, "value": "0x0" }],
@@ -313,7 +353,7 @@ pub fn build_definition() -> Value {
         "description": "Allocate an sAERO position on Base to pools (by default the best Base split that aero_allocate finds for it), or return it to idle. Returns a sign link; dry run first, with the voter's refusals in plain words (cooldown, lock ended).",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "description": "Owner of the sAERO position (Base)." },
-            "tokenId": { "type": "integer", "description": "Which position; default the first." },
+            "tokenId": { "type": ["integer", "string"], "description": "Which position; default the first." },
             "split": { "type": "array", "description": "Optional [{gauge, pct}] on Base; pct adds up to 100 or less (the rest stays idle).", "items": { "type": "object", "properties": { "gauge": { "type": "string" }, "pct": { "type": "number" } } } },
             "returnToIdle": { "type": "boolean", "description": "Take everything on Base back to idle instead." } }, "required": ["wallet"], "additionalProperties": false },
         "annotations": { "readOnlyHint": true, "openWorldHint": true },

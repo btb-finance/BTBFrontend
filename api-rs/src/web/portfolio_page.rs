@@ -34,7 +34,8 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     let body = format!(
         r#"<section class="hero" style="padding:28px 16px 20px"><h1>Your portfolio</h1>
 <form class="walletform" method="get" action="/portfolio"><input name="wallet" placeholder="0x... or a Solana address" value="{}" autocomplete="off" spellcheck="false"><button class="btn go" type="submit">Show portfolio</button><button class="btn" type="button" id="connect">Connect wallet</button></form>{}<div id="msg" class="muted" style="margin-top:12px"></div></section>
-<style>.walletform{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}}.walletform input{{flex:1 1 320px;max-width:520px;height:46px}}.walletform .btn,.walletform button{{height:46px;padding:0 16px}}.wp{{max-width:640px;margin:12px auto 0}}@media (max-width:640px){{.wp{{font-size:15px;line-height:1.55;text-align:left}}.walletform{{flex-direction:column;align-items:stretch}}.walletform input,.walletform button{{width:100%;max-width:none;height:48px;flex:0 0 auto}}.hero h1{{text-align:left}}}}</style>
+<div class="pfwhy"><div><b>Everything in one place</b><span>Tokens, loans, pools and rewards on every chain BTB reads.</span></div><div><b>What needs attention</b><span>Positions that stopped earning, loans at risk, fees to collect.</span></div><div><b>Just looking is safe</b><span>An address only lets BTB look. Moving money always needs your wallet.</span></div></div><p class="pfsam"><a class="btn" href="/portfolio/demo">See a sample first</a></p><style>.pfwhy{{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;max-width:900px;margin:12px auto 0}}.pfwhy div{{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--card)}}.pfwhy b{{display:block;font-size:var(--t-head);margin-bottom:4px}}.pfwhy span{{color:var(--mute);font-size:var(--t-sub);line-height:1.45}}.pfsam{{text-align:center;margin:16px 0}}@media (max-width:640px){{.pfwhy{{grid-template-columns:minmax(0,1fr);gap:0}}.pfwhy div{{border-width:1px 0 0;border-radius:0;background:none;padding:14px 0}}.pfsam .btn{{width:100%;height:48px;display:flex;align-items:center;justify-content:center}}}}</style>
+<style>.walletform{{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px}}.walletform input{{flex:1 1 320px;max-width:520px;height:46px}}.walletform .btn,.walletform button{{height:46px;padding:0 16px}}.wp{{max-width:640px;margin:12px auto 0}}@media (max-width:640px){{.wp{{font-size:var(--t-head);line-height:1.55;text-align:left}}.walletform{{flex-direction:column;align-items:stretch}}.walletform input,.walletform button{{width:100%;max-width:none;height:48px;flex:0 0 auto}}.hero h1{{text-align:left}}}}</style>
 "#,
         esc(typed),
         if bad_input { note("That does not look like a wallet address. EVM addresses start with 0x and have 42 characters.", true) } else { String::new() }
@@ -78,7 +79,7 @@ pub(super) fn sig(x: f64) -> String {
 /// One liquidity position: value, venue and status, the price range with where the price sits, both token amounts, fees and rewards.
 pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let state = match p["inRange"].as_bool() { Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
-    let auto = if p["autoManaged"].as_bool() == Some(true) { " · auto" } else { "" };
+    let auto = if p["autoManaged"].as_bool() == Some(true) || p["autoManaged"]["active"] == true { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
     let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if sol && t.len() > 10 { format!(" · {}..{}", esc(&t[..4]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
@@ -113,16 +114,16 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     if p["staked"].is_object() && num(&p["staked"]["earned"]) > 0.0 {
         h.push_str(&format!(r#"<div class="tk m"><span>Staked · earned {} {}{}</span></div>"#, sig(num(&p["staked"]["earned"])), esc(s(&p["staked"], "reward")), p["staked"]["earnedUsd"].as_f64().map(|u| format!(" ({})", dollars(u))).unwrap_or_default()));
     }
-    // Open the position to collect, remove or close it (only the wallet's own, not a BTB smart wallet's).
+    // Open the position to collect, remove or close it (also one a BTB smart wallet or a gauge holds).
     let id = s(p, "tokenId");
     if manage && sol {
         // Withdrawing and collecting on Solana happen on the DEX for now; adding more opens the same Add page.
         let site = if s(p, "dex") == "Orca" { "https://www.orca.so/portfolio" } else { "https://raydium.io/portfolio/?tab=Concentrated" };
         let pool = s(p, "pool").trim_start_matches("solana:");
         h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end;gap:8px"><a class="btn" href="/pools/solana/{}/add">Add more</a><a class="btn" href="{site}" target="_blank" rel="noopener">Manage on {}</a></div>"#, esc(&urlenc(pool)), esc(s(p, "dex"))));
-    } else if manage && !id.is_empty() && s(p, "heldBy") != "BTB smart wallet" {
+    } else if manage && !id.is_empty() {
         let slug = s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase();
-        h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end"><a class="btn" href="/lp/{}/{}?dex={}">Manage</a></div>"#, esc(&urlenc(&slug)), esc(&urlenc(id)), esc(&urlenc(s(p, "dex")))));
+        h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end"><a class="btn" href="/lp/{}/{}?pm={}">Manage</a></div>"#, esc(&urlenc(&slug)), esc(&urlenc(id)), esc(&urlenc(s(p, "positionManager")))));
     }
     h.push_str("</div>");
     h
@@ -168,7 +169,7 @@ pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     let js = r#"(function(){
 var el=document.getElementById('pf');if(!el)return;var w=el.dataset.w;
 function wireHoldings(){
-  var q=document.getElementById('pf-hq'),net=document.getElementById('pf-hnet'),dust=document.getElementById('pf-hdust');
+  var q=document.getElementById('pf-hq'),net=document.querySelector('.pf-htool input[name=net]'),dust=document.getElementById('pf-hdust');
   var rows=document.querySelectorAll('.pf-hrow');
   if(!q||!rows.length||q.dataset.wired)return;q.dataset.wired='1';
   function apply(){
@@ -248,7 +249,7 @@ function hydrateExtras(){
 hydrateExtras();
 if(el.dataset.state==='ready')return;
 function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;hydrateExtras();if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
-setTimeout(poll,1200);
+setTimeout(poll,300);
 })();"#;
     pg.extra_js = Some(js);
     ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
@@ -260,7 +261,7 @@ fn wallet_switcher(h: &HeaderMap, current: &str) -> String {
     let short = |w: &str| format!("{}...{}", &w[..6.min(w.len())], &w[w.len().saturating_sub(4)..]);
     let tab = |label: &str, href: &str, sub: &str, on: bool| format!(r#"<a class="wtab{}" href="{href}"><b>{label}</b><span>{}</span></a>"#, if on { " on" } else { "" }, esc(sub));
     format!(
-        r#"<style>.wsw{{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}}.wtab{{display:flex;align-items:baseline;gap:8px;padding:8px 16px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}}.wtab b{{font-weight:600}}.wtab span{{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12.5px;color:var(--mute)}}.wtab.on{{background:var(--card2);color:var(--text)}}</style><div class="wsw">{}{}{}</div>"#,
+        r#"<style>.wsw{{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}}.wtab{{display:flex;align-items:baseline;gap:8px;padding:8px 16px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}}.wtab b{{font-weight:600}}.wtab span{{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}}.wtab.on{{background:var(--card2);color:var(--text)}}</style><div class="wsw">{}{}{}</div>"#,
         tab("All", "/portfolio/all", "2 wallets", current == "all"),
         tab("Ethereum", &format!("/portfolio/{e}"), &short(&e), current.eq_ignore_ascii_case(&e)),
         tab("Solana", &format!("/portfolio/{sol}"), &short(&sol), current == sol)
@@ -281,6 +282,31 @@ fn merge_overviews(evm: &Value, sol: &Value) -> Value {
         m["holdings"][k] = json!(v);
     }
     m
+}
+
+/// Asks for a read of the wallet this browser connected, if there is none yet.
+pub(super) async fn look_first(app: &App, h: &HeaderMap) {
+    for w in [cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)].into_iter().flatten() {
+        crate::walletcache::look_first(app, &w).await;
+    }
+}
+
+/// The overview of whatever this browser connected, two wallets as one, and how far the read is: "none" without a wallet.
+pub(super) fn connected_overview(app: &App, h: &HeaderMap) -> (&'static str, Option<Value>) {
+    let wallets: Vec<String> = [cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)].into_iter().flatten().collect();
+    if wallets.is_empty() {
+        return ("none", None);
+    }
+    let read: Vec<Option<Value>> = wallets.iter().map(|w| match crate::walletcache::peek(app, "wallet_overview", &args(&[("wallet", json!(w))])) {
+        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(o),
+        _ => None,
+    }).collect();
+    let state = if wallets.iter().any(|w| crate::walletcache::updating(w)) { "partial" } else { "ready" };
+    match read.as_slice() {
+        [Some(a)] => (state, Some(a.clone())),
+        [Some(a), Some(b)] => (state, Some(merge_overviews(a, b))),
+        _ => ("loading", None),
+    }
 }
 
 /// The "All" tab: both wallets read from the wallet cache; a skeleton until both are in.
@@ -311,7 +337,7 @@ pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
 /// Shown while the full read is running: the balances if they are in, placeholders for the rest.
 fn render_partial(_wallet: &str, t: &Value) -> String {
     let mut body = String::from(STYLE);
-    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:13px;margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pfp 1s ease-in-out infinite}</style>"#);
+    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:var(--t-sub);margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pfp 1s ease-in-out infinite}</style>"#);
     body.push_str(r#"<h1 class="sr">Portfolio</h1>"#);
     let toks = t["tokens"].as_array().cloned().unwrap_or_default();
     body.push_str(r#"<div class="strip"><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div></div>"#);
@@ -327,8 +353,11 @@ fn render_partial(_wallet: &str, t: &Value) -> String {
 
 /// The bell: what needs attention for the wallet this browser connected. The count is the number of warnings; -1 while the wallet is still being read.
 pub async fn notifications(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    // `x-ready`: every connected wallet has been read, so the portfolio page would open complete.
+    let ready = matches!(connected_overview(&app, &h), ("ready", Some(_)));
     let respond = |count: i64, html: String, worth: Option<f64>| {
         let mut hm = HeaderMap::new();
+        hm.insert("x-ready", HeaderValue::from_static(if ready { "1" } else { "0" }));
         if let Some(Ok(v)) = worth.map(|w| HeaderValue::from_str(&dollars(w))) {
             hm.insert("x-networth", v);
         }
@@ -417,106 +446,105 @@ pub async fn demo() -> Response {
 
 pub(super) const STYLE: &str = r#"<style>
 .pfbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0 12px}
-.pfbar h1{margin:0;font-size:26px;letter-spacing:-.02em}
-.pfbar .pfsub{font-size:13px;color:var(--mute);display:flex;align-items:center;gap:8px;margin-top:3px}
+.pfbar h1{margin:0;font-size:var(--t-title);letter-spacing:var(--tight)}
+.pfbar .pfsub{font-size:var(--t-sub);color:var(--mute);display:flex;align-items:center;gap:8px;margin-top:3px}
 .pfbar .pfacts{display:flex;flex-wrap:wrap;gap:8px}
 .btn.orange{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}.btn.orange:hover{opacity:.92;color:#fff;border-color:var(--accent)}
-.pf-live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:12.5px;font-weight:500}.pf-live i{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
+.pf-live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:var(--t-foot);font-weight:400}.pf-live i{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
 .pf-tray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:14px 0}
 .pf-trayhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 8px}
-.pf-trayhead h2{margin:0;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
-.pf-trayhead .sub{font-size:13px;color:var(--mute);font-weight:400}
-.pf-trayfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 6px;font-size:12.5px;color:var(--mute)}
+.pf-trayhead h2{margin:0;font-size:var(--t-head);font-weight:600;display:flex;align-items:center;gap:8px}
+.pf-trayhead .sub{font-size:var(--t-sub);color:var(--mute);font-weight:400}
+.pf-trayfoot{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 6px;font-size:var(--t-foot);color:var(--mute)}
 .pf-in{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .pf-nwgrid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
 .pf-nwleft{padding:20px 22px;border-right:1px dashed var(--line)}
 .pf-nwright{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
-.pf-big{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:48px;font-weight:700;letter-spacing:-.035em;line-height:1.05;font-variant-numeric:tabular-nums}
-.pf-big .cents{color:var(--mute);font-weight:600;letter-spacing:-.02em}
-.pf-big2{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:30px;font-weight:700;letter-spacing:-.025em;margin:4px 0 12px;font-variant-numeric:tabular-nums}
-.pf-lbl{font-size:12.5px;font-weight:500;color:var(--mute);margin:0 0 8px}
-.pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:13px;font-weight:600;margin-top:10px;font-variant-numeric:tabular-nums}
+.pf-big{font-family:var(--font);font-size:var(--t-hero);font-weight:600;letter-spacing:var(--tight);line-height:1.05;font-variant-numeric:tabular-nums}
+.pf-big .cents{color:var(--mute);font-weight:600;letter-spacing:var(--tight)}
+.pf-big2{font-family:var(--font);font-size:var(--t-large);font-weight:600;letter-spacing:var(--tight);margin:4px 0 12px;font-variant-numeric:tabular-nums}
+.pf-lbl{font-size:var(--t-foot);font-weight:400;color:var(--mute);margin:0 0 8px}
+.pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:var(--t-sub);font-weight:600;margin-top:10px;font-variant-numeric:tabular-nums}
 .pf-delta.up{background:var(--green-soft);color:var(--green)}.pf-delta.dn{background:var(--red-soft);color:var(--red)}.pf-delta.flat{background:var(--card2);color:var(--mute)}
 .pf-mgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-top:1px dashed var(--line);margin-top:20px}
 .pf-mcell{padding:12px 14px 4px 0;border-bottom:1px dashed var(--line)}
 .pf-mcell:nth-child(odd){padding-right:16px;border-right:1px dashed var(--line)}
 .pf-mcell:nth-child(even){padding-left:16px}
 .pf-mcell:nth-last-child(-n+2){border-bottom:0;padding-bottom:0}
-.pf-mcell .mk{font-size:12.5px;color:var(--mute);white-space:nowrap}
-.pf-mcell .mv{font-family:"Inter Tight","Inter",system-ui,sans-serif;font-size:19px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
+.pf-mcell .mk{font-size:var(--t-foot);color:var(--mute);white-space:nowrap}
+.pf-mcell .mv{font-family:var(--font);font-size:var(--t-title3);font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
 .pf-seg{display:flex;gap:3px;height:10px;border-radius:5px;overflow:hidden;margin:8px 0 12px;background:var(--card2)}
 .pf-seg span{display:block;height:100%;border-radius:3px;min-width:3px}
 .seg-wal{background:var(--text)}.seg-defi{background:var(--accent)}.seg-low{background:var(--mute)}
-.pf-crows{display:flex;flex-direction:column;gap:7px;font-size:13px}
+.pf-crows{display:flex;flex-direction:column;gap:7px;font-size:var(--t-sub)}
 .pf-crow{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px}
-.pf-crow b{font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}
+.pf-crow b{font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}
 .sq{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:6px;vertical-align:-1px}
 .sq.wal{background:var(--text)}.sq.defi{background:var(--accent)}.sq.red{background:var(--red)}.sq.amb{background:var(--amber)}.sq.gry{background:var(--mute)}
 .pf-alloc{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));border-top:1px solid var(--line)}
 .pf-aslice{padding:12px 14px;border-right:1px dashed var(--line);border-bottom:1px dashed var(--line)}
-.pf-aslice .nm{font-size:12.5px;color:var(--soft);display:flex;align-items:center;gap:6px}
-.pf-aslice .nums{display:flex;align-items:baseline;justify-content:space-between;margin-top:6px;font-family:"JetBrains Mono",ui-monospace,monospace}
-.pf-aslice .nums b{font-size:16px}.pf-aslice .nums span{font-size:12px;color:var(--mute)}
-.pf-htool{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
-.pf-htool input{height:34px;flex:1 1 180px;max-width:260px}.pf-htool select{height:34px}
-.pf-dust{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--soft);cursor:pointer;margin-left:auto}
-.pf-htbl{width:100%;border-collapse:collapse;font-size:13.5px}
-.pf-htbl th{font-size:11.5px;color:var(--mute);font-weight:500;padding:9px 14px;border-bottom:1px solid var(--line);background:transparent;text-transform:none;letter-spacing:0}
+.pf-aslice .nm{font-size:var(--t-foot);color:var(--soft);display:flex;align-items:center;gap:6px}
+.pf-aslice .nums{display:flex;align-items:baseline;justify-content:space-between;margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}
+.pf-aslice .nums b{font-size:var(--t-head)}.pf-aslice .nums span{font-size:var(--t-foot);color:var(--mute)}
+.pf-htool{padding:10px 14px;border-bottom:1px solid var(--line)}
+.pf-dust{display:inline-flex;align-items:center;gap:6px;font-size:var(--t-foot);color:var(--soft);cursor:pointer;margin-left:auto}
+.pf-htbl{width:100%;border-collapse:collapse;font-size:var(--t-sub)}
+.pf-htbl th{font-size:var(--t-cap);color:var(--mute);font-weight:400;padding:9px 14px;border-bottom:1px solid var(--line);background:transparent;text-transform:none;letter-spacing:0}
 .pf-htbl td{padding:11px 14px;border-bottom:1px dashed var(--line)}
 .pf-htbl tr:last-child td{border-bottom:0}
 .pf-barmini{display:inline-flex;align-items:center;gap:8px;min-width:96px}
 .pf-barmini i{display:block;width:54px;height:6px;border-radius:3px;background:var(--card2);overflow:hidden;position:relative}
 .pf-barmini b{display:block;height:100%;background:var(--soft);border-radius:3px}
-.pf-ico{position:relative;width:30px;height:30px;border-radius:50%;background:var(--card2);border:1px solid var(--line2);display:inline-grid;place-items:center;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:11px;font-weight:700;color:var(--text);flex:none}
+.pf-ico{position:relative;width:30px;height:30px;border-radius:50%;background:var(--card2);border:1px solid var(--line2);display:inline-grid;place-items:center;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-cap);font-weight:600;color:var(--text);flex:none}
 .pf-ico em{font-style:normal}
 .pf-ico>img:not(.pf-chb){position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 .pf-ico .pf-chb{position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card);object-fit:cover}
-.pf-ico.sm{width:24px;height:24px;font-size:10px}.pf-ico.sm .pf-chb{width:12px;height:12px}
+.pf-ico.sm{width:24px;height:24px;font-size:var(--t-cap2)}.pf-ico.sm .pf-chb{width:12px;height:12px}
 .pf-2col{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:14px 0}
 .pf-posrow{display:grid;grid-template-columns:minmax(150px,.9fr) minmax(180px,1.5fr) auto;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px dashed var(--line)}
 .pf-posrow:last-child{border-bottom:0}
-.pf-apy{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--green-soft);color:var(--green);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:12px;font-weight:600;margin-top:4px}
+.pf-apy{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--green-soft);color:var(--green);font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;margin-top:4px}
 .pf-aptop{padding:16px 16px 12px;border-bottom:1px solid var(--line)}
-.pf-apcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:12.5px;color:var(--mute)}
-.pf-apcols b{display:block;color:var(--text);font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px;margin-top:2px}
+.pf-apcols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;font-size:var(--t-foot);color:var(--mute)}
+.pf-apcols b{display:block;color:var(--text);font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-sub);margin-top:2px}
 .pf-aprow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px dashed var(--line)}
 .pf-aprow:last-child{border-bottom:0}
 .pf-apleft{display:flex;align-items:center;gap:10px;min-width:0}
-.pf-aptit{font-size:13.5px}.pf-apsub{font-size:12px;color:var(--mute);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pf-aptit{font-size:var(--t-sub)}.pf-apsub{font-size:var(--t-foot);color:var(--mute);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pf-apright{display:flex;align-items:center;gap:10px;flex:none}
 .pf-ghead{display:flex;justify-content:space-between;align-items:flex-end;padding:16px 16px 6px}
-.pf-gbig{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:32px;font-weight:700;line-height:1.1}.pf-gbig span{font-size:14px;color:var(--mute);font-weight:400}
-.pf-gright{text-align:right;font-size:12px;color:var(--mute);font-family:"JetBrains Mono",ui-monospace,monospace}
+.pf-gbig{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-large);font-weight:600;line-height:1.1}.pf-gbig span{font-size:var(--t-sub);color:var(--mute);font-weight:400}
+.pf-gright{text-align:right;font-size:var(--t-foot);color:var(--mute);font-family:var(--font);font-variant-numeric:tabular-nums}
 .gaschart{display:flex;align-items:flex-end;gap:3px;height:54px;padding:8px 16px 14px;border-bottom:1px dashed var(--line)}
 .gaschart span{flex:1;background:var(--line2);border-radius:3px 3px 0 0;min-height:6px}
-.pf-grow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px dashed var(--line);font-size:13.5px}
+.pf-grow{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:11px 16px;border-bottom:1px dashed var(--line);font-size:var(--t-sub)}
 .pf-grow:last-child{border-bottom:0}
 .pf-gname{display:flex;align-items:center;gap:10px}
-.pf-gmeta{display:flex;align-items:center;gap:14px;font-size:12.5px}
+.pf-gmeta{display:flex;align-items:center;gap:14px;font-size:var(--t-foot)}
 .pf-gcost{color:var(--accent);min-width:58px;text-align:right}
-.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:16px}
+.pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:var(--t-head)}
 .alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 16px;margin:8px 0}
 .alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--amber)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
-.alert .t,.opp .t{min-width:0}.alert .t b,.opp .t b{color:var(--text);font-weight:600}.alert .t div,.opp .t div{color:var(--mute);font-size:13px;margin-top:2px}.opp .t p{margin:0;color:var(--soft);font-size:14px;line-height:1.45}
-.alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;margin-bottom:8px;text-align:right}
+.alert .t,.opp .t{min-width:0}.alert .t b,.opp .t b{color:var(--text);font-weight:600}.alert .t div,.opp .t div{color:var(--mute);font-size:var(--t-sub);margin-top:2px}.opp .t p{margin:0;color:var(--soft);font-size:var(--t-sub);line-height:1.45}
+.alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-sub);margin-bottom:8px;text-align:right}
 .rows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
-.prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}
-.prow .b{color:var(--mute);font-size:12.5px;min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:12.5px;color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
+.prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}
+.prow .b{color:var(--mute);font-size:var(--t-foot);min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:var(--t-foot);color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
 .lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
-.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:12.5px;margin-left:8px}
-.lp .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600}.lp .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.lp .c{text-align:right;font-size:12.5px;color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
+.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
+.lp .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.lp .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.lp .c{text-align:right;font-size:var(--t-foot);color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
 .rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,rgba(46,196,138,.45) 4px,rgba(46,196,138,.45) 8px)}
 .rng.out .fill{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,rgba(224,154,36,.4) 4px,rgba(224,154,36,.4) 8px)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:var(--mute);margin-top:7px;font-family:"JetBrains Mono",ui-monospace,monospace}.rng .lbl b{color:var(--text);font-weight:600}
-.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:12.5px;color:var(--soft);margin-top:6px;font-family:"JetBrains Mono",ui-monospace,monospace}.tk b{color:var(--text);font-weight:500}.tk.m{color:var(--mute);font-size:12px;margin-top:2px}
-.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}
+.tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
 .badge.bad{background:var(--red-soft);color:var(--red)}.badge.warn{background:var(--amber-soft);color:var(--amber)}.badge.ok{background:var(--card2);color:var(--soft)}
 .hfbar{height:8px;border-radius:4px;background:var(--card2);overflow:hidden;margin:6px 0}.hfbar i{display:block;height:100%;border-radius:4px;background:var(--green)}.hfbar.warn i{background:var(--amber)}.hfbar.bad i{background:var(--red)}
-.sample{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:13px;display:flex;justify-content:space-between;align-items:center}
+.sample{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:var(--t-sub);display:flex;justify-content:space-between;align-items:center}
 @media (max-width:900px){.pf-nwgrid,.pf-2col{grid-template-columns:1fr}.pf-nwleft{border-right:0;border-bottom:1px dashed var(--line)}.pf-posrow{grid-template-columns:1fr}}
-@media (max-width:640px){.pf-big{font-size:34px}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left}}
+@media (max-width:640px){.pf-big{font-size:var(--t-large)}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left}}
 </style>"#;
 
 /// Shared compressed token icon (`/logo/token/{chain}/{address}`) + optional corner chain icon (`/logo/chain/{chain}`),
@@ -640,11 +668,11 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     };
 
     body.push_str(&format!(
-        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Net worth</h2><span class="muted" style="font-size:12.5px">Blended <b style="color:var(--text)">{blended_apy:.1}% APY</b></span></div>
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Net worth</h2><span class="muted" style="font-size:var(--t-foot)">Blended <b style="color:var(--text)">{blended_apy:.1}% APY</b></span></div>
 <div class="pf-in pf-nwgrid">
   <div class="pf-nwleft">
     <div class="pf-big">{}</div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="pf-delta {delta_cls}">{delta_arrow} {:+.2}%</span><span class="muted" style="font-size:13px;font-variant-numeric:tabular-nums">{} past 24h</span></div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="pf-delta {delta_cls}">{delta_arrow} {:+.2}%</span><span class="muted" style="font-size:var(--t-sub);font-variant-numeric:tabular-nums">{} past 24h</span></div>
     <div class="pf-mgrid">{strip_html}</div>
   </div>
   <div class="pf-nwright">
@@ -715,7 +743,9 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
 
     if !toks.is_empty() {
         let tok_total: f64 = toks.iter().map(|t| num(&t["usd"])).sum::<f64>().max(0.01);
-        let opts: String = net_set.iter().map(|c| format!(r#"<option value="{}">{}</option>"#, esc(&c.to_lowercase()), esc(c))).collect();
+        let opts: Vec<(String, String)> = std::iter::once(("all".to_string(), "All networks".to_string())).chain(net_set.iter().map(|c| (c.to_lowercase(), c.to_string()))).collect();
+        let nets = ui::Pick { name: "net", title: "Network", cur: "all", none: "all", opts: &opts, logos: &[] }.filter();
+        let (find, dust) = (ui::search("hq", "pf-hq", "", "Search tokens"), ui::toggle("", "pf-hdust", "Hide dust", false));
         let mut hrows = String::new();
         for t in &toks {
             let sym = s(t, "symbol");
@@ -733,7 +763,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             let addr = s(t, "address");
             let ico = token_ico(cid, ch, addr, sym, false);
             hrows.push_str(&format!(
-                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:12px">{}</div></div></div></td><td class="n">{px}</td><td class="n">{chg_cell}</td><td class="n">{} {}</td><td class="n"><span class="pf-barmini"><i><b style="width:{share:.0}%"></b></i><span class="muted">{share:.0}%</span></span></td><td class="n"><b>{}</b></td></tr>"#,
+                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{}</div></div></div></td><td class="n">{px}</td><td class="n">{chg_cell}</td><td class="n">{} {}</td><td class="n"><span class="pf-barmini"><i><b style="width:{share:.0}%"></b></i><span class="muted">{share:.0}%</span></span></td><td class="n"><b>{}</b></td></tr>"#,
                 esc(&sym.to_lowercase()),
                 esc(&ch.to_lowercase()),
                 esc(&ch.to_lowercase()),
@@ -745,11 +775,11 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             ));
         }
         body.push_str(&format!(
-            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} tokens across {} networks</span></h2><span class="muted" style="font-size:12.5px">In the wallet</span></div>
-<div class="pf-in"><div class="pf-htool"><input id="pf-hq" type="search" aria-label="Search tokens" placeholder="Search tokens"><select id="pf-hnet" aria-label="Filter by network"><option value="all">All networks</option>{opts}</select><label class="pf-dust"><input id="pf-hdust" type="checkbox"> Hide dust</label></div>
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} across {}</span></h2><span class="muted" style="font-size:var(--t-foot)">In the wallet</span></div>
+<div class="pf-in"><div class="tb pf-htool"><div class="tb-l">{find}{nets}{dust}</div></div>
 <div class="scroll"><table class="pf-htbl"><thead><tr><th>Asset</th><th class="n">Price</th><th class="n">24h</th><th class="n">Balance</th><th class="n">Of tokens</th><th class="n">Value</th></tr></thead><tbody>{hrows}</tbody></table></div></div></div>"#,
-            toks.len(),
-            net_set.len().max(1),
+            ui::count(toks.len(), "token"),
+            ui::count(net_set.len().max(1), "network"),
         ));
     }
 
@@ -764,7 +794,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
                 let drop = p["liquidationDropPct"].as_f64().map(|d| format!("Buffer {d:.1}% &middot; safe above 1.5")).unwrap_or_else(|| "Safe above 1.5".into());
                 let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
                 defi_rows.push_str(&format!(
-                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px">{}<div><b>{}</b><div class="muted" style="font-size:12px">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="muted">Health factor</span><b class="mono" style="color:var(--green)">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:12px">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:700">{}</div>{apy_pill}</div></div>"#,
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px">{}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Health factor</span><b class="mono" style="color:var(--green)">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:var(--t-foot)">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
                     chain_ico(s(p, "chain"), false),
                     esc(proto),
                     esc(s(p, "chain")),
@@ -773,7 +803,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             } else if let Some(mat) = p["maturity"].as_str() {
                 let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
                 defi_rows.push_str(&format!(
-                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px"><span class="pf-ico">PE</span><div><b>{proto}</b><div class="muted" style="font-size:12px">{} &middot; Fixed yield</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span class="muted">Matures {mat}</span></div><div class="hfbar"><i class="hatch-gray" style="width:45%"></i></div><div class="muted" style="font-size:12px">{}</div></div><div style="text-align:right"><div class="mono" style="font-weight:700">{}</div>{apy_pill}</div></div>"#,
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:10px"><span class="pf-ico">PE</span><div><b>{proto}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Fixed yield</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Matures {mat}</span></div><div class="hfbar"><i class="hatch-gray" style="width:45%"></i></div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
                     esc(s(p, "chain")),
                     esc(s(p, "symbol")),
                     dollars(num(&p["usd"])),
@@ -825,12 +855,12 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     body.push_str(&format!(r#"<div class="pf-2col">{card_approvals}{card_gas}</div>"#));
 
     let age = o["dataAge"]["ageMinutes"].as_u64().map(|m| if m == 0 { "just now".to_string() } else { format!("{m} min ago") }).unwrap_or_default();
-    body.push_str(&format!(r#"<div class="pad muted" style="font-size:12px">{}<a href="/try?tool=wallet&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("Updated {age} · ") }, esc(&urlenc(&json!({ "action": "overview", "wallet": wallet }).to_string()))));
+    body.push_str(&format!(r#"<div class="pad muted" style="font-size:var(--t-foot)">{}<a href="/try?tool=wallet&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("Updated {age} · ") }, esc(&urlenc(&json!({ "action": "overview", "wallet": wallet }).to_string()))));
     body
 }
 
 /// A made-up overview shaped like the real one, for the sample page and the tests.
-fn sample_overview() -> Value {
+pub(super) fn sample_overview() -> Value {
     json!({
         "headline": "Net worth $97.33. 6 things to look at. Moving idle stablecoins could add about $0.07 a year.",
         "netWorthUsd": 97.33,

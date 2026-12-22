@@ -1,0 +1,312 @@
+//! The one shared place for how controls look and behave on every page: text sizes, the search box, dropdowns, filter
+//! pills and the toolbar around them. Pages say what they need (`Bar`, `pick`, `field_logos`); nothing about the looks
+//! is written in a page. CSS and JS here are part of the site's own style.css and site.js, so a page adds nothing.
+
+use super::*;
+
+/// Text sizes: Apple's iOS sizes on phones and tablets, sizes in the way of apple.com on computers. Use `var(--t-...)`, never a px size.
+pub const SIZES: &str = r#"
+:root{--t-hero:40px;--t-large:34px;--t-title:28px;--t-title2:22px;--t-title3:20px;--t-head:17px;--t-body:17px;--t-sub:15px;--t-foot:13px;--t-cap:12px;--t-cap2:11px;--ctl:44px;--pad:12px;--tight:-.015em;--font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Inter","Segoe UI",Roboto,system-ui,sans-serif;--mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,"JetBrains Mono",Consolas,monospace}
+@media (min-width:1001px){:root{--t-hero:64px;--t-large:40px;--t-title:28px;--t-title2:21px;--t-title3:19px;--t-head:15px;--t-body:15px;--t-sub:14px;--t-foot:13px;--t-cap:12px;--t-cap2:11px;--ctl:36px}}
+"#;
+
+pub const CSS: &str = r#"
+select{-webkit-appearance:none;appearance:none;height:var(--ctl);padding:0 32px 0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858F9E' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center/14px;color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;cursor:pointer}
+select:hover{border-color:var(--mute)}select:focus{outline:0;border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+@media (max-width:1000px){input:not(.big),select,textarea,.tb-q input{font-size:var(--t-body)!important}}
+.tb{display:flex;align-items:flex-start;gap:8px;margin:0;min-width:0}
+.tb-l,.tb-r{display:flex;align-items:center;gap:8px;min-width:0}.tb-l{flex:1 1 auto;flex-wrap:wrap}.tb-r{flex:none;margin-left:auto}
+.tb-q,.tbp,.tb-reset{height:var(--ctl);min-height:0!important;border-radius:999px!important;font-family:var(--font);font-size:var(--t-sub);line-height:1;box-sizing:border-box}
+.tb-q{display:flex;align-items:center;gap:8px;flex:0 1 250px;min-width:170px;padding:0 14px;background:var(--card);border:1px solid var(--line2);color:var(--mute);transition:border-color .12s,box-shadow .12s}
+.tb-q:hover{border-color:var(--mute)}.tb-q:focus-within{border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+.tb-q svg{flex:none;width:16px;height:16px}
+.tb-q input,.tb-q input:focus{flex:1;min-width:0;width:100%;height:100%;padding:0;border:0;outline:0;background:none;color:var(--text);font:inherit;-webkit-appearance:none;appearance:none}.tb-q input::placeholder{color:var(--mute)}.tb-q input::-webkit-search-cancel-button{-webkit-appearance:none}
+.tbf{position:relative;display:inline-flex;min-width:0}
+button.tbp,a.tbp,label.tbp{display:inline-flex;align-items:center;gap:7px;max-width:260px;padding:0 14px;background:var(--card);border:1px solid var(--line2);color:var(--text);font-weight:600;cursor:pointer;white-space:nowrap;user-select:none;-webkit-tap-highlight-color:transparent;transition:border-color .12s,background .12s}
+button.tbp:hover,a.tbp:hover,label.tbp:hover{border-color:var(--mute);color:var(--text);transform:none}
+.tbp:focus-visible,.tb-reset:focus-visible,.tbf .x:focus-visible{outline:0;box-shadow:0 0 0 3px var(--green-soft);border-color:var(--green)}
+.tbp .tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1.3}.tbp svg{flex:none;width:14px;height:14px}.tbp img{flex:none;width:18px;height:18px;border-radius:50%;object-fit:cover;background:var(--card2)}
+.tbp input{position:absolute;opacity:0;width:0;height:0;margin:0;pointer-events:none}
+.tbf.on .tbp,label.tbp:has(input:checked){border-color:var(--green);box-shadow:inset 0 0 0 .5px var(--green)}
+.tbf.on .tbp{border-radius:999px 0 0 999px!important;padding-right:9px;border-right:0}
+.tbf .x{display:none}.tbf.on .x{display:inline-flex;align-items:center;justify-content:center;width:calc(var(--ctl) - 2px);height:var(--ctl);padding:0 4px 0 0;border:1px solid var(--green);border-left:1px solid var(--line2);min-height:0!important;border-radius:0 999px 999px 0!important;background:var(--card);color:var(--text);cursor:pointer;box-shadow:inset 0 0 0 .5px var(--green);transform:none}.tbf.on .x:hover{background:var(--card2)}.tbf .x svg{width:13px;height:13px}
+.tb-reset{display:inline-flex;align-items:center;gap:7px;padding:0 10px;color:var(--mute);font-weight:600;white-space:nowrap}.tb-reset:hover{color:var(--text)}.tb-reset svg{width:15px;height:15px}
+button.tb-f b{font-weight:600;color:var(--mute)}button.tb-f[aria-expanded=true]{background:var(--card2);border-color:transparent}
+.tb.shut .tb-l .tbf:not(.on),.tb.shut .tb-l label.tbp:not(:has(input:checked)){display:none}
+button.tbp.go,a.tbp.go{background:var(--green);border-color:var(--green);color:#04130D}a.tbp.go:hover,button.tbp.go:hover{filter:brightness(1.06);color:#04130D}
+html[data-theme=light] :is(button,a).tbp.go,html[data-theme=light] :is(button,a).tbp.go:hover{color:#fff}
+.pop{position:fixed;z-index:95;display:flex;flex-direction:column;min-width:220px;max-width:min(340px,calc(100vw - 24px));max-height:min(420px,70vh);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.35),0 2px 8px rgba(0,0,0,.2);overflow:hidden;font-family:var(--font);animation:popin .12s ease-out}.pop[hidden]{display:none}@keyframes popin{from{opacity:0;transform:translateY(-4px)}}
+.pop-h{display:none}.pop .tb-q{flex:none;margin:8px 8px 2px;border-radius:10px!important;height:var(--ctl)}
+.pop-l{overflow:auto;padding:6px;overscroll-behavior:contain}
+.pop-l button{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;align-items:center;gap:10px;width:100%;min-height:var(--ctl);height:auto;padding:5px 10px;border:0;border-radius:10px;background:none;color:var(--text);font-family:inherit;font-size:var(--t-sub);font-weight:400;text-align:left;cursor:pointer;transform:none}
+.pop-l button:hover,.pop-l button.cur{background:var(--card2);color:var(--text)}.pop-l button.on{font-weight:600}
+.pop-l .n{display:flex;align-items:center;gap:9px;min-width:0}.pop-l .n span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pop-l img{flex:none;width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--card2)}.pop-l .c{color:var(--mute);font-size:var(--t-foot);font-variant-numeric:tabular-nums}.pop-l svg{width:15px;height:15px;color:var(--green)}
+.pop-e{padding:18px;text-align:center;color:var(--mute);font-size:var(--t-sub)}.popbg{position:fixed;inset:0;z-index:94}.popbg[hidden]{display:none}
+@media (max-width:1000px){
+.tb{flex-wrap:wrap}.tb-l{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--pad)*-1);padding:3px var(--pad);scroll-padding:var(--pad)}.tb-l::-webkit-scrollbar{display:none}.tb-l>*{flex:none}
+.tb-l:has(.tb-q){flex-wrap:wrap;overflow:visible;margin:0;padding:0}.tb-l .tb-q{flex:1 1 100%}
+.tb-r{flex:1 1 100%;margin:0;justify-content:space-between}
+.popbg{background:rgba(0,0,0,.5)}.pop{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:auto!important;max-width:none;max-height:78vh;border-radius:20px 20px 0 0;padding-bottom:calc(8px + env(safe-area-inset-bottom));animation:popup .18s ease-out}@keyframes popup{from{transform:translateY(30%)}}
+.pop-h{display:block;padding:16px 18px 6px;font-size:var(--t-head);font-weight:600}.pop .tb-q{margin:6px 14px}
+}
+/* Every row of choices (tabs, chains, ranges, presets): the same pills, on one line that slides on a phone. */
+main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){display:flex;flex-wrap:wrap;gap:8px;width:auto;max-width:100%;margin:10px 0 12px;padding:0;background:none;border:0;border-radius:0}
+main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset){display:inline-flex;align-items:center;gap:7px;flex:none;height:var(--ctl);min-height:0;padding:0 14px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;line-height:1;white-space:nowrap;box-shadow:none;transform:none}
+main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset):hover{border-color:var(--mute);background:var(--card)}
+main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button).on{border-color:var(--green);background:var(--card);color:var(--text);box-shadow:inset 0 0 0 .5px var(--green)}
+@media (max-width:640px){main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);padding:2px var(--pad);max-width:100vw;scroll-padding:var(--pad)}}
+@media (min-width:641px){main .dtabs.dtabs{max-width:520px;margin:32px auto 0}main .dtabs.dtabs~.swapbox{margin-top:16px}}
+.tbf.sel>select{display:none!important}.tbf.sel{max-width:100%}.tbf.sel>.tbp{width:100%;max-width:none;justify-content:space-between}:is(label,.tr-mobpick,.ac-formrow)>.tbf.sel{display:flex;width:100%}
+/* The filter bar on a phone: search, then round filter and sort buttons on the same line; opened filters are small pills below.
+   A bar without a search field keeps its words, side by side. */
+@media (max-width:640px){
+main .tb:has(.tb-f){flex-wrap:wrap;gap:8px}main .tb:has(.tb-f)>:is(.tb-l,.tb-r){display:contents}
+main .tb:has(.tb-f) :is(.tbp,.x,.tb-reset){height:36px;font-size:var(--t-foot)}main .tb:has(.tb-f) .tbf.on .x{width:32px}
+main .tb:has(.tb-f) .tb-l>*{order:4}main .tb:has(.tb-f) .tb-f{order:2}main .tb:has(.tb-f) .tb-r>.tbf{order:3}
+main .tb:has(.tb-f) .tb-q{order:1;flex:1 1 calc(100% - 48px);min-width:0;height:40px;border-color:transparent;background:var(--fill)}
+main .tb:has(.tb-f):has(.tb-q) :is(.tb-f,.tb-r>.tbf .tbp){position:relative;width:40px;min-width:40px;height:40px;padding:0;justify-content:center;font-size:0;border:0;border-radius:50%!important;background:var(--fill);box-shadow:none}
+main .tb:has(.tb-r>.tbf) .tb-q{flex-basis:calc(100% - 96px)}main .tb-q input{text-overflow:ellipsis}main .tb:has(.tb-f) .tb-r>a{order:5}main .tb.shut:has(.tb-q) .tb-r>a{display:none}
+main .tb:has(.tb-f):has(.tb-q) .tb-f svg{width:18px;height:18px}main .tb:has(.tb-f):has(.tb-q) .tb-f[aria-expanded=true],main .tb:has(.tb-f):has(.tb-q) .tb-r .tbf.on .tbp{background:var(--green-soft);color:var(--green)}
+main .tb:has(.tb-f):has(.tb-q) .tb-f b{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--green);color:#fff;font-size:10px;line-height:16px;text-align:center}
+main .tb:has(.tb-f):has(.tb-q) .tb-r .tbf :is(.tx,.x,.tbp>svg){display:none}
+main .tb:has(.tb-f):has(.tb-q) .tb-r>.tbf .tbp::before{content:"";width:18px;height:18px;background:currentColor;-webkit-mask:var(--sort) center/contain no-repeat;mask:var(--sort) center/contain no-repeat}
+}
+:root{--fill:rgba(255,255,255,.09);--sort:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4'/%3E%3C/svg%3E")}html[data-theme=light]{--fill:rgba(118,118,128,.14)}
+main .pf-apsub .badge{position:static}
+/* A phone uses its whole width: every card runs edge to edge, and a card inside a card loses its own frame. */
+@media (max-width:640px){
+main :is(.ho-card,.ho-n,.hm-term,.ovl,.bcard.flat,.ftray,.stray,.itray,.pf-tray,.opp,.sample,.stbox,.dt-card,.tr-panel,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.cta,.ac-gcard,.wgx,.wgc,.sn-box,.sn-tbl,.tbl,.rows,.swapbox,.acard,.cols2>div:has(>.ph)){margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);width:auto;max-width:none;border-left:0;border-right:0;border-radius:0}
+main :is(.ftray,.stray,.itray,.pf-tray){padding-left:0;padding-right:0;padding-bottom:0}
+main :is(.ftray,.stray,.itray,.pf-tray)>:is(.fcard,.scard,.icard,.fkpi,.skpi,.ikpi,.frisk,.pf-in){margin-left:0;margin-right:0;border-left:0;border-right:0;border-bottom:0;border-radius:0}
+main :is(.ho-card,.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.ac-gcard,.sn-box,.opp){padding-left:0;padding-right:0}
+main :is(.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.ac-gcard,.sn-box,.opp,.stbox){padding-left:var(--pad);padding-right:var(--pad)}
+main .acard{padding:14px var(--pad)}main .addgrid,main .addgrid .col{gap:10px}main .acard .fld{margin-left:0;margin-right:0}
+main .scform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}main .scform>.tb-l{display:contents}main .scform .tb-q{grid-column:1/-1}main .scform .tbp{width:100%}main .scform .tb-r{margin:0}
+main :is(.ho,.wg,.hm-wrap){gap:22px;padding-top:12px}main :is(.ho-do,.ho-steps,.ho-price){gap:10px}main .ho-code{gap:16px}main .ho-code pre{padding-left:var(--pad);padding-right:var(--pad)}
+main :is(.dt-stats,.dt-kpis,.ho-n,.stgrid)>:last-child:nth-child(odd){grid-column:1/-1}
+main .swapbox{padding-left:var(--pad);padding-right:var(--pad)}
+}
+/* The top bar on a phone: logo, three round buttons, the balance and the wallet's picture (its address is in the menu). */
+@media (max-width:640px){
+/* --isl: the strip the iPhone keeps for its clock and camera (0 in Safari). The strip is taller than the camera, so the bar starts 8px inside it. */
+header{--isl:max(0px,calc(env(safe-area-inset-top) - 8px));height:calc(48px + var(--isl))!important;min-height:48px!important;padding:calc(4px + var(--isl)) var(--pad) 4px!important;gap:8px!important;transition:transform .22s ease}
+header>*{transition:opacity .15s}nav.tabbar{padding-bottom:max(4px,calc(env(safe-area-inset-bottom) - 14px))!important}/* The clock is always white there, so its strip is always black. */
+header::before{content:"";position:absolute;left:0;right:0;top:0;height:var(--isl);background:#000;transition:transform .22s ease}html.hdr-up header::before{transform:translateY(48px)}
+html.hdr-up header{transform:translateY(-48px)}html.hdr-up header>*{opacity:0;pointer-events:none}
+@media (prefers-reduced-motion:reduce){header,header>*{transition:none}}
+header .hlogo{width:32px!important;height:32px!important}
+header .hbar{height:40px!important;padding:0 2px!important}header .hbar .hb{width:38px!important;min-width:38px!important;height:38px!important}header .hbar .hb svg{width:20px;height:20px}
+header .nw{height:40px!important;padding:0 14px!important;display:inline-flex;align-items:center}header .nw[hidden]{display:none}
+header .wal:not(.off){width:40px;min-width:40px!important;height:40px!important;padding:0!important;font-size:0!important;border-radius:50%!important;overflow:hidden}header .wal:not(.off) :is(.wt,.mono,svg){display:none}header .wal .av{width:38px!important;height:38px!important;font-size:var(--t-sub)!important}
+header .wal.off{height:40px!important;padding:0 16px!important;font-size:var(--t-sub)!important}
+.sheetbox{top:calc(58px + env(safe-area-inset-top));right:var(--pad)}
+}
+/* Table rows shown as cards: three short facts a line, and no empty ones. */
+@media (max-width:640px){table.stack:not(.s3):not(.pools) tr{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 12px}table.stack td:empty{display:none}table.stack td{font-size:var(--t-sub)}}
+/* A long list on a phone opens short, with a button for more. */
+.fold-x{display:none!important}.fold-b{display:flex!important;width:100%;height:48px;margin:0;border:0!important;border-top:1px solid var(--line)!important;border-radius:0!important;background:none!important;color:var(--blue)!important;font-size:var(--t-sub);font-weight:600;transform:none!important}
+
+/* Type: one family, two weights (400 and 600), one spacing for headlines, neutral grays. The system font spaces small text by itself. */
+b,strong,h1,h2,h3,h4,th{font-weight:600}h1,h2,h3{letter-spacing:var(--tight);line-height:1.12;text-wrap:balance}p{text-wrap:pretty}
+@media (min-width:1001px){header nav .ng a{font-weight:400!important;color:var(--text)!important}header nav .ng a.on{font-weight:600!important}header nav .ng a{padding-top:6px!important;padding-bottom:6px!important}}header .wal .mono,header .wal{font-family:var(--font)}
+@media (min-width:1001px) and (max-width:1400px){.tb-l .tb-q{flex:1 1 150px;min-width:150px}.tb .tbp{padding-left:12px;padding-right:12px}.tb{gap:6px}.tb-l{gap:6px}}
+@media (min-width:641px){main :has(>table.sttbl){overflow-x:auto}main table.sttbl :is(th,td){padding-left:7px;padding-right:7px}}
+/* One measure across a list: a bar and its number on every row. */
+.bars{margin:16px 0;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px}.bars h2{margin:0 0 10px;font-size:var(--t-head)}.bars div{display:grid;grid-template-columns:minmax(84px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 0;font-size:var(--t-sub)}.bars div>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars i{height:14px;min-width:3px;background:var(--accent);border-radius:0 4px 4px 0}.bars b{min-width:58px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.bars div:hover i{filter:brightness(1.12)}
+@media (max-width:640px){.bars{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0;padding:12px var(--pad)}.bars div{grid-template-columns:minmax(0,108px) minmax(0,1fr) auto;gap:10px}}
+/* The page's name in the top bar, where the page has no heading of its own. */
+header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (min-width:641px) and (max-width:1240px){header .hsp-lbl,header .hsearch-pill kbd{display:none}}body:has(main h1:not(.sr)) .hd{display:none}
+@media (max-width:640px){.hd{flex:1 1 0;overflow:hidden}.hd b{overflow:hidden;text-overflow:ellipsis}header:has(.hd):has(.wal:not(.off)) #themebtn{display:none!important}.hd b{font-size:var(--t-head);white-space:nowrap}body:not(:has(main h1:not(.sr))) header:has(.hd) .sp{display:none}}
+@media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .nt{padding-top:8px!important}header nav .ng{margin-bottom:4px!important}html[data-rail] header nav a{padding-top:9px!important;padding-bottom:9px!important}}
+.cmd-d{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
+/* More on a phone: the sidebar's groups, every row says what it is for. */
+.tabbar .sheet.sheet{display:block;max-height:calc(100dvh - 150px);overflow-y:auto;overscroll-behavior:contain;padding:4px 6px 8px}
+.tabbar .sh h2{margin:0;padding:12px 10px 4px;font-size:var(--t-foot);font-weight:600;color:var(--mute)}
+.tabbar .sheet.sheet a{display:flex;flex-direction:row;justify-content:flex-start;gap:14px;min-height:52px;padding:7px 10px;text-align:left}.tabbar .sheet.sheet a[hidden]{display:none}
+.tabbar .sheet.sheet a span{min-width:0;display:block}.tabbar .sheet.sheet a b{display:block;font-size:var(--t-body);font-weight:600;color:var(--text)}.tabbar .sheet.sheet a i{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
+@media (min-width:641px) and (max-width:1000px){.tabbar .sh{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.tabbar .sh h2{grid-column:1/-1}}
+/* Words that explain themselves (`nav::WORDS`). */
+@media (hover:hover){[data-word]{cursor:help}[data-word]:hover{color:var(--text)}}
+.wtip{position:fixed;z-index:120;width:max-content;max-width:min(280px,calc(100vw - 24px));padding:11px 14px;border-radius:14px;background:var(--card2);border:1px solid var(--line2);box-shadow:0 14px 40px rgba(0,0,0,.35);font-size:var(--t-sub);line-height:1.4;color:var(--text)}.wtip[hidden]{display:none}.wtip b{display:block;margin-bottom:2px}
+"#;
+
+const LENS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>"#;
+const CHEV: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>"#;
+const CROSS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>"#;
+const LINES: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>"#;
+const UNDO: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6"/><path d="M3.5 10a9 9 0 1 1-1 5"/></svg>"#;
+
+/// "Uniswap V3 (775)" into ("Uniswap V3", "775").
+fn split(l: &str) -> (String, String) {
+    match l.rsplit_once(" (").filter(|(_, c)| c.ends_with(')')) {
+        Some((n, c)) => (n.to_string(), c.trim_end_matches(')').to_string()),
+        None => (l.to_string(), String::new()),
+    }
+}
+
+/// "1 token", "3 tokens".
+pub fn count(n: usize, what: &str) -> String {
+    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
+}
+
+/// One dropdown. `opts` are `(value, "Name (count)")`; `none` is the value that means "not filtered".
+pub struct Pick<'a> {
+    pub name: &'a str,
+    pub title: &'a str,
+    pub cur: &'a str,
+    pub none: &'a str,
+    pub opts: &'a [(String, String)],
+    /// A logo for each option, or empty.
+    pub logos: &'a [String],
+}
+
+impl Pick<'_> {
+    fn on(&self) -> bool {
+        self.cur != self.none && self.opts.iter().any(|(v, _)| v.eq_ignore_ascii_case(self.cur))
+    }
+
+    /// As a filter: its name while nothing is chosen, then "Chain: Base" with a cross that clears it.
+    pub fn filter(&self) -> String {
+        self.html(self.on(), if self.on() { None } else { Some(self.title.to_string()) })
+    }
+
+    /// As a setting that always has a value ("Sort: APR"): no cross.
+    pub fn setting(&self) -> String {
+        self.html(false, None)
+    }
+
+    fn html(&self, on: bool, text: Option<String>) -> String {
+        let at = self.opts.iter().position(|(v, _)| v.eq_ignore_ascii_case(self.cur)).unwrap_or(0);
+        let logo = self.logos.get(at).filter(|l| on && !l.is_empty()).map(|l| format!(r#"<img src="{}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(l))).unwrap_or_default();
+        let text = text.unwrap_or_else(|| format!("{}: {}", self.title, self.opts.get(at).map(|(_, l)| split(l).0).unwrap_or_default()));
+        let rows: Vec<Value> = self.opts.iter().enumerate().map(|(i, (v, l))| { let (n, c) = split(l); json!([v, n, c, self.logos.get(i).cloned().unwrap_or_default()]) }).collect();
+        format!(
+            r#"<span class="tbf{}" data-none="{}"><input type="hidden" name="{}" value="{}"><button type="button" class="tbp" data-title="{}" aria-haspopup="listbox">{logo}<span class="tx">{}</span>{CHEV}</button><button type="button" class="x" aria-label="Clear {}">{CROSS}</button><script type="application/json">{}</script></span>"#,
+            if on { " on" } else { "" }, esc(self.none), esc(self.name), esc(if on { &self.opts[at].0 } else { self.cur }), esc(self.title), esc(&text), esc(self.title), json!(rows).to_string().replace('<', "\\u003c")
+        )
+    }
+}
+
+/// The search box alone, for pages that filter a list in place.
+pub fn search(name: &str, id: &str, cur: &str, hint: &str) -> String {
+    format!(r#"<label class="tb-q">{LENS}<input type="search" name="{name}"{} value="{}" placeholder="{}" aria-label="{}" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>"#, if id.is_empty() { String::new() } else { format!(r#" id="{id}""#) }, esc(cur), esc(hint), esc(hint))
+}
+
+/// An on or off pill.
+pub fn toggle(name: &str, id: &str, label: &str, on: bool) -> String {
+    format!(r#"<label class="tbp"><input type="checkbox"{} value="1"{}>{}</label>"#, if id.is_empty() { format!(r#" name="{name}""#) } else { format!(r#" id="{id}""#) }, if on { " checked" } else { "" }, esc(label))
+}
+
+/// The toolbar above a list: search, filters, Reset on the left; Filters with its count and the settings on the right.
+#[derive(Default)]
+pub struct Bar<'a> {
+    pub action: &'a str,
+    /// (current text, hint)
+    pub search: Option<(&'a str, &'a str)>,
+    pub filters: Vec<Pick<'a>>,
+    /// (name, label, on)
+    pub toggles: Vec<(&'a str, &'a str, bool)>,
+    pub settings: Vec<Pick<'a>>,
+    /// Anything more for the right side (a link styled `tbp`, or `tbp go` for the main one).
+    pub extra: String,
+}
+
+impl Bar<'_> {
+    pub fn html(&self) -> String {
+        let n = self.filters.iter().filter(|f| f.on()).count() + self.toggles.iter().filter(|t| t.2).count();
+        let typed = self.search.is_some_and(|(q, _)| !q.is_empty());
+        let mut l = self.search.map(|(q, hint)| search("q", "", q, hint)).unwrap_or_default();
+        // What is on comes first, so it is seen without scrolling on a phone.
+        let mut fs: Vec<&Pick> = self.filters.iter().collect();
+        fs.sort_by_key(|f| !f.on());
+        l.extend(fs.iter().map(|f| f.filter()));
+        l.extend(self.toggles.iter().map(|(name, label, on)| toggle(name, "", label, *on)));
+        if n > 0 || typed {
+            l.push_str(&format!(r#"<a class="tb-reset" href="{}">{UNDO}Reset</a>"#, esc(self.action)));
+        }
+        let many = self.filters.len() + self.toggles.len() > 1;
+        let f = if many { format!(r#"<button type="button" class="tbp tb-f" aria-expanded="true">{LINES}Filters{}</button>"#, if n > 0 { format!(" <b>{n}</b>") } else { String::new() }) } else { String::new() };
+        let r: String = self.settings.iter().map(Pick::setting).collect();
+        format!(r#"<form class="tb" action="{}" method="get" role="search"><div class="tb-l">{l}</div><div class="tb-r">{f}{r}{}</div></form>"#, esc(self.action), self.extra)
+    }
+}
+
+/// One listener for the whole site: every dropdown, cross, toggle and Filters button, now and after in-page navigation.
+pub const JS: &str = r##"(()=>{if(window.__ui)return;window.__ui=1;
+const esc=x=>String(x==null?'':x).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const TICK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
+let bg,pop,cur=null,opts=[],at=-1;
+const make=()=>{if(pop&&pop.isConnected)return;bg=document.createElement('div');bg.className='popbg';bg.hidden=true;pop=document.createElement('div');pop.className='pop';pop.hidden=true;pop.setAttribute('role','dialog');
+pop.innerHTML='<div class="pop-h"></div><label class="tb-q"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg><input type="search" placeholder="Search" aria-label="Search" autocomplete="off"></label><div class="pop-l" role="listbox"></div>';
+document.body.append(bg,pop);bg.addEventListener('click',shut);pop.querySelector('input').addEventListener('input',()=>{at=-1;draw()});pop.addEventListener('click',e=>{const b=e.target.closest('.pop-l button');if(b)choose(b.dataset.v)})};
+const list=()=>pop.querySelector('.pop-l');
+const box=f=>f.querySelector('select')||f.querySelector('input[type=hidden]');
+const list0=f=>{const s=f.querySelector('select');if(!s)return JSON.parse(f.querySelector('script').textContent);return [...s.options].map(o=>[o.value,o.textContent.trim(),'',''])};
+function draw(){const q=pop.querySelector('input').value.trim().toLowerCase(),v=box(cur).value,rows=opts.filter(o=>!q||String(o[1]).toLowerCase().includes(q));
+list().innerHTML=rows.length?rows.map((o,i)=>'<button type="button" role="option" aria-selected="'+(o[0]===v)+'" class="'+(o[0]===v?'on':'')+(i===at?' cur':'')+'" data-v="'+esc(o[0])+'"><span class="n">'+(o[3]?'<img src="'+esc(o[3])+'" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">':'')+'<span>'+esc(o[1])+'</span></span><span class="c">'+esc(o[2])+'</span>'+(o[0]===v?TICK:'<span></span>')+'</button>').join(''):'<div class="pop-e">Nothing matches.</div>'}
+function open(f){make();cur=f;opts=list0(f);at=-1;const b=f.querySelector('.tbp');pop.querySelector('.pop-h').textContent=b.dataset.title||'';const s=pop.querySelector('input');s.value='';s.parentNode.style.display=opts.length>8?'':'none';draw();bg.hidden=pop.hidden=false;b.setAttribute('aria-expanded','true');
+const r=b.getBoundingClientRect(),w=Math.max(r.width,220);pop.style.width=w>220?w+'px':'';const pw=pop.offsetWidth,ph=pop.offsetHeight;pop.style.left=Math.max(12,Math.min(r.left,innerWidth-pw-12))+'px';pop.style.top=(r.bottom+6+ph>innerHeight&&r.top-6-ph>0?r.top-6-ph:r.bottom+6)+'px';
+if(innerWidth>1000&&opts.length>8)s.focus();const on=list().querySelector('.on');if(on)on.scrollIntoView({block:'nearest'})}
+function shut(){if(!pop||pop.hidden)return;bg.hidden=pop.hidden=true;if(cur){const b=cur.querySelector('.tbp');b.setAttribute('aria-expanded','false');b.focus({preventScroll:true})}cur=null}
+function choose(v){const f=cur;shut();set(f,v)}
+function set(f,v){const i=box(f);if(i.value===v)return;if(i.tagName==='SELECT'){i.value=v;i.dispatchEvent(new Event('input',{bubbles:true}));i.dispatchEvent(new Event('change',{bubbles:true}));return}i.value=v;const o=JSON.parse(f.querySelector('script').textContent).find(x=>x[0]===v),b=f.querySelector('.tbp');const none=v===(f.dataset.none||'');f.classList.toggle('on',!none);b.querySelector('.tx').textContent=none?b.dataset.title:b.dataset.title+': '+(o?o[1]:v);if(i.form&&i.form.classList.contains('tb')&&i.form.hasAttribute('action'))send(i.form);else i.dispatchEvent(new Event('change',{bubbles:true}))}
+function send(f){f.requestSubmit?f.requestSubmit():f.submit()}
+document.addEventListener('click',e=>{const t=e.target;if(!t.closest)return;const x=t.closest('.tbf .x');if(x){const f=x.closest('.tbf');set(f,f.dataset.none||'');return}const b=t.closest('.tbf>.tbp');if(b){const f=b.closest('.tbf');cur===f?shut():open(f);return}const q=t.closest('.tb-f');if(q){const s=q.closest('.tb').classList.toggle('shut');q.setAttribute('aria-expanded',String(!s));try{localStorage.setItem('btb-flt',s?'0':'1')}catch(_){}}});
+document.addEventListener('change',e=>{const i=e.target;if(i.type==='checkbox'&&i.name&&i.closest('form.tb[action]'))send(i.form)});
+document.addEventListener('keydown',e=>{if(!pop||pop.hidden)return;if(e.key==='Escape'){e.preventDefault();shut();return}const n=list().querySelectorAll('button');if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();if(!n.length)return;at=(at+(e.key==='ArrowDown'?1:-1)+n.length)%n.length;n.forEach((x,k)=>x.classList.toggle('cur',k===at));n[at].scrollIntoView({block:'nearest'})}else if(e.key==='Enter'&&n.length){e.preventDefault();choose(n[Math.max(at,0)].dataset.v)}});
+addEventListener('resize',shut);
+/* A plain <select> anywhere becomes the same pill; the select stays underneath, so the page's own code still works. */
+/* On a phone the top bar leaves while you scroll down and is back at the first scroll up. */
+{let y0=scrollY,h=document.documentElement;addEventListener('scroll',()=>{const y=Math.max(0,scrollY);if(Math.abs(y-y0)<8)return;h.classList.toggle('hdr-up',innerWidth<=640&&y>y0&&y>80&&!document.querySelector('header :focus-visible'));y0=y},{passive:true})}
+const names=s=>s.getAttribute('aria-label')||(s.closest('label')||{}).firstChild?.textContent||'';
+window.__sel=()=>document.querySelectorAll('main select').forEach(s=>{const lab=()=>{const o=s.options[s.selectedIndex],t=s.parentNode.querySelector&&s.parentNode.querySelector('.tbp .tx');if(t){const v=o?o.textContent.trim():'';if(t.textContent!==v)t.textContent=v}};if(s.dataset.ui){lab();return}if(s.hidden||s.multiple||s.closest('[hidden]')&&!s.closest('main [hidden]'))return;s.dataset.ui='1';const w=document.createElement('span');w.className='tbf sel';if(s.getAttribute('style'))w.style.cssText=s.getAttribute('style');s.before(w);w.append(s);const b=document.createElement('button');b.type='button';b.className='tbp';b.dataset.title=names(s).trim();b.setAttribute('aria-label',b.dataset.title);b.setAttribute('aria-haspopup','listbox');b.innerHTML='<span class="tx"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';w.append(b);const d=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');Object.defineProperty(s,'value',{configurable:true,get(){return d.get.call(s)},set(v){d.set.call(s,v);lab()}});s.addEventListener('change',lab);lab()});window.__sel();
+/* Long lists on a phone: the first 12 rows, then 25 more a tap. Typing in a page's own filter shows them all. */
+const rows=()=>document.querySelectorAll('main table>tbody,main [data-fold]');
+const unfold=()=>{document.querySelectorAll('.fold-x').forEach(x=>x.classList.remove('fold-x'));document.querySelectorAll('.fold-b').forEach(x=>x.remove())};
+window.__fold=()=>{if(innerWidth>640)return;rows().forEach(b=>{if(b.dataset.folded||b.children.length<=17)return;b.dataset.folded='1';const l=[...b.children];l.slice(12).forEach(x=>x.classList.add('fold-x'));const t=document.createElement('button');t.type='button';t.className='fold-b';let n=12;const say=()=>{t.textContent='Show more ('+(l.length-n)+')'};say();t.onclick=()=>{l.slice(n,n+25).forEach(x=>x.classList.remove('fold-x'));n+=25;n>=l.length?t.remove():say()};const h=b.tagName==='TBODY'?b.parentElement:b;(h.parentElement.classList.contains('scroll')?h.parentElement:h).after(t)})};window.__fold();
+/* Parts that load after the page get the same. */
+let ft=0;new MutationObserver(()=>{clearTimeout(ft);ft=setTimeout(()=>{(window.__label||window.__fold)();window.__sel();window.__word()},60)}).observe(document.body,{childList:true,subtree:true});
+document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('main')&&/^(search|text)$/.test(e.target.type||''))unfold()});
+/* A column title or label that is exactly a word from the list explains itself: a tap, a click, Enter, or the mouse resting on it. */
+const WD=window.__words||{},wk=x=>(x||'').trim().toLowerCase().replace(/\s+/g,' ');let tip,tf=null,tt=0;
+window.__word=()=>{document.querySelectorAll('main th:not([data-word]),main .k:not([data-word]),main .mk:not([data-word]),main .pf-lbl:not([data-word])').forEach(e=>{if(e.children.length||!WD[wk(e.textContent)])return;e.dataset.word=wk(e.textContent);e.tabIndex=0;e.setAttribute('aria-description',WD[e.dataset.word])});
+document.querySelectorAll('main table.stack td[data-label]:not([data-word])').forEach(e=>{const w=wk(e.dataset.label);if(WD[w])e.dataset.word=w})};
+const tipOff=()=>{clearTimeout(tt);if(tip)tip.hidden=true;tf=null};
+const tipOn=e=>{if(tf===e)return;clearTimeout(tt);if(!tip||!tip.isConnected){tip=document.createElement('div');tip.className='wtip';tip.setAttribute('role','tooltip');document.body.append(tip)}
+tf=e;tip.innerHTML='<b>'+esc(e.dataset.label||e.textContent.trim())+'</b>'+esc(WD[e.dataset.word]);tip.hidden=false;const r=e.getBoundingClientRect(),h=tip.offsetHeight;tip.style.left=Math.max(12,Math.min(r.left,innerWidth-tip.offsetWidth-12))+'px';tip.style.top=(r.bottom+8+h>innerHeight-70&&r.top-8-h>0?r.top-8-h:r.bottom+8)+'px'};
+const wordAt=t=>{const e=t.closest&&t.closest('[data-word]');return e&&!(e.tagName==='TD'&&(innerWidth>640||t.closest('a,button')))?e:null};
+document.addEventListener('click',ev=>{const e=wordAt(ev.target);if(!e){tipOff();return}if(tf===e&&ev.detail&&matchMedia('(hover:none)').matches)tipOff();else tipOn(e)});
+document.addEventListener('mouseover',ev=>{if(!matchMedia('(hover:hover)').matches)return;const e=wordAt(ev.target);clearTimeout(tt);if(e&&e.tagName!=='TD')tt=setTimeout(()=>tipOn(e),250);else if(tf)tt=setTimeout(tipOff,150)});
+document.addEventListener('keydown',ev=>{if(ev.key==='Escape')tipOff();else if(ev.key==='Enter'&&document.activeElement&&document.activeElement.dataset.word)tipOn(document.activeElement)});
+addEventListener('scroll',tipOff,{passive:true,capture:true});
+/* Phones start with only the filters in use; the choice is remembered. */
+window.__uiInit=()=>{let s=null;try{s=localStorage.getItem('btb-flt')}catch(_){}const hide=s?s==='0':innerWidth<=1000;document.querySelectorAll('form.tb').forEach(f=>{const b=f.querySelector('.tb-f');if(!b)return;f.classList.toggle('shut',hide);b.setAttribute('aria-expanded',String(!hide))})};window.__uiInit();window.__word()})();"##;
+
+/// A bar chart of one measure: name, amount, and the amount as text. Empty when there is nothing to compare.
+pub fn bars(title: &str, items: &[(String, f64, String)]) -> String {
+    let max = items.iter().map(|i| i.1).fold(0.0, f64::max);
+    if items.len() < 2 || max <= 0.0 {
+        return String::new();
+    }
+    let rows: String = items.iter().map(|(name, x, text)| format!(r#"<div title="{0}: {1}"><span>{0}</span><i style="width:{2:.1}%"></i><b>{1}</b></div>"#, esc(name), esc(text), (x / max * 100.0).clamp(0.0, 100.0))).collect();
+    format!(r#"<section class="bars"><h2>{}</h2>{rows}</section>"#, esc(title))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toolbar_shows_what_is_on() {
+        let opts = vec![(String::new(), "All chains".to_string()), ("Base".into(), "Base (12)".into())];
+        let pick = |cur| Pick { name: "chain", title: "Chain", cur, none: "", opts: &opts, logos: &[] };
+        let h = Bar { action: "/pools", search: Some(("", "Search")), filters: vec![pick("Base")], toggles: vec![("stable", "Stable", true)], ..Default::default() }.html();
+        assert!(h.contains("Chain: Base<") && h.contains(r#"class="tbf on""#) && h.contains("Filters <b>2</b>") && h.contains("Reset") && h.contains("checked"));
+        let h = Bar { action: "/pools", filters: vec![pick("")], ..Default::default() }.html();
+        assert!(h.contains(r#"<span class="tx">Chain</span>"#) && !h.contains("Reset") && !h.contains("tb-f"));
+        assert!(pick("").setting().contains("Chain: All chains"));
+        // An unknown value from the address bar is never shown as a filter that is on.
+        assert!(!pick("\"><script>").filter().contains("<script>\""));
+    }
+}

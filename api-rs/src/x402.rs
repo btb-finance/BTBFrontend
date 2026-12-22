@@ -30,7 +30,7 @@ const SOLANA_USDC: &str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 /// USD per call. Deep answers (whole portfolios, borrow markets, simulations) cost more than simple lookups; tools
 /// that build transactions are free because the action itself carries BTB's fee.
 const PRICES: &[(&str, f64)] = &[
-    ("wallet_overview", 0.05), ("wallet_portfolio", 0.05), ("wallet_positions", 0.03), ("wallet_activity", 0.03), ("wallet_tokens", 0.02),
+    ("wallet_overview", 0.05), ("wallet_portfolio", 0.05), ("wallet_positions", 0.03), ("position_details", 0.01), ("wallet_activity", 0.03), ("wallet_tokens", 0.02),
     ("borrow_options", 0.05), ("lp_range_sim", 0.03), ("lp_plan", 0.03), ("compare_yield", 0.03), ("best_pools_for", 0.03),
     ("explain_tx", 0.03), ("token_safety", 0.03), ("rwa_tokens", 0.02), ("pendle_markets", 0.02), ("merkl_incentives", 0.02),
     ("loan_health", 0.02), ("pool_details", 0.02), ("compare_pools", 0.02),

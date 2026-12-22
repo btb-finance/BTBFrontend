@@ -1,4 +1,4 @@
-// Starting up, the model list, and asking: the stream of events becomes a plan card, charts, approval cards, then the answer.
+// Starting up, the model list, and asking: the stream of events becomes charts, approval cards, then the answer.
 (async function(){var j=await chats();stored=!!(j&&j.stored);
  if(stored){$('ask-hist-btn').hidden=false;$('ask-menu').querySelector('[data-a=hist]').hidden=false;$('ask-menu').querySelector('[data-a=share]').hidden=false;$('ask-share-btn').hidden=false;$('ask-note').textContent='Chats are saved on BTB for 90 days. Delete them any time in History. Free models may log questions: do not paste private keys.';
   var last='';try{last=localStorage.getItem('btb-ask-chat')||''}catch(e){}
@@ -17,8 +17,8 @@ fetch('/ask/models',{cache:'no-store'}).then(function(r){return r.json()}).then(
  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){menu.hidden=true;btn.setAttribute('aria-expanded','false')}})})();
 async function ask(text){if(busy||!text.trim())return;setBusy(true);add('user',esc(text));$('ask-in').value='';grow();
  var tk=thinkEl(),w=tk.el;$('ask-msgs').appendChild(w);w.scrollIntoView({block:'end'});function endThink(){tk.stop();w.remove()}
- var livePlan=null,fl=chipsState();ctl=new AbortController();
- try{var r=await fetch('/ask/send',{method:'POST',signal:ctl.signal,headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({message:text,chat_id:chatId,plan:fl.plan,wallet:fl.wallet,history:stored?[]:hist.slice(-10).map(function(h){return{role:h.role,content:h.content}}),model:$('ask-model').value})});
+ var fl=chipsState();ctl=new AbortController();
+ try{var r=await fetch('/ask/send',{method:'POST',signal:ctl.signal,headers:{'content-type':'application/json'},credentials:'same-origin',body:JSON.stringify({message:text,chat_id:chatId,wallet:fl.wallet,history:stored?[]:hist.slice(-10).map(function(h){return{role:h.role,content:h.content}}),model:$('ask-model').value})});
   if(!r.ok){var j=await r.json().catch(function(){return{}});endThink();add('assistant',esc(j.error||'The agent could not answer just now.'));setBusy(false);return}
   var rd=r.body.getReader(),dec=new TextDecoder(),buf='',done=false;
   function handleLine(line){if(!line)return;var e;try{e=JSON.parse(line)}catch(_){return}
@@ -26,8 +26,6 @@ async function ask(text){if(busy||!text.trim())return;setBusy(true);add('user',e
    if(e.t==='chat'){chatId=e.id;try{localStorage.setItem('btb-ask-chat',e.id)}catch(_){}}
    else if(e.t==='thought'){tk.thought(e.text);w.scrollIntoView({block:'end'})}
    else if(e.t==='action'){tk.action(e);w.scrollIntoView({block:'end'})}
-   else if(e.t==='plan'){livePlan=planEl({title:e.title,steps:e.steps},true);$('ask-msgs').insertBefore(livePlan.el,w);livePlan.el.querySelector('.pstop').addEventListener('click',function(){ctl&&ctl.abort()})}
-   else if(e.t==='progress'&&livePlan){livePlan.set(e.i,e.state,e.note);w.scrollIntoView({block:'end'});var b=livePlan.el.querySelector('.pstop');if(b)b.addEventListener('click',function(){ctl&&ctl.abort()})}
    else if(e.t==='chart'){var ch=chartEl(e.chart);ch.classList.add('live');$('ask-msgs').insertBefore(ch,w)}
    else if(e.t==='card'){var ca=approvalEl(e.card);ca.classList.add('live');$('ask-msgs').insertBefore(ca,w)}
    else if(e.t==='done'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',render(e.reply),e.steps,e.extra);ring(e.extra&&e.extra.context?e.extra.context.pct:0);hist.push({role:'user',content:text},{role:'assistant',content:e.reply,steps:e.steps,extra:e.extra});save();if(stored)paintSide()}

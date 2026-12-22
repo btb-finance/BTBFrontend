@@ -6,7 +6,7 @@
 //! - `config`, `labels`, `prompt`: settings, the phrase shown for each tool, the agent's instructions
 //! - `models`: OpenRouter's free models and one call to a model
 //! - `tools`: the tools the model may call and the checks it cannot talk its way past
-//! - `agent`: the loop that ties them together; `exec`: one tool call; `plan`: the plan card; `sign`: the sign card;
+//! - `agent`: the loop that ties them together; `exec`: one tool call; `sign`: the sign card;
 //!   `finish`: the last pass over an answer; `events`: what it tells the page while it works
 //! - `charts`: charts drawn from tool results; `store`: saved chats
 //! - `limits`, `http`, `page`, `ui/`: who may ask, the routes, the page, its styles and script
@@ -26,7 +26,6 @@ mod labels;
 mod limits;
 mod models;
 mod page;
-mod plan;
 mod prompt;
 mod sign;
 pub(crate) mod store;

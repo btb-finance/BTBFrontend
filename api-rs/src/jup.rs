@@ -7,7 +7,9 @@
 
 use crate::tools::{bad, opt_str, ToolError};
 use serde_json::{json, Map, Value};
-use std::time::Duration;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 const JUP: &str = "https://lite-api.jup.ag";
 const FEE_BPS: u32 = 100;
@@ -61,24 +63,69 @@ async fn get(http: &reqwest::Client, url: String) -> Result<Value, String> {
 }
 
 /// Jupiter's token search: verified and most liquid first.
-async fn search(http: &reqwest::Client, q: &str) -> Vec<Value> {
+pub(crate) async fn search(http: &reqwest::Client, q: &str) -> Vec<Value> {
     let trimmed = q.trim().trim_start_matches('$');
     let is_sol = trimmed.eq_ignore_ascii_case("sol") || trimmed.eq_ignore_ascii_case("native") || trimmed.eq_ignore_ascii_case("wsol") || trimmed == SOL;
     let q = if is_sol { SOL.to_string() } else { trimmed.to_string() };
     let mut v = get(http, format!("{JUP}/tokens/v2/search?query={q}")).await.ok().and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let ql = q.to_lowercase();
     v.sort_by(|a, b| {
-        let key = |t: &Value| (t["id"].as_str() == Some(q.as_str()) || t["symbol"].as_str().is_some_and(|s| s.to_lowercase() == ql), t["isVerified"].as_bool().unwrap_or(false), t["liquidity"].as_f64().unwrap_or(0.0));
+        let key = |t: &Value| (t["id"].as_str() == Some(q.as_str()) || is_symbol(t["symbol"].as_str().unwrap_or(""), &ql), t["isVerified"].as_bool().unwrap_or(false), t["liquidity"].as_f64().unwrap_or(0.0));
         let (x, y) = (key(a), key(b));
         y.0.cmp(&x.0).then(y.1.cmp(&x.1)).then(y.2.total_cmp(&x.2))
     });
     v
 }
 
-fn brief(t: &Value) -> Value {
+/// `search` for a search box: what is known within a moment, or None while Jupiter is still answering. The answer is
+/// kept for ten minutes, so asking again a second later has it.
+pub(crate) async fn search_soon(http: &reqwest::Client, q: &str) -> Option<Vec<Value>> {
+    type Seen = HashMap<String, (Instant, Option<Vec<Value>>)>;
+    static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
+    let key = if is_address_like(q) { q.to_string() } else { q.to_lowercase() };
+    let fresh = |k: &str| SEEN.lock().unwrap().get(k).filter(|x| x.0.elapsed() < Duration::from_secs(if x.1.is_some() { 600 } else { 15 })).map(|x| x.1.clone());
+    let started = match fresh(&key) {
+        Some(Some(v)) => return Some(v),
+        Some(None) => true,
+        None => false,
+    };
+    if !started {
+        {
+            let mut s = SEEN.lock().unwrap();
+            if s.len() > 5_000 {
+                s.clear();
+            }
+            s.insert(key.clone(), (Instant::now(), None));
+        }
+        let (http, k) = (http.clone(), key.clone());
+        tokio::spawn(async move {
+            let v = search(&http, &k).await;
+            SEEN.lock().unwrap().insert(k, (Instant::now(), Some(v)));
+        });
+    }
+    for _ in 0..3 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Some(Some(v)) = fresh(&key) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// Solana addresses are case sensitive, names are not.
+fn is_address_like(q: &str) -> bool {
+    q.len() >= 32
+}
+
+/// "$WIF" is WIF: a real coin written with a dollar sign must not lose to copies written without one.
+fn is_symbol(symbol: &str, typed_lower: &str) -> bool {
+    symbol.trim_start_matches('$').to_lowercase() == typed_lower
+}
+
+pub(crate) fn brief(t: &Value) -> Value {
     json!({
         "address": t["id"], "symbol": t["symbol"], "name": t["name"], "decimals": t["decimals"], "priceUsd": t["usdPrice"],
-        "verified": t["isVerified"], "liquidityUsd": t["liquidity"].as_f64().map(|x| crate::pools::num(x.round())), "holders": t["holderCount"],
+        "verified": t["isVerified"], "liquidityUsd": t["liquidity"].as_f64().map(|x| crate::pools::num(x.round())), "holders": t["holderCount"], "logo": t["icon"],
         "tokenProgram": t["tokenProgram"],
     })
 }
@@ -100,7 +147,7 @@ async fn token(http: &reqwest::Client, q: &str) -> Result<Value, ToolError> {
     if let Some(hit) = hits.into_iter().find(|t| {
         t["id"].as_str() == Some(trimmed)
             || (is_sol && t["id"].as_str() == Some(SOL))
-            || (!is_sol && t["symbol"].as_str().is_some_and(|s| s.to_lowercase() == ql))
+            || (!is_sol && is_symbol(t["symbol"].as_str().unwrap_or(""), &ql))
     }) {
         return Ok(hit);
     }
@@ -331,3 +378,12 @@ async fn mint_only(http: &reqwest::Client, mint: &str) -> Option<Value> {
         "note": "Tokens airdropped unasked with no market are usually spam or bait for a scam site: do not visit links in their names, and do not try to sell them on unknown sites." }))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dollar_sign_does_not_hide_the_real_coin() {
+        assert!(is_symbol("$WIF", "wif") && is_symbol("WIF", "wif") && !is_symbol("WIFC", "wif"));
+    }
+}

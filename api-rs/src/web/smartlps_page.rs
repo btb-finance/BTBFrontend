@@ -4,9 +4,10 @@
 use super::*;
 
 const STYLE: &str = r#"<style>
-.slc{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.slc a{height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;border:1px solid var(--line2);color:var(--soft);font-weight:600;font-size:14px}.slc a.on{background:var(--card2);color:var(--text)}
+.slc{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.slc a{height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;border:1px solid var(--line2);color:var(--soft);font-weight:600;font-size:var(--t-sub)}.slc a.on{background:var(--card2);color:var(--text)}
 .slr{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}.slr:last-child{border-bottom:0}
-.slr .l{flex:1 1 240px;min-width:0}.slr .l b{font-size:15px}.slr .l .m{color:var(--mute);font-size:13px;margin-top:2px}.slr .r{text-align:right}.slr .r .v{font-size:17px;font-weight:700}.slr .r .k{color:var(--mute);font-size:12px}
+.slr .l{flex:1 1 240px;min-width:0}.slr .l b{font-size:var(--t-head)}.slr .l .m{color:var(--mute);font-size:var(--t-sub);margin-top:2px}.slr .r{text-align:right}.slr .r .v{font-size:var(--t-head);font-weight:600}.slr .r .k{color:var(--mute);font-size:var(--t-foot)}
+@media (max-width:640px){.slr{display:grid;grid-template-columns:minmax(0,1fr) auto}.slr .btn{grid-column:1/-1;height:44px}}
 </style>"#;
 
 fn signed(x: f64) -> String {
@@ -36,7 +37,7 @@ fn render(r: &Value, chain: &str) -> String {
     if shown.is_empty() {
         return h + &note("No smart LPs yet. The list fills in as the daily scan measures each pool.", false);
     }
-    h.push_str(r#"<div class="rows">"#);
+    h.push_str(r#"<div class="rows" data-fold>"#);
     for l in shown {
         let net = l["netPct"].as_f64().unwrap_or(0.0);
         let mut meta = format!("{} to {} · {}d", signed(l["lowPct"].as_f64().unwrap_or(0.0)), signed(l["highPct"].as_f64().unwrap_or(0.0)), l["days"].as_f64().unwrap_or(0.0));
@@ -54,7 +55,7 @@ fn render(r: &Value, chain: &str) -> String {
         let href = pool_href(s(l, "pool"));
         let copy = if l["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add?range={}">Copy range</a>"#, l["halfWidthPct"].as_f64().unwrap_or(5.0).max(0.1)) } else { String::new() };
         h.push_str(&format!(
-            r#"<div class="slr"><div class="l"><a href="{href}"><b>{}</b></a> <span class="muted">{} · {}</span><div class="m">{}</div><div class="m">{}</div></div><div class="r"><div class="v {}">{}</div><div class="k">vs hold</div></div>{copy}</div>"#,
+            r#"<div class="slr"><div class="l"><a href="{href}"><b>{}</b></a><div class="m">{} · {}</div><div class="m">{}</div><div class="m">{}</div></div><div class="r"><div class="v {}">{}</div><div class="k">vs hold</div></div>{copy}</div>"#,
             esc(s(l, "pair")), esc(&shown_dex(s(l, "dex"))), esc(s(l, "chain")), esc(&meta), esc(&sub), if net >= 0.0 { "up" } else { "down" }, signed(net)
         ));
     }

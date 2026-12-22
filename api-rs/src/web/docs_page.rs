@@ -114,8 +114,8 @@ fn dev_chips(read: bool) -> &'static str {
 pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
     static BODY_CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
-    let wallet = cookie_wallet(&h);
-    let mut pg = Page::new("Docs", "docs", wallet.as_deref());
+    // The same page for everyone: it is cached as public, so nothing about the caller's wallet may be in it.
+    let mut pg = Page::new("Docs", "docs", None);
     pg.tools.extend(["GET /api/v1", "tools/list"]);
     pg.extra_js = Some(JS);
     let base = crate::base_url(&h);
@@ -196,7 +196,7 @@ pub async fn docs(State(app): State<App>, h: HeaderMap) -> Response {
         }
         let routes_of = route_of.get(name).map(|r| r.iter().map(|p| format!(r#"<span class="mono">{}</span>"#, esc(p))).collect::<Vec<_>>().join(", ")).unwrap_or_else(|| "MCP tools/call".into());
         tools.push_str(&format!(
-            r#"<details class="fn" id="tool-{}"><summary><span class="tk">{}</span><b class="mono">{}</b><span class="muted">{}</span></summary><p class="muted" style="margin:8px 0;white-space:pre-wrap">{}</p><div class="muted" style="font-size:12.5px;margin-bottom:8px">REST: {routes_of}</div>{}</details>"#,
+            r#"<details class="fn" id="tool-{}"><summary><span class="tk">{}</span><b class="mono">{}</b><span class="muted">{}</span></summary><p class="muted" style="margin:8px 0;white-space:pre-wrap">{}</p><div class="muted" style="font-size:var(--t-foot);margin-bottom:8px">REST: {routes_of}</div>{}</details>"#,
             esc(name), dev_chips(!build), esc(name), esc(s(t, "title")), esc(desc),
             if params.is_empty() { String::new() } else { format!(r#"<div class="scroll"><table><thead><tr><th>Argument</th><th>Type</th><th></th><th>What it is</th></tr></thead><tbody>{params}</tbody></table></div>"#) },
         ));
@@ -249,22 +249,22 @@ const STYLE: &str = r#"<style>
 .docs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:12px 0 24px}
 .dtoc{position:sticky;top:68px;max-height:calc(100vh - 84px);overflow:auto;padding-bottom:12px}
 .dtoc input,.dtoc-m input{width:100%;height:38px;border-radius:10px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
-.dgroup{margin-top:12px}.dg{font-size:12px;font-weight:600;color:var(--mute);padding:0 10px 4px}
-.dnav a{display:block;padding:7px 10px;border-radius:8px;color:var(--soft);font-size:13.5px;line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
+.dgroup{margin-top:12px}.dg{font-size:var(--t-foot);font-weight:600;color:var(--mute);padding:0 10px 4px}
+.dnav a{display:block;padding:7px 10px;border-radius:8px;color:var(--soft);font-size:var(--t-sub);line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
 .dtoc-m{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 12px;margin:0 0 12px}.dtoc-m summary{display:flex;justify-content:space-between;align-items:center;height:44px;cursor:pointer;list-style:none;font-weight:600}.dtoc-m summary::-webkit-details-marker{display:none}.dtoc-m[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}.dtoc-m .dnav{max-height:50vh;overflow:auto;padding-bottom:8px}
 .dbody{min-width:0}
 .dsec{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--line);scroll-margin-top:72px}.dsec[hidden]{display:none}
-.dsec h2{font-size:24px;margin:0 0 4px;letter-spacing:-.015em}.dsec h3{font-size:16px;margin:24px 0 4px}
-.dsec .lead{color:var(--soft);margin:0 0 16px;font-size:15px}
-.dsec p,.dsec li{line-height:1.65;font-size:15px}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
+.dsec h2{font-size:var(--t-title2);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:24px 0 4px}
+.dsec .lead{color:var(--soft);margin:0 0 16px;font-size:var(--t-head)}
+.dsec p,.dsec li{line-height:1.65;font-size:var(--t-head)}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
 .dsec table{width:100%;margin:12px 0;table-layout:auto}.dsec td,.dsec th{vertical-align:top;white-space:normal;overflow-wrap:anywhere}.dsec td:first-child{white-space:nowrap}.dsec .scroll table{margin:0}
-.cblock{position:relative;margin:8px 0}.cblock pre{margin:0;padding:12px 76px 12px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow-x:auto;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
-.cbtn{position:absolute;right:8px;top:8px;height:30px!important;padding:0 12px;border-radius:8px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+.cblock{position:relative;margin:8px 0}.cblock pre{margin:0;padding:12px 76px 12px 16px;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow-x:auto;font-family:var(--mono);font-size:var(--t-sub);line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.cbtn{position:absolute;right:8px;top:8px;height:30px!important;padding:0 12px;border-radius:8px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:var(--t-foot);font-weight:600;cursor:pointer}
 .tq{width:100%;height:42px;border-radius:12px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin:8px 0 12px}
-.fn{border:1px solid var(--line);border-radius:12px;padding:0 16px;margin:8px 0;background:var(--card)}.fn[hidden]{display:none}.fn summary{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:12px 0;cursor:pointer;list-style:none}.fn summary::-webkit-details-marker{display:none}.fn summary b{font-size:14px}.fn[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}
-.tk{font-size:12px;font-weight:600;color:var(--mute);background:var(--card2);padding:2px 8px;border-radius:6px}
+.fn{border:1px solid var(--line);border-radius:12px;padding:0 16px;margin:8px 0;background:var(--card)}.fn[hidden]{display:none}.fn summary{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:12px 0;cursor:pointer;list-style:none}.fn summary::-webkit-details-marker{display:none}.fn summary b{font-size:var(--t-sub)}.fn[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}
+.tk{font-size:var(--t-foot);font-weight:600;color:var(--mute);background:var(--card2);padding:2px 8px;border-radius:6px}
 .faq{border-bottom:1px solid var(--line);padding:0}.faq summary{padding:16px 0;cursor:pointer;font-weight:600;list-style:none}.faq summary::-webkit-details-marker{display:none}.faq p{margin:0 0 16px}
-@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0}.dtoc{display:none}.dtoc-m{display:block}.dsec h2{font-size:22px}.dsec td:first-child{white-space:normal}}
+@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0}.dtoc{display:none}.dtoc-m{display:block}.dsec h2{font-size:var(--t-title2)}.dsec td:first-child{white-space:normal}}
 </style>"#;
 
 const JS: &str = r##"(function(){var r=document.getElementById('docs');if(!r||r.dataset.init)return;r.dataset.init='1';

@@ -118,6 +118,43 @@ impl Catalog {
         }
         l
     }
+
+    /// The list held now, for a search box. A missing or old one is fetched behind, once at a time and at most once a
+    /// minute when it fails; only the very first search waits a moment for the lists to arrive.
+    async fn ready(&self, http: &reqwest::Client, chain_id: i64) -> Arc<Vec<CatToken>> {
+        static BUSY: std::sync::LazyLock<std::sync::Mutex<std::collections::HashSet<i64>>> = std::sync::LazyLock::new(Default::default);
+        let (held, first) = { let l = self.0.lock().await; (l.get(&chain_id).cloned(), l.is_empty()) };
+        if let Some((at, l)) = &held && at.elapsed() < Duration::from_hours(1) {
+            return l.clone();
+        }
+        if BUSY.lock().unwrap().insert(chain_id) {
+            let (me, http) = (self.clone(), http.clone());
+            tokio::spawn(async move {
+                if me.list(&http, chain_id).await.is_empty() {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+                BUSY.lock().unwrap().remove(&chain_id);
+            });
+        }
+        if let Some((_, l)) = held {
+            return l;
+        }
+        for _ in 0..if first { 8 } else { 0 } {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            if let Some((_, l)) = self.0.lock().await.get(&chain_id) {
+                return l.clone();
+            }
+        }
+        Arc::default()
+    }
+
+    /// Fetches the lists a search box needs before the first letter is typed.
+    pub fn warm(&self, http: &reqwest::Client) {
+        let (me, http) = (self.clone(), http.clone());
+        tokio::spawn(async move {
+            futures::future::join_all(MAIN_CHAINS.iter().filter_map(|c| token_chain_id(c)).map(|id| me.ready(&http, id))).await;
+        });
+    }
 }
 
 // ---- chain reads ----
@@ -402,13 +439,96 @@ pub(crate) fn urlencode(s: &str) -> String {
         .collect()
 }
 
-pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Catalog) -> Result<Value, ToolError> {
+/// How well a token fits what is typed so far, or None. The match counts, and so does the money in its pools: a copy with
+/// the exact name and nothing behind it must not come before the real one.
+fn suggest_score(symbol: &str, name: &str, exact_address: bool, verified: bool, depth_usd: f64, q: &str) -> Option<f64> {
+    let (sym, name) = (symbol.trim_start_matches('$').to_lowercase(), name.to_lowercase());
+    let fit = if exact_address {
+        20.0
+    } else if sym == q {
+        3.0
+    } else if sym.starts_with(q) {
+        1.5
+    } else if name.starts_with(q) || name.split_whitespace().any(|w| w.starts_with(q)) {
+        0.0
+    } else {
+        return None;
+    };
+    Some(fit + if verified { 1.0 } else { 0.0 } + depth_usd.max(1.0).log10() - (sym.len() as f64).min(30.0) / 100.0)
+}
+
+/// Tokens for a search box, while the person types: from the catalogs held in memory, on every main chain and Solana.
+/// `depth` is the USD in the pools of each token, by (chain id, address).
+async fn suggest(http: &reqwest::Client, cat: &Catalog, query: &str, snap: &crate::snapshot::Snapshot) -> Value {
+    let q = query.trim().trim_start_matches('$').to_lowercase();
+    let mut depth: HashMap<(i64, String), f64> = HashMap::new();
+    // The catalogs miss some large tokens (PEPE on Ethereum), so the tokens of our own pools are searched too.
+    let mut pooled: HashMap<(i64, String), &str> = HashMap::new();
+    for p in &snap.pools {
+        let Some(id) = crate::pools::chain_id_of(p) else { continue };
+        let mut names = p.pair.split(['-', '/']).map(str::trim);
+        for t in p.underlying_tokens.as_deref().unwrap_or(&[]) {
+            let key = (id, t.to_lowercase());
+            if let Some(n) = names.next().filter(|n| suggest_score(n, n, *t == q, false, 0.0, &q).is_some()) {
+                pooled.entry(key.clone()).or_insert(n);
+            }
+            *depth.entry(key).or_default() += p.tvl_usd.unwrap_or(0.0);
+        }
+    }
+    let lists = futures::future::join_all(MAIN_CHAINS.iter().map(|c| async move { let id = token_chain_id(c).unwrap_or(0); (*c, id, cat.ready(http, id).await) }));
+    let (lists, sol) = futures::join!(lists, crate::jup::search_soon(http, query.trim()));
+    let more = sol.is_none();
+    let sol = sol.unwrap_or_default();
+    let mut hits: Vec<(f64, Value)> = Vec::new();
+    for (chain, id, list) in &lists {
+        for t in list.iter() {
+            let score = |d: f64| suggest_score(&t.symbol, &t.name, t.address == q, t.verified, d, &q);
+            if score(0.0).is_none() {
+                continue;
+            }
+            let key = (*id, t.address.to_lowercase());
+            pooled.remove(&key);
+            let d = depth.get(&key).copied().unwrap_or(0.0);
+            if let Some(sc) = score(d) {
+                hits.push((sc, json!({ "chain": chain, "chainId": id, "address": t.address, "symbol": t.symbol, "name": t.name, "priceUsd": t.price_usd, "verified": t.verified, "logo": crate::logos::token_logo_path(*id, &t.address) })));
+            }
+        }
+    }
+    for ((id, a), sym) in &pooled {
+        let Some((chain, _, _)) = lists.iter().find(|l| l.1 == *id) else { continue };
+        let d = depth.get(&(*id, a.clone())).copied().unwrap_or(0.0);
+        if a != BTB && d >= 100_000.0 && let Some(sc) = suggest_score(sym, sym, *a == q, false, d, &q) {
+            hits.push((sc, json!({ "chain": chain, "chainId": id, "address": a, "symbol": sym, "name": sym, "priceUsd": null, "verified": false, "logo": crate::logos::token_logo_path(*id, a) })));
+        }
+    }
+    if q == "btb" || q == BTB {
+        hits.push((99.0, json!({ "chain": "ethereum", "chainId": 1, "address": BTB, "symbol": "BTB", "name": "BTB Finance", "priceUsd": null, "verified": true, "logo": crate::logos::token_logo_path(1, BTB) })));
+    }
+    for t in sol.iter().take(12) {
+        let (sym, name, liq, ok) = (t["symbol"].as_str().unwrap_or(""), t["name"].as_str().unwrap_or(""), t["liquidity"].as_f64().unwrap_or(0.0), t["isVerified"] == true);
+        let same = t["id"].as_str() == Some(query.trim());
+        if let Some(sc) = suggest_score(sym, name, same, ok, liq, &q).filter(|_| same || ok || liq >= 50_000.0) {
+            let mut b = crate::jup::brief(t);
+            b["chain"] = json!("solana");
+            hits.push((sc, b));
+        }
+    }
+    hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+    json!({ "query": query, "tokens": hits.into_iter().take(12).map(|h| h.1).collect::<Vec<_>>(), "more": more })
+}
+
+const MAIN_CHAINS: [&str; 8] = ["ethereum", "base", "bnb", "arbitrum", "optimism", "polygon", "unichain", "robinhood"];
+
+pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Catalog, snap: &crate::snapshot::Snapshot) -> Result<Value, ToolError> {
     let query = opt_str(a, "query")?.ok_or_else(|| bad("query is required"))?;
+    if a.get("quick").and_then(Value::as_bool) == Some(true) {
+        return Ok(suggest(http, cat, &query, snap).await);
+    }
     if let Some(chain) = opt_str(a, "chain")? {
         return find_one(http, cat, &query, &chain).await;
     }
     // Every main chain in one call: where a token lives is often the question.
-    let chains = ["ethereum", "base", "bnb", "arbitrum", "optimism", "polygon", "unichain", "robinhood"];
+    let chains = MAIN_CHAINS;
     let found = futures::future::join_all(chains.iter().map(|c| find_one(http, cat, &query, c))).await;
     let hits: Vec<Value> = found
         .into_iter()
@@ -538,7 +658,8 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "description": "A token's contract address on one chain, by symbol, name or address, with decimals and USD price: first the swap catalog btb.finance uses (verified tokens first), then any token trading on a DEX (most liquid first). Use it before quoting, swapping or reading a balance; never write a token address from memory. \"ETH\" is the native coin. With chain \"solana\" it searches Jupiter's token list (mint addresses, verified first).",
             "inputSchema": { "type": "object", "properties": {
                 "query": { "type": "string", "description": "Symbol, name or address, e.g. \"USDC\", \"ezETH\", \"PONS\"." },
-                "chain": { "type": "string", "description": "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"robinhood\", 8453. Omit to search every main chain at once." }
+                "chain": { "type": "string", "description": "Chain name or id, e.g. \"base\", \"ethereum\", \"bnb\", \"robinhood\", 8453. Omit to search every main chain at once." },
+                "quick": { "type": "boolean", "description": "For a search box: tokens on every main chain and Solana that start with the text typed so far, one flat list, from memory, without the check that each can be traded. more true: Solana is still answering, ask again in a second." }
             }, "required": ["query"] },
             "annotations": read,
         }),
@@ -555,4 +676,17 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "annotations": read,
         }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_real_token_comes_before_its_copies() {
+        let real = suggest_score("$WIF", "dogwifhat", false, true, 3_300_000.0, "wif").unwrap();
+        let copy = suggest_score("WIF", "DogWifHat", false, false, 1_800.0, "wif").unwrap();
+        assert!(real > copy);
+        assert!(suggest_score("AERO", "Aerodrome Finance", false, true, 9e6, "ae").is_some() && suggest_score("USDC", "USD Coin", false, true, 9e9, "ae").is_none());
+    }
 }

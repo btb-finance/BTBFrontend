@@ -268,6 +268,7 @@ pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>)
             "sharePct": crate::pools::num((share * 10000.0).round() / 100.0),
             "estimatedBtb": crate::pools::num((pot * share).round()),
             "estimatedUsd": price.map(|p| crate::pools::num((pot * share * p * 100.0).round() / 100.0)),
+            "toClaimBtb": s["claimable"].as_array().filter(|l| !l.is_empty()).map(|l| units(l.iter().filter_map(|c| c["amountRaw"].as_str()?.parse::<u128>().ok()).sum(), 18)),
             "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
             "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share.",
         });

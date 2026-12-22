@@ -6,24 +6,25 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .sn{max-width:860px;margin:0 auto;padding:14px 0 48px}
-.sn h1{font-size:24px;font-weight:700;letter-spacing:-.02em;margin:0 0 6px}
-.sn .sub{color:var(--soft);font-size:14px;margin:0 0 18px;line-height:1.5}
+.sn h1{font-size:var(--t-title2);font-weight:600;letter-spacing:var(--tight);margin:0 0 6px}
+.sn .sub{color:var(--soft);font-size:var(--t-sub);margin:0 0 18px;line-height:1.5}
 .sn-box{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:12px;margin-bottom:18px}
 .sn-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
-.sn-row label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute);flex:1 1 140px}
-.sn-row input,.sn-row select{height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:14px}
+.sn-row label{display:flex;flex-direction:column;gap:4px;font-size:var(--t-foot);color:var(--mute);flex:1 1 140px}
+.sn-row input,.sn-row select{height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:var(--t-sub)}
 .sn-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:18px}
 .sn-kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
-.sn-kpi .k{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute)}
-.sn-kpi .v{font-size:20px;font-weight:700;margin-top:4px;font-family:"JetBrains Mono",ui-monospace,monospace}
+.sn-kpi .k{font-size:var(--t-cap);text-transform:none;letter-spacing:0;color:var(--mute)}
+.sn-kpi .v{font-size:var(--t-title3);font-weight:600;margin-top:4px;font-family:var(--font);font-variant-numeric:tabular-nums}
 .sn-tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px}
-.sn-tbl table{width:100%;border-collapse:collapse;font-size:13.5px}
+.sn-tbl table{width:100%;border-collapse:collapse;font-size:var(--t-sub)}
 .sn-tbl th,.sn-tbl td{padding:10px 12px;text-align:left;border-bottom:1px solid var(--line)}
-.sn-tbl th{font-size:11.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--mute);background:var(--card2)}
+.sn-tbl th{font-size:var(--t-cap);text-transform:none;letter-spacing:0;color:var(--mute);background:var(--card2)}
 .sn-tbl tr:last-child td{border-bottom:0}
-.sn-tbl td.n,.sn-tbl th.n{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace}
-.sn-msg{font-size:13.5px;color:var(--soft);margin:8px 0}
+.sn-tbl td.n,.sn-tbl th.n{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums}
+.sn-msg{font-size:var(--t-sub);color:var(--soft);margin:8px 0}
 .sn-msg.err{color:var(--gold)}
+@media (max-width:640px){.sn-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sn-row>:is(.btn,.sn-acts,label[style*="2 1"]){grid-column:1/-1}.sn-row .btn{height:44px!important}.sn-row>label:first-child{grid-column:1/-1}.sn-row input{height:44px;width:100%}.sn-tbl th,.sn-tbl td{padding:12px 6px}.sn-tbl :is(th,td):first-child{padding-left:12px}.sn-tbl :is(th,td):last-child{padding-right:12px}.sn-tbl th{text-transform:none;letter-spacing:0}}
 .sn-acts{display:flex;gap:8px;flex-wrap:wrap}
 </style>"#;
 
@@ -45,18 +46,17 @@ function loadPools(){
 }
 function run(){
   var pool=sel.value;if(!pool)return;
-  msg.className='sn-msg';msg.textContent='Simulating ranges via /api/v1/pools/range-sim ...';
+  msg.className='sn-msg';msg.textContent='Simulating...';
   var u='/api/v1/pools/range-sim?pool='+encodeURIComponent(pool)+'&amountUsd='+encodeURIComponent(amt.value||'1000')+'&days='+encodeURIComponent(days.value||'30');
   fetch(u).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(res){
     if(!res.ok){msg.className='sn-msg err';msg.textContent=(res.j.error&&res.j.error.message)||res.j.error||'Simulation failed';out.innerHTML='';return}
-    var d=res.j,rows=d.ranges||d.widths||[];
+    var d=res.j,rows=d.ranges||[];
     if(/(?:^|; )btb_wallet=0x/.test(document.cookie))fetch('/simulate/xp',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({chain:ch.value})}).catch(function(){});
-    msg.textContent=(d.pair||pool)+' · '+esc(d.chain||'')+' · TVL '+usd(d.tvlUsd)+' · API: '+u;
-    if(!rows.length){out.innerHTML='<pre style="padding:14px;overflow:auto;font-size:12px">'+esc(JSON.stringify(d,null,2))+'</pre>';return}
-    var h='<table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">In Range</th><th class="n">Est. Fees</th><th class="n">Est. IL</th><th class="n">Net vs Hold</th></tr></thead><tbody>';
+    msg.textContent=(d.pair||pool)+' on '+(d.chain||'')+', '+usd(d.amountUsd)+' for '+d.days+' days. IL is at a typical price move for that time.';
+    if(!rows.length){out.innerHTML='';msg.textContent='No simulation for this pool yet.';return}
+    var h='<table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">In range</th><th class="n">Fees</th><th class="n sn-il">IL</th><th class="n">Net vs hold</th></tr></thead><tbody>';
     rows.forEach(function(r){
-      var lbl=r.label||(r.rangePct>=999?'Full range':'±'+r.rangePct+'%');
-      h+='<tr><td><b>'+esc(lbl)+'</b></td><td class="n">'+pct(r.feeAprPct!=null?r.feeAprPct:r.aprPct)+'</td><td class="n">'+pct(r.inRangePct)+'</td><td class="n">'+usd(r.feesUsd)+'</td><td class="n">'+usd(r.ilUsd)+'</td><td class="n"><b>'+usd(r.netVsHoldUsd!=null?r.netVsHoldUsd:r.netUsd)+'</b></td></tr>';
+      h+='<tr><td><b>'+esc(r.range)+'</b></td><td class="n">'+pct(r.feeAprPct)+'</td><td class="n">'+pct(r.timeInRangePct)+'</td><td class="n">'+usd(r.feesUsd)+'</td><td class="n sn-il">'+pct(r.impermanentLossAtTypicalMovePct)+'</td><td class="n"><b>'+usd(r.netVsHoldUsd)+'</b></td></tr>';
     });
     h+='</tbody></table>';
     out.innerHTML=h;
@@ -76,7 +76,7 @@ pub async fn simulate_page() -> Response {
     let body = format!(
         r#"{STYLE}<div class="sn">
 <h1>LP Range Simulator</h1>
-<p class="sub">Compare concentrated LP range widths (±2% to full range) with real pool fees, time in range, and impermanent loss. Powered directly by <code>GET /api/v1/pools/range-sim</code> and MCP tool <code>lp_range_sim</code>.</p>
+<p class="sub">Compare concentrated LP range widths (±2% to full range) with real pool fees, time in range and impermanent loss.</p>
 <div class="sn-box">
 <div class="sn-row">
 <label>Chain<select id="sim-chain"><option value="base">Base</option><option value="ethereum">Ethereum</option><option value="arbitrum">Arbitrum</option><option value="bnb">BNB Chain</option><option value="robinhood">Robinhood Chain</option><option value="optimism">Optimism</option><option value="polygon">Polygon</option></select></label>
@@ -136,7 +136,7 @@ pub async fn nft_page() -> Response {
     let body = format!(
         r#"{STYLE}<div class="sn">
 <h1>BTB Bear NFT</h1>
-<p class="sub">Mint and stake BTB Bears on Ethereum to earn BTBB rewards and 1,000 XP per Bear. Powered directly by <code>GET /api/v1/btb</code> and MCP tool <code>build_btb</code>.</p>
+<p class="sub">Mint and stake BTB Bears on Ethereum to earn BTBB rewards and 1,000 XP per Bear.</p>
 <div class="sn-kpis">
 <div class="sn-kpi"><div class="k">Remaining</div><div class="v" id="n-rem">—</div></div>
 <div class="sn-kpi"><div class="k">Mint price</div><div class="v" id="n-price">—</div></div>

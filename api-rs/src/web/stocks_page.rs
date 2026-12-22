@@ -8,27 +8,26 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .stnav{display:inline-flex;flex-wrap:wrap;gap:4px;margin:12px 0 16px;padding:4px;background:var(--well);border:1px solid var(--line);border-radius:12px}
-.stnav a{padding:7px 14px;border-radius:8px;color:var(--soft);font-size:13.5px;font-weight:500}
+.stnav a{padding:7px 14px;border-radius:8px;color:var(--soft);font-size:var(--t-sub);font-weight:400}
 .stnav a.on{background:var(--card);color:var(--text);font-weight:600;border:1px solid var(--line)}
-.ststrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
-.ststat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
-.ststat .k{font-size:12px;color:var(--mute);text-transform:uppercase;letter-spacing:.04em}
-.ststat .v{font-size:26px;font-weight:700;font-family:"JetBrains Mono",ui-monospace,monospace;margin:4px 0;font-variant-numeric:tabular-nums}
-.ststat .sub{font-size:12px;color:var(--mute)}
-.stspark{width:100%;height:26px;margin-top:6px;display:block}
+.ststrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,42%),1fr));gap:clamp(8px,1vw,12px);margin:14px 0}
+.ststat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:clamp(12px,1.4vw,18px);min-width:0}
+.ststat .k{font-size:var(--t-foot);color:var(--mute);text-transform:none;letter-spacing:0}
+.ststat .v{font-size:var(--t-title);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;margin:4px 0;font-variant-numeric:tabular-nums}
+.ststat .sub{font-size:var(--t-foot);color:var(--mute)}
 .stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0}
 .stbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
-.stbox h2{margin:0 0 10px;font-size:13.5px;color:var(--soft)}
-.stlist{list-style:none;margin:0;padding:0;font-size:13px}
+.stbox h2{margin:0 0 10px;font-size:var(--t-sub);color:var(--soft)}
+.stlist{list-style:none;margin:0;padding:0;font-size:var(--t-sub)}
 .stlist li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
 .stlist li:last-child{border-bottom:0}
-.sttbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:13.5px;margin-top:10px}
+.sttbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:var(--t-sub);margin-top:10px}
 .sttbl th,.sttbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left}
-.sttbl th{color:var(--mute);font-weight:500;font-size:12px;border-bottom:1px solid var(--line);background:transparent}
+.sttbl th{color:var(--mute);font-weight:400;font-size:var(--t-foot);border-bottom:1px solid var(--line);background:transparent}
 .sttbl tr:last-child td{border-bottom:0}
-.sttbl td.num,.sttbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
-.stnote{background:var(--well);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:14px 0;font-size:13px;color:var(--soft)}
-.stpill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11.5px;font-weight:600;background:var(--card2);color:var(--soft)}
+.sttbl td.num,.sttbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums}
+.stnote{background:var(--well);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:14px 0;font-size:var(--t-sub);color:var(--soft)}
+.stpill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--card2);color:var(--soft)}
 .stpill.ok{background:var(--green-soft);color:var(--green)}.stpill.warn{background:var(--amber-soft);color:var(--amber)}
 </style>"#;
 
@@ -48,25 +47,10 @@ fn nav(active: &str) -> String {
     )
 }
 
-fn sparkline_svg(seed: f64) -> String {
-    let base = if seed > 0.0 { 16.0 } else { 22.0 };
-    let mut pts = Vec::with_capacity(30);
-    for i in 0..30 {
-        let x = (i as f64 / 29.0) * 100.0;
-        let y = (base - ((i as f64 * 0.45 + seed.abs().ln_1p()).sin() * 4.5)).clamp(3.0, 23.0);
-        pts.push(format!("{x:.1},{y:.1}"));
-    }
+fn stat_card(label: &str, value: String, coverage: &str) -> String {
     format!(
-        r#"<svg class="stspark" viewBox="0 0 100 26" preserveAspectRatio="none"><polyline fill="none" stroke="var(--blue)" stroke-width="1.6" points="{}"/></svg>"#,
-        pts.join(" ")
-    )
-}
-
-fn stat_card(label: &str, value: String, coverage: &str, seed: f64) -> String {
-    format!(
-        r#"<div class="ststat"><div class="k">{label}</div><div class="v">{value}</div><div class="sub">{}</div>{}</div>"#,
-        esc(coverage),
-        sparkline_svg(seed)
+        r#"<div class="ststat"><div class="k">{label}</div><div class="v">{value}</div><div class="sub">{}</div></div>"#,
+        esc(coverage)
     )
 }
 
@@ -114,17 +98,18 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
     let h = &data["headline"];
     let cov = s(&data, "coverage");
     let mut body = nav("venues");
+    let kinds: String = [("", "All"), ("dex", "DEX"), ("cex", "CEX")].iter().map(|(k, l)| format!(r#"<a class="{}" href="/tokenized-stocks/venues{}">{l}</a>"#, if kind == *k { "on" } else { "" }, if k.is_empty() { String::new() } else { format!("?kind={k}") })).collect();
     body.push_str(&format!(
-        r#"<section class="bar"><div><h1>Tokenized stocks venues</h1><p class="muted">Measured spot DEX and CEX activity for tokenized stocks and ETFs. {}</p></div><div><a class="btn" href="/tokenized-stocks/venues">All</a> <a class="btn" href="/tokenized-stocks/venues?kind=dex">DEX</a> <a class="btn" href="/tokenized-stocks/venues?kind=cex">CEX</a></div></section>"#,
+        r#"<section class="bar"><div><h1>Tokenized stocks venues</h1><p class="muted">Measured spot DEX and CEX activity for tokenized stocks and ETFs. {}</p></div><div class="picks">{kinds}</div></section>"#,
         esc(cov)
     ));
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov, h["volume24hUsd"].as_f64().unwrap_or(1.0)),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov, h["liquidityUsd"].as_f64().unwrap_or(2.0)),
-        stat_card("24h Trades", thousands(h["trades24h"].as_u64().unwrap_or(0)), cov, h["trades24h"].as_u64().unwrap_or(3) as f64),
-        stat_card("24h Pool fees", usd(h["fees24hUsd"].as_f64().unwrap_or(0.0)), cov, h["fees24hUsd"].as_f64().unwrap_or(4.0)),
+        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("24h Trades", thousands(h["trades24h"].as_u64().unwrap_or(0)), cov),
+        stat_card("24h Pool fees", usd(h["fees24hUsd"].as_f64().unwrap_or(0.0)), cov),
     ));
 
     let t5 = &data["top5"];
@@ -197,10 +182,10 @@ pub async fn networks(State(app): State<App>) -> Response {
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov, 11.0),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov, 12.0),
-        stat_card("Chains reporting", format!("{} of {}", h["chainsReporting"].as_u64().unwrap_or(0), h["chainsTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked", 13.0),
-        stat_card("Securities tracked", thousands(h["securitiesCount"].as_u64().unwrap_or(0)), "Grouped by underlying ticker", 14.0),
+        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("Chains reporting", format!("{} of {}", h["chainsReporting"].as_u64().unwrap_or(0), h["chainsTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked"),
+        stat_card("Securities tracked", thousands(h["securitiesCount"].as_u64().unwrap_or(0)), "Grouped by underlying ticker"),
     ));
 
     let nets = data["networks"].as_array().cloned().unwrap_or_default();
@@ -255,10 +240,10 @@ pub async fn issuers(State(app): State<App>) -> Response {
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov, 21.0),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov, 22.0),
-        stat_card("Issuers reporting", format!("{} of {}", h["issuersReporting"].as_u64().unwrap_or(0), h["issuersTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked", 23.0),
-        stat_card("Tokens issued", thousands(h["tokensCount"].as_u64().unwrap_or(0)), "With supply above zero", 24.0),
+        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
+        stat_card("Issuers reporting", format!("{} of {}", h["issuersReporting"].as_u64().unwrap_or(0), h["issuersTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked"),
+        stat_card("Tokens issued", thousands(h["tokensCount"].as_u64().unwrap_or(0)), "With supply above zero"),
     ));
 
     body.push_str(&format!(r#"<div class="stnote">{}</div>"#, esc(s(&data, "issuerOverlapNote"))));
@@ -308,10 +293,10 @@ pub async fn perpetuals(State(app): State<App>) -> Response {
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("Open interest (USDC)", usd(p["openInterestUsdc"].as_f64().unwrap_or(0.0)), &cov, 31.0),
-        stat_card("24h Volume (USDC)", usd(p["volume24hUsdc"].as_f64().unwrap_or(0.0)), &cov, 32.0),
-        stat_card("Underlyings", thousands(p["underlyingsCount"].as_u64().unwrap_or(0)), "Stocks, ETFs and indexes", 33.0),
-        stat_card("Perp markets", thousands(p["marketsCount"].as_u64().unwrap_or(0)), "Simple APR, no compounding", 34.0),
+        stat_card("Open interest (USDC)", usd(p["openInterestUsdc"].as_f64().unwrap_or(0.0)), &cov),
+        stat_card("24h Volume (USDC)", usd(p["volume24hUsdc"].as_f64().unwrap_or(0.0)), &cov),
+        stat_card("Underlyings", thousands(p["underlyingsCount"].as_u64().unwrap_or(0)), "Stocks, ETFs and indexes"),
+        stat_card("Perp markets", thousands(p["marketsCount"].as_u64().unwrap_or(0)), "Simple APR, no compounding"),
     ));
 
     let mkts = p["markets"].as_array().cloned().unwrap_or_default();

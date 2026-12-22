@@ -17,7 +17,6 @@ mod watchdog;
 mod autotools;
 mod autolp;
 mod builders;
-mod iso;
 mod logos;
 mod pnl;
 mod contracts;
@@ -668,7 +667,7 @@ async fn pump_img(State(app): State<App>, Path(id): Path<String>) -> Response {
 fn param_type(tool: &str, arg: &str) -> Option<String> {
     static TYPES: std::sync::OnceLock<HashMap<String, HashMap<String, String>>> = std::sync::OnceLock::new();
     let t = TYPES.get_or_init(|| {
-        tools::definitions()
+        tools::legacy_definitions()
             .iter()
             .filter_map(|d| {
                 let props = d["inputSchema"]["properties"].as_object()?;
@@ -1131,6 +1130,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pendle", "pendle_markets", &[]);
     let r = route_tool!(r, "/api/v1/smart-lps", "smart_lps", &[]);
     let r = route_tool!(r, "/api/v1/aero/allocate", "aero_allocate", &[]);
+    let r = route_tool!(r, "/api/v1/aero/positions/{wallet}", "aero_positions", &[("wallet", "wallet")]);
     let r = route_tool!(r, "/api/v1/btb/rewards", "btb_rewards", &[]);
     let r = route_tool!(r, "/api/v1/contracts/{chain}/{address}/abi", "get_abi", &[]);
     let r = route_tool!(r, "/api/v1/contracts/read", "read_contract", &[]);
@@ -1138,6 +1138,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
     let r = route_tool!(r, "/api/v1/build/add-liquidity", "build_add_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/zap-liquidity", "build_zap_liquidity", &[]);
+    let r = route_tool!(r, "/api/v1/build/manage-position", "build_manage_position", &[]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/position", "position_details", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/borrow", "build_borrow", &[]);
@@ -2140,6 +2142,13 @@ async fn sign_read(State(app): State<App>, Path(id): Path<String>) -> Response {
 #[cfg(test)]
 mod feed_cache_tests {
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn numbers_in_a_link_reach_the_tool_as_numbers() {
+        let q = super::HashMap::from([("amountSaero".to_string(), "1000".to_string()), ("chain".to_string(), "base".to_string())]);
+        let a = super::rest_args("aero_allocate", &q, &[]);
+        assert!(a["amountSaero"].is_number() && a["chain"] == "base", "{a:?}");
+    }
 
     #[test]
     fn feed_answers_kept_until_a_feed_refreshes() {

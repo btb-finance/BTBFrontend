@@ -124,6 +124,7 @@ fn action(kind: u128, args: &[T]) -> Vec<u8> {
 
 pub const STAKE: u128 = 4;
 pub const UNSTAKE: u128 = 5;
+pub const CLAIM: u128 = 6;
 
 pub fn rebalance(pm: &str, id: U256, deadline: i64) -> Vec<u8> {
     action(1, &[a(pm), num(id), T::U(deadline as u128)])

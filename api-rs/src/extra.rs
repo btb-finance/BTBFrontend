@@ -113,10 +113,6 @@ const YB: &str = "0x01791f726b4103694969820be083196cc7c045ff";
 const YB_FACTORY: &str = "0x370a449febb9411c95bf897021377fe0b7d100c0";
 
 /// sAERO: each NFT the wallet holds and the AERO locked in it.
-pub(crate) async fn saero_of(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
-    saero(http, &wallet.to_lowercase()).await
-}
-
 async fn saero(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
     let n = crate::positions::mc(http, 8453, &[call(SAERO, "balanceOf(address)", &[addr_arg(wallet)])]).await;
     let count = n.first().cloned().flatten().and_then(|b| word_u128(&b, 0)).unwrap_or(0).min(25);

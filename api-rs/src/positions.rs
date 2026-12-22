@@ -17,6 +17,8 @@ use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+pub mod manage;
+
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
 const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901];
@@ -305,7 +307,7 @@ fn native_symbol(chain: i64) -> &'static str {
     }
 }
 
-async fn token_meta(http: &reqwest::Client, chain: i64, tokens: &[String]) -> HashMap<String, (String, u32)> {
+pub(crate) async fn token_meta(http: &reqwest::Client, chain: i64, tokens: &[String]) -> HashMap<String, (String, u32)> {
     let mut out = HashMap::new();
     let mut need = Vec::new();
     {
@@ -998,7 +1000,7 @@ fn amounts(p: &Pos) -> (f64, f64) {
     }
 }
 
-fn round_sig(x: f64) -> Value {
+pub(crate) fn round_sig(x: f64) -> Value {
     if x == 0.0 || !x.is_finite() {
         return json!(0);
     }
@@ -1029,6 +1031,123 @@ async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<
 
 pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     crate::missed::collect(read_wallet(a, ctx)).await
+}
+
+struct Rows {
+    rows: Vec<Value>,
+    value: f64,
+    fees: f64,
+    unpriced: usize,
+    rewards_usd: f64,
+}
+
+/// The positions as the tools show them: tokens named, amounts and fees in whole units, priced.
+async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value], kr: Option<&[Value]>) -> Rows {
+    let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| all.iter().any(|p| p.chain == *c)).collect();
+    let mut meta: HashMap<(i64, String), (String, u32)> = HashMap::new();
+    for c in chains.iter() {
+        let toks: Vec<String> = all.iter().filter(|p| p.chain == *c).flat_map(|p| [p.token0.clone(), p.token1.clone()]).collect();
+        if !toks.is_empty() {
+            for (t, m) in token_meta(http, *c, &toks).await {
+                meta.insert((*c, t), m);
+            }
+        }
+    }
+    let wrapped = |c: i64, t: &str| -> String {
+        if t != ZERO {
+            return t.to_string();
+        }
+        match c {
+            8453 => "0x4200000000000000000000000000000000000006".into(),
+            56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
+            1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
+            130 => "0x4200000000000000000000000000000000000006".into(),
+            99901 => "0xba876237b0f021a6c6d852d6c26e107997cc5e81".into(),
+            _ => t.to_string(),
+        }
+    };
+    let keys: Vec<(i64, String)> = all.iter().flat_map(|p| [(p.chain, wrapped(p.chain, &p.token0)), (p.chain, wrapped(p.chain, &p.token1))]).collect();
+    let mut prices = crate::portfolio::prices(http, &keys).await;
+    // Chains DefiLlama does not price (Elysium, ...): LI.FI's list price, for what is missing.
+    for c in chains.iter() {
+        let missing: Vec<&(i64, String)> = keys.iter().filter(|k| k.0 == *c && !prices.contains_key(*k)).collect();
+        if missing.is_empty() {
+            continue;
+        }
+        let list = crate::tokens::token_list(http, *c).await;
+        for k in missing {
+            let want = if k.1 == ZERO { ZERO.to_string() } else { k.1.clone() };
+            if let Some(p) = list.iter().find(|t| t.address == want).and_then(|t| t.price) {
+                prices.insert((*c, k.1.clone()), p);
+            }
+        }
+    }
+
+    let (mut value, mut fees, mut unpriced) = (0.0, 0.0, 0usize);
+    let mut rows: Vec<Value> = all
+        .iter()
+        .map(|p| {
+            let (m0, m1) = (meta.get(&(p.chain, p.token0.clone())).cloned().unwrap_or(("?".into(), 18)), meta.get(&(p.chain, p.token1.clone())).cloned().unwrap_or(("?".into(), 18)));
+            let (r0, r1) = amounts(p);
+            let (a0, a1) = (r0 / 10f64.powi(m0.1 as i32), r1 / 10f64.powi(m1.1 as i32));
+            let (f0, f1) = (p.fees0 / 10f64.powi(m0.1 as i32), p.fees1 / 10f64.powi(m1.1 as i32));
+            let p0 = prices.get(&(p.chain, wrapped(p.chain, &p.token0))).copied();
+            let p1 = prices.get(&(p.chain, wrapped(p.chain, &p.token1))).copied();
+            // One side with no market price (a token DefiLlama does not list) counts as nothing, so the position is
+            // still valued at what its priced side is worth instead of showing no value at all.
+            let (p0, p1) = match (p0, p1) {
+                (Some(x), None) => (Some(x), Some(0.0)),
+                (None, Some(y)) => (Some(0.0), Some(y)),
+                other => other,
+            };
+            let (vu, fu) = match (p0, p1) {
+                (Some(x), Some(y)) => (Some(a0 * x + a1 * y), Some(f0 * x + f1 * y)),
+                _ => (None, None),
+            };
+            match vu {
+                Some(v) => {
+                    value += v;
+                    fees += fu.unwrap_or(0.0);
+                }
+                None => unpriced += 1,
+            }
+            let scale = 10f64.powi(m0.1 as i32 - m1.1 as i32);
+            let px = |t: i64| 1.0001f64.powf(t as f64) * scale;
+            let current = (p.sqrt_price / 2f64.powi(96)).powi(2) * scale;
+            let full = p.tick_lower <= -887_000 && p.tick_upper >= 887_000;
+            let job = jobs.iter().find(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && j["tokenId"].as_str() == Some(&p.id.to_string()));
+            let k = kr.and_then(|rows| rows.iter().find(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && r["tokenId"].as_str() == Some(&p.id.to_string())));
+            json!({
+                "chain": chain_name(p.chain), "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
+                "feePct": p.fee_ppm.map(|x| x as f64 / 10_000.0), "tokenId": p.id.to_string(), "positionManager": p.npm,
+                "heldBy": if p.owner == wallet { "wallet" } else { "BTB smart wallet" }, "owner": p.owner,
+                "inRange": p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper,
+                "price": if full { json!({ "current": round_sig(current), "range": "full range", "unit": format!("{} per {}", m1.0, m0.0) }) } else { json!({ "current": round_sig(current), "rangeLow": round_sig(px(p.tick_lower)), "rangeHigh": round_sig(px(p.tick_upper)), "unit": format!("{} per {}", m1.0, m0.0) }) },
+                "amounts": { m0.0.clone(): round_sig(a0), m1.0.clone(): round_sig(a1) },
+                "uncollectedFees": { m0.0.clone(): round_sig(f0), m1.0.clone(): round_sig(f1) },
+                "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
+                "staked": p.staked, "closed": p.liquidity == 0,
+                "autoManaged": job.map(|j| json!({ "active": j["active"], "status": j["status"], "checkEvery": format!("{} min", j["intervalMin"]), "rebalances": j["rebalances"], "compound": j["compound"] })),
+                "krystal": k.map(|r| json!({ "pnlUsd": r["pnl"], "aprPct": r["apr"], "vsHoldUsd": r["compareWithHodl"], "depositedUsd": r["totalDepositValue"] })),
+            })
+        })
+        .collect();
+    // Gauge and farm rewards waiting (AERO, UP, GIGA), in USD: they are claimable money like fees.
+    let mut rewards_usd = 0.0;
+    for (row, p) in rows.iter_mut().zip(all.iter()) {
+        let Some(st) = row["staked"].as_object().cloned() else { continue };
+        let (Some(sym), Some(earned)) = (st.get("reward").and_then(|v| v.as_str()), st.get("earned").and_then(|v| v.as_f64())) else { continue };
+        if earned <= 0.0 {
+            continue;
+        }
+        let list = crate::tokens::token_list(http, p.chain).await;
+        if let Some(px) = list.iter().find(|t| t.symbol.eq_ignore_ascii_case(sym)).and_then(|t| t.price) {
+            let usd = (earned * px * 100.0).round() / 100.0;
+            rewards_usd += usd;
+            row["staked"]["earnedUsd"] = json!(usd);
+        }
+    }
+    Rows { rows, value, fees, unpriced, rewards_usd }
 }
 
 async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -1140,109 +1259,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         not_read.extend(missed);
         all.extend(ps);
     }
-    let mut meta: HashMap<(i64, String), (String, u32)> = HashMap::new();
-    for c in chains.iter() {
-        let toks: Vec<String> = all.iter().filter(|p| p.chain == *c).flat_map(|p| [p.token0.clone(), p.token1.clone()]).collect();
-        if !toks.is_empty() {
-            for (t, m) in token_meta(http, *c, &toks).await {
-                meta.insert((*c, t), m);
-            }
-        }
-    }
-    let wrapped = |c: i64, t: &str| -> String {
-        if t != ZERO {
-            return t.to_string();
-        }
-        match c {
-            8453 => "0x4200000000000000000000000000000000000006".into(),
-            56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
-            1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
-            130 => "0x4200000000000000000000000000000000000006".into(),
-            99901 => "0xba876237b0f021a6c6d852d6c26e107997cc5e81".into(),
-            _ => t.to_string(),
-        }
-    };
-    let keys: Vec<(i64, String)> = all.iter().flat_map(|p| [(p.chain, wrapped(p.chain, &p.token0)), (p.chain, wrapped(p.chain, &p.token1))]).collect();
-    let mut prices = crate::portfolio::prices(http, &keys).await;
-    // Chains DefiLlama does not price (Elysium, ...): LI.FI's list price, for what is missing.
-    for c in chains.iter() {
-        let missing: Vec<&(i64, String)> = keys.iter().filter(|k| k.0 == *c && !prices.contains_key(*k)).collect();
-        if missing.is_empty() {
-            continue;
-        }
-        let list = crate::tokens::token_list(http, *c).await;
-        for k in missing {
-            let want = if k.1 == ZERO { ZERO.to_string() } else { k.1.clone() };
-            if let Some(p) = list.iter().find(|t| t.address == want).and_then(|t| t.price) {
-                prices.insert((*c, k.1.clone()), p);
-            }
-        }
-    }
-
-    let (mut value, mut fees, mut unpriced) = (0.0, 0.0, 0usize);
-    let mut rows: Vec<Value> = all
-        .iter()
-        .map(|p| {
-            let (m0, m1) = (meta.get(&(p.chain, p.token0.clone())).cloned().unwrap_or(("?".into(), 18)), meta.get(&(p.chain, p.token1.clone())).cloned().unwrap_or(("?".into(), 18)));
-            let (r0, r1) = amounts(p);
-            let (a0, a1) = (r0 / 10f64.powi(m0.1 as i32), r1 / 10f64.powi(m1.1 as i32));
-            let (f0, f1) = (p.fees0 / 10f64.powi(m0.1 as i32), p.fees1 / 10f64.powi(m1.1 as i32));
-            let p0 = prices.get(&(p.chain, wrapped(p.chain, &p.token0))).copied();
-            let p1 = prices.get(&(p.chain, wrapped(p.chain, &p.token1))).copied();
-            // One side with no market price (a token DefiLlama does not list) counts as nothing, so the position is
-            // still valued at what its priced side is worth instead of showing no value at all.
-            let (p0, p1) = match (p0, p1) {
-                (Some(x), None) => (Some(x), Some(0.0)),
-                (None, Some(y)) => (Some(0.0), Some(y)),
-                other => other,
-            };
-            let (vu, fu) = match (p0, p1) {
-                (Some(x), Some(y)) => (Some(a0 * x + a1 * y), Some(f0 * x + f1 * y)),
-                _ => (None, None),
-            };
-            match vu {
-                Some(v) => {
-                    value += v;
-                    fees += fu.unwrap_or(0.0);
-                }
-                None => unpriced += 1,
-            }
-            let scale = 10f64.powi(m0.1 as i32 - m1.1 as i32);
-            let px = |t: i64| 1.0001f64.powf(t as f64) * scale;
-            let current = (p.sqrt_price / 2f64.powi(96)).powi(2) * scale;
-            let full = p.tick_lower <= -887_000 && p.tick_upper >= 887_000;
-            let job = jobs.iter().find(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && j["tokenId"].as_str() == Some(&p.id.to_string()));
-            let k = kr.as_ref().and_then(|rows| rows.iter().find(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && r["tokenId"].as_str() == Some(&p.id.to_string())));
-            json!({
-                "chain": chain_name(p.chain), "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
-                "feePct": p.fee_ppm.map(|x| x as f64 / 10_000.0), "tokenId": p.id.to_string(), "positionManager": p.npm,
-                "heldBy": if p.owner == wallet { "wallet" } else { "BTB smart wallet" }, "owner": p.owner,
-                "inRange": p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper,
-                "price": if full { json!({ "current": round_sig(current), "range": "full range", "unit": format!("{} per {}", m1.0, m0.0) }) } else { json!({ "current": round_sig(current), "rangeLow": round_sig(px(p.tick_lower)), "rangeHigh": round_sig(px(p.tick_upper)), "unit": format!("{} per {}", m1.0, m0.0) }) },
-                "amounts": { m0.0.clone(): round_sig(a0), m1.0.clone(): round_sig(a1) },
-                "uncollectedFees": { m0.0.clone(): round_sig(f0), m1.0.clone(): round_sig(f1) },
-                "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
-                "staked": p.staked, "closed": p.liquidity == 0,
-                "autoManaged": job.map(|j| json!({ "active": j["active"], "status": j["status"], "checkEvery": format!("{} min", j["intervalMin"]), "rebalances": j["rebalances"], "compound": j["compound"] })),
-                "krystal": k.map(|r| json!({ "pnlUsd": r["pnl"], "aprPct": r["apr"], "vsHoldUsd": r["compareWithHodl"], "depositedUsd": r["totalDepositValue"] })),
-            })
-        })
-        .collect();
-    // Gauge and farm rewards waiting (AERO, UP, GIGA), in USD: they are claimable money like fees.
-    let mut rewards_usd = 0.0;
-    for (row, p) in rows.iter_mut().zip(all.iter()) {
-        let Some(st) = row["staked"].as_object().cloned() else { continue };
-        let (Some(sym), Some(earned)) = (st.get("reward").and_then(|v| v.as_str()), st.get("earned").and_then(|v| v.as_f64())) else { continue };
-        if earned <= 0.0 {
-            continue;
-        }
-        let list = crate::tokens::token_list(http, p.chain).await;
-        if let Some(px) = list.iter().find(|t| t.symbol.eq_ignore_ascii_case(sym)).and_then(|t| t.price) {
-            let usd = (earned * px * 100.0).round() / 100.0;
-            rewards_usd += usd;
-            row["staked"]["earnedUsd"] = json!(usd);
-        }
-    }
+    let Rows { mut rows, value, fees, unpriced, rewards_usd } = self::rows(http, &wallet, &all, &jobs, kr.as_deref()).await;
     rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
     let n = rows.len();
     not_read.extend(crate::missed::so_far().into_iter().map(|(c, what)| if c == 0 { what } else { format!("{} {what}", chain_name(c)) }));

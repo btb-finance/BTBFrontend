@@ -28,17 +28,17 @@ pub async fn widgets() -> Response {
         r#"<style>
 .wg{{display:flex;flex-direction:column;gap:20px;padding:8px 0 32px}}
 .wgx{{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;display:flex;flex-direction:column;gap:10px}}
-.wgx h1{{margin:0;font-size:28px;font-weight:800;letter-spacing:-.02em}}.wgx>p{{margin:0;color:var(--soft);font-size:15px;line-height:1.55}}
-.wge{{font-size:12px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--gold)}}
-.wgx ol,.wgx ul{{margin:4px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px;color:var(--soft);font-size:14.5px;line-height:1.55}}
-.wgx code{{font:600 13px "JetBrains Mono",ui-monospace,monospace;background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:2px 6px;color:var(--text);overflow-wrap:anywhere}}
-.wgx h2{{margin:0;font-size:18px;font-weight:700}}
+.wgx h1{{margin:0;font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight)}}.wgx>p{{margin:0;color:var(--soft);font-size:var(--t-head);line-height:1.55}}
+.wge{{font-size:var(--t-foot);font-weight:600;letter-spacing:0;text-transform:none;color:var(--gold)}}
+.wgx ol,.wgx ul{{margin:4px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px;color:var(--soft);font-size:var(--t-head);line-height:1.55}}
+.wgx code{{font:600 var(--t-sub) var(--font);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:2px 6px;color:var(--text);overflow-wrap:anywhere}}
+.wgx h2{{margin:0;font-size:var(--t-title3);font-weight:600}}
 .wgl{{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}}
 .wgc{{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:6px}}
-.wgh{{display:flex;justify-content:space-between;align-items:center;gap:8px}}.wgh b{{font-size:16px}}
-.wgh button,.wgx button{{height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:13px;font-weight:600;cursor:pointer}}
-.wgs{{color:var(--mute);font-size:13px}}.wgq{{margin:2px 0 0;color:var(--mute);font-size:13px;line-height:1.5;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}}
-.wgx a{{color:var(--gold);font-weight:600}}.wgm a{{font:600 13px "JetBrains Mono",ui-monospace,monospace;overflow-wrap:anywhere}}
+.wgh{{display:flex;justify-content:space-between;align-items:center;gap:8px}}.wgh b{{font-size:var(--t-head)}}
+.wgh button,.wgx button{{height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}}
+.wgs{{color:var(--mute);font-size:var(--t-sub)}}.wgq{{margin:2px 0 0;color:var(--mute);font-size:var(--t-sub);line-height:1.5;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}}
+.wgx a{{color:var(--gold);font-weight:600}}.wgm a{{font:600 var(--t-sub) var(--font);overflow-wrap:anywhere}}
 </style><div class="wg">
 <section class="wgx"><span class="wge">New: Claude widgets</span><h1>BTB on your Home Screen</h1><p>Ask Claude for a widget and it builds one from BTB market data: prices, the best yields, pools, gas and staking rates. It keeps itself up to date.</p>
 <ol><li><b>Connect BTB Market Data in Claude.</b> Settings, Connectors, Add custom connector, then paste <code id="wgurl">https://mcp.btb.finance/mcp/data</code> <button type="button" data-copy="wgurl">Copy</button></li>

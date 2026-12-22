@@ -79,6 +79,25 @@ pub async fn info(http: &reqwest::Client, chain: i64, addr: &str) -> Option<Info
     (threshold > 0 && !owners.is_empty()).then_some(Info { owners, threshold, nonce })
 }
 
+/// Whether a wallet is a Safe, remembered for ten minutes: asked before every transaction the site prepares.
+pub async fn is_safe(http: &reqwest::Client, chain: i64, addr: &str) -> bool {
+    type Known = std::collections::HashMap<(i64, String), (std::time::Instant, bool)>;
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<Known>> = std::sync::LazyLock::new(Default::default);
+    let key = (chain, addr.to_lowercase());
+    if let Some((at, yes)) = KNOWN.lock().unwrap().get(&key)
+        && at.elapsed().as_secs() < 600
+    {
+        return *yes;
+    }
+    let yes = info(http, chain, addr).await.is_some();
+    let mut m = KNOWN.lock().unwrap();
+    if m.len() > 5000 {
+        m.clear();
+    }
+    m.insert(key, (std::time::Instant::now(), yes));
+    yes
+}
+
 /// Transactions already waiting in the Safe's queue (not executed, at or after the current nonce).
 pub async fn queued(http: &reqwest::Client, chain: i64, safe: &str, nonce: u64) -> Vec<Value> {
     let Some(base) = service(chain) else { return vec![] };

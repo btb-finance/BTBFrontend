@@ -5,30 +5,30 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .ihead{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:4px 0 14px}
-.ihead h1{margin:0;font-size:26px;font-family:"Inter Tight",Inter,sans-serif;letter-spacing:-.02em}
-.ihead .sub{margin:4px 0 0;font-size:13px;color:var(--mute)}
+.ihead h1{margin:0;font-size:var(--t-title);font-family:"Inter Tight",Inter,sans-serif;letter-spacing:var(--tight)}
+.ihead .sub{margin:4px 0 0;font-size:var(--t-sub);color:var(--mute)}
 .iseg{display:inline-flex;gap:3px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:10px;flex-wrap:wrap}
-.iseg a{height:30px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;font-size:12.5px;font-weight:600;color:var(--soft);white-space:nowrap}
+.iseg a{height:30px;padding:0 11px;border-radius:7px;display:inline-flex;align-items:center;font-size:var(--t-foot);font-weight:600;color:var(--soft);white-space:nowrap}
 .iseg a:hover{background:var(--card);color:var(--text)}
 .itray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:0 0 16px;scroll-margin-top:70px}
 .ikpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .ikpi>div{padding:14px 16px;border-right:1px dashed var(--line)}
 .ikpi>div:last-child{border-right:0}
-.ikpi .k{font-size:11.5px;color:var(--mute);font-weight:500}
-.ikpi .v{font-size:22px;font-weight:700;font-family:"Inter Tight","JetBrains Mono",monospace;margin-top:4px;font-variant-numeric:tabular-nums}
-.ikpi .s{font-size:11.5px;color:var(--mute);margin-top:2px}
+.ikpi .k{font-size:var(--t-cap);color:var(--mute);font-weight:400}
+.ikpi .v{font-size:var(--t-title2);font-weight:600;font-family:var(--font);margin-top:4px;font-variant-numeric:tabular-nums}
+.ikpi .s{font-size:var(--t-cap);color:var(--mute);margin-top:2px}
 .icard{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
 .ibar{padding:12px 16px;border-bottom:1px solid var(--line);display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.ibar h2{margin:0;font-size:15px;font-weight:600}
-.ibar .iexp{margin:3px 0 0;font-size:12.5px;color:var(--mute);max-width:74ch;line-height:1.45}
+.ibar h2{margin:0;font-size:var(--t-head);font-weight:600}
+.ibar .iexp{margin:3px 0 0;font-size:var(--t-foot);color:var(--mute);max-width:74ch;line-height:1.45}
 .iscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-.itbl{width:100%;border-collapse:collapse;font-size:13px;min-width:600px}
+.itbl{width:100%;border-collapse:collapse;font-size:var(--t-sub);min-width:600px}
 .itbl th,.itbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left;vertical-align:middle}
-.itbl th{color:var(--mute);font-weight:500;font-size:11.5px;border-bottom:1px solid var(--line);white-space:nowrap}
+.itbl th{color:var(--mute);font-weight:400;font-size:var(--t-cap);border-bottom:1px solid var(--line);white-space:nowrap}
 .itbl tr:last-child td{border-bottom:0}
 .itbl tbody tr:hover{background:var(--well)}
-.itbl td.num,.itbl th.num{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums;white-space:nowrap}
-.ipill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:11px;font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
+.itbl td.num,.itbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ipill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
 .ipill.up{background:rgba(16,185,129,.12);color:var(--green);border-color:rgba(16,185,129,.25)}
 .ipill.bad{background:rgba(239,68,68,.12);color:var(--red);border-color:rgba(239,68,68,.25)}
 .imob{display:none}
@@ -40,7 +40,7 @@ const STYLE: &str = r#"<style>
   .imob{display:block}
   .imcard{padding:12px 14px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
   .imcard:last-child{border-bottom:0}
-  .immeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11.5px;color:var(--mute);font-family:"JetBrains Mono",ui-monospace,monospace}
+  .immeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:var(--t-cap);color:var(--mute);font-family:var(--font);font-variant-numeric:tabular-nums}
 }
 </style>"#;
 
@@ -91,7 +91,7 @@ pub async fn page(State(app): State<App>) -> Response {
     body.push_str(r#"<section class="itray" id="gas"><div class="icard"><div class="ibar"><div><h2>Live gas &amp; swap costs across chains</h2><p class="iexp">Real-time base fees and estimated USD cost for a token transfer, DEX swap, and LP mint across major EVM networks and Solana.</p></div><a class="btn" href="/try?tool=gas_prices">API JSON</a></div>"#);
     if !gas_chains.is_empty() {
         let mut desk = String::from(r#"<div class="iscroll"><table class="itbl"><thead><tr><th>Chain</th><th class="num">Gas price</th><th class="num">Transfer</th><th class="num">Swap</th><th class="num">LP mint</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="imob">"#);
+        let mut mob = String::from(r#"<div class="imob" data-fold>"#);
         for c in &gas_chains {
             let ch = s(c, "chain");
             let gwei = c["gasPriceGwei"].as_f64().map(|g| format!("{g:.4} gwei")).unwrap_or_else(|| "n/a".into());
@@ -103,7 +103,7 @@ pub async fn page(State(app): State<App>) -> Response {
                 esc(ch)
             ));
             mob.push_str(&format!(
-                r#"<div class="imcard"><div><b>{}</b><div class="muted" style="font-size:12px">{gwei}</div></div><b class="mono">{sw}</b><div class="immeta"><span>Transfer {tr}</span><span>LP mint {lp}</span></div></div>"#,
+                r#"<div class="imcard"><div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{gwei}</div></div><b class="tnum">{sw}</b><div class="immeta"><span>Transfer {tr}</span><span>LP mint {lp}</span></div></div>"#,
                 esc(ch)
             ));
         }
@@ -119,7 +119,7 @@ pub async fn page(State(app): State<App>) -> Response {
     body.push_str(r#"<section class="itray" id="stables"><div class="icard"><div class="ibar"><div><h2>Stablecoin supply &amp; 7d capital flows</h2><p class="iexp">Net stablecoin minting and burning over the last 7 days. Rising supply typically signals fresh capital entering DeFi.</p></div><a class="btn" href="/try?tool=stablecoin_flows">API JSON</a></div>"#);
     if !st_rows.is_empty() {
         let mut desk = String::from(r#"<div class="iscroll"><table class="itbl"><thead><tr><th>Stablecoin</th><th>Backing</th><th class="num">Price</th><th class="num">Market cap</th><th class="num">7d change</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="imob">"#);
+        let mut mob = String::from(r#"<div class="imob" data-fold>"#);
         for st in st_rows.iter().take(15) {
             let sym = s(st, "symbol");
             let name = s(st, "name");
@@ -149,7 +149,7 @@ pub async fn page(State(app): State<App>) -> Response {
     body.push_str(r#"<section class="itray" id="predictions"><div class="icard"><div class="ibar"><div><h2>Active prediction markets (Polymarket)</h2><p class="iexp">Highest-volume live prediction markets with implied crowd probabilities.</p></div><a class="btn" href="/try?tool=prediction_markets">API JSON</a></div>"#);
     if !pm_rows.is_empty() {
         let mut desk = String::from(r#"<div class="iscroll"><table class="itbl"><thead><tr><th>Market question</th><th class="num">Lead odds</th><th class="num">24h volume</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="imob">"#);
+        let mut mob = String::from(r#"<div class="imob" data-fold>"#);
         for m in &pm_rows {
             let q = s(m, "question");
             let url = s(m, "url");
@@ -180,7 +180,7 @@ pub async fn page(State(app): State<App>) -> Response {
     body.push_str(r#"<section class="itray" id="hacks"><div class="icard"><div class="ibar"><div><h2>Recent DeFi hacks &amp; security incidents</h2><p class="iexp">Latest reported smart contract and bridge exploits so you can check protocol exposure before depositing.</p></div><a class="btn" href="/try?tool=recent_hacks">API JSON</a></div>"#);
     if !hk_rows.is_empty() {
         let mut desk = String::from(r#"<div class="iscroll"><table class="itbl"><thead><tr><th>Protocol</th><th>Date</th><th>Vector</th><th class="num">Amount lost</th></tr></thead><tbody>"#);
-        let mut mob = String::from(r#"<div class="imob">"#);
+        let mut mob = String::from(r#"<div class="imob" data-fold>"#);
         for hk in &hk_rows {
             let proto = s(hk, "protocol");
             let date = s(hk, "date");
@@ -193,7 +193,7 @@ pub async fn page(State(app): State<App>) -> Response {
                 esc(proto), esc(date), esc(label)
             ));
             mob.push_str(&format!(
-                r#"<div class="imcard"><div><b>{}</b><div class="muted" style="font-size:12px">{} · {}</div></div><span class="ipill bad">{amt}</span></div>"#,
+                r#"<div class="imcard"><div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} · {}</div></div><span class="ipill bad">{amt}</span></div>"#,
                 esc(proto), esc(date), esc(label)
             ));
         }

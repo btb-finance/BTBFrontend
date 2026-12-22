@@ -11,13 +11,13 @@ const CHAINS: [(&str, &str); 9] = [("", "All chains"), ("ethereum", "Ethereum"),
 const KINDS: [(&str, &str); 5] = [("", "All types"), ("lend", "Lending"), ("vault", "Vaults"), ("fixed", "Fixed rate"), ("savings", "Savings")];
 const PROTOCOLS: [(&str, &str); 13] = [("", "All protocols"), ("aave", "Aave"), ("morpho", "Morpho"), ("compound", "Compound"), ("fluid", "Fluid"), ("euler", "Euler"), ("spark", "Spark"), ("moonwell", "Moonwell"), ("venus", "Venus"), ("kamino", "Kamino"), ("jupiter", "Jupiter Lend"), ("pendle", "Pendle"), ("yearn", "Yearn")];
 const SORTS: [(&str, &str); 3] = [("apy", "Base APY"), ("totalApy", "Total APY"), ("tvl", "TVL")];
-const MINS: [(&str, &str); 4] = [("100000", "TVL $100K+"), ("1000000", "TVL $1M+"), ("10000000", "TVL $10M+"), ("0", "Any TVL")];
+const MINS: [(&str, &str); 4] = [("100000", "$100K+"), ("1000000", "$1M+"), ("10000000", "$10M+"), ("0", "Any")];
 
 const STYLE: &str = r#"<style>
 .erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:10px 14px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
-.erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;color:var(--text)}.erow .b{color:var(--mute);font-size:12.5px;overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:12.5px}
-.erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:36px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:15px}.erow .dep .btn{height:40px}
-.esec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 4px 6px}.esec b{font-size:15px}.esec .muted{font-size:12.5px}.erow .warn{color:var(--gold)}.emsg{margin:10px 2px;min-height:18px}
+.erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600;color:var(--text)}.erow .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:var(--t-foot)}
+.erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:36px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:var(--t-head)}.erow .dep .btn{height:40px}
+.esec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 4px 6px}.esec b{font-size:var(--t-head)}.esec .muted{font-size:var(--t-foot)}.erow .warn{color:var(--gold)}.emsg{margin:10px 2px;min-height:18px}
 @media (max-width:640px){.erows{border-radius:0!important;border-left:0!important;border-right:0!important;margin-left:-6px;margin-right:-6px}}
 </style>"#;
 
@@ -128,26 +128,27 @@ fn filters_bar(token: &str, chain: &str, kind: &str, protocol: &str, sort: &str,
         .iter()
         .map(|t| {
             let href = format!("/earn/{}", t.to_lowercase());
-            format!(r#"<a class="btn{}" href="{href}">{t}</a>"#, if t.eq_ignore_ascii_case(token) { " go" } else { "" })
+            format!(r#"<a class="{}" href="{href}">{t}</a>"#, if t.eq_ignore_ascii_case(token) { "on" } else { "" })
         })
         .collect();
-    let tok_opts: Vec<(String, String)> = TOKENS.iter().map(|x| ((*x).to_string(), (*x).to_string())).collect();
-    if token.eq_ignore_ascii_case("staking") {
-        return format!(
-            r#"<section class="bar"><div class="ais left" style="margin:0 0 10px">{pills}</div><form class="filters" action="/earn" method="get">{}</form></section>"#,
-            select("token", token, &tok_opts)
-        );
-    }
-    format!(
-        r#"<section class="bar"><div class="ais left" style="margin:0 0 10px">{pills}</div><form class="filters" action="/earn" method="get">{}{}{}{}{}{}<label class="chk" title="Steady rate only"><input type="checkbox" name="steady" value="1"{} onchange="this.form.submit()">Steady</label></form></section>"#,
-        select("token", token, &tok_opts),
-        select("chain", chain, &opts(&CHAINS)),
-        select("kind", kind, &opts(&KINDS)),
-        select("protocol", protocol, &opts(&PROTOCOLS)),
-        select("sort", sort, &opts(&SORTS)),
-        select("min", min, &opts(&MINS)),
-        if steady { " checked" } else { "" },
-    )
+    let pick = |name, title, cur, none, opts| ui::Pick { name, title, cur, none, opts, logos: &[] };
+    let token = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(token)).copied().unwrap_or(token);
+    // The token is chosen with the pills above; the filters keep it.
+    let extra = format!(r#"<input type="hidden" name="token" value="{}">"#, esc(token));
+    let (chains, kinds, protocols, sorts, mins) = (opts(&CHAINS), opts(&KINDS), opts(&PROTOCOLS), opts(&SORTS), opts(&MINS));
+    let bar = if token.eq_ignore_ascii_case("staking") {
+        ui::Bar::default()
+    } else {
+        ui::Bar {
+            action: "/earn",
+            extra,
+            filters: vec![pick("chain", "Chain", chain, CHAINS[0].0, &chains), pick("kind", "Type", kind, KINDS[0].0, &kinds), pick("protocol", "Protocol", protocol, PROTOCOLS[0].0, &protocols), pick("min", "TVL", min, MINS[0].0, &mins)],
+            toggles: vec![("steady", "Steady", steady)],
+            settings: vec![pick("sort", "Sort", sort, SORTS[0].0, &sorts)],
+            ..Default::default()
+        }
+    };
+    format!(r#"<section class="bar"><div class="picks">{pills}</div>{}</section>"#, if bar.action.is_empty() { String::new() } else { bar.html() })
 }
 
 fn parse_filters(qm: &HashMap<String, String>) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, bool) {
@@ -293,7 +294,7 @@ async fn render_earn_page(app: &App, h: &HeaderMap, token: &'static str, chain: 
     pg.extra_js = Some(JS);
     let ask_q = if is_staking { "What are the safest crypto staking yields today?".to_string() } else { format!("What is the best place to earn {token} yield today?") };
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar" style="padding-bottom:6px"><h1 style="margin:0 0 6px;font-size:26px">{}</h1><p class="muted" style="margin:0 0 10px;max-width:76ch;line-height:1.5">{summary_s}</p><div class="ais left"><a class="btn" href="/ask?q={}">Ask BTB AI</a><a class="btn" href="/pools?q={}">Compare LP pools</a><a class="btn" href="/funding">Funding arb</a></div></section>{}<div id="eq" data-ssr="1">{rows_html}</div><div id="emsg" class="emsg swmsg"></div>"#,
+        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar" style="padding-bottom:6px"><h1 style="margin:0 0 6px;font-size:var(--t-title)">{}</h1><p class="muted" style="margin:0 0 10px;max-width:76ch;line-height:1.5">{summary_s}</p><div class="ais left"><a class="btn" href="/ask?q={}">Ask BTB AI</a><a class="btn" href="/pools?q={}">Compare LP pools</a><a class="btn" href="/funding">Funding arb</a></div></section>{}<div id="eq" data-ssr="1">{rows_html}</div><div id="emsg" class="emsg swmsg"></div>"#,
         faq_ld.to_string().replace('<', "\\u003c"),
         esc(&h1_s),
         urlenc(&ask_q),
@@ -412,7 +413,7 @@ mod tests {
         let h = staking_rows(&json!({ "staking": [{ "protocol": "Lido", "token": "stETH", "chain": "Ethereum", "stakingApyPct": 4.02, "avg30dApyPct": 3.9, "tvlUsd": 1e10 }, { "protocol": "Jupiter", "token": "JupSOL", "chain": "Solana", "stakingApyPct": 5.19, "avg30dApyPct": 5.12, "tvlUsd": 2.8e8 }] }));
         assert!(h.contains("/swap?chain=ethereum&amp;from=ETH&amp;to=stETH") && h.contains("4.02%") && h.matches("Get ").count() == 1);
         let f = filters_bar("USDC", "base", "vault", "morpho", "tvl", "1000000", true);
-        assert!(f.contains(r#"<select name="token""#) && f.contains(r#"value="base" selected"#) && f.contains(r#"value="morpho" selected"#) && f.contains("checked"));
+        assert!(f.contains(r#"name="token" value="USDC""#) && f.contains(r#"name="chain" value="base""#) && f.contains(r#"name="protocol" value="morpho""#) && f.contains("checked"));
         assert!(!filters_bar("Staking", "", "", "", "apy", "100000", false).contains(r#"name="chain""#));
         assert_eq!(slug("BNB Chain"), "bnb");
     }

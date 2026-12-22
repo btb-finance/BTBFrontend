@@ -1,7 +1,6 @@
-// A message in the chat: the plan it followed, the tools it ran, charts, the words, then any approval cards.
+// A message in the chat: the tools it ran, charts, the words, then any approval cards.
 function setHome(on){var a=$('ask');if(a)a.classList.toggle('home',!!on)}
 function add(role,html,steps,extra){var d=el('div','m '+(role==='user'?'u':'a'));var ex=extra||{};
- if(role!=='user'&&ex.plan)d.appendChild(planEl(ex.plan,false).el);
  if(role!=='user'&&ex.ran&&ex.ran.tools&&ex.ran.tools.length)d.appendChild(ex.actions?workedEl(ex):ranEl(ex.ran));
  if(role!=='user'&&ex.charts&&ex.charts.length){d.classList.add('wide');ex.charts.forEach(function(c){d.appendChild(chartEl(c))})}
  var body=el('div',null,html);d.appendChild(body);hydrateBlocks(body);if(body.querySelector('.mtbl'))d.classList.add('wide');
