@@ -49,7 +49,6 @@ const GOV: &[&str] = &[
 const NOT_YET: &[(&str, &str)] = &[
     ("uniswap", "LP positions: see wallet_positions"),
     ("curve-dex", "LP positions: see wallet_positions"),
-    ("eigenlayer", "restaked shares (coming next)"),
     ("liquity-v2", "troves (coming next)"),
     ("hyperliquid", "perp account (coming next)"),
     ("polymarket", "prediction shares (coming next)"),
@@ -161,7 +160,7 @@ fn as_f64(dec: &str, decimals: u32) -> f64 {
 }
 
 /// eth_call for many (to, data) pairs on one chain: JSON-RPC batches of 40 executed in parallel,
-/// falling back to single calls when a node refuses batches.
+/// falling back to Multicall3 when a node refuses batches.
 async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) -> Result<Vec<Option<String>>, String> {
     if reqs.is_empty() {
         return Ok(vec![]);
@@ -172,22 +171,46 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
             .enumerate()
             .map(|(i, (to, data))| json!({ "jsonrpc": "2.0", "id": i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
             .collect();
-        let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(12)).await?;
+        let v = crate::rpcpool::post(http, chain, &json!(body), Duration::from_secs(12)).await.unwrap_or(Value::Null);
         let mut part = vec![None; chunk.len()];
+        let mut answered = vec![false; chunk.len()];
         if let Some(arr) = v.as_array() {
             for x in arr {
-                if let (Some(i), Some(res)) = (x["id"].as_u64(), x["result"].as_str()) && res.len() > 2 && (i as usize) < part.len() {
-                    part[i as usize] = Some(res.to_string());
+                let Some(i) = x["id"].as_u64().map(|i| i as usize).filter(|i| *i < part.len()) else { continue };
+                if let Some(res) = x["result"].as_str() {
+                    answered[i] = true;
+                    part[i] = (res.len() > 2).then(|| res.to_string());
+                } else if crate::missed::refused(&x["error"]) {
+                    answered[i] = true;
                 }
             }
-        } else {
-            let single = join_all(chunk.iter().map(|(to, data)| async move {
-                let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }), Duration::from_secs(10)).await.ok();
-                r.and_then(|v| v["result"].as_str().filter(|s| s.len() > 2).map(String::from))
+        }
+        // Whatever the batch left out (nodes that cap or refuse batches answer none of it) is asked again as one
+        // Multicall3 call, which every node takes. zkSync Era has no Multicall3 at the shared address.
+        let left: Vec<usize> = (0..chunk.len()).filter(|i| !answered[*i]).collect();
+        if !left.is_empty() && chain != 324 {
+            let asks: Vec<(String, Vec<u8>)> = left.iter().map(|i| (chunk[*i].0.clone(), crate::launchpads::unhex(&chunk[*i].1))).collect();
+            let (res, missed) = crate::missed::trial(crate::positions::mc(http, chain, &asks)).await;
+            if !missed.is_empty() {
+                return Err(format!("{} did not answer", chain_label(chain)));
+            }
+            for (i, b) in left.into_iter().zip(res) {
+                part[i] = b.map(|b| format!("0x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>()));
+            }
+        } else if !left.is_empty() {
+            let single = join_all(left.iter().map(|i| &chunk[*i]).map(|(to, data)| async move {
+                let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }), Duration::from_secs(10)).await.ok()?;
+                match v["result"].as_str() {
+                    Some(s) => Some((s.len() > 2).then(|| s.to_string())),
+                    None => crate::missed::refused(&v["error"]).then_some(None),
+                }
             }))
             .await;
-            for (i, s) in single.into_iter().enumerate() {
-                part[i] = s;
+            for (i, s) in left.into_iter().zip(single) {
+                match s {
+                    Some(s) => part[i] = s,
+                    None => crate::missed::note(chain, "on-chain reads"),
+                }
             }
         }
         Ok::<(usize, Vec<Option<String>>), String>((ci, part))
@@ -209,6 +232,9 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
     }
     if !any_ok {
         return Err(last_err);
+    }
+    if !last_err.is_empty() {
+        crate::missed::note(chain, "on-chain reads");
     }
     Ok(out)
 }
@@ -322,9 +348,22 @@ pub(crate) async fn prices(http: &reqwest::Client, keys: &[(i64, String)]) -> Ha
     if !ids.is_empty() {
         let pages = join_all(ids.chunks(80).map(|chunk| {
             let url = format!("https://coins.llama.fi/prices/current/{}", chunk.join(","));
-            async move { http.get(url).timeout(Duration::from_secs(8)).send().await.ok()?.json::<Value>().await.ok() }
+            async move {
+                for wait in [300, 0] {
+                    if let Ok(r) = http.get(&url).timeout(Duration::from_secs(8)).send().await && let Ok(v) = r.json::<Value>().await && v["coins"].is_object() {
+                        return Some(v);
+                    }
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                }
+                None
+            }
         }))
         .await;
+        if pages.iter().any(Option::is_none) {
+            for c in keys.iter().filter(|(c, a)| llama_chain(*c).is_some() && !out.contains_key(&(*c, a.to_lowercase()))).map(|k| k.0).collect::<HashSet<_>>() {
+                crate::missed::note(c, "prices");
+            }
+        }
         let rev: HashMap<&str, i64> = keys.iter().filter_map(|(c, _)| llama_chain(*c).map(|s| (s, *c))).collect();
         let now = std::time::Instant::now();
         let mut cache_updates = Vec::new();
@@ -371,10 +410,15 @@ fn hex_u128(h: &str) -> u128 {
 async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
     const SM: &str = "0x858646372CC42E1A627fcE94aa7A7033e7CF075A";
     const BEACON: &str = "0xbeac0eeeeeeeeeeeeeeeeeeeeeeeeeeeeeebeac0";
-    let Ok(h) = crate::swap::eth_call(http, 1, SM, &format!("0x94f649dd{}", pad_addr(wallet)), None).await else { return vec![] };
+    let missed = || crate::missed::note(1, "EigenLayer");
+    let Ok(h) = crate::swap::eth_call(http, 1, SM, &format!("0x94f649dd{}", pad_addr(wallet)), None).await else {
+        missed();
+        return vec![];
+    };
     let b = crate::launchpads::unhex(&h);
     let w = |i: usize| -> u128 { b.get(i * 32 + 16..i * 32 + 32).map(|x| u128::from_be_bytes(x.try_into().unwrap())).unwrap_or(0) };
     if b.len() < 128 {
+        missed();
         return vec![];
     }
     let (o1, o2) = (w(0) as usize / 32, w(1) as usize / 32);
@@ -403,6 +447,9 @@ async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
         Some((st.clone(), token, sym.ok().and_then(|x| crate::swap::decode_string(&x)).unwrap_or_else(|| "?".into()), dec.map(|d| hex_u128(&d) as u32).unwrap_or(18), amount))
     }))
     .await;
+    if rows.iter().any(Option::is_none) {
+        missed();
+    }
     let rows: Vec<(String, String, String, u32, u128)> = rows.into_iter().flatten().collect();
     // bEIGEN (EIGEN's backing token, 1:1) is priced as EIGEN.
     let price_key = |t: &str| if t.eq_ignore_ascii_case("0x83E9115d334D248Ce39a6f36144aEaB5b3456e75") { "0xec53bf9167f50cdeb3ae105f56099aaab9061f83".to_string() } else { t.to_lowercase() };
@@ -423,28 +470,39 @@ async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(S
     if let Some((at, rows)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(7200) {
         return rows.clone();
     }
-    let Ok(l) = crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None).await else { return vec![] };
+    let Ok(l) = crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None).await else {
+        crate::missed::note(chain, "Aave V3");
+        return vec![];
+    };
     let b = crate::launchpads::unhex(&l);
     let n = b.get(32..64).map(|x| u128::from_be_bytes(x[16..].try_into().unwrap()) as usize).unwrap_or(0);
     let reserves: Vec<String> = (0..n.min(80)).filter_map(|i| b.get(64 + i * 32 + 12..64 + i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))).collect();
     if reserves.is_empty() {
+        crate::missed::note(chain, "Aave V3");
         return vec![];
     }
     let data_calls: Vec<(String, String)> = reserves.iter().map(|r| (pool.to_string(), format!("0x35ea6a75{}", pad_addr(r)))).collect();
     let rd = calls(http, chain, &data_calls).await.unwrap_or_default();
+    // Only a whole list is kept: a token left out, or read with the wrong decimals, would stay wrong for two hours.
+    let mut whole = rd.len() == reserves.len() && rd.iter().all(Option::is_some);
     let atokens: Vec<(String, String)> = reserves.iter().zip(rd).filter_map(|(r, d)| d.and_then(|d| word(&d, 8).map(|w| (r.to_lowercase(), format!("0x{}", &w[24..64]).to_lowercase())))).collect();
     let meta_calls: Vec<(String, String)> = atokens.iter().flat_map(|(_, a)| [(a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string())]).collect();
     let metas = calls(http, chain, &meta_calls).await.unwrap_or_default();
     let rows: Vec<(String, String, i32, String)> = atokens
         .into_iter()
         .enumerate()
-        .map(|(i, (u, a))| {
-            let dec = metas.get(i * 2).cloned().flatten().map(|h| hex_u128(&h) as i32).unwrap_or(18);
+        .filter_map(|(i, (u, a))| {
+            let Some(dec) = metas.get(i * 2).cloned().flatten().map(|h| hex_u128(&h) as i32) else {
+                whole = false;
+                return None;
+            };
             let sym = metas.get(i * 2 + 1).cloned().flatten().and_then(|h| crate::swap::decode_string(&h)).unwrap_or_else(|| "?".into());
-            (u, a, dec, sym)
+            Some((u, a, dec, sym))
         })
         .collect();
-    if !rows.is_empty() {
+    if !whole {
+        crate::missed::note(chain, "Aave V3");
+    } else if !rows.is_empty() {
         CACHE.lock().unwrap().insert(key, (std::time::Instant::now(), rows.clone()));
     }
     rows
@@ -456,12 +514,19 @@ async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(S
 async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>, Vec<Value>)> {
     let q = format!("0xbf92857c{}", pad_addr(wallet));
     let (acct, reserves) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), aave_reserves(http, chain, pool));
-    let h = acct.ok()?;
+    // A debt that could not be read is not a wallet without debt.
+    let Some(h) = acct.ok().filter(|h| word(h, 5).is_some()) else {
+        crate::missed::note(chain, "Aave V3");
+        return None;
+    };
     let usd = |i: usize| word(&h, i).map(word_dec).map(|d| as_f64(&d, 8)).unwrap_or(0.0);
     let (collateral, borrowed) = (usd(0), usd(1));
     let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
     let bal_calls: Vec<(String, String)> = reserves.iter().map(|(_, a, _, _)| (a.clone(), format!("0x70a08231{}", pad_addr(wallet)))).collect();
-    let bals = calls(http, chain, &bal_calls).await.unwrap_or_default();
+    let bals = calls(http, chain, &bal_calls).await.unwrap_or_else(|_| {
+        crate::missed::note(chain, "Aave V3");
+        vec![]
+    });
     let mut held: Vec<(String, String, String, f64)> = Vec::new();
     for ((u, a, dec, sym), raw_opt) in reserves.into_iter().zip(bals) {
         let raw = raw_opt.map(|h| hex_u128(&h)).unwrap_or(0);
@@ -531,7 +596,15 @@ fn kind_of(h: &Holding) -> &'static str {
 
 static CACHE: OnceLock<Mutex<HashMap<String, (Instant, Value)>>> = OnceLock::new();
 
+/// Chains no public node serves any more: said to be not covered, not "failed" on every read. Lisk: its own node's
+/// address stopped resolving and the others refuse the chain (checked 2026-12-22).
+pub const NO_NODE: &[i64] = &[1135];
+
 pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    crate::missed::collect(read_wallet(a, ctx)).await
+}
+
+async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let raw = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?;
     if crate::solana::is_address(raw.trim()) {
         return crate::solana::portfolio(ctx.http, raw.trim()).await.map_err(ToolError);
@@ -556,7 +629,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             by_chain.entry(c.chain).or_default().push(c);
         }
     }
-    let unavailable: Vec<i64> = by_chain.keys().copied().filter(|c| crate::txstatus::rpc_for(*c).is_none()).collect();
+    let unavailable: Vec<i64> = by_chain.keys().copied().filter(|c| NO_NODE.contains(c) || crate::txstatus::rpc_for(*c).is_none()).collect();
+    by_chain.retain(|c, _| !unavailable.contains(c));
     let checked_protocols: HashSet<String> = by_chain.values().flatten().filter(|c| !c.from_index).map(|c| c.slug.clone()).collect();
     let known: HashSet<(i64, String)> = by_chain.values().flatten().map(|c| (c.chain, c.address.clone())).collect();
     let extra_chains: Vec<i64> = [1, 8453, 56, 10, 42161, 130, 4663, 5042, 57073].into_iter().filter(|c| only.as_ref().map(|o| o.contains(c)).unwrap_or(true)).collect();
@@ -660,6 +734,9 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             _ => failed.push(chain),
         }
     }
+    // What a wallet holds is only remembered from a whole read: the next reads look at nothing else for a day.
+    let missed: HashSet<i64> = crate::missed::so_far().into_iter().map(|m| m.0).collect();
+    updates.retain(|(c, _)| !missed.contains(c));
     save_memory(ctx, &wallet, updates).await;
     holdings.retain(|h| !extra.counted.contains(&(h.c.chain, h.c.address.clone())));
     let mode = if full_chains.is_empty() { "quick" } else if quick.is_empty() && skipped.is_empty() { "full" } else { "mixed" };
@@ -757,7 +834,14 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         .collect();
     let pending: Vec<Value> = NOT_YET.iter().map(|(s, why)| json!({ "protocol": all.iter().find(|p| p["slug"].as_str() == Some(s)).and_then(|p| p["name"].as_str()).unwrap_or(s), "status": why })).collect();
     scanned.sort();
-    failed.sort();
+    // Every chain with a read that got no answer, and what it was when only part of the chain is missing.
+    let mut parts: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    for (c, what) in crate::missed::so_far() {
+        parts.entry(c).or_default().push(what);
+    }
+    for c in &failed {
+        parts.insert(*c, vec!["the whole chain".into()]);
+    }
     let r = json!({
         "wallet": wallet,
         "totalUsd": r2(total), "debtUsd": r2(debt), "netUsd": r2(total - debt),
@@ -769,7 +853,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
             "chainsRechecked": quick.iter().map(|c| json!({ "chainId": c, "chain": chain_label(*c) })).collect::<Vec<_>>(),
             "chainsSkipped": skipped.len(),
             "howItWorks": "First look: every protocol on every chain. After that, only what the wallet held, re-scanning a chain fully when the wallet sends a transaction there, and everything once a day. Pass fresh=true to scan everything now.",
-            "chainsFailed": failed.iter().chain(unavailable.iter()).map(|c| json!({ "chainId": c, "chain": chain_label(*c) })).collect::<Vec<_>>(),
+            "chainsFailed": parts.iter().map(|(c, what)| json!({ "chainId": c, "chain": chain_label(*c), "notRead": what })).collect::<Vec<_>>(),
+            "chainsNotCovered": unavailable.iter().map(|c| json!({ "chainId": c, "chain": chain_label(*c) })).collect::<Vec<_>>(),
             "protocolsChecked": checked_protocols.len() + usize::from(!aave_pools.is_empty() && !checked_protocols.contains("aave-v3")),
             "vaultsChecked": markets.iter().filter(|m| m.kind != "lend" && m.address.as_deref().map(|a| a.len() == 42).unwrap_or(false)).count(),
             "otherBlockchains": non_evm,
@@ -927,4 +1012,50 @@ pub fn mem_stats() -> Vec<(&'static str, Value)> {
         (m.len(), m.values().flat_map(|c| c.values()).map(|x| 64 + x.held.iter().map(|h| h.capacity() + 32).sum::<usize>()).sum::<usize>() + n * 16)
     }).unwrap_or((0, 0));
     vec![("portfolioAnswers", crate::memreport::line(c.0, c.1)), ("walletChainMemory", crate::memreport::line(m.0, m.1))]
+}
+
+#[cfg(test)]
+mod missed_reads {
+    use super::*;
+    use std::future::Future;
+
+    const W: &str = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
+
+    /// Every request goes to a closed port: nothing answers.
+    fn dead() -> reqwest::Client {
+        reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap()).build().unwrap()
+    }
+
+    async fn missed_in<F: Future>(f: F) -> (F::Output, Vec<(i64, String)>) {
+        crate::missed::collect(async { (f.await, crate::missed::so_far()) }).await
+    }
+
+    #[tokio::test]
+    async fn a_debt_that_cannot_be_read_is_reported() {
+        let http = dead();
+        let (acct, m) = missed_in(aave_account(&http, 1, "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2", W)).await;
+        assert!(acct.is_none());
+        assert!(m.contains(&(1, "Aave V3".into())), "{m:?}");
+        let (rows, m) = missed_in(eigenlayer(&http, W)).await;
+        assert!(rows.is_empty() && m.contains(&(1, "EigenLayer".into())), "{m:?}");
+    }
+
+    #[tokio::test]
+    async fn prices_and_balances_that_cannot_be_read_are_reported() {
+        let http = dead();
+        let (px, m) = missed_in(prices(&http, &[(42161, "0x00000000000000000000000000000000000000aa".into())])).await;
+        assert!(px.is_empty() && m == vec![(42161, "prices".to_string())], "{m:?}");
+        assert!(calls(&http, 10, &[("0x00000000000000000000000000000000000000aa".into(), "0x".into())]).await.is_err());
+        let (_, m) = missed_in(crate::positions::mc(&http, 8453, &[("0x00000000000000000000000000000000000000aa".into(), vec![1, 2, 3, 4])])).await;
+        assert_eq!(m, vec![(8453, "on-chain reads".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn a_chain_that_does_not_answer_is_not_a_chain_never_used() {
+        let http = dead();
+        assert_eq!(crate::tokens::used(&http, 137, W).await, (None, 0));
+        let v = crate::tokens::wallet_tokens_on(&http, W, vec![137], None, 0.0, false).await;
+        let c = &v["chainsRead"][0];
+        assert!(c["skipped"].is_null() && c["partial"].is_string(), "{c}");
+    }
 }

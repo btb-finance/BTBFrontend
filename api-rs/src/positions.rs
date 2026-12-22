@@ -204,10 +204,10 @@ pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, 
     }))
     .await;
     for ((start, c), r) in chunks.iter().zip(res) {
-        let Some(b) = r else { continue };
-        if b.len() < 64 {
+        let Some(b) = r.filter(|b| b.len() >= 64) else {
+            crate::missed::note(chain, "on-chain reads");
             continue;
-        }
+        };
         let arr = u(&b, 0) as usize;
         let len = u(&b[arr..], 0) as usize;
         let base = arr + 32;
@@ -892,11 +892,21 @@ async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<
         .timeout(Duration::from_secs(6))
         .send()
         .await;
-    let Ok(r) = r else { return vec![] };
-    r.json::<Value>().await.ok().and_then(|v| v["value"]["jobs"].as_array().cloned()).unwrap_or_default()
+    let jobs = match r {
+        Ok(r) => r.json::<Value>().await.ok().and_then(|v| v["value"]["jobs"].as_array().cloned()),
+        Err(_) => None,
+    };
+    if jobs.is_none() {
+        crate::missed::note(0, "positions held in a BTB smart wallet");
+    }
+    jobs.unwrap_or_default()
 }
 
 pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    crate::missed::collect(read_wallet(a, ctx)).await
+}
+
+async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let wallet = opt_str(a, "address")?.or(opt_str(a, "wallet")?).unwrap_or_default().trim().to_lowercase();
     if !crate::launchpads::is_addr(&wallet) {
@@ -910,7 +920,13 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     let (jobs, kr, used) = futures::join!(
         convex_jobs(http, ctx.convex, &wallet),
         krystal(http, &wallet),
-        join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || crate::tokens::used(http, *c, &w).await.0) } }))
+        join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || match crate::tokens::used(http, *c, &w).await.0 {
+            Some(u) => u,
+            None => {
+                crate::missed::note(*c, "on-chain reads");
+                true
+            }
+        }) } }))
     );
     let used: HashMap<i64, bool> = used.into_iter().collect();
     let smart: Vec<String> = jobs.iter().filter_map(|j| j["wallet"].as_str().map(str::to_lowercase)).filter(|w| *w != wallet).collect::<HashSet<_>>().into_iter().collect();
@@ -1104,6 +1120,7 @@ pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     }
     rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
     let n = rows.len();
+    not_read.extend(crate::missed::so_far().into_iter().map(|(c, what)| if c == 0 { what } else { format!("{} {what}", chain_name(c)) }));
     Ok(json!({
         "address": wallet,
         "ownersRead": std::iter::once(json!({ "address": wallet, "kind": "wallet" })).chain(smart.iter().map(|s| json!({ "address": s, "kind": "BTB smart wallet" }))).collect::<Vec<_>>(),

@@ -58,6 +58,7 @@ mod lend;
 mod jup;
 mod lite;
 mod merkl;
+mod missed;
 mod liquidity;
 mod pendle;
 mod persist;

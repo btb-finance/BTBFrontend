@@ -167,12 +167,18 @@ async fn yb_markets(http: &reqwest::Client) -> Vec<(String, String, String)> {
 // ---- unlisted tokens ----
 
 /// The wallet's ERC-20s on one chain with raw balances: Blockscout PRO where it covers the chain, else Alchemy.
+/// The list of tokens held could not be read, so pairs and vaults no registry entry names may be missing.
+fn missed(chain: i64) -> Vec<(String, f64, u32)> {
+    crate::missed::note(chain, "unlisted pairs and vaults");
+    vec![]
+}
+
 async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
     const BLOCKSCOUT: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
     if BLOCKSCOUT.contains(&chain) {
-        let Some(key) = crate::keys::get("BLOCKSCOUT_API_KEY") else { return vec![] };
+        let Some(key) = crate::keys::get("BLOCKSCOUT_API_KEY") else { return missed(chain) };
         let url = format!("https://api.blockscout.com/{chain}/api/v2/addresses/{wallet}/token-balances?apikey={key}");
-        let Some(v) = crate::positions::blockscout_get(http, &url).await else { return vec![] };
+        let Some(v) = crate::positions::blockscout_get(http, &url).await.filter(Value::is_array) else { return missed(chain) };
         return v.as_array().into_iter().flatten().filter(|t| t["token"]["type"] == "ERC-20").filter_map(|t| {
             let a = t["token"]["address_hash"].as_str()?.to_lowercase();
             let raw: f64 = t["value"].as_str()?.parse().ok()?;
@@ -181,10 +187,13 @@ async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(St
         }).collect();
     }
     let net = match chain { 8453 => "base-mainnet", 56 => "bnb-mainnet", 130 => "unichain-mainnet", _ => return vec![] };
-    let Some(key) = crate::keys::get("ALCHEMY_KEY") else { return vec![] };
+    let Some(key) = crate::keys::get("ALCHEMY_KEY") else { return missed(chain) };
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "alchemy_getTokenBalances", "params": [wallet, "erc20"] });
-    let Ok(r) = http.post(format!("https://{net}.g.alchemy.com/v2/{key}")).json(&body).timeout(Duration::from_secs(15)).send().await else { return vec![] };
-    let Ok(v) = r.json::<Value>().await else { return vec![] };
+    let Ok(r) = http.post(format!("https://{net}.g.alchemy.com/v2/{key}")).json(&body).timeout(Duration::from_secs(15)).send().await else { return missed(chain) };
+    let Ok(v) = r.json::<Value>().await else { return missed(chain) };
+    if !v["result"]["tokenBalances"].is_array() {
+        return missed(chain);
+    }
     v["result"]["tokenBalances"].as_array().into_iter().flatten().filter_map(|t| {
         let a = t["contractAddress"].as_str()?.to_lowercase();
         let raw = u128::from_str_radix(t["tokenBalance"].as_str()?.trim_prefix("0x"), 16).ok()? as f64;

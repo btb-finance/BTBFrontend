@@ -56,8 +56,13 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
         return l.clone();
     }
     let mut out = Vec::new();
+    let mut read = false;
     if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain}")).timeout(Duration::from_secs(10)).send().await {
+        let ok = r.status().is_success();
+        // LI.FI answers 400 for a chain it does not list: a real answer, there is no list.
+        let not_listed = r.status().as_u16() == 400;
         if let Ok(b) = r.json::<Value>().await {
+            read = not_listed || (ok && b["tokens"].is_object());
             for t in b["tokens"][chain.to_string()].as_array().into_iter().flatten() {
                 if t["verificationStatus"].as_str() == Some("flagged") {
                     continue;
@@ -78,6 +83,13 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
             }
         }
     }
+    if !read {
+        // The last list, however old, is better than none; with none, what is read with it is incomplete.
+        if let Some((_, l)) = lists().lock().unwrap().get(&chain) {
+            return l.clone();
+        }
+        crate::missed::note(chain, "token list");
+    }
     // BTB's own tokens are not on LI.FI's list; always read them on Ethereum.
     if chain == 1 {
         // Public names: the pool token's on-chain symbol is never shown.
@@ -93,7 +105,7 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
         }
     }
     let l = Arc::new(out);
-    if !l.is_empty() {
+    if read && !l.is_empty() {
         lists().lock().unwrap().insert(chain, (Instant::now(), l.clone()));
     }
     l
@@ -238,19 +250,21 @@ pub(crate) fn hex_u128(v: &Value) -> u128 {
 }
 
 /// True when the wallet ever sent a transaction on the chain or holds its gas coin there; false when RPC fails (prevents dead-chain stalls).
-pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (bool, u128) {
+///
+/// "Never used" needs both answers: with one missing the chain counts as used and the read as incomplete.
+pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (Option<bool>, u128) {
     let (n, b) = futures::join!(rpc(http, chain, "eth_getTransactionCount", json!([wallet, "latest"])), rpc(http, chain, "eth_getBalance", json!([wallet, "latest"])));
     match (n, b) {
         (Ok(n), Ok(b)) => {
             let bal = hex_u128(&b);
-            (hex_u128(&n) > 0 || bal > 0, bal)
+            (Some(hex_u128(&n) > 0 || bal > 0), bal)
         }
         (_, Ok(b)) => {
             let bal = hex_u128(&b);
-            (bal > 0, bal)
+            ((bal > 0).then_some(true), bal)
         }
-        (Ok(n), _) => (hex_u128(&n) > 0, 0),
-        _ => (false, 0),
+        // The gas coin balance is part of the answer, so without it the read is incomplete.
+        _ => (None, 0),
     }
 }
 
@@ -374,8 +388,20 @@ pub fn mem_stats() -> (usize, usize) {
 
 /// Every token a wallet holds on one chain: gas coin plus every listed token with a balance.
 async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
+    crate::missed::collect(async {
+        let mut v = read_held(http, chain, wallet, search, fresh).await;
+        let missed: Vec<String> = crate::missed::so_far().into_iter().map(|m| m.1).collect();
+        if v["partial"].is_null() && !missed.is_empty() {
+            v["partial"] = json!(format!("not read: {}", missed.join(", ")));
+        }
+        v
+    })
+    .await
+}
+
+async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
     let (was_used, native) = used(http, chain, wallet).await;
-    if !was_used && !fresh {
+    if was_used == Some(false) && !fresh {
         return json!({ "chainId": chain, "chain": chain_name(chain), "skipped": "never used: no transactions and no gas coin", "tokens": [] });
     }
     let list = token_list(http, chain).await;
@@ -389,7 +415,7 @@ async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search
     }
     let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
     let chunks: Vec<&[Tok]> = erc.chunks(BATCH).collect();
-    let mut partial = false;
+    let mut partial = was_used.is_none();
     for group in chunks.chunks(16) {
         let res = futures::future::join_all(group.iter().map(|c| balances(http, chain, wallet, c))).await;
         for (c, r) in group.iter().zip(res) {
@@ -437,9 +463,12 @@ async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search
 /// The chains most wallets use: read first, so a new wallet's balances come back in seconds.
 pub const MAIN_CHAINS: &[i64] = &[1, 8453, 42161, 10, 56, 137, 4663, 130];
 
+/// Most tokens listed in one answer; `tokensOmitted` counts the rest, which the total includes.
+const LISTED: usize = 100;
+
 pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
     // Every chain BTB has nodes for; the ones the wallet never used are skipped after one quick check each.
-    let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(crate::rpcpool::chains);
+    let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(|| crate::rpcpool::chains().into_iter().filter(|c| !crate::portfolio::NO_NODE.contains(c)).collect());
     wallet_tokens_on(http, wallet, chains, search, min_usd, fresh).await
 }
 
@@ -471,9 +500,13 @@ pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<
     let mut tokens: Vec<Value> = per.iter().flat_map(|c| c["tokens"].as_array().cloned().unwrap_or_default()).filter(|t| t["usd"].as_f64().map_or(min_usd <= 0.0, |u| u >= min_usd)).collect();
     tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(-1.0).total_cmp(&a["usd"].as_f64().unwrap_or(-1.0)));
     let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();
+    let omitted = &tokens[tokens.len().min(LISTED)..];
+    let omitted_usd: f64 = omitted.iter().filter_map(|t| t["usd"].as_f64()).fold(0.0, |a, b| a + b);
     json!({
-        "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0, "tokens": tokens.iter().take(100).collect::<Vec<_>>(),
+        "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0, "tokens": tokens.iter().take(LISTED).collect::<Vec<_>>(),
+        "tokensOmitted": { "count": omitted.len(), "usd": (omitted_usd * 100.0).round() / 100.0 },
         "chainsRead": per.iter().map(|c| { let mut m = json!({ "chainId": c["chainId"], "chain": c["chain"] }); for k in ["skipped", "partial"] { if !c[k].is_null() { m[k] = c[k].clone(); } } m }).collect::<Vec<_>>(),
+        "chainsNotCovered": crate::portfolio::NO_NODE.iter().map(|c| json!({ "chainId": c, "chain": crate::portfolio::chain_label(*c) })).collect::<Vec<_>>(),
         "note": "Chains the wallet never used (no transactions, no gas coin) are skipped; pass chain to read one anyway.",
     })
 }

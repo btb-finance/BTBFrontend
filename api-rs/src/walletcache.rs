@@ -60,16 +60,30 @@ fn key(tool: &str, args: &Map<String, Value>) -> String {
     format!("{tool}|{}", a.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("&"))
 }
 
+/// An answer with a read missing is made again this soon after, when it is asked for, not an hour later.
+const RETRY_EVERY: Duration = Duration::from_secs(120);
+
+fn incomplete(v: &Value) -> bool {
+    let some = |x: &Value| x.as_array().is_some_and(|a| !a.is_empty());
+    some(&v["coverage"]["chainsFailed"]) || some(&v["notRead"]) || v["chainsRead"].as_array().is_some_and(|a| a.iter().any(|c| !c["partial"].is_null()))
+}
+
+fn keep_for(v: &Value) -> Duration {
+    if incomplete(v) { RETRY_EVERY } else { FREE_EVERY }
+}
+
 fn mins(d: Duration) -> u64 {
     d.as_secs() / 60
 }
 
 fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, refreshing: bool, fresh_asked: bool, wallet: Option<&str>) -> Value {
     let age = e_at.elapsed();
-    let next = FREE_EVERY.saturating_sub(age);
+    let next = keep_for(&v).saturating_sub(age);
     let mut note = format!("Read {} minute(s) ago. Wallets are read in full once an hour for free", mins(age));
     if refreshing {
         note.push_str("; a new read is running now, ask again in a minute for it");
+    } else if incomplete(&v) {
+        note.push_str("; part of this one got no answer, so it is read again when asked for in a couple of minutes");
     } else {
         note.push_str(&format!("; the next free read is in {} minute(s)", mins(next).max(1)));
     }
@@ -225,7 +239,7 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
                 let _ = tokio::time::timeout(until.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)), notified).await;
             }
         }
-        let old = at.elapsed() >= FREE_EVERY || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
+        let old = at.elapsed() >= keep_for(&v) || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
         if old {
             start(app.clone(), tool.to_string(), clean, k.clone());
         }
@@ -324,7 +338,7 @@ pub fn peek(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Peek {
     };
     if let Some((at, started, utc, v)) = cached {
         let w = wallet_of(&clean);
-        let old = at.elapsed() >= FREE_EVERY || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
+        let old = at.elapsed() >= keep_for(&v) || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
         if old {
             start(app.clone(), tool.to_string(), clean, k);
         }
@@ -393,4 +407,27 @@ pub fn mem_stats() -> Vec<(&'static str, Value)> {
         ("walletChecks", crate::memreport::line(checks.0, checks.1)),
         ("walletChainTokens", crate::memreport::line(kept.0, kept.1)),
     ]
+}
+
+#[cfg(test)]
+mod incomplete_tests {
+    use super::*;
+
+    #[test]
+    fn a_partial_answer_is_read_again_soon() {
+        for v in [
+            json!({ "coverage": { "chainsFailed": [{ "chainId": 1 }] } }),
+            json!({ "notRead": ["Base Uniswap V4"] }),
+            json!({ "chainsRead": [{ "chainId": 1 }, { "chainId": 137, "partial": "chain timed out" }] }),
+        ] {
+            assert_eq!(keep_for(&v), RETRY_EVERY, "{v}");
+        }
+        for v in [
+            json!({ "coverage": { "chainsFailed": [], "chainsNotCovered": [{ "chainId": 1135 }] } }),
+            json!({ "notRead": [], "skippedChains": ["Arc"] }),
+            json!({ "chainsRead": [{ "chainId": 1, "skipped": "never used" }] }),
+        ] {
+            assert_eq!(keep_for(&v), FREE_EVERY, "{v}");
+        }
+    }
 }

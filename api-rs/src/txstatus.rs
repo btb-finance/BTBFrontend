@@ -25,6 +25,7 @@ fn chain(id: i64) -> Option<(&'static str, Option<&'static str>, &'static str)> 
         5042 => ("https://rpc.mainnet.arc.io", None, "ETH"),
         59144 => ("https://rpc.linea.build", Some("https://lineascan.build"), "ETH"),
         80094 => ("https://rpc.berachain.com", Some("https://berascan.com"), "BERA"),
+        1923 => ("https://swell.drpc.org", Some("https://explorer.swellnetwork.io"), "ETH"),
         2020 => ("https://api.roninchain.com/rpc", Some("https://app.roninchain.com"), "RON"),
         999 => ("https://rpc.hyperliquid.xyz/evm", Some("https://hyperevmscan.io"), "HYPE"),
         9745 => ("https://rpc.plasma.to", Some("https://plasmascan.to"), "XPL"),
