@@ -2,14 +2,12 @@
 //! tokens), skipping chains the wallet never used; and one token's balance on one chain in a single call.
 //! Token lists and USD prices come from LI.FI, kept an hour.
 
-use crate::launchpads::{calldata, selector, unhex, word, T};
+use crate::launchpads::{calldata, unhex, word, T};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
-const BATCH: usize = 500;
 
 #[derive(Clone)]
 pub struct Tok {
@@ -269,12 +267,12 @@ pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (Option<b
 }
 
 /// balanceOf(wallet) for many tokens in one Multicall3 aggregate3 call (failures read as zero).
-async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> Result<Vec<u128>, String> {
-    let call = format!("0x{}{}", selector("balanceOf(address)"), &calldata("x(address)", &[T::Addr(wallet.into())])[10..]);
-    let calls: Vec<T> = tokens.iter().map(|t| T::Tup(vec![T::Addr(t.address.clone()), T::Bool(true), T::Bytes(unhex(&call))])).collect();
-    let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(calls)]);
-    let out = rpc(http, chain, "eth_call", json!([{ "to": MULTICALL3, "data": data }, "latest"])).await?;
-    Ok(decode_aggregate3(&unhex(out.as_str().unwrap_or("0x")), tokens.len()))
+/// Balances of a wallet, and whether every token was read. mc reads around the tokens that burn a batch's gas.
+async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> (Vec<u128>, bool) {
+    let call = unhex(&calldata("balanceOf(address)", &[T::Addr(wallet.into())]));
+    let calls: Vec<(String, Vec<u8>)> = tokens.iter().map(|t| (t.address.clone(), call.clone())).collect();
+    let (out, missed) = crate::missed::trial(crate::positions::mc(http, chain, &calls)).await;
+    (out.into_iter().map(|b| b.filter(|b| b.len() >= 32).map(|b| word(&b, 0)).unwrap_or(0)).collect(), missed.is_empty())
 }
 
 /// Decodes (bool success, bytes returnData)[] and takes the first word of each successful result.
@@ -414,17 +412,9 @@ async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Opt
         held.push((t, native));
     }
     let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
-    let chunks: Vec<&[Tok]> = erc.chunks(BATCH).collect();
-    let mut partial = was_used.is_none();
-    for group in chunks.chunks(16) {
-        let res = futures::future::join_all(group.iter().map(|c| balances(http, chain, wallet, c))).await;
-        for (c, r) in group.iter().zip(res) {
-            match r {
-                Ok(b) => held.extend(c.iter().cloned().zip(b).filter(|(_, x)| *x > 0)),
-                Err(_) => partial = true,
-            }
-        }
-    }
+    let (amounts, all_read) = balances(http, chain, wallet, &erc).await;
+    held.extend(erc.iter().cloned().zip(amounts).filter(|(_, x)| *x > 0));
+    let partial = was_used.is_none() || !all_read;
     // Prices for what is actually held come from DefiLlama first: LI.FI's list price is sometimes far off (it had
     // RPL on Optimism at $290,945 instead of $1.24 on 2026-11-28). LI.FI's is the fallback for tokens DefiLlama lacks.
     let llama = crate::portfolio::prices(http, &held.iter().map(|(t, _)| (chain, wrapped_for_price(chain, &t.address))).collect::<Vec<_>>()).await;
@@ -455,7 +445,7 @@ async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Opt
     }
     let mut r = json!({ "chainId": chain, "chain": chain_name(chain), "tokens": tokens, "listed": erc.len() });
     if partial {
-        r["partial"] = json!("some token batches did not answer; read again or pass chain");
+        r["partial"] = json!("some tokens did not answer; read again or pass chain");
     }
     r
 }

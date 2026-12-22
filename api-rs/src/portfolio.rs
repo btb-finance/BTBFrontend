@@ -30,7 +30,7 @@ pub fn chain_label(id: i64) -> String {
         1 => "Ethereum", 10 => "Optimism", 25 => "Cronos", 50 => "XDC", 56 => "BNB Chain", 130 => "Unichain", 137 => "Polygon",
         143 => "Monad", 146 => "Sonic", 250 => "Fantom", 81457 => "Blast", 99901 => "Elysium", 196 => "X Layer", 252 => "Fraxtal", 324 => "zkSync Era", 480 => "World Chain",
         999 => "HyperEVM", 1135 => "Lisk", 1329 => "Sei", 1776 => "Injective", 1868 => "Soneium", 1923 => "Swellchain",
-        2222 => "Kava", 2818 => "Morph", 4663 => "Robinhood Chain", 5000 => "Mantle", 5042 => "Arc", 8217 => "Kaia",
+        2222 => "Kava", 2818 => "Morph", 4326 => "MegaETH", 4663 => "Robinhood Chain", 5000 => "Mantle", 5042 => "Arc", 8217 => "Kaia",
         8453 => "Base", 9745 => "Plasma", 34443 => "Mode", 42161 => "Arbitrum", 42220 => "Celo", 43114 => "Avalanche",
         48900 => "Zircuit", 57073 => "Ink", 59144 => "Linea", 80094 => "Berachain", 98866 => "Plume", 534352 => "Scroll",
         _ => return format!("chain {id}"),
@@ -463,6 +463,25 @@ async fn eigenlayer(http: &reqwest::Client, wallet: &str) -> Vec<Value> {
         .collect()
 }
 
+/// Aave V3 markets the registry does not list, from Aave's own API (api.v3.aave.com, 2026-12-22). A market left out here
+/// shows its deposits as plain tokens and hides the debt against them. Gnosis and Metis are missing: no node here.
+const MORE_AAVE: &[(i64, &str)] = &[
+    (1, "0xae05cd22df81871bc7cc2a04becfb516bfe332c8"), // Horizon
+    (1, "0x0aa97c284e98396202b6a04024f5e2c65026f3c0"), // EtherFi
+    (143, "0x69a5f9ad4f96ebf0a0c792dd42a01cc5c0102fef"),
+    (146, "0x5362dbb1e601abf3a4c14c22ffeda64042e5eaa3"),
+    (196, "0xe3f3caefdd7180f884c01e57f65df979af84f116"),
+    (324, "0x78e30497a3c7527d953c6b1e3541b021a98ac43c"),
+    (1868, "0xdd3d7a7d03d9fd9ef45f3e587287922ef65ca38b"),
+    (4326, "0x7e324abc5de01d112afc03a584966ff199741c28"),
+    (5000, "0x458f293454fe0d67ec0655f3672301301dd51422"),
+    (9745, "0x925a2a7214ed92428b5b1b090f80b25700095e12"),
+    (42220, "0x3e59a31363e2ad014dcbc521c4a0d5757d9f3402"),
+    (57073, "0x2816cf15f6d2a220e789aa011d5ee4eb6c47feba"),
+    (59144, "0xc47b8c00b0f69a36fa203ffeac0334874574a8ac"),
+    (534352, "0x11fcfe756c05ad438e312a7fd934381537d3cffe"),
+];
+
 /// Cached global Aave V3 reserve metadata per (chain, pool): (underlying_lower, aToken_lower, decimals, symbol).
 async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(String, String, i32, String)> {
     static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Vec<(String, String, i32, String)>)>>> = std::sync::LazyLock::new(Default::default);
@@ -544,7 +563,7 @@ async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &s
             supplied += v.unwrap_or(0.0);
             // usd null: the account row carries the total; this row names the aToken so it is not counted again as
             // a wallet token.
-            json!({ "chainId": chain, "chain": chain_label(chain), "kind": "aToken", "name": format!("{sym} (supplied)"), "address": a, "amount": round_amount(*amt), "valueUsd": v.map(r2), "usd": Value::Null })
+            json!({ "chainId": chain, "chain": chain_label(chain), "kind": "aToken", "name": format!("{sym} (supplied)"), "address": a, "pool": pool.to_lowercase(), "amount": round_amount(*amt), "valueUsd": v.map(r2), "usd": Value::Null })
         })
         .collect();
     let supplied = supplied.max(collateral);
@@ -640,6 +659,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         .flat_map(|p| p["contracts"].as_array().cloned().unwrap_or_default())
         .filter(|c| c["role"].as_str() == Some("pool"))
         .filter_map(|c| Some((c["chainId"].as_i64()?, c["address"].as_str()?.to_string())))
+        .chain(MORE_AAVE.iter().map(|(c, a)| (*c, a.to_string())))
         .filter(|(c, _)| only.as_ref().map(|o| o.contains(c)).unwrap_or(true))
         .collect();
 
@@ -673,7 +693,8 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         if crate::txstatus::rpc_for(chain).is_none() {
             continue;
         }
-        let list = list_hash(&cands);
+        // A chain that gained an Aave market is read in full again.
+        let list = list_hash(&cands).wrapping_add(MORE_AAVE.iter().filter(|(c, _)| *c == chain).count() as u64);
         let known = mem.get(&chain).filter(|m| {
             !fresh && !crate::walletcheck::stale(&wallet, chain, m.scanned_at * 1000) && m.list == list && now - m.scanned_at < FULL_EVERY_SECS && nonces.get(&chain).copied().flatten() == Some(m.nonce)
         });
@@ -700,17 +721,17 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let aave = join_all(
         aave_pools
             .iter()
-            .filter(|(c, _)| full_chains.contains(c) || mem.get(c).map(|m| m.aave).unwrap_or(false))
+            .filter(|(c, _)| full_chains.contains(c) || !live.contains(c) || mem.get(c).map(|m| m.aave).unwrap_or(false))
             .map(|(c, p)| {
                 let w = wallet.clone();
-                async move { (*c, aave_account(http, *c, p, &w).await) }
+                async move { (*c, p.to_lowercase(), aave_account(http, *c, p, &w).await) }
             }),
     );
     // EigenLayer is one cheap read on Ethereum (getDeposits), so it always runs.
     // Locked positions, every Yield Basis market, and tokens no registry entry names (pairs, vaults): src/extra.rs.
     let (scans, aave, late, eigen, extra) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known));
     nonces.extend(late);
-    let aave_on: HashSet<i64> = aave.iter().filter(|(_, x)| x.is_some()).map(|(c, _)| *c).collect();
+    let aave_on: HashSet<i64> = aave.iter().filter(|(_, _, x)| x.is_some()).map(|(c, _, _)| *c).collect();
 
     let mut holdings = Vec::new();
     let mut scanned = Vec::new();
@@ -781,14 +802,14 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let mut debt = 0.0;
     let mut aave_rows = Vec::new();
     let mut atoken_rows: Vec<Value> = Vec::new();
-    for (chain, acct) in aave {
+    for (chain, pool, acct) in aave {
         if let Some((sup, bor, hf, assets)) = acct {
             atoken_rows.extend(assets);
             total += sup;
             debt += bor;
             *by_kind.entry("lent").or_default() += sup;
             aave_rows.push(json!({
-                "chainId": chain, "chain": chain_label(chain), "kind": "lent", "name": "Aave V3 account", "suppliedUsd": r2(sup), "borrowedUsd": r2(bor),
+                "chainId": chain, "chain": chain_label(chain), "kind": "lent", "name": "Aave V3 account", "pool": pool, "suppliedUsd": r2(sup), "borrowedUsd": r2(bor),
                 "healthFactor": hf.map(|h| r2(h.min(1e6))), "usd": r2(sup - bor),
             }));
         }
@@ -1028,6 +1049,19 @@ mod missed_reads {
 
     async fn missed_in<F: Future>(f: F) -> (F::Output, Vec<(i64, String)>) {
         crate::missed::collect(async { (f.await, crate::missed::so_far()) }).await
+    }
+
+    /// AAVE_WALLET=0x... cargo test aave_everywhere -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn aave_everywhere() {
+        let http = reqwest::Client::new();
+        let w = std::env::var("AAVE_WALLET").unwrap().to_lowercase();
+        for (c, p) in MORE_AAVE {
+            let at = std::time::Instant::now();
+            let (r, m) = crate::missed::trial(aave_account(&http, *c, p, &w)).await;
+            println!("{} reserves {} account {:?} missed {m:?} {:?}", chain_label(*c), aave_reserves(&http, *c, p).await.len(), r.map(|x| (x.0, x.1, x.2)), at.elapsed());
+        }
     }
 
     #[tokio::test]
