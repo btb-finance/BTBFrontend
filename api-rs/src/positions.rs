@@ -9,9 +9,11 @@
 
 use crate::launchpads::{calldata, keccak, selector, unhex, T};
 use crate::tools::{bad, opt_str, Ctx, ToolError};
-use futures::future::join_all;
+use futures::{future::join_all, StreamExt};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
+use std::ops::Range;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -187,43 +189,105 @@ pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec
 pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
     let tag = block.map(|b| format!("0x{b:x}")).unwrap_or_else(|| "latest".into());
     let tag = &tag;
-    let mut out = vec![None; calls.len()];
-    let chunks: Vec<(usize, &[(String, Vec<u8>)])> = calls.chunks(300).enumerate().map(|(i, c)| (i * 300, c)).collect();
-    let res = join_all(chunks.iter().map(|(_, c)| async move {
-        let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(c.iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
+    let (out, silent) = in_batches(calls.len(), 300, |r| async move {
+        let n = r.len();
+        let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(calls[r].iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
         let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, tag] });
         // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
         // twice, through the pool, which also moves to another node.
         for attempt in 0..3u64 {
-            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await && let Some(r) = v["result"].as_str() {
-                return Some(unhex(r));
+            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await {
+                match v["result"].as_str().map(unhex) {
+                    Some(b) if b.len() >= 64 => return Batch::Answers(decode_batch(&b, n)),
+                    _ if crate::missed::refused(&v["error"]) => return Batch::Refused,
+                    _ => {}
+                }
             }
             tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
         }
-        None
-    }))
+        Batch::Silent
+    })
     .await;
-    for ((start, c), r) in chunks.iter().zip(res) {
-        let Some(b) = r.filter(|b| b.len() >= 64) else {
-            crate::missed::note(chain, "on-chain reads");
-            continue;
-        };
-        let arr = u(&b, 0) as usize;
-        let len = u(&b[arr..], 0) as usize;
-        let base = arr + 32;
-        for i in 0..len.min(c.len()) {
-            let el = base + u(&b[base..], i) as usize;
-            if el + 64 > b.len() || u(&b[el..], 0) == 0 {
-                continue;
-            }
-            let data = el + u(&b[el..], 1) as usize;
-            let n = u(&b[data..], 0) as usize;
-            if data + 32 + n <= b.len() && n > 0 {
-                out[start + i] = Some(b[data + 32..data + 32 + n].to_vec());
+    if silent {
+        crate::missed::note(chain, "on-chain reads");
+    }
+    out
+}
+
+enum Batch {
+    Answers(Vec<Option<Vec<u8>>>),
+    /// The node ran it and gave up: one call in it burned all the gas, as hostile tokens do.
+    Refused,
+    Silent,
+}
+
+/// Runs `n` calls in batches of `size`, a few at a time. A refused batch is split until the call that sinks it stands
+/// alone, so the others are still read; that one counts as an empty answer. Also says whether any batch got no answer.
+async fn in_batches<F: Future<Output = Batch>>(n: usize, size: usize, ask: impl Fn(Range<usize>) -> F) -> (Vec<Option<Vec<u8>>>, bool) {
+    let cut = |r: Range<usize>, size: usize| r.clone().step_by(size).map(move |a| a..(a + size).min(r.end));
+    let mut out = vec![None; n];
+    let mut silent = false;
+    let mut todo: Vec<Range<usize>> = cut(0..n, size).collect();
+    while !todo.is_empty() {
+        let done: Vec<(Range<usize>, Batch)> = futures::stream::iter(todo.drain(..).map(|r| { let f = ask(r.clone()); async move { (r, f.await) } })).buffer_unordered(12).collect().await;
+        for (r, b) in done {
+            match b {
+                Batch::Answers(a) => a.into_iter().zip(r).for_each(|(x, i)| out[i] = x),
+                Batch::Refused if r.len() > 1 => todo.extend(cut(r.clone(), r.len().div_ceil(6))),
+                Batch::Refused => {}
+                Batch::Silent => silent = true,
             }
         }
     }
+    (out, silent)
+}
+
+/// aggregate3's (bool success, bytes data)[]: the data of each call that succeeded.
+fn decode_batch(b: &[u8], n: usize) -> Vec<Option<Vec<u8>>> {
+    let mut out = vec![None; n];
+    let arr = u(b, 0) as usize;
+    let len = u(&b[arr..], 0) as usize;
+    let base = arr + 32;
+    for (i, o) in out.iter_mut().enumerate().take(len) {
+        let el = base + u(&b[base..], i) as usize;
+        if el + 64 > b.len() || u(&b[el..], 0) == 0 {
+            continue;
+        }
+        let data = el + u(&b[el..], 1) as usize;
+        let n = u(&b[data..], 0) as usize;
+        if data + 32 + n <= b.len() && n > 0 {
+            *o = Some(b[data + 32..data + 32 + n].to_vec());
+        }
+    }
     out
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_call_that_burns_the_gas_hides_only_itself() {
+        let asked = std::sync::atomic::AtomicUsize::new(0);
+        let bad = [7usize, 299, 300, 650];
+        let (out, silent) = in_batches(700, 300, |r| {
+            asked.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            async move { if r.clone().any(|i| bad.contains(&i)) { Batch::Refused } else { Batch::Answers(r.map(|i| Some(vec![i as u8])).collect()) } }
+        })
+        .await;
+        assert!(!silent);
+        for (i, o) in out.iter().enumerate() {
+            assert_eq!(*o, (!bad.contains(&i)).then(|| vec![i as u8]), "call {i}");
+        }
+        assert!(asked.into_inner() < 120);
+    }
+
+    #[tokio::test]
+    async fn no_answer_is_said_and_not_split() {
+        let (out, silent) = in_batches(600, 300, |r| async move { if r.start == 0 { Batch::Silent } else { Batch::Answers(vec![Some(vec![1]); r.len()]) } }).await;
+        assert!(silent && out[..300].iter().all(Option::is_none) && out[300..].iter().all(Option::is_some));
+        assert_eq!(in_batches(0, 300, |_| async { Batch::Silent }).await, (vec![], false));
+    }
 }
 
 // ---- token metadata, remembered ----

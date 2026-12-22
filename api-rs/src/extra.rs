@@ -244,7 +244,10 @@ struct Vault { share: String, name: String, symbol: String, asset: String, asset
 
 /// Which unlisted tokens are V2 pairs or ERC-4626 vaults, read on chain.
 async fn classify(http: &reqwest::Client, chain: i64, tokens: &[(String, f64, u32)]) -> (Vec<Pair>, Vec<Vault>) {
-    let tokens: Vec<&(String, f64, u32)> = tokens.iter().take(200).collect();
+    // One question to every token first: spam wallets hold thousands, and a pair or vault may be anywhere in the list.
+    let probes: Vec<(String, Vec<u8>)> = tokens.iter().flat_map(|(a, _, _)| [call(a, "token0()", &[]), call(a, "asset()", &[])]).collect();
+    let probed = crate::positions::mc(http, chain, &probes).await;
+    let tokens: Vec<&(String, f64, u32)> = tokens.iter().zip(probed.chunks(2)).filter(|(_, r)| r.iter().any(Option::is_some)).map(|(t, _)| t).collect();
     let calls: Vec<(String, Vec<u8>)> = tokens.iter().flat_map(|(a, _, _)| {
         [call(a, "token0()", &[]), call(a, "token1()", &[]), call(a, "getReserves()", &[]), call(a, "totalSupply()", &[]), call(a, "factory()", &[]), call(a, "asset()", &[])]
     }).collect();
