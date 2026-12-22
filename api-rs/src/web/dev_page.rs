@@ -341,8 +341,8 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         "openapi": "3.0.3",
         "info": {
             "title": "BTB Finance API",
-            "version": "1.0.0",
-            "description": "Live multi-chain DeFi data, compressed logos, swaps, 59-chain LI.FI bridging, lending, alerts, wallet P&L, and unsigned transaction builders. Every tool is available both over MCP (POST /) and REST (/api/v1/*). Anonymous calls are free up to 20/min; free API keys from /account allow 120/min.",
+            "version": "1.1.0",
+            "description": "Live DeFi data and unsigned transaction builders across 50+ EVM chains and Solana: liquidity pools with A to E risk grades, LP range simulation, wallet tokens, LP positions, loans and P&L, lending, staking and Pendle fixed rates, tokenized stocks and other real world assets, token safety checks, swaps, LI.FI bridging and alerts. Every tool is available both over MCP (POST /) and REST (/api/v1/*). Anonymous calls are free up to 20/min; free API keys from /account allow 120/min. Agents without a key can pay per call with x402 in USDC at /api/x402/{tool}.",
             "x-guidance": "Paid routes: POST /api/x402/{tool} with the tool's arguments as a JSON body, paying each call with x402 (USDC on Base, Polygon, Arbitrum or Solana; no account, no rate limit). Start with top_pools or search_pools for liquidity pools with A to E risk grades, wallet_overview or wallet_portfolio for a wallet, compare_yield and lending_rates for yields, token_safety for a token. The same tools are free at /api/v1 within rate limits, and transaction builders (build_*) are free there.",
             "contact": { "name": "BTB Finance", "email": "hello@btb.finance", "url": "https://btb.finance" },
             "x-logo": { "url": "https://mcp.btb.finance/logo-512.png", "altText": "BTB Finance" }
@@ -394,8 +394,9 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 <h1>BTB Finance API reference</h1>
 <p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get every typed tool, or call any of them over REST below.</p>
 <p class="nav"><a href="/">Home</a> · <a href="/developers/examples">Examples</a> · <a href="/account">API Keys &amp; Usage</a> · <a href="/try">Playground</a> · <a href="/pricing">Pricing</a> · <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">Raw spec</a></p>
-<p class="nav">Listed on: <a href="https://glama.ai/mcp/connectors/io.github.btb-finance/defi">Glama</a> · <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.btb-finance/defi">Official MCP Registry</a> · <a href="https://github.com/btb-finance/BTBFrontend">GitHub</a></p>
+<p class="nav">Listed on: <a href="https://glama.ai/mcp/connectors/io.github.btb-finance/defi">Glama</a> · <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.btb-finance/defi">Official MCP Registry</a> · <a href="https://lobehub.com/mcp/btb-finance-btbfrontend">LobeHub</a> · <a href="https://x402-list.com/services/btb-finance">x402 List</a> · <a href="https://github.com/btb-finance/BTBFrontend">GitHub</a></p>
 <p class="nav">Community: <a href="https://discord.gg/bqFEPA56Tc">Discord</a> · <a href="https://x.com/BTB_Finance">X @BTB_Finance</a> · <a href="https://github.com/btb-finance">GitHub</a> · <a href="mailto:hello@btb.finance">hello@btb.finance</a></p>
+<p class="nav" id="changes"><strong>API changes:</strong> no breaking changes are planned. We give at least 60 days notice here before lowering a free limit, raising a price or removing an endpoint (<a href="/terms">terms</a>). Wallet lookups are deleted 30 days after the last request (<a href="/privacy">privacy</a>).</p>
 </div>
 <div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" defer></script>

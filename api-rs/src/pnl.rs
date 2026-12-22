@@ -41,6 +41,17 @@ fn record_point(wallet: &str, position_usd: f64, unclaimed_fees_usd: f64) -> Vec
     cloned
 }
 
+/// Drops the daily history of wallets nobody asked for lately (see retention.rs). `keep` gets the wallet and the unix
+/// time of its last point.
+pub fn forget(keep: impl Fn(&str, i64) -> bool) {
+    let mut map = history().lock().unwrap();
+    let before = map.len();
+    map.retain(|w, pts| keep(w, pts.last().map(|p| p.ts).unwrap_or(0)));
+    if map.len() != before {
+        crate::persist::save("pnl", &*map);
+    }
+}
+
 pub async fn wallet_pnl(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required (0x...)"))?;
     let w = wallet.trim().to_lowercase();

@@ -4,7 +4,6 @@
 
 use super::*;
 
-const UPDATED: &str = "15 November 2026";
 const SITE: &str = "https://btb.finance";
 const LLMS: &str = include_str!("../../assets/llms.txt");
 
@@ -19,13 +18,14 @@ struct Doc {
     eyebrow: &'static str,
     title: &'static str,
     lead: &'static str,
+    updated: &'static str,
     sections: &'static [(&'static str, &'static [B])],
 }
 
 const MAIL: &str = r#"<a href="mailto:hello@btb.finance">hello@btb.finance</a>"#;
 
 fn render(d: &Doc) -> String {
-    let mut h = format!(r#"{STYLE}<article class="lg"><div class="eye">{}</div><h1>{}</h1><p class="lead">{}</p><p class="muted">Last updated {UPDATED}</p>"#, d.eyebrow, d.title, d.lead);
+    let mut h = format!(r#"{STYLE}<article class="lg"><div class="eye">{}</div><h1>{}</h1><p class="lead">{}</p><p class="muted">Last updated {}</p>"#, d.eyebrow, d.title, d.lead, d.updated);
     for (title, blocks) in d.sections {
         h.push_str(&format!("<h2>{title}</h2>"));
         for b in *blocks {
@@ -48,7 +48,8 @@ fn page(nav_title: &str, canonical: &str, d: &Doc) -> Response {
 const PRIVACY: Doc = Doc {
     eyebrow: "Privacy",
     title: "What we store, and why",
-    lead: "BTB has no accounts, names or emails. You are a wallet address. Here is everything we keep about that address, and who else sees it.",
+    lead: "You can use BTB without an account, name or email: you are a wallet address. Here is what we keep, for how long, and who else sees it.",
+    updated: "22 December 2026",
     sections: &[
         ("What we store", &[B::L(&[
             "<strong>Your wallet address</strong> and public blockchain data about it (balances, positions, transactions). This data is public on the blockchain anyway.",
@@ -57,7 +58,16 @@ const PRIVACY: Doc = Doc {
             "<strong>Quest proofs:</strong> the links or handles you submit for a quest.",
             "<strong>Check-in protection:</strong> to stop one person from using many wallets, we keep a one-way hash of your IP address and network, a random id for your browser, and a hash of browser traits. We cannot turn these back into your IP address.",
             "<strong>Push alerts:</strong> if you turn them on, the browser's push address and its browser name.",
+            "<strong>API accounts:</strong> if you sign in with Google, your email address. If you sign in with a wallet, its address. Also your keys (only as a hash), top-ups and usage.",
         ])]),
+        ("Looking up a wallet, on the site or through the API", &[
+            B::P("Anyone can look up a public wallet address, with or without an API key. To answer faster, we keep:"),
+            B::L(&[
+                "<strong>About the wallet:</strong> its address, the chains it uses, the tokens and vaults it held, whether it uses Aave, and the last answers. If its profit and loss is asked for, also one record a day of its LP value and unclaimed fees.",
+                "<strong>About the API caller:</strong> a keyed hash of the IP address, the app name (user agent), the website the call came from, the number of calls and the last tool used. This record does not say which wallets were looked up.",
+            ]),
+            B::P("<strong>We delete this 30 days after the last request</strong> for that wallet, or the last call from that caller. The cleanup runs once a day. For the first 7 days after a request we refresh the wallet in the background so the next answer is quick. That refresh does not restart the 30 days."),
+        ]),
         ("What we do not do", &[B::L(&[
             "We do not ask for your name, email or phone number.",
             "We do not sell your data or use it for advertising.",
@@ -67,10 +77,11 @@ const PRIVACY: Doc = Doc {
             "Our backend host stores the data above.",
             "Cloudflare runs our website analytics (counts of visits, without cookies) and the check-in bot protection.",
             "Messages to the AI agent are sent to an AI model provider to write the answer.",
-            "Blockchain nodes and data providers receive your wallet address when the app reads your balances and positions.",
+            "Blockchain nodes and data providers receive a wallet address when we read its balances, positions and history. These are public RPC nodes and, depending on the request, Alchemy, Blockscout, Krystal, Merkl, Safe and Jupiter.",
+            "KyberSwap, LI.FI and Jupiter receive the wallet address when you ask for a swap or a bridge.",
             "Your wallet provider and the DEXes you use have their own privacy policies.",
         ])]),
-        ("Your choices", &[B::P("You can use most of BTB without connecting a wallet. You can turn off push alerts in your browser. To ask what we hold about your address, or to delete your agent chats and other app records, email {MAIL} with your wallet address (we may ask you to sign a message to prove it is yours). Records on the blockchain cannot be deleted by anyone, and deleting app records ends any BTB balance, points or rewards tied to them.")]),
+        ("Your choices", &[B::P("You can use most of BTB without connecting a wallet. You can turn off push alerts in your browser. To ask what we hold about your address, or to delete your agent chats and other app records before then, email {MAIL} with your wallet address (we may ask you to sign a message to prove it is yours). Records on the blockchain cannot be deleted by anyone, and deleting app records ends any BTB balance, points or rewards tied to them.")]),
     ],
 };
 
@@ -78,6 +89,7 @@ const RISK: Doc = Doc {
     eyebrow: "Risks",
     title: "What can go wrong",
     lead: "Providing liquidity can lose money, and crypto carries risks that banks do not. Read this before you add liquidity, use the auto wallet or top up your BTB balance.",
+    updated: "15 November 2026",
     sections: &[
         ("Liquidity providing", &[B::L(&[
             "<strong>Impermanent loss.</strong> When prices move, an LP position can be worth less than simply holding the two tokens. Fees may not make up for it.",
@@ -118,6 +130,7 @@ const TERMS: Doc = Doc {
     eyebrow: "Terms",
     title: "Terms of use",
     lead: "Plain rules for using BTB Finance. By connecting a wallet or using any part of btb.finance, you agree to them. Please read the Risks page too.",
+    updated: "22 December 2026",
     sections: &[
         ("1. What BTB is", &[B::P("BTB Finance (\"BTB\", \"we\") is software at btb.finance that helps liquidity providers find pools, measure results and manage positions on decentralised exchanges (DEXes). BTB is not a bank, broker, exchange, custodian or financial adviser. Trades and liquidity go to third party DEXes and blockchains that BTB does not control.")]),
         ("2. Who may use it", &[B::L(&[
@@ -148,14 +161,18 @@ const TERMS: Doc = Doc {
             "We may change, pause or end the program at any time.",
         ])]),
         ("7. Data, scans and the AI agent", &[B::P("APRs, scans, grades, smart LP rankings, simulations and AI agent answers are information, not advice. Past results do not predict future results, and data can be late or wrong. Make your own decisions.")]),
-        ("8. What you must not do", &[B::L(&[
+        ("8. Changes to the public API", &[
+            B::P("We give at least <strong>60 days notice</strong> before we lower a free limit, start charging for a free endpoint, raise a price, remove an endpoint, or change a response in a way that breaks existing apps. Notices are listed under <a href=\"/developers#changes\">API changes</a>."),
+            B::P("We may act sooner to stop abuse, fix a security problem, follow the law, or when a data source we depend on stops working. We then list the change as soon as we can."),
+        ]),
+        ("9. What you must not do", &[B::L(&[
             "Break the law, or use BTB for money laundering or to avoid sanctions.",
             "Attack, overload, or try to exploit the app, its contracts or other users.",
             "Use bots, scripts or many wallets to collect points or rewards.",
             "Pretend to be BTB or its team.",
         ])]),
-        ("9. No guarantees", &[B::P("BTB is provided \"as is\" and \"as available\", without warranties of any kind. To the fullest extent the law allows, BTB and the people behind it are not liable for any loss, including lost tokens, lost profit, or losses caused by smart contracts, DEXes, blockchains, automation, data errors or outages. Where liability cannot be excluded, it is limited to the BTB you paid for services in the last three months.")]),
-        ("10. Changes and contact", &[B::P("We may update these terms. The date at the top shows the latest version, and using BTB after a change means you accept it. Questions: {MAIL}. Read the <a href=\"/risk\">Risks</a> and <a href=\"/privacy\">Privacy</a> pages as well.")]),
+        ("10. No guarantees", &[B::P("BTB is provided \"as is\" and \"as available\", without warranties of any kind. To the fullest extent the law allows, BTB and the people behind it are not liable for any loss, including lost tokens, lost profit, or losses caused by smart contracts, DEXes, blockchains, automation, data errors or outages. Where liability cannot be excluded, it is limited to the BTB you paid for services in the last three months.")]),
+        ("11. Changes and contact", &[B::P("We may update these terms. The date at the top shows the latest version, and using BTB after a change means you accept it. Questions: {MAIL}. Read the <a href=\"/risk\">Risks</a> and <a href=\"/privacy\">Privacy</a> pages as well.")]),
     ],
 };
 
@@ -173,6 +190,7 @@ const INSTALL: Doc = Doc {
     eyebrow: "App",
     title: "Install BTB on your phone",
     lead: "BTB works as an app straight from the browser: no app store, nothing to download. It opens full screen from your home screen and remembers where you were.",
+    updated: "15 November 2026",
     sections: &[
         ("Android (Chrome)", &[B::L(&[
             "Open btb.finance in Chrome.",
@@ -360,7 +378,7 @@ mod tests {
 
     #[test]
     fn pages_and_files() {
-        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "10. Changes and contact")] {
+        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "11. Changes and contact")] {
             let h = render(d);
             assert!(h.contains(want) && h.contains("mailto:hello@btb.finance") && !h.contains("{MAIL}") && !h.to_lowercase().contains("opos") && !h.contains("Convex"));
         }

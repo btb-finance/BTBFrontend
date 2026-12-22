@@ -4,6 +4,8 @@
 //! - First time a wallet is seen: the full read starts in the background; if it is not done in a few seconds, the
 //!   wallet's token balances answer first (with a note that positions are still loading), and the full read is
 //!   ready for the next call.
+//! - Every look first checks the chain for changes (walletcheck.rs, at most every 10 seconds per wallet); when
+//!   something changed, the changed chains are read again before answering.
 //! - Older than an hour: the last read answers at once and a new one runs in the background.
 //! - Wallets asked about in the last week are kept fresh in the background, hourly; others are not read at all.
 //! - fresh: true asks for a read sooner than hourly: that is the paid fast refresh.
@@ -15,22 +17,25 @@ use std::time::{Duration, Instant};
 
 pub const TOOLS: &[&str] = &["wallet_overview", "wallet_portfolio", "wallet_positions", "wallet_tokens", "wallet_pnl"];
 const FREE_EVERY: Duration = Duration::from_secs(3600);
-/// Within 2 minutes of the last read or clean on-chain check, serve from RAM with 0 RPC calls.
-const HOT_TTL: Duration = Duration::from_secs(120);
+/// A wallet is checked for changes on chain before its saved answer is used, at most this often.
+const CHECK_EVERY: Duration = Duration::from_secs(10);
+/// How long an answer waits for the new read when the check saw a change.
+const CHANGE_WAIT: Duration = Duration::from_secs(12);
+/// Full reads running at once on the whole server; more wait their turn.
+static READS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| tokio::sync::Semaphore::new(20));
 const KEEP_WARM_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
 const FIRST_WAIT: Duration = Duration::from_secs(8);
-const TRANSFER_TOPIC: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 
-#[derive(Clone, Debug)]
-struct ChainFp {
-    nonce: String,
-    balance: String,
-    block: u64,
+struct Checked {
+    at: Instant,
+    /// Chains that did not answer.
+    unread: Vec<i64>,
 }
 
 struct Entry {
     at: Instant,
-    checked_at: Instant,
+    /// When the read began (ms): a change seen after this is not in it.
+    started: i64,
     utc: chrono::DateTime<chrono::Utc>,
     value: Value,
 }
@@ -40,8 +45,8 @@ struct State {
     done: HashMap<String, Entry>,
     running: HashSet<String>,
     probing: HashSet<String>,
-    /// (wallet_lower, chain_id) -> last seen (nonce, native_balance, block)
-    fp: HashMap<(String, i64), ChainFp>,
+    /// wallet -> its last check for changes
+    checked: HashMap<String, Checked>,
     /// key -> (tool, args, last asked)
     seen: HashMap<String, (String, Map<String, Value>, Instant)>,
 }
@@ -59,7 +64,7 @@ fn mins(d: Duration) -> u64 {
     d.as_secs() / 60
 }
 
-fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, refreshing: bool, fresh_asked: bool) -> Value {
+fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, refreshing: bool, fresh_asked: bool, wallet: Option<&str>) -> Value {
     let age = e_at.elapsed();
     let next = FREE_EVERY.saturating_sub(age);
     let mut note = format!("Read {} minute(s) ago. Wallets are read in full once an hour for free", mins(age));
@@ -72,8 +77,12 @@ fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, ref
     if fresh_asked && !refreshing {
         note.push_str(" A refresh sooner than hourly is the paid fast refresh, which is not switched on yet; this is the latest free read.");
     }
+    let check = wallet.and_then(|w| S.lock().unwrap().checked.get(w).map(|c| (c.at.elapsed().as_secs(), c.unread.clone())));
     if let Some(m) = v.as_object_mut() {
         m.insert("dataAge".into(), json!({ "asOf": utc.to_rfc3339(), "ageMinutes": mins(age), "nextFreeRefreshMinutes": if refreshing { 0 } else { mins(next).max(1) }, "note": note }));
+        if let Some((secs, unread)) = check {
+            m["dataAge"]["changeCheck"] = json!({ "secondsAgo": secs, "notChecked": unread.iter().map(|c| crate::portfolio::chain_label(*c)).collect::<Vec<_>>() });
+        }
     }
     v
 }
@@ -87,7 +96,19 @@ fn start(app: crate::App, tool: String, args: Map<String, Value>, k: String) {
         }
     }
     tokio::spawn(async move {
-        let r = crate::run_tool_now(&app, &tool, &args).await;
+        let _turn = if tool == "wallet_tokens" { None } else { READS.acquire().await.ok() };
+        let started = crate::walletcheck::now_ms();
+        let wallet = wallet_of(&args);
+        let last = S.lock().unwrap().done.get(&k).map(|e| e.value.clone());
+        // The first check is what later ones are compared with, so it is made along with the read.
+        let (r, ()) = futures::join!(crate::run_tool_now(&app, &tool, &args), async {
+            if let Some(w) = &wallet {
+                look(&app, w, last.as_ref(), &args).await;
+            }
+        });
+        if let (Some(w), Ok(v)) = (&wallet, &r) {
+            crate::walletcheck::seed(w, v);
+        }
         {
             let mut s = S.lock().unwrap();
             s.running.remove(&k);
@@ -96,7 +117,7 @@ fn start(app: crate::App, tool: String, args: Map<String, Value>, k: String) {
                     s.done.retain(|_, e| e.at.elapsed() < FREE_EVERY * 2);
                 }
                 let now = Instant::now();
-                s.done.insert(k, Entry { at: now, checked_at: now, utc: chrono::Utc::now(), value: v });
+                s.done.insert(k, Entry { at: now, started, utc: chrono::Utc::now(), value: v });
             }
         }
         NOTIFY.notify_waiters();
@@ -111,131 +132,59 @@ fn wallet_of(args: &Map<String, Value>) -> Option<String> {
         .filter(|s| s.len() == 42 && s.starts_with("0x"))
 }
 
-fn active_chains_of(v: &Value) -> Vec<i64> {
-    let mut out = Vec::new();
-    let mut push = |id: i64| {
-        if id > 0 && crate::rpcpool::has_chain(id) && !out.contains(&id) {
-            out.push(id);
-        }
-    };
-    for arr_key in ["tokens", "positions", "swappable", "protocols"] {
-        for item in v[arr_key].as_array().into_iter().flatten() {
-            if let Some(id) = item["chainId"].as_i64() {
-                push(id);
-            } else if let Some(ch) = item["chain"].as_str().and_then(crate::lite::token_chain_id) {
-                push(ch);
-            }
-        }
-    }
-    if out.is_empty() {
-        out.extend([8453, 1, 42161]);
-    }
-    out.truncate(5);
-    out
-}
-
-/// Lightweight on-chain fingerprint check on a wallet's active chains (1 small RPC batch + incoming Transfer logs).
-/// If anything changed (outgoing swap/lend/LP, incoming ETH, or incoming ERC-20/aToken transfer), refreshes immediately;
-/// otherwise keeps serving the cached portfolio with 0 heavy scans.
-fn probe_changes(app: crate::App, wallet: String, chains: Vec<i64>, tool: String, clean: Map<String, Value>, k: String) {
-    {
+/// Checks a wallet with a saved answer for changes on chain, at most every CHECK_EVERY however often it is asked
+/// about; requests arriving during a check wait for it instead of starting another.
+async fn look(app: &crate::App, wallet: &str, saved: Option<&Value>, args: &Map<String, Value>) {
+    let mine = {
         let mut s = S.lock().unwrap();
-        if s.running.contains(&k) || !s.probing.insert(k.clone()) {
+        if s.checked.get(wallet).is_some_and(|c| c.at.elapsed() < CHECK_EVERY) {
             return;
         }
-        if let Some(e) = s.done.get_mut(&k) {
-            e.checked_at = Instant::now();
+        s.probing.insert(wallet.to_string())
+    };
+    if !mine {
+        let until = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < until && S.lock().unwrap().probing.contains(wallet) {
+            let _ = tokio::time::timeout(Duration::from_millis(250), NOTIFY.notified()).await;
         }
+        return;
     }
-    tokio::spawn(async move {
-        let topic2 = format!("0x000000000000000000000000{}", &wallet[2..]);
-        let mut changed_chains: Vec<i64> = Vec::new();
-        for cid in chains {
-            let prev = S.lock().unwrap().fp.get(&(wallet.clone(), cid)).cloned();
-            let batch = json!([
-                { "jsonrpc": "2.0", "id": 1, "method": "eth_getTransactionCount", "params": [&wallet, "latest"] },
-                { "jsonrpc": "2.0", "id": 2, "method": "eth_getBalance", "params": [&wallet, "latest"] },
-                { "jsonrpc": "2.0", "id": 3, "method": "eth_blockNumber", "params": [] }
-            ]);
-            let Ok(v) = crate::rpcpool::post(&app.http, cid, &batch, Duration::from_secs(6)).await else { continue };
-            let Some(arr) = v.as_array() else { continue };
-            let res = |id: u64| arr.iter().find(|x| x["id"] == id).and_then(|x| x["result"].as_str()).map(String::from);
-            let (Some(nonce), Some(balance), Some(blk_hex)) = (res(1), res(2), res(3)) else { continue };
-            let block = u64::from_str_radix(blk_hex.trim_start_matches("0x"), 16).unwrap_or(0);
-            let mut chain_changed = false;
-            if let Some(ref p) = prev {
-                if p.nonce != nonce || p.balance != balance {
-                    chain_changed = true;
-                } else if block > p.block && block - p.block <= 2000 {
-                    let logs_req = json!({
-                        "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs",
-                        "params": [{
-                            "fromBlock": format!("0x{:x}", p.block + 1),
-                            "toBlock": format!("0x{:x}", block),
-                            "topics": [TRANSFER_TOPIC, Value::Null, &topic2]
-                        }]
-                    });
-                    if let Ok(lv) = crate::rpcpool::post(&app.http, cid, &logs_req, Duration::from_secs(6)).await
-                        && lv["result"].as_array().is_some_and(|a| !a.is_empty())
-                    {
-                        chain_changed = true;
-                    }
-                }
-            }
-            S.lock().unwrap().fp.insert((wallet.clone(), cid), ChainFp { nonce, balance, block });
-            if chain_changed {
-                changed_chains.push(cid);
-            }
-        }
-        S.lock().unwrap().probing.remove(&k);
-        if changed_chains.is_empty() {
-            return;
-        }
-        // Surgical single-chain refresh: if only 1 chain changed, re-scan ONLY that chain and splice it into the cached entry.
-        if changed_chains.len() == 1
-            && !clean.contains_key("chain")
-            && matches!(tool.as_str(), "wallet_tokens" | "wallet_positions" | "wallet_portfolio")
+    let mut watch = saved.map(crate::walletcheck::watch_list).unwrap_or_default();
+    for c in ["chain", "chains"].iter().filter_map(|k| args.get(*k)).flat_map(|v| v.as_str().unwrap_or("").split(',')).filter_map(|c| crate::lite::token_chain_id(c.trim())) {
+        watch.entry(c).or_default();
+    }
+    // On its own task: a caller that hangs up must not leave the wallet marked as being checked.
+    let (http, w) = (app.http.clone(), wallet.to_string());
+    let _ = tokio::spawn(async move {
+        let unread = crate::walletcheck::check(&http, &w, &watch).await;
         {
-            let cid = changed_chains[0];
-            let mut one = clean.clone();
-            one.insert("chain".into(), json!(cid.to_string()));
-            if let Ok(fresh_one) = crate::run_tool_now(&app, &tool, &one).await {
-                let mut s = S.lock().unwrap();
-                if let Some(entry) = s.done.get_mut(&k) {
-                    splice_chain(&mut entry.value, &fresh_one, cid);
-                    let now = Instant::now();
-                    entry.at = now;
-                    entry.checked_at = now;
-                    entry.utc = chrono::Utc::now();
-                    return;
-                }
+            let mut s = S.lock().unwrap();
+            s.probing.remove(&w);
+            if s.checked.len() > 50_000 {
+                s.checked.retain(|_, c| c.at.elapsed() < CHECK_EVERY);
             }
+            s.checked.insert(w, Checked { at: Instant::now(), unread });
         }
-        start(app, tool, clean, k);
-    });
+        NOTIFY.notify_waiters();
+    })
+    .await;
 }
 
-/// Replaces only the rows for `cid` inside a multi-chain cached response (`tokens`, `positions`, `protocols`).
-fn splice_chain(cached: &mut Value, fresh_one: &Value, cid: i64) {
-    let is_cid = |item: &Value| {
-        item["chainId"].as_i64() == Some(cid)
-            || item["chain"].as_str().and_then(crate::lite::token_chain_id) == Some(cid)
-    };
-    for arr_key in ["tokens", "positions", "protocols"] {
-        if let (Some(dst), Some(src)) = (
-            cached.get_mut(arr_key).and_then(|v| v.as_array_mut()),
-            fresh_one.get(arr_key).and_then(|v| v.as_array()),
-        ) {
-            dst.retain(|x| !is_cid(x));
-            dst.extend(src.iter().cloned());
-        }
+/// For pages, before `peek`: checks the wallet now if it has a saved overview.
+pub async fn look_first(app: &crate::App, wallet: &str) {
+    let args = Map::from_iter([("wallet".to_string(), json!(wallet))]);
+    let Some(w) = wallet_of(&args) else { return };
+    let saved = S.lock().unwrap().done.get(&key("wallet_overview", &args)).map(|e| e.value.clone());
+    if let Some(v) = saved {
+        look(app, &w, Some(&v), &args).await;
     }
-    if let Some(toks) = cached["tokens"].as_array() {
-        let sum: f64 = toks.iter().filter_map(|t| t["usd"].as_f64()).sum();
-        if cached.get("totalUsd").is_some() {
-            cached["totalUsd"] = json!((sum * 100.0).round() / 100.0);
-        }
-    }
+}
+
+/// True while the saved overview is older than a change seen on chain.
+pub fn updating(wallet: &str) -> bool {
+    let k = key("wallet_overview", &Map::from_iter([("wallet".to_string(), json!(wallet))]));
+    let started = S.lock().unwrap().done.get(&k).map(|e| e.started);
+    started.is_some_and(|t| crate::walletcheck::changed_since(wallet, t))
 }
 
 pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Result<Value, crate::tools::ToolError> {
@@ -243,21 +192,44 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
     let fresh = args.get("fresh").and_then(|v| v.as_bool()).unwrap_or(false);
     let mut clean = args.clone();
     clean.remove("fresh");
+    if let Some(w) = wallet_of(&clean) {
+        crate::retention::asked(&w);
+    }
+    let saved = |s: &State| s.done.get(&k).map(|e| (e.at, e.started, e.utc, e.value.clone()));
     let cached = {
         let mut s = S.lock().unwrap();
         s.seen.insert(k.clone(), (tool.to_string(), clean.clone(), Instant::now()));
-        s.done.get(&k).map(|e| (e.at, e.checked_at, e.utc, e.value.clone()))
+        saved(&s)
     };
-    if let Some((at, checked_at, utc, v)) = cached {
-        let stale = at.elapsed() >= FREE_EVERY;
-        if stale {
-            start(app.clone(), tool.to_string(), clean, k.clone());
-        } else if checked_at.elapsed() >= HOT_TTL
-            && let Some(w) = wallet_of(&clean)
-        {
-            probe_changes(app.clone(), w, active_chains_of(&v), tool.to_string(), clean, k.clone());
+    if let Some((at, started, utc, v)) = cached {
+        let w = wallet_of(&clean);
+        if let Some(w) = &w {
+            look(app, w, Some(&v), &clean).await;
         }
-        return Ok(annotate(v, at, utc, stale, fresh));
+        // Something changed on chain: read it again before answering (only the changed chains are read in full).
+        if let Some(w) = w.as_deref().filter(|w| crate::walletcheck::changed_since(w, started)) {
+            start(app.clone(), tool.to_string(), clean.clone(), k.clone());
+            let until = Instant::now() + CHANGE_WAIT;
+            loop {
+                let notified = NOTIFY.notified();
+                let (new, running) = {
+                    let s = S.lock().unwrap();
+                    (saved(&s).filter(|x| x.1 > started), s.running.contains(&k))
+                };
+                if let Some((at, started, utc, v)) = new {
+                    return Ok(annotate(v, at, utc, crate::walletcheck::changed_since(w, started), fresh, Some(w)));
+                }
+                if !running || Instant::now() >= until {
+                    return Ok(annotate(v, at, utc, true, fresh, Some(w)));
+                }
+                let _ = tokio::time::timeout(until.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)), notified).await;
+            }
+        }
+        let old = at.elapsed() >= FREE_EVERY || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
+        if old {
+            start(app.clone(), tool.to_string(), clean, k.clone());
+        }
+        return Ok(annotate(v, at, utc, old, fresh, w.as_deref()));
     }
     // Never read: start the full read and wait a little for it.
     start(app.clone(), tool.to_string(), clean.clone(), k.clone());
@@ -282,7 +254,7 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
             (s.done.get(&k).map(|e| (e.value.clone(), e.at, e.utc)), s.running.contains(&k))
         };
         if let Some((v, at, utc)) = ready {
-            return Ok(annotate(v, at, utc, false, false));
+            return Ok(annotate(v, at, utc, false, false, None));
         }
         if !running {
             break; // it failed: run it here to return its error
@@ -314,6 +286,10 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
 pub fn mark_stale(wallet: &str) {
     let w = wallet.to_lowercase();
     let mut s = S.lock().unwrap();
+    // An EVM wallet is checked again on the next look, which reads what changed.
+    if s.checked.remove(&w).is_some() {
+        return;
+    }
     for (k, e) in s.done.iter_mut() {
         if k.contains(&w) {
             if let Some(old) = Instant::now().checked_sub(FREE_EVERY + Duration::from_secs(1)) {
@@ -338,17 +314,21 @@ pub fn peek(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Peek {
     let k = key(tool, args);
     let mut clean = args.clone();
     clean.remove("fresh");
+    if let Some(w) = wallet_of(&clean) {
+        crate::retention::asked(&w);
+    }
     let cached = {
         let mut s = S.lock().unwrap();
         s.seen.insert(k.clone(), (tool.to_string(), clean.clone(), Instant::now()));
-        s.done.get(&k).map(|e| (e.at, e.utc, e.value.clone()))
+        s.done.get(&k).map(|e| (e.at, e.started, e.utc, e.value.clone()))
     };
-    if let Some((at, utc, v)) = cached {
-        let stale = at.elapsed() >= FREE_EVERY;
-        if stale {
+    if let Some((at, started, utc, v)) = cached {
+        let w = wallet_of(&clean);
+        let old = at.elapsed() >= FREE_EVERY || w.as_ref().is_some_and(|w| !crate::walletcheck::stale_chains(w, started).is_empty());
+        if old {
             start(app.clone(), tool.to_string(), clean, k);
         }
-        return Peek::Ready(annotate(v, at, utc, stale, false));
+        return Peek::Ready(annotate(v, at, utc, old, false, w.as_deref()));
     }
     start(app.clone(), tool.to_string(), clean.clone(), k);
     let wallet = clean.get("wallet").and_then(|w| w.as_str()).unwrap_or("").to_string();
@@ -389,14 +369,28 @@ pub fn keep_warm(app: crate::App) {
     });
 }
 
+/// Drops answers read longer ago than `older` (see retention.rs).
+pub fn forget(older: Duration) {
+    let mut s = S.lock().unwrap();
+    s.done.retain(|_, e| e.at.elapsed() < older);
+    let State { done, checked, .. } = &mut *s;
+    let kept: HashSet<String> = done.keys().filter_map(|k| k.find("0x").and_then(|i| k.get(i..i + 42)).map(String::from)).collect();
+    checked.retain(|w, _| kept.contains(w));
+    drop(s);
+    crate::walletcheck::forget(&|w| kept.contains(w));
+    crate::tokens::forget(&|w| kept.contains(w));
+}
+
 /// For /health: the stored wallet answers (full JSON trees), and the wallets kept warm.
 pub fn mem_stats() -> Vec<(&'static str, Value)> {
+    let (checks, kept) = (crate::walletcheck::mem_stats(), crate::tokens::mem_stats());
     let s = S.lock().unwrap();
     let done: usize = s.done.iter().map(|(k, e)| k.capacity() + std::mem::size_of::<Entry>() + crate::memreport::value_bytes(&e.value)).sum();
     let seen: usize = s.seen.iter().map(|(k, (t, a, _))| k.capacity() + t.capacity() + crate::memreport::map_bytes(a) + 64).sum();
     vec![
         ("walletAnswers", crate::memreport::line(s.done.len(), done)),
         ("walletsKeptWarm", crate::memreport::line(s.seen.len(), seen)),
-        ("walletFingerprints", crate::memreport::line(s.fp.len(), s.fp.len() * 160)),
+        ("walletChecks", crate::memreport::line(checks.0, checks.1)),
+        ("walletChainTokens", crate::memreport::line(kept.0, kept.1)),
     ]
 }

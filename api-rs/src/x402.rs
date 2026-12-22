@@ -353,7 +353,7 @@ pub fn discovery_manifest(base: &str, routes: &[(&str, &str)], tool_descs: &std:
     json!({
         "x402Version": 2,
         "name": "BTB Finance",
-        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, LP range simulation, yields, RWAs, swaps, and 59-chain LI.FI bridge builders across 50+ EVM chains and Solana.",
+        "description": "Multi-chain DeFi intelligence, wash-filtered liquidity pools, wallet portfolios, LP range simulation, yields, RWAs, swaps, and LI.FI bridge builders across 50+ EVM chains and Solana.",
         "provider": { "name": "BTB Finance", "url": "https://btb.finance", "contact": "hello@btb.finance" },
         "facilitator": facilitator(),
         "headers": {

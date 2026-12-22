@@ -80,6 +80,9 @@ mod signlink;
 mod sim;
 mod stats;
 mod walletcache;
+mod walletcheck;
+mod retention;
+mod pairprice;
 mod x402;
 mod security;
 mod intel;
@@ -331,6 +334,7 @@ async fn run() {
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
+    retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
     btbpairs::start(http.clone());
@@ -501,6 +505,7 @@ async fn run() {
         .expect("serve");
     tracing::info!("btb-api: flushing stats before exit");
     stats::flush_now(&db_shutdown).await;
+    retention::flush_now(&db_shutdown).await;
     tracing::info!("btb-api: clean shutdown complete");
 }
 

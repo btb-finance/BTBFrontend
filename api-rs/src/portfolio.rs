@@ -543,7 +543,8 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
     let only: Option<HashSet<i64>> = opt_str(a, "chains")?.map(|s| s.split(',').filter_map(|c| crate::lite::token_chain_id(c.trim())).collect());
     let key = format!("{wallet}|{:?}", only.as_ref().map(|s| { let mut v: Vec<_> = s.iter().collect(); v.sort(); v }));
     let cache = CACHE.get_or_init(Default::default);
-    let skip_cache = flag(a, "fresh");
+    // Also skipped right after a change, which this short cache may not have.
+    let skip_cache = flag(a, "fresh") || !crate::walletcheck::stale_chains(&wallet, crate::walletcheck::now_ms() - 75_000).is_empty();
     if let Some((t, v)) = cache.lock().ok().and_then(|m| m.get(&key).cloned()).filter(|_| !skip_cache) && t.elapsed() < Duration::from_secs(CACHE_SECS) {
         return Ok(v);
     }
@@ -600,7 +601,7 @@ pub async fn wallet_portfolio(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<V
         }
         let list = list_hash(&cands);
         let known = mem.get(&chain).filter(|m| {
-            !fresh && m.list == list && now - m.scanned_at < FULL_EVERY_SECS && nonces.get(&chain).copied().flatten() == Some(m.nonce)
+            !fresh && !crate::walletcheck::stale(&wallet, chain, m.scanned_at * 1000) && m.list == list && now - m.scanned_at < FULL_EVERY_SECS && nonces.get(&chain).copied().flatten() == Some(m.nonce)
         });
         match known {
             None => {
@@ -832,9 +833,16 @@ fn flag(a: &Map<String, Value>, k: &str) -> bool {
 
 static MEMORY: OnceLock<Mutex<HashMap<String, HashMap<i64, ChainMemory>>>> = OnceLock::new();
 
-const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS wallet_chains (
+pub(crate) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS wallet_chains (
   wallet text NOT NULL, chain_id bigint NOT NULL, nonce bigint NOT NULL, held jsonb NOT NULL, aave boolean NOT NULL,
   scanned_at bigint NOT NULL, list bigint NOT NULL DEFAULT 0, PRIMARY KEY (wallet, chain_id))";
+
+/// Drops the remembered chains of wallets nobody asked for lately (see retention.rs).
+pub fn forget(keep: impl Fn(&str) -> bool) {
+    if let Some(m) = MEMORY.get() && let Ok(mut m) = m.lock() {
+        m.retain(|w, _| keep(w));
+    }
+}
 
 async fn load_memory(ctx: &Ctx<'_>, wallet: &str) -> HashMap<i64, ChainMemory> {
     let map = MEMORY.get_or_init(Default::default);

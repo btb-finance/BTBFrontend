@@ -2,6 +2,7 @@
 //! User-Agent, and hashed IP. Fast in-memory updates with background batched Postgres persistence (survives restarts).
 //! Exposed via `GET /api/v1/stats` and rendered on `/status`.
 
+use hmac::{Hmac, KeyInit, Mac};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::postgres::PgPool;
@@ -311,12 +312,35 @@ async fn flush(pool: &PgPool) {
     }
 }
 
+/// The secret behind the caller hashes, so nobody with the table alone can try every IP address. From CALLER_HASH_SECRET
+/// or another server secret; without any, a random one that lasts until the restart.
+fn ip_secret() -> &'static [u8] {
+    static K: LazyLock<Vec<u8>> = LazyLock::new(|| {
+        let env = ["CALLER_HASH_SECRET", "SESSION_SECRET", "SIGN_LINK_SECRET", "BTB_API_SECRET"].iter().find_map(|k| std::env::var(k).ok().filter(|v| v.len() >= 16));
+        match env {
+            Some(s) => Sha256::digest(format!("btb-caller-v2:{s}").as_bytes()).to_vec(),
+            None => {
+                let mut b = vec![0u8; 32];
+                getrandom::fill(&mut b).expect("random bytes");
+                b
+            }
+        }
+    });
+    &K
+}
+
 fn hash_ip(ip: &str) -> String {
-    let mut h = Sha256::new();
-    h.update(b"btb-caller-v1:");
+    let mut h = <Hmac<Sha256>>::new_from_slice(ip_secret()).expect("hmac");
     h.update(ip.as_bytes());
-    let d = h.finalize();
+    let d = h.finalize().into_bytes();
     format!("{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", d[0], d[1], d[2], d[3], d[4], d[5])
+}
+
+/// Drops callers last seen before `cut` (unix seconds) from memory (see retention.rs).
+pub fn forget_callers(cut: i64) {
+    if let Ok(mut s) = S.lock() {
+        s.callers.retain(|_, c| c.last_seen >= cut);
+    }
 }
 
 fn clean_text(s: &str, max: usize) -> String {

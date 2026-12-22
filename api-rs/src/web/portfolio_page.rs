@@ -140,7 +140,8 @@ pub(super) fn num(v: &Value) -> f64 {
 /// What the page can show right now for a wallet, without waiting: the state and the HTML.
 fn current_view(app: &App, wallet: &str) -> (&'static str, String) {
     match crate::walletcache::peek(app, "wallet_overview", &args(&[("wallet", json!(wallet))])) {
-        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => ("ready", render_overview(wallet, &o, false)),
+        // "partial" keeps the page asking until the read that has the change is in.
+        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => (if crate::walletcache::updating(wallet) { "partial" } else { "ready" }, render_overview(wallet, &o, false)),
         crate::walletcache::Peek::Ready(o) => ("loading", render_partial(wallet, &o)),
         crate::walletcache::Peek::Partial(t) => ("partial", render_partial(wallet, &t)),
         crate::walletcache::Peek::Loading => ("loading", render_partial(wallet, &Value::Null)),
@@ -161,6 +162,8 @@ pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     pg.tools.push("wallet_overview");
     pg.tools.push("wallet_approvals");
     pg.tools.push("gas_prices");
+    let look = if wallet == "all" { cookie_wallet(&h).unwrap_or_default() } else { wallet.clone() };
+    crate::walletcache::look_first(&app, &look).await;
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     let js = r#"(function(){
 var el=document.getElementById('pf');if(!el)return;var w=el.dataset.w;
@@ -289,7 +292,7 @@ fn combined_view(app: &App, h: &HeaderMap) -> (&'static str, String) {
     };
     match (ready(&e), ready(&sol)) {
         // The links on "Could earn more" are for the Ethereum wallet; the Solana overview adds only its totals and holdings.
-        (Some(a), Some(b)) => ("ready", render_overview(&e, &merge_overviews(&a, &b), false)),
+        (Some(a), Some(b)) => (if crate::walletcache::updating(&e) { "partial" } else { "ready" }, render_overview(&e, &merge_overviews(&a, &b), false)),
         _ => ("loading", render_partial("all", &Value::Null)),
     }
 }
@@ -299,6 +302,8 @@ pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     if !is_wallet(&wallet) && wallet != "all" {
         return StatusCode::BAD_REQUEST.into_response();
     }
+    let look = if wallet == "all" { cookie_wallet(&h).unwrap_or_default() } else { wallet.clone() };
+    crate::walletcache::look_first(&app, &look).await;
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store"), ("x-pf", state)], inner).into_response()
 }

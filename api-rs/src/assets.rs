@@ -179,7 +179,8 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
         }
         // DexScreener allows 300 calls a minute: one every 250 ms stays under it.
         tokio::time::sleep(Duration::from_millis(250)).await;
-        let pairs = token_pairs(http, ds, &address).await.unwrap_or_default();
+        let mut pairs = token_pairs(http, ds, &address).await.unwrap_or_default();
+        crate::pairprice::drop_broken(&mut pairs, &address);
         let me = key(chain_id, &address);
         let (mut price, mut logo, mut best) = (None, None, 0.0);
         let mut mine: Vec<usize> = Vec::new();

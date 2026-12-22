@@ -568,6 +568,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
                 || p["quoteToken"]["address"].as_str().is_some_and(|a| a.to_lowercase() == tl)
         })
         .collect();
+    crate::pairprice::drop_broken(&mut pairs, &token);
     pairs.sort_by(|a, b| {
         b["liquidity"]["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["liquidity"]["usd"].as_f64().unwrap_or(0.0))
     });

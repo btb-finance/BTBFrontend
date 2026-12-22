@@ -155,9 +155,10 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     let mut state = "ready";
     for (w, sol) in [(evm_w, false), (sol_w, true)] {
         let Some(w) = w else { continue };
+        crate::walletcache::look_first(&app, &w).await;
         let (st, mut rows) = match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
             crate::walletcache::Peek::Ready(o) if sol && o["netWorthUsd"].is_number() => ("ready", pick(&o["holdings"]["walletTokens"], "amount")),
-            crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => ("ready", pick(&o["swappable"], "balance")),
+            crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => (if crate::walletcache::updating(&w) { "partial" } else { "ready" }, pick(&o["swappable"], "balance")),
             crate::walletcache::Peek::Ready(_) | crate::walletcache::Peek::Loading => ("loading", vec![]),
             crate::walletcache::Peek::Partial(t) => ("partial", pick(&t["tokens"], "balance")),
         };
