@@ -520,7 +520,18 @@ const VENUS: Lender = Lender { name: venus::NAME, slug: "venus-core-pool" };
 /// Supplied USD, borrowed USD, health factor, and one row per receipt token held.
 type Account = (f64, f64, Option<f64>, Vec<Value>);
 
+/// Asked a second time when something was not read: a chain with one public node refuses part of a full scan's burst
+/// (Elysium, Plasma), and a moment later it answers.
 async fn loan_account(http: &reqwest::Client, chain: i64, pool: &str, lender: Lender, wallet: &str) -> Option<Account> {
+    let (account, missed) = crate::missed::trial(loan_once(http, chain, pool, lender, wallet)).await;
+    if missed.is_empty() {
+        return account;
+    }
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    loan_once(http, chain, pool, lender, wallet).await
+}
+
+async fn loan_once(http: &reqwest::Client, chain: i64, pool: &str, lender: Lender, wallet: &str) -> Option<Account> {
     if lender == VENUS { venus::account(http, chain, pool, wallet).await } else { aave_account(http, chain, pool, lender.name, wallet).await }
 }
 
