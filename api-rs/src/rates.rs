@@ -1,17 +1,15 @@
-//! lending_rates and staking_rates from DefiLlama's yields feed, kept 30 minutes. A port of src/lib/mcp/lending.ts:
-//! same filters, same order, same JSON.
+//! lending_rates and staking_rates over BTB's own rates (src/ownrates.rs). A port of src/lib/mcp/lending.ts: same
+//! filters, same order, same JSON.
 
 use crate::pools::{js_round, num};
 use crate::tools::{limit, opt_num, opt_str, ToolError};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use tokio::sync::Mutex;
 
 const PROJECTS: &[(&str, &str)] = &[
     ("aave-v3", "Aave V3"), ("aave-v4", "Aave V4"), ("compound-v3", "Compound V3"), ("compound-v2", "Compound V2"), ("morpho-blue", "Morpho"),
     ("sparklend", "SparkLend"), ("spark-savings", "Spark Savings"), ("euler-v2", "Euler"), ("fluid-lending", "Fluid"), ("moonwell-lending", "Moonwell"),
-    ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"), ("jupiter-lend", "Jupiter Lend"),
+    ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"), ("jupiter-lend", "Jupiter Lend"), ("hyperlend-pooled", "HyperLend"),
 ];
 /// project → (name, token, aliases), in the TypeScript file's order.
 const STAKING: &[(&str, &str, &str, &[&str])] = &[
@@ -67,8 +65,9 @@ fn r2(v: &Value) -> Value {
     v.as_f64().map(|x| num(js_round(x * 100.0) / 100.0)).unwrap_or(Value::Null)
 }
 
+/// The rates rows as the tools see them (src/ownrates.rs).
 #[derive(Clone, Default)]
-pub struct Feed(Arc<Mutex<Option<(Instant, Arc<Vec<Value>>)>>>);
+pub struct Feed;
 
 pub fn project_label(p: &str) -> String {
     project_name(p).map(String::from).unwrap_or_else(|| p.to_string())
@@ -79,21 +78,8 @@ impl Feed {
         self.rows(http).await
     }
     async fn rows(&self, http: &reqwest::Client) -> Result<Arc<Vec<Value>>, ToolError> {
-        let mut g = self.0.lock().await;
-        if let Some((at, rows)) = g.as_ref() && at.elapsed() < Duration::from_mins(30) {
-            return Ok(rows.clone());
-        }
-        // Single-asset rows of the lending and liquid-staking projects only.
-        let rows: Vec<Value> = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_secs(20)), Some("data"), |p| {
-            let pr = p["project"].as_str().unwrap_or("");
-            ((project_name(pr).is_some() || staking(pr).is_some()) && p["exposure"].as_str() == Some("single") && p["apy"].is_number()).then_some(p)
-        })
-        .await
-        .map_err(|e| ToolError(format!("rates feed: {e}")))?;
-        let rows = Arc::new(rows);
-        *g = Some((Instant::now(), rows.clone()));
-        crate::feedgen::bump();
-        Ok(rows)
+        let rows = crate::ownrates::rows(http).await;
+        if rows.is_empty() { Err(ToolError("No lending or staking rates could be read right now. Try again in a minute.".into())) } else { Ok(rows) }
     }
 }
 
@@ -160,7 +146,7 @@ pub async fn lending(a: &Map<String, Value>, feed: &Feed, http: &reqwest::Client
         "notes": [
             "Supply APY: what lending the token earns now, variable. Rewards (if any) are paid in another token and can stop.",
             "To lend for a person: get_protocol(registry) for the official contract on that chain, then build_tx with steps [approve on the token, the supply call] and give them the signLink.",
-            "Source: DefiLlama yields, refreshed about hourly. Markets under the TVL floor are left out (minTvlUsd, default 1000000). Not financial advice.",
+            "Source: BTB, read from each protocol's contracts or its own API every 30 minutes. Markets under the TVL floor are left out (minTvlUsd, default 1000000). Not financial advice.",
         ],
     }))
 }
@@ -202,7 +188,7 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
         "count": staking_rows.len(), "staking": staking_rows,
         "notes": [
             "A pool with one of these tokens (wstETH-WETH, weETH-ETH...) earns the token's staking APY on that half, on top of the pool APR the pool tools show.",
-            "Restaking tokens (ezETH, rsETH, weETH) add restaking risk on top of staking. Solana liquid staking (JitoSOL, mSOL, INF...) earns SOL staking yield plus MEV tips. Source: DefiLlama yields. Not financial advice.",
+            "Restaking tokens (ezETH, rsETH, weETH) add restaking risk on top of staking. Solana liquid staking (JitoSOL, mSOL, INF...) earns SOL staking yield plus MEV tips. Source: BTB, measured from how much each token really grew. Not financial advice.",
         ],
     }))
 }

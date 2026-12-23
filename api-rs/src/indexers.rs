@@ -1,11 +1,9 @@
-//! Background jobs that fill the yield index (src/store.rs): Morpho vaults from Morpho's REST API, Aave V3 reserves
-//! read from Aave's own contracts, and the other lending, savings and staking markets from DefiLlama's yields feed.
+//! Background jobs that fill the yield index (src/store.rs): Morpho vaults and Aave V3 reserves read from their own
+//! contracts, and the other lending, savings and staking markets from BTB's own rates (src/ownrates.rs).
 //! Every job replaces its own source as a whole, so a market that disappears upstream disappears here too.
 
 use crate::store::{Index, Market};
-use futures::stream::{self, StreamExt};
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::time::Duration;
 
 fn now() -> i64 {
@@ -16,6 +14,7 @@ fn chain_name(id: i64) -> &'static str {
     match id {
         1 => "Ethereum", 8453 => "Base", 56 => "BNB Chain", 42161 => "Arbitrum", 10 => "Optimism", 137 => "Polygon",
         43114 => "Avalanche", 130 => "Unichain", 4663 => "Robinhood Chain", 999 => "HyperEVM", 143 => "Monad", 5042 => "Arc",
+        196 => "X Layer", 747474 => "Katana", 988 => "Stable", 4217 => "Tempo",
         _ => "Other",
     }
 }
@@ -44,11 +43,6 @@ where
     });
 }
 
-// ---- Morpho vaults (api.morpho.org REST; the GraphQL API shuts down in January 2027) ----
-
-const MORPHO: &str = "https://api.morpho.org";
-const MORPHO_CHAINS: &[i64] = &[1, 8453, 42161, 10, 137, 130, 4663, 999];
-
 async fn get_json(http: &reqwest::Client, url: &str) -> anyhow::Result<Value> {
     let r = http.get(url).timeout(Duration::from_secs(20)).send().await?;
     if !r.status().is_success() {
@@ -57,94 +51,45 @@ async fn get_json(http: &reqwest::Client, url: &str) -> anyhow::Result<Value> {
     Ok(r.json().await?)
 }
 
-/// Every listed vault (V1 and V2) on our chains, with its live size and 1-day and 7-day APY.
+// ---- Morpho vaults (src/morpho_blue.rs) ----
+
+/// Every listed vault (V1 and V2) on our chains, with its live size and what it earned over 1, 7 and 30 days.
 pub async fn morpho(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    // The list routes return only vaults Morpho lists, which is the verification we want.
-    let mut vaults: Vec<(String, i64, String)> = Vec::new(); // (version, chain, address)
-    for version in ["v1", "v2"] {
-        let mut cursor: Option<String> = None;
-        for _page in 0..20 {
-            let chains = MORPHO_CHAINS.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",");
-            let url = format!("{MORPHO}/v0/vaults-{version}?chain_ids={chains}&limit=100{}", cursor.as_ref().map(|c| format!("&cursor={c}")).unwrap_or_default());
-            let page = get_json(http, &url).await?;
-            let rows = page["data"].as_array().cloned().unwrap_or_default();
-            for v in &rows {
-                if let (Some(c), Some(a)) = (v["chain_id"].as_i64(), v["vault_address"].as_str()) {
-                    vaults.push((version.to_string(), c, a.to_string()));
-                }
-            }
-            cursor = page["cursor"].as_str().map(String::from);
-            if cursor.is_none() || rows.is_empty() {
-                break;
-            }
+    crate::morpho_blue::seed(index.markets.read().await.values().filter(|m| m.source == "morpho").filter_map(|m| Some((m.chain_id, m.address.clone()?.to_lowercase()))).collect());
+    let mut rates = Vec::new();
+    let mut fresh = Vec::new();
+    for v in crate::morpho_blue::vaults(http).await {
+        // A young vault has no price from a week ago; one with no past at all has no rate to show.
+        let Some(base) = v.apy[0].or(v.apy[1]).or(v.apy[2]) else { continue };
+        if !(-1.0..300.0).contains(&base) {
+            continue;
         }
+        rates.extend(crate::ownrates::morpho_row(&v, base));
+        fresh.push(Market {
+            id: format!("vault:{}:{}", v.chain, v.address),
+            kind: "vault".into(),
+            chain_id: v.chain,
+            chain: chain_name(v.chain).into(),
+            protocol: "Morpho".into(),
+            name: v.name,
+            address: Some(v.address),
+            asset_symbol: v.asset_symbol,
+            asset_address: Some(v.asset),
+            curator: v.curator,
+            tvl_usd: v.tvl_usd,
+            apy_base: base,
+            apy_reward: 0.0,
+            apy_1d: v.apy[0],
+            apy_7d: v.apy[1],
+            apy_30d: v.apy[2],
+            listed: true,
+            source: "morpho".into(),
+            updated_at: now(),
+        });
     }
-    if vaults.is_empty() {
-        anyhow::bail!("Morpho listed no vaults");
-    }
-    // Asset prices, one call per asset.
-    let prices: tokio::sync::Mutex<HashMap<String, f64>> = Default::default();
-    let fresh: Vec<Market> = stream::iter(vaults)
-        .map(|(version, chain, address)| {
-            let prices = &prices;
-            async move {
-                let id = format!("{chain}:{address}");
-                // V1 and V2 keep their routes under different API versions.
-                let (detail_v, state_v, apy_v) = if version == "v1" { ("v0", "v0", "v0") } else { ("v0", "v1", "v1") };
-                let detail = get_json(http, &format!("{MORPHO}/{detail_v}/vaults-{version}/{id}")).await.ok()?;
-                let d = &detail["data"];
-                let asset = &d["asset"];
-                let decimals = asset["decimals"].as_i64().unwrap_or(18) as i32;
-                let asset_address = asset["address"].as_str()?.to_string();
-                let state = get_json(http, &format!("{MORPHO}/{state_v}/vaults-{version}/{id}/state")).await.ok()?;
-                let total: f64 = state["data"]["total_assets"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-                let apy = |lb: &'static str| {
-                    let url = format!("{MORPHO}/{apy_v}/vaults-{version}/{id}/apy-averages?lookback={lb}");
-                    async move { get_json(http, &url).await.ok().and_then(|v| v["data"]["apy"].as_f64()).map(|x| x * 100.0) }
-                };
-                let (a1, a7) = futures::join!(apy("one_day"), apy("seven_days"));
-                let price = {
-                    let key = format!("{chain}:{asset_address}");
-                    let cached = prices.lock().await.get(&key).copied();
-                    match cached {
-                        Some(p) => p,
-                        None => {
-                            let p = get_json(http, &format!("{MORPHO}/v0/tokens/{key}/price")).await.ok().and_then(|v| v["data"]["price"].as_f64()).unwrap_or(0.0);
-                            prices.lock().await.insert(key, p);
-                            p
-                        }
-                    }
-                };
-                let tvl = total / 10f64.powi(decimals) * price;
-                let base = a1.or(a7)?;
-                Some(Market {
-                    id: format!("vault:{chain}:{}", address.to_lowercase()),
-                    kind: "vault".into(),
-                    chain_id: chain,
-                    chain: chain_name(chain).into(),
-                    protocol: "Morpho".into(),
-                    name: d["name"].as_str().unwrap_or("Morpho vault").to_string(),
-                    address: Some(address.to_lowercase()),
-                    asset_symbol: asset["symbol"].as_str().unwrap_or("?").to_string(),
-                    asset_address: Some(asset_address.to_lowercase()),
-                    curator: d["curator"].as_str().map(|c| c.to_lowercase()),
-                    tvl_usd: tvl,
-                    apy_base: base,
-                    apy_reward: 0.0,
-                    apy_1d: a1,
-                    apy_7d: a7,
-                    apy_30d: None,
-                    listed: true,
-                    source: "morpho".into(),
-                    updated_at: now(),
-                })
-            }
-        })
-        .buffer_unordered(6)
-        .filter_map(|x| async move { x })
-        .collect()
-        .await;
+    anyhow::ensure!(!fresh.is_empty(), "no Morpho vault could be read");
     let n = fresh.len();
+    crate::ownrates::set_morpho(rates);
     index.replace_source("morpho", fresh).await;
     Ok(n)
 }
@@ -300,10 +245,10 @@ pub async fn aave(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize
     Ok(n)
 }
 
-// ---- Everything else: DefiLlama yields (no contract addresses there) ----
+// ---- Everything else: BTB's own rates (src/ownrates.rs) ----
 
-/// DefiLlama project → (name, kind). Aave V3 and Morpho come from their own sources above.
-fn llama_project(p: &str) -> Option<(&'static str, &'static str)> {
+/// Project → (name, kind). Aave V3 and Morpho have their own jobs above.
+fn rates_project(p: &str) -> Option<(&'static str, &'static str)> {
     Some(match p {
         "compound-v3" => ("Compound V3", "lend"),
         "sparklend" => ("SparkLend", "lend"),
@@ -329,54 +274,48 @@ fn llama_project(p: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn llama_chain_id(c: &str) -> i64 {
-    match c {
-        "Ethereum" => 1, "Base" => 8453, "BSC" => 56, "Arbitrum" => 42161, "OP Mainnet" => 10, "Polygon" => 137,
-        "Avalanche" => 43114, "Unichain" => 130, "Robinhood Chain" => 4663, "Monad" => 143, _ => 0,
+pub async fn rates(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
+    let notes = crate::ownrates::refresh(http).await;
+    let failed: Vec<&String> = notes.iter().filter(|(_, v)| !v["failed"].is_null()).map(|(k, _)| k).collect();
+    if !failed.is_empty() {
+        tracing::warn!(?failed, "rates sources that kept their last answer");
     }
-}
-
-pub async fn llama(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    let rows = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)), Some("data"), |p| {
-        (p["project"].as_str().and_then(llama_project).is_some() && p["exposure"].as_str() == Some("single")).then_some(p)
-    })
-    .await?;
     let mut fresh = Vec::new();
-    for p in rows {
-        let Some((name, kind)) = p["project"].as_str().and_then(llama_project) else { continue };
-        if p["exposure"].as_str() != Some("single") || p["outlier"].as_bool() == Some(true) {
-            continue;
-        }
-        let chain = llama_chain_id(p["chain"].as_str().unwrap_or(""));
+    for p in crate::ownrates::rows(http).await.iter() {
+        let Some((name, kind)) = p["project"].as_str().and_then(rates_project) else { continue };
+        let chain = p["chainId"].as_i64().unwrap_or(0);
         let tvl = p["tvlUsd"].as_f64().unwrap_or(0.0);
-        if chain == 0 || tvl < 100_000.0 {
+        if chain <= 0 || tvl < 100_000.0 {
             continue;
         }
         let symbol = p["symbol"].as_str().unwrap_or("?").to_string();
         let meta = p["poolMeta"].as_str();
         fresh.push(Market {
-            id: format!("{kind}:{chain}:llama:{}", p["pool"].as_str().unwrap_or("")),
+            id: format!("{kind}:{}", p["pool"].as_str().unwrap_or("")),
             kind: kind.into(),
             chain_id: chain,
-            chain: chain_name(chain).into(),
+            chain: crate::portfolio::chain_label(chain),
             protocol: name.into(),
             name: meta.map(|m| format!("{name} {symbol} ({m})")).unwrap_or_else(|| format!("{name} {symbol}")),
-            address: None,
+            address: p["address"].as_str().map(String::from),
             asset_symbol: symbol,
-            asset_address: p["underlyingTokens"].as_array().and_then(|a| a.first()).and_then(|x| x.as_str()).map(|s| s.to_lowercase()),
+            asset_address: p["underlyingTokens"][0].as_str().map(|s| s.to_lowercase()),
             curator: None,
             tvl_usd: tvl,
-            apy_base: p["apyBase"].as_f64().or(p["apy"].as_f64()).unwrap_or(0.0),
+            apy_base: p["apyBase"].as_f64().unwrap_or(0.0),
             apy_reward: p["apyReward"].as_f64().unwrap_or(0.0),
             apy_1d: None,
             apy_7d: None,
             apy_30d: p["apyMean30d"].as_f64(),
             listed: false,
-            source: "llama".into(),
+            source: "btb".into(),
             updated_at: now(),
         });
     }
+    anyhow::ensure!(!fresh.is_empty(), "no rates read");
     let n = fresh.len();
-    index.replace_source("llama", fresh).await;
+    index.replace_source("btb", fresh).await;
+    // Rows the old DefiLlama job left behind.
+    index.replace_source("llama", vec![]).await;
     Ok(n)
 }

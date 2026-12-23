@@ -1,9 +1,9 @@
 //! Borrowing: where a token can be borrowed against (borrow_options), how safe a loan is (loan_health), and Aave V3
 //! borrow and repay ready to sign (build_borrow, build_repay).
 //!
-//! Markets: DefiLlama's lending feed joined with its borrow data (Aave, Compound, Spark, Euler, Fluid, Moonwell, Venus,
-//! Silo, Kamino: max LTV, borrow APY, what is left to borrow), plus every Morpho Blue market from Morpho's API (one
-//! collateral, one loan token, its LLTV). Kept 30 minutes.
+//! Markets: BTB's own reads of the pooled lending markets (src/ownrates.rs: Aave, Compound, Spark, HyperLend, Fluid,
+//! Moonwell, Venus, Kamino, Jupiter Lend: max LTV, borrow APY, what is left to borrow), plus every listed Morpho Blue
+//! market (one collateral, one loan token, its LLTV; src/morpho_blue.rs). Kept 30 minutes.
 
 use crate::lite::token_chain_id;
 use crate::tools::{bad, opt_num, opt_str, Ctx, ToolError};
@@ -15,7 +15,6 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 type Cached = LazyLock<Mutex<Option<(Instant, Arc<Vec<Value>>)>>>;
-static LEND_BORROW: Cached = LazyLock::new(Default::default);
 static MORPHO: Cached = LazyLock::new(Default::default);
 
 async fn cached(c: &Cached, f: impl std::future::Future<Output = Option<Vec<Value>>>) -> Arc<Vec<Value>> {
@@ -30,30 +29,8 @@ async fn cached(c: &Cached, f: impl std::future::Future<Output = Option<Vec<Valu
     v
 }
 
-async fn lend_borrow(http: &reqwest::Client) -> Arc<Vec<Value>> {
-    cached(&LEND_BORROW, async {
-        let v: Value = http.get("https://yields.llama.fi/lendBorrow").timeout(Duration::from_secs(20)).send().await.ok()?.json().await.ok()?;
-        v.as_array().cloned()
-    })
-    .await
-}
-
 async fn morpho_markets(http: &reqwest::Client) -> Arc<Vec<Value>> {
-    cached(&MORPHO, async {
-        let mut out = Vec::new();
-        for skip in [0, 1000] {
-            let q = format!("{{ markets(first: 1000, skip: {skip}, where: {{ supplyAssetsUsd_gte: 100 }}) {{ items {{ marketId listed lltv chain {{ id }} collateralAsset {{ address symbol name }} loanAsset {{ address symbol }} state {{ borrowApy netBorrowApy liquidityAssetsUsd supplyAssetsUsd collateralAssetsUsd }} }} }} }}");
-            let v: Value = http.post("https://api.morpho.org/graphql").json(&json!({ "query": q })).timeout(Duration::from_secs(20)).send().await.ok()?.json().await.ok()?;
-            let items = v["data"]["markets"]["items"].as_array().cloned().unwrap_or_default();
-            let n = items.len();
-            out.extend(items);
-            if n < 1000 {
-                break;
-            }
-        }
-        Some(out)
-    })
-    .await
+    cached(&MORPHO, crate::morpho_blue::markets(http)).await
 }
 
 /// Whether a market's symbol is the token asked for: exact, ETH and BTC families, and a stock's tokenized versions
@@ -68,7 +45,9 @@ fn token_match(sym: &str, addr: Option<&str>, q: &str) -> bool {
         return true;
     }
     match q.as_str() {
-        "eth" => matches!(s.as_str(), "weth" | "eth"),
+        "eth" => s == "weth",
+        // Some vaults hold the coin itself (Fluid): the same loan as its wrapped form.
+        "weth" => s == "eth",
         "btc" => matches!(s.as_str(), "wbtc" | "cbbtc" | "tbtc" | "lbtc" | "btcb" | "btc.b"),
         "usd" | "stable" | "stablecoin" => crate::pools::is_usd_stable(sym),
         _ => q.len() >= 2 && ["x", "on", "b", "c", ".m"].iter().any(|suf| s == format!("{q}{suf}")),
@@ -84,54 +63,36 @@ pub async fn borrow_options(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     };
     let min_liq = opt_num(a, "minAvailableUsd")?.unwrap_or(1_000.0);
     let n = opt_num(a, "limit")?.unwrap_or(15.0).clamp(1.0, 50.0) as usize;
-    let (rows, lb, morpho) = futures::join!(ctx.rates.rows_pub(ctx.http), lend_borrow(ctx.http), morpho_markets(ctx.http));
-    let rows = rows?;
-    let lb: std::collections::HashMap<&str, &Value> = lb.iter().filter_map(|r| Some((r["pool"].as_str()?, r))).collect();
+    let (pooled, morpho) = futures::join!(crate::ownrates::markets(ctx.http), morpho_markets(ctx.http));
     let mut out: Vec<(f64, Value)> = Vec::new();
     let mut thin = 0usize;
-    // Pooled lending markets: a collateral row and a borrow row in the same market (project, chain, poolMeta).
-    let mut groups: std::collections::HashMap<(String, String, String), Vec<(&Value, &Value)>> = std::collections::HashMap::new();
-    for r in rows.iter() {
-        let project = r["project"].as_str().unwrap_or("");
-        if matches!(project, "morpho-blue" | "spark-savings") {
+    // Pooled lending markets: a collateral and a loan token inside the same market.
+    for m in pooled.iter() {
+        let cid = m["chainId"].as_i64().unwrap_or(0);
+        if chain.is_some_and(|c| c != cid) {
             continue;
         }
-        let Some(b) = r["pool"].as_str().and_then(|p| lb.get(p)) else { continue };
-        let chain_name = r["chain"].as_str().unwrap_or("");
-        if chain == Some(-1) && chain_name != "Solana" || chain.is_some_and(|c| c > 0 && token_chain_id(chain_name) != Some(c)) {
-            continue;
-        }
-        groups.entry((project.to_string(), chain_name.to_string(), r["poolMeta"].as_str().unwrap_or("").to_string())).or_default().push((r, b));
-    }
-    for ((project, chain_name, meta), list) in &groups {
-        let addr = |r: &Value| r["underlyingTokens"].get(0).and_then(|x| x.as_str()).map(String::from);
-        let colls: Vec<&(&Value, &Value)> = list.iter().filter(|(r, b)| b["ltv"].as_f64().unwrap_or(0.0) > 0.0 && token_match(r["symbol"].as_str().unwrap_or(""), addr(r).as_deref(), &coll)).collect();
-        if colls.is_empty() {
-            continue;
-        }
-        let borrows: Vec<&(&Value, &Value)> = list.iter().filter(|(r, b)| b["borrowable"].as_bool() == Some(true) && token_match(r["symbol"].as_str().unwrap_or(""), addr(r).as_deref(), &want)).collect();
-        for (cr, cb) in &colls {
-            for (br, bb) in &borrows {
-                if br["pool"] == cr["pool"] {
-                    continue;
-                }
-                let avail = bb["totalSupplyUsd"].as_f64().unwrap_or(0.0) - bb["totalBorrowUsd"].as_f64().unwrap_or(0.0);
-                let ceiling = bb["debtCeilingUsd"].as_f64();
+        let project = m["project"].as_str().unwrap_or("");
+        let assets = || m["assets"].as_array().into_iter().flatten();
+        let fits = |a: &Value, q: &str| token_match(a["symbol"].as_str().unwrap_or(""), a["address"].as_str(), q);
+        for c in assets().filter(|a| a["ltv"].as_f64().unwrap_or(0.0) > 0.0 && fits(a, &coll)) {
+            for b in assets().filter(|a| a["borrowable"].as_bool() == Some(true) && fits(a, &want) && a["address"] != c["address"]) {
+                let avail = b["availableUsd"].as_f64().unwrap_or(0.0);
                 if avail < min_liq {
                     thin += 1;
                     continue;
                 }
-                let base = bb["apyBaseBorrow"].as_f64().unwrap_or(0.0);
-                let reward = bb["apyRewardBorrow"].as_f64().unwrap_or(0.0);
+                let base = b["borrowApy"].as_f64().unwrap_or(0.0);
+                let reward = b["borrowReward"].as_f64().unwrap_or(0.0);
                 out.push((base - reward, json!({
-                    "protocol": crate::rates::project_label(project), "chain": chain_name, "market": if meta.is_empty() { Value::Null } else { json!(meta) },
-                    "collateral": cr["symbol"], "borrow": br["symbol"],
-                    "maxLtvPct": crate::pools::num((cb["ltv"].as_f64().unwrap_or(0.0) * 1000.0).round() / 10.0),
+                    "protocol": crate::rates::project_label(project), "chain": m["chain"], "market": m["market"],
+                    "collateral": c["symbol"], "borrow": b["symbol"],
+                    "maxLtvPct": crate::pools::num((c["ltv"].as_f64().unwrap_or(0.0) * 1000.0).round() / 10.0),
                     "borrowApyPct": crate::pools::num((base * 100.0).round() / 100.0),
                     "borrowRewardApyPct": (reward > 0.0).then(|| crate::pools::num((reward * 100.0).round() / 100.0)),
                     "availableToBorrowUsd": crate::pools::num(avail.round()),
-                    "debtCeilingUsd": ceiling, "collateralSuppliedUsd": cb["totalSupplyUsd"],
-                    "howTo": if project == "aave-v3" { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
+                    "debtCeilingUsd": Value::Null, "collateralSuppliedUsd": c["suppliedUsd"].as_f64().map(|x| crate::pools::num(x.round())),
+                    "howTo": if project == "aave-v3" && m["market"].is_null() { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
                 })));
             }
         }
@@ -487,4 +448,13 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                 "amount": { "type": "string", "description": "Whole units, or \"max\" for all of it (default)." }
             }, "required": ["chain", "wallet", "token"] }, "annotations": write.clone() }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_coin_and_its_wrapped_form_are_one_loan() {
+        assert!(super::token_match("ETH", None, "WETH") && super::token_match("WETH", None, "eth"));
+        assert!(!super::token_match("wstETH", None, "WETH"));
+    }
 }

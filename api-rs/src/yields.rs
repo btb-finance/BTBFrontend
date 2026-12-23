@@ -73,7 +73,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         }
         pa.insert("minLiquidityUsd".into(), json!(min_tvl.min(500_000.0)));
     }
-    let (merkl, own_7d, llama_feed, pendle_res) = futures::join!(
+    let (merkl, own_7d, rates_feed, pendle_res) = futures::join!(
         async {
             if matched_markets.iter().any(|m| m.address.is_some()) {
                 Some(crate::merkl::opportunities(ctx.http).await)
@@ -150,8 +150,8 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "source": m.source,
         })));
     }
-    // Solana lending (Kamino, Jupiter Lend): not in BTB's own index yet, so from DefiLlama's feed.
-    if need_solana_lend && let Some(feed) = &llama_feed {
+    // Solana lending (Kamino, Jupiter Lend): from BTB's own rates feed (ownrates.rs).
+    if need_solana_lend && let Some(feed) = &rates_feed {
         for p in feed.iter() {
             let project = p["project"].as_str().unwrap_or("");
             if !matches!(project, "kamino-lend" | "jupiter-lend") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl {
@@ -170,12 +170,12 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
                 "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
                 "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
                 "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
-                "howToDeposit": format!("On {}'s own app; BTB does not build Solana lending deposits yet.", crate::rates::project_label(project)), "source": "DefiLlama",
+                "howToDeposit": format!("On {}'s own app; BTB does not build Solana lending deposits yet.", crate::rates::project_label(project)), "source": "BTB",
             })));
         }
     }
-    // Yearn vaults (from DefiLlama's feed) and Pendle fixed rates (already fetched in parallel above).
-    if need_yearn && let Some(feed) = &llama_feed {
+    // Yearn vaults (from Yearn's own API) and Pendle fixed rates (already fetched in parallel above).
+    if need_yearn && let Some(feed) = &rates_feed {
         for p in feed.iter() {
             if p["project"].as_str() != Some("yearn-finance") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl || !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
                 continue;
@@ -194,7 +194,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
                 "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
                 "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
                 "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
-                "url": "https://yearn.fi/vaults", "howToDeposit": "On Yearn's own app; BTB does not build Yearn deposits yet.", "source": "DefiLlama",
+                "url": "https://yearn.fi/vaults", "howToDeposit": "On Yearn's own app; BTB does not build Yearn deposits yet.", "source": "BTB",
             })));
         }
     }

@@ -1,10 +1,9 @@
 //! The Discover pool pipeline: builds the pool list the API serves, on a schedule. Convex is read once only to seed a
 //! first start.
 //!
-//! Stage 1: DeFiLlama's DEX pools, with the exact filters of src/lib/defillama.ts getTopPools and
-//! src/lib/pools.ts fromLlama / getEarnPools: known DEX projects, at least $50k TVL, excluded chains, the top 300 by
-//! TVL plus 12 per chain, 3 per Solana/Sui venue and 12 per gauge project; then the 0.5% daily turnover rule, the
-//! version from the project slug, concentrated liquidity only, ranked by 24h volume.
+//! Stage 1: the busiest range pools of every chain (TOP_POOLS), then the deeper per-chain discovery, Solana's DEXes, the
+//! stock tokens' pools, Aero and Metric. At least $50k TVL, the 0.5% daily turnover rule, concentrated liquidity only,
+//! ranked by 24h volume.
 
 use crate::pools::Pool;
 use regex::Regex;
@@ -14,78 +13,8 @@ use std::sync::{LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 const MIN_TVL: f64 = 50_000.0;
-const TOP: usize = 300;
 const MIN_TURNOVER: f64 = 0.005;
-
-fn dex_name(project: &str) -> Option<&'static str> {
-    Some(match project {
-        "uniswap-v3" => "Uniswap",
-        "uniswap-v2" => "Uniswap",
-        "uniswap-v4" => "Uniswap",
-        "aerodrome-v1" => "Aerodrome",
-        "aerodrome-slipstream" => "Aerodrome",
-        "alien-base-v3" => "Alien Base",
-        "blackhole-clmm" => "Blackhole",
-        "blackhole" => "Blackhole",
-        "beets-dex-v3" => "Beets",
-        "velodrome-v2" => "Velodrome",
-        "velodrome-v3" => "Velodrome",
-        "pancakeswap-amm" => "PancakeSwap",
-        "pancakeswap-amm-v3" => "PancakeSwap",
-        "sushiswap" => "SushiSwap",
-        "sushiswap-v3" => "SushiSwap",
-        "curve-dex" => "Curve",
-        "balancer-v2" => "Balancer",
-        "balancer-v3" => "Balancer",
-        "camelot-v2" => "Camelot",
-        "camelot-v3" => "Camelot",
-        "fluid-dex" => "Fluid",
-        "project-x" => "Project X",
-        "nest-amm" => "Nest",
-        "nest-cl" => "Nest",
-        "hybra-v4" => "Hybra",
-        "hyperswap-v2" => "HyperSwap",
-        "hyperswap-v3" => "HyperSwap",
-        "ultrasolid-v2" => "Ultrasolid",
-        "ultrasolid-v3" => "Ultrasolid",
-        "hypertrade-v2" => "Hypertrade",
-        "hypertrade-v3" => "Hypertrade",
-        "upheaval-v2" => "Upheaval Finance",
-        "upheaval-v3" => "Upheaval Finance",
-        "hyperlynx-v2" => "HyperLynx",
-        "hyperlynx-v3" => "HyperLynx",
-        "brownfi-v2" => "BrownFi",
-        "brownfi-v3" => "BrownFi",
-        "gliquid" => "Gliquid",
-        "noxa-dex-v2" => "NOXA",
-        "noxa-dex-v3" => "NOXA",
-        "spinup-dex" => "SpinUp",
-        "hx-finance" => "HX Finance",
-        "hyperbrick" => "HyperBrick",
-        "wombat-exchange" => "Wombat Exchange",
-        "skate-amm" => "Skate AMM",
-        "woofi-swap" => "WOOFi",
-        "joe-v2.2" => "Trader Joe",
-        "kyberswap-fairflow" => "KyberSwap",
-        "pharaoh-v3" => "Pharaoh",
-        "quickswap-dex" => "QuickSwap",
-        "ramses-cl-v2" => "Ramses",
-        "sparkdex-v3.1" => "SparkDEX",
-        "sparkdex-v4" => "SparkDEX",
-        "raydium-amm" => "Raydium",
-        "orca-dex" => "Orca",
-        "bluefin-spot" => "Bluefin",
-        "cetus-clmm" => "Cetus",
-        "turbos" => "Turbos",
-        "flowx-v2" => "FlowX",
-        "flowx-v3" => "FlowX",
-        "full-sail" => "Full Sail",
-        _ => return None,
-    })
-}
-
-const EXCLUDED_CHAINS: &[&str] = &["Hemi", "Gnosis", "xDai", "Fraxtal", "Flare", "Celo", "Sonic", "Bob", "BOB", "Ink"];
-const GAUGE_PROJECTS: &[&str] = &["aerodrome-v1", "aerodrome-slipstream", "velodrome-v2", "velodrome-v3", "ramses-cl-v2", "pharaoh-v3", "blackhole-clmm"];
+const MAX_TVL: f64 = 5e9;
 
 fn normalize_chain(name: &str) -> String {
     match name.trim().to_lowercase().as_str() {
@@ -97,20 +26,6 @@ fn normalize_chain(name: &str) -> String {
         "hyperliquid l1" => "HyperEVM".into(),
         _ => name.to_string(),
     }
-}
-
-fn fee_tier_pct(meta: Option<&str>) -> Option<f64> {
-    static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)\s*%").unwrap());
-    let re = &*RE;
-    let last = re.captures_iter(meta?).last()?;
-    last[1].parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)
-}
-
-fn version_of(project: &str) -> Option<&'static str> {
-    static V4: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|-)v4(?:$|\.)").unwrap());
-    static V3: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|-)v3(?:$|\.)").unwrap());
-    static V2: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|-)v2(?:$|\.)").unwrap());
-    if V4.is_match(project) { Some("V4") } else if V3.is_match(project) { Some("V3") } else if V2.is_match(project) { Some("V2") } else { None }
 }
 
 /// src/lib/pools.ts isConcentratedPool.
@@ -132,69 +47,6 @@ fn concentrated(p: &Pool) -> bool {
     YES.is_match(&p.project)
 }
 
-/// One DeFiLlama row as src/lib/pools.ts fromLlama shapes it, as the full EarnPool JSON the website reads.
-fn from_llama(r: &Value) -> Option<Value> {
-    if r["outlier"].as_bool() == Some(true) {
-        return None;
-    }
-    let project = r["project"].as_str()?.to_string();
-    let dex = dex_name(&project)?;
-    let chain_raw = r["chain"].as_str().unwrap_or("");
-    let tvl = r["tvlUsd"].as_f64().unwrap_or(0.0);
-    let fee_pct = fee_tier_pct(r["poolMeta"].as_str());
-    let volume = r["volumeUsd1d"].as_f64();
-    let apy_reward = r["apyReward"].as_f64().unwrap_or(0.0);
-    let apy_base_raw = r["apyBase"].as_f64().unwrap_or(0.0);
-    let fees = match (volume, fee_pct) { (Some(v), Some(f)) => Some(v * f / 100.0), _ => None };
-    let stake_or_fees = matches!(project.as_str(), "aerodrome-v1" | "aerodrome-slipstream" | "velodrome-v2" | "velodrome-v3");
-    let gauge_only = matches!(project.as_str(), "ramses-cl-v2" | "pharaoh-v3" | "blackhole-clmm");
-    let computed = fees.filter(|_| tvl > 0.0).map(|f| f * 365.0 / tvl * 100.0);
-    let apy_base = computed.unwrap_or(apy_base_raw);
-    let apy = if stake_or_fees { apy_base.max(apy_reward) } else if gauge_only { apy_reward } else { computed.map(|c| c + apy_reward).unwrap_or(r["apy"].as_f64().unwrap_or(0.0)) };
-    let clmm = matches!(project.as_str(), "aerodrome-slipstream" | "velodrome-v3" | "ramses-cl-v2" | "pharaoh-v3" | "blackhole-clmm");
-    let hyper = chain_raw == "Hyperliquid L1";
-    let yield_mode = if stake_or_fees { "stake-or-fees" } else if gauge_only { "staked-rewards" } else { "combined" };
-    let reward_tokens: Option<Vec<String>> = r["rewardTokens"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect());
-    let reward_symbols: Option<Vec<String>> = reward_tokens.as_ref().map(|ts| ts.iter().map(|a| {
-        match a.to_lowercase().as_str() {
-            "0x940181a94a35a4569e4529a3cdfb74e38fd98631" => "AERO".into(),
-            "0x9560e827af36c94d2ac33a39bce1fe78631088db" => "VELO".into(),
-            "0x555570a286f15ebdfe42b66ede2f724aa1ab5555" => "RAM".into(),
-            "0x13a466998ce03db73abc2d4df3bbd845ed1f28e7" => "PHAR".into(),
-            "0xcd94a87696fac69edae3a70fe5725307ae1c43f6" => "BLACK".into(),
-            _ if project.starts_with("velodrome-") => "VELO".into(),
-            _ => format!("{}…{}", &a[..6.min(a.len())], &a[a.len().saturating_sub(4)..]),
-        }
-    }).collect());
-    let mut o = Map::new();
-    o.insert("id".into(), json!(r["pool"].as_str()?));
-    o.insert("project".into(), json!(project));
-    o.insert("dex".into(), json!(dex));
-    if let Some(v) = version_of(&project) { o.insert("version".into(), json!(v)); }
-    o.insert("chain".into(), json!(if hyper { "HyperEVM".to_string() } else { normalize_chain(chain_raw) }));
-    if hyper { o.insert("chainId".into(), json!(999)); }
-    o.insert("pair".into(), json!(r["symbol"].as_str().unwrap_or("")));
-    if let Some(f) = fee_pct { o.insert("feeTier".into(), json!((f * 10_000.0).round())); }
-    o.insert("tvlUsd".into(), json!(tvl));
-    o.insert("apy".into(), json!(apy));
-    o.insert("apyBase".into(), json!(apy_base));
-    o.insert("apyReward".into(), json!(apy_reward));
-    if let Some(t) = &reward_tokens { o.insert("rewardTokens".into(), json!(t)); }
-    if let Some(t) = reward_symbols { o.insert("rewardTokenSymbols".into(), json!(t)); }
-    o.insert("requiresStaking".into(), json!(apy_reward > 0.0 && if stake_or_fees { apy_reward >= apy_base_raw } else { gauge_only }));
-    o.insert("yieldMode".into(), json!(yield_mode));
-    o.insert("liquidityModel".into(), json!(if clmm { "CLMM" } else { "AMM" }));
-    if let Some(m) = r["poolMeta"].as_str() { o.insert("poolMeta".into(), json!(m)); }
-    if yield_mode == "combined" { if let Some(c) = r["apyPct1D"].as_f64() { o.insert("apyChange1d".into(), json!(c)); } }
-    if let Some(v) = volume { o.insert("volume24hUsd".into(), json!(v)); }
-    if let Some(f) = fees { o.insert("fees24hUsd".into(), json!(f)); }
-    o.insert("stablecoin".into(), json!(r["stablecoin"].as_bool().unwrap_or(false)));
-    o.insert("ilRisk".into(), json!(r["ilRisk"].as_str().unwrap_or("yes")));
-    if let Some(u) = r["underlyingTokens"].as_array() { o.insert("underlyingTokens".into(), json!(u)); }
-    o.insert("source".into(), json!("defillama"));
-    Some(Value::Object(o))
-}
-
 fn pool_of(v: &Value) -> Option<Pool> {
     serde_json::from_value(v.clone()).ok()
 }
@@ -202,50 +54,84 @@ fn f(v: &Value, k: &str) -> f64 {
     v[k].as_f64().unwrap_or(0.0)
 }
 
-/// Stage 1: DeFiLlama DEX pools, selected and filtered exactly as the TypeScript pipeline does.
-pub async fn llama_dex_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
-    let rows = crate::bigjson::fetch(http.get("https://yields.llama.fi/pools").timeout(Duration::from_mins(1)), Some("data"), |r| {
-        (r["project"].as_str().and_then(dex_name).is_some() && r["tvlUsd"].as_f64().unwrap_or(0.0) >= MIN_TVL && !EXCLUDED_CHAINS.contains(&r["chain"].as_str().unwrap_or(""))).then_some(r)
-    })
-    .await?;
-    let mut ranked: Vec<&Value> = rows.iter().collect();
-    ranked.sort_by(|a, b| b["tvlUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["tvlUsd"].as_f64().unwrap_or(0.0)));
-    let id = |r: &Value| r["pool"].as_str().unwrap_or("").to_string();
-    let mut selected: Vec<&Value> = ranked.iter().take(TOP).copied().collect();
-    let mut ids: HashSet<String> = selected.iter().map(|r| id(r)).collect();
-    // At least 12 per chain, 3 per Solana/Sui venue, 12 per gauge project.
-    fill(&ranked, |r| r["chain"].as_str().map(String::from), 12, &mut selected, &mut ids);
-    fill(&ranked, |r| { let c = r["chain"].as_str()?; (c == "Solana" || c == "Sui").then(|| format!("{c}:{}", r["project"].as_str().unwrap_or(""))) }, 3, &mut selected, &mut ids);
-    fill(&ranked, |r| r["project"].as_str().filter(|p| GAUGE_PROJECTS.contains(p)).map(String::from), 12, &mut selected, &mut ids);
-    Ok(selected
-        .iter()
-        .filter_map(|r| from_llama(r))
-        .filter(|p| match p["volume24hUsd"].as_f64() {
-            // Pools nobody trades: under 0.5% of TVL a day; no volume figure is kept only when it pays gauge rewards.
-            Some(v) => v / f(p, "tvlUsd").max(1.0) >= MIN_TURNOVER,
-            None => f(p, "apyReward") > 0.0,
-        })
-        .collect())
+/// Stage 1: the busiest pools of each chain that has no per-chain discovery of its own, and the top of the three big
+/// ones, whose native coin V4 pools the discovery misses. (chain id, GeckoTerminal network, chain name, pages of 20).
+const TOP_POOLS: &[(i64, &str, &str, u32)] = &[
+    (1, "eth", "Ethereum", 3), (8453, "base", "Base", 3), (56, "bsc", "BNB Chain", 3), (42161, "arbitrum", "Arbitrum", 3), (10, "optimism", "Optimism", 3),
+    (43114, "avax", "Avalanche", 3), (137, "polygon_pos", "Polygon", 3), (130, "unichain", "Unichain", 3), (196, "x-layer", "Xlayer", 3),
+    (999, "hyperevm", "HyperEVM", 3), (143, "monad", "Monad", 3),
+];
+
+const NATIVE: &str = "0x0000000000000000000000000000000000000000";
+
+/// GeckoTerminal's DEX ids on their way to (label, project, dex id in the discovery's spelling). None: not a venue with
+/// price ranges, or one BTB does not know.
+fn range_dex(id: &str, network: &str) -> Option<(String, String, String)> {
+    let plain = id.replace('_', "-");
+    let net = network.replace('_', "-");
+    let short = plain.trim_suffix(net.as_str()).trim_suffix("avalanche").trim_suffix("polygon").trim_suffix("bsc").trim_suffix("ethereum").trim_matches('-');
+    let (label, project) = match short {
+        "uniswap-v3" => ("Uniswap", "uniswap-v3"), "uniswap-v4" => ("Uniswap", "uniswap-v4"),
+        "pancakeswap-v3" => ("PancakeSwap", "pancakeswap-amm-v3"), "sushiswap-v3" => ("SushiSwap", "sushiswap-v3"),
+        "pharaoh-exchange-v3" => ("Pharaoh", "pharaoh-v3"), "blackhole-v3" => ("Blackhole", "blackhole-clmm"),
+        "ramses-v3" => ("Ramses", "ramses-cl-v2"), "camelot-v3" => ("Camelot", "camelot-v3"), "quickswap-v3" => ("QuickSwap", "quickswap-v3"),
+        "hyperswap-v3" => ("HyperSwap", "hyperswap-v3"), "nest" => ("Nest", "nest-cl"), "project-x" => ("Project X", "project-x-v3"),
+        "kittenswap-algebra" => ("Kittenswap", "kittenswap-v3"), "velodrome-finance-slipstream" => ("Velodrome", "velodrome-v3"),
+        _ => return None,
+    };
+    Some((label.into(), project.into(), short.replace('-', "_")))
 }
 
-/// Adds rows from `ranked` (largest first) until every key has at least `min` selected rows.
-fn fill<'a>(ranked: &[&'a Value], key: impl Fn(&Value) -> Option<String>, min: usize, selected: &mut Vec<&'a Value>, ids: &mut HashSet<String>) {
-    let id = |r: &Value| r["pool"].as_str().unwrap_or("").to_string();
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for r in selected.iter() {
-        if let Some(k) = key(r) {
-            *counts.entry(k).or_default() += 1;
+/// The top pools of every chain in TOP_POOLS, with fees and symbols read on chain like any discovered pool.
+pub async fn top_pools(http: &reqwest::Client, notes: &mut Map<String, Value>) -> Vec<Value> {
+    let mut out = Vec::new();
+    for (chain_id, network, chain, pages) in TOP_POOLS {
+        let mut raw = Vec::new();
+        let mut brands = HashMap::new();
+        let mut seen = HashSet::new();
+        // The busiest pools, then on the chains with big native coin V4 pools those that hold the coin itself.
+        let native = if matches!(chain_id, 1 | 56 | 130 | 8453 | 42161) { 2 } else { 0 };
+        let lists = (1..=*pages).map(|p| (p, "pools".to_string())).chain((1..=native).map(|p| (p, format!("tokens/{NATIVE}/pools"))));
+        for (page, list) in lists {
+            for (mut r, _) in gecko_pools(http, &format!("networks/{network}/{list}?page={page}&sort=h24_volume_usd_desc"), "").await {
+                if !seen.insert(r.id.clone()) { continue }
+                let Some((label, project, dex_id)) = range_dex(&r.dex_id, network) else { continue };
+                r.dex_name = label.clone();
+                r.dex_id = dex_id.clone();
+                brands.insert(dex_id, (label, project));
+                raw.push(r);
+            }
+        }
+        let n = raw.len();
+        let rows = finish_rows(http, *chain_id, chain, raw, &brands).await;
+        tracing::info!(chain, found = n, kept = rows.len(), "top pools");
+        notes.insert(format!("top {chain}"), json!(format!("{} of {n}", rows.len())));
+        out.extend(rows);
+    }
+    out.extend(sui_pools(http).await);
+    out
+}
+
+/// Sui's range pools (Cetus, Bluefin, Turbos). Sui is not an EVM chain, so the row is built from the listing alone.
+async fn sui_pools(http: &reqwest::Client) -> Vec<Value> {
+    let mut out = Vec::new();
+    for page in 1..=3 {
+        for (r, name) in gecko_pools(http, &format!("networks/sui-network/pools?page={page}&sort=h24_volume_usd_desc"), "").await {
+            let (dex, project) = match r.dex_id.as_str() { "cetus" => ("Cetus", "cetus-clmm"), "bluefin" => ("Bluefin", "bluefin-spot"), "turbos-finance" => ("Turbos", "turbos"), _ => continue };
+            let (Some(fee), true) = (r.fee_pct, r.tvl >= MIN_TVL && r.txns >= MIN_TXNS_24H && r.volume / r.tvl >= MIN_TURNOVER) else { continue };
+            let Some((a, b)) = name.split_once(" / ") else { continue };
+            let (a, b) = (a.trim(), b.split_whitespace().next().unwrap_or("?"));
+            let fees = r.volume * fee / 100.0;
+            let apy = fees * 365.0 / r.tvl * 100.0;
+            let stable = stable_pair(a, b);
+            out.push(json!({
+                "id": r.id, "project": project, "dex": dex, "chain": "Sui", "pair": format!("{a}-{b}"), "feeTier": (fee * 10_000.0).round(), "tvlUsd": r.tvl,
+                "apy": apy, "apyBase": apy, "apyReward": 0, "volume24hUsd": r.volume, "fees24hUsd": fees, "liquidityModel": "CLMM",
+                "stablecoin": stable, "ilRisk": if stable { "no" } else { "yes" }, "underlyingTokens": r.tokens, "source": "geckoterminal",
+            }));
         }
     }
-    for r in ranked.iter() {
-        let Some(k) = key(r) else { continue };
-        if ids.contains(&id(r)) || counts.get(&k).copied().unwrap_or(0) >= min {
-            continue;
-        }
-        selected.push(r);
-        ids.insert(id(r));
-        *counts.entry(k).or_default() += 1;
-    }
+    out
 }
 
 // ---- shared on-chain helpers ----
@@ -257,16 +143,16 @@ const MAX_PLAUSIBLE_FEE: u64 = 100_000;
 fn stable_pair(a: &str, b: &str) -> bool {
     STABLES.contains(&a.to_uppercase().as_str()) && STABLES.contains(&b.to_uppercase().as_str())
 }
-fn word_u(b: &[u8], i: usize) -> u64 {
+pub(crate) fn word_u(b: &[u8], i: usize) -> u64 {
     b.get(i * 32 + 24..i * 32 + 32).map(|x| u64::from_be_bytes(x.try_into().unwrap())).unwrap_or(0)
 }
-fn hexb(s: &str) -> Vec<u8> {
+pub(crate) fn hexb(s: &str) -> Vec<u8> {
     crate::launchpads::unhex(s)
 }
-fn sel(sig: &str) -> Vec<u8> {
+pub(crate) fn sel(sig: &str) -> Vec<u8> {
     hexb(&crate::launchpads::selector(sig))
 }
-fn is_addr(s: &str) -> bool {
+pub(crate) fn is_addr(s: &str) -> bool {
     s.len() == 42 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 fn is_id64(s: &str) -> bool {
@@ -280,12 +166,20 @@ fn state_view(chain: i64) -> Option<&'static str> {
         8453 => "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71",
         4663 => "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b",
         5042 => "0xF3334192D15450CdD385c8B70e03f9A6bD9E673b",
+        // docs.uniswap.org/contracts/v4/deployments, read 2026-12-23.
+        10 => "0xc18a3169788f4f75a170290584eca6395c75ecdb",
+        130 => "0x86e8631a016f9068c3f085faf484ee3f5fdee8f2",
+        137 => "0x5ea1bd7974c8a611cbab0bdcafcb1d9cc9b3ba5a",
+        143 => "0x77395f3b2e73ae90843717371294fa97cc419d64",
+        196 | 42161 => "0x76fd297e2d437cd7f76d50f01afe6160f86e9990",
+        999 => "0x1656326235cb9E34Cb58CaDe53AE30789AB32A1A",
+        43114 => "0xc3c9e198c735a4b97e3e683f391ccbdd60b69286",
         _ => return None,
     })
 }
 
 /// ERC-20 symbols in one Multicall3 round (string or bytes32 answers).
-async fn symbols(http: &reqwest::Client, chain: i64, addrs: &[String]) -> HashMap<String, String> {
+pub(crate) async fn symbols(http: &reqwest::Client, chain: i64, addrs: &[String]) -> HashMap<String, String> {
     let calls: Vec<(String, Vec<u8>)> = addrs.iter().map(|a| (a.clone(), sel("symbol()"))).collect();
     let res = crate::positions::mc(http, chain, &calls).await;
     let mut out = HashMap::new();
@@ -558,7 +452,9 @@ pub async fn finish_rows_with(http: &reqwest::Client, chain_id: i64, chain_name:
     }
     let priced: Vec<&Raw> = live.iter().filter(|r| fee_of.contains_key(&r.id.to_lowercase())).collect();
     let addrs: Vec<String> = priced.iter().flat_map(|r| r.tokens.iter().take(2).map(|a| a.to_lowercase())).filter(|a| is_addr(a)).collect::<HashSet<_>>().into_iter().collect();
-    let sym = symbols(http, chain_id, &addrs).await;
+    let mut sym = symbols(http, chain_id, &addrs).await;
+    // A V4 pool can hold the chain's own coin, which has no contract to ask.
+    sym.insert(NATIVE.into(), native_symbol(chain_id).into());
     priced.iter().filter_map(|r| {
         let fee = fee_of[&r.id.to_lowercase()];
         let (a, b) = (&r.tokens[0], &r.tokens[1]);
@@ -603,6 +499,10 @@ async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
 /// One Solana pool row in the same shape as the EVM rows. `fees` is the DEX's own 24h fee figure when it has one
 /// (dynamic fees included); otherwise volume times the fee tier. Add-liquidity is EVM only for now.
 #[allow(clippy::too_many_arguments)]
+fn native_symbol(chain: i64) -> &'static str {
+    match chain { 56 => "BNB", 137 => "POL", 43114 => "AVAX", 999 => "HYPE", 143 => "MON", 196 => "OKB", 5000 => "MNT", 5042 => "USDC", _ => "ETH" }
+}
+
 fn solana_row(id: &str, project: &str, dex: &str, model: &str, mints: [&str; 2], syms: [&str; 2], logos: [Option<&str>; 2], fee_tier: f64, tvl: f64, volume: f64, fees: Option<f64>, reward_apr: f64) -> Option<Value> {
     if !is_b58(id) || tvl < MIN_TVL || volume / tvl.max(1.0) < MIN_TURNOVER || fee_tier <= 0.0 {
         return None;
@@ -750,13 +650,19 @@ async fn gecko(http: &reqwest::Client, path: &str) -> Option<Value> {
 
 /// One page (20) of a DEX's top pools by 24h volume, shaped like DexPoolRow (name kept for Aero symbols).
 async fn gecko_dex_pools(http: &reqwest::Client, network: &str, dex_id: &str, page: u32) -> Vec<(Raw, String)> {
-    let Some(v) = gecko(http, &format!("networks/{network}/dexes/{dex_id}/pools?page={page}&sort=h24_volume_usd_desc")).await else { return vec![] };
+    gecko_pools(http, &format!("networks/{network}/dexes/{dex_id}/pools?page={page}&sort=h24_volume_usd_desc"), dex_id).await
+}
+
+/// A GeckoTerminal pool listing as rows, with each pool's shown name.
+async fn gecko_pools(http: &reqwest::Client, path: &str, dex_id: &str) -> Vec<(Raw, String)> {
+    let Some(v) = gecko(http, path).await else { return vec![] };
     static FEE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\d.]+)%\s*$").unwrap());
     let fee_re = &*FEE;
     v["data"].as_array().into_iter().flatten().filter_map(|row| {
         let a = &row["attributes"];
         let address = a["address"].as_str()?.to_lowercase();
-        let tok = |k: &str| row["relationships"][k]["data"]["id"].as_str().and_then(|x| x.split('_').last()).map(str::to_lowercase);
+        // "network_0xaddress"; a Sui coin's own name can hold an underscore, so the cut is at the address.
+        let tok = |k: &str| row["relationships"][k]["data"]["id"].as_str().map(|x| x.find("_0x").map_or_else(|| x.split('_').next_back().unwrap_or(x), |i| &x[i + 1..]).to_lowercase());
         let (base, quote) = (tok("base_token")?, tok("quote_token")?);
         let name = a["name"].as_str().unwrap_or("").to_string();
         let tx = &a["transactions"]["h24"];
@@ -779,7 +685,7 @@ fn gecko_network(chain_id: i64) -> Option<&'static str> {
     Some(match chain_id {
         1 => "eth", 56 => "bsc", 137 => "polygon_pos", 42161 => "arbitrum", 10 => "optimism", 8453 => "base", 43114 => "avax",
         59144 => "linea", 80094 => "berachain", 2020 => "ronin", 130 => "unichain", 999 => "hyperevm", 9745 => "plasma",
-        42793 => "etherlink", 143 => "monad", 4326 => "megaeth", 4663 => "robinhood", 5042 => "arc", 57073 => "ink",
+        42793 => "etherlink", 143 => "monad", 4326 => "megaeth", 4663 => "robinhood", 5042 => "arc", 57073 => "ink", 196 => "x-layer",
         _ => return None,
     })
 }
@@ -977,10 +883,10 @@ async fn llama_coins(http: &reqwest::Client, keys: &[String]) -> HashMap<String,
     out
 }
 
-fn u256_f(b: &[u8], i: usize) -> f64 {
+pub(crate) fn u256_f(b: &[u8], i: usize) -> f64 {
     b.get(i * 32..i * 32 + 32).map(|w| w.iter().fold(0f64, |a, x| a * 256.0 + *x as f64)).unwrap_or(0.0)
 }
-fn word_addr(b: &[u8], i: usize) -> String {
+pub(crate) fn word_addr(b: &[u8], i: usize) -> String {
     b.get(i * 32 + 12..i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>())).unwrap_or_default()
 }
 
@@ -1352,19 +1258,16 @@ fn is_concentrated(p: &Value) -> bool {
 }
 
 /// Builds the pool list from the stages ported so far, in the order convex/discoverRefresh.ts runs them: the base
-/// list (DeFiLlama, Robinhood, per-chain discovery), carried-forward pools, then extra DEXes per chain, Aero, Metric.
+/// list (top pools per chain, Robinhood, per-chain discovery), carried-forward pools, then extra DEXes per chain, Aero, Metric.
 pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) {
-    let (llama, robin) = futures::join!(llama_dex_pools(http), robinhood_pools(http));
     let mut notes = Map::new();
+    let (top, robin) = futures::join!(top_pools(http, &mut notes), robinhood_pools(http));
     let mut pools: Vec<Value> = Vec::new();
     match robin {
         Ok(r) => { notes.insert("robinhood".into(), json!(r.len())); pools.extend(r); }
         Err(e) => { notes.insert("robinhood".into(), json!(format!("failed: {e}"))); }
     }
-    match llama {
-        Ok(l) => { notes.insert("defillama".into(), json!(l.len())); pools.extend(l); }
-        Err(e) => { notes.insert("defillama".into(), json!(format!("failed: {e}"))); }
-    }
+    pools.extend(top);
     for (chain_id, network, chain) in DISCOVERY_CHAINS {
         let found = discover_chain(http, *chain_id, network, chain, 400).await;
         notes.insert(format!("discovery {chain}"), json!(found.len()));
@@ -1415,13 +1318,14 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     }
     let prev = prev.unwrap_or_else(|| convex_now.clone());
     let base: HashSet<String> = pools.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
-    let carried: Vec<Value> = prev.into_iter().filter(|p| (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).collect();
+    // Rows of the old DefiLlama stage (no pool address) go: the same pools come under their address now.
+    let carried: Vec<Value> = prev.into_iter().filter(|p| p["source"] != "defillama" && (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).collect();
     notes.insert("carried".into(), json!(carried.len()));
     let now = chrono::Utc::now().timestamp();
     stamp(&mut pools, now);
     let carried = refresh_carried(http, carried, now, &mut notes).await;
     pools.extend(carried);
-    // With the DEXes' own Solana pools in hand, DeFiLlama's Solana rows (no pool address, no fee tier) go.
+    // With the DEXes' own Solana pools in hand, any Solana row without a pool address goes.
     if solana_ok {
         pools.retain(|p| p["chain"] != "Solana" || is_b58(p["id"].as_str().unwrap_or("")));
     }
@@ -1484,6 +1388,8 @@ async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value
     pools.reverse();
     notes.insert("duplicatesRemoved".into(), json!(n0 - pools.len()));
     let before = pools.len();
+    // No pool is this big: a broken price made one Ethereum pool read as 4.7e31 dollars.
+    pools.retain(|p| (0.0..MAX_TVL).contains(&f(p, "tvlUsd")));
     let mut pools = drop_unbacked(http, pools).await;
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
     apply_range_yields(&mut pools, &prev_for_fields(convex_now));
@@ -1596,6 +1502,10 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
                     continue;
                 }
                 let p = &mut rows[i];
+                // A size that jumped has to pass the backing check again.
+                if tvl > 5.0 * f(p, "tvlUsd") && let Some(o) = p.as_object_mut() {
+                    o.remove("tvlChecked");
+                }
                 p["tvlUsd"] = json!(tvl);
                 p["volume24hUsd"] = json!(vol);
                 if let Some(fee) = p["feeTier"].as_f64().filter(|f| *f > 0.0) {
@@ -1840,5 +1750,39 @@ mod solana_test {
         let mut apy: Vec<f64> = rows.iter().filter_map(|p| p["apy"].as_f64()).collect();
         apy.sort_by(f64::total_cmp);
         println!("apy median {:.1} p90 {:.1} max {:.1}", apy[apy.len() / 2], apy[apy.len() * 9 / 10], apy[apy.len() - 1]);
+    }
+}
+
+#[cfg(test)]
+mod top_test {
+    use super::*;
+
+    #[test]
+    fn dex_ids_become_projects() {
+        for (id, net, want) in [
+            ("uniswap-v3-x-layer", "x-layer", "uniswap-v3"), ("uniswap_v3_polygon_pos", "polygon_pos", "uniswap-v3"), ("uniswap-v4-polygon", "polygon_pos", "uniswap-v4"),
+            ("uniswap-v3-avalanche", "avax", "uniswap-v3"), ("pharaoh-exchange-v3", "avax", "pharaoh-v3"), ("ramses-v3-hyperevm", "hyperevm", "ramses-cl-v2"),
+            ("uniswap_v3", "eth", "uniswap-v3"), ("uniswap-v4-ethereum", "eth", "uniswap-v4"), ("pancakeswap-v3-bsc", "bsc", "pancakeswap-amm-v3"),
+        ] {
+            assert_eq!(range_dex(id, net).map(|x| x.1).as_deref(), Some(want), "{id}");
+        }
+        assert!(range_dex("curve_arbitrum", "arbitrum").is_none());
+        assert!(range_dex("pharaoh-dlmm", "avax").is_none());
+    }
+
+    /// Live: the top pools stage. TOP_OUT keeps the rows. cargo test top_pools_live -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn top_pools_live() {
+        let _ = tracing_subscriber::fmt().with_env_filter("btb_api::poolsync=info").try_init();
+        let http = reqwest::Client::new();
+        crate::rpcpool::refresh(&http).await;
+        crate::rpcpool::rank(&http).await;
+        let mut notes = Map::new();
+        let rows = top_pools(&http, &mut notes).await;
+        println!("{}\n{} rows", serde_json::to_string_pretty(&notes).unwrap(), rows.len());
+        if let Ok(p) = std::env::var("TOP_OUT") {
+            std::fs::write(p, serde_json::to_vec(&rows).unwrap()).unwrap();
+        }
     }
 }

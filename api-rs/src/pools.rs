@@ -51,7 +51,7 @@ pub struct Pool {
     pub merkl: Option<Merkl>,
     pub apy_change_1d: Option<f64>,
     pub liquidity_model: Option<String>,
-    /// Where the row came from: defillama, dexscreener (per-chain discovery), metric, ...
+    /// Where the row came from: dexscreener (per-chain discovery), metric, ...
     pub source: Option<String>,
     /// Logos of the two tokens (None where unknown) and of the DEX, when the sync found them.
     pub token_logos: Option<Vec<Option<String>>>,

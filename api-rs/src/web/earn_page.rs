@@ -378,7 +378,7 @@ mod tests {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert!(row(&aave, false).contains("Connect wallet to deposit") && !row(&aave, false).contains("data-q"));
-        let fluid = json!({ "kind": "lend", "protocol": "Fluid", "source": "llama", "name": "Fluid USDC", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9, "baseApyPct": 4.9, "rewardApyPct": 2.0, "steady": false });
+        let fluid = json!({ "kind": "lend", "protocol": "Fluid", "source": "btb", "name": "Fluid USDC", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9, "baseApyPct": 4.9, "rewardApyPct": 2.0, "steady": false });
         let h = row(&fluid, true);
         assert!(!h.contains("Deposit USDC") && h.contains("rate moved lately") && h.contains("rewards"));
         let vault = json!({ "kind": "vault", "protocol": "Morpho", "chain": "Base", "chainId": 8453, "token": "USDC", "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", "totalApyPct": 5.0, "baseApyPct": 5.0 });

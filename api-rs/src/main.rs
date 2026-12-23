@@ -64,6 +64,8 @@ mod pools;
 mod preview;
 mod rangesim;
 mod rangeyield;
+mod morpho_blue;
+mod ownrates;
 mod rates;
 mod registry;
 mod registry_tools;
@@ -360,7 +362,7 @@ async fn run() {
         let (i, h) = (app.index.clone(), http.clone());
         indexers::every("morpho", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::morpho(&i, &h).await } });
         let (i, h) = (app.index.clone(), http.clone());
-        indexers::every("llama", Duration::from_hours(1), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::llama(&i, &h).await } });
+        indexers::every("rates", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::rates(&i, &h).await } });
         // The Discover pool pipeline (src/poolsync.rs): built hourly.
         let (h, cv) = (http.clone(), app.convex.clone());
         indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
