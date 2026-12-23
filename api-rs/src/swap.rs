@@ -322,6 +322,90 @@ async fn with_tradeable(http: &reqwest::Client, chain_id: i64, tokens: Vec<Value
     .await
 }
 
+/// LI.FI's answer for one symbol or address on a chain, unless it is flagged.
+async fn lifi_lookup(http: &reqwest::Client, chain_id: i64, q: &str) -> Option<Value> {
+    let r = http.get(format!("https://li.quest/v1/token?chain={chain_id}&token={}", urlencode(q))).timeout(Duration::from_secs(5)).send().await.ok()?;
+    let t: Value = r.error_for_status().ok()?.json().await.ok()?;
+    let a = t["address"].as_str().unwrap_or("");
+    if a.is_empty() || t["verificationStatus"].as_str() == Some("flagged") || a.trim_prefix("0x").chars().all(|c| c == '0') {
+        return None;
+    }
+    let mut m = Map::new();
+    m.insert("address".into(), json!(a.to_lowercase()));
+    for k in ["symbol", "name", "decimals"] {
+        if !t[k].is_null() {
+            m.insert(k.into(), t[k].clone());
+        }
+    }
+    let p: f64 = t["priceUSD"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0.0);
+    if p != 0.0 && p.is_finite() {
+        m.insert("priceUsd".into(), json!(p));
+    }
+    if t["verificationStatus"].as_str() == Some("verified") {
+        m.insert("verified".into(), json!(true));
+    }
+    m.insert("source".into(), json!("lifi"));
+    Some(Value::Object(m))
+}
+
+/// The token with this symbol that the catalog misses, when its deepest pool holds more than that of any listed token.
+/// `pools` is each token's address and the USD in its deepest live pool (prices.rs keeps pools of $50,000 and more).
+fn bigger_unlisted<'a>(listed: &[&str], pools: &'a [(String, f64)]) -> Option<&'a str> {
+    let (top, _) = pools.iter().max_by(|x, y| x.1.total_cmp(&y.1))?;
+    (!listed.contains(&top.as_str())).then_some(top.as_str())
+}
+
+/// The answer of `find_one`, after a look for another token with this symbol and more money in its pools. The catalog can
+/// hold only a copy (PEPE on Ethereum) or one of two projects that share a symbol (GMT on BNB). `by_name` is what the
+/// single lookup says the symbol means, when it was asked already.
+async fn with_unlisted(http: &reqwest::Client, chain_id: i64, q: &str, listed: &[String], by_name: Option<&str>, mut tokens: Vec<Value>) -> Value {
+    let known: Vec<&str> = listed.iter().map(String::as_str).collect();
+    let pools = pools_of(chain_id, q);
+    let (mut note, mut ask) = (None, false);
+    if let Some(other) = bigger_unlisted(&known, &pools) {
+        let name = async { match by_name { Some(a) => Some(a.to_string()), None => lifi_lookup(http, chain_id, q).await.and_then(|t| t["address"].as_str().map(String::from)) } };
+        let (name, found) = futures::join!(name, lifi_lookup(http, chain_id, other));
+        if let Some(t) = found {
+            tokens.insert(0, t);
+            tokens.truncate(3);
+            // Two signs for the same token settle it. Otherwise nobody can tell which one is meant.
+            ask = name.as_deref() != Some(other);
+            note = Some(if ask { "Different tokens use this symbol. Ask which one is meant, and use its address." } else { "Different tokens use this symbol. The first has the most money in its pools; compare the address with the project's website." });
+        }
+    }
+    let mut out = json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, tokens).await });
+    if let Some(n) = note {
+        out["note"] = json!(n);
+    }
+    if ask {
+        out["sharedSymbol"] = json!(true);
+    }
+    out
+}
+
+/// Whether a token the catalog does not list under this symbol holds more money than those it does (no request made
+/// beyond the catalog itself).
+pub async fn may_be_shared(http: &reqwest::Client, cat: &Catalog, chain_id: i64, symbol: &str) -> bool {
+    let list = cat.list(http, chain_id).await;
+    let listed: Vec<&str> = list.iter().filter(|t| t.symbol.eq_ignore_ascii_case(symbol)).map(|t| t.address.as_str()).collect();
+    bigger_unlisted(&listed, &pools_of(chain_id, symbol)).is_some()
+}
+
+/// Each token with this symbol on a chain, and the USD in its deepest live pool.
+fn pools_of(chain_id: i64, symbol: &str) -> Vec<(String, f64)> {
+    crate::prices::by_symbol(symbol).into_iter().filter(|(c, _, t)| *c == chain_id && t.live).map(|(_, a, t)| (a, t.pool_tvl)).collect()
+}
+
+/// Refuses a symbol that several tokens share (`find_one`), naming each address: a swap must not guess.
+pub fn one_meaning(found: &Value, t: &str, chain: &str) -> Result<(), ToolError> {
+    if found["sharedSymbol"] != true {
+        return Ok(());
+    }
+    let list: Vec<String> = found["tokens"].as_array().into_iter().flatten().map(|x| format!("{} ({})", x["name"].as_str().unwrap_or("?"), x["address"].as_str().unwrap_or("?"))).collect();
+    let on = found["chainId"].as_i64().map_or_else(|| chain.to_string(), |id| crate::portfolio::chain_label(id).to_string());
+    Err(ToolError(format!("Different tokens on {on} use the symbol \"{t}\": {}. Ask which one is meant, then pass its address.", list.join(", "))))
+}
+
 pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_in: &str) -> Result<Value, ToolError> {
     let q: String = query.trim().chars().take(80).collect();
     let chain_id = token_chain_id(chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -361,28 +445,13 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
                 Value::Object(m)
             })
             .collect();
-        return Ok(json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, tokens).await }));
+        let listed: Vec<String> = exact.iter().map(|t| t.address.clone()).collect();
+        return Ok(with_unlisted(http, chain_id, &q, &listed, None, tokens).await);
     }
     // 2. LI.FI's single lookup.
-    if let Ok(r) = http.get(format!("https://li.quest/v1/token?chain={chain_id}&token={}", urlencode(&q))).timeout(Duration::from_secs(5)).send().await {
-        if r.status().is_success() && let Ok(t) = r.json::<Value>().await {
-            let a = t["address"].as_str().unwrap_or("");
-            if !a.is_empty() && t["verificationStatus"].as_str() != Some("flagged") && a.trim_prefix("0x").chars().any(|c| c != '0') {
-                let mut m = Map::new();
-                m.insert("address".into(), json!(a.to_lowercase()));
-                for k in ["symbol", "name", "decimals"] {
-                    if !t[k].is_null() {
-                        m.insert(k.into(), t[k].clone());
-                    }
-                }
-                let p: f64 = t["priceUSD"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0.0);
-                if p != 0.0 && p.is_finite() {
-                    m.insert("priceUsd".into(), json!(p));
-                }
-                m.insert("source".into(), json!("lifi"));
-                return Ok(json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, vec![Value::Object(m)]).await }));
-            }
-        }
+    if let Some(t) = lifi_lookup(http, chain_id, &q).await {
+        let a = t["address"].as_str().unwrap_or("").to_string();
+        return Ok(with_unlisted(http, chain_id, &q, std::slice::from_ref(&a), Some(&a), vec![t]).await);
     }
     // 3. DEX Screener: anything trading on a DEX, most liquid first.
     if let Some(ds) = ds_chain(chain_id) {
@@ -565,6 +634,7 @@ pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain
     let robinhood = crate::lite::rpc_chain_id(chain) == Some(4663);
     let t = if robinhood && matches!(t.trim_start_matches('$').to_lowercase().as_str(), "usdc" | "usd" | "usdt") { "USDG" } else { t };
     let found = find_one(http, cat, t, chain).await?;
+    one_meaning(&found, t, chain)?;
     let want = t.trim_start_matches('$');
     let matches: Vec<&Value> = found["tokens"]
         .as_array()
@@ -681,6 +751,18 @@ pub fn definitions(read: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_catalog_with_only_the_copy_is_noticed() {
+        let pools = |v: &[(&str, f64)]| v.iter().map(|(a, d)| (a.to_string(), *d)).collect::<Vec<_>>();
+        assert_eq!(bigger_unlisted(&["0xcopy"], &pools(&[("0xreal", 2_300_000.0)])), Some("0xreal"));
+        assert_eq!(bigger_unlisted(&["0xreal"], &pools(&[("0xcopy", 300_000.0), ("0xreal", 2_300_000.0)])), None);
+        assert_eq!(bigger_unlisted(&["0xreal"], &pools(&[])), None);
+        let shared = json!({ "chainId": 56, "sharedSymbol": true, "tokens": [{ "name": "GoMining", "address": "0xa" }, { "name": "STEPN", "address": "0xb" }] });
+        let e = one_meaning(&shared, "GMT", "56").unwrap_err().0;
+        assert!(!e.contains("on 56") && e.contains("GoMining (0xa)") && e.contains("STEPN (0xb)"));
+        assert!(one_meaning(&json!({ "tokens": [] }), "GMT", "bnb").is_ok());
+    }
 
     #[test]
     fn the_real_token_comes_before_its_copies() {

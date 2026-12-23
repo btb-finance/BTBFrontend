@@ -331,6 +331,7 @@ async fn resolve_token(http: &reqwest::Client, cat: &Catalog, chain: i64, token:
         return Err(ToolError("Aave lends the wrapped coin: use WETH (or WBNB, WPOL), swapping ETH to it first with build_swap if needed.".into()));
     }
     let found = swap::find_one(http, cat, token, &chain.to_string()).await?;
+    swap::one_meaning(&found, token, &chain.to_string())?;
     let t = found["tokens"].get(0).cloned().unwrap_or(Value::Null);
     let addr = t["address"].as_str().unwrap_or("");
     if !is_addr(addr) {
@@ -871,10 +872,13 @@ async fn lifi_resolve_token(
         let dec = bridge_eth_call(http, chain, t, "0x313ce567").await.map(|h| hex_u128(&h) as u32).unwrap_or(18);
         return Ok((tl, dec));
     }
+    let cs = chain.id.to_string();
+    if swap::may_be_shared(http, tokens, chain.id, t).await {
+        swap::one_meaning(&swap::find_one(http, tokens, t, &cs).await?, t, &cs)?;
+    }
     if let Some((a, dec)) = lifi_token_lookup(http, chain.id, t).await {
         return Ok((a, dec));
     }
-    let cs = chain.id.to_string();
     let resolved = swap::resolve_token(http, tokens, t, &cs).await?;
     if matches!(resolved.to_lowercase().as_str(), "eth" | "bnb" | "native" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee") {
         return Ok((ZERO.to_string(), chain.native_decimals));
