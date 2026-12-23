@@ -17,7 +17,7 @@ const STYLE: &str = r#"<style>
 .erow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:10px 14px;border-bottom:1px solid var(--line);align-items:baseline}.erow:last-child{border-bottom:0}
 .erow .a{font-weight:600;overflow-wrap:anywhere}.erow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600;color:var(--text)}.erow .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.erow .c{text-align:right;color:var(--mute);font-size:var(--t-foot)}
 .erow .act{grid-column:1/-1;display:flex;gap:8px;margin-top:8px}.erow .act .btn{height:36px;flex:1}.erow .dep{grid-column:1/-1;display:none;gap:8px;margin-top:8px}.erow.open .dep{display:flex}.erow.open .act{display:none}.erow .dep input{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);padding:0 12px;font-size:var(--t-head)}.erow .dep .btn{height:40px}
-.esec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 4px 6px}.esec b{font-size:var(--t-head)}.esec .muted{font-size:var(--t-foot)}.erow .warn{color:var(--gold)}.emsg{margin:10px 2px;min-height:18px}
+.esec{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin:14px 4px 6px}.esec b{font-size:var(--t-head)}.esec .muted{font-size:var(--t-foot)}.erow .warn{color:var(--amber)}.emsg{margin:10px 2px;min-height:18px}
 @media (max-width:640px){.erows{border-radius:0!important;border-left:0!important;border-right:0!important;margin-left:-6px;margin-right:-6px}}
 </style>"#;
 

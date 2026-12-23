@@ -212,7 +212,7 @@ function hydrateExtras(){
             var cSlug=String(a.chain||'').toLowerCase().split(' ')[0];
             var cUrl=cSlug?'/logo/chain/'+encodeURIComponent(cSlug):'';
             var ico='<span class="pf-ico"><em>'+String(a.token||'?').slice(0,2)+'</em>'+(tUrl?'<img src="'+tUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+(cUrl?'<img class="pf-chb" src="'+cUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>';
-            h+='<div class="pf-aprow"><div class="pf-apleft">'+ico+'<div><div class="pf-aptit"><b>'+a.token+'</b> &rarr; <span>'+a.spenderName+'</span></div><div class="pf-apsub"><span class="badge '+cls+'">'+a.risk+' risk</span> <span>'+sub+'</span></div></div></div><div class="pf-apright"><span class="mono muted">$'+Number(a.exposedUsd||0).toFixed(2)+'</span><a class="'+bcls+'" href="'+href+'">Revoke</a></div></div>';
+            h+='<div class="pf-aprow"><div class="pf-apleft">'+ico+'<div><div class="pf-aptit"><b>'+a.token+'</b> &rarr; <span>'+a.spenderName+'</span></div><div class="pf-apsub"><span class="pfbadge '+cls+'">'+a.risk+' risk</span> <span>'+sub+'</span></div></div></div><div class="pf-apright"><span class="mono muted">$'+Number(a.exposedUsd||0).toFixed(2)+'</span><a class="'+bcls+'" href="'+href+'">Revoke</a></div></div>';
           });
         }
         h+='</div><div class="pf-trayfoot"><span>'+(d.activeCount||0)+' approvals · '+(d.chainsScanned||7)+' chains scanned</span></div>';
@@ -337,7 +337,7 @@ pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
 /// Shown while the full read is running: the balances if they are in, placeholders for the rest.
 fn render_partial(_wallet: &str, t: &Value) -> String {
     let mut body = String::from(STYLE);
-    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:var(--t-sub);margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--gold);animation:pfp 1s ease-in-out infinite}</style>"#);
+    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:var(--t-sub);margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pfp 1s ease-in-out infinite}</style>"#);
     body.push_str(r#"<h1 class="sr">Portfolio</h1>"#);
     let toks = t["tokens"].as_array().cloned().unwrap_or_default();
     body.push_str(r#"<div class="strip"><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div></div>"#);
@@ -449,7 +449,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pfbar h1{margin:0;font-size:var(--t-title);letter-spacing:var(--tight)}
 .pfbar .pfsub{font-size:var(--t-sub);color:var(--mute);display:flex;align-items:center;gap:8px;margin-top:3px}
 .pfbar .pfacts{display:flex;flex-wrap:wrap;gap:8px}
-.btn.orange{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:600}.btn.orange:hover{opacity:.92;color:#fff;border-color:var(--accent)}
+.btn.orange,.btn.orange:hover{background:var(--text);color:var(--bg);border-color:transparent;font-weight:600}
 .pf-live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:var(--t-foot);font-weight:400}.pf-live i{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
 .pf-tray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:14px 0}
 .pf-trayhead{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px 8px}
@@ -475,12 +475,12 @@ pub(super) const STYLE: &str = r#"<style>
 .pf-mcell .mv{font-family:var(--font);font-size:var(--t-title3);font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
 .pf-seg{display:flex;gap:3px;height:10px;border-radius:5px;overflow:hidden;margin:8px 0 12px;background:var(--card2)}
 .pf-seg span{display:block;height:100%;border-radius:3px;min-width:3px}
-.seg-wal{background:var(--text)}.seg-defi{background:var(--accent)}.seg-low{background:var(--mute)}
+.seg-wal{background:var(--text)}.seg-defi{background:var(--blue)}.seg-low{background:var(--mute)}
 .pf-crows{display:flex;flex-direction:column;gap:7px;font-size:var(--t-sub)}
 .pf-crow{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:8px}
 .pf-crow b{font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}
 .sq{width:10px;height:10px;border-radius:3px;display:inline-block;margin-right:6px;vertical-align:-1px}
-.sq.wal{background:var(--text)}.sq.defi{background:var(--accent)}.sq.red{background:var(--red)}.sq.amb{background:var(--amber)}.sq.gry{background:var(--mute)}
+.sq.wal{background:var(--text)}.sq.defi{background:var(--blue)}.sq.red{background:var(--red)}.sq.amb{background:var(--amber)}.sq.gry{background:var(--mute)}
 .pf-alloc{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));border-top:1px solid var(--line)}
 .pf-aslice{padding:12px 14px;border-right:1px dashed var(--line);border-bottom:1px dashed var(--line)}
 .pf-aslice .nm{font-size:var(--t-foot);color:var(--soft);display:flex;align-items:center;gap:6px}
@@ -521,7 +521,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pf-grow:last-child{border-bottom:0}
 .pf-gname{display:flex;align-items:center;gap:10px}
 .pf-gmeta{display:flex;align-items:center;gap:14px;font-size:var(--t-foot)}
-.pf-gcost{color:var(--accent);min-width:58px;text-align:right}
+.pf-gcost{color:var(--blue);min-width:58px;text-align:right}
 .pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:var(--t-head)}
 .alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 16px;margin:8px 0}
 .alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--amber)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
@@ -534,13 +534,13 @@ pub(super) const STYLE: &str = r#"<style>
 .lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
 .lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
 .lp .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.lp .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.lp .c{text-align:right;font-size:var(--t-foot);color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
-.rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,rgba(46,196,138,.45) 4px,rgba(46,196,138,.45) 8px)}
-.rng.out .fill{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,rgba(224,154,36,.4) 4px,rgba(224,154,36,.4) 8px)}
+.rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,color-mix(in srgb,var(--green) 45%,transparent) 4px,color-mix(in srgb,var(--green) 45%,transparent) 8px)}
+.rng.out .fill{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,color-mix(in srgb,var(--amber) 40%,transparent) 4px,color-mix(in srgb,var(--amber) 40%,transparent) 8px)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
 .rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
-.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
-.badge.bad{background:var(--red-soft);color:var(--red)}.badge.warn{background:var(--amber-soft);color:var(--amber)}.badge.ok{background:var(--card2);color:var(--soft)}
+.pfbadge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
+.pfbadge.bad{background:var(--red-soft);color:var(--red)}.pfbadge.warn{background:var(--amber-soft);color:var(--amber)}.pfbadge.ok{background:var(--card2);color:var(--soft)}
 .hfbar{height:8px;border-radius:4px;background:var(--card2);overflow:hidden;margin:6px 0}.hfbar i{display:block;height:100%;border-radius:4px;background:var(--green)}.hfbar.warn i{background:var(--amber)}.hfbar.bad i{background:var(--red)}
 .sample{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:var(--t-sub);display:flex;justify-content:space-between;align-items:center}
 @media (max-width:900px){.pf-nwgrid,.pf-2col{grid-template-columns:1fr}.pf-nwleft{border-right:0;border-bottom:1px dashed var(--line)}.pf-posrow{grid-template-columns:1fr}}
@@ -715,7 +715,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     let alloc_total = (defi_usd + wal_usd).max(0.01);
     let mut slices: Vec<(String, f64, &str)> = Vec::new();
     if defi_usd > 0.0 {
-        slices.push(("DeFi positions".into(), defi_usd, "var(--accent)"));
+        slices.push(("DeFi positions".into(), defi_usd, "var(--blue)"));
     }
     let shades = ["var(--text)", "var(--soft)", "var(--mute)", "var(--line2)"];
     let mut top_sum = defi_usd;
@@ -838,7 +838,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
 
     // Cards 4 & 5: Approvals & Gas side-by-side (Screenshots 5 & 6)
     let card_approvals = if demo {
-        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Approvals <span class="sub">Sample</span></h2></div><div class="pf-in"><div class="pf-aptop"><div class="k">Exposed to flagged spenders</div><div class="pf-big2">$1.54</div><div class="pf-seg"><span class="hatch-amber" style="width:100%"></span></div><div class="pf-apcols"><div><span class="sq red"></span>High risk<b>$0.00</b></div><div><span class="sq amb"></span>Medium risk<b>$1.54</b></div><div><span class="sq gry"></span>Low risk<b>$0.00</b></div></div></div><div class="pf-aprow"><div class="pf-apleft"><span class="pf-ico">US</span><div><div class="pf-aptit"><b>USDC</b> &rarr; <span>Uniswap Universal Router</span></div><div class="pf-apsub"><span class="badge warn">Medium risk</span> <span>Unlimited &middot; Base</span></div></div></div><div class="pf-apright"><a class="btn" href="/portfolio?change=1">Revoke</a></div></div></div><div class="pf-trayfoot"><span>Connect your wallet to scan live ERC-20 approvals across all chains</span></div></div>"#.to_string()
+        r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Approvals <span class="sub">Sample</span></h2></div><div class="pf-in"><div class="pf-aptop"><div class="k">Exposed to flagged spenders</div><div class="pf-big2">$1.54</div><div class="pf-seg"><span class="hatch-amber" style="width:100%"></span></div><div class="pf-apcols"><div><span class="sq red"></span>High risk<b>$0.00</b></div><div><span class="sq amb"></span>Medium risk<b>$1.54</b></div><div><span class="sq gry"></span>Low risk<b>$0.00</b></div></div></div><div class="pf-aprow"><div class="pf-apleft"><span class="pf-ico">US</span><div><div class="pf-aptit"><b>USDC</b> &rarr; <span>Uniswap Universal Router</span></div><div class="pf-apsub"><span class="pfbadge warn">Medium risk</span> <span>Unlimited &middot; Base</span></div></div></div><div class="pf-apright"><a class="btn" href="/portfolio?change=1">Revoke</a></div></div></div><div class="pf-trayfoot"><span>Connect your wallet to scan live ERC-20 approvals across all chains</span></div></div>"#.to_string()
     } else {
         r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Approvals <span class="sub">All chains</span></h2></div><div id="pf-approvals"><div class="pf-in pad muted">Scanning ERC-20 approvals...</div></div></div>"#.to_string()
     };

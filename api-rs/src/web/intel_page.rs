@@ -29,7 +29,7 @@ const STYLE: &str = r#"<style>
 .itbl tbody tr:hover{background:var(--well)}
 .itbl td.num,.itbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
 .ipill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
-.ipill.up{background:rgba(16,185,129,.12);color:var(--green);border-color:rgba(16,185,129,.25)}
+.ipill.up{background:var(--green-soft);color:var(--green);border-color:transparent}
 .ipill.bad{background:rgba(239,68,68,.12);color:var(--red);border-color:rgba(239,68,68,.25)}
 .imob{display:none}
 @media (max-width:760px){

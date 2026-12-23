@@ -23,7 +23,7 @@ const STYLE: &str = r#"<style>
 .sn-tbl tr:last-child td{border-bottom:0}
 .sn-tbl td.n,.sn-tbl th.n{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums}
 .sn-msg{font-size:var(--t-sub);color:var(--soft);margin:8px 0}
-.sn-msg.err{color:var(--gold)}
+.sn-msg.err{color:var(--red)}
 @media (max-width:640px){.sn-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.sn-row>:is(.btn,.sn-acts,label[style*="2 1"]){grid-column:1/-1}.sn-row .btn{height:44px!important}.sn-row>label:first-child{grid-column:1/-1}.sn-row input{height:44px;width:100%}.sn-tbl th,.sn-tbl td{padding:12px 6px}.sn-tbl :is(th,td):first-child{padding-left:12px}.sn-tbl :is(th,td):last-child{padding-right:12px}.sn-tbl th{text-transform:none;letter-spacing:0}}
 .sn-acts{display:flex;gap:8px;flex-wrap:wrap}
 </style>"#;

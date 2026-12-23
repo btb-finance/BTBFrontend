@@ -12,35 +12,38 @@ pub const SIZES: &str = r#"
 
 pub const CSS: &str = r#"
 select{-webkit-appearance:none;appearance:none;height:var(--ctl);padding:0 32px 0 14px;border-radius:999px;border:1px solid var(--line2);background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23858F9E' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center/14px;color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;cursor:pointer}
-select:hover{border-color:var(--mute)}select:focus{outline:0;border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+select:hover{border-color:var(--mute)}select:focus{outline:0;border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
 @media (max-width:1000px){input:not(.big),select,textarea,.tb-q input{font-size:var(--t-body)!important}}
 .tb{display:flex;align-items:flex-start;gap:8px;margin:0;min-width:0}
 .tb-l,.tb-r{display:flex;align-items:center;gap:8px;min-width:0}.tb-l{flex:1 1 auto;flex-wrap:wrap}.tb-r{flex:none;margin-left:auto}
 .tb-q,.tbp,.tb-reset{height:var(--ctl);min-height:0!important;border-radius:999px!important;font-family:var(--font);font-size:var(--t-sub);line-height:1;box-sizing:border-box}
 .tb-q{display:flex;align-items:center;gap:8px;flex:0 1 250px;min-width:170px;padding:0 14px;background:var(--card);border:1px solid var(--line2);color:var(--mute);transition:border-color .12s,box-shadow .12s}
-.tb-q:hover{border-color:var(--mute)}.tb-q:focus-within{border-color:var(--green);box-shadow:0 0 0 3px var(--green-soft)}
+.tb-q:hover{border-color:var(--mute)}.tb-q:focus-within{border-color:var(--blue);box-shadow:0 0 0 3px var(--blue-soft)}
 .tb-q svg{flex:none;width:16px;height:16px}
 .tb-q input,.tb-q input:focus{flex:1;min-width:0;width:100%;height:100%;padding:0;border:0;outline:0;background:none;color:var(--text);font:inherit;-webkit-appearance:none;appearance:none}.tb-q input::placeholder{color:var(--mute)}.tb-q input::-webkit-search-cancel-button{-webkit-appearance:none}
 .tbf{position:relative;display:inline-flex;min-width:0}
 button.tbp,a.tbp,label.tbp{display:inline-flex;align-items:center;gap:7px;max-width:260px;padding:0 14px;background:var(--card);border:1px solid var(--line2);color:var(--text);font-weight:600;cursor:pointer;white-space:nowrap;user-select:none;-webkit-tap-highlight-color:transparent;transition:border-color .12s,background .12s}
 button.tbp:hover,a.tbp:hover,label.tbp:hover{border-color:var(--mute);color:var(--text);transform:none}
-.tbp:focus-visible,.tb-reset:focus-visible,.tbf .x:focus-visible{outline:0;box-shadow:0 0 0 3px var(--green-soft);border-color:var(--green)}
+.tbp:focus-visible,.tb-reset:focus-visible,.tbf .x:focus-visible{outline:0;box-shadow:0 0 0 3px var(--blue-soft);border-color:var(--blue)}
 .tbp .tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1.3}.tbp svg{flex:none;width:14px;height:14px}.tbp img{flex:none;width:18px;height:18px;border-radius:50%;object-fit:cover;background:var(--card2)}
 .tbp input{position:absolute;opacity:0;width:0;height:0;margin:0;pointer-events:none}
-.tbf.on .tbp,label.tbp:has(input:checked){border-color:var(--green);box-shadow:inset 0 0 0 .5px var(--green)}
+.tbf.on .tbp,label.tbp:has(input:checked){border-color:var(--blue);box-shadow:inset 0 0 0 .5px var(--blue)}
 .tbf.on .tbp{border-radius:999px 0 0 999px!important;padding-right:9px;border-right:0}
-.tbf .x{display:none}.tbf.on .x{display:inline-flex;align-items:center;justify-content:center;width:calc(var(--ctl) - 2px);height:var(--ctl);padding:0 4px 0 0;border:1px solid var(--green);border-left:1px solid var(--line2);min-height:0!important;border-radius:0 999px 999px 0!important;background:var(--card);color:var(--text);cursor:pointer;box-shadow:inset 0 0 0 .5px var(--green);transform:none}.tbf.on .x:hover{background:var(--card2)}.tbf .x svg{width:13px;height:13px}
+.tbf .x{display:none}.tbf.on .x{display:inline-flex;align-items:center;justify-content:center;width:calc(var(--ctl) - 2px);height:var(--ctl);padding:0 4px 0 0;border:1px solid var(--blue);border-left:1px solid var(--line2);min-height:0!important;border-radius:0 999px 999px 0!important;background:var(--card);color:var(--text);cursor:pointer;box-shadow:inset 0 0 0 .5px var(--blue);transform:none}.tbf.on .x:hover{background:var(--card2)}.tbf .x svg{width:13px;height:13px}
 .tb-reset{display:inline-flex;align-items:center;gap:7px;padding:0 10px;color:var(--mute);font-weight:600;white-space:nowrap}.tb-reset:hover{color:var(--text)}.tb-reset svg{width:15px;height:15px}
 button.tb-f b{font-weight:600;color:var(--mute)}button.tb-f[aria-expanded=true]{background:var(--card2);border-color:transparent}
 .tb.shut .tb-l .tbf:not(.on),.tb.shut .tb-l label.tbp:not(:has(input:checked)){display:none}
-button.tbp.go,a.tbp.go{background:var(--green);border-color:var(--green);color:#04130D}a.tbp.go:hover,button.tbp.go:hover{filter:brightness(1.06);color:#04130D}
-html[data-theme=light] :is(button,a).tbp.go,html[data-theme=light] :is(button,a).tbp.go:hover{color:#fff}
+button.tbp.go,a.tbp.go,button.tbp.go:hover,a.tbp.go:hover{background:var(--text);border-color:var(--text);color:var(--bg)}
+/* Every control answers a press, and one that cannot be pressed looks it. */
+:is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.88)}html[data-theme=light] :is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.93)}:is(.btn,.tbp).go:active:not(:disabled){filter:none;opacity:.8}
+main a:active:not(.btn):not(.tbp),.tabbar a:active{opacity:.65}
+:is(button,.btn,.tbp):disabled{filter:grayscale(1);opacity:.45;cursor:default}
 .pop{position:fixed;z-index:95;display:flex;flex-direction:column;min-width:220px;max-width:min(340px,calc(100vw - 24px));max-height:min(420px,70vh);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 18px 50px rgba(0,0,0,.35),0 2px 8px rgba(0,0,0,.2);overflow:hidden;font-family:var(--font);animation:popin .12s ease-out}.pop[hidden]{display:none}@keyframes popin{from{opacity:0;transform:translateY(-4px)}}
 .pop-h{display:none}.pop .tb-q{flex:none;margin:8px 8px 2px;border-radius:10px!important;height:var(--ctl)}
 .pop-l{overflow:auto;padding:6px;overscroll-behavior:contain}
 .pop-l button{display:grid;grid-template-columns:minmax(0,1fr) auto 16px;align-items:center;gap:10px;width:100%;min-height:var(--ctl);height:auto;padding:5px 10px;border:0;border-radius:10px;background:none;color:var(--text);font-family:inherit;font-size:var(--t-sub);font-weight:400;text-align:left;cursor:pointer;transform:none}
 .pop-l button:hover,.pop-l button.cur{background:var(--card2);color:var(--text)}.pop-l button.on{font-weight:600}
-.pop-l .n{display:flex;align-items:center;gap:9px;min-width:0}.pop-l .n span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pop-l img{flex:none;width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--card2)}.pop-l .c{color:var(--mute);font-size:var(--t-foot);font-variant-numeric:tabular-nums}.pop-l svg{width:15px;height:15px;color:var(--green)}
+.pop-l .n{display:flex;align-items:center;gap:9px;min-width:0}.pop-l .n span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.pop-l img{flex:none;width:22px;height:22px;border-radius:50%;object-fit:cover;background:var(--card2)}.pop-l .c{color:var(--mute);font-size:var(--t-foot);font-variant-numeric:tabular-nums}.pop-l svg{width:15px;height:15px;color:var(--blue)}
 .pop-e{padding:18px;text-align:center;color:var(--mute);font-size:var(--t-sub)}.popbg{position:fixed;inset:0;z-index:94}.popbg[hidden]{display:none}
 @media (max-width:1000px){
 .tb{flex-wrap:wrap}.tb-l{flex:1 1 100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin:0 calc(var(--pad)*-1);padding:3px var(--pad);scroll-padding:var(--pad)}.tb-l::-webkit-scrollbar{display:none}.tb-l>*{flex:none}
@@ -53,7 +56,7 @@ html[data-theme=light] :is(button,a).tbp.go,html[data-theme=light] :is(button,a)
 main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){display:flex;flex-wrap:wrap;gap:8px;width:auto;max-width:100%;margin:10px 0 12px;padding:0;background:none;border:0;border-radius:0}
 main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset){display:inline-flex;align-items:center;gap:7px;flex:none;height:var(--ctl);min-height:0;padding:0 14px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;line-height:1;white-space:nowrap;box-shadow:none;transform:none}
 main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset):hover{border-color:var(--mute);background:var(--card)}
-main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button).on{border-color:var(--green);background:var(--card);color:var(--text);box-shadow:inset 0 0 0 .5px var(--green)}
+main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button).on{border-color:var(--blue);background:var(--card);color:var(--text);box-shadow:inset 0 0 0 .5px var(--blue)}
 @media (max-width:640px){main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);padding:2px var(--pad);max-width:100vw;scroll-padding:var(--pad)}}
 @media (min-width:641px){main .dtabs.dtabs{max-width:520px;margin:32px auto 0}main .dtabs.dtabs~.swapbox{margin-top:16px}}
 .tbf.sel>select{display:none!important}.tbf.sel{max-width:100%}.tbf.sel>.tbp{width:100%;max-width:none;justify-content:space-between}:is(label,.tr-mobpick,.ac-formrow)>.tbf.sel{display:flex;width:100%}
@@ -66,8 +69,8 @@ main .tb:has(.tb-f) .tb-l>*{order:4}main .tb:has(.tb-f) .tb-f{order:2}main .tb:h
 main .tb:has(.tb-f) .tb-q{order:1;flex:1 1 calc(100% - 48px);min-width:0;height:40px;border-color:transparent;background:var(--fill)}
 main .tb:has(.tb-f):has(.tb-q) :is(.tb-f,.tb-r>.tbf .tbp){position:relative;width:40px;min-width:40px;height:40px;padding:0;justify-content:center;font-size:0;border:0;border-radius:50%!important;background:var(--fill);box-shadow:none}
 main .tb:has(.tb-r>.tbf) .tb-q{flex-basis:calc(100% - 96px)}main .tb-q input{text-overflow:ellipsis}main .tb:has(.tb-f) .tb-r>a{order:5}main .tb.shut:has(.tb-q) .tb-r>a{display:none}
-main .tb:has(.tb-f):has(.tb-q) .tb-f svg{width:18px;height:18px}main .tb:has(.tb-f):has(.tb-q) .tb-f[aria-expanded=true],main .tb:has(.tb-f):has(.tb-q) .tb-r .tbf.on .tbp{background:var(--green-soft);color:var(--green)}
-main .tb:has(.tb-f):has(.tb-q) .tb-f b{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--green);color:#fff;font-size:10px;line-height:16px;text-align:center}
+main .tb:has(.tb-f):has(.tb-q) .tb-f svg{width:18px;height:18px}main .tb:has(.tb-f):has(.tb-q) .tb-f[aria-expanded=true],main .tb:has(.tb-f):has(.tb-q) .tb-r .tbf.on .tbp{background:var(--blue-soft);color:var(--blue)}
+main .tb:has(.tb-f):has(.tb-q) .tb-f b{position:absolute;top:-3px;right:-3px;min-width:16px;height:16px;padding:0 4px;border-radius:99px;background:var(--blue);color:var(--bg);font-size:10px;line-height:16px;text-align:center}
 main .tb:has(.tb-f):has(.tb-q) .tb-r .tbf :is(.tx,.x,.tbp>svg){display:none}
 main .tb:has(.tb-f):has(.tb-q) .tb-r>.tbf .tbp::before{content:"";width:18px;height:18px;background:currentColor;-webkit-mask:var(--sort) center/contain no-repeat;mask:var(--sort) center/contain no-repeat}
 }
@@ -112,7 +115,7 @@ b,strong,h1,h2,h3,h4,th{font-weight:600}h1,h2,h3{letter-spacing:var(--tight);lin
 @media (min-width:1001px) and (max-width:1400px){.tb-l .tb-q{flex:1 1 150px;min-width:150px}.tb .tbp{padding-left:12px;padding-right:12px}.tb{gap:6px}.tb-l{gap:6px}}
 @media (min-width:641px){main :has(>table.sttbl){overflow-x:auto}main table.sttbl :is(th,td){padding-left:7px;padding-right:7px}}
 /* One measure across a list: a bar and its number on every row. */
-.bars{margin:16px 0;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px}.bars h2{margin:0 0 10px;font-size:var(--t-head)}.bars div{display:grid;grid-template-columns:minmax(84px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 0;font-size:var(--t-sub)}.bars div>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars i{height:14px;min-width:3px;background:var(--accent);border-radius:0 4px 4px 0}.bars b{min-width:58px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.bars div:hover i{filter:brightness(1.12)}
+.bars{margin:16px 0;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px}.bars h2{margin:0 0 10px;font-size:var(--t-head)}.bars div{display:grid;grid-template-columns:minmax(84px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 0;font-size:var(--t-sub)}.bars div>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars i{height:14px;min-width:3px;background:var(--blue);border-radius:0 4px 4px 0}.bars b{min-width:58px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.bars div:hover i{filter:brightness(1.12)}
 @media (max-width:640px){.bars{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0;padding:12px var(--pad)}.bars div{grid-template-columns:minmax(0,108px) minmax(0,1fr) auto;gap:10px}}
 /* The page's name in the top bar, where the page has no heading of its own. */
 header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -296,6 +299,27 @@ pub fn bars(title: &str, items: &[(String, f64, String)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every text color reads on every surface, in both themes: at least 4.5 to 1 (WCAG AA).
+    #[test]
+    fn text_colors_can_be_read() {
+        let light = |h: &str| -> f64 {
+            let c = |i: usize| { let x = f64::from(u8::from_str_radix(&h[i..i + 2], 16).unwrap()) / 255.0; if x <= 0.03928 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) } };
+            0.2126 * c(0) + 0.7152 * c(2) + 0.0722 * c(4)
+        };
+        let src = include_str!("../web.rs");
+        for theme in [":root{--bg:#", "html[data-theme=light]{--bg:#"] {
+            let css = src.lines().find(|l| l.contains(theme)).unwrap();
+            let get = |n: &str| { let k = format!("--{n}:#"); let i = css.find(&k).unwrap() + k.len(); light(&css[i..i + 6]) };
+            for text in ["text", "soft", "mute", "blue", "green", "amber", "red", "accent"] {
+                for surface in ["bg", "bg2", "card", "card2"] {
+                    let (a, b) = (get(text), get(surface));
+                    let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(ratio >= 4.5, "{text} on {surface} is {ratio:.2} in {theme}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn toolbar_shows_what_is_on() {

@@ -76,9 +76,9 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
 .ftbl td.num,.ftbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fsym{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:var(--t-sub)}
 .fbadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
-.fbadge.spot{background:rgba(240,97,30,.1);color:var(--accent);border-color:rgba(240,97,30,.24)}
+.fbadge.spot{background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--blue);border-color:color-mix(in srgb,var(--blue) 24%,transparent)}
 .fleg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.fleg a{color:var(--text);font-weight:400;text-transform:capitalize}.fleg a:hover{color:var(--accent)}
+.fleg a{color:var(--text);font-weight:400;text-transform:capitalize}.fleg a:hover{color:var(--blue)}
 .fleg span{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}
 .fapr{display:inline-block;padding:3px 8px;border-radius:7px;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;background:rgba(16,185,129,.12);color:var(--green)}
 .fneg{color:var(--red)}

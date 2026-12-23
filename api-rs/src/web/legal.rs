@@ -7,7 +7,7 @@ use super::*;
 const SITE: &str = "https://btb.finance";
 const LLMS: &str = include_str!("../../assets/llms.txt");
 
-const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:8px 2px 32px}.lg h1{font-size:var(--t-title);margin:8px 0 8px}.lg .eye{color:var(--gold);font-weight:600;font-size:var(--t-foot);text-transform:none;letter-spacing:0}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:var(--t-title3);margin:24px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:8px 0}.lg li{margin:8px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
+const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:8px 2px 32px}.lg h1{font-size:var(--t-title);margin:8px 0 8px}.lg .eye{color:var(--blue);font-weight:600;font-size:var(--t-foot);text-transform:none;letter-spacing:0}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:var(--t-title3);margin:24px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:8px 0}.lg li{margin:8px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
 
 enum B {
     P(&'static str),

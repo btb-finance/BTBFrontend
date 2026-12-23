@@ -28,8 +28,8 @@ const STYLE: &str = r#"<style>
 .stbl tbody tr:hover{background:var(--well)}
 .stbl td.num,.stbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
 .spill{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
-.spill.up{background:rgba(16,185,129,.12);color:var(--green);border-color:rgba(16,185,129,.25)}
-.spill.warn{background:rgba(245,158,11,.12);color:var(--amber);border-color:rgba(245,158,11,.25)}
+.spill.up{background:var(--green-soft);color:var(--green);border-color:transparent}
+.spill.warn{background:color-mix(in srgb,var(--amber) 12%,transparent);color:var(--amber);border-color:color-mix(in srgb,var(--amber) 25%,transparent)}
 .spill.bad{background:rgba(239,68,68,.12);color:var(--red);border-color:rgba(239,68,68,.25)}
 .smob{display:none}
 @media (max-width:760px){

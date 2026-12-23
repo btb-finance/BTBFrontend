@@ -1030,7 +1030,7 @@ pub fn mem_stats() -> Value {
 }
 
 /// The Ask chat's colours and layout, mapped onto the PSX Lens theme and header.
-const ASK_FIT: &str = "body:has(#ask) .ring{box-shadow:none}body:has(#ask){--text:var(--s-ink);--soft:var(--s-ink2);--mute:var(--s-muted);--card:var(--s-panel);--card2:var(--s-panel2);--line:var(--s-line);--line2:var(--s-line);--bg:var(--s-bg);--bg2:var(--s-panel);--green:var(--s-up);--red:var(--s-down);--blue:var(--s-accent);--gold:var(--s-accent)}\
+const ASK_FIT: &str = "body:has(#ask) .ring{box-shadow:none}body:has(#ask){--text:var(--s-ink);--soft:var(--s-ink2);--mute:var(--s-muted);--card:var(--s-panel);--card2:var(--s-panel2);--line:var(--s-line);--line2:var(--s-line);--bg:var(--s-bg);--bg2:var(--s-panel);--green:var(--s-up);--red:var(--s-down);--blue:var(--s-accent)}\
 body:has(#ask) .lx-tabs,body:has(#ask) .lx-foot{display:none}body:has(#ask) .lx-main{padding-bottom:0}\
 .ask{height:calc(100dvh - 60px - env(safe-area-inset-bottom));padding:0 12px}\
 @media (min-width:1024px){.ask{height:calc(100dvh - 64px - 16px);padding:0}}\

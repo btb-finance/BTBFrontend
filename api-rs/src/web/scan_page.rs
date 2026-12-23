@@ -39,7 +39,7 @@ const STYLE: &str = r#"<style>
 .scchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .scchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:var(--t-foot);font-weight:600;background:var(--card2);border:1px solid var(--line);color:var(--soft);text-decoration:none}
 .scchip.ok{color:var(--green);border-color:color-mix(in srgb,var(--green) 35%,transparent)}
-.scchip.warn{color:var(--gold);border-color:color-mix(in srgb,var(--gold) 35%,transparent)}
+.scchip.warn{color:var(--amber);border-color:color-mix(in srgb,var(--amber) 35%,transparent)}
 .scchip.bad{color:var(--red);border-color:color-mix(in srgb,var(--red) 35%,transparent)}
 .sckpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
 @media(max-width:760px){.sckpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -47,7 +47,7 @@ const STYLE: &str = r#"<style>
 .sctile .k{color:var(--mute);font-size:var(--t-cap);text-transform:none;letter-spacing:0}
 .sctile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title3);font-weight:600;margin-top:3px;overflow-wrap:anywhere}
 .sctile .sub{color:var(--mute);font-size:var(--t-foot);margin-top:4px}
-.sctile.ok .v{color:var(--green)}.sctile.bad .v{color:var(--red)}.sctile.warn .v{color:var(--gold)}
+.sctile.ok .v{color:var(--green)}.sctile.bad .v{color:var(--red)}.sctile.warn .v{color:var(--amber)}
 .scgrid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:12px 0}
 @media(max-width:820px){.scgrid2{grid-template-columns:1fr}}
 .scpanel{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;min-width:0}
@@ -60,7 +60,7 @@ const STYLE: &str = r#"<style>
 .scrow:first-of-type{border-top:0}
 .scsig{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;margin-bottom:6px;font-size:var(--t-sub);background:var(--card2)}
 .scdot{width:8px;height:8px;border-radius:4px;flex-shrink:0}
-.scdot.ok{background:var(--green)}.scdot.warn{background:var(--gold)}.scdot.bad{background:var(--red)}
+.scdot.ok{background:var(--green)}.scdot.warn{background:var(--amber)}.scdot.bad{background:var(--red)}
 .scmono{font-family:var(--mono)}
 .scsvg{width:100%;height:auto;display:block;overflow:visible}
 </style>"#;
@@ -332,7 +332,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             chips.push_str(&format!(r#"<a class="scchip" href="{}" target="_blank" rel="noreferrer noopener">{} ↗</a>"#, esc(u), esc(lbl)));
         }
     }
-    let cap_html = capped.map(|c| format!(r#"<div style="color:var(--gold);font-size:var(--t-cap);margin-top:2px">Capped: {}</div>"#, esc(c))).unwrap_or_default();
+    let cap_html = capped.map(|c| format!(r#"<div style="color:var(--amber);font-size:var(--t-cap);margin-top:2px">Capped: {}</div>"#, esc(c))).unwrap_or_default();
 
     h.push_str(&format!(
         r#"<div class="schero">
@@ -437,7 +437,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             let (ord_s, w_pct, color, sub) = match pct {
                 Some(p) => {
                     let good = if invert { 100.0 - p } else { p };
-                    let col = if good >= 60.0 { "var(--green)" } else if good >= 30.0 { "var(--gold)" } else { "var(--red)" };
+                    let col = if good >= 60.0 { "var(--green)" } else if good >= 30.0 { "var(--amber)" } else { "var(--red)" };
                     let dir = if p >= 50.0 { format!("Above {:.0}% of tokens", p) } else { format!("Below {:.0}% of tokens", 100.0 - p) };
                     (ordinal(p), p.clamp(3.0, 100.0), col, dir)
                 }
@@ -467,7 +467,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         let sc = p["score"].as_f64();
         let note_s = p["note"].as_str().unwrap_or("");
         let (sc_s, bar_w, col) = match sc {
-            Some(v) => (format!("{v:.0}"), v.clamp(0.0, 100.0), if v >= 70.0 { "var(--green)" } else if v >= 40.0 { "var(--gold)" } else { "var(--red)" }),
+            Some(v) => (format!("{v:.0}"), v.clamp(0.0, 100.0), if v >= 70.0 { "var(--green)" } else if v >= 40.0 { "var(--amber)" } else { "var(--red)" }),
             None => ("n/a".into(), 0.0, "var(--mute)"),
         };
         let med_mark = fleet_pillars

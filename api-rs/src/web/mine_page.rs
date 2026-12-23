@@ -6,7 +6,7 @@ use super::*;
 const STYLE: &str = r#"<style>
 .mtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
 .mtile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px;min-width:0}.mtile .k{color:var(--mute);font-size:var(--t-foot);text-transform:none;letter-spacing:0}.mtile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title2);font-weight:600;margin-top:4px;overflow-wrap:anywhere}.mtile .s{color:var(--mute);font-size:var(--t-foot);margin-top:2px;font-family:var(--font);font-variant-numeric:tabular-nums}
-.mtile.hot{border-color:var(--gold);background:linear-gradient(135deg,rgba(124,155,255,.12),transparent)}.mtile.hot .v{color:var(--gold)}
+.mtile.hot .v{font-size:var(--t-large)}
 .mtile.wide{grid-column:1/-1}.mtile .btn{margin-top:8px;width:100%;height:44px}
 .mh{display:flex;align-items:baseline;justify-content:space-between;margin:24px 0 8px}.mh h2{margin:0;font-size:var(--t-head)}
 .mrows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}.mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.mrow:last-child{border-bottom:0}.mrow .a{font-weight:600}.mrow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.mrow .b{color:var(--mute);font-size:var(--t-foot)}.mrow .c{text-align:right;color:var(--mute);font-size:var(--t-foot)}
