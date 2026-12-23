@@ -58,10 +58,11 @@ fn earn(e: &Value) -> Option<String> {
     ))
 }
 
-/// What the chosen number of bears would earn once staked, sharing the rewards with the others.
-fn join(e: &Value) -> Option<String> {
-    let j = &e["ifYouStake"];
-    Some(format!("Staked, at this week's pace: about <b>{}</b> a day, <b>{}%</b> a year.", cents(j["usdPerDay"].as_f64()?), j["aprPct"].as_f64()?))
+/// What the chosen number of bears earns a day at this week's real rate per bear. The rate stays the same for any number.
+fn daily(e: &Value, count: u64) -> Option<String> {
+    let usd = e["last7dPerDay"]["usdPerBear"].as_f64()? * count as f64;
+    let who = if count == 1 { "one staked bear earns".to_string() } else { format!("{count} staked bears earn") };
+    Some(format!("Based on this week, {who} about <b>{}</b> a day.", cents(usd)))
 }
 
 /// What the connected wallet has, as rows with their buttons. A row only shows a button that can work now.
@@ -100,7 +101,7 @@ pub async fn page(h: HeaderMap) -> Response {
     };
     let body = format!(
         r#"{STYLE}<style>{}</style><div id="bears"><section class="bh"><h1>Get a bear. Put it to work.</h1><p>Mint a BTB Bear, stake it, and it earns a share of every BTBB transfer.</p></section>
-<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><p>Your bear lands in your wallet on Ethereum.</p><div class="stp"><button type="button" data-d="-1" aria-label="One less">&minus;</button><b id="bcount" aria-live="polite">1</b><button type="button" data-d="1" aria-label="One more">+</button><span><em id="bcost">...</em>plus the network fee</span></div><p class="bj" id="bjoin"></p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><div class="swmsg" data-msg role="status"></div></div>
+<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><p>Your bear lands in your wallet on Ethereum.</p><div class="stp"><button type="button" data-d="-1" aria-label="One less">&minus;</button><b id="bcount" aria-live="polite">1</b><button type="button" data-d="1" aria-label="One more">+</button><span><em id="bcost">...</em>plus the network fee</span></div><p class="bj" id="bdaily"></p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><div class="swmsg" data-msg role="status"></div></div>
 <div class="bc"><div class="crew" id="bcrew" aria-hidden="true">{}</div><h2>Your bears</h2>{yours}<p class="bw1"><b>Love one bear? Keep it in your wallet.</b> Staked bears share one pool, so unstaking can give you a different bear back.</p><div class="swmsg" data-msg role="status"></div></div></section>
 <section class="be" id="bearn" hidden></section>
 <section class="bf"><div><b id="bpaid">...</b><span>BTBB paid to staked bears so far</span></div><div><b id="bstaked">...</b><span>bears staked now, sharing the rewards</span></div><div><b id="bleft">...</b><span>bears left to mint</span></div></section>
@@ -131,7 +132,7 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
     reply(StatusCode::OK, json!({
         "n": n, "cost": format!("{} ETH", st["mint"]["costEth"].as_str().unwrap_or("?")), "new": crew(n, ""),
         "left": group(st["mint"]["remaining"].as_u64().unwrap_or(0)), "staked": group(st["pool"]["totalStaked"].as_u64().unwrap_or(0)), "paid": whole(&st["pool"]["btbbPaidTotal"]),
-        "earn": earn(&st["earnings"]), "join": join(&st["earnings"]),
+        "earn": earn(&st["earnings"]), "daily": daily(&st["earnings"], n),
         "mine": wallet.as_ref().map(|_| mine(&st)),
         "crew": wallet.as_ref().filter(|_| count("bearsInWallet") + count("bearsStaked") > 0).map(|_| crew(count("bearsInWallet") + count("bearsStaked"), "")),
     }))
@@ -166,7 +167,7 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
 const JS: &str = r##"(function(){var r=document.getElementById('bears');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},n=1,busy=false,seq=0,wait=0,tries=0;
 var put=function(i,h){var e=$(i);if(e&&h!=null&&e._h!==h){e._h=h;e.innerHTML=h}};
-function load(){var my=++seq;return fetch('/nft/data?n='+n,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.json().then(function(j){if(!x.ok)throw new Error(j.error);return j})}).then(function(d){if(my!==seq||busy)return;put('bcost',d.cost);put('bpaid',d.paid);put('bjoin',d.join||'');if(d.earn){put('bearn',d.earn);$('bearn').hidden=false}else if(tries++<15)setTimeout(load,6000);put('bstaked',d.staked);put('bleft',d.left);put('bmine',d.mine);put('bcrew',d.crew);put('bnew',d['new'])}).catch(function(e){if(my!==seq)return;put('bcost','Try again');['bpaid','bstaked','bleft'].forEach(function(i){if(!$(i)._h)$(i).textContent='n/a'});if($('bmine')&&!$('bmine')._h)$('bmine').innerHTML='<p>'+(e&&e.message?String(e.message).replace(/[<&]/g,''):'Could not read your bears.')+'</p>'})}
+function load(){var my=++seq;return fetch('/nft/data?n='+n,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.json().then(function(j){if(!x.ok)throw new Error(j.error);return j})}).then(function(d){if(my!==seq||busy)return;put('bcost',d.cost);put('bpaid',d.paid);put('bdaily',d.daily||'');if(d.earn){put('bearn',d.earn);$('bearn').hidden=false}else if(tries++<15)setTimeout(load,6000);put('bstaked',d.staked);put('bleft',d.left);put('bmine',d.mine);put('bcrew',d.crew);put('bnew',d['new'])}).catch(function(e){if(my!==seq)return;put('bcost','Try again');['bpaid','bstaked','bleft'].forEach(function(i){if(!$(i)._h)$(i).textContent='n/a'});if($('bmine')&&!$('bmine')._h)$('bmine').innerHTML='<p>'+(e&&e.message?String(e.message).replace(/[<&]/g,''):'Could not read your bears.')+'</p>'})}
 load();
 r.addEventListener('click',async function(e){var c=e.target.closest('.cub');if(c){c.classList.remove('hop');void c.offsetWidth;c.classList.add('hop');return}
  var s=e.target.closest('[data-d]');if(s){if(busy)return;var m=Math.min(20,Math.max(1,n+Number(s.dataset.d)));if(m===n)return;n=m;$('bcount').textContent=n;$('bmint').dataset.n=n;$('bmint').textContent='Mint '+n+(n===1?' bear':' bears');put('bcost','...');clearTimeout(wait);wait=setTimeout(load,220);return}
@@ -195,7 +196,10 @@ mod tests {
         for want in ["Stake 1", "Stake all", "Unstake 200", "1,234 BTBB", ">Claim<", "under 1 BTBB", "Change to BTB"] {
             assert!(all.contains(want), "missing {want}: {all}");
         }
-        assert!(earn(&Value::Null).is_none() && join(&Value::Null).is_none());
+        let week = json!({ "last7dPerDay": { "usdPerBear": 0.04 } });
+        assert_eq!(daily(&week, 1).unwrap(), "Based on this week, one staked bear earns about <b>$0.040</b> a day.");
+        assert_eq!(daily(&week, 5).unwrap(), "Based on this week, 5 staked bears earn about <b>$0.20</b> a day.");
+        assert!(daily(&Value::Null, 1).is_none() && earn(&Value::Null).is_none());
         assert_eq!([cents(0.0053), cents(0.3), cents(0.0002), cents(12.0)], ["$0.005", "$0.30", "under $0.001", "$12.00"]);
         assert!(crew(9, "").contains("and 3 more") && group(99_989) == "99,989" && group(100) == "100");
     }
