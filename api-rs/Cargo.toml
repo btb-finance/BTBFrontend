@@ -59,7 +59,8 @@ opt-level = 3
 # percent of speed fat LTO adds is not worth it here.
 lto = "thin"
 codegen-units = 16
-strip = true
+# Function names stay in, so the addresses the watchdog records on a hang can be read.
+strip = "debuginfo"
 # Unwind (not abort): a panic in one background job ends that job only, not the whole server.
 panic = "unwind"
 
