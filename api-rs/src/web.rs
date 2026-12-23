@@ -384,6 +384,8 @@ fn s<'a>(v: &'a Value, k: &str) -> &'a str {
 // ---- layout ----
 
 const LOGO_192: &[u8] = include_bytes!("../assets/logo-192.png");
+/// The header logo, 72 px, saved with cwebp -q 88 from logo-192.png (the image crate only writes lossless WebP).
+const LOGO_72_WEBP: &[u8] = include_bytes!("../assets/logo-72.webp");
 const LOGO_512: &[u8] = include_bytes!("../assets/logo-512.png");
 const HOME_CTA_3D: &[u8] = include_bytes!("../assets/home-cta-3d.webp");
 const HOME_HERO_3D: &[u8] = include_bytes!("../assets/home-hero-3d.webp");
@@ -455,18 +457,10 @@ fn png(b: &'static [u8]) -> Response {
 
 async fn logo_small_opt(h: HeaderMap) -> Response {
     use std::sync::OnceLock;
-    static WEBP: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     static PNG72: OnceLock<Option<Vec<u8>>> = OnceLock::new();
     let want_webp = h.get("accept").and_then(|v| v.to_str().ok()).map(|s| s.contains("image/webp")).unwrap_or(false);
     if want_webp {
-        if let Some(bytes) = WEBP.get_or_init(|| {
-            let img = image::load_from_memory(LOGO_192).ok()?.resize(72, 72, image::imageops::FilterType::Lanczos3);
-            let mut buf = std::io::Cursor::new(Vec::new());
-            img.write_to(&mut buf, image::ImageFormat::WebP).ok()?;
-            Some(buf.into_inner())
-        }) {
-            return (StatusCode::OK, [("content-type", "image/webp"), ("cache-control", "public, max-age=31536000, immutable"), ("vary", "Accept")], bytes.clone()).into_response();
-        }
+        return (StatusCode::OK, [("content-type", "image/webp"), ("cache-control", "public, max-age=31536000, immutable"), ("vary", "Accept")], LOGO_72_WEBP).into_response();
     }
     if let Some(bytes) = PNG72.get_or_init(|| {
         let img = image::load_from_memory(LOGO_192).ok()?.resize(72, 72, image::imageops::FilterType::Lanczos3);

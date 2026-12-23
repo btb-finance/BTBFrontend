@@ -302,6 +302,34 @@ pub async fn api_token_logos(State(app): State<App>, Query(q): Query<HashMap<Str
     reply(json!({ "chain": chain, "chainId": id, "logos": logos }))
 }
 
+/// Tokens DEX Screener has no image for, asked from LI.FI once each. LI.FI's free limit is shared with swap quotes, so
+/// only this many an hour.
+const LIFI_LOGOS_AN_HOUR: u32 = 20;
+#[derive(Default)]
+struct LifiAsked {
+    hour: i64,
+    count: u32,
+    seen: std::collections::HashSet<String>,
+}
+static LIFI_ASKED: std::sync::LazyLock<Mutex<LifiAsked>> = std::sync::LazyLock::new(Default::default);
+
+fn may_ask_lifi(s: &mut LifiAsked, hour: i64, key: &str) -> bool {
+    if s.hour != hour {
+        (s.hour, s.count) = (hour, 0);
+    }
+    if s.count >= LIFI_LOGOS_AN_HOUR || s.seen.contains(key) {
+        return false;
+    }
+    s.count += 1;
+    s.seen.insert(key.into())
+}
+
+async fn lifi_logo(http: &reqwest::Client, chain: i64, addr: &str) -> Option<String> {
+    let r = http.get(format!("https://li.quest/v1/token?chain={chain}&token={addr}")).timeout(Duration::from_secs(5)).send().await.ok()?;
+    let t: Value = r.error_for_status().ok()?.json().await.ok()?;
+    t["logoURI"].as_str().filter(|u| u.starts_with("https://")).map(String::from)
+}
+
 /// `GET /logo/token/{chain}/{address}`: resized & compressed token logo (few KB).
 pub async fn token_logo_redirect(State(app): State<App>, Path((chain, address)): Path<(String, String)>) -> Response {
     if chain.eq_ignore_ascii_case("solana") {
@@ -338,7 +366,15 @@ pub async fn token_logo_redirect(State(app): State<App>, Path((chain, address)):
             return img_response(img);
         }
     }
-    let Some(upstream) = token_logos(&app.http, id, std::slice::from_ref(&addr)).await.remove(&addr).flatten() else {
+    let mut upstream = token_logos(&app.http, id, std::slice::from_ref(&addr)).await.remove(&addr).flatten();
+    if upstream.is_none() && may_ask_lifi(&mut LIFI_ASKED.lock().unwrap(), chrono::Utc::now().timestamp() / 3600, &key) {
+        upstream = lifi_logo(&app.http, id, &addr).await;
+        if upstream.is_some() {
+            crate::poolsync::logo_store(id, &addr, upstream.clone(), chrono::Utc::now().timestamp());
+            crate::poolsync::logo_save();
+        }
+    }
+    let Some(upstream) = upstream else {
         return (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=3600")], "No logo.").into_response();
     };
     match fetch_and_compress(&app.http, &key, &upstream).await {
@@ -373,4 +409,17 @@ pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<Strin
 pub fn mem_stats() -> serde_json::Value {
     let c = mem_cache().lock().unwrap();
     crate::memreport::line(c.len(), c.iter().map(|(k, v)| k.capacity() + v.bytes.len() + 48).sum())
+}
+
+#[cfg(test)]
+mod lifi_tests {
+    use super::*;
+
+    #[test]
+    fn asks_once_per_token_and_stops_at_the_hourly_limit() {
+        let mut s = LifiAsked::default();
+        assert!(may_ask_lifi(&mut s, 1, "a") && !may_ask_lifi(&mut s, 1, "a"));
+        assert_eq!((0..50).filter(|i| may_ask_lifi(&mut s, 1, &i.to_string())).count(), 19);
+        assert!(may_ask_lifi(&mut s, 2, "b") && !may_ask_lifi(&mut s, 2, "a"));
+    }
 }
