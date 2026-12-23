@@ -629,8 +629,14 @@ pub fn morpho_row(v: &crate::morpho_blue::Vault, apy: f64) -> Option<Value> {
     r["apyMean30d"] = json!(v.apy[2]);
     Some(r)
 }
-pub fn set_morpho(rows: Vec<Value>) {
+pub async fn set_morpho(http: &reqwest::Client, rows: Vec<Value>) {
     keep("morpho", Out { rows, markets: vec![] });
+    // Shown at once, not at the next round of the other sources.
+    if BUILT.lock().unwrap().is_some() {
+        let merkl = crate::merkl::opportunities(http).await;
+        *BUILT.lock().unwrap() = Some(build(&merkl));
+        crate::feedgen::bump();
+    }
 }
 
 // ---- staking: how much each token really grew over the last week ----

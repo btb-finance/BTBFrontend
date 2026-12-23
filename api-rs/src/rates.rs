@@ -57,6 +57,7 @@ fn chain_norm(c: &str) -> String {
         "eth" | "mainnet" | "1" => "ethereum", "8453" => "base", "bsc" | "bnb" | "bnbchain" | "56" => "bsc",
         "arb" | "42161" => "arbitrum", "op" | "optimism" | "10" => "opmainnet", "robinhood" | "4663" => "robinhoodchain",
         "matic" | "137" => "polygon", "avax" | "43114" => "avalanche", "130" => "unichain",
+        "hyperevm" | "hyperliquid" | "999" => "hyperliquidl1",
         _ => return n,
     }
     .to_string()

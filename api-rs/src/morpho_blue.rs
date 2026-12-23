@@ -172,8 +172,24 @@ pub async fn vaults(http: &reqwest::Client) -> Vec<Vault> {
 }
 
 /// Every listed Morpho Blue market, in the shape borrow_options reads.
+/// The markets the listed vaults lend into, from each vault's own withdraw queue. Vaults of the newer kind have no such
+/// queue and answer nothing.
+async fn vault_markets(http: &reqwest::Client, vaults: Vec<(i64, String)>) -> Vec<(i64, String)> {
+    let read = futures::future::join_all(by_chain(vaults).into_iter().map(|(cid, list)| async move {
+        let calls: Vec<_> = list.iter().map(|v| (v.clone(), sel("withdrawQueueLength()"))).collect();
+        let sizes = crate::positions::mc(http, cid, &calls).await;
+        let calls: Vec<_> = list.iter().enumerate().flat_map(|(i, v)| (0..at(&sizes, i, 0).unwrap_or(0.0).min(40.0) as u128).map(move |k| (v.clone(), with_num("withdrawQueue(uint256)", k)))).collect();
+        crate::positions::mc(http, cid, &calls).await.into_iter().flatten().filter(|b| b.len() >= 32).map(|b| (cid, format!("0x{}", b[..32].iter().map(|x| format!("{x:02x}")).collect::<String>()))).collect::<Vec<_>>()
+    }))
+    .await;
+    read.into_iter().flatten().collect()
+}
+
 pub async fn markets(http: &reqwest::Client) -> Option<Vec<Value>> {
-    let all = by_chain(lists(http).await.markets);
+    let l = lists(http).await;
+    let mut ids: HashSet<(i64, String)> = l.markets.into_iter().collect();
+    ids.extend(vault_markets(http, l.vaults).await);
+    let all = by_chain(ids.into_iter().collect());
     let read = futures::future::join_all(all.into_iter().filter_map(|(cid, ids)| Some((cid, ids, BLUE.iter().find(|b| b.0 == cid)?.1.to_string()))).map(|(cid, ids, blue)| async move {
         let with_id = |sig: &str, id: &str| { let mut d = sel(sig); d.extend(hexb(id)); (blue.clone(), d) };
         let calls: Vec<_> = ids.iter().flat_map(|id| [with_id("idToMarketParams(bytes32)", id), with_id("market(bytes32)", id)]).collect();

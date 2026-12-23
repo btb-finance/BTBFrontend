@@ -89,7 +89,7 @@ pub async fn morpho(index: &Index, http: &reqwest::Client) -> anyhow::Result<usi
     }
     anyhow::ensure!(!fresh.is_empty(), "no Morpho vault could be read");
     let n = fresh.len();
-    crate::ownrates::set_morpho(rates);
+    crate::ownrates::set_morpho(http, rates).await;
     index.replace_source("morpho", fresh).await;
     Ok(n)
 }
