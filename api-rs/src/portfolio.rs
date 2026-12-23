@@ -45,6 +45,14 @@ const GOV: &[&str] = &[
     "AAVE", "LINK", "COMP", "CRV", "ENA", "FF", "FT", "MORPHO", "PENDLE", "RPL", "OGN", "SKY", "MKR", "INV", "USUAL", "SYRUP", "UP",
     "KITTEN", "SWAP", "IMU", "YB", "DBR", "OHM", "SIERRA", "LDO", "EIGEN", "REZ", "STO", "AID",
 ];
+/// Dollar coins a protocol issues. Holding one is money in the wallet, not a deposit; what the protocol pays yield on is
+/// the savings or staked version (sDAI, sUSDS, sUSDe), a token of its own.
+const DOLLARS: &[&str] = &[
+    "AID", "BOLD", "DAI", "DOLA", "GHO", "GREEN", "LUSD", "USD0", "USDD", "USDF", "USDS", "USDai", "USDat", "USDe", "USDf", "avUSD", "cUSD", "crvUSD",
+    "frxUSD", "ftUSD", "pUSD", "thUSD",
+];
+/// Coins that are only held, neither dollars nor in GOV: wrapped coins, and tokens that earn nothing by themselves.
+const COINS: &[&str] = &["AERO", "BTB", "BTBB", "BTCB", "CVX", "FLIP", "RIPE", "WBTC", "WETH", "WHYPE"];
 /// Categories whose positions are not ERC-20 balances, or that have nothing to hold.
 const NOT_YET: &[(&str, &str)] = &[
     ("uniswap", "LP positions: see wallet_positions"),
@@ -598,10 +606,19 @@ fn amount_text(x: f64) -> String {
     .to_string()
 }
 
+/// The coin a registry entry is about: "DAI" for "DAI (MCD_DAI)", "GHO" for "GHO stablecoin (Base, bridged)".
+fn ticker(name: &str) -> &str {
+    name.split([' ', '(']).next().unwrap_or("")
+}
+
 fn kind_of(h: &Holding) -> &'static str {
     let sym = h.symbol.to_uppercase();
-    if h.c.category == "Stablecoin Issuer" {
+    // Only our own registry names are trusted here: anyone can name a token DAI.
+    let coin = if h.c.from_index { "" } else { ticker(&h.c.name) };
+    if h.c.category == "Stablecoin Issuer" || DOLLARS.contains(&coin) {
         "stablecoin"
+    } else if COINS.contains(&coin) {
+        "token"
     } else if GOV.contains(&sym.as_str()) || h.c.name.to_lowercase().ends_with(" token") {
         "token"
     } else if h.underlying.is_some() || h.c.category == "Vault" {
@@ -881,7 +898,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "otherBlockchains": non_evm,
             "notReadHereYet": pending,
         },
-        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "the protocol's own token" },
+        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
@@ -1091,5 +1108,54 @@ mod missed_reads {
         let v = crate::tokens::wallet_tokens_on(&http, W, vec![137], None, 0.0, false).await;
         let c = &v["chainsRead"][0];
         assert!(c["skipped"].is_null() && c["partial"].is_string(), "{c}");
+    }
+
+    fn held(category: &str, name: &str, symbol: &str, from_index: bool) -> Holding {
+        let c = Candidate { chain: 1, address: String::new(), protocol: String::new(), slug: String::new(), category: category.into(), name: name.into(), asset: None, from_index };
+        Holding { c, raw: "1".into(), decimals: 18, symbol: symbol.into(), underlying: None }
+    }
+
+    #[test]
+    fn a_coin_in_the_wallet_is_not_a_deposit() {
+        for (category, name, symbol, kind) in [
+            ("CDP", "DAI (MCD_DAI)", "DAI", "stablecoin"),
+            ("Lending", "GHO stablecoin (Base, CCIP-bridged) - standard ERC-20", "GHO", "stablecoin"),
+            ("Basis Trading", "USDe (LayerZero OFT)", "USDe", "stablecoin"),
+            ("Bridge", "BTCB", "BTCB", "token"),
+            ("Dexs", "AERO token (since the 2026-10-22 launch)", "AERO", "token"),
+            ("Bridge", "WBTC (ERC-20, 8 decimals)", "WBTC", "token"),
+            ("Basis Trading", "sUSDe (LayerZero OFT, not a vault)", "sUSDe", "deposit"),
+            ("CDP", "sUSDS (bridged, plain ERC-20, no ERC-4626)", "sUSDS", "deposit"),
+            ("Lending", "vUSDC (Core Pool)", "vUSDC", "deposit"),
+            ("Liquid Staking", "wstETH", "wstETH", "staked"),
+        ] {
+            assert_eq!(kind_of(&held(category, name, symbol, false)), kind, "{name}");
+        }
+        // A market from the index can carry any name, so its name decides nothing.
+        assert_eq!(kind_of(&held("Yield", "DAI market", "yDAI", true)), "deposit");
+    }
+
+    /// Every token of the registry still called a deposit, so that a coin added later is not one by accident.
+    #[test]
+    fn registry_tokens_called_deposits_are_known() {
+        const EARNING: &[&str] = &[
+            "3Crv", "LBTC", "bUSD0", "cvxCRV", "gOHM", "rt-bUSD0", "sOHM", "sUSDS", "sUSDat", "sUSDe", "syrupUSDC", "syrupUSDG", "syrupUSDT", "vBNB", "vBTC", "vETH", "vUSDC",
+            "vUSDT", "xSWAP",
+        ];
+        // Not coins: names, troves and outcome shares are NFTs or ERC-1155.
+        const NOT_COINS: &[&str] = &["BaseRegistrar", "Conditional", "PositionManager", "TroveNFT"];
+        for p in crate::registry::protocols() {
+            for c in p["contracts"].as_array().into_iter().flatten().filter(|c| c["role"] == "token" && c["chainId"].is_i64()) {
+                let name = c["name"].as_str().unwrap_or("");
+                let t = ticker(name);
+                // `candidates` leaves these to their issuers.
+                if name.starts_with("USDC") || name.starts_with("USDT") {
+                    continue;
+                }
+                if kind_of(&held(p["category"].as_str().unwrap_or(""), name, t, false)) == "deposit" {
+                    assert!(EARNING.contains(&t) || NOT_COINS.contains(&t), "{} ({name}): a coin (DOLLARS, COINS or GOV) or a token that earns (EARNING)?", p["name"]);
+                }
+            }
+        }
     }
 }
