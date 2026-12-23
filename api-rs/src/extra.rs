@@ -183,6 +183,9 @@ async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(St
         130 => "unichain-mainnet",
         8453 => "base-mainnet",
         42161 => "arb-mainnet",
+        4663 => "robinhood-mainnet",
+        57073 => "ink-mainnet",
+        // Arc: Alchemy answers, but a list with tokens in it was never seen, and a wrong empty list would hide a position.
         _ if BLOCKSCOUT.contains(&chain) => return missed(chain),
         _ => return vec![],
     };
