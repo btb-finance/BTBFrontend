@@ -2292,7 +2292,9 @@ struct RunGuard(&'static str);
 
 impl RunGuard {
     fn acquire(name: &'static str) -> Option<RunGuard> {
-        RUNNING.lock().unwrap().insert(name).then_some(RunGuard(name))
+        // The guard is made only when the name was free. then_some would make it either way, and dropping the unused one
+        // asks for the lock this line still holds: that deadlock froze the server (2026-12-23).
+        RUNNING.lock().unwrap().insert(name).then(|| RunGuard(name))
     }
 }
 
@@ -2634,6 +2636,20 @@ mod catch_up_tests {
         assert_eq!(settled_session(pkt(2026, 12, 14, 11, 0)), "2026-12-11"); // Monday morning: Friday's close
         assert_eq!(settled_session(pkt(2026, 12, 14, 17, 0)), "2026-12-14"); // Monday after the close
         assert_eq!(settled_session(pkt(2026, 12, 13, 12, 0)), "2026-12-11"); // Sunday
+    }
+
+    #[test]
+    fn a_job_still_running_is_skipped_without_freezing() {
+        // On its own thread: the old code waited for its own lock here for ever, which froze the whole server.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let first = RunGuard::acquire("test job");
+            let second = RunGuard::acquire("test job").is_none();
+            let still_marked = RunGuard::acquire("test job").is_none();
+            drop(first);
+            let _ = tx.send(second && still_marked && RunGuard::acquire("test job").is_some());
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(true), "the second start of a running job must be refused at once");
     }
 
     #[test]

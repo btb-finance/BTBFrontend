@@ -233,6 +233,7 @@ Disallow: /api/v1/account\n\
 Disallow: /api/v1/admin\n\
 Disallow: /notifications\n\
 Disallow: /search/live\n\
+Disallow: /try?\n\
 Disallow: /portfolio/0x\n\
 Disallow: /ask/send\n\
 Disallow: /ask/chats\n\
