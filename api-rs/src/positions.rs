@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 pub mod manage;
 
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
-const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
+pub(crate) const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
 const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901];
 
 fn chain_name(id: i64) -> &'static str {

@@ -1,6 +1,4 @@
-//! Lightweight `/simulate` (LP range simulator) and `/nft` (BTB Bear NFT mint/stake/claim) pages.
-//! Zero duplicated math or contract logic — both pages talk directly to `/api/v1/pools/range-sim`,
-//! `/api/v1/pools`, and `/api/v1/btb`.
+//! `/simulate`: the LP range simulator, drawn from `/api/v1/pools/range-sim` and `/api/v1/pools`.
 
 use super::*;
 
@@ -91,74 +89,6 @@ pub async fn simulate_page() -> Response {
 </div>"#
     );
     ok(pg.render(&body), "public, max-age=300")
-}
-
-const NFT_JS: &str = r##"(function(){
-var $=function(id){return document.getElementById(id)};
-var cw=function(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''};
-var msg=$('nft-msg');
-function say(t,err){msg.className='sn-msg'+(err?' err':'');msg.textContent=t||''}
-function load(){
-  var w=cw()||'0x000000000000000000000000000000000000dEaD';
-  fetch('/api/v1/btb?action=bear_status&wallet='+encodeURIComponent(w)).then(function(r){return r.json()}).then(function(d){
-    var m=d.mint||{};
-    $('n-rem').textContent=m.remaining!=null?m.remaining:'n/a';
-    $('n-price').textContent=m.priceEth?(m.priceEth+' ETH'):'n/a';
-    $('n-held').textContent=cw()?(d.bearsInWallet!=null?d.bearsInWallet:'0'):'Connect';
-    $('n-staked').textContent=cw()?(d.bearsStaked!=null?d.bearsStaked:'0'):'Connect';
-    $('n-pend').textContent=cw()?(d.claimableBtbb!=null?d.claimableBtbb:'0'):'Connect';
-  }).catch(function(e){say('Could not load Bear status: '+e,true)});
-}
-function act(action,extra){
-  var w=cw();if(!w){var wb=$('walletbtn');if(wb)wb.click();say('Connect your Ethereum wallet first.',true);return}
-  say('Building '+action+' transaction via /api/v1/btb ...');
-  var qs='action='+encodeURIComponent(action)+'&wallet='+encodeURIComponent(w);
-  if(extra)Object.keys(extra).forEach(function(k){if(extra[k])qs+='&'+encodeURIComponent(k)+'='+encodeURIComponent(extra[k])});
-  fetch('/api/v1/btb?'+qs).then(function(r){return r.json().then(function(j){return {ok:r.ok,j:j}})}).then(function(res){
-    if(!res.ok){say((res.j.error&&res.j.error.message)||res.j.error||'Action failed',true);return}
-    if(res.j.signLink){location.href=res.j.signLink;return}
-    say(res.j.signLinkWithheld||'Transaction built (no sign link available).',true);
-  }).catch(function(e){say(String(e),true)});
-}
-$('b-mint').onclick=function(){act('bear_mint',{count:$('n-cnt').value||'1'})};
-$('b-stake').onclick=function(){act('bear_stake',{})};
-$('b-claim').onclick=function(){act('bear_claim',{})};
-$('b-unstake').onclick=function(){act('bear_unstake',{})};
-load();
-})();"##;
-
-/// `GET /nft`: BTB Bear NFT mint, stake, claim BTBB, and unstake — powered directly by `/api/v1/btb` (`build_btb`).
-pub async fn nft_page() -> Response {
-    let mut pg = Page::new("BTB Bear NFT, Mint & Stake", "mine", None);
-    pg.desc = Some("Mint and stake BTB Bear NFTs on Ethereum to earn BTBB rewards and weekly XP. Powered by /api/v1/btb and MCP tool build_btb.");
-    pg.canonical = Some("/nft");
-    pg.extra_js = Some(NFT_JS);
-    let body = format!(
-        r#"{STYLE}<div class="sn">
-<h1>BTB Bear NFT</h1>
-<p class="sub">Mint and stake BTB Bears on Ethereum to earn BTBB rewards and 1,000 XP per Bear.</p>
-<div class="sn-kpis">
-<div class="sn-kpi"><div class="k">Remaining</div><div class="v" id="n-rem">...</div></div>
-<div class="sn-kpi"><div class="k">Mint price</div><div class="v" id="n-price">...</div></div>
-<div class="sn-kpi"><div class="k">Your Bears</div><div class="v" id="n-held">...</div></div>
-<div class="sn-kpi"><div class="k">Staked</div><div class="v" id="n-staked">...</div></div>
-<div class="sn-kpi"><div class="k">Pending BTBB</div><div class="v" id="n-pend">...</div></div>
-</div>
-<div class="sn-box">
-<div class="sn-row">
-<label style="flex:0 1 120px">Mint count<input id="n-cnt" type="number" min="1" max="20" value="1"></label>
-<div class="sn-acts">
-<button type="button" class="btn go" id="b-mint">Mint Bears</button>
-<button type="button" class="btn" id="b-stake">Stake all Bears</button>
-<button type="button" class="btn" id="b-claim">Claim BTBB</button>
-<button type="button" class="btn" id="b-unstake">Unstake Bears</button>
-</div>
-</div>
-<div id="nft-msg" class="sn-msg"></div>
-</div>
-</div>"#
-    );
-    ok(pg.render(&body), "no-store")
 }
 
 /// `POST /simulate/xp`: Simulate XP for the connected wallet (src/rewards.rs decides; the page cannot name an amount).

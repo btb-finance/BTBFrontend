@@ -24,6 +24,7 @@ mod intel_page;
 pub(crate) mod ask;
 mod docs_page;
 mod home_page;
+pub mod lost_page;
 mod ui;
 mod pool_lp;
 mod swap_page;
@@ -40,6 +41,7 @@ mod overview_page;
 mod smartlps_page;
 mod dev_page;
 mod seo_pages;
+mod bears_page;
 mod sim_nft_page;
 pub(crate) mod ai_md;
 mod legal;
@@ -60,6 +62,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/assets/app/{id}/site.js", get(|| async { asset("application/javascript; charset=utf-8", SCRIPT_ALL.as_bytes()) }))
         .route("/home-cta-3d.webp", get(|| async { webp(HOME_CTA_3D) }))
         .route("/home-hero-3d.webp", get(|| async { webp(HOME_HERO_3D) }))
+        .route("/bears-cut.png", get(|| async { png(BEARS_CUT) }))
         .route("/bears.webp", get(|| async { webp(BEAR_FACES) }))
         .route("/home-btb-3d.webp", get(|| async { webp(HOME_BTB_3D) }))
         .route("/home-hub-3d.webp", get(|| async { webp(HOME_HUB_3D) }))
@@ -163,7 +166,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn/build", get(earn_page::build))
         .route("/earn/{asset}", get(earn_page::earn_asset))
         .route("/simulate", get(sim_nft_page::simulate_page))
-        .route("/nft", get(sim_nft_page::nft_page))
+        .route("/nft", get(bears_page::page))
+        .route("/nft/data", get(bears_page::data))
+        .route("/nft/build", get(bears_page::build))
         .route("/stake", get(|| async { redirect_perm("/earn") }))
         .route("/lp/view", get(lp_manage::view))
         .route("/lp/build", get(lp_manage::build))
@@ -219,9 +224,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
 /// Smart resolver when a user or Google link opens `/{address}` directly:
 /// pool address -> `/pools/{chain}/{id}`, token address -> `/scan?token={addr}&chain={chain}`,
 /// wallet address -> `/portfolio/{addr}`, anything else -> 404.
-async fn resolve_address(State(app): State<App>, Path(addr): Path<String>) -> Response {
+async fn resolve_address(State(app): State<App>, Path(addr): Path<String>, h: HeaderMap) -> Response {
     if !is_wallet(&addr) {
-        return StatusCode::NOT_FOUND.into_response();
+        return if lost_page::wants_page(&h) { lost_page::page() } else { StatusCode::NOT_FOUND.into_response() };
     }
     if let Some(sn) = crate::snapshot_now(&app).await {
         let al = addr.to_lowercase();
@@ -382,6 +387,8 @@ const HOME_HERO_3D: &[u8] = include_bytes!("../assets/home-hero-3d.webp");
 /// The picture of a connected wallet: 64 Pixel Bears from our own collection (8 by 8, cropped to the face). Each page
 /// load shows a random one. Kept here because public IPFS gateways often refuse or time out.
 const BEAR_FACES: &[u8] = include_bytes!("../assets/bears.webp");
+/// Eight of them cut out of their tiles, 18 by 18 pixels each, for the home page and the lost page.
+const BEARS_CUT: &[u8] = include_bytes!("../assets/bears-cut.png");
 const HOME_BTB_3D: &[u8] = include_bytes!("../assets/home-btb-3d.webp");
 const HOME_HUB_3D: &[u8] = include_bytes!("../assets/home-hub-3d.webp");
 const HOME_SAFETY_V2: &[u8] = include_bytes!("../assets/home-safety-v2.webp");
@@ -1384,6 +1391,7 @@ fn nav_svg(id: &str) -> String {
         "portfolio" => r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#,
         "pools" => r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#,
         "swap" => r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#,
+        "bears" => r#"<circle cx="6" cy="6.500" r="2.500"/><circle cx="18" cy="6.500" r="2.500"/><rect x="4.500" y="6.500" width="15" height="14" rx="6"/><path d="M9.500 12.500h.01M14.500 12.500h.01M11 16h2"/>"#,
         "mine" => r#"<path d="M14 10 4 20"/><path d="M7 4c6-1 11 2 13 9"/><path d="M7 4l3 3"/><path d="m20 13-3-3"/>"#,
         "earn" => r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#,
         "ask" => r#"<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/>"#,

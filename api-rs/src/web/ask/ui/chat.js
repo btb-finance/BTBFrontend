@@ -18,6 +18,8 @@ fetch('/ask/models',{cache:'no-store'}).then(function(r){return r.json()}).then(
  menu.addEventListener('click',function(e){var b=e.target.closest('button[data-id]');if(!b)return;var id=b.dataset.id;inp.value=id;try{localStorage.setItem('btb-ask-model',id)}catch(_){}renderModelMenu(id);menu.hidden=true;btn.setAttribute('aria-expanded','false')});
  document.addEventListener('click',function(e){if(!menu.hidden&&!menu.contains(e.target)&&e.target!==btn){menu.hidden=true;btn.setAttribute('aria-expanded','false')}});
  document.addEventListener('keydown',function(e){if(e.key==='Escape'&&!menu.hidden){menu.hidden=true;btn.setAttribute('aria-expanded','false')}})})();
+// The bear tells a new answer: it talks for a moment while the lines come in, then sits still.
+function talk(d){if(!BEAR)return;var b=d.querySelector('.bw');d.classList.add('fresh');if(b)b.className='bw talk';setTimeout(function(){d.classList.remove('fresh');if(b)b.className='bw'},2600)}
 async function ask(text){if(busy||!text.trim())return;setBusy(true);add('user',esc(text));$('ask-in').value='';grow();
  var tk=thinkEl(),w=tk.el;$('ask-msgs').appendChild(w);w.scrollIntoView({block:'end'});function endThink(){tk.stop();w.remove()}
  var fl=chipsState();ctl=new AbortController();
@@ -31,7 +33,7 @@ async function ask(text){if(busy||!text.trim())return;setBusy(true);add('user',e
    else if(e.t==='action'){tk.action(e);w.scrollIntoView({block:'end'})}
    else if(e.t==='chart'){var ch=chartEl(e.chart);ch.classList.add('live');$('ask-msgs').insertBefore(ch,w)}
    else if(e.t==='card'){var ca=approvalEl(e.card);ca.classList.add('live');$('ask-msgs').insertBefore(ca,w)}
-   else if(e.t==='done'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',render(e.reply),e.steps,e.extra);ring(e.extra&&e.extra.context?e.extra.context.pct:0);hist.push({role:'user',content:text},{role:'assistant',content:e.reply,steps:e.steps,extra:e.extra});save();if(stored)paintSide()}
+   else if(e.t==='done'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});talk(add('assistant',render(e.reply),e.steps,e.extra));ring(e.extra&&e.extra.context?e.extra.context.pct:0);hist.push({role:'user',content:text},{role:'assistant',content:e.reply,steps:e.steps,extra:e.extra});save();if(stored)paintSide()}
    else if(e.t==='error'){done=true;endThink();document.querySelectorAll('.live').forEach(function(n){n.remove()});add('assistant',esc(e.message))}}
   while(true){var x=await rd.read();if(x.done)break;buf+=dec.decode(x.value,{stream:true});var ls=buf.split('\n');buf=ls.pop();for(var i=0;i<ls.length;i++)handleLine(ls[i])}
   if(buf.trim())handleLine(buf.trim());

@@ -29,27 +29,106 @@ fn parse(amount: &str, dec: u32) -> Result<u128, String> {
     crate::swap::to_base_units(amount, dec).parse::<u128>().map_err(|_| "amount is not a number".to_string())
 }
 
+/// What the staking contract had credited to one staked Bear up to a block (BTBB, before the 1% claim fee), with the
+/// block's time. Fees not collected yet count too, so the difference between two blocks is exactly what one Bear earned.
+#[derive(Clone, Copy)]
+struct Credit {
+    at: f64,
+    per_bear: f64,
+    staked: f64,
+    /// Of that, what still waits in fees since the last collection.
+    waiting: f64,
+}
+
+async fn credit(http: &reqwest::Client, block: Option<u64>) -> Option<Credit> {
+    let sel = |sig: &str| crate::launchpads::unhex(&selector(sig));
+    let calls = [
+        (crate::positions::MULTICALL3.to_string(), sel("getCurrentBlockTimestamp()")),
+        (STAKING.to_string(), sel("getStats()")),
+        (STAKING.to_string(), sel("accRewardPerNFT()")),
+    ];
+    let out = crate::positions::mc_at(http, CHAIN, &calls, block).await;
+    // Read as f64: the per Bear counter is scaled by 1e18 twice and does not fit in 128 bits.
+    let num = |i: usize, w: usize| out.get(i)?.as_ref()?.get(w * 32..w * 32 + 32).map(|b| b.iter().fold(0.0, |a, x| a * 256.0 + f64::from(*x)));
+    let (at, staked, pending, acc) = (num(0, 0)?, num(1, 0)?, num(1, 2)?, num(2, 0)?);
+    (at > 0.0 && staked > 0.0).then(|| Credit { at, per_bear: acc / 1e36 + pending / 1e18 / staked, staked, waiting: pending / 1e18 / staked })
+}
+
+/// BTBB one staked Bear earned a day between two reads, after the 1% fee a claim pays.
+fn per_day(then: Credit, now: Credit) -> Option<f64> {
+    let days = (now.at - then.at) / 86_400.0;
+    (days > 0.5).then(|| ((now.per_bear - then.per_bear) / days * 0.99).max(0.0))
+}
+
+/// Now, a day ago and a week ago, read again at most every five minutes.
+async fn credits(http: &reqwest::Client) -> Option<[Credit; 3]> {
+    static LAST: tokio::sync::Mutex<Option<(std::time::Instant, [Credit; 3])>> = tokio::sync::Mutex::const_new(None);
+    let mut last = LAST.lock().await;
+    if let Some((t, c)) = *last && t.elapsed().as_secs() < 300 {
+        return Some(c);
+    }
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] });
+    let v = crate::rpcpool::post(http, CHAIN, &body, std::time::Duration::from_secs(7)).await.ok()?;
+    let head = u64::from_str_radix(v["result"].as_str()?.trim_start_matches("0x"), 16).ok()?;
+    // 7,200 blocks of 12 seconds make a day; the blocks' own times correct for missed ones.
+    let (now, day, week) = futures::join!(credit(http, None), credit(http, Some(head.checked_sub(7_200)?)), credit(http, Some(head.checked_sub(50_400)?)));
+    let c = [now?, day?, week?];
+    *last = Some((std::time::Instant::now(), c));
+    Some(c)
+}
+
+/// What staking pays against what a Bear costs, both at today's prices. None when the chain or a price did not answer.
+async fn bear_earnings(http: &reqwest::Client, bear_wei: u128, count: u64) -> Option<Value> {
+    const WETH: &str = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+    let (c, btb) = futures::join!(credits(http), btb_price(http));
+    let ([now, day, week], btb) = (c?, btb.filter(|p| *p > 0.0)?);
+    let eth_usd = crate::prices::usd_of(&[(CHAIN, WETH.into())]).into_values().next().filter(|p| *p > 0.0)?;
+    let cost = bear_wei as f64 / 1e18 * eth_usd;
+    if cost <= 0.0 {
+        return None;
+    }
+    let (d1, d7) = (per_day(day, now)?, per_day(week, now)?);
+    let apr = |btbb: f64| (btbb * btb * 365.0 / cost * 1000.0).round() / 10.0;
+    let small = |x: f64| (x * 1e6).round() / 1e6;
+    // Whoever joins shares the same fees with one more: what it would pay after `count` new Bears are staked.
+    let joined = d7 * now.staked / (now.staked + count as f64);
+    Some(json!({
+        "bearCostEth": eth(bear_wei), "bearCostUsd": (cost * 100.0).round() / 100.0, "btbUsd": btb, "ethUsd": (eth_usd * 100.0).round() / 100.0,
+        "last24h": { "btbbPerBear": d1.round(), "usdPerBear": small(d1 * btb), "aprPct": apr(d1) },
+        "last7dPerDay": { "btbbPerBear": d7.round(), "usdPerBear": small(d7 * btb), "aprPct": apr(d7) },
+        "waitingPerStakedBear": { "btbb": (now.waiting * 0.99).round(), "usd": small(now.waiting * 0.99 * btb), "basis": "built up for each Bear staked all along since fees were last collected; a Bear staked today does not share in it" },
+        "ifYouStake": { "bears": count, "usdPerDay": small(joined * btb * count as f64), "aprPct": apr(joined), "basis": "the last 7 days' pace, shared with your Bears too" },
+        "basis": "What the staking contract credited to one staked Bear between two blocks, less the 1% claim fee, at today's BTB price, against today's mint price without the network fee. Rewards follow BTBB trading and change every day.",
+    }))
+}
+
 /// The wallet's Bear position: NFTs held and staked, rewards waiting (after the 1% BTBB fee), the pool's estimate.
-pub async fn bear_status(http: &reqwest::Client, wallet: &str) -> Value {
+pub async fn bear_status(http: &reqwest::Client, wallet: &str, count: u64) -> Value {
+    let count = count.clamp(1, MAX_IDS as u64);
     let wa = [T::Addr(wallet.into())];
     let stats_q = format!("0x{}", selector("getStats()"));
-    let (held, staked, pending, price, left, stats) = futures::join!(
+    let (held, staked, pending, price, left, cost, btbb, stats) = futures::join!(
         u(http, BEAR, "balanceOf(address)", wa.to_vec()),
         u(http, STAKING, "stakedCountOf(address)", wa.to_vec()),
         u(http, STAKING, "pendingRewardsNet(address)", wa.to_vec()),
         u(http, BEAR, "pricePerNFT()", vec![]),
         u(http, BEAR, "remainingSupply()", vec![]),
+        u(http, BEAR, "getPrice(uint256)", vec![T::U(count as u128)]),
+        u(http, BTBB, "balanceOf(address)", wa.to_vec()),
         call(http, CHAIN, STAKING, &stats_q),
     );
     let stats = stats.unwrap_or_default();
-    // The pool's own estimate (word 4) counts rewards not yet collected; the last 24 hours is what Bears really earned.
+    let earnings = bear_earnings(http, price, count).await;
+    // The contract's "last 24h" counter (word 3) restarts only when fees are collected, and that collection can hold many
+    // days of fees: a rough guide, never a promise. The total paid so far (word 1) is exact.
     let staked_total = word(&stats, 0).max(1) as f64;
     let per_nft_year = word(&stats, 3) as f64 / 1e18 * 365.0 / staked_total;
     json!({
-        "wallet": wallet, "bearsInWallet": held, "bearsStaked": staked, "claimableBtbb": units(pending, 18),
-        "pool": { "totalStaked": word(&stats, 0), "btbbPerBearPerYear": per_nft_year.round(), "btbbPerBearPerYearBasis": "the last 24 hours of rewards times 365, split over the Bears staked now", "btbbLast24h": units(word(&stats, 3), 18) },
-        "mint": { "priceEth": eth(price), "remaining": left },
-        "how": "Every BTBB transfer pays 1%, and all of it goes to staked Bears. Claims pay BTBB less its 1% fee; redeem BTBB 1:1 for BTB.",
+        "wallet": wallet, "bearsInWallet": held, "bearsStaked": staked, "claimableBtbb": units(pending, 18), "btbbInWallet": units(btbb, 18),
+        "pool": { "totalStaked": word(&stats, 0), "btbbPaidTotal": units(word(&stats, 1), 18), "btbbPerBearPerYear": earnings.as_ref().and_then(|e| e["last7dPerDay"]["btbbPerBear"].as_f64()).map_or(per_nft_year, |d| d * 365.0).round(), "btbbPerBearPerYearBasis": if earnings.is_some() { "the last 7 days' pace, times 365" } else { "a rough guide only: the contract's recent rewards counter times 365, split over the Bears staked now. The counter can hold more than a day of fees, or be days old" }, "btbbLast24h": earnings.as_ref().and_then(|e| e["last24h"]["btbbPerBear"].as_f64()).map_or_else(|| units(word(&stats, 3), 18), |d| format!("{}", (d / 0.99 * word(&stats, 0) as f64).round())) },
+        "earnings": earnings,
+        "mint": { "priceEth": eth(price), "remaining": left, "count": count, "costEth": eth(if cost == 0 { price * count as u128 } else { cost }) },
+        "how": "Every BTBB transfer pays 1%, and all of it goes to staked Bears. Claims pay BTBB less its 1% fee; redeem BTBB 1:1 for BTB. Staked Bears share one pool: unstaking returns the Bears staked last, which may not be the ones you put in.",
     })
 }
 
@@ -76,7 +155,7 @@ async fn approve_if(http: &reqwest::Client, token: &str, wallet: &str, spender: 
 pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Option<u64>, amount: Option<String>) -> Result<Value, String> {
     let w = || T::Addr(wallet.into());
     match action {
-        "bear_status" => Ok(bear_status(http, wallet).await),
+        "bear_status" => Ok(bear_status(http, wallet, count.unwrap_or(1)).await),
         "bear_mint" => {
             let asked = count.unwrap_or(1).max(1);
             let n = asked.min(MAX_IDS as u64) as u128;
@@ -280,4 +359,30 @@ pub async fn rewards(http: &reqwest::Client, convex: &str, wallet: Option<&str>)
         }
     }
     out
+}
+
+#[cfg(test)]
+mod bear_tests {
+    use super::*;
+
+    /// `cargo test bear_credit_live -- --ignored --nocapture`: the three reads the APR rests on, from the chain.
+    #[tokio::test]
+    #[ignore = "reads Ethereum"]
+    async fn bear_credit_live() {
+        let http = reqwest::Client::builder().user_agent("btb-api/0.1").build().unwrap();
+        crate::rpcpool::refresh(&http).await;
+        crate::rpcpool::rank(&http).await;
+        let c = credits(&http).await.map(|c| c.map(|x| (x.at, x.per_bear, x.staked)));
+        println!("credits {c:?}\nbtb {:?} {:?}", btb_price(&http).await, crate::swap::kyber_quote(&http, CHAIN, BTB, USDC, "1000000000000000000000000", 6, 18, None).await.map(|q| q.amount_out));
+        assert!(c.is_some());
+    }
+
+    #[test]
+    fn a_day_is_measured_not_assumed() {
+        let c = |at: f64, per_bear: f64| Credit { at, per_bear, staked: 6.0, waiting: 0.0 };
+        // 200 BTBB over two days is 100 a day, 99 after the claim fee.
+        assert!((per_day(c(0.0, 1000.0), c(172_800.0, 1200.0)).unwrap() - 99.0).abs() < 1e-9);
+        assert_eq!(per_day(c(0.0, 1000.0), c(60.0, 1200.0)), None);
+        assert_eq!(per_day(c(0.0, 1200.0), c(86_400.0, 1000.0)), Some(0.0));
+    }
 }

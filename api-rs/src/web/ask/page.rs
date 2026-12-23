@@ -17,7 +17,7 @@ fn js() -> &'static str {
 
 fn css() -> &'static str {
     static C: OnceLock<String> = OnceLock::new();
-    C.get_or_init(|| CSS_PARTS.join("\n"))
+    C.get_or_init(|| format!("{}\n{}", home_page::CUB, CSS_PARTS.join("\n")))
 }
 
 fn svg(d: &str) -> String {
@@ -59,9 +59,11 @@ pub fn markup(psx: bool) -> String {
     let mic20 = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#).replace(r#"width="18" height="18""#, r#"width="22" height="22""#);
     let send = svg(r#"<path d="M12 19V5"/><path d="m5 12 7-7 7 7"/>"#);
     let mic = svg(r#"<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>"#);
+    // The bear is BTB's; psxlens.com has none.
+    let (bear, hero) = if psx { ("", "") } else { (" data-bear", r#"<b class="cub" aria-hidden="true"></b>"#) };
     let body = format!(
-        r#"<style>{}</style><aside class="aside" id="ask-side" aria-label="Your chats"><div class="ash"><b>Chats</b><button type="button" id="side-new">New chat</button></div><div class="asl" id="side-list"></div></aside><div class="ask home" id="ask"><div class="top"><button type="button" class="exit" id="ask-exit" aria-label="Back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Back</button><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share</button></div></div>
-<div class="abody" id="ask-body"><div class="hero"><h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p><div class="sug" id="ask-sug">{suggestions}</div></div>
+        r#"<style>{}</style><aside class="aside" id="ask-side" aria-label="Your chats"><div class="ash"><b>Chats</b><button type="button" id="side-new">New chat</button></div><div class="asl" id="side-list"></div></aside><div class="ask home" id="ask"{bear}><div class="top"><button type="button" class="exit" id="ask-exit" aria-label="Back"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>Back</button><div class="acts"><button type="button" id="ask-new">New</button><button type="button" id="ask-hist-btn" hidden>History</button><button type="button" id="ask-share-btn" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Share</button></div></div>
+<div class="abody" id="ask-body"><div class="hero">{hero}<h1>What do you want to do?</h1><p>Pools, swaps, tokens and your positions, with live data.</p><div class="sug" id="ask-sug">{suggestions}</div></div>
 <div class="msgs" id="ask-msgs"></div></div>
 <div class="inp"><form class="comp" id="ask-form"><textarea id="ask-in" rows="1" aria-label="Ask a question" placeholder="Ask about pools, swaps, tokens" autocomplete="off"></textarea>
 <div class="ctl"><button type="button" class="cplus" id="ask-plus" aria-label="More" aria-haspopup="menu">+</button>
@@ -110,7 +112,7 @@ pub async fn shared_page(Path(id): Path<String>) -> Response {
     pg.extra_js = Some(shared_js(&id));
     let safe: String = id.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect();
     let body = format!(
-        r#"<style>{}</style><div class="ask shared" id="ask" data-sid="{safe}"><div class="top"><b id="shared-title">Shared chat</b><div class="acts"><a class="btn go" href="/ask" style="height:36px;padding:0 16px">Open Ask</a></div></div>
+        r#"<style>{}</style><div class="ask shared" id="ask" data-bear data-sid="{safe}"><div class="top"><b id="shared-title">Shared chat</b><div class="acts"><a class="btn go" href="/ask" style="height:36px;padding:0 16px">Open Ask</a></div></div>
 <div class="abody"><div class="msgs" id="ask-msgs"></div></div><div class="note3">A shared chat. Anyone with the link can read it.</div></div>"#,
         css()
     );

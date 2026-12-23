@@ -1156,7 +1156,10 @@ fn rest_routes(r: Router<App>) -> Router<App> {
 }
 
 /// Any path with no route.
-async fn no_route() -> Response {
+async fn no_route(uri: axum::http::Uri, h: HeaderMap) -> Response {
+    if !uri.path().starts_with("/api") && web::lost_page::wants_page(&h) {
+        return web::lost_page::page();
+    }
     rest_error(StatusCode::NOT_FOUND, "not_found", "Not found. This server answers /api/mcp, /api/v1 and the btb.finance pages.")
 }
 

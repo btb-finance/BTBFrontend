@@ -11,6 +11,7 @@ pub const GROUPS: [(&str, &[Item]); 4] = [
         Item("/swap", "Swap", "swap", "Trade tokens or move them between chains"),
         Item("/earn", "Earn", "earn", "Earn interest on tokens you hold"),
         Item("/mine", "Mine", "mine", "Weekly BTB rewards and your daily check in"),
+        Item("/nft", "Bears", "bears", "Mint a bear, stake it and earn"),
         Item("/ask", "Ask BTB", "ask", "Ask anything in your own words"),
     ]),
     ("Markets", &[
