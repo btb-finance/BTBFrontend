@@ -15,7 +15,7 @@ use std::time::Duration;
 fn pad_addr(a: &str) -> String {
     format!("{:0>64}", a.trim_prefix("0x").to_lowercase())
 }
-fn pad_u(x: u128) -> String {
+pub(crate) fn pad_u(x: u128) -> String {
     format!("{x:064x}")
 }
 fn is_addr(s: &str) -> bool {
@@ -25,10 +25,10 @@ fn hex_u128(h: &str) -> u128 {
     let t = h.trim_prefix("0x").trim_start_matches('0');
     if t.len() > 32 { u128::MAX } else { u128::from_str_radix(if t.is_empty() { "0" } else { t }, 16).unwrap_or(0) }
 }
-fn units(raw: u128, dec: u32) -> String {
+pub(crate) fn units(raw: u128, dec: u32) -> String {
     format_units(&raw.to_string(), dec as usize)
 }
-fn parse_units(amount: &str, dec: u32) -> Result<u128, ToolError> {
+pub(crate) fn parse_units(amount: &str, dec: u32) -> Result<u128, ToolError> {
     to_base_units(amount, dec).parse::<u128>().map_err(|_| ToolError("amount is too large".into()))
 }
 fn is_decimal(s: &str) -> bool {
@@ -47,42 +47,42 @@ async fn read_addr(http: &reqwest::Client, chain: i64, to: &str, data: &str) -> 
     }
     Ok(format!("0x{}", &h[24..64]))
 }
-async fn balance_of(http: &reqwest::Client, chain: i64, token: &str, owner: &str) -> Result<u128, ToolError> {
+pub(crate) async fn balance_of(http: &reqwest::Client, chain: i64, token: &str, owner: &str) -> Result<u128, ToolError> {
     read_u(http, chain, token, format!("0x70a08231{}", pad_addr(owner))).await
 }
-async fn allowance(http: &reqwest::Client, chain: i64, token: &str, owner: &str, spender: &str) -> Result<u128, ToolError> {
+pub(crate) async fn allowance(http: &reqwest::Client, chain: i64, token: &str, owner: &str, spender: &str) -> Result<u128, ToolError> {
     read_u(http, chain, token, format!("0xdd62ed3e{}{}", pad_addr(owner), pad_addr(spender))).await
 }
-async fn decimals(http: &reqwest::Client, chain: i64, token: &str) -> Result<u32, ToolError> {
+pub(crate) async fn decimals(http: &reqwest::Client, chain: i64, token: &str) -> Result<u32, ToolError> {
     read_u(http, chain, token, "0x313ce567".into()).await.map(|d| d as u32)
 }
-async fn symbol(http: &reqwest::Client, chain: i64, token: &str) -> String {
+pub(crate) async fn symbol(http: &reqwest::Client, chain: i64, token: &str) -> String {
     swap::eth_call(http, chain, token, "0x95d89b41", None).await.ok().and_then(|h| swap::decode_string(&h)).unwrap_or_else(|| "?".into())
 }
 async fn native_balance(http: &reqwest::Client, chain: i64, owner: &str) -> u128 {
     let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [owner, "latest"] }), Duration::from_secs(12)).await.ok();
     r.and_then(|v| v["result"].as_str().map(hex_u128)).unwrap_or(0)
 }
-fn approve_data(spender: &str, amount: u128) -> String {
+pub(crate) fn approve_data(spender: &str, amount: u128) -> String {
     format!("0x095ea7b3{}{}", pad_addr(spender), pad_u(amount))
 }
 
 /// A dry run of the final step from the wallet (build.ts simulate), worded like viem's messages.
 /// Dry run of every step in order (sim::steps); the result goes on the last step.
-async fn flow(http: &reqwest::Client, chain: i64, wallet: &str, calls: &[Call]) -> Value {
+pub(crate) async fn flow(http: &reqwest::Client, chain: i64, wallet: &str, calls: &[Call]) -> Value {
     let steps: Vec<crate::sim::Step> = calls.iter().map(|c| crate::sim::Step { to: &c.to, data: &c.data, value: c.value }).collect();
     crate::sim::summary(&crate::sim::steps(http, chain, wallet, &steps).await)
 }
 
-struct Call {
-    to: String,
-    data: String,
-    value: u128,
-    gas: Option<String>,
-    label: String,
+pub(crate) struct Call {
+    pub(crate) to: String,
+    pub(crate) data: String,
+    pub(crate) value: u128,
+    pub(crate) gas: Option<String>,
+    pub(crate) label: String,
 }
 
-fn tx_out(calls: &[Call], chain: i64, from: &str) -> Value {
+pub(crate) fn tx_out(calls: &[Call], chain: i64, from: &str) -> Value {
     Value::Array(
         calls
             .iter()
@@ -108,7 +108,7 @@ fn tx_out(calls: &[Call], chain: i64, from: &str) -> Value {
 fn round2(x: f64) -> Value {
     num(js_round(x * 100.0) / 100.0)
 }
-fn wallet_arg(a: &Map<String, Value>) -> Result<String, ToolError> {
+pub(crate) fn wallet_arg(a: &Map<String, Value>) -> Result<String, ToolError> {
     let w = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?;
     if !is_addr(&w) {
         return Err(bad("wallet must be a 0x address"));
@@ -312,6 +312,79 @@ fn to_precision3(x: f64) -> String {
     format!("{x:.decimals$}")
 }
 
+/// Aave's own contract that takes the chain's coin (ETH, BNB, POL, AVAX) as it is: WrappedTokenGatewayV3, core market first.
+fn aave_gateway(chain: i64) -> Option<String> {
+    let mut a = Map::new();
+    a.insert("protocol".into(), json!("aave-v3"));
+    a.insert("chain".into(), json!(crate::tokens::chain_name(chain)));
+    let p = crate::registry::detail(&a).ok()?;
+    let found = p["contracts"].as_array()?.iter().find(|c| c["chainId"].as_i64() == Some(chain) && c["name"].as_str().is_some_and(|n| n.starts_with("WrappedTokenGatewayV3")))?;
+    found["address"].as_str().map(String::from)
+}
+
+/// The chain's own coin.
+fn coin(chain: i64) -> &'static str {
+    match chain {
+        56 => "BNB",
+        137 => "POL",
+        43114 => "AVAX",
+        _ => "ETH",
+    }
+}
+fn is_coin(token: &str, chain: i64) -> bool {
+    token.eq_ignore_ascii_case("native") || token.eq_ignore_ascii_case(coin(chain))
+}
+
+/// What a wallet can put into a market of `asset`: the token, and the chain's coin when `asset` is its wrapped form.
+/// Each is (symbol, balance, the most that can be spent keeping gas).
+pub async fn payable(http: &reqwest::Client, chain: i64, asset: &str, sym: &str, wallet: &str) -> Vec<(String, String, String)> {
+    let wrapped = crate::tokens::wrapped_native(chain).is_some_and(|w| w.eq_ignore_ascii_case(asset));
+    let (bal, dec, nat) = futures::join!(balance_of(http, chain, asset, wallet), decimals(http, chain, asset), async { if wrapped { native_balance(http, chain, wallet).await } else { 0 } });
+    let mut out = Vec::new();
+    if wrapped {
+        let b = units(nat, 18);
+        let max = spend_max(&chain.to_string(), "native", &b);
+        out.push((coin(chain).to_string(), b, max));
+    }
+    if let (Ok(b), Ok(d)) = (bal, dec) {
+        let b = units(b, d);
+        out.push((sym.to_string(), b.clone(), b));
+    }
+    out
+}
+
+/// Lend the chain's coin on Aave V3 in one transaction, through Aave's own gateway: nothing to wrap, nothing to approve.
+async fn build_lend_coin(chain: i64, amount_in: &str, wallet: &str, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let (http, sym) = (ctx.http, coin(chain));
+    let none = || ToolError(format!("Aave has no {sym} deposit on chain {chain}."));
+    let (gate, asset) = (aave_gateway(chain).ok_or_else(none)?, crate::tokens::wrapped_native(chain).ok_or_else(none)?);
+    let pool = aave_pool(chain).await?;
+    let (res, bal, acct) = futures::join!(reserve(http, chain, &pool, asset), native_balance(http, chain, wallet), account(http, chain, &pool, wallet));
+    let (res, (has_debt, hf)) = (res?, acct?);
+    if !res.active || res.frozen || res.paused {
+        return Err(ToolError(format!("Aave is not taking new {sym} deposits on this chain right now.")));
+    }
+    let amount = parse_units(&if amount_in == "max" { spend_max(&chain.to_string(), "native", &units(bal, 18)) } else { amount_in.to_string() }, 18)?;
+    if amount == 0 {
+        return Err(ToolError(format!("The wallet has no {sym} to spare on this chain (a little is kept for gas).")));
+    }
+    let human = units(amount, 18);
+    // depositETH(pool, onBehalfOf, referralCode): the aTokens go to the wallet itself.
+    let calls = vec![Call { to: gate.clone(), data: format!("0x474cf53d{}{}{}", pad_addr(&pool), pad_addr(wallet), pad_u(0)), value: amount, gas: None, label: format!("Lend {human} {sym} on Aave") }];
+    let short = bal <= amount;
+    let sim = if short { json!({ "status": "skipped", "reason": format!("The wallet holds {} {sym}, which does not cover {human} and gas.", units(bal, 18)) }) } else { flow(http, chain, wallet, &calls).await };
+    let yearly = human.parse::<f64>().unwrap_or(0.0) * res.supply_apy / 100.0;
+    let r = json!({
+        "chainId": chain, "protocol": "Aave V3", "action": "lend", "pool": pool, "gateway": gate, "token": { "address": asset, "symbol": sym, "decimals": 18 },
+        "amount": human, "supplyApyPct": num(res.supply_apy),
+        "position": { "healthFactor": hf.map(num), "hasDebt": has_debt, "earnPerYearAtCurrentRate": format!("{} {sym}", to_precision3(yearly)) },
+        "simulation": sim, "transactions": tx_out(&calls, chain, wallet),
+        "warnings": if short { json!([format!("Not enough {sym}: the wallet holds {} and also needs some for gas.", units(bal, 18))]) } else { json!([]) },
+    });
+    let sims = last_sim(1, &r["simulation"]);
+    Ok(with_sign_link(r, &format!("Lend {human} {sym} on Aave"), wallet, &sims, None))
+}
+
 async fn aave_pool(chain: i64) -> Result<String, ToolError> {
     let mut a = Map::new();
     a.insert("protocol".into(), json!("aave-v3"));
@@ -384,6 +457,9 @@ pub async fn build_lend(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
     let wallet = wallet_arg(a)?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
+    if is_coin(&token_in, chain) {
+        return build_lend_coin(chain, &amount_in, &wallet, ctx).await;
+    }
     let pool = aave_pool(chain).await?;
     let (asset, sym, dec) = resolve_token(http, ctx.tokens, chain, &token_in).await?;
     let (res, bal, allow, acct) = futures::join!(reserve(http, chain, &pool, &asset), balance_of(http, chain, &asset, &wallet), allowance(http, chain, &asset, &wallet, &pool), account(http, chain, &pool, &wallet));
@@ -594,9 +670,21 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         read_u(http, v.chain, &v.vault, format!("0x402d267d{}", pad_addr(&wallet)))
     );
     let (bal, allow) = (bal?, allow?);
+    // payWith ETH: a vault of the wrapped coin takes the coin itself, wrapped 1:1 in a first step.
+    let pay_coin = match opt_str(a, "payWith")? {
+        Some(p) if is_coin(&p, v.chain) => {
+            if !crate::tokens::wrapped_native(v.chain).is_some_and(|w| w.eq_ignore_ascii_case(&v.asset)) {
+                return Err(ToolError(format!("{} takes {}, not {}.", v.name, v.sym, coin(v.chain))));
+            }
+            true
+        }
+        _ => false,
+    };
+    let bal = if pay_coin { parse_units(&spend_max(&v.chain.to_string(), "native", &units(native_balance(http, v.chain, &wallet).await, 18)), 18)? } else { bal };
+    let pay_sym = if pay_coin { coin(v.chain).to_string() } else { v.sym.clone() };
     let amount = if amount_in == "max" { bal } else { parse_units(&amount_in, v.dec)? };
     if amount == 0 {
-        return Err(ToolError(format!("The wallet holds no {} on this chain.", v.sym)));
+        return Err(ToolError(format!("The wallet holds no {pay_sym} on this chain.")));
     }
     // Morpho V2 vaults always report maxDeposit 0 (they check caps and gates inside deposit): only V1's answer counts.
     if v.version == "v1" && max_dep.as_ref().ok() == Some(&0) {
@@ -605,13 +693,16 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let shares = read_u(http, v.chain, &v.vault, format!("0xef8b30f7{}", pad_u(amount))).await?;
     let human = units(amount, v.dec);
     let mut calls = Vec::new();
+    if pay_coin {
+        calls.push(Call { to: v.asset.clone(), data: "0xd0e30db0".into(), value: amount, gas: None, label: format!("Wrap {human} {pay_sym} into {} (1:1, no fee)", v.sym) });
+    }
     if allow < amount {
         calls.push(Call { to: v.asset.clone(), data: approve_data(&v.vault, amount), value: 0, gas: None, label: format!("Approve exactly {human} {} for {}", v.sym, v.name) });
     }
     let data = format!("0x6e553f65{}{}", pad_u(amount), pad_addr(&wallet));
     calls.push(Call { to: v.vault.clone(), data: data.clone(), value: 0, gas: None, label: format!("Deposit {human} {} into {}", v.sym, v.name) });
     let sim = if bal < amount {
-        json!({ "status": "skipped", "reason": format!("The wallet holds {} {}, less than {human}.", units(bal, v.dec), v.sym) })
+        json!({ "status": "skipped", "reason": format!("The wallet can spend {} {pay_sym}, less than {human}.", units(bal, v.dec)) })
     } else {
         flow(http, v.chain, &wallet, &calls).await
     };
@@ -623,7 +714,7 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         "deposit": human, "sharesAbout": units(shares, v.share_dec),
         "rewardsOnTop": incentives,
         "simulation": sim, "transactions": tx_out(&calls, v.chain, &wallet),
-        "warnings": if bal < amount { json!([format!("Not enough {}: the wallet holds {}.", v.sym, units(bal, v.dec))]) } else { json!([]) },
+        "warnings": if bal < amount { json!([format!("Not enough {pay_sym}: the wallet can spend {}.", units(bal, v.dec))]) } else { json!([]) },
         "notes": ["The shares grow in value as the vault earns; withdraw any time with build_vault_withdraw (subject to the vault having liquidity).", "Vaults carry smart-contract and curator risk. Not financial advice."],
     });
     let title = format!("Deposit {human} {} into {}", v.sym, v.name);
@@ -1046,9 +1137,12 @@ pub fn definitions() -> Vec<Value> {
                 "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\"), or its address or id." },
                 "chain": { "type": "string", "description": "Chain, when pool is a bare address or id." },
                 "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: a 0x address, or a Solana address for a Solana pool." },
-                "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (wrapped symbol for ETH, e.g. WETH; ETH itself on a Uniswap V4 pool that holds native ETH)." },
+                "token": { "type": "string", "description": "Which of the pool's two tokens amount is in: its address or symbol (WETH), or \"ETH\" to pay that side with ETH itself: no wrapping, no approval for it, and what is not used comes back." },
+                "payWith": { "type": "string", "enum": ["native", "wrapped", "auto"], "description": "EVM: how to pay the wrapped side (WETH). native: with ETH itself. wrapped: with WETH, and ETH's balance is shown too. auto: with ETH only when the wallet lacks the WETH. Default: the wrapped token, unless token is ETH." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The other token's amount is computed for the range." },
                 "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of the range around the price in %, e.g. 5 for 5% each way. 0 (or null) = full range. Default 5." },
+                "rangeTicks": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "The range as this many of the pool's own price steps around the price, instead of rangePct. 1 is the tightest there is, for stable pairs." },
+                "oneSide": { "type": "string", "enum": ["above", "below"], "description": "Deposit one token only: the chosen range is cut at the step closest to the price. above: token0 only (it is sold as the price rises); below: token1 only (it buys as the price falls). It earns nothing until the price moves into the range." },
                 "minPrice": { "type": "number", "description": "Lower edge of a custom range, as the price of token0 in token1 (e.g. USDC per WETH). Give with maxPrice; replaces rangePct." },
                 "maxPrice": { "type": "number", "description": "Upper edge of a custom range, same unit as minPrice." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." },
@@ -1070,7 +1164,7 @@ pub fn definitions() -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb." },
                 "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4"], "description": "Default aave-v3. aave-v4 lends in Aave V4's Core market (ethereum, avalanche)." },
-                "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". Aave takes the wrapped coin, not native ETH." },
+                "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". On V3 the chain's own coin (ETH, BNB, POL, AVAX) works too, in one transaction with nothing to wrap or approve." },
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, e.g. \"10\", or \"max\" for the whole balance." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_withdraw", "title": "Withdraw from Aave (ready to sign)",
@@ -1084,7 +1178,8 @@ pub fn definitions() -> Vec<Value> {
             "description": "Deposit into a Morpho vault (V1 or V2, any ERC-4626 vault Morpho knows): the exact approval only if needed, then the deposit, as ONE signLink, with the shares you get and a dry run. Fast: no contract lookup. Get the vault address from compare_yield.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id." }, "vault": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The vault address, from compare_yield." },
-                "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the vault's token, or \"max\" for the whole balance." }
+                "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the vault's token, or \"max\" for the whole balance." },
+                "payWith": { "type": "string", "description": "ETH (or the chain's own coin) pays into a WETH vault from the coin itself, wrapped 1:1 in a first step. Default: the vault's token." }
             }, "required": ["chain", "vault", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_vault_withdraw", "title": "Withdraw from a vault (ready to sign)",
             "description": "Take tokens back from a Morpho vault (V1 or V2): an amount, or \"max\" to redeem every share including interest, as a signLink, with what the position is worth, what can be withdrawn right now and a dry run.",
@@ -1273,6 +1368,41 @@ fn usable(tick: i32, spacing: i32) -> i32 {
     let r = ((tick as f64) / spacing as f64).round() as i32 * spacing;
     if r < MIN_TICK { r + spacing } else if r > MAX_TICK { r - spacing } else { r }
 }
+/// The chosen range (`tl` to `tu`) turned into what `rangeTicks` and `oneSide` ask for. rangeTicks: that many of the
+/// pool's own steps around the price. oneSide: the range cut at the step closest to the price, so it takes one token
+/// only: "above" holds token0, "below" token1. A range with nothing on that side is mirrored to it.
+pub fn shape_range(a: &Map<String, Value>, tick: i32, spacing: i32, tl: i32, tu: i32) -> Result<(i32, i32), String> {
+    let (min, max) = (usable(MIN_TICK, spacing), usable(MAX_TICK, spacing));
+    let here = tick.div_euclid(spacing) * spacing;
+    let n = a.get("rangeTicks").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|x| x.parse().ok())));
+    let (tl, tu) = match n {
+        None | Some(0) => (tl, tu),
+        Some(n) if (1..=1000).contains(&n) => { let lo = here - (n as i32 - 1) / 2 * spacing; (lo, lo + n as i32 * spacing) }
+        Some(_) => return Err("rangeTicks must be 1 to 1000".into()),
+    };
+    let wide = (tu - tl).max(spacing);
+    let (tl, tu) = match a.get("oneSide").and_then(|v| v.as_str()).unwrap_or("").trim() {
+        "" => (tl, tu),
+        "above" => { let lo = tl.max(here + spacing); (lo, if tu > lo { tu } else { lo + wide }) }
+        "below" => { let hi = tu.min((tick - 1).div_euclid(spacing) * spacing); (if tl < hi { tl } else { hi - wide }, hi) }
+        _ => return Err("oneSide must be above (token0 only) or below (token1 only)".into()),
+    };
+    let (tl, tu) = (tl.max(min), tu.min(max));
+    if tu <= tl { Err("The price is at the edge of what this pool allows, so there is no range on that side.".into()) } else { Ok((tl, tu)) }
+}
+
+/// The range in words, for a step's label.
+pub fn range_words(a: &Map<String, Value>, pct: Option<f64>, custom: bool) -> String {
+    let n = a.get("rangeTicks").and_then(|v| v.as_i64()).filter(|n| *n > 0);
+    let w = match (custom, n, pct) {
+        (_, Some(n), _) => format!("{n} tick{}", if n > 1 { "s" } else { "" }),
+        (true, ..) => "custom range".into(),
+        (_, _, None) => "full range".into(),
+        (_, _, Some(x)) => format!("{}% range each way", (x * 100.0).round() / 100.0),
+    };
+    match a.get("oneSide").and_then(|v| v.as_str()).filter(|x| !x.is_empty()) { Some(s) => format!("{w}, {s} the price only"), None => w }
+}
+
 fn range_ticks(tick: i32, spacing: i32, pct: Option<f64>) -> (i32, i32) {
     let Some(pct) = pct else { return (usable(MIN_TICK, spacing), usable(MAX_TICK, spacing)) };
     let ln = 1.0001f64.ln();
@@ -1322,6 +1452,23 @@ fn fmt_w(x: W, dec: u32) -> String {
     let (i, f) = s.split_at(s.len() - d);
     let f = f.trim_end_matches('0');
     if f.is_empty() { i.to_string() } else { format!("{i}.{f}") }
+}
+
+/// A name for the chain's own coin, as people and pages write it.
+pub fn is_native_name(t: &str) -> bool {
+    matches!(t.trim().to_lowercase().as_str(), "eth" | "bnb" | "pol" | "avax" | "native" | "0x0000000000000000000000000000000000000000" | "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee")
+}
+
+/// Whether the wrapped side of a deposit is paid with the chain's own coin: when asked for, or on "auto" when the wallet
+/// lacks the wrapped token but holds enough of the coin with `keep` left for network fees.
+fn pay_native(forced: bool, auto: bool, need: W, wrapped: W, coin: W, keep: W) -> bool {
+    !need.is_zero() && (forced || (auto && wrapped < need && coin >= need + keep))
+}
+
+/// The mint and `refundETH()` in one call of the position manager: it wraps what the position takes and returns the rest.
+fn mint_with_refund(mint: &str) -> String {
+    use crate::launchpads::{T, calldata, unhex};
+    calldata("multicall(bytes[])", &[T::Arr(vec![T::Bytes(unhex(mint)), T::Bytes(unhex(&calldata("refundETH()", &[])))])])
 }
 
 pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -1417,7 +1564,20 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         tr.push((t.clone(), bytes(&format!("{}{}", sel_hex("balanceOf(address)"), pad_addr(&wallet)))));
         tr.push((t.clone(), bytes(&format!("{}{}{}", sel_hex("allowance(address,address)"), pad_addr(&wallet), pad_addr(&dep.npm)))));
     }
-    let tr = crate::positions::mc(http, chain, &tr).await;
+    // Which of the two is the wrapped coin, by the position manager's own word: that side can be paid with the coin.
+    let asked = is_native_name(&token_arg);
+    let pay = opt_str(a, "payWith")?.unwrap_or_default().trim().to_lowercase();
+    let (forced, auto) = (asked || is_native_name(&pay), pay == "auto");
+    let told = forced || auto || pay == "wrapped";
+    tr.push((dep.npm.clone(), bytes(&sel_hex("WETH9()"))));
+    let coin = async { if told { native_balance(http, chain, &wallet).await } else { 0 } };
+    let (tr, coin) = futures::join!(crate::positions::mc(http, chain, &tr), coin);
+    let coin = W::from(coin);
+    let wrapped = tr.get(8).cloned().flatten().and_then(|b| a_word(&b, 0)).and_then(|w| [&t0, &t1].iter().position(|t| **t == w));
+    let coin_sym = crate::swap::native_symbol(chain);
+    if forced && wrapped.is_none() {
+        return Err(ToolError(format!("This pool has no wrapped {coin_sym} side, so it cannot be paid with {coin_sym}. Give one of its two tokens.")));
+    }
     let info = |k: usize| {
         let b = |j: usize| tr.get(k * 4 + j).cloned().flatten();
         let sym = b(0).and_then(|x| { let h: String = x.iter().map(|y| format!("{y:02x}")).collect(); crate::swap::decode_string(&format!("0x{h}")) }).unwrap_or_else(|| "?".into());
@@ -1430,7 +1590,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     // The symbol BTB's pool data shows counts too ("USDT" for a token whose contract now says "USDT0").
     let listed: Vec<String> = p.pair.split('-').map(|x| x.trim().to_lowercase()).collect();
     let listed_for = |addr: &str| p.tokens().iter().position(|t| t.to_lowercase() == addr).and_then(|i| listed.get(i).cloned()).unwrap_or_default();
-    let side: u8 = if want == t0 || want == sym0.to_lowercase() || want == listed_for(&t0) { 0 } else if want == t1 || want == sym1.to_lowercase() || want == listed_for(&t1) { 1 } else {
+    let side: u8 = if asked { wrapped.unwrap_or(0) as u8 } else if want == t0 || want == sym0.to_lowercase() || want == listed_for(&t0) { 0 } else if want == t1 || want == sym1.to_lowercase() || want == listed_for(&t1) { 1 } else {
         return Err(ToolError(format!("token must be {sym0} ({t0}) or {sym1} ({t1}).")));
     };
     let amount = parse_w(&amount_arg, if side == 0 { dec0 } else { dec1 }).filter(|x| !x.is_zero()).ok_or_else(|| bad("amount must be a plain number above zero, e.g. \"100\" or \"0.5\""))?;
@@ -1457,8 +1617,8 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         Some((lo, hi)) => {
             let k = 10f64.powi(dec1 as i32 - dec0 as i32);
             let ln = 1.0001f64.ln();
-            let lower = usable((((lo * k).ln() / ln).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
-            let mut upper = usable((((hi * k).ln() / ln).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
+            let lower = usable((((lo * k).ln() / ln + 1e-3).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
+            let mut upper = usable((((hi * k).ln() / ln - 1e-3).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, sp_raw);
             if upper <= lower {
                 upper = lower + sp_raw;
             }
@@ -1466,6 +1626,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         }
         None => range_ticks(tick, sp_raw, pct),
     };
+    let (tl, tu) = shape_range(a, tick, sp_raw, tl, tu).map_err(ToolError)?;
     let (amt0, amt1) = add_amounts(sqrt_price, tl, tu, side, amount);
     if amt0.is_zero() && amt1.is_zero() {
         return Err(ToolError("The range is entirely on the other side of the price: deposit the other token instead.".into()));
@@ -1483,15 +1644,23 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
         Layout::Compact => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(sp_raw)),
         Layout::Algebra => return Err(ToolError("Algebra pools are not built here yet.".into())),
     }.replace("0x0x", "0x");
-    let range_label = if custom.is_some() { "custom range".to_string() } else { match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) } };
+    let range_label = range_words(a, pct, custom.is_some());
     let mut calls = Vec::new();
-    for (tok, sym, dec, need, allow) in [(&t0, &sym0, dec0, amt0, allow0), (&t1, &sym1, dec1, amt1, allow1)] {
-        if !need.is_zero() && allow < need {
+    let (needs, bals) = ([amt0, amt1], [bal0, bal1]);
+    let keep = W::from(if chain == 1 { 2_000_000_000_000_000u64 } else { 300_000_000_000_000 });
+    let native = wrapped.filter(|&i| pay_native(forced, auto, needs[i], bals[i], coin, keep));
+    for (i, (tok, sym, dec, need, allow)) in [(&t0, &sym0, dec0, amt0, allow0), (&t1, &sym1, dec1, amt1, allow1)].into_iter().enumerate() {
+        if native != Some(i) && !need.is_zero() && allow < need {
             calls.push(Call { to: tok.clone(), data: format!("0x095ea7b3{}{}", pad_addr(&dep.npm), pad_w(need)), value: 0, gas: None, label: format!("Approve exactly {} {sym} for the {} position manager", fmt_w(need, dec), dep.label) });
         }
     }
-    calls.push(Call { to: dep.npm.clone(), data: mint.clone(), value: 0, gas: None, label: format!("Open the {} position ({range_label})", p.pair) });
-    let short: Vec<&str> = [(bal0 < amt0).then_some(sym0.as_str()), (bal1 < amt1).then_some(sym1.as_str())].into_iter().flatten().collect();
+    let (data, value) = match native {
+        Some(i) => (mint_with_refund(&mint), needs[i].to::<u128>()),
+        None => (mint.clone(), 0),
+    };
+    let paid = if native.is_some() { format!(", paid with {coin_sym}, any rest comes back") } else { String::new() };
+    calls.push(Call { to: dep.npm.clone(), data, value, gas: None, label: format!("Open the {} position ({range_label}{paid})", p.pair) });
+    let short: Vec<&str> = (0..2).filter_map(|i| if native == Some(i) { (coin < needs[i]).then_some(coin_sym) } else { (bals[i] < needs[i]).then_some([sym0.as_str(), sym1.as_str()][i]) }).collect();
     let sim = if !short.is_empty() {
         json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap).", short.join(" and ")) })
     } else {
@@ -1504,15 +1673,20 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     let mut deposit = Map::new();
     deposit.insert(sym0.clone(), json!({ "address": t0, "amount": fmt_w(amt0, dec0), "walletBalance": fmt_w(bal0, dec0) }));
     deposit.insert(sym1.clone(), json!({ "address": t1, "amount": fmt_w(amt1, dec1), "walletBalance": fmt_w(bal1, dec1) }));
+    if let Some(d) = wrapped.filter(|_| told).and_then(|i| deposit.get_mut([&sym0, &sym1][i].as_str())) {
+        d["nativeSymbol"] = json!(coin_sym);
+        d["nativeBalance"] = json!(fmt_w(coin, 18));
+        d["paidWithNative"] = json!(native.is_some());
+    }
     let mut r = json!({
         "pool": format!("{}:{}", p.chain.to_lowercase().replace(' ', ""), p.id), "poolAddress": pool, "pair": p.pair, "dex": dep.label, "chainId": chain, "wallet": wallet, "price1Per0": price1per0, "price0Per1": 1.0 / price1per0,
         "deposit": deposit,
-        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
+        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "tickSpacing": sp_raw, "inRangeNow": tick >= tl && tick < tu, "priceLow": 1.0001f64.powi(tl) * 10f64.powi(dec0 as i32 - dec1 as i32), "priceHigh": 1.0001f64.powi(tu) * 10f64.powi(dec0 as i32 - dec1 as i32) },
         "slippageBps": bps, "missingTokens": short, "simulation": sim, "transactions": tx_out(&calls, chain, &wallet), "expiresInSeconds": 1200,
         "afterwards": "The position NFT goes to the wallet. Turn on auto-management (auto_manage_setup) to keep it in range.",
         "notes": [
             "Sign and send the transactions in step order from the wallet; wait for each to confirm.",
-            "Native ETH is not used: deposit the wrapped token (WETH). The mint deadline is 20 minutes.",
+            if native.is_some() { format!("Paid with {coin_sym} from the wallet, no {coin_sym} wrapping or approval needed; what the position does not take comes back in the same transaction. The mint deadline is 20 minutes.") } else { "The wrapped token (WETH) is used here; pay with ETH itself with token \"ETH\" or payWith \"native\". The mint deadline is 20 minutes.".to_string() },
             "Concentrated ranges earn more but leave the range when price moves; impermanent loss applies to non-stable pairs.",
             "Nothing was signed or sent. Not financial advice.",
         ],
@@ -1666,8 +1840,8 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
         Some((lo, hi)) => {
             let k = 10f64.powi(info[1].1 as i32 - info[0].1 as i32);
             let ln = 1.0001f64.ln();
-            let lower = usable((((lo * k).ln() / ln).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
-            let mut upper = usable((((hi * k).ln() / ln).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
+            let lower = usable((((lo * k).ln() / ln + 1e-3).floor() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
+            let mut upper = usable((((hi * k).ln() / ln - 1e-3).ceil() as i64).clamp(MIN_TICK as i64, MAX_TICK as i64) as i32, spacing);
             if upper <= lower {
                 upper = lower + spacing;
             }
@@ -1675,6 +1849,7 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
         }
         None => range_ticks(tick, spacing, pct),
     };
+    let (tl, tu) = shape_range(a, tick, spacing, tl, tu).map_err(ToolError)?;
     let (amt0, amt1) = add_amounts(sqrt_price, tl, tu, side, amount);
     if amt0.is_zero() && amt1.is_zero() {
         return Err(ToolError("The range is entirely on the other side of the price: deposit the other token instead.".into()));
@@ -1717,7 +1892,7 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
     let deadline = now + 1200;
     let data = v4_modify(&actions, &params, deadline);
     let value: u128 = native_side.map(|x| x.to::<u128>()).unwrap_or(0);
-    let range_label = if custom.is_some() { "custom range".to_string() } else { match pct { None => "full range".to_string(), Some(x) => format!("{}% range each way", js_round(x)) } };
+    let range_label = range_words(a, pct, custom.is_some());
     calls.push(Call { to: posm.to_string(), data, value, gas: None, label: format!("Open the {pair} position on Uniswap V4 ({range_label})") });
 
     let price1per0 = {
@@ -1742,7 +1917,7 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
         "pool": format!("{}:{}", chain_name.to_lowercase().replace(' ', ""), id), "poolAddress": id, "pair": pair, "dex": "Uniswap V4", "chainId": chain, "wallet": wallet, "price1Per0": price1per0, "price0Per1": if price1per0 > 0.0 { 1.0 / price1per0 } else { 0.0 },
         "poolKey": { "currency0": c0, "currency1": c1, "fee": fee, "tickSpacing": spacing, "hooks": hooks },
         "deposit": deposit,
-        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "inRangeNow": tick >= tl && tick < tu },
+        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": tick, "tickSpacing": spacing, "inRangeNow": tick >= tl && tick < tu, "priceLow": 1.0001f64.powi(tl) * 10f64.powi(info[0].1 as i32 - info[1].1 as i32), "priceHigh": 1.0001f64.powi(tu) * 10f64.powi(info[0].1 as i32 - info[1].1 as i32) },
         "slippageBps": bps, "missingTokens": short, "simulation": sim, "transactions": tx_out(&calls, chain, wallet), "expiresInSeconds": 1200,
         "afterwards": "The position NFT goes to the wallet. wallet_positions shows it with its fees.",
         "notes": [
@@ -1761,4 +1936,37 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
     let title = format!("Add liquidity to {pair}");
     let sims = last_sim(n, &r["simulation"]);
     Ok(with_sign_link(r, &title, wallet, &sims, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_tick_and_one_side() {
+        let f = |v: Value, tick, sp, tl, tu| shape_range(v.as_object().unwrap(), tick, sp, tl, tu);
+        assert_eq!(f(json!({}), 105, 10, 50, 150), Ok((50, 150)));
+        assert_eq!(f(json!({ "rangeTicks": 1 }), 105, 10, 0, 0), Ok((100, 110)));
+        assert_eq!(f(json!({ "rangeTicks": 1 }), -5, 10, 0, 0), Ok((-10, 0)));
+        assert_eq!(f(json!({ "oneSide": "above" }), 105, 10, 50, 150), Ok((110, 150)));
+        assert_eq!(f(json!({ "oneSide": "below" }), 105, 10, 50, 150), Ok((50, 100)));
+        assert_eq!(f(json!({ "oneSide": "below" }), 100, 10, 50, 150), Ok((50, 90)), "never touches the price");
+        assert_eq!(f(json!({ "oneSide": "above", "rangeTicks": 1 }), 105, 10, 0, 0), Ok((110, 120)));
+        assert_eq!(f(json!({ "oneSide": "below" }), 105, 10, 110, 150), Ok((60, 100)), "mirrored");
+        assert!(f(json!({ "oneSide": "up" }), 0, 10, 0, 10).is_err() && f(json!({ "rangeTicks": 5000 }), 0, 10, 0, 10).is_err());
+        assert_eq!(range_words(json!({ "rangeTicks": 1, "oneSide": "above" }).as_object().unwrap(), Some(5.0), false), "1 tick, above the price only");
+    }
+
+    #[test]
+    fn a_deposit_can_be_paid_with_the_coin() {
+        let w = |x: u64| W::from(x);
+        assert!(pay_native(true, false, w(5), w(9), w(0), w(1)), "asked for: always");
+        assert!(pay_native(false, true, w(5), w(4), w(6), w(1)), "auto: the wrapped token is short and the coin covers it");
+        assert!(!pay_native(false, true, w(5), w(5), w(9), w(1)), "auto: enough wrapped token");
+        assert!(!pay_native(false, true, w(5), w(4), w(5), w(1)), "auto: nothing left for fees");
+        assert!(!pay_native(false, false, w(5), w(0), w(9), w(1)) && !pay_native(true, true, w(0), w(0), w(9), w(1)));
+        let d = mint_with_refund("0x88316456aa");
+        assert!(d.starts_with("0xac9650d8") && d.contains("88316456aa") && d.contains("12210e8a"), "{d}");
+        assert!(is_native_name("ETH") && is_native_name("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE") && !is_native_name("WETH"));
+    }
 }

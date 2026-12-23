@@ -60,6 +60,8 @@ struct Ask {
     min_pool: f64,
     steady_only: bool,
     limit: usize,
+    skip: usize,
+    sort: String,
     /// Votes this position already has, by (chain, gauge): taken out of the pool's weight, or it would dilute itself.
     own: std::collections::HashMap<(String, String), f64>,
     /// A split of the person's own to value: (gauge on Base, percent).
@@ -68,7 +70,7 @@ struct Ask {
 
 impl Ask {
     fn new(amount: f64) -> Self {
-        Ask { amount, chain: None, min_pool: 100_000.0, steady_only: false, limit: 10, own: Default::default(), split: vec![] }
+        Ask { amount, chain: None, min_pool: 100_000.0, steady_only: false, limit: 10, skip: 0, sort: String::new(), own: Default::default(), split: vec![] }
     }
 }
 
@@ -106,6 +108,8 @@ pub async fn aero_allocate(a: &Map<String, Value>, http: &reqwest::Client) -> Re
     q.min_pool = opt_num(a, "minPoolSaero")?.unwrap_or(q.min_pool);
     q.steady_only = a.get("steadyOnly").and_then(|v| v.as_bool()).unwrap_or(false);
     q.limit = opt_num(a, "limit")?.unwrap_or(10.0).clamp(1.0, 50.0) as usize;
+    q.skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
+    q.sort = opt_str(a, "sortBy")?.unwrap_or_default();
     let mut r = ranked(http, &scan(http).await?, &q).await?;
     r["wallet"] = json!(wallet);
     r["yourPositions"] = staked;
@@ -175,12 +179,18 @@ async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, 
         })
         .collect();
     let yours_day: f64 = yours.iter().filter_map(|x| x["usdPerDay"].as_f64()).sum();
-    let n = q.limit;
+    let matches = gs.len();
+    let plan_rows = plan;
+    match q.sort.as_str() {
+        "pays" => gs.sort_by(|x, y| y.pay.total_cmp(&x.pay)),
+        "saero" => gs.sort_by(|x, y| y.weight.total_cmp(&x.weight)),
+        _ => {}
+    }
     Ok(json!({
         "amountSaero": amount.round(), "yourSplit": if q.split.is_empty() { Value::Null } else { json!({ "pools": yours, "pct": q.split.iter().map(|x| x.1).sum::<f64>(), "usdPerDay": (yours_day * 100.0).round() / 100.0 }) },
         "aeroPriceUsd": price, "valueUsd": value.map(|v| v.round()),
-        "plan": { "split": plan, "usdPerDay": (plan_day * 100.0).round() / 100.0, "aprPct": value.filter(|v| *v > 0.0).map(|v| (plan_day * 365.0 / v * 10000.0).round() / 100.0) },
-        "ranked": gs.iter().take(n).map(|g| row(g, amount)).collect::<Vec<_>>(),
+        "plan": { "split": plan_rows, "usdPerDay": (plan_day * 100.0).round() / 100.0, "aprPct": value.filter(|v| *v > 0.0).map(|v| (plan_day * 365.0 / v * 10000.0).round() / 100.0) },
+        "matches": matches, "ranked": gs.iter().skip(q.skip).take(q.limit).map(|g| row(g, amount)).collect::<Vec<_>>(),
         "moveCostUsd": data["moveCostUsd"],
         "dataAsOf": data["checkedAt"], "windowHours": data["windowHours"],
         "how": "build_aero_allocate puts a position's votes on Base pools; other chains go through app.aero.xyz/markets/allocate. Votes can be moved again about 47 hours after the last move on a network; moving across chains costs the moveCostUsd fee.",
@@ -212,8 +222,38 @@ pub fn definition(read: &Value) -> Value {
             "chain": { "type": "string", "description": "Only this chain: base, ethereum, optimism, arbitrum, ink, robinhood, arc." },
             "steadyOnly": { "type": "boolean", "description": "Only pools that paid steadily over the last week." },
             "minPoolSaero": { "type": "number", "description": "Leave out pools with less sAERO allocated. Default 100000." },
+            "sortBy": { "type": "string", "enum": ["apr", "pays", "saero"], "description": "Order of ranked: what your amount would earn (default), what the pool pays per day, or the sAERO already there." },
+            "offset": { "type": "integer", "minimum": 0, "description": "Skip this many of ranked, to read the next page (matches is the total)." },
             "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
         } }, "annotations": read })
+}
+
+/// Adds what BTB knows about each pool it tracks: its key, fee and token logos.
+pub fn with_pools(v: &mut Value, pools: &[crate::pools::Pool]) {
+    let known: std::collections::HashMap<String, &crate::pools::Pool> = pools.iter().filter(|p| p.id.len() == 42).map(|p| (p.id.to_lowercase(), p)).collect();
+    // A pool we do not track still gets its logos: the same symbol on the same chain, from the deepest pool that has it.
+    let mut by_symbol: std::collections::HashMap<(i64, String), (f64, Value)> = Default::default();
+    for p in pools {
+        let (Some(c), Some(l)) = (p.chain_id, crate::pools::token_logos(p)) else { continue };
+        for (i, sym) in p.pair.split('-').enumerate().filter(|(i, _)| l[*i].is_string()) {
+            let e = by_symbol.entry((c as i64, sym.to_lowercase())).or_insert((-1.0, Value::Null));
+            if p.tvl() > e.0 {
+                *e = (p.tvl(), l[i].clone());
+            }
+        }
+    }
+    for path in ["/plan/split", "/ranked"] {
+        for r in v.pointer_mut(path).and_then(|x| x.as_array_mut()).into_iter().flatten() {
+            let Some(p) = r["pool"].as_str().and_then(|x| known.get(&x.to_lowercase())) else {
+                let c = r["chain"].as_str().and_then(crate::lite::token_chain_id).unwrap_or(0);
+                let l: Vec<Value> = r["pair"].as_str().unwrap_or("").split('-').map(|x| by_symbol.get(&(c, x.to_lowercase())).map(|v| v.1.clone()).unwrap_or(Value::Null)).collect();
+                r["tokenLogos"] = json!(l);
+                continue;
+            };
+            r["poolKey"] = json!(crate::pools::pool_key(p));
+            r["tokenLogos"] = json!(crate::pools::token_logos(p));
+        }
+    }
 }
 
 // ── build_aero_allocate: allocate an sAERO position (or return it to idle), signed in the person's wallet ──────────

@@ -96,6 +96,7 @@ mod accounts;
 mod backup;
 mod web;
 mod swap;
+mod sellmany;
 mod rewards;
 mod tools;
 mod txstatus;
@@ -1161,6 +1162,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/contracts/read", "read_contract", &[]);
     let r = route_tool!(r, "/api/v1/tx/explain", "explain_tx", &[]);
     let r = route_tool!(r, "/api/v1/build/swap", "build_swap", &[]);
+    let r = route_tool!(r, "/api/v1/build/sell-many", "build_sell_many", &[]);
+    let r = route_tool!(r, "/api/v1/build/sell-many-status", "sell_many_status", &[]);
     let r = route_tool!(r, "/api/v1/build/add-liquidity", "build_add_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/zap-liquidity", "build_zap_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/manage-position", "build_manage_position", &[]);

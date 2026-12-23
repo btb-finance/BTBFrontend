@@ -341,8 +341,8 @@ fn range_of(a: &Map<String, Value>, p: &Pool) -> Result<(i32, i32, Option<f64>, 
         Some((lo, hi)) => {
             let k = 10f64.powi(p.dec[1] as i32 - p.dec[0] as i32);
             let ln = 1.0001f64.ln();
-            let lower = usable(((lo * k).ln() / ln).floor() as i32, p.spacing).max(usable(MIN_TICK, p.spacing));
-            let mut upper = usable(((hi * k).ln() / ln).ceil() as i32, p.spacing).min(usable(MAX_TICK, p.spacing));
+            let lower = usable(((lo * k).ln() / ln + 1e-3).floor() as i32, p.spacing).max(usable(MIN_TICK, p.spacing));
+            let mut upper = usable(((hi * k).ln() / ln - 1e-3).ceil() as i32, p.spacing).min(usable(MAX_TICK, p.spacing));
             if upper <= lower {
                 upper = lower + p.spacing;
             }
@@ -350,6 +350,7 @@ fn range_of(a: &Map<String, Value>, p: &Pool) -> Result<(i32, i32, Option<f64>, 
         }
         None => range_ticks(p.tick, p.spacing, pct),
     };
+    let (tl, tu) = crate::builders::shape_range(a, p.tick, p.spacing, tl, tu)?;
     Ok((tl, tu, pct, custom))
 }
 
@@ -556,7 +557,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let human = |raw: f64, i: usize| fmt_amt(raw, p.dec[i]);
     let k = 10f64.powi(p.dec[0] as i32 - p.dec[1] as i32);
     let full = pct.is_none() && custom.is_none();
-    let range_label = if custom.is_some() { "custom range".to_string() } else { match pct { None => "full range".into(), Some(x) => format!("{}% range each way", (x * 100.0).round() / 100.0) } };
+    let range_label = crate::builders::range_words(a, pct, custom.is_some());
     let mut deposit = Map::new();
     deposit.insert(s0.clone(), json!({ "address": p.mint[0], "amount": human(need0, 0), "max": human(max0, 0), "walletBalance": human(bal0, 0) }));
     deposit.insert(s1.clone(), json!({ "address": p.mint[1], "amount": human(need1, 1), "max": human(max1, 1), "walletBalance": human(bal1, 1) }));
@@ -576,7 +577,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let r = json!({
         "pool": format!("solana:{}", p.id), "poolAddress": p.id, "pair": pair, "dex": dex_name(p.kind), "chain": "Solana", "chainId": "solana", "wallet": wallet,
         "deposit": deposit,
-        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": p.tick, "inRangeNow": p.tick >= tl && p.tick < tu,
+        "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": p.tick, "tickSpacing": p.spacing, "inRangeNow": p.tick >= tl && p.tick < tu,
             "priceLow": if full { Value::Null } else { sig(sqrt_at(tl).powi(2) * k) }, "priceHigh": if full { Value::Null } else { sig(sqrt_at(tu).powi(2) * k) }, "priceNow": sig(p.price()), "unit": format!("{s1} per {s0}") },
         "slippageBps": bps, "missingTokens": short_of, "positionNft": nft, "steps": steps, "simulation": sim,
         "transaction": { "encoding": "base64", "format": "v0", "signer": wallet, "data": tx, "recentBlockhash": blockhash, "signedBy": if given.is_some() { json!([]) } else { json!([nft]) },

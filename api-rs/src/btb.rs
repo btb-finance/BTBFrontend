@@ -15,6 +15,13 @@ pub const WRAPPER: &str = "0x88888805E7e3d5c7FB002AD98f08250E79c298dC";
 pub const FLIP: &str = "0x8888889C878a0aE26033799517461af33a8E50a0";
 const USDC: &str = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const MAX_IDS: usize = 200;
+/// Bears minted in one transaction. Each takes about 116,000 gas and Ethereum refuses a transaction over 16,777,216, so
+/// more go in further transactions (staking or unstaking 200 fits in one).
+const MINT_TX: u128 = 100;
+
+fn mint_parts(n: u128) -> Vec<u128> {
+    (0..n.div_ceil(MINT_TX)).map(|i| (n - i * MINT_TX).min(MINT_TX)).collect()
+}
 
 fn q(sig: &str, args: &[T]) -> String {
     calldata(sig, args)
@@ -172,9 +179,16 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
             if price == 0 {
                 return Err("BTB Bear minting is currently closed (0 remaining or price unavailable).".into());
             }
-            let data = q("buyNFT(uint256)", &[T::U(n)]);
-            let label = format!("Mint {n} BTB Bear{} for {} ETH", if n > 1 { "s" } else { "" }, eth(price));
-            Ok(finish(http, wallet, &label, vec![(BEAR.into(), data, price, label.clone())], json!({ "action": "bear_mint", "bears": n as u64, "costEth": eth(price), "xp": "1,000 XP per Bear on btb.finance", "next": "Stake them with action bear_stake to earn BTBB.", "capped": (asked > MAX_IDS as u64).then(|| format!("You asked for {asked}; one transaction mints at most {MAX_IDS}, so this builds {MAX_IDS}.")) })).await)
+            let bears = |k: u128| format!("Mint {k} BTB Bear{}", if k > 1 { "s" } else { "" });
+            let parts = mint_parts(n);
+            let prices = futures::future::join_all(parts.iter().map(|k| u(http, BEAR, "getPrice(uint256)", vec![T::U(*k)]))).await;
+            let steps: Vec<_> = parts.iter().zip(prices).map(|(k, p)| {
+                let p = if p == 0 { price_one * k } else { p };
+                (BEAR.to_string(), q("buyNFT(uint256)", &[T::U(*k)]), p, format!("{} for {} ETH", bears(*k), eth(p)))
+            }).collect();
+            let price: u128 = steps.iter().map(|x| x.2).sum();
+            let label = format!("{} for {} ETH", bears(n), eth(price));
+            Ok(finish(http, wallet, &label, steps, json!({ "action": "bear_mint", "oneByOne": parts.len() > 1, "bears": n as u64, "costEth": eth(price), "xp": "1,000 XP per Bear on btb.finance", "next": "Stake them with action bear_stake to earn BTBB.", "capped": (asked > MAX_IDS as u64).then(|| format!("You asked for {asked}; one link mints at most {MAX_IDS}, so this builds {MAX_IDS}.")) })).await)
         }
         "bear_stake" => {
             let held = u(http, BEAR, "balanceOf(address)", vec![w()]).await as usize;
@@ -375,6 +389,11 @@ mod bear_tests {
         let c = credits(&http).await.map(|c| c.map(|x| (x.at, x.per_bear, x.staked)));
         println!("credits {c:?}\nbtb {:?} {:?}", btb_price(&http).await, crate::swap::kyber_quote(&http, CHAIN, BTB, USDC, "1000000000000000000000000", 6, 18, None).await.map(|q| q.amount_out));
         assert!(c.is_some());
+    }
+
+    #[test]
+    fn a_big_mint_is_split() {
+        assert_eq!([super::mint_parts(1), super::mint_parts(100), super::mint_parts(101), super::mint_parts(200)], [vec![1], vec![100], vec![100, 1], vec![100, 100]]);
     }
 
     #[test]

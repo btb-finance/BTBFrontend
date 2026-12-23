@@ -535,9 +535,11 @@ async fn loan_once(http: &reqwest::Client, chain: i64, pool: &str, lender: Lende
     if lender == VENUS { venus::account(http, chain, pool, wallet).await } else { aave_account(http, chain, pool, lender.name, wallet).await }
 }
 
-/// Cached global Aave V3 reserve metadata per (chain, pool): (underlying_lower, aToken_lower, decimals, symbol).
-async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str, lender: &str) -> Vec<(String, String, i32, String)> {
-    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Vec<(String, String, i32, String)>)>>> = std::sync::LazyLock::new(Default::default);
+type Reserve = (String, String, i32, String, String);
+
+/// Cached global Aave V3 reserve metadata per (chain, pool): (underlying_lower, aToken_lower, decimals, symbol, the underlying's symbol).
+async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str, lender: &str) -> Vec<Reserve> {
+    static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Vec<Reserve>)>>> = std::sync::LazyLock::new(Default::default);
     let key = (chain, pool.to_lowercase());
     if let Some((at, rows)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(7200) {
         return rows.clone();
@@ -558,18 +560,20 @@ async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str, lender: &
     // Only a whole list is kept: a token left out, or read with the wrong decimals, would stay wrong for two hours.
     let mut whole = rd.len() == reserves.len() && rd.iter().all(Option::is_some);
     let atokens: Vec<(String, String)> = reserves.iter().zip(rd).filter_map(|(r, d)| d.and_then(|d| word(&d, 8).map(|w| (r.to_lowercase(), format!("0x{}", &w[24..64]).to_lowercase())))).collect();
-    let meta_calls: Vec<(String, String)> = atokens.iter().flat_map(|(_, a)| [(a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string())]).collect();
+    let meta_calls: Vec<(String, String)> = atokens.iter().flat_map(|(u, a)| [(a.clone(), "0x313ce567".to_string()), (a.clone(), "0x95d89b41".to_string()), (u.clone(), "0x95d89b41".to_string())]).collect();
     let metas = calls(http, chain, &meta_calls).await.unwrap_or_default();
-    let rows: Vec<(String, String, i32, String)> = atokens
+    let rows: Vec<Reserve> = atokens
         .into_iter()
         .enumerate()
         .filter_map(|(i, (u, a))| {
-            let Some(dec) = metas.get(i * 2).cloned().flatten().map(|h| hex_u128(&h) as i32) else {
+            let Some(dec) = metas.get(i * 3).cloned().flatten().map(|h| hex_u128(&h) as i32) else {
                 whole = false;
                 return None;
             };
-            let sym = metas.get(i * 2 + 1).cloned().flatten().and_then(|h| crate::swap::decode_string(&h)).unwrap_or_else(|| "?".into());
-            Some((u, a, dec, sym))
+            let name = |k: usize| metas.get(k).cloned().flatten().and_then(|h| crate::swap::decode_string(&h));
+            let sym = name(i * 3 + 1).unwrap_or_else(|| "?".into());
+            let under = name(i * 3 + 2).unwrap_or_else(|| sym.clone());
+            Some((u, a, dec, sym, under))
         })
         .collect();
     if !whole {
@@ -594,29 +598,29 @@ async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, lender: &s
     let usd = |i: usize| word(&h, i).map(word_dec).map(|d| as_f64(&d, 8)).unwrap_or(0.0);
     let (collateral, borrowed) = (usd(0), usd(1));
     let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
-    let bal_calls: Vec<(String, String)> = reserves.iter().map(|(_, a, _, _)| (a.clone(), format!("0x70a08231{}", pad_addr(wallet)))).collect();
+    let bal_calls: Vec<(String, String)> = reserves.iter().map(|(_, a, ..)| (a.clone(), format!("0x70a08231{}", pad_addr(wallet)))).collect();
     let bals = calls(http, chain, &bal_calls).await.unwrap_or_else(|_| {
         crate::missed::note(chain, lender);
         vec![]
     });
-    let mut held: Vec<(String, String, String, f64)> = Vec::new();
-    for ((u, a, dec, sym), raw_opt) in reserves.into_iter().zip(bals) {
+    let mut held: Vec<(String, String, String, f64, String)> = Vec::new();
+    for ((u, a, dec, sym, under), raw_opt) in reserves.into_iter().zip(bals) {
         let raw = raw_opt.map(|h| hex_u128(&h)).unwrap_or(0);
         if raw == 0 {
             continue;
         }
-        held.push((u, a, sym, raw as f64 / 10f64.powi(dec)));
+        held.push((u, a, sym, raw as f64 / 10f64.powi(dec), under));
     }
     let px = prices(http, &held.iter().map(|h| (chain, h.0.clone())).collect::<Vec<_>>()).await;
     let mut supplied = 0.0;
     let rows: Vec<Value> = held
         .iter()
-        .map(|(u, a, sym, amt)| {
+        .map(|(u, a, sym, amt, under)| {
             let v = px.get(&(chain, u.clone())).map(|p| amt * p);
             supplied += v.unwrap_or(0.0);
             // usd null: the account row carries the total; this row names the aToken so it is not counted again as
             // a wallet token.
-            json!({ "chainId": chain, "chain": chain_label(chain), "kind": "aToken", "name": format!("{sym} (supplied)"), "address": a, "pool": pool.to_lowercase(), "amount": round_amount(*amt), "valueUsd": v.map(r2), "usd": Value::Null })
+            json!({ "chainId": chain, "chain": chain_label(chain), "kind": "aToken", "name": format!("{sym} (supplied)"), "address": a, "pool": pool.to_lowercase(), "amount": round_amount(*amt), "underlying": { "symbol": under, "amount": round_amount(*amt), "address": u }, "valueUsd": v.map(r2), "usd": Value::Null })
         })
         .collect();
     let supplied = supplied.max(collateral);

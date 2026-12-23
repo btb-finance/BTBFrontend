@@ -255,7 +255,6 @@ Disallow: /earn/data\n\
 Disallow: /earn/build\n\
 Disallow: /mine/data\n\
 Disallow: /mine/checkin\n\
-Disallow: /overview/data\n\
 Disallow: /scan/data\n\
 Disallow: /allocate/data\n\
 Disallow: /smart-lps/data\n\
@@ -329,7 +328,6 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/use-cases/token-logo-api", "weekly", "0.9"),
     ("/use-cases/defi-mcp-server", "weekly", "0.9"),
     ("/report", "hourly", "0.95"),
-    ("/overview", "hourly", "0.9"),
     ("/pools", "hourly", "0.9"),
     ("/funding", "hourly", "0.9"),
     ("/scanners", "hourly", "0.9"),

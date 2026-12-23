@@ -256,12 +256,17 @@ pub async fn kyber_fetch(http: &reqwest::Client, path: &str, query: &str, body: 
     Ok(v)
 }
 
+/// Where the BTB swap fee goes.
+pub fn fee_receiver() -> String {
+    std::env::var("NEXT_PUBLIC_BTB_SWAP_FEE_RECEIVER").unwrap_or_else(|_| "0xfed2Ff614E0289D41937139730B49Ee158D02299".into())
+}
+
 pub async fn kyber_quote(http: &reqwest::Client, chain_id: i64, token_in: &str, token_out: &str, amount_in: &str, decimals_out: u32, decimals_in: u32, fee_bps: Option<u32>) -> Result<Quote, String> {
     let slug = kyber_slug(chain_id).ok_or_else(|| format!("KyberSwap is not configured for chain {chain_id}"))?;
     let addr = |t: &str| if t.eq_ignore_ascii_case("ETH") { NATIVE_ADDR.to_string() } else { t.to_string() };
     let mut q = format!("tokenIn={}&tokenOut={}&amountIn={amount_in}&saveGas=0&gasInclude=1", addr(token_in), addr(token_out));
     if let Some(bps) = fee_bps {
-        let receiver = std::env::var("NEXT_PUBLIC_BTB_SWAP_FEE_RECEIVER").unwrap_or_else(|_| "0xfed2Ff614E0289D41937139730B49Ee158D02299".into());
+        let receiver = fee_receiver();
         q.push_str(&format!("&chargeFeeBy=currency_out&isInBps=true&feeAmount={bps}&feeReceiver={receiver}"));
     }
     let json = kyber_fetch(http, &format!("{slug}/api/v1/routes"), &q, None).await?;

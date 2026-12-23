@@ -46,7 +46,7 @@ fn tidy(v: &mut Value) {
 }
 
 fn iso(ms: &Value) -> Value {
-    match ms.as_i64().filter(|t| *t > 0).and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis) {
+    match ms.as_i64().or_else(|| ms.as_f64().map(|x| x as i64)).filter(|t| *t > 0).and_then(chrono::DateTime::<chrono::Utc>::from_timestamp_millis) {
         Some(d) => json!(d.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         None => Value::Null,
     }
@@ -163,7 +163,15 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
                 .or_else(|| pool_meta.and_then(|p| p.pair.split(['-', '/']).next().map(String::from)));
             match tok0 {
                 Some(t0) => {
-                    let p0 = crate::builders::build_add_liquidity(&with("1".into(), &t0), ctx).await.map_err(|_| direct_err)?;
+                    let p0 = match crate::builders::build_add_liquidity(&with("1".into(), &t0), ctx).await {
+                        Ok(p) => p,
+                        // A range on the other token's side only takes that one.
+                        Err(_) => {
+                            let t1 = pool_meta.and_then(|p| p.underlying_tokens.as_ref().and_then(|ts| ts.get(1)).cloned().or_else(|| p.pair.split(['-', '/']).nth(1).map(String::from)));
+                            let Some(t1) = t1 else { return Err(direct_err) };
+                            crate::builders::build_add_liquidity(&with("1".into(), &t1), ctx).await.map_err(|_| direct_err)?
+                        }
+                    };
                     (p0, true)
                 }
                 None => return Err(direct_err),
@@ -190,15 +198,16 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
         };
         let ratio = if s[0].2 > 0.0 { s[1].2 / s[0].2 } else { 0.0 };
         let (txs, swap_desc, sim0, warns, deposit) = if !(ratio > 0.0) {
-            let sw = crate::builders::build_swap(&swap_from_third(&s[0].1, total), ctx).await?;
+            let only = if s[0].2 > 0.0 { &s[0] } else { &s[1] };
+            let sw = crate::builders::build_swap(&swap_from_third(&only.1, total), ctx).await?;
             let out0 = num_of(&sw["quote"]["amountOut"]) * (1.0 - RATE_MARGIN);
             if !(out0 > 0.0) {
-                return Err(ToolError(format!("No swap route from {token} to {} on this chain.", s[0].0)));
+                return Err(ToolError(format!("No swap route from {token} to {} on this chain.", only.0)));
             }
-            let dep = crate::builders::build_add_liquidity(&with(fmt6(out0), &s[0].1), ctx).await?;
+            let dep = crate::builders::build_add_liquidity(&with(fmt6(out0), &only.1), ctx).await?;
             let mut txs: Vec<Value> = sw["transactions"].as_array().cloned().unwrap_or_default();
             txs.extend(dep["transactions"].as_array().cloned().unwrap_or_default());
-            (txs, format!("{amount} {token} for about {} {}", sw["quote"]["amountOut"].as_str().unwrap_or(""), s[0].0), sw["simulation"].clone(), sw["warnings"].clone(), dep)
+            (txs, format!("{amount} {token} for about {} {}", sw["quote"]["amountOut"].as_str().unwrap_or(""), only.0), sw["simulation"].clone(), sw["warnings"].clone(), dep)
         } else {
             let qa0 = swap_from_third(&s[0].1, total / 2.0);
             let qa1 = swap_from_third(&s[1].1, total / 2.0);
@@ -253,8 +262,11 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
     }
 
     let want = token.trim().to_lowercase();
-    let mi = if want == s[0].1.to_lowercase() || want == s[0].0.to_lowercase() { 0 } else { 1 };
-    let (mine, other) = (&s[mi], &s[1 - mi]);
+    // Paid with the chain's own coin: the wrapped side, swapped from and deposited as the coin.
+    let coin = s.iter().position(|x| probe["deposit"][&x.0]["paidWithNative"] == json!(true));
+    let mi = coin.unwrap_or(if want == s[0].1.to_lowercase() || want == s[0].0.to_lowercase() { 0 } else { 1 });
+    let native = coin.map(|i| (probe["deposit"][&s[i].0]["nativeSymbol"].as_str().unwrap_or("ETH").to_string(), "ETH".to_string(), s[i].2));
+    let (mine, other) = (native.as_ref().unwrap_or(&s[mi]), &s[1 - mi]);
     let other_per_mine = other.2 / total;
     if !(other_per_mine > 0.0) {
         let mut r = probe.clone();
@@ -326,32 +338,21 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
 /// The ranking is stored in Convex (written by its daily job); pool names and the Add LP link come from the pool snapshot.
 pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(40).clamp(1, 100) as usize;
+    let skip = a.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as usize;
     let chain = match opt_str(a, "chain")? {
         Some(c) => Some(crate::lite::token_chain_id(&c).ok_or_else(|| bad(format!("Unknown chain \"{c}\".")))?),
         None => None,
     };
-    let r: Value = ctx
-        .http
-        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
-        .json(&json!({ "path": "smartLps:top", "args": { "limit": 200 }, "format": "json" }))
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ToolError(format!("Could not read smart LPs: {e}")))?
-        .json()
-        .await
-        .map_err(|e| ToolError(format!("Could not read smart LPs: {e}")))?;
-    if r["status"].as_str() != Some("success") {
-        return Err(ToolError("Smart LP data is not available right now.".into()));
-    }
+    let dex = opt_str(a, "dex")?.map(|d| d.to_lowercase());
+    let now_only = a.get("inRangeNow").and_then(|v| v.as_bool()).unwrap_or(false);
+    let min_value = a.get("minValueUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let sort = opt_str(a, "sortBy")?.unwrap_or_default();
+    let r = smart_lps_read(ctx).await?;
     let mut rows: Vec<Value> = Vec::new();
-    for lp in r["value"]["lps"].as_array().cloned().unwrap_or_default() {
+    for lp in r["lps"].as_array().into_iter().flatten() {
         let cid = lp["chainId"].as_f64().unwrap_or(0.0) as i64;
-        if chain.is_some_and(|c| c != cid) {
-            continue;
-        }
-        let pool = lp["pool"].as_str().unwrap_or("").to_lowercase();
-        let Some(p) = ctx.snap.pools.iter().find(|p| p.chain_id.map(|x| x as i64) == Some(cid) && p.id.eq_ignore_ascii_case(&pool)) else { continue };
+        let pool = lp["pool"].as_str().unwrap_or("");
+        let Some(p) = ctx.snap.pools.iter().find(|p| p.chain_id.map(|x| x as i64) == Some(cid) && p.id.eq_ignore_ascii_case(pool)) else { continue };
         let owner = lp["owner"].as_str().unwrap_or("");
         let (low, high) = (lp["lowPct"].as_f64().unwrap_or(0.0), lp["highPct"].as_f64().unwrap_or(0.0));
         rows.push(json!({
@@ -361,17 +362,68 @@ pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
             "owner": if owner.len() > 10 { format!("{}...{}", &owner[..6], &owner[owner.len() - 4..]) } else { owner.to_string() },
             "halfWidthPct": ((low.abs() + high.abs()) / 2.0 * 10.0).round() / 10.0,
             "canAddOnBtb": crate::pools::addable(p),
+            "tokenLogos": crate::pools::token_logos(p), "dexLogo": p.dex_logo,
         }));
-        if rows.len() >= limit {
-            break;
-        }
     }
-    let mut out = json!({
-        "updatedAt": iso(&r["value"]["updatedAt"]), "count": rows.len(), "lps": rows,
-        "note": "Smart LPs stayed in range and beat just holding the two tokens. halfWidthPct is a range around the price to copy: pass it as rangePct to build_add_liquidity.",
-    });
+    let mut out = smart_lps_pick(rows, chain, dex.as_deref(), now_only, min_value, &sort, skip, limit);
+    out["updatedAt"] = iso(&r["updatedAt"]);
+    out["note"] = json!("Smart LPs stayed in range and beat just holding the two tokens. halfWidthPct is a range around the price to copy: pass it as rangePct to build_add_liquidity.");
     tidy(&mut out);
     Ok(out)
+}
+
+/// The daily scan's list, kept 5 minutes.
+async fn smart_lps_read(ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    static KEPT: std::sync::Mutex<Option<(std::time::Instant, Value)>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = KEPT.lock().unwrap().as_ref()
+        && at.elapsed().as_secs() < 300
+    {
+        return Ok(v.clone());
+    }
+    let fail = |e: reqwest::Error| ToolError(format!("Could not read smart LPs: {e}"));
+    let r: Value = ctx
+        .http
+        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
+        .json(&json!({ "path": "smartLps:top", "args": { "limit": 200 }, "format": "json" }))
+        .timeout(std::time::Duration::from_secs(15))
+        .send()
+        .await
+        .map_err(fail)?
+        .json()
+        .await
+        .map_err(fail)?;
+    if r["status"].as_str() != Some("success") {
+        return Err(ToolError("Smart LP data is not available right now.".into()));
+    }
+    let v = r["value"].clone();
+    *KEPT.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
+    Ok(v)
+}
+
+/// Filter, sort and page the rows; `chains` and `dexes` count the whole list, so a menu can offer every choice.
+#[allow(clippy::too_many_arguments)]
+fn smart_lps_pick(mut rows: Vec<Value>, chain: Option<i64>, dex: Option<&str>, now_only: bool, min_value: f64, sort: &str, skip: usize, limit: usize) -> Value {
+    let tally = |k: &str| {
+        let mut n: std::collections::BTreeMap<&str, usize> = Default::default();
+        for x in rows.iter().filter_map(|r| r[k].as_str()) {
+            *n.entry(x).or_default() += 1;
+        }
+        let mut l: Vec<_> = n.into_iter().collect();
+        l.sort_by_key(|x| std::cmp::Reverse(x.1));
+        json!(l.iter().map(|(name, n)| json!({ "name": name, "count": n })).collect::<Vec<_>>())
+    };
+    let (chains, dexes) = (tally("chain"), tally("dex"));
+    let n = |r: &Value, k: &str| r[k].as_f64().unwrap_or(f64::MIN);
+    rows.retain(|r| {
+        chain.is_none_or(|c| r["chainId"] == c) && dex.is_none_or(|d| r["dex"].as_str().is_some_and(|x| x.to_lowercase() == d)) && (!now_only || r["nowInRange"] == true) && (min_value <= 0.0 || n(r, "valueUsd") >= min_value)
+    });
+    // The scan's own order is the yearly gain over holding.
+    if let Some(k) = match sort { "vsHold" => Some("netPct"), "feeApr" => Some("feeAprPct"), "value" => Some("valueUsd"), "days" => Some("days"), _ => None } {
+        rows.sort_by(|a, b| n(b, k).total_cmp(&n(a, k)));
+    }
+    let matches = rows.len();
+    let lps: Vec<Value> = rows.into_iter().skip(skip).take(limit).collect();
+    json!({ "count": lps.len(), "matches": matches, "lps": lps, "chains": chains, "dexes": dexes })
 }
 
 /// `build_bridge_and_zap`: move funds from any of LI.FI's chains directly into a BTB LP pool.
@@ -471,6 +523,8 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         "token": { "type": "string", "description": "The token you hold and want to start from: one of the pool's two tokens (address or symbol)." },
         "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Amount of that token in whole units. The right share is swapped into the other token." },
         "rangePct": { "type": "number", "minimum": 0, "maximum": 500, "description": "Half width of the range around the price in %. 0 (or null) = full range. Default 5." },
+        "rangeTicks": { "type": "integer", "minimum": 1, "maximum": 1000, "description": "The range as this many of the pool's own price steps around the price, instead of rangePct. 1 is the tightest there is, for stable pairs." },
+        "oneSide": { "type": "string", "enum": ["above", "below"], "description": "Deposit one token only: the chosen range is cut at the step closest to the price. above: token0 only (it is sold as the price rises); below: token1 only (it buys as the price falls). It earns nothing until the price moves into the range." },
         "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (500 on Robinhood Chain)." }
     });
     let _ = &mut zap_props;
@@ -479,7 +533,12 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             "description": "The liquidity providers who stayed in range and beat just holding the two tokens, across every pool BTB tracks, best first, with the range they used (percent below and above the price) and how to copy it. Read-only.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Only this chain (name or id)." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return. Default 40." } } },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "How many to return. Default 40." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Skip this many, to read the next page (matches is the total)." },
+                "dex": { "type": "string", "description": "Only this DEX, as named in the answer's dexes list." },
+                "inRangeNow": { "type": "boolean", "description": "Only positions that are in range now." },
+                "minValueUsd": { "type": "number", "minimum": 0, "description": "Skip smaller positions." },
+                "sortBy": { "type": "string", "enum": ["best", "vsHold", "feeApr", "value", "days"], "description": "best (default): yearly gain over holding. vsHold: gain over holding so far." } } },
             "annotations": read.clone() }),
         json!({ "name": "auto_manage_status", "title": "Auto-managed positions",
             "description": "The LP positions a wallet has under BTB auto-management (automatic range resets and fee compounding): status, last in-range check, rebalances, costs and BTB balance. Read-only, public data.",
@@ -506,4 +565,22 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             }, "required": ["fromChain", "tokenIn", "amount", "pool", "wallet"] },
             "annotations": write.clone() }),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn smart_lps_filter_sort_and_page() {
+        let r = |c: i64, dex: &str, net: f64, v: f64, now: bool| json!({ "chain": c.to_string(), "chainId": c, "dex": dex, "netPct": net, "valueUsd": v, "nowInRange": now });
+        let all = || vec![r(1, "Uniswap", 5.0, 100.0, true), r(8453, "Uniswap", 9.0, 50.0, false), r(8453, "Pancake", 1.0, 900.0, true)];
+        let v = smart_lps_pick(all(), None, None, false, 0.0, "vsHold", 0, 2);
+        assert_eq!((v["matches"].as_u64(), v["lps"][0]["netPct"].as_f64(), v["count"].as_u64()), (Some(3), Some(9.0), Some(2)));
+        let v = smart_lps_pick(all(), Some(8453), None, true, 0.0, "", 0, 10);
+        assert_eq!((v["matches"].as_u64(), v["lps"][0]["dex"].as_str()), (Some(1), Some("Pancake")));
+        assert_eq!(v["dexes"][0], json!({ "name": "Uniswap", "count": 2 }), "menus keep every choice");
+        assert_eq!(smart_lps_pick(all(), None, Some("uniswap"), false, 60.0, "", 0, 10)["matches"], 1);
+        assert_eq!(smart_lps_pick(all(), None, None, false, 0.0, "", 2, 10)["count"], 1);
+    }
 }

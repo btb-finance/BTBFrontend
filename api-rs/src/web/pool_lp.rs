@@ -23,9 +23,51 @@ fn num(v: &Value) -> f64 {
     v.as_str().and_then(|s| s.parse().ok()).or_else(|| v.as_f64()).unwrap_or(0.0)
 }
 
-/// The range widths the panel offers, in percent each way (0 is full range).
-const RANGES: [f64; 6] = [1.0, 2.0, 5.0, 10.0, 25.0, 0.0];
+/// The ranges the panel offers: percent each way, "tick" (the tightest the pool allows) or "full". Pairs of stable coins
+/// barely move, so theirs are much tighter.
+fn offered(stable: bool) -> [&'static str; 4] {
+    if stable { ["tick", "0.1", "0.5", "full"] } else { ["1", "5", "10", "full"] }
+}
 
+/// Half the width of a range in percent (0 is full range); one tick is half a step each way.
+fn half_pct(range: &str, spacing: f64) -> f64 {
+    match range {
+        "full" => 0.0,
+        "tick" => (1.0001f64.powf(spacing.max(1.0) / 2.0) - 1.0) * 100.0,
+        x => x.parse().ok().filter(|x: &f64| x.is_finite() && *x > 0.0).unwrap_or(5.0),
+    }
+}
+
+/// The page's range as the API's arguments: `mode=custom` with `min` and `max`, else `range`; and `one` for one side.
+fn put_range(a: &mut Map<String, Value>, qm: &HashMap<String, String>, custom: Option<(f64, f64)>) {
+    match (custom, q(qm, "range")) {
+        (Some((lo, hi)), _) => {
+            a.insert("minPrice".into(), json!(lo));
+            a.insert("maxPrice".into(), json!(hi));
+        }
+        (None, "tick") => {
+            a.insert("rangeTicks".into(), json!(1));
+        }
+        (None, "full") => {
+            a.insert("rangePct".into(), Value::Null);
+        }
+        (None, r) => {
+            a.insert("rangePct".into(), json!(half_pct(r, 1.0)));
+        }
+    }
+    if let Some(one) = one_side(qm) {
+        a.insert("oneSide".into(), json!(one));
+    }
+}
+
+/// How the wrapped side is paid: ETH or WETH as the person chose, else whichever the wallet can.
+fn pay_arg(qm: &HashMap<String, String>) -> &str {
+    Some(q(qm, "pay")).filter(|x| ["native", "wrapped"].contains(x)).unwrap_or("auto")
+}
+
+fn one_side(qm: &HashMap<String, String>) -> Option<&str> {
+    Some(q(qm, "one")).filter(|x| ["above", "below"].contains(x))
+}
 
 const PREVIEW: &str = "0x000000000000000000000000000000000000dEaD";
 /// A Solana address that holds nothing, for building previews before a wallet is connected.
@@ -34,6 +76,18 @@ const PREVIEW_SOL: &str = "11111111111111111111111111111111";
 /// The live price of a pool (cached 15s so range tweaks & typing don't re-run on-chain RPCs).
 /// Pools listed by a DefiLlama id have none under that id, so they are found through the
 /// builder (which reads the DEX's factory), and priced by their pool address.
+/// The plan the page opens with, inside the page itself, so price, range and APRs are there at once; the wallet's part
+/// follows. Empty when the price is not known quickly.
+async fn first_plan(app: &App, key: &str, stable: bool) -> String {
+    let range = if stable { "tick" } else { "5" };
+    let qm = [("pool", key), ("quick", "1"), ("range", range), ("stable", if stable { "1" } else { "" })].map(|(k, v)| (k.to_string(), v.to_string())).into();
+    // On its own task: a price that takes longer is still kept for the page's own request a moment later.
+    let read = tokio::spawn(lp_plan(State(app.clone()), HeaderMap::new(), Query(qm)));
+    let Some(r) = tokio::time::timeout(std::time::Duration::from_millis(150), read).await.ok().and_then(|r| r.ok()).filter(|r| r.status() == StatusCode::OK) else { return String::new() };
+    let b = axum::body::to_bytes(r.into_body(), 1 << 20).await.unwrap_or_default();
+    format!(r#"<script type="application/json" id="lp0">{}</script>"#, String::from_utf8_lossy(&b).replace('<', "\\u003c"))
+}
+
 async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, Value)>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
@@ -97,28 +151,6 @@ async fn live_price(app: &App, pool: &str) -> Result<Value, String> {
     }))
 }
 
-/// One bound of a custom range moved by `dir` percent (a stepper press); the range stays valid (min below max).
-fn nudged(lo: f64, hi: f64, min_side: bool, dir: i32) -> (f64, f64) {
-    let f = 1.0 + dir.clamp(-1, 1) as f64 * 0.01;
-    let (nlo, nhi) = if min_side { (lo * f, hi) } else { (lo, hi * f) };
-    if nhi > nlo { (nlo, nhi) } else { (lo, hi) }
-}
-
-/// Where the range band and the current price sit on the strip, in percent of its width: (left, width, mark).
-/// The strip is logarithmic and shows the range with room on both sides (a full range is shown against 8 times the price).
-fn band(low: Option<f64>, high: Option<f64>, p: f64) -> (f64, f64, f64) {
-    let both = low.zip(high).filter(|(l, h)| *l > 0.0 && *h > 0.0);
-    let w = both.map(|(l, h)| (h / l).ln()).unwrap_or_else(|| 8f64.ln());
-    let (l0, h0) = match both {
-        Some((l, h)) => (l.min(p).ln() - w, h.max(p).ln() + w),
-        None => (p.ln() - w, p.ln() + w),
-    };
-    let x = |v: f64| ((v.ln() - l0) / (h0 - l0) * 100.0).clamp(0.0, 100.0);
-    let bl = low.map(|l| x(l)).unwrap_or(0.0);
-    let bh = high.map(|h| x(h)).unwrap_or(100.0);
-    (bl, (bh - bl).max(1.0), x(p))
-}
-
 fn fnum(qm: &HashMap<String, String>, k: &str) -> Option<f64> {
     qm.get(k).and_then(|v| v.parse::<f64>().ok()).filter(|x| x.is_finite() && *x > 0.0)
 }
@@ -127,28 +159,31 @@ fn fnum(qm: &HashMap<String, String>, k: &str) -> Option<f64> {
 /// `side` is the token the amount is in (0 or 1); the other side is paired for the range.
 pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let pool = q(&qm, "pool").to_string();
-    let side: usize = if q(&qm, "side") == "1" { 1 } else { 0 };
+    let one = one_side(&qm);
+    let side: usize = match one { Some("above") => 0, Some(_) => 1, None => (q(&qm, "side") == "1") as usize };
+    let stable = q(&qm, "stable") == "1";
     let amount = fnum(&qm, "amount").unwrap_or(0.0);
     let mut custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")).filter(|(lo, hi)| hi > lo) } else { None };
-    let range: f64 = if q(&qm, "range") == "full" { 0.0 } else { q(&qm, "range").parse().unwrap_or(5.0) };
+    let mut range = half_pct(q(&qm, "range"), 1.0);
     let sol = crate::soldex_key(&args(&[("pool", json!(pool))])).is_some();
     let wallet = if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
     let price = match live_price(&app, &pool).await {
         Ok(p) => p,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };
-    // A stepper press (`nudge=min|max`, `dir=1|-1`) moves one bound by 1 percent; the other starts from the range shown.
-    let nudge = q(&qm, "nudge");
-    if nudge == "min" || nudge == "max" {
+    // A copied range comes as percents from today's price.
+    if let Some((lo, hi)) = rel_range(q(&qm, "lowPct"), q(&qm, "highPct")).filter(|(lo, _)| *lo > -99.0) {
         let p0 = price["price1Per0"].as_f64().unwrap_or(0.0);
-        let (lo, hi) = custom.or_else(|| (range > 0.0).then(|| (p0 * (1.0 - range / 100.0), p0 * (1.0 + range / 100.0)))).or_else(|| fnum(&qm, "min").zip(fnum(&qm, "max"))).unwrap_or((p0 * 0.95, p0 * 1.05));
-        let (lo, hi) = nudged(lo, hi, nudge == "min", q(&qm, "dir").parse().unwrap_or(0));
-        custom = Some((lo, hi));
+        custom = Some((p0 * (1.0 + lo / 100.0), p0 * (1.0 + hi / 100.0)));
     }
     let chain = s(&price, "chain").to_string();
     let syms = [s(&price["token0"], "symbol").to_string(), s(&price["token1"], "symbol").to_string()];
     let token = syms[side].clone();
-    let usd = if sol {
+    // `quick`: only what is known without the wallet, for the page to open with.
+    let quick = q(&qm, "quick") == "1";
+    let usd = if sol && quick {
+        [0.0, 0.0]
+    } else if sol {
         let mints = [s(&price["token0"], "address").to_string(), s(&price["token1"], "address").to_string()];
         let px = crate::solana::prices(&app.http, &mints).await;
         [px.get(&mints[0]).copied().unwrap_or(0.0), px.get(&mints[1]).copied().unwrap_or(0.0)]
@@ -164,34 +199,37 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let probe = amount <= 0.0;
     let bw = wallet.clone().unwrap_or_else(|| if sol { PREVIEW_SOL } else { PREVIEW }.to_string());
     let mut a = args(&[("pool", json!(pool)), ("wallet", json!(bw)), ("token", json!(token)), ("amount", json!(if probe { "1".to_string() } else { q(&qm, "amount").to_string() }))]);
-    match custom {
-        Some((lo, hi)) => {
-            a.insert("minPrice".into(), json!(lo));
-            a.insert("maxPrice".into(), json!(hi));
-        }
-        None => {
-            a.insert("rangePct".into(), if range == 0.0 { Value::Null } else { json!(range) });
-        }
+    put_range(&mut a, &qm, custom);
+    if !sol {
+        a.insert("payWith".into(), json!(pay_arg(&qm)));
     }
-    let built = api_uncounted(&app, "build_add_liquidity", a).await;
+    let built = if quick { Err(String::new()) } else { api_uncounted(&app, "build_add_liquidity", a).await };
+    let spacing = built.as_ref().ok().and_then(|b| b["range"]["tickSpacing"].as_f64()).unwrap_or(1.0);
+    if q(&qm, "range") == "tick" {
+        range = half_pct("tick", spacing);
+    }
+    let offers = offered(stable);
+    let widths = offers.map(|r| half_pct(r, spacing));
     // What to simulate: the deposit's value when known, else the typed USD amount.
     let dep_usd = built.as_ref().ok().filter(|_| !probe).map(|b| (0..2).map(|i| num(&b["deposit"][&syms[i]]["amount"]) * usd[i]).sum::<f64>()).filter(|x| *x > 0.0);
     let usd_in = dep_usd.unwrap_or_else(|| fnum(&qm, "usd").unwrap_or(1000.0));
-    let mut ranges_pct: Vec<Value> = RANGES.iter().map(|r| json!(if *r == 0.0 { 999.0 } else { *r })).collect();
+    let mut ranges_pct: Vec<Value> = widths.iter().chain([&range]).map(|r| json!(if *r == 0.0 { 999.0 } else { *r })).collect();
     if let Some((lo, hi)) = custom {
-        ranges_pct.push(json!((((hi / lo).sqrt() - 1.0) * 100.0).clamp(0.1, 500.0)));
+        ranges_pct.push(json!((((hi / lo).sqrt() - 1.0) * 100.0).clamp(0.005, 500.0)));
     }
     let sim = api_uncounted(&app, "lp_range_sim", args(&[("pool", json!(pool)), ("amountUsd", json!(usd_in)), ("rangesPct", Value::Array(ranges_pct))])).await;
     let rows = sim.as_ref().ok().and_then(|v| v["ranges"].as_array().cloned()).unwrap_or_default();
-    let presets: Vec<Value> = RANGES.iter().enumerate().map(|(i, r)| json!({
-        "range": if *r == 0.0 { "full".to_string() } else { trunc(*r, 0) }, "feeAprPct": rows.get(i).map(|x| x["feeAprPct"].clone()),
+    let presets: Vec<Value> = widths.iter().enumerate().map(|(i, r)| json!({
+        "range": offers[i], "feeAprPct": rows.get(i).map(|x| x["feeAprPct"].clone()),
         "low": if *r == 0.0 { Value::Null } else { json!(p * (1.0 - r / 100.0)) }, "high": if *r == 0.0 { Value::Null } else { json!(p * (1.0 + r / 100.0)) },
     })).collect();
-    let idx = if custom.is_some() { RANGES.len() } else { RANGES.iter().position(|r| (*r - range).abs() < 1e-9).unwrap_or(2) };
+    let idx = widths.len() + custom.is_some() as usize;
     let (low, high, in_range) = match built.as_ref().ok().map(|b| &b["range"]) {
         Some(r) if r["tickLower"].is_i64() => {
             let (tl, tu, tc) = (r["tickLower"].as_f64().unwrap_or(0.0), r["tickUpper"].as_f64().unwrap_or(0.0), r["currentTick"].as_f64().unwrap_or(0.0));
-            (Some(p * 1.0001f64.powf(tl - tc)), Some(p * 1.0001f64.powf(tu - tc)), r["inRangeNow"].as_bool())
+            let at = |k: &str, t: f64| r[k].as_f64().unwrap_or(p * 1.0001f64.powf(t - tc));
+            // An end at the pool's own limit is no limit at all.
+            ((tl > -443_000.0).then(|| at("priceLow", tl)), (tu < 443_000.0).then(|| at("priceHigh", tu)), r["inRangeNow"].as_bool())
         }
         _ => match custom {
             Some((lo, hi)) => (Some(lo), Some(hi), Some(p >= lo && p <= hi)),
@@ -202,21 +240,33 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let mut out = json!({
         "pool": pool, "chain": chain, "chainId": price["chainId"], "pair": price["pair"], "dex": price["dex"], "syms": syms,
         "price1Per0": price["price1Per0"], "price0Per1": price["price0Per1"], "usd": usd, "side": side,
-        "range": { "full": custom.is_none() && range == 0.0, "pct": if custom.is_some() || range == 0.0 { Value::Null } else { json!(range) }, "low": low, "high": high, "inRange": in_range },
-        "presets": presets, "sim": rows.get(idx).cloned().unwrap_or(Value::Null), "simAmountUsd": usd_in, "wallet": wallet,
+        "tickSpacing": spacing,
+        "range": { "one": one, "full": custom.is_none() && range == 0.0 && one.is_none(), "pct": if custom.is_some() || range == 0.0 { Value::Null } else { json!(range) }, "low": low, "high": high, "inRange": in_range },
+        "presets": presets, "sim": rows.get(idx).filter(|_| one.is_none()).cloned().unwrap_or(Value::Null), "simAmountUsd": usd_in, "wallet": wallet,
     });
     match &built {
         Ok(b) => {
-            out["balances"] = json!({ syms[0].clone(): b["deposit"][&syms[0]]["walletBalance"], syms[1].clone(): b["deposit"][&syms[1]]["walletBalance"] });
-            let mx = |k: &str| crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance"));
+            // The wrapped side can be paid with the chain's own coin: show and use whichever the wallet has more of.
+            let coin = |k: &str| { let d = &b["deposit"][k]; (match pay_arg(&qm) { "native" => true, "wrapped" => false, _ => d["paidWithNative"] == json!(true) || num(&d["nativeBalance"]) >= num(&d["walletBalance"]) }).then(|| (s(d, "nativeSymbol").to_string(), s(d, "nativeBalance").to_string())).filter(|(c, _)| !c.is_empty()) };
+            let have = |k: &str| coin(k).map(|(_, x)| json!(x)).unwrap_or_else(|| b["deposit"][k]["walletBalance"].clone());
+            out["balances"] = json!({ syms[0].clone(): have(&syms[0]), syms[1].clone(): have(&syms[1]) });
+            out["heldAs"] = json!({ syms[0].clone(): coin(&syms[0]).map(|c| c.0), syms[1].clone(): coin(&syms[1]).map(|c| c.0) });
+            // The side that takes the coin or its wrapped token, and which of them is used.
+            out["payChoice"] = syms.iter().find(|k| b["deposit"][k.as_str()]["nativeSymbol"].is_string()).map_or(Value::Null, |k| json!({ "symbol": k, "native": b["deposit"][k.as_str()]["nativeSymbol"], "used": if coin(k).is_some() { "native" } else { "wrapped" }, "have": { "native": b["deposit"][k.as_str()]["nativeBalance"], "wrapped": b["deposit"][k.as_str()]["walletBalance"] }, "max": { "native": crate::builders::spend_max(&chain.to_lowercase(), "native", s(&b["deposit"][k.as_str()], "nativeBalance")), "wrapped": crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k.as_str()], "address"), s(&b["deposit"][k.as_str()], "walletBalance")) } }));
+            let paid = syms.iter().find(|k| b["deposit"][k.as_str()]["paidWithNative"] == json!(true));
+            out["payWith"] = json!(paid.map(|k| s(&b["deposit"][k.as_str()], "nativeSymbol")));
+            let mx = |k: &str| match coin(k) {
+                Some((_, x)) => crate::builders::spend_max(&chain.to_lowercase(), "native", &x),
+                None => crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance")),
+            };
             out["max"] = json!({ syms[0].clone(): mx(&syms[0]), syms[1].clone(): mx(&syms[1]) });
             if !probe {
                 out["deposit"] = b["deposit"].clone();
-                let missing: Vec<String> = b["missingTokens"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
+                let missing: Vec<String> = b["missingTokens"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(|m| syms.iter().find(|k| b["deposit"][k.as_str()]["nativeSymbol"] == json!(m)).cloned().unwrap_or_else(|| m.to_string()))).collect();
                 if wallet.is_some() && !missing.is_empty() {
                     let other = syms[1 - side].clone();
                     if missing.iter().any(|m| m.eq_ignore_ascii_case(&token)) {
-                        out["short"] = json!({ "symbol": token, "have": trunc(num(&b["deposit"][&token]["walletBalance"]), 8), "need": b["deposit"][&token]["amount"] });
+                        out["short"] = json!({ "symbol": token, "have": trunc(num(&have(&token)), 8), "as": coin(&token).map(|c| c.0), "need": b["deposit"][&token]["amount"] });
                     } else if missing.iter().any(|m| m.eq_ignore_ascii_case(&other)) {
                         // Convert the required amount of the other token into units of the budget token.
                         let m_amt = num(&b["deposit"][&other]["amount"]);
@@ -226,20 +276,21 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
                             let dp = if usd[side] >= 100.0 { 8 } else { 6 };
                             let lp = trunc(amount / (1.0 + ratio * 1.03), dp);
                             let swap = trunc(amount - lp.parse::<f64>().unwrap_or(0.0), dp);
-                            out["zap"] = json!({ "from": token, "to": other, "swapAmount": swap, "lpAmount": lp });
+                            let from = if paid == Some(&token) || coin(&token).is_some() { s(&b["deposit"][&token], "nativeSymbol").to_string() } else { token.clone() };
+                            out["zap"] = json!({ "from": from, "to": other, "swapAmount": swap, "lpAmount": lp });
                         }
                     }
                 }
             }
         }
+        Err(_) if quick => {}
         Err(e) => out["buildError"] = json!(e),
     }
     let amounts_usd: Vec<f64> = (0..2).map(|i| if probe { 0.0 } else { built.as_ref().ok().map(|b| num(&b["deposit"][&syms[i]]["amount"]) * usd[i]).unwrap_or(0.0) }).collect();
-    let (band_left, band_width, mark) = band(low, high, p);
-    let apr = rows.get(idx).and_then(|x| x["feeAprPct"].as_f64());
+    let apr = rows.get(idx).filter(|_| one.is_none()).and_then(|x| x["feeAprPct"].as_f64());
     out["view"] = json!({
         "minDistancePct": low.map(|l| (l / p - 1.0) * 100.0), "maxDistancePct": high.map(|h| (h / p - 1.0) * 100.0),
-        "bandLeftPct": band_left, "bandWidthPct": band_width, "markPct": mark,
+        "notes": { "above": format!("Only {}. It starts to earn when the price rises into the range, and is sold for {} on the way up.", syms[0], syms[1]), "below": format!("Only {}. It starts to earn when the price falls into the range, and buys {} on the way down.", syms[1], syms[0]) },
         "depositUsd": dep_usd.unwrap_or(0.0), "amountsUsd": amounts_usd,
         "earn": apr.map(|a| json!({ "dayUsd": usd_in * a / 100.0 / 365.0, "monthUsd": usd_in * a / 100.0 / 12.0, "yearUsd": usd_in * a / 100.0 })),
     });
@@ -255,16 +306,10 @@ pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
     }
     let custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None };
-    let range: Option<f64> = if q(&qm, "range") == "full" { None } else { Some(q(&qm, "range").parse().unwrap_or(5.0)) };
     let mut a = args(&[("pool", json!(q(&qm, "pool"))), ("wallet", json!(wallet)), ("token", json!(q(&qm, "token"))), ("amount", json!(q(&qm, "amount")))]);
-    match custom {
-        Some((lo, hi)) => {
-            a.insert("minPrice".into(), json!(lo));
-            a.insert("maxPrice".into(), json!(hi));
-        }
-        None => {
-            a.insert("rangePct".into(), range.map(|r| json!(r)).unwrap_or(Value::Null));
-        }
+    put_range(&mut a, &qm, custom);
+    if !sol {
+        a.insert("payWith".into(), json!(pay_arg(&qm)));
     }
     let r = match api_uncounted(&app, "build_add_liquidity", a).await {
         Ok(r) => r,
@@ -303,15 +348,7 @@ pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respo
             return reply(StatusCode::BAD_REQUEST, json!({ "error": "Pick a Solana token to zap from." }));
         }
         let mut a = args(&[("wallet", json!(wallet))]);
-        match if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None } {
-            Some((lo, hi)) => {
-                a.insert("minPrice".into(), json!(lo));
-                a.insert("maxPrice".into(), json!(hi));
-            }
-            None => {
-                a.insert("rangePct".into(), if q(&qm, "range") == "full" { Value::Null } else { json!(q(&qm, "range").parse::<f64>().unwrap_or(5.0)) });
-            }
-        }
+        put_range(&mut a, &qm, if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None });
         return match crate::soldex::zap_link(&app.http, &a, &pool_id, &from, amount).await {
             Ok(r) => reply(StatusCode::OK, json!({ "fallback": r["signLink"] })),
             Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
@@ -322,17 +359,8 @@ pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respo
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
     }
     let custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")) } else { None };
-    let range: Option<f64> = if q(&qm, "range") == "full" { None } else { Some(q(&qm, "range").parse().unwrap_or(5.0)) };
     let mut a = args(&[("pool", json!(q(&qm, "pool"))), ("wallet", json!(wallet)), ("token", json!(q(&qm, "token"))), ("amount", json!(q(&qm, "amount")))]);
-    match custom {
-        Some((lo, hi)) => {
-            a.insert("minPrice".into(), json!(lo));
-            a.insert("maxPrice".into(), json!(hi));
-        }
-        None => {
-            a.insert("rangePct".into(), range.map(|r| json!(r)).unwrap_or(Value::Null));
-        }
-    }
+    put_range(&mut a, &qm, custom);
     let r = match api_uncounted(&app, "build_zap_liquidity", a).await {
         Ok(r) => r,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
@@ -357,9 +385,35 @@ pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Re
     swap_page::plan_response(&app, &wallet, &r).await
 }
 
+/// The range a link asks the page to open with: `low` and `high` in percent from today's price, or `range` each way.
+fn start_range(qm: &HashMap<String, String>, stable: bool) -> String {
+    let kept = if stable { r#" data-stable="1""# } else { "" };
+    let range = match rel_range(q(qm, "low"), q(qm, "high")) {
+        Some((lo, _)) if lo <= -99.0 => "full".to_string(),
+        Some((lo, hi)) => return format!(r#"{kept} data-low="{lo}" data-high="{hi}""#),
+        None => match q(qm, "range") {
+            "0" | "full" => "full".into(),
+            "tick" => "tick".into(),
+            r => r.parse::<f64>().ok().filter(|r| (0.1..=500.0).contains(r)).map(|r| r.to_string()).unwrap_or_else(|| if stable { "tick" } else { "5" }.into()),
+        },
+    };
+    format!(r#"{kept} data-range="{range}""#)
+}
+
+/// Two percents from today's price that make a range: the low below the high, and above losing everything.
+fn rel_range(low: &str, high: &str) -> Option<(f64, f64)> {
+    let (lo, hi) = (low.parse::<f64>().ok()?, high.parse::<f64>().ok()?);
+    (lo.is_finite() && hi.is_finite() && (-100.0..=1e6).contains(&lo) && hi > lo && hi <= 1e6).then_some((lo, hi))
+}
+
+/// Two (symbol, address) sides in the order an EVM pool keeps them; as given when an address is not known.
+fn chain_order(a: (String, String), b: (String, String)) -> ((String, String), (String, String)) {
+    if is_evm(&a.1) && is_evm(&b.1) && b.1.to_lowercase() < a.1.to_lowercase() { (b, a) } else { (a, b) }
+}
+
 /// `/pools/{chain}/{id}/add`: answers instantly from the warm in-memory pool snapshot (zero RPCs);
 /// live price, balances, and range estimates fill in asynchronously from `/pools/lp/plan`.
-pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>) -> Response {
+pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
     let key = format!("{chain}:{id}");
     let canon = format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id));
     let mut pg = Page::new("Add liquidity", "pools", None);
@@ -395,6 +449,9 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     pg.title = &title;
     pg.desc = Some(&desc);
     pg.extra_js = Some(JS);
+    // The boxes follow the pool's own order (token0 is the lower address), as amounts and prices do; a listing may name
+    // the pair the other way round.
+    let ((s0, a0), (s1, a1)) = chain_order((s0, a0), (s1, a1));
     let tlogo = |addr: &str, sym: &str| {
         let letter = sym.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "?".into());
         // EVM logos come through BTB's logo proxy; Solana pools carry the DEX's own logo links.
@@ -402,39 +459,40 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
         let img = if addr.starts_with("0x") || chain.eq_ignore_ascii_case("solana") { format!(r#"<img src="/logo/token/{}/{}" alt="" width="24" height="24" loading="lazy" decoding="async" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else if let Some(u) = listed { format!(r#"<img src="{}" alt="" width="24" height="24" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(&u)) } else { String::new() };
         format!(r#"<span class="ulogo"><em>{}</em>{img}</span>"#, esc(&letter))
     };
-    let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
-    let chips: String = RANGES.iter().map(|r| {
-        let v = if *r == 0.0 { "full".to_string() } else { trunc(*r, 0) };
-        format!(r#"<button type="button" class="alr{}" data-r="{v}"><b>{}</b><i></i></button>"#, if (*r - 5.0).abs() < 1e-9 { " on" } else { "" }, if *r == 0.0 { "Full".to_string() } else { format!("&plusmn;{v}%") })
-    }).collect();
+    let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span><span class="seg2" id="al-pay{i}" role="group" aria-label="Pay with" hidden></span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
+    let stable = p.stable();
+    let first = first_plan(&app, &key, stable).await;
+    let chip = |v: &str| {
+        let label = match v { "full" => "Full".to_string(), "tick" => "1 tick".into(), x => format!("&plusmn;{x}%") };
+        format!(r#"<button type="button" class="alr" data-r="{v}"><b>{label}</b><i></i></button>"#)
+    };
+    let only = |one: &str, sym: &str, note: &str| format!(r#"<button type="button" class="als {one}" data-one="{one}" aria-pressed="false"><b>Only <span>{}</span></b><i>{note}</i></button>"#, esc(sym));
+    let [c1, c2, c3, c4] = offered(stable).map(chip);
+    let chips = format!("{c1}{c2}{c3}{}{c4}{}", only("below", &s1, "below price"), only("above", &s0, "above price"));
     let bound = |k: &str, label: &str| format!(r#"<div class="bnd"><div class="bh"><span>{label}</span><em id="al-{k}d"></em></div><div class="bi"><button type="button" class="stp" data-n="{k}" data-d="-1" aria-label="{label} down">&minus;</button><input id="al-{k}" inputmode="decimal" autocomplete="off" aria-label="{label}"><button type="button" class="stp" data-n="{k}" data-d="1" aria-label="{label} up">+</button></div></div>"#);
-    let body = format!(r#"{}<style>{STYLE}</style>
-<section class="bar addhead"><a class="muted" href="{back}">&larr; Pool</a><div class="ah"><h1>Add liquidity</h1><b class="pr">{} / {}</b><span class="chip fee">{}</span></div><span class="muted">{} on {}</span></section>
-<div id="lp" data-pool="{}" data-s0="{}" data-s1="{}" data-a0="{}" data-a1="{}" data-chain="{chain}" data-cname="{}"><div class="addgrid">
-<div class="col"><section class="acard"><div class="ach"><b>Price range</b><span id="al-state" class="st"></span></div>
-<div class="strip2"><div class="band" id="al-band"><i class="hd hl"></i><i class="hd hr"></i></div><div class="mark" id="al-mark"></div></div>
-<div class="alx"><span id="al-lo"></span><span id="al-now"></span><span id="al-hi"></span></div>
+    let body = format!(r#"{}<style>{STYLE}</style>{first}
+<section class="bar addhead"><a class="muted noembed" href="/pools">&larr; Pools</a><div class="ah"><span class="alogos">{}{}</span><div><h1><span class="sr">Add liquidity to </span>{} / {}</h1><span class="muted">{} &middot; {} &middot; {}</span></div></div></section>
+<div id="lp" data-pool="{}" data-s0="{}" data-s1="{}" data-a0="{}" data-a1="{}" data-chain="{chain}" data-cname="{}"{}><div class="addgrid">
+<div class="col"><section class="acard"><div class="alnow"><span id="al-now"></span><span id="al-state" class="st out" hidden>Out of range</span></div>
+<div class="rng" id="al-rng"><div class="rail"></div><div class="fill" id="al-band"></div><div class="mark"></div><div class="th" data-h="lo" role="slider" tabindex="0" aria-label="Min price"></div><div class="th" data-h="hi" role="slider" tabindex="0" aria-label="Max price"></div></div>
+<div class="rngl"><span id="al-lo"></span><span id="al-hi"></span></div>
 <div class="alchips">{chips}</div>
-<div class="bnds">{}{}</div><div class="unit muted" id="al-unit"></div></section>
+<div class="bnds">{}{}</div></section>
 <section class="acard" id="sim"><div class="ach"><b>Estimated earnings</b><span id="al-aprh" class="st"></span></div>
-<div class="simrow" id="al-simrow"><span class="muted">If you invest</span><div class="simchips"><button type="button" data-u="100">$100</button><button type="button" data-u="1000" class="on">$1,000</button><button type="button" data-u="10000">$10,000</button></div></div>
+<div class="simrow" id="al-simrow"><div class="simchips"><button type="button" data-u="100">$100</button><button type="button" data-u="1000" class="on">$1,000</button><button type="button" data-u="10000">$10,000</button></div></div>
 <div class="earn" id="al-earn"></div></section></div>
-<div class="col"><section class="acard"><div class="ach"><b>Deposit</b><span class="muted" id="al-total"></span></div>{}{}<div id="al-zap" class="zapnote"></div>
+<div class="col"><section class="acard">{}{}<div id="al-zap" class="zapnote"></div>
 <button type="button" id="al-bring" class="bgbtn">Zap from any token (this chain or another)</button><button type="button" id="al-go" class="btn go" style="height:52px;width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
 <div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b style="flex:1;align-self:center;font-size:var(--t-head)">Zap into {} / {}</b><button type="button" id="bg-x" class="btn" style="height:32px;padding:0 12px;font-size:var(--t-sub)">Close</button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl" for="bg-amt"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Zap amount"></div></div><div class="bgto" id="bg-to"></div><button type="button" id="bg-go" class="btn go" style="height:44px;font-size:var(--t-sub)" disabled>Zap</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
-        swap_page::STYLE, esc(&s0), esc(&s1), esc(&fee), esc(&dex_lbl), esc(&cname), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
+        swap_page::STYLE, tlogo(&a0, &s0), tlogo(&a1, &s1), esc(&s0), esc(&s1), esc(&dex_lbl), esc(&cname), esc(&fee), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), start_range(&qm, stable), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
     ok(pg.render(&body), "public, max-age=30")
 }
 
-const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}.addhead h1{margin:0;font-size:var(--t-title2)}.addhead .pr{font-size:var(--t-title3);color:var(--soft)}.chip.fee{font-size:var(--t-foot);font-weight:600;padding:2px 8px;border-radius:7px;background:var(--card2);color:var(--green)}
-.addgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:16px;align-items:start}.addgrid .col{display:grid;gap:16px;min-width:0}
+const STYLE: &str = r#".addgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:16px;align-items:start}.addgrid .col{display:grid;gap:16px;min-width:0}
 .acard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px;display:grid;gap:12px}.ach{display:flex;justify-content:space-between;align-items:center;gap:12px}.ach b{font-size:var(--t-head)}.st{font-size:var(--t-foot);font-weight:600;padding:3px 12px;border-radius:999px;background:var(--card2);color:var(--soft)}.st.in{color:var(--green)}.st.out{color:var(--amber)}
-.strip2{position:relative;height:40px;border-radius:12px;background:var(--card2);overflow:hidden}.band{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--blue) 28%,transparent);border-left:2px solid var(--blue);border-right:2px solid var(--blue)}.mark{position:absolute;top:0;bottom:0;width:2px;background:var(--text)}
-.band{cursor:grab;touch-action:none}.band.drag{cursor:grabbing}.hd{position:absolute;top:0;bottom:0;width:26px;cursor:ew-resize;touch-action:none}.hd.hl{left:-14px}.hd.hr{right:-14px}.hd::after{content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:4px;height:20px;border-radius:2px;background:var(--text);transition:height .15s,background .15s}.band:hover .hd::after,.band.drag .hd::after{height:28px}.band.drag .hd::after{background:var(--blue)}
-.alx{display:flex;justify-content:space-between;font-family:var(--mono);font-size:var(--t-foot);color:var(--mute)}
 .alchips{display:flex;gap:8px;flex-wrap:wrap}.alchips button,.simchips button{height:auto!important;padding:8px 12px;border:1px solid var(--line2);border-radius:999px;background:none;color:var(--soft);font:inherit;font-weight:600;cursor:pointer}.alchips button{display:flex;flex-direction:column;align-items:center;min-width:64px;gap:1px}.alchips button.on,.simchips button.on{background:var(--card2);color:var(--text);border-color:var(--mute)}.alchips button i{font-style:normal;font-size:var(--t-cap);color:var(--green);font-weight:400;min-height:14px}
 .bnds{display:grid;grid-template-columns:1fr 1fr;gap:12px}.bnd{background:var(--card2);border-radius:12px;padding:12px 12px}.bh{display:flex;justify-content:space-between;font-size:var(--t-foot);color:var(--mute);margin-bottom:8px}.bh em{font-style:normal}.bi{display:flex;align-items:center;gap:8px}.bi input{flex:1;min-width:0;width:100%;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;height:auto!important;text-align:center;font-size:var(--t-head);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;color:var(--text)}.stp{flex:none;width:30px;height:30px!important;padding:0!important;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:var(--t-title3);line-height:1;cursor:pointer}
-.unit{font-size:var(--t-foot);text-align:center}.simrow{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}.simchips{display:flex;gap:8px}
+.st[hidden]{display:none}.simrow{display:flex;justify-content:flex-start;align-items:center;gap:12px;flex-wrap:wrap}.simchips{display:flex;gap:8px}
 .earn .qr b{font-family:var(--font);font-variant-numeric:tabular-nums}.fld .usd{color:var(--mute);font-size:var(--t-foot);min-height:16px;margin-top:4px}.fld .bal{color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums}.fld .bal a{color:var(--blue);font-weight:600;margin-left:8px;cursor:pointer}.tkb.stat{cursor:default}.zapnote{font-size:var(--t-sub);color:var(--soft);min-height:0}.zapnote:empty{display:none}
 /* polish */
 .bgform[hidden],#bg[hidden],#bg-to[hidden]{display:none!important}#bg .pk{margin-bottom:76px;border-radius:18px;max-height:min(82vh,560px);display:flex;flex-direction:column;overflow:hidden}#bg-list{overflow-y:auto;flex:1;min-height:0;-webkit-overflow-scrolling:touch;padding:4px 8px 10px}@media (min-width:1001px){#bg .pk{margin-bottom:0;align-self:center}#bg{align-items:center}}
@@ -444,31 +502,46 @@ const STYLE: &str = r#".addhead .ah{display:flex;align-items:baseline;gap:12px;f
 .ulogo.md{width:28px;height:28px}.ulogo.md em{font-size:var(--t-cap)}.bgico{position:relative;flex:none;width:28px;height:28px}.bgico .cbg{position:absolute;right:-3px;bottom:-2px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card);object-fit:cover}
 .bgto{display:grid;grid-template-columns:1fr 1fr;gap:8px}.bgto button{display:inline-flex;align-items:center;justify-content:center;gap:7px;height:38px!important;padding:0 12px!important;border-radius:10px!important;border:1.5px solid var(--line2)!important;background:var(--card2)!important;color:var(--soft);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}.bgto button:hover{border-color:var(--mute)!important;color:var(--text)}.bgto button.on{background:color-mix(in srgb,var(--blue) 12%,transparent)!important;border-color:var(--blue)!important;color:var(--text)}
 .tkb.stat{display:inline-flex;align-items:center;gap:6px}
-.addhead h1{font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight)}.addhead .pr{font-size:var(--t-head);font-weight:600;padding:4px 12px;border-radius:999px;background:var(--card2);color:var(--text)}.addhead .muted{font-size:var(--t-sub)}
 .ach b{font-size:var(--t-title3);font-weight:600;letter-spacing:var(--tight)}.st{font-size:var(--t-foot);font-weight:600;letter-spacing:0;padding:4px 12px}.st.in{background:color-mix(in srgb,var(--blue) 14%,transparent)}.st.out{background:rgba(220,150,40,.16)}
-.strip2{height:46px;border-radius:14px;background:linear-gradient(180deg,var(--card2),var(--card))}.band{background:linear-gradient(180deg,color-mix(in srgb,var(--blue) 34%,transparent),color-mix(in srgb,var(--blue) 18%,transparent))}.mark{width:3px;border-radius:2px}
-.alx{font-size:var(--t-foot);font-weight:400}.alx span:nth-child(2){color:var(--text);font-weight:600}
 .alchips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.alchips button{min-width:0;padding:12px 4px!important;border-radius:14px!important;background:var(--card2)!important;border:1.5px solid transparent!important;gap:3px}.alchips button b{font-size:var(--t-head);font-weight:600;letter-spacing:var(--tight);color:var(--text)}.alchips button i{font-size:var(--t-foot);font-weight:600}
 .alchips button.on{background:color-mix(in srgb,var(--blue) 12%,transparent)!important;border-color:var(--blue)!important}
 .bnd{border-radius:14px;padding:12px 16px}.bh{font-size:var(--t-cap);font-weight:600;letter-spacing:0;text-transform:none}.bh em{letter-spacing:0;text-transform:none;font-weight:600;color:var(--soft)}.bi input{font-size:var(--t-title3);font-weight:600}.stp{width:34px;height:34px!important;border:0!important;background:var(--card)!important;box-shadow:0 1px 3px rgba(0,0,0,.18);font-weight:600}
-.unit{font-size:var(--t-sub);font-weight:600;letter-spacing:0}
-.simrow>.muted{font-weight:600;color:var(--soft)}.simchips{flex:1;justify-content:flex-end}.simchips button{padding:8px 16px!important;border-radius:12px!important;background:var(--card2)!important;border:1.5px solid transparent!important;font-weight:600}.simchips button.on{background:color-mix(in srgb,var(--blue) 12%,transparent)!important;border-color:var(--blue)!important;color:var(--text)}
+.simchips{flex:1;justify-content:flex-end}.simchips button{padding:8px 16px!important;border-radius:12px!important;background:var(--card2)!important;border:1.5px solid transparent!important;font-weight:600}.simchips button.on{background:color-mix(in srgb,var(--blue) 12%,transparent)!important;border-color:var(--blue)!important;color:var(--text)}
 .earn .qr span{font-size:var(--t-sub)}.earn .qr b{font-size:var(--t-head);font-weight:600}
 .fld>label,.fh label{font-size:var(--t-foot);font-weight:600;letter-spacing:0}.tkb.stat{font-weight:600}
 @media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)}.acard{border-radius:0;border-left:0;border-right:0;margin:0 -6px}.bnds{grid-template-columns:1fr 1fr}}
+.seg2{display:inline-flex;flex:none;gap:2px;padding:3px;border-radius:999px;background:var(--card2)}.seg2[hidden],.tkb[hidden]{display:none!important}.seg2 button{height:34px!important;padding:0 12px!important;border:0!important;border-radius:999px!important;background:none!important;color:var(--mute);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}.seg2 button.on{background:var(--card)!important;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+/* The range bar: the price stays in the middle, the two thumbs move on their own (blue: what is held in the second token, below the price; green: the first token, above it; amber: out of range), the scale only changes when a range no longer fits. */
+.alnow{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;font-size:var(--t-sub);font-weight:600;color:var(--text);font-variant-numeric:tabular-nums}
+.rng{position:relative;height:44px;touch-action:pan-y;user-select:none;-webkit-user-select:none}.rng .rail{position:absolute;left:0;right:0;top:18px;height:8px;border-radius:4px;background:var(--card2)}
+.rng .fill{position:absolute;top:18px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--blue) var(--at,50%),var(--green) var(--at,50%));transition:left .12s,width .12s}.rng.out .fill{background:var(--amber)}
+.rng .mark{position:absolute;left:50%;top:6px;width:2px;height:32px;margin-left:-1px;border-radius:1px;background:var(--text)}
+.rng .th{position:absolute;top:0;width:44px;height:44px;margin-left:-22px;cursor:ew-resize;touch-action:none;transition:left .12s;outline:0}.rng .th::after{content:"";position:absolute;left:11px;top:11px;width:22px;height:22px;box-sizing:border-box;border-radius:50%;background:#fff;border:4px solid var(--blue);box-shadow:0 2px 6px rgba(0,0,0,.35)}.rng .th[data-h=hi]::after{border-color:var(--green)}.rng.out .th::after{border-color:var(--amber)}
+.fld label[for^=al-amt]::before,.alchips .als b::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.fld label[for=al-amt1]::before,.alchips .als.below b::before{background:var(--blue)}.rng .th:focus-visible::after{outline:2px solid var(--text);outline-offset:2px}
+.rng:has(#al-band:not([style])) :is(.th,.mark){visibility:hidden}.rng .th[data-h=lo]{clip-path:inset(0 var(--cut,0px) 0 0)}.rng .th[data-h=hi]{clip-path:inset(0 0 0 var(--cut,0px))}.rng.drag .fill,.rng.drag .th{transition:none}
+.rngl{position:relative;height:18px;font-size:var(--t-foot);font-weight:600;color:var(--soft);font-variant-numeric:tabular-nums}.rngl span{position:absolute;top:0;white-space:nowrap;transform:translateX(-50%)}
+.rngl{margin-top:-10px}html.embed .acard{padding:14px;gap:10px}html.embed .alchips button{min-height:54px;padding:6px 8px}html.embed .bnd{padding:9px 10px}html.embed .bh{margin-bottom:4px}
+.alchips button{min-height:64px;justify-content:center}.als.on{border-color:var(--blue)!important;background:color-mix(in srgb,var(--blue) 12%,transparent)!important}.alchips .als i{color:var(--mute)}.alchips .als b{font-size:var(--t-sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
 /* No dead space: a one line header, the range and the deposit side by side, the earnings full width underneath. */
-.addhead{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;text-align:left;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 0 8px!important;margin:0!important;min-height:0!important}.addhead .ah{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.addhead h1{font-size:var(--t-title2)!important;margin:0}.addhead>span.muted{margin-left:auto}
+.addhead{display:flex!important;flex-direction:row!important;justify-content:flex-start!important;text-align:left;align-items:center;flex-wrap:wrap;gap:4px 12px;padding:4px 0 8px!important;margin:0!important;min-height:0!important}
 .addgrid{align-items:stretch!important}.addgrid>.col:first-child{display:contents}.addgrid>.col:last-child{display:contents}
 .addgrid .acard{align-content:start}@media (min-width:901px){.addgrid .acard:not(#sim){grid-row:1}}
 .addgrid>.col:first-child>.acard:not(#sim){grid-column:1;order:1}.addgrid>.col:last-child>.acard{grid-column:2;order:2}
 .addgrid #sim{grid-column:1/-1;order:3}@media (min-width:901px){.addgrid #sim{grid-row:2}}
 .addgrid #sim .e3{grid-template-columns:repeat(3,minmax(0,1fr))}
-@media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)!important}.addgrid>.col:first-child>.acard:not(#sim),.addgrid>.col:last-child>.acard,.addgrid #sim{grid-column:1;grid-row:auto}.addhead>span.muted{margin-left:0;width:100%}}
+@media (max-width:900px){.addgrid{grid-template-columns:minmax(0,1fr)!important}.addgrid>.col:first-child>.acard:not(#sim),.addgrid>.col:last-child>.acard,.addgrid #sim{grid-column:1;grid-row:auto}}
+/* Words the way ui.rs has them: one title, semibold for names, prices and amounts, regular for everything that explains them. */
+.addhead .ah{display:flex;align-items:center;gap:12px;min-width:0}.addhead h1{margin:0;font-size:var(--t-title3)!important;font-weight:600;line-height:1.25;letter-spacing:var(--tight)}.addhead .ah .muted{display:block;font-size:var(--t-foot);line-height:1.35}.alogos{display:flex;flex:none}.alogos .ulogo{width:34px;height:34px;box-shadow:0 0 0 2px var(--bg)}.alogos .ulogo+.ulogo{margin-left:-10px}html.embed .addhead{padding:0 48px 12px 2px!important}
+.alnow{font-weight:400;color:var(--soft)}.alnow b{font-weight:600;color:var(--text);font-size:var(--t-body)}
+.rngl,.bh,.bh em,.fld .fh label,.e3 span,.alchips button i,.alchips .als i,.fld .bal,.fld .usd{font-size:var(--t-foot);font-weight:400;letter-spacing:0;color:var(--mute)}.rngl{color:var(--soft)}.fld .fh label{color:var(--text)}.alchips button:not(.als) i{color:var(--green)}
+.alchips button b,.alchips .als b{font-size:var(--t-sub);font-weight:600;letter-spacing:0;line-height:1.25}.alchips button i{line-height:1.25}
+.bi input,.e3 b,.earn .qr b{font-size:var(--t-body);font-weight:600}.stp{font-size:var(--t-body);font-weight:400}
+.ach b{font-size:var(--t-body);letter-spacing:0}.st{font-weight:400}.seg2 button,.simchips button,.bgbtn{font-size:var(--t-sub);font-weight:400}.seg2 button.on,.simchips button.on{font-weight:600}
 "#;
 
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool;
-var nudge='',wasN=false,st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0;
+var wasN=false,st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0,rel=r.dataset.low?'&lowPct='+enc(r.dataset.low)+'&highPct='+enc(r.dataset.high):'',one='',payAs='',stale=false,refit=true,W=0,STB=r.dataset.stable?'&stable=1':'';if(r.dataset.range)st.range=r.dataset.range;
 var SOL=String(r.dataset.chain).toLowerCase()==='solana';
 var cw=function(){var g=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};if(!SOL)return g('btb_wallet');var s=g('btb_sol')||g('btb_wallet');return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)?s:''};
 var px=function(x){x=+x;if(!isFinite(x))return '-';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(5)))};
@@ -477,62 +550,96 @@ var usd=function(x){x=+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<
 var pc=function(x){x=+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString('en-US'):x.toFixed(1))+'%':'-'};
 function say(t,c){var m=$('al-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,dis){[0,1].forEach(function(k){$('al-amt'+k).setAttribute('aria-invalid',!!plan&&t==='Not enough '+(plan.syms||[])[k])});var b=$('al-go');b.textContent=t;b.disabled=!!dis}
-function rangeQ(){return st.mode==='custom'&&parseFloat(st.min)>0&&parseFloat(st.max)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(st.max):'&range='+enc(st.range)}
+function rangeQ(){return (st.mode==='custom'&&parseFloat(st.min)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(parseFloat(st.max)>0?st.max:1e30):'&range='+enc(st.range))+(one?'&one='+one:'')}
 r._rangeQ=rangeQ;
-function qs(){var n=nudge?'&nudge='+nudge:'';wasN=!!nudge;nudge='';return n+'&pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+rangeQ()}
-function paint(){var P=plan;if(!P)return;var s0=P.syms[0],s1=P.syms[1],rg=P.range;
- $('al-now').textContent='Now '+px(P.price1Per0);$('al-unit').textContent=s1+' per '+s0;
- $('al-lo').textContent=rg.low==null?'0':px(rg.low);$('al-hi').textContent=rg.high==null?'no limit':px(rg.high);
- var V=P.view;$('al-band').style.left=V.bandLeftPct+'%';$('al-band').style.width=V.bandWidthPct+'%';$('al-mark').style.left=V.markPct+'%';
- var stt=$('al-state');stt.textContent=rg.full?'Full range':rg.inRange===false?'Out of range':'In range';stt.className='st '+(rg.inRange===false?'out':'in');
- if(document.activeElement!==$('al-min')&&document.activeElement!==$('al-max')){if(st.mode==='range'){$('al-min').value=rg.low==null?'0':px(rg.low).replace(/,/g,'');$('al-max').value=rg.high==null?'':px(rg.high).replace(/,/g,'');if(rg.high==null)$('al-max').value='∞'}}
- $('al-mind').textContent=V.minDistancePct==null?'':pc(V.minDistancePct).replace(/^(\d)/,'+$1');$('al-maxd').textContent=V.maxDistancePct==null?'':pc(V.maxDistancePct).replace(/^(\d)/,'+$1');
- var chips=r.querySelectorAll('.alr');for(var i=0;i<chips.length;i++){var pp=P.presets[i];chips[i].querySelector('i').textContent=pp&&pp.feeAprPct!=null?pc(pp.feeAprPct):'';chips[i].classList.toggle('on',st.mode==='range'&&chips[i].dataset.r===st.range)}
+function qs(){var n=rel;wasN=!!rel;return n+'&pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+STB+(payAs?'&pay='+payAs:'')+rangeQ()}
+var turned=false;function up(x){return String(x||'').toUpperCase()}
+function sides(P){if(turned||up(r.dataset.s0)===up(P.syms[0])||up(r.dataset.s0)!==up(P.syms[1]))return;turned=true;var f=function(k){return $('al-amt'+k).closest('.fld')},a=f(0),b=f(1);['label','.tkb'].forEach(function(q){var x=a.querySelector(q),y=b.querySelector(q),h=x.innerHTML;x.innerHTML=y.innerHTML;y.innerHTML=h});var o=r.querySelectorAll('.als span'),t=o[0].textContent;o[0].textContent=o[1].textContent;o[1].textContent=t}
+var dp=function(x){x=+x;var a=Math.abs(x);if(a<0.005)return '0%';return (x>0?'+':'')+(a>=1000?Math.round(x).toLocaleString('en-US'):x.toFixed(a<1?2:1))+'%'};
+function paint(){var P=plan;if(!P)return;sides(P);var s0=P.syms[0],s1=P.syms[1],rg=P.range;
+ $('al-now').innerHTML='Now <b>'+px(P.price1Per0)+'</b> '+(s1+' per '+s0).replace(/[<&]/g,'');
+ var V=P.view;if(!drag)bar(rg.low,rg.high);
+ var os=r.querySelectorAll('.als');for(var q=0;q<2;q++){var isOn=os[q].dataset.one===one;os[q].classList.toggle('on',isOn);os[q].setAttribute('aria-pressed',isOn)}
+ for(var f=0;f<2;f++)$('al-amt'+f).closest('.fld').hidden=one==='above'?f===1:one==='below'?f===0:false;
+ $('al-state').hidden=!!one||rg.full||rg.inRange!==false;
+ if(document.activeElement!==$('al-min')&&document.activeElement!==$('al-max')){if(st.mode==='range'||one){$('al-min').value=rg.low==null?'0':px(rg.low).replace(/,/g,'');$('al-max').value=rg.high==null?'':px(rg.high).replace(/,/g,'');if(rg.high==null)$('al-max').value='∞'}}
+ $('al-mind').textContent=V.minDistancePct==null?'':dp(V.minDistancePct);$('al-maxd').textContent=V.maxDistancePct==null?'':dp(V.maxDistancePct);
+ var chips=r.querySelectorAll('.alr');for(var i=0;i<chips.length;i++){var pp=P.presets[i];chips[i].querySelector('i').textContent=pp&&pp.feeAprPct!=null?pc(pp.feeAprPct):'';chips[i].classList.toggle('on',!one&&st.mode==='range'&&chips[i].dataset.r===st.range)}
  for(var k=0;k<2;k++){var other=k!==st.side||!st.amt[st.side];var d=P.deposit;
   if(k!==st.side){$('al-amt'+k).value=d&&d[P.syms[k]]&&parseFloat(st.amt[st.side])>0?amt(d[P.syms[k]].amount).replace(/,/g,''):''}
   $('al-usd'+k).textContent=V.amountsUsd[k]>0?usd(V.amountsUsd[k]):'';
-  var bal=P.balances&&P.balances[P.syms[k]];$('al-bal'+k).innerHTML=(cw()&&bal!=null)?'Balance '+amt(bal)+' <a data-max="'+k+'">Max</a>':''}
- var tot=V.depositUsd;$('al-total').textContent=tot>0?usd(tot):'';
+  var bal=P.balances&&P.balances[P.syms[k]];$('al-bal'+k).innerHTML=(cw()&&bal!=null)?'Balance '+amt(bal)+(P.heldAs&&P.heldAs[P.syms[k]]?' '+P.heldAs[P.syms[k]]:'')+' <a data-max="'+k+'">Max</a>':''}
+ var pc2=P.payChoice;if(pc2&&cw()&&!payAs)payAs=pc2.used;for(var w=0;w<2;w++){var sg=$('al-pay'+w),me=!!(pc2&&P.syms[w]===pc2.symbol);sg.hidden=!me;sg.parentNode.querySelector('.tkb').hidden=me;if(me){var us=payAs||pc2.used,mk=function(v,t){return '<button type="button" data-pay="'+v+'" aria-pressed="'+(us===v)+'"'+(us===v?' class="on"':'')+'>'+String(t).replace(/[<&]/g,'')+'</button>'},ht=mk('native',pc2.native)+mk('wrapped',pc2.symbol);if(sg._h!==ht){sg._h=ht;sg.innerHTML=ht}}}
+ var tot=V.depositUsd;
  var sim=P.sim||{},U=P.simAmountUsd,apr=sim.feeAprPct,E=V.earn||{};$('al-aprh').textContent=apr!=null?(tot>0?'on '+usd(U)+' · ':'')+pc(apr)+' APR':'';
- $('al-simrow').style.display=tot>0?'none':'flex';
- $('al-earn').innerHTML=apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
- var z=P.zap;$('al-zap').textContent=z?('You hold no '+z.to+'. Swaps '+amt(z.swapAmount)+' '+z.from+' for '+z.to+' first, then adds both.'):'';
+ $('al-simrow').style.display=tot>0||one?'none':'flex';
+ $('al-earn').innerHTML=one?'<p class="muted" style="margin:0">'+V.notes[one].replace(/[<&]/g,'')+'</p>':apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
+ var z=P.zap;$('al-zap').textContent=z?('You hold no '+z.to+'. Swaps '+amt(z.swapAmount)+' '+z.from+' for '+z.to+' first, then adds both.'):P.payWith&&P.deposit?('Paid with '+P.payWith+' from your wallet. Whatever is not used comes back.'):'';
  var has=parseFloat(st.amt[st.side])>0;
- if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short)go('Not enough '+P.short.symbol,true),say('You hold '+amt(P.short.have)+' '+P.short.symbol+'.','err');else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}
-async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;if(wasN&&j.range.low!=null&&j.range.high!=null){st.min=String(j.range.low);st.max=String(j.range.high);$('al-min').value=px(j.range.low).replace(/,/g,'');$('al-max').value=px(j.range.high).replace(/,/g,'')}paint()}catch(e){}}
+ if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short)go('Not enough '+P.short.symbol,true),say('You hold '+amt(P.short.have)+' '+(P.short.as||P.short.symbol)+'.','err');else if(stale)$('al-go').disabled=true;else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}
+/* The change is shown at once, worked out here from the last price; the server's exact answer follows and only then can it be sent. */
+function guess(){var P=plan;if(!P)return;var p=P.price1Per0,t=Math.pow(1.0001,P.tickSpacing||1),h=Math.sqrt(t),lo=null,hi=null,V=P.view;
+ if(st.mode==='custom'){lo=parseFloat(st.min);hi=parseFloat(st.max);if(!(lo>p*1e-12))lo=null;if(!(hi<p*1e12))hi=null}else if(st.range==='tick'){lo=p/h;hi=p*h}else if(st.range!=='full'){lo=p*(1-st.range/100);hi=p*(1+st.range/100)}
+ if(lo!=null&&lo<=0)lo=null;if(lo!=null&&hi!=null&&hi<=lo)return;
+ var wd=lo!=null&&hi!=null?Math.max(hi/lo,t):t;if(one==='above'){lo=Math.max(lo||0,p*h);if(hi!=null&&hi<=lo)hi=lo*wd}else if(one==='below'){hi=Math.min(hi==null?1/0:hi,p/h);if(lo!=null&&lo>=hi)lo=hi/wd}
+ P.range={one:one,full:lo==null&&hi==null,low:lo,high:hi,inRange:!one&&(lo==null||lo<=p)&&(hi==null||hi>=p)};
+ V.minDistancePct=lo==null?null:(lo/p-1)*100;V.maxDistancePct=hi==null?null:(hi/p-1)*100;
+ if(st.mode==='custom'){if(document.activeElement!==$('al-min'))$('al-min').value=lo==null?'0':px(lo).replace(/,/g,'');if(document.activeElement!==$('al-max'))$('al-max').value=hi==null?'∞':px(hi).replace(/,/g,'')}
+ var x=parseFloat(st.amt[st.side]),A=[0,0],a=Math.sqrt(lo||0),b=hi==null?1/0:Math.sqrt(hi),q=Math.max(a,Math.min(b,Math.sqrt(p))),n0=1/q-1/b,n1=q-a;P.deposit=null;
+ if(x>0&&(st.side?n1:n0)>0){A=st.side?[x/n1*n0,x]:[x,x/n0*n1];P.deposit={};P.syms.forEach(function(s,i){P.deposit[s]={amount:A[i]}})}
+ V.amountsUsd=[A[0]*P.usd[0],A[1]*P.usd[1]];V.depositUsd=V.amountsUsd[0]+V.amountsUsd[1];var U=P.simAmountUsd=V.depositUsd||+st.usd;
+ var pr=st.mode==='range'&&P.presets.filter(function(z){return z.range===st.range})[0],apr=one?null:pr?pr.feeAprPct:(P.sim||{}).feeAprPct;
+ P.sim=Object.assign({},P.sim,{feeAprPct:apr});V.earn=apr==null?null:{dayUsd:U*apr/36500,monthUsd:U*apr/1200,yearUsd:U*apr/100};
+ P.zap=P.short=P.buildError=null;stale=true;paint()}
+async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;stale=false;if(wasN&&j.range.low!=null&&j.range.high!=null){rel='';st.mode='custom';st.min=String(j.range.low);st.max=String(j.range.high);$('al-min').value=px(j.range.low).replace(/,/g,'');$('al-max').value=px(j.range.high).replace(/,/g,'')}paint()}catch(e){if(my===seq&&stale)say('Could not update. Check your connection and tap again.','err')}}
 function later(){clearTimeout(timer);timer=setTimeout(load,300)}
-function onAmt(k){return function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(e.target.value!==v)e.target.value=v;st.side=k;st.amt[k]=v;st.amt[1-k]='';if(!v)$('al-amt'+(1-k)).value='';later();if(plan)paint()}}
+function onAmt(k){return function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(e.target.value!==v)e.target.value=v;st.side=k;st.amt[k]=v;st.amt[1-k]='';if(!v)$('al-amt'+(1-k)).value='';later();guess()}}
 $('al-amt0').addEventListener('input',onAmt(0));$('al-amt1').addEventListener('input',onAmt(1));
-(function(){var band=$('al-band'),strip=band.parentNode,D=null;
-function setV(lo,hi,L){var x=function(v){return Math.max(0,Math.min(100,D.bl+(Math.log(v)-Math.log(D.lo0))*D.k))};var a=x(lo),b=x(hi);band.style.left=a+'%';band.style.width=Math.max(1,b-a)+'%';$('al-min').value=px(lo).replace(/,/g,'');$('al-max').value=px(hi).replace(/,/g,'');$('al-lo').textContent=px(lo);$('al-hi').textContent=px(hi);var dl=(lo/D.p-1)*100,dh=(hi/D.p-1)*100;$('al-mind').textContent=(dl>=0?'+':'')+pc(dl).replace(/^-?/,function(m){return dl<0?'-':''});$('al-maxd').textContent=(dh>=0?'+':'')+pc(dh).replace(/^-?/,function(m){return dh<0?'-':''});D.lo=lo;D.hi=hi}
-function snap(v){var d=(v/D.p-1)*100;var sn=Math.abs(d)<10?Math.round(d*4)/4:Math.round(d*2)/2;var r=D.p*(1+sn/100);return r>0?r:v}
-band.addEventListener('pointerdown',function(e){var P=plan;if(!P||P.range.low==null||P.range.high==null||e.button)return;e.preventDefault();var V=P.view,lo=P.range.low,hi=P.range.high;
- D={mode:e.target.classList.contains('hl')?'l':e.target.classList.contains('hr')?'r':'b',x0:e.clientX,w:strip.getBoundingClientRect().width,lo0:lo,hi0:hi,lo:lo,hi:hi,bl:V.bandLeftPct,k:V.bandWidthPct/Math.log(hi/lo),p:P.price1Per0};
- if(ctl)ctl.abort();seq++;band.classList.add('drag');try{band.setPointerCapture(e.pointerId)}catch(_){}});
-band.addEventListener('pointermove',function(e){if(!D)return;var dln=((e.clientX-D.x0)/D.w*100)/D.k,lo=D.lo0,hi=D.hi0;
- if(D.mode==='l')lo=snap(D.lo0*Math.exp(dln));else if(D.mode==='r')hi=snap(D.hi0*Math.exp(dln));else{lo=snap(D.lo0*Math.exp(dln));hi=lo*(D.hi0/D.lo0)}
- if(D.mode==='l')lo=Math.min(lo,hi*0.999);if(D.mode==='r')hi=Math.max(hi,lo*1.001);if(!(lo>0)||!(hi>lo))return;setV(lo,hi)});
-function end(){if(!D)return;band.classList.remove('drag');var d=D;D=null;if(d.lo===d.lo0&&d.hi===d.hi0){load();return}st.mode='custom';st.min=String(d.lo);st.max=String(d.hi);load()}
-band.addEventListener('pointerup',end);band.addEventListener('pointercancel',end)})();
-function custom(){st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');later()}
+/* The bar: W is half its width in log price, with the price in the middle. */
+var rng=$('al-rng'),TH=rng.querySelectorAll('.th'),drag=null;
+function xOf(v){return Math.max(0,Math.min(100,50+Math.log(v/plan.price1Per0)/W*50))}
+function bar(lo,hi){var p=plan.price1Per0,a=lo==null?null:Math.log(lo/p),b=hi==null?null:Math.log(hi/p),need=Math.max(a==null?0:Math.abs(a),b==null?0:Math.abs(b));
+ if(!drag){if(refit||!W||need>W*0.96||(need&&need<W*0.12)){W=(need||0.4)*1.45}refit=false}
+ var x=a==null?0:xOf(lo),y=b==null?100:xOf(hi);$('al-band').style.left=x+'%';$('al-band').style.width=Math.max(0.6,y-x)+'%';$('al-band').style.setProperty('--at',(one==='above'?0:one==='below'?100:Math.max(0,Math.min(100,(50-x)/Math.max(0.6,y-x)*100)))+'%');TH[0].style.left=x+'%';TH[1].style.left=y+'%';
+ var gap=(y-x)/100*rng.clientWidth;rng.style.setProperty('--cut',Math.max(0,22-gap/2)>0?Math.min(11,22-gap/2)+'px':'0px');
+ rng.classList.toggle('out',!one&&(a>0||b!=null&&b<0));
+ var L=$('al-lo'),H=$('al-hi');L.textContent=a==null?'No limit':dp((lo/p-1)*100);H.textContent=b==null?'No limit':dp((hi/p-1)*100);
+ [[L,x],[H,y]].forEach(function(q){var w=rng.clientWidth,h=q[0].offsetWidth/2;q[0].style.left=Math.max(h,Math.min(w-h,q[1]/100*w))+'px'});
+ var c=L.offsetLeft,e=H.offsetLeft,g=(L.offsetWidth+H.offsetWidth)/2+8-(e-c);if(g>0){L.style.left=Math.max(L.offsetWidth/2,c-g/2)+'px';H.style.left=Math.min(rng.clientWidth-H.offsetWidth/2,e+g/2)+'px'}}
+function round(v){var p=plan.price1Per0,d=(v/p-1)*100,s=W<0.02?0.01:W<0.2?0.1:0.5,o=p*(1+Math.round(d/s)*s/100);return o>0?o:v}
+function put(lo,hi){bar(lo,hi);$('al-min').value=lo==null?'0':px(lo).replace(/,/g,'');$('al-max').value=hi==null?'∞':px(hi).replace(/,/g,'');var p=plan.price1Per0;$('al-mind').textContent=lo==null?'':dp((lo/p-1)*100);$('al-maxd').textContent=hi==null?'':dp((hi/p-1)*100)}
+function keep(lo,hi){rel='';st.mode='custom';st.min=String(lo==null?1e-30:lo);st.max=String(hi==null?1e30:hi);guess();load()}
+[0,1].forEach(function(k){var t=TH[k];
+ t.addEventListener('pointerdown',function(e){if(!plan||e.button)return;e.preventDefault();var g=plan.range,b=rng.getBoundingClientRect();if(ctl)ctl.abort();seq++;clearTimeout(timer);drag={k:k,dx:e.clientX-(b.left+parseFloat(t.style.left)/100*b.width),b:b,lo:g.low,hi:g.high,moved:false};rng.classList.add('drag');try{t.setPointerCapture(e.pointerId)}catch(_){}});
+ t.addEventListener('pointermove',function(e){if(!drag||drag.k!==k)return;var f=Math.max(0,Math.min(1,(e.clientX-drag.dx-drag.b.left)/drag.b.width)),v=round(plan.price1Per0*Math.exp((f*2-1)*W)),h1=Math.pow(1.0001,(plan.tickSpacing||1)/2);if(one==='above')v=Math.max(v,plan.price1Per0*h1);if(one==='below')v=Math.min(v,plan.price1Per0/h1);drag.moved=true;
+  if(k===0)drag.lo=drag.hi==null?v:Math.min(v,drag.hi*0.9999);else drag.hi=drag.lo==null?v:Math.max(v,drag.lo*1.0001);put(drag.lo,drag.hi)});
+ var end=function(){if(!drag||drag.k!==k)return;var d=drag;drag=null;rng.classList.remove('drag');if(d.moved)keep(d.lo,d.hi);else load()};
+ t.addEventListener('pointerup',end);t.addEventListener('pointercancel',end);
+ t.addEventListener('keydown',function(e){var d=/Right|Up/.test(e.key)?1:/Left|Down/.test(e.key)?-1:0;if(!d||!/^Arrow/.test(e.key))return;e.preventDefault();r.querySelector('.stp[data-n="'+(k?'max':'min')+'"][data-d="'+d+'"]').click()})});
+function custom(){rel='';st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');guess();later()}
 $('al-min').addEventListener('input',custom);$('al-max').addEventListener('input',custom);
 r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)return;
- if(b.classList.contains('alr')){st.mode='range';st.range=b.dataset.r;load()}
- else if(b.classList.contains('stp')){nudge=b.dataset.n+'&dir='+b.dataset.d;st.mode='custom';st.min=$('al-min').value.replace(/,/g,'');st.max=$('al-max').value.replace(/,/g,'');load()}
- else if(b.dataset.u){st.usd=b.dataset.u;var cs=r.querySelectorAll('.simchips button');for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);load()}
- else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);load()}}});
-async function add(){if(busy)return;busy=true;var done=false;say('');
+ if(b.classList.contains('als')){if(one&&st.mode==='custom')st.mode='range';one=one===b.dataset.one?'':b.dataset.one;rel='';refit=true;if(one){var w=one==='above'?0:1;if(st.side!==w){st.side=w;st.amt=['','']}$('al-amt0').value=st.amt[0];$('al-amt1').value=st.amt[1]}guess();load()}
+ else if(b.classList.contains('alr')){rel='';one='';refit=true;st.mode='range';st.range=b.dataset.r;guess();load()}
+ else if(b.classList.contains('stp')){if(!plan)return;var p0=plan.price1Per0,lo=plan.range.low,hi=plan.range.high,f=Math.pow(1.0001,plan.tickSpacing||1)-1;if(!STB)f=Math.max(f,0.01);f=1+b.dataset.d*f;if(lo==null&&hi==null){lo=p0*0.95;hi=p0*1.05}if(b.dataset.n==='min'){if(lo!=null)lo*=f}else if(hi!=null)hi*=f;if(lo==null||hi==null||hi>lo){rel='';st.mode='custom';st.min=String(lo==null?1e-30:lo);st.max=String(hi==null?1e30:hi);guess();later()}}
+ else if(b.dataset.pay){payAs=b.dataset.pay;var c=plan&&plan.payChoice;if(c){c.used=payAs;plan.balances[c.symbol]=c.have[payAs];plan.max[c.symbol]=c.max[payAs];plan.heldAs[c.symbol]=payAs==='native'?c.native:null;guess()}load()}
+ else if(b.dataset.u){st.usd=b.dataset.u;var cs=r.querySelectorAll('.simchips button');for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);guess();load()}
+ else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);guess();load()}}});
+async function add(){if(busy)return;busy=true;var done=false,pay=payAs?'&pay='+payAs:'';say('');
  try{var side=st.side,amtv=st.amt[side];var sym=function(k){return plan.syms[k]};
   if(SOL&&plan&&plan.zap){go('Preparing...',true);var rz=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pz=await rz.json();if(!rz.ok)throw new Error(Pz.error||'Could not build the zap');location.href=Pz.fallback;return}
+  if(plan&&plan.zap&&await window.btbCan(plan.chainId)){go('Preparing...',true);var ra=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(plan.zap.from)+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pa=await ra.json();
+   if(ra.ok&&!Pa.fallback){await window.btbRun(Pa,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});return}}
   if(plan&&plan.zap){var z=plan.zap;go('Preparing swap...',true);var r1=await fetch('/swap/build?chain='+plan.chainId+'&from='+enc(z.from)+'&to='+enc(z.to)+'&amount='+enc(z.swapAmount),{credentials:'same-origin',cache:'no-store'});var P1=await r1.json();if(!r1.ok)throw new Error(P1.error||'Could not build the swap');
    if(P1.fallback){location.href=P1.fallback;return}
-   say('Swap '+amt(z.swapAmount)+' '+z.from+' for '+z.to);await window.btbRun(P1,{go:go,say:say});amtv=z.lpAmount;go('Waiting for balances...',true);await new Promise(function(f){setTimeout(f,3500)})}
-  go('Preparing...',true);var r2=await fetch('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var P2=await r2.json();if(!r2.ok)throw new Error(P2.error||'Could not build the deposit');
+   say('Swap '+amt(z.swapAmount)+' '+z.from+' for '+z.to);await window.btbRun(P1,{go:go,say:say});amtv=z.lpAmount;if(plan.payChoice&&z.to===plan.payChoice.symbol)pay='&pay=wrapped';go('Waiting for balances...',true);await new Promise(function(f){setTimeout(f,3500)})}
+  go('Preparing...',true);var r2=await fetch('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+pay+rangeQ(),{credentials:'same-origin',cache:'no-store'});var P2=await r2.json();if(!r2.ok)throw new Error(P2.error||'Could not build the deposit');
   if(P2.fallback){location.href=P2.fallback;return}
-  await window.btbRun(P2,{go:go,say:say});done=true;go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'})
+  await window.btbRun(P2,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing more was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)load()}}
 $('al-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}add()});
+try{var f0=$('lp0');if(f0){plan=JSON.parse(f0.textContent);var L0=parseFloat(r.dataset.low),H0=parseFloat(r.dataset.high),m0=st.mode;if(L0<H0){st.mode='custom';st.min=String(plan.price1Per0*(1+L0/100));st.max=String(plan.price1Per0*(1+H0/100))}guess();st.mode=m0}}catch(e){plan=null}
 load()})();
 /* zap from any token: same chain (instant zap) or other chain (bridge + zap) */
 (function(){var r=document.getElementById('lp');if(!r)return;var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool,CH=String(r.dataset.chain).toLowerCase(),CNAME=r.dataset.cname||CH,S=[r.dataset.s0,r.dataset.s1],A=[r.dataset.a0||'',r.dataset.a1||''],sel=null,busy=false;
@@ -577,12 +684,12 @@ $('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=t
    go('Preparing zap...',true);var rq=r._rangeQ?r._rangeQ():'&range=5';
    var uz='/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(tok)+'&amount='+enc($('bg-amt').value)+rq;
    var xz=await fetch(uz,{credentials:'same-origin',cache:'no-store'});var Pz=await xz.json();if(!xz.ok)throw new Error(Pz.error||'Could not build the zap');if(Pz.fallback){location.href=Pz.fallback;return}
-   await window.btbRun(Pz,{go:go,say:say});done=true;go('Zapped!',true);say('Done. Your LP position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});
+   await window.btbRun(Pz,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Zapped!',true);say('Done. Your LP position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});
    setTimeout(function(){close();var m=$('al-msg');m.textContent='Zap complete. Your position will show in Portfolio.';m.className='swmsg ok'},1500);
   }else{
    go('Preparing bridge...',true);var u='/pools/lp/bridge?fromChain='+enc(sel.chain)+'&toChain='+enc(CH)+'&tokenIn='+enc(tok)+'&tokenOut='+enc(to)+'&amount='+enc($('bg-amt').value);
    var x=await fetch(u,{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build the bridge');if(P.fallback){location.href=P.fallback;return}
-   await window.btbRun(P,{go:go,say:say});done=true;go('Bridged',true);say('Bridge sent. Arrives in a few minutes; balances here update automatically so you can 1-click Zap into the pool.','ok');fetch('/swap/done',{credentials:'same-origin'});
+   await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Bridged',true);say('Bridge sent. Arrives in a few minutes; balances here update automatically so you can 1-click Zap into the pool.','ok');fetch('/swap/done',{credentials:'same-origin'});
    setTimeout(function(){close();var m=$('al-msg');m.textContent='Bridge sent. Funds arrive in a few minutes; balances here update automatically so you can Swap & add liquidity.';m.className='swmsg ok';var n=0,iv=setInterval(function(){n++;if(n>24)clearInterval(iv);var a=$('al-amt0');a&&a.dispatchEvent(new Event('input',{bubbles:true}))},20000)},1800)
   }
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
@@ -594,13 +701,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn band_and_nudge() {
-        let (l, w, m) = band(Some(95.0), Some(105.0), 100.0);
-        assert!(l > 0.0 && l < 50.0 && w > 1.0 && (m - 50.0).abs() < 5.0 && l + w < 100.0);
-        let (l2, w2, m2) = band(None, None, 100.0);
-        assert_eq!((l2, w2.round() as i32, m2.round() as i32), (0.0, 100, 50));
-        let (nlo, nhi) = nudged(95.0, 105.0, true, 1);
-        assert!((nlo - 95.95).abs() < 1e-9 && nhi == 105.0);
-        assert_eq!(nudged(100.0, 100.5, true, 1), (100.0, 100.5));
+    fn a_link_can_set_the_range() {
+        let m = |l: &[(&str, &str)]| start_range(&l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), false);
+        assert_eq!(start_range(&HashMap::new(), true), r#" data-stable="1" data-range="tick""#);
+        assert_eq!(m(&[("low", "-16.25"), ("high", "24.94")]), r#" data-low="-16.25" data-high="24.94""#);
+        assert_eq!([m(&[("low", "-100"), ("high", "900000")]), m(&[("range", "0")])], [r#" data-range="full""#; 2]);
+        assert_eq!(m(&[("range", "20.6")]), r#" data-range="20.6""#);
+        assert_eq!([m(&[]), m(&[("low", "5"), ("high", "1")]), m(&[("low", "\"><x"), ("high", "1")]), m(&[("range", "NaN")])], [r#" data-range="5""#; 4]);
+    }
+
+    #[test]
+    fn boxes_follow_the_pool_not_the_listing() {
+        let x = |s: &str, a: &str| (s.to_string(), a.to_string());
+        let (u, w) = (x("USDC", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"), x("WETH", "0x4200000000000000000000000000000000000006"));
+        assert_eq!(chain_order(u.clone(), w.clone()), (w.clone(), u.clone()));
+        assert_eq!(chain_order(w.clone(), u.clone()), (w, u));
+        let (a, b) = (x("B", ""), x("A", "0x4200000000000000000000000000000000000006"));
+        assert_eq!(chain_order(a.clone(), b.clone()), (a, b), "unknown address: as listed");
+    }
+
+    #[test]
+    fn offers_and_range_args() {
+        assert_eq!([offered(false)[1], offered(true)[0]], ["5", "tick"]);
+        assert!((half_pct("tick", 1.0) - 0.005).abs() < 1e-4 && half_pct("full", 1.0) == 0.0 && half_pct("x", 1.0) == 5.0);
+        let m = |l: &[(&str, &str)], c| { let mut a = Map::new(); put_range(&mut a, &l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), c); Value::Object(a) };
+        assert_eq!(m(&[("range", "tick"), ("one", "above")], None), json!({ "rangeTicks": 1, "oneSide": "above" }));
+        assert_eq!(m(&[("range", "full"), ("one", "x")], None), json!({ "rangePct": null }));
+        assert_eq!(m(&[("range", "5")], Some((1.0, 2.0))), json!({ "minPrice": 1.0, "maxPrice": 2.0 }));
     }
 }

@@ -418,6 +418,61 @@ fn steps(f: &Found, wallet: &str, action: &str, pct: f64, bps: u32, deadline: u1
     Ok(out)
 }
 
+/// Which of the pair is the chain's wrapped coin, by the position manager's own word: it can pay that side out as the coin.
+async fn coin_side(http: &reqwest::Client, p: &Pos) -> Option<usize> {
+    if p.protocol == "uniswap-v4" {
+        return None;
+    }
+    let r = mc(http, p.chain, &[(p.npm.clone(), unhex(&selector("WETH9()")))]).await;
+    let w = r.first()?.as_ref().filter(|b| b.len() >= 32)?[12..32].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    [&p.token0, &p.token1].iter().position(|t| t.trim_start_matches("0x").eq_ignore_ascii_case(&w))
+}
+
+/// The steps with the wrapped side paid out as the chain's own coin: the position manager collects to itself, unwraps,
+/// and sends both on. None where the tokens do not come from the position manager straight to the wallet. All of it only
+/// ever goes in one call: tokens left in the position manager between two transactions are anybody's to take.
+fn as_coin(list: Vec<S>, p: &Pos, wallet: &str, side: usize, sym: &str) -> Option<Vec<S>> {
+    let own = |x: &S, sig: &str| x.to.eq_ignore_ascii_case(&p.npm) && x.data.trim_start_matches("0x").starts_with(selector(sig).trim_start_matches("0x"));
+    let mut list = list;
+    let at = list.iter().position(|x| own(x, "collect((uint256,address,uint128,uint128))"))?;
+    list[at].data = calldata("collect((uint256,address,uint128,uint128))", &[T::Tup(vec![T::U(p.id), ad("0x0000000000000000000000000000000000000000"), T::U(MAX_U128), T::U(MAX_U128)])]);
+    let end = if list.get(at + 1).is_some_and(|x| own(x, "burn(uint256)")) { at + 2 } else { at + 1 };
+    let other = if side == 0 { &p.token1 } else { &p.token0 };
+    list.insert(end, s(&p.npm, calldata("sweepToken(address,uint256,address)", &[ad(other), T::U(0), ad(wallet)]), "Send the other token"));
+    list.insert(end, s(&p.npm, calldata("unwrapWETH9(uint256,address)", &[T::U(0), ad(wallet)]), "Unwrap"));
+    let mut out = bundle(list, &p.npm);
+    let one = out.iter().position(|x| own(x, "multicall(bytes[])"))?;
+    if out.iter().any(|x| own(x, "unwrapWETH9(uint256,address)") || own(x, "sweepToken(address,uint256,address)")) {
+        return None;
+    }
+    out[one].label = format!("{}, paid out in {sym}", out[one].label);
+    Some(out)
+}
+
+/// Taking out, collecting and closing in the position's own contract go in one call, so the person approves once.
+fn bundle(list: Vec<S>, npm: &str) -> Vec<S> {
+    let kinds = ["decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))", "collect((uint256,address,uint128,uint128))", "burn(uint256)", "unwrapWETH9(uint256,address)", "sweepToken(address,uint256,address)"].map(|x| selector(x).trim_start_matches("0x").to_string());
+    let fits = |x: &S| x.to.eq_ignore_ascii_case(npm) && kinds.iter().any(|k| x.data.trim_start_matches("0x").starts_with(k.as_str()));
+    let (Some(a), Some(b)) = (list.iter().position(&fits), list.iter().rposition(&fits)) else { return list };
+    if a == b || !list[a..=b].iter().all(&fits) {
+        return list;
+    }
+    let is = |x: &S, k: usize| x.data.trim_start_matches("0x").starts_with(kinds[k].as_str());
+    let closes = list[a..=b].iter().any(|x| is(x, 2));
+    let label = if closes { "Take everything out, collect fees and close".to_string() } else if is(&list[a], 1) { "Collect fees".to_string() } else { format!("{} and collect fees", list[a].label) };
+    let calls = list[a..=b].iter().map(|x| T::Bytes(crate::launchpads::unhex(&x.data))).collect();
+    let one = s(npm, calldata("multicall(bytes[])", &[T::Arr(calls)]), label);
+    let mut out = Vec::new();
+    for (i, x) in list.into_iter().enumerate() {
+        if i == a {
+            out.push(S { to: one.to.clone(), data: one.data.clone(), label: one.label.clone() });
+        } else if i < a || i > b {
+            out.push(x);
+        }
+    }
+    out
+}
+
 /// What was just read, so the button pressed after looking at a position does not read it all again.
 type Seen = HashMap<(i64, String, u128, String), (Instant, Found)>;
 static SEEN: std::sync::LazyLock<Mutex<Seen>> = std::sync::LazyLock::new(Default::default);
@@ -457,7 +512,8 @@ pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let (f, jobs) = futures::join!(locate(ctx.http, chain, &wallet, id, npm.as_deref()), async { crate::autolp::jobs_of(&wallet).await.unwrap_or_default() });
     let f = f?;
     remember(chain, &wallet, id, &npm, &f);
-    let mut row = rows(ctx.http, &wallet, std::slice::from_ref(&f.p), &jobs, None).await.rows.pop().ok_or_else(|| ToolError("Could not read this position.".into()))?;
+    let (mut read, side) = futures::join!(rows(ctx.http, &wallet, std::slice::from_ref(&f.p), &jobs, None), coin_side(ctx.http, &f.p));
+    let mut row = read.rows.pop().ok_or_else(|| ToolError("Could not read this position.".into()))?;
     row["chainId"] = json!(chain);
     row["pool"] = json!(f.p.pool);
     row["heldBy"] = json!(if f.smart.is_some() { "BTB smart wallet" } else { "wallet" });
@@ -465,6 +521,7 @@ pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     if let Some((pct, min)) = f.penalty {
         row["staked"]["earlyExit"] = json!({ "rewardCutPct": pct, "minutesLeft": min });
     }
+    row["payout"] = side.map_or(Value::Null, |i| json!({ "native": crate::swap::native_symbol(chain), "wrappedToken": if i == 0 { &f.p.token0 } else { &f.p.token1 } }));
     row["actions"] = json!(f.actions());
     row["note"] = json!("Read live from the chain. Build an action with build_manage_position.");
     Ok(row)
@@ -483,7 +540,19 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let bps = a.get("slippageBps").and_then(|v| v.as_u64()).map_or(if chain == 4663 { 300 } else { 100 }, |b| b.clamp(1, 3000) as u32);
     let key = (chain, wallet.clone(), id, npm.clone().unwrap_or_default());
     let mut seen = SEEN.lock().unwrap().remove(&key).filter(|(at, _)| at.elapsed() < SEEN_FOR).map(|(_, f)| f);
-    let (f, list, sims, meta) = loop {
+    // Off when a position contract does not take the combined call: the steps then go one by one.
+    let mut join = true;
+    // The wrapped side as the chain's own coin, when asked for. Off again when the position contract does not take it.
+    let coin = match opt_str(a, "receiveAs")?.unwrap_or_default().trim().to_lowercase().as_str() {
+        "" | "wrapped" => false,
+        "native" => true,
+        _ => return Err(bad("receiveAs must be native or wrapped")),
+    };
+    let sym = crate::swap::native_symbol(chain);
+    let mut pays: Option<usize> = None;
+    let mut asked = false;
+    let mut unwrap = coin;
+    let (f, list, sims, meta, unwrapped) = loop {
         let from_memory = seen.is_some();
         let f = match seen.take() {
             Some(f) => f,
@@ -495,6 +564,15 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
             Err(_) if from_memory => continue,
             Err(e) => return Err(ToolError(e)),
         };
+        let apart = list.len();
+        if coin && !asked {
+            pays = coin_side(ctx.http, &f.p).await;
+            asked = true;
+        }
+        let as_native = pays.filter(|_| unwrap && join).and_then(|i| as_coin(steps(&f, &wallet, &action, pct, bps, deadline).ok()?, &f.p, &wallet, i, sym));
+        let unwrapped = as_native.is_some();
+        let list = match as_native { Some(l) => l, None if join => bundle(list, &f.p.npm), None => list };
+        let joined = list.len() < apart;
         let plan: Vec<crate::sim::Step> = list.iter().map(|x| crate::sim::Step { to: &x.to, data: &x.data, value: 0 }).collect();
         let toks = [f.p.token0.clone(), f.p.token1.clone()];
         let (sims, meta) = futures::join!(crate::sim::steps(ctx.http, chain, &wallet, &plan), token_meta(ctx.http, chain, &toks));
@@ -502,10 +580,20 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
         if from_memory && sims.iter().any(|x| x["status"] != "passed") {
             continue;
         }
+        if unwrapped && sims.iter().any(|x| x["status"] != "passed") {
+            unwrap = false;
+            seen = Some(f);
+            continue;
+        }
+        if joined && sims.iter().any(|x| x["status"] != "passed") {
+            join = false;
+            seen = Some(f);
+            continue;
+        }
         if sims.iter().all(|x| x["status"] == "passed") {
             remember(chain, &wallet, id, &npm, &f);
         }
-        break (f, list, sims, meta);
+        break (f, list, sims, meta, unwrapped);
     };
     let toks = [f.p.token0.clone(), f.p.token1.clone()];
     let of = |t: &String| meta.get(t).cloned().unwrap_or(("?".into(), 18));
@@ -515,7 +603,8 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let (r0, r1) = amounts(&f.p);
     let fees = if f.staked_in.is_none() && share + (action == "collect") as u8 as f64 > 0.0 { 1.0 } else { 0.0 };
     let human = |x: f64, d: u32| round_sig(x / 10f64.powi(d as i32));
-    let receive = json!({ m0.0.clone(): human(r0 * share + f.p.fees0 * fees, m0.1), m1.0.clone(): human(r1 * share + f.p.fees1 * fees, m1.1) });
+    let name = |i: usize, m: &(String, u32)| if unwrapped && pays == Some(i) { sym.to_string() } else { m.0.clone() };
+    let receive = json!({ name(0, &m0): human(r0 * share + f.p.fees0 * fees, m0.1), name(1, &m1): human(r1 * share + f.p.fees1 * fees, m1.1) });
     let reward = f.venue.map_or("rewards", |v| v.1);
     let title = match action.as_str() {
         "collect" => format!("Collect fees from {pair}"),
@@ -536,6 +625,9 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     if action == "remove" && pct < 100.0 && f.staked_in.is_some() && f.p.protocol == "aerodrome-cl" {
         warnings.push("The old Aerodrome gauge pays nothing any more, so the rest stays unstaked in your wallet.".into());
     }
+    if let (Some(i), false, true) = (pays, unwrapped, share > 0.0 || action == "collect") {
+        warnings.push(format!("This one arrives as {}, not {sym}: it cannot be unwrapped on the way out here.", if i == 0 { &m0.0 } else { &m1.0 }));
+    }
     let txs: Vec<Value> = list
         .iter()
         .enumerate()
@@ -555,6 +647,7 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     });
     if share > 0.0 || action == "collect" {
         r["receive"] = receive;
+        r["receiveAs"] = json!(if unwrapped { "native" } else { "wrapped" });
     }
     let per: Vec<Option<Value>> = sims.iter().map(|x| Some(x.clone())).collect();
     Ok(crate::signlink::with_sign_link(r, &title, &wallet, &per, None))
@@ -570,6 +663,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     let mut b = base.clone();
     b["action"] = json!({ "type": "string", "enum": ACTIONS, "description": "collect: fees to the wallet. remove: take percent out (what is left goes back to its gauge or auto management). close: take everything out and close it. stake, unstake, claim: its gauge or farm (Aero, UP, Giga). withdraw: take it out of the BTB smart wallet, which ends auto management." });
     b["percent"] = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "For remove: how much of the liquidity. Default 100." });
+    b["receiveAs"] = json!({ "type": "string", "enum": ["native", "wrapped"], "description": "For collect, remove and close: native pays the wrapped side out as the chain's own coin (ETH instead of WETH), unwrapped in the same transaction. Default: the wrapped token. The result's receiveAs says which it became." });
     b["slippageBps"] = json!({ "type": "integer", "minimum": 1, "maximum": 3000, "description": "How far the price may move before the removal is refused, in bps. Default 100 (300 on Robinhood Chain)." });
     vec![
         json!({ "name": "position_details", "title": "One LP position, live",
@@ -612,6 +706,34 @@ mod tests {
         assert!(!steps(&found("aerodrome-cl", false, true), W, "remove", 50.0, 100, 9).unwrap().iter().any(|x| x.data.starts_with(&sel("deposit(uint256)"))));
         assert!(steps(&found("aero-cl", false, false), W, "withdraw", 100.0, 100, 9).is_err());
         assert!(steps(&found("aero-cl", false, true), W, "stake", 100.0, 100, 9).is_err());
+    }
+
+    #[test]
+    fn one_approval_to_leave() {
+        let n = |f: &Found, a: &str, pct: f64| bundle(steps(f, W, a, pct, 100, 9).unwrap(), &f.p.npm);
+        let c = n(&found("aero-cl", false, false), "close", 100.0);
+        assert!(c.len() == 1 && c[0].data.starts_with(&sel("multicall(bytes[])")) && c[0].label.contains("close"));
+        assert!(c[0].data.contains(sel("burn(uint256)").trim_start_matches("0x")));
+        assert_eq!(n(&found("aero-cl", false, false), "remove", 50.0).len(), 1);
+        // Staked in the smart wallet: only the last three join.
+        assert_eq!(n(&found("aero-cl", true, true), "close", 100.0).len(), 4);
+        assert_eq!(n(&found("aero-cl", false, false), "collect", 0.0).len(), 1);
+        assert_eq!(n(&found("uniswap-v4", false, false), "close", 100.0).len(), 1);
+    }
+
+    #[test]
+    fn eth_comes_out_in_the_same_call() {
+        let go = |f: &Found, a: &str, pct: f64| as_coin(steps(f, W, a, pct, 100, 9).unwrap(), &f.p, W, 0, "ETH");
+        let has = |x: &S, sig: &str| x.data.contains(sel(sig).trim_start_matches("0x"));
+        for (a, pct) in [("collect", 0.0), ("remove", 50.0), ("close", 100.0)] {
+            let l = go(&found("aero-cl", false, false), a, pct).unwrap();
+            assert!(l.len() == 1 && l[0].data.starts_with(&sel("multicall(bytes[])")) && has(&l[0], "unwrapWETH9(uint256,address)") && has(&l[0], "sweepToken(address,uint256,address)"), "{a}");
+            assert_eq!(has(&l[0], "burn(uint256)"), a == "close");
+        }
+        let l = go(&found("aero-cl", true, true), "close", 100.0).unwrap();
+        assert!(l.len() == 4 && l[3].label.ends_with("paid out in ETH"));
+        // Collected through the smart wallet's adapter, or by Uniswap V4: stays wrapped.
+        assert!(go(&found("aero-cl", true, false), "collect", 0.0).is_none() && go(&found("uniswap-v4", false, false), "close", 100.0).is_none());
     }
 
     #[test]

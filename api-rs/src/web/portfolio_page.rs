@@ -83,9 +83,18 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
     let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if sol && t.len() > 10 { format!(" · {}..{}", esc(&t[..4]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
+    // Manage sits on the position's own row and opens the side panel: collect, remove or close it there (also one a BTB
+    // smart wallet or a gauge holds).
+    let button = match s(p, "tokenId") {
+        t if manage && !sol && !t.is_empty() => format!(
+            r#"<div class="act"><a class="btn go" href="/lp/{}/{}?pm={}">Manage</a></div>"#,
+            esc(&urlenc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase())), esc(&urlenc(t)), esc(&urlenc(s(p, "positionManager")))
+        ),
+        _ => String::new(),
+    };
     let mut h = format!(
-        r#"<div class="lp"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>"#,
-        esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain"))
+        r#"<div class="lp{}"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>{button}"#,
+        if button.is_empty() { "" } else { " has" }, esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain"))
     );
     // Price range, with the current price marked on it.
     let pr = &p["price"];
@@ -96,7 +105,7 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
             let at = ((cur - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0);
             let out = cur < lo || cur > hi;
             h.push_str(&format!(
-                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>{}</span><span>now <b>{}</b>{}</span><span>{}</span></div></div>"#,
+                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>{}</span><span>now <b>{}</b>{}</span><span>{}</span></div></div>"#,
                 if out { " out" } else { "" }, sig(lo), sig(cur), if cur < lo { " (below)" } else if cur > hi { " (above)" } else { "" }, sig(hi)
             ));
         }
@@ -104,7 +113,7 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     // Token 1 and token 2 in the position, and the fees waiting for each.
     let amounts: Vec<String> = p["amounts"].as_object().map(|m| m.iter().map(|(sym, a)| format!("<span><b>{}</b> {}</span>", sig(num(a)), esc(sym))).collect()).unwrap_or_default();
     if !amounts.is_empty() {
-        h.push_str(&format!(r#"<div class="tk">{}</div>"#, amounts.concat()));
+        h.push_str(&format!(r#"<div class="tk{}">{}</div>"#, if amounts.len() == 2 && h.contains("class=\"track\"") { " two" } else { "" }, amounts.concat()));
     }
     // Fees in the same order as the amounts, as bare numbers: the token names are already on the line above.
     let fee_nums: Vec<String> = p["amounts"].as_object().map(|m| m.keys().map(|sym| sig(num(&p["uncollectedFees"][sym.as_str()]))).collect()).unwrap_or_default();
@@ -114,18 +123,51 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     if p["staked"].is_object() && num(&p["staked"]["earned"]) > 0.0 {
         h.push_str(&format!(r#"<div class="tk m"><span>Staked · earned {} {}{}</span></div>"#, sig(num(&p["staked"]["earned"])), esc(s(&p["staked"], "reward")), p["staked"]["earnedUsd"].as_f64().map(|u| format!(" ({})", dollars(u))).unwrap_or_default()));
     }
-    // Open the position to collect, remove or close it (also one a BTB smart wallet or a gauge holds).
-    let id = s(p, "tokenId");
     if manage && sol {
         // Withdrawing and collecting on Solana happen on the DEX for now; adding more opens the same Add page.
         let site = if s(p, "dex") == "Orca" { "https://www.orca.so/portfolio" } else { "https://raydium.io/portfolio/?tab=Concentrated" };
         let pool = s(p, "pool").trim_start_matches("solana:");
         h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end;gap:8px"><a class="btn" href="/pools/solana/{}/add">Add more</a><a class="btn" href="{site}" target="_blank" rel="noopener">Manage on {}</a></div>"#, esc(&urlenc(pool)), esc(s(p, "dex"))));
-    } else if manage && !id.is_empty() {
-        let slug = s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase();
-        h.push_str(&format!(r#"<div class="tk" style="justify-content:flex-end"><a class="btn" href="/lp/{}/{}?pm={}">Manage</a></div>"#, esc(&urlenc(&slug)), esc(&urlenc(id)), esc(&urlenc(s(p, "positionManager")))));
     }
     h.push_str("</div>");
+    h
+}
+
+/// The withdraw panel of a lent token or a vault share, where BTB builds the withdrawal.
+fn withdraw_href(protocol: &str, p: &Value) -> Option<String> {
+    let chain = p["chainId"].as_i64()?;
+    match s(p, "kind") {
+        "aToken" if protocol == "Aave V3" => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&token={}", urlenc(p["underlying"]["address"].as_str().filter(|a| is_evm(a))?))),
+        "vault" if p["underlying"].is_object() => Some(format!("/earn/withdraw?kind=unvault&chain={chain}&vault={}", urlenc(p["address"].as_str().filter(|a| is_evm(a))?))),
+        _ => None,
+    }
+}
+
+/// The rows of one protocol: each position that can be withdrawn here with its own button, or one line for all of it.
+fn proto_rows(g: &Value, demo: bool) -> String {
+    let all = g["positions"].as_array().cloned().unwrap_or_default();
+    let worth = |p: &Value| p["usd"].as_f64().or_else(|| p["valueUsd"].as_f64()).unwrap_or(0.0);
+    let mine: Vec<(String, &Value)> = all.iter().filter(|p| !demo && worth(p) >= 0.01).filter_map(|p| Some((withdraw_href(s(g, "protocol"), p)?, p))).collect();
+    if mine.is_empty() {
+        let n = count(&g["positions"]);
+        return if num(&g["usd"]) >= 1.0 { prow(s(g, "protocol"), s(g, "category"), &money_cell(&g["usd"]), &format!("{n} position{}", if n == 1 { "" } else { "s" })) } else { String::new() };
+    }
+    let mut h: String = mine
+        .iter()
+        .map(|(href, p)| {
+            let u = &p["underlying"];
+            let name = if s(p, "kind") == "aToken" { s(u, "symbol") } else { s(p, "name") };
+            let held = format!("{} {}", u["amount"].as_f64().map(sig).unwrap_or_else(|| s(u, "amount").to_string()), s(u, "symbol"));
+            format!(
+                r#"<div class="prow has"><div class="a">{}</div><div class="v">{}</div><div class="b">{} · {}</div><div class="c">{}</div><div class="act"><a class="btn go" href="{}">Withdraw</a></div></div>"#,
+                esc(name), dollars(worth(p)), esc(s(g, "protocol")), esc(s(p, "chain")), esc(&held), esc(href)
+            )
+        })
+        .collect();
+    let rest = num(&g["usd"]) - mine.iter().map(|(_, p)| worth(p)).sum::<f64>();
+    if rest >= 1.0 {
+        h.push_str(&prow(s(g, "protocol"), "Other positions", &dollars(rest), ""));
+    }
     h
 }
 
@@ -247,7 +289,7 @@ function hydrateExtras(){
   }
 }
 hydrateExtras();
-if(el.dataset.state==='ready')return;
+window.__pfPoll=poll;if(el.dataset.state==='ready')return;
 function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;hydrateExtras();if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
 setTimeout(poll,300);
 })();"#;
@@ -531,11 +573,14 @@ pub(super) const STYLE: &str = r#"<style>
 .prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
 .prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}
 .prow .b{color:var(--mute);font-size:var(--t-foot);min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:var(--t-foot);color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
+.lp.has,.prow.has{grid-template-columns:minmax(0,1fr) auto auto}.has>.act{grid-column:3;grid-row:1/3;align-self:center}.has>.act .btn{height:36px;min-height:36px}
 .lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
 .lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
 .lp .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.lp .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.lp .c{text-align:right;font-size:var(--t-foot);color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
-.rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:repeating-linear-gradient(-45deg,var(--green),var(--green) 4px,color-mix(in srgb,var(--green) 45%,transparent) 4px,color-mix(in srgb,var(--green) 45%,transparent) 8px)}
-.rng.out .fill{background:repeating-linear-gradient(-45deg,var(--amber),var(--amber) 4px,color-mix(in srgb,var(--amber) 40%,transparent) 4px,color-mix(in srgb,var(--amber) 40%,transparent) 8px)}
+.rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--blue) var(--at,50%),var(--green) var(--at,50%))}
+.rng.out .fill{background:var(--amber)}
+/* The first token is green (held above the price), the second blue (below it), as on the Add page. */
+.tk.two span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.tk.two span+span::before{background:var(--blue)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
 .rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
@@ -549,7 +594,7 @@ pub(super) const STYLE: &str = r#"<style>
 
 /// Shared compressed token icon (`/logo/token/{chain}/{address}`) + optional corner chain icon (`/logo/chain/{chain}`),
 /// with crisp 2-letter monogram fallback if no logo exists.
-fn token_ico(chain_id: i64, chain_name: &str, addr: &str, sym: &str, small: bool) -> String {
+pub(super) fn token_ico(chain_id: i64, chain_name: &str, addr: &str, sym: &str, small: bool) -> String {
     let mono: String = sym.chars().take(2).collect();
     let cls = if small { "pf-ico sm" } else { "pf-ico" };
     let tok_img = if !addr.is_empty() && addr != "native" && chain_id > 0 {
@@ -773,11 +818,12 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             ));
         }
         body.push_str(&format!(
-            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} across {}</span></h2><span class="muted" style="font-size:var(--t-foot)">In the wallet</span></div>
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} across {}</span></h2>{}</div>
 <div class="pf-in"><div class="tb pf-htool"><div class="tb-l">{find}{nets}{dust}</div></div>
 <div class="scroll"><table class="pf-htbl" data-sort><thead><tr><th>Asset</th><th class="n">Price</th><th class="n">24h</th><th class="n">Balance</th><th class="n">Of tokens</th><th class="n">Value</th></tr></thead><tbody>{hrows}</tbody></table></div></div></div>"#,
             ui::count(toks.len(), "token"),
             ui::count(net_set.len().max(1), "network"),
+            if !demo && toks.iter().filter(|t| super::sell_page::sellable(t)).count() > 1 { r#"<a class="btn" href="/sell">Sell several</a>"# } else { "" },
         ));
     }
 
@@ -826,9 +872,8 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     // Protocol positions summary
     let proto_rows: String = protos
         .iter()
-        .filter(|p| num(&p["usd"]) >= 1.0)
         .take(40)
-        .map(|p| prow(s(p, "protocol"), s(p, "category"), &money_cell(&p["usd"]), &format!("{} position{}", count(&p["positions"]), if count(&p["positions"]) == 1 { "" } else { "s" })))
+        .map(|p| proto_rows(p, demo))
         .collect();
     if !proto_rows.is_empty() {
         body.push_str(&format!(r#"<div class="pf-tray"><div class="pf-trayhead"><h2>In protocols</h2></div><div class="pf-in">{proto_rows}</div></div>"#));
@@ -915,6 +960,20 @@ pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deposits_get_a_withdraw_button() {
+        let a = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+        let g = json!({ "protocol": "Aave V3", "category": "Lending", "usd": 45.0, "positions": [
+            { "chainId": 8453, "chain": "Base", "kind": "lent", "name": "Aave V3 account", "usd": 45.0 },
+            { "chainId": 8453, "chain": "Base", "kind": "aToken", "name": "aBasUSDC (supplied)", "valueUsd": 45.0, "usd": null, "underlying": { "symbol": "USDC", "amount": 45.0, "address": a } }] });
+        let h = proto_rows(&g, false);
+        assert!(h.contains(&format!("kind=unlend&amp;chain=8453&amp;token={a}")) && h.contains(">USDC<") && h.contains("45 USDC") && !h.contains("aBas") && !h.contains("Other positions"), "{h}");
+        assert!(!proto_rows(&g, true).contains("Withdraw"), "the sample page has nothing to withdraw");
+        let other = json!({ "protocol": "SparkLend", "category": "Lending", "usd": 9.0, "positions": [{ "chainId": 1, "kind": "aToken", "valueUsd": 9.0, "underlying": { "symbol": "DAI", "address": a } }] });
+        let h = proto_rows(&other, false);
+        assert!(h.contains("1 position") && !h.contains("Withdraw"));
+    }
+
     #[test]
     fn two_wallets_become_one_overview() {
         let evm = json!({ "netWorthUsd": 7.0, "breakdown": { "protocolsUsd": 3.0, "liquidityPoolsUsd": 0.0, "walletUsd": 4.0 }, "holdings": { "liquidityPools": [], "protocols": [{ "protocol": "Circle", "usd": 2.5 }], "walletTokens": [{ "symbol": "ETH", "usd": 4.0 }] } });

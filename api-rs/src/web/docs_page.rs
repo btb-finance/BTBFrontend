@@ -44,7 +44,7 @@ const MANUAL: &[Section] = &[
 <ul>
 <li><b>Risk grade</b>, from A (lowest risk) to E, built from liquidity, age, token safety and how the APR is made. Open a pool to see the reasons.</li>
 <li><b>APR</b> is a yearly percentage. "Measured range APR" is what a range of plus or minus 5% really earned over recent days. Prefer it to the base APR, and treat anything above 200% as unlikely to last.</li>
-<li><b>Add LP</b> opens the deposit page. <b>Simulate</b> jumps to the earnings estimate for a range and an amount.</li>
+<li><b>Add LP</b> opens the deposit page. <b>Simulate</b> opens the simulator next to the list: what each range width would earn for an amount.</li>
 </ul>"## },
     Section { group: "Pools and liquidity", id: "add-liquidity", title: "Add liquidity", summary: "A range, both tokens, one confirmation.", body: r##"
 <ol>
@@ -56,7 +56,7 @@ const MANUAL: &[Section] = &[
 <p>If your wallet lacks the second token, the button reads Swap and add liquidity and does both steps. If your tokens are on another chain, use Bring funds from another chain to bridge them first.</p>
 <p>A narrow range earns more while the price stays inside it and earns nothing when it leaves. A wider range earns less and moves out of range more slowly. A single sided deposit is only possible when the range sits on one side of the current price.</p>"## },
     Section { group: "Pools and liquidity", id: "manage", title: "Manage positions", summary: "Collect, remove, close, claim.", body: r##"
-<p>Open a position from Portfolio and press Manage.</p>
+<p>In Portfolio, press Manage next to a position. A side panel opens; close it with the X, Esc or a click outside. Taking out liquidity and closing a position each take one confirmation in your wallet.</p>
 <ul>
 <li><b>Collect fees</b> without touching the liquidity.</li>
 <li><b>Remove</b> 25%, 50% or 75%, or <b>remove all and close</b>. The minimum you receive is worked out from a dry run of the removal.</li>

@@ -503,6 +503,28 @@ pub fn stats_time(p: &Pool) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The logos of a pool's tokens, served by us where the token address is known.
+pub fn token_logos(p: &Pool) -> Option<Value> {
+    let l = p.token_logos.as_ref().filter(|l| l.iter().any(|x| x.is_some()))?;
+    let cid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
+    let one = |(i, u): (usize, &Option<String>)| {
+        let u = u.as_ref()?;
+        if let Some(a) = p.underlying_tokens.as_ref().and_then(|ts| ts.get(i)) {
+            if let Some(c) = cid
+                && a.len() == 42
+                && a.starts_with("0x")
+            {
+                return Some(crate::logos::token_logo_path(c, a));
+            }
+            if p.chain.eq_ignore_ascii_case("solana") && crate::solana::is_address(a) {
+                return Some(format!("/logo/token/solana/{a}"));
+            }
+        }
+        Some(u.clone())
+    };
+    Some(json!(l.iter().enumerate().map(one).collect::<Vec<Option<String>>>()))
+}
+
 pub fn brief(p: &Pool, risk: &Risk) -> Value {
     let dex = [p.dex.clone().unwrap_or_else(|| p.project.clone()), p.version.clone().unwrap_or_default()]
         .into_iter()
@@ -518,28 +540,8 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     let mut m = Map::new();
     m.insert("key".into(), json!(pool_key(p)));
     m.insert("pair".into(), json!(p.pair));
-    if let Some(l) = p.token_logos.as_ref().filter(|l| l.iter().any(|x| x.is_some())) {
-        let cid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
-        let proxied: Vec<Option<String>> = l
-            .iter()
-            .enumerate()
-            .map(|(i, u)| {
-                let u = u.as_ref()?;
-                if let Some(a) = p.underlying_tokens.as_ref().and_then(|ts| ts.get(i)) {
-                    if let Some(c) = cid
-                        && a.len() == 42
-                        && a.starts_with("0x")
-                    {
-                        return Some(crate::logos::token_logo_path(c, a));
-                    }
-                    if p.chain.eq_ignore_ascii_case("solana") && crate::solana::is_address(a) {
-                        return Some(format!("/logo/token/solana/{a}"));
-                    }
-                }
-                Some(u.clone())
-            })
-            .collect();
-        m.insert("tokenLogos".into(), json!(proxied));
+    if let Some(l) = token_logos(p) {
+        m.insert("tokenLogos".into(), l);
     }
     if let Some(l) = &p.dex_logo {
         m.insert("dexLogo".into(), json!(l));

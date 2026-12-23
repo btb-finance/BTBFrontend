@@ -142,6 +142,8 @@ pub const ACTIONS: &[ActionSpec] = &[
 
     // ---- build ----
     ActionSpec { group: "build", action: "swap", legacy: "build_swap", summary: "Build an unsigned token swap transaction and sign link", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","tokenIn":"USDC","tokenOut":"WETH","amount":"100"}"# },
+    ActionSpec { group: "build", action: "sell_many", legacy: "build_sell_many", summary: "Sell several tokens of one wallet or Safe at once", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","tokens":"0x...,0x...","tokenOut":"USDC"}"# },
+    ActionSpec { group: "build", action: "sell_many_status", legacy: "sell_many_status", summary: "Where the orders of sell_many stand", read_only: true, market_data: false, example: r#"{"chain":"base","orders":"0x..."}"# },
     ActionSpec { group: "build", action: "quote", legacy: "quote_swap", summary: "Get a swap quote across DEX aggregators without building a tx", read_only: true, market_data: false, example: r#"{"chain":"base","tokenIn":"USDC","tokenOut":"WETH","amount":"100"}"# },
     ActionSpec { group: "build", action: "add_liquidity", legacy: "build_add_liquidity", summary: "Build an unsigned concentrated LP deposit transaction on EVM or Solana", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"0x...","wallet":"0x..."}"# },
     ActionSpec { group: "build", action: "add_liquidity_link", legacy: "add_liquidity_link", summary: "Generate a pre-filled BTB Add Liquidity web link", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"0x..."}"# },

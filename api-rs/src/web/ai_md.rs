@@ -139,7 +139,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
     );
 
     let section = match path {
-        "/" | "/overview" => {
+        "/" => {
             let top = top_pools_md(app, base, 5).await;
             format!(
                 "## What BTB Finance Does\n\
@@ -335,7 +335,7 @@ pub fn spawn_indexnow_ping(http: reqwest::Client) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         let urls: Vec<String> = [
-            "/", "/overview", "/pools", "/earn", "/swap", "/swap/bridge", "/developers",
+            "/", "/pools", "/earn", "/swap", "/swap/bridge", "/developers",
             "/report", "/alternatives", "/vs", "/vs/coingecko", "/vs/metrix-finance",
             "/use-cases/wallet-portfolio-api", "/use-cases/liquidity-pool-api",
             "/use-cases/token-logo-api", "/use-cases/defi-mcp-server",

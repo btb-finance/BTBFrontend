@@ -3,6 +3,23 @@
 
 use super::*;
 
+/// The icon of a protocol, from DefiLlama's icon set (the first letter shows when there is none).
+fn proto_icon(name: &str) -> String {
+    let n = name.to_lowercase();
+    let slug = [("aave", "aave-v3"), ("morpho", "morpho"), ("kamino", "kamino-lend"), ("jupiter", "jupiter-lend"), ("pendle", "pendle"), ("euler", "euler"), ("fluid", "fluid"), ("spark", "sparklend"), ("yearn", "yearn-finance"), ("compound", "compound-v3"), ("moonwell", "moonwell"), ("venus", "venus"), ("lido", "lido"), ("rocket", "rocket-pool"), ("jito", "jito"), ("sanctum", "sanctum"), ("aero", "aerodrome-v2"), ("uniswap", "uniswap-v3"), ("pancake", "pancakeswap-amm-v3"), ("silo", "silo-v2")]
+        .iter().find(|(k, _)| n.contains(k)).map(|(_, v)| *v);
+    let letter = name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    match slug {
+        Some(sl) => format!(r#"<span class="pi">{}<img src="https://icons.llamao.fi/icons/protocols/{sl}?w=32&amp;h=32" alt="" width="16" height="16" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'"></span>"#, esc(&letter)),
+        None => format!(r#"<span class="pi">{}</span>"#, esc(&letter)),
+    }
+}
+
+fn cap_first(t: &str) -> String {
+    let mut c = t.chars();
+    c.next().map(|x| x.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// The bears of our own collection, cut out, 8 in a row, 18 by 18 pixels each. `--n` picks one.
 pub const CUB: &str = ".cub{display:block;width:var(--w,88px);aspect-ratio:1;background:url(/bears-cut.png) calc(var(--n,0)*100%/7) 0/800% 100% no-repeat;image-rendering:pixelated}@keyframes hop{0%,100%{transform:none}35%{transform:translateY(-22%) rotate(-5deg)}70%{transform:translateY(0) scale(1.06,.94)}}.cub.hop{animation:hop .5s ease-out}@keyframes pop{0%{opacity:0;transform:scale(.2) rotate(-70deg)}100%{opacity:1;transform:none}}@media (hover:hover){.cub:hover{animation:hop .5s ease-out}}@media (prefers-reduced-motion:reduce){.cub,.cub.hop,.cub:hover{animation:none!important}}";
 
@@ -74,7 +91,7 @@ fn num(v: &Value) -> f64 {
 
 /// The questions that have a live answer now. One without an answer is left out.
 fn answers(pools: &[Value], markets: &[Value], borrow: &[Value], stocks: &Value, check: Option<&Value>) -> Vec<Answer> {
-    let cap = overview_page::cap_first;
+    let cap = cap_first;
     let mut out = Vec::new();
     let pair = |p: &Value| {
         let names: Vec<&str> = s(p, "pair").split(['-', '/']).collect();
@@ -93,7 +110,7 @@ fn answers(pools: &[Value], markets: &[Value], borrow: &[Value], stocks: &Value,
     }
     // One market of each protocol, so the list compares.
     let one_each = |list: &[Value]| { let mut seen = std::collections::HashSet::new(); list.iter().filter(|m| seen.insert(s(m, "protocol").to_string())).take(5).cloned().collect::<Vec<Value>>() };
-    let icon = |m: &Value| format!(r#"<span class="ho-lg" aria-hidden="true">{}</span>"#, overview_page::proto_icon(s(m, "protocol")).replace(r#"<span class="pi">"#, "<span>"));
+    let icon = |m: &Value| format!(r#"<span class="ho-lg" aria-hidden="true">{}</span>"#, proto_icon(s(m, "protocol")).replace(r#"<span class="pi">"#, "<span>"));
     let best = one_each(markets);
     if let Some(m) = best.first() {
         out.push(Answer {

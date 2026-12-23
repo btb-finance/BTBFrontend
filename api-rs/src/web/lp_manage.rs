@@ -31,7 +31,7 @@ pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Re
     }
     let u = format!("chain={}&id={}&pm={}", urlenc(&chain), urlenc(&id), urlenc(q(&qm, "pm")));
     let body = format!(
-        r#"{}{STYLE}<a class="muted" href="/portfolio">&larr; Portfolio</a><h1 class="sr">Position</h1><div id="lpm" data-u="{}"><div class="skel" style="height:190px;margin:12px 0"></div><div class="skel" style="height:52px;margin:12px 0"></div></div><div id="lpm-msg" class="swmsg" role="status"></div>"#,
+        r#"{}{STYLE}<a class="muted noembed" href="/portfolio">&larr; Portfolio</a><h1 class="sr emh">Manage position</h1><div id="lpm" data-u="{}"><div class="skel" style="height:190px;margin:12px 0"></div><div class="skel" style="height:52px;margin:12px 0"></div></div><div id="lpm-msg" class="swmsg" role="status"></div>"#,
         super::portfolio_page::STYLE,
         esc(&u)
     );
@@ -51,6 +51,9 @@ fn actions(p: &Value) -> String {
     let (value, fees) = (num(&p["valueUsd"]), num(&p["uncollectedFeesUsd"]));
     let staked = &p["staked"];
     let mut out = String::new();
+    if let (Some(coin), true) = (p["payout"]["native"].as_str(), has("collect") || has("remove") || has("close")) {
+        out.push_str(&format!(r#"<div class="lpas"><span>Receive</span><div class="seg2" role="group" aria-label="Receive as"><button type="button" data-as="native">{0}</button><button type="button" data-as="wrapped">W{0}</button></div></div>"#, esc(coin)));
+    }
     let mut row = String::new();
     if has("claim") {
         row.push_str(&button(&format!("Claim {}", s(staked, "reward")), &staked["earnedUsd"].as_f64().map_or_else(|| sig(num(&staked["earned"])), dollars), &qs("claim", 0), if num(&staked["earned"]) > 0.0 { "go" } else { "" }));
@@ -89,7 +92,7 @@ fn actions(p: &Value) -> String {
     format!(r#"<div class="lpacts">{out}</div>"#)
 }
 
-const STYLE: &str = r#"<style>.lpacts{display:grid;gap:10px;margin:14px 0}.lpacts .btn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;width:100%;text-align:left}.lpacts .btn i{font-style:normal;color:var(--mute);font-weight:400;font-size:var(--t-foot)}.lpacts .btn.go i{color:inherit;opacity:.8}.lpact2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.lpchips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lpchips .btn{flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;min-height:60px}.lph{font-weight:600;margin-top:8px}.lpn{font-size:var(--t-foot);margin-top:-2px}.lpwarn{font-size:var(--t-foot);padding:10px 12px;border-radius:10px;background:rgba(245,184,65,.12);color:var(--text)}.lpacts .btn.ghost{background:transparent}.lpacts .btn:disabled{opacity:.5}.lpacts .btn{border-radius:14px;min-width:0;overflow:hidden}.lpacts .btn b{flex:none}.lpacts .btn i{min-width:0;overflow:hidden;text-overflow:ellipsis}#lpm .rng{max-width:none}@media (max-width:600px){.lpact2 .btn{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:60px}}#lpm.old .v,#lpm.old .tk{opacity:.7}</style>"#;
+const STYLE: &str = r#"<style>.lpas{display:flex;justify-content:space-between;align-items:center;font-weight:600}.seg2{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--card2)}.seg2 button{height:36px!important;min-width:68px;padding:0 14px!important;border:0!important;border-radius:999px!important;background:none!important;color:var(--mute);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}.seg2 button.on{background:var(--card)!important;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.25)}.lpdone{display:grid;gap:4px;justify-items:center;padding:48px 16px;text-align:center}.lpdone b{font-size:var(--t-title3)}.lpdone span{color:var(--mute)}.lpacts{display:grid;gap:10px;margin:14px 0}.lpacts .btn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;width:100%;text-align:left}.lpacts .btn i{font-style:normal;color:var(--mute);font-weight:400;font-size:var(--t-foot)}.lpacts .btn.go i{color:inherit;opacity:.8}.lpact2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.lpchips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lpchips .btn{flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;min-height:60px}.lph{font-weight:600;margin-top:8px}.lpn{font-size:var(--t-foot);margin-top:-2px}.lpwarn{font-size:var(--t-foot);padding:10px 12px;border-radius:10px;background:rgba(245,184,65,.12);color:var(--text)}.lpacts .btn.ghost{background:transparent}.lpacts .btn:disabled{opacity:.5}.lpacts .btn{border-radius:14px;min-width:0;overflow:hidden}.lpacts .btn b{flex:none}.lpacts .btn i{min-width:0;overflow:hidden;text-overflow:ellipsis}#lpm .rng{max-width:none}@media (max-width:600px){.lpact2 .btn{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:60px}}#lpm.old .v,#lpm.old .tk{opacity:.7}</style>"#;
 
 /// `/lp/view`: the position card with its buttons, as a fragment, read live.
 pub async fn view(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
@@ -120,6 +123,9 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
     if q(&qm, "action") == "remove" {
         a.insert("percent".into(), json!(q(&qm, "pct").parse::<f64>().unwrap_or(0.0)));
     }
+    if ["collect", "remove", "close"].contains(&q(&qm, "action")) {
+        a.insert("receiveAs".into(), json!(if q(&qm, "as") == "wrapped" { "wrapped" } else { "native" }));
+    }
     match api_uncounted(&app, "build_manage_position", a).await {
         Ok(r) => super::swap_page::plan_response(&app, &wallet, &r).await,
         Err(e) => fail(&e),
@@ -130,23 +136,26 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
 const JS: &str = r##"(function(){var r=document.getElementById('lpm');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},busy=false,U=r.dataset.u,K='btb-lp:'+document.cookie.replace(/.*btb_wallet=(\w+).*/,'$1')+':'+U,pre={};
 function say(t,c){var m=$('lpm-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
-function put(h){if(r._h!==h){r._h=h;r.innerHTML=h}}
+var as='native';try{as=localStorage.getItem('btb-as')==='wrapped'?'wrapped':'native'}catch(e){}
+function seg(){var l=r.querySelectorAll('[data-as]');for(var i=0;i<l.length;i++){var o=l[i].dataset.as===as;l[i].classList.toggle('on',o);l[i].setAttribute('aria-pressed',o)}}
+r.addEventListener('click',function(e){var b=e.target.closest('[data-as]');if(!b||busy)return;as=b.dataset.as;try{localStorage.setItem('btb-as',as)}catch(_){}seg()});
+function put(h){if(r._h!==h){r._h=h;r.innerHTML=h;seg()}}
 function fill(){return fetch('/lp/view?'+U,{credentials:'same-origin',cache:'no-store'}).then(function(x){if(!x.ok)throw 0;return x.text()}).then(function(h){if(busy)return;r.classList.remove('old');pre={};put(h);try{if(h.indexOf('data-err')<0)sessionStorage.setItem(K,h);else sessionStorage.removeItem(K)}catch(e){}}).catch(function(){if(!r._h)r.innerHTML='<div class="pad muted">Could not load this position. Check your connection and reload.</div>'})}
 try{var c=sessionStorage.getItem(K);if(c){put(c);r.classList.add('old')}}catch(e){}
 fill();
 function get(q){var p=pre[q];if(p&&Date.now()-p.at<20000)return p.p;p={at:Date.now(),p:fetch('/lp/build?'+q,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.json().then(function(j){if(!x.ok)throw new Error(j.error||'Could not build it');return j})})};p.p.catch(function(){delete pre[q]});pre[q]=p;return p.p}
-var touch=function(e){var b=e.target.closest&&e.target.closest('button[data-q]');if(b&&!busy&&!b.disabled)get(b.dataset.q).catch(function(){})};
+var touch=function(e){var b=e.target.closest&&e.target.closest('button[data-q]');if(b&&!busy&&!b.disabled)get(b.dataset.q+'&as='+as).catch(function(){})};
 r.addEventListener('pointerdown',touch,{passive:true});r.addEventListener('focusin',function(e){if(e.target.matches&&e.target.matches(':focus-visible'))touch(e)});
 var ht=0;r.addEventListener('mouseover',function(e){clearTimeout(ht);ht=setTimeout(function(){touch(e)},120)},{passive:true});
 r.addEventListener('click',async function(e){var b=e.target.closest('button[data-q]');if(!b||busy)return;busy=true;var orig=b.innerHTML,done=false;say('');
  var lock=function(d){var all=r.querySelectorAll('button');for(var i=0;i<all.length;i++)all[i].disabled=d};
  var go=function(t){b.textContent=t;lock(true)};
- try{go('Preparing...');var P=await get(b.dataset.q);
+ try{go('Preparing...');var P=await get(b.dataset.q+'&as='+as);
   if(P.fallback){location.href=P.fallback;return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
-  await window.btbRun(P,{go:go,say:say});done=true;say('Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
+  await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}say('Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}
- finally{busy=false;pre={};b.innerHTML=orig;lock(false);if(done){r.classList.add('old');fill();setTimeout(fill,4000)}}})})();
+ finally{busy=false;pre={};b.innerHTML=orig;lock(false);if(done&&/action=close/.test(b.dataset.q)){try{sessionStorage.removeItem(K)}catch(e){}say('');r.innerHTML='<div class="lpdone"><b>Position closed</b><span>The tokens are in your wallet.</span></div>'}else if(done){r.classList.add('old');fill();setTimeout(fill,4000)}}})})();
 "##;
 
 #[cfg(test)]
@@ -161,7 +170,9 @@ mod tests {
         for want in ["Collect fees", "$1.50", "Earn AERO", "$50.00", "action=remove&amp;pct=75", "action=close", "/pools/base/0xcd/add"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
-        assert!(!h.contains("Unstake") && !h.contains("auto management"));
+        assert!(!h.contains("Unstake") && !h.contains("auto management") && !h.contains("data-as"));
+        let h = with(json!({ "actions": ["collect", "remove", "close"], "payout": { "native": "ETH" } }));
+        assert!(h.contains(">ETH</button>") && h.contains(">WETH</button>"));
         let h = with(json!({ "heldBy": "BTB smart wallet", "actions": ["claim", "unstake", "remove", "close", "withdraw"], "staked": { "reward": "AERO", "earned": 2.5, "earlyExit": { "minutesLeft": 30, "rewardCutPct": 100.0 } } }));
         assert!(h.contains("Claim AERO") && h.contains("Unstake") && h.contains("30 minutes") && h.contains("Take out of auto management") && !h.contains("Collect fees"));
         let h = with(json!({ "actions": ["close"] }));

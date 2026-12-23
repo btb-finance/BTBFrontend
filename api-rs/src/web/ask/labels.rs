@@ -23,7 +23,7 @@ pub(super) fn step_label(tool: &str) -> String {
         "add_liquidity_link" => "Prepared the deposit", "wallet_positions" => "Read your positions", "auto_manage_status" => "Checked auto-management",
         "get_abi" => "Read the contract", "read_contract" => "Called the contract", "list_protocols" => "Searched protocols",
         "get_protocol" => "Read the protocol", "find_token" => "Looked up the token", "quote_swap" => "Got a live quote",
-        "build_tx" => "Built a transaction", "build_swap" => "Built the swap", "build_bridge" => "Built the bridge",
+        "build_tx" => "Built a transaction", "build_swap" => "Built the swap", "build_sell_many" => "Priced the sales", "sell_many_status" => "Checked the sell orders", "build_bridge" => "Built the bridge",
         "build_bridge_and_zap" => "Built the bridge and zap", "build_zap_liquidity" => "Built the LP zap", "build_manage_position" => "Built the position change", "position_details" => "Read the position",
         "build_add_liquidity" => "Built the LP deposit", "build_borrow" => "Built the borrow", "build_repay" => "Built the repayment",
         "build_merkl_claim" => "Built the Merkl claim", "build_pump_launch" => "Built the Pump launch", "build_pump_claim" => "Built the fee claim",

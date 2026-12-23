@@ -15,7 +15,6 @@ pub const GROUPS: [(&str, &[Item]); 4] = [
         Item("/ask", "Ask BTB", "ask", "Ask anything in your own words"),
     ]),
     ("Markets", &[
-        Item("/overview", "Overview", "overview", "The best rates today, side by side"),
         Item("/scan", "Token check", "scan", "See if a token is safe before you buy"),
         Item("/tokenized-stocks/venues", "Stocks", "tokenized-stocks", "Company shares as tokens, and where they trade"),
         Item("/rwa", "Real assets", "rwa", "Gold, bonds and funds as tokens"),

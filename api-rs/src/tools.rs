@@ -44,6 +44,7 @@ fn build_definitions() -> Vec<Value> {
     {
         let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
         more.extend(crate::autotools::definitions(&read, &w));
+        more.extend(crate::sellmany::definitions(&read, &w));
         more.extend(crate::positions::manage::definitions(&read, &w));
         more.extend(crate::aero::manage::definitions(&read, &w));
     }
@@ -137,7 +138,7 @@ fn build_definitions() -> Vec<Value> {
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
             "action": { "type": "string", "enum": ["bear_status", "bear_mint", "bear_stake", "bear_unstake", "bear_claim", "btbb_wrap", "btbb_unwrap", "wrap", "unwrap", "flip_up", "flip_down"] },
-            "count": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Bears to mint, stake or unstake, or to price with bear_status. Stake defaults to all in the wallet; unstake to all staked." },
+            "count": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Bears to mint, stake or unstake, or to price with bear_status. Over 100 mints as two transactions (Ethereum's gas limit for one). Stake defaults to all in the wallet; unstake to all staked." },
             "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$", "description": "Whole units for wrap, unwrap and flip actions (BTB, BTBB, pool token, USDC or FLIP)." }
         }, "required": ["wallet", "action"] },
         "annotations": read,
@@ -300,14 +301,15 @@ fn build_definitions() -> Vec<Value> {
             "title": "Compare every way to earn on a token",
             "description": "Every place to earn on a token, side by side: lending (Aave V3 read from its contracts, Compound, Fluid, Euler, Spark, Moonwell, Venus), Morpho vaults (only vaults Morpho lists, with address and curator), Yearn vaults, Pendle fixed rates, Kamino and Jupiter Lend on Solana, savings, ETH staking, and BTB's liquidity pools. Ranked by base yield (paid in the token itself), with rewards shown apart, 1-day and 7-day rates, a stability flag, TVL, the contract to deposit into, and which tool builds the deposit. From BTB's own index, refreshed every 30 to 60 minutes.",
             "inputSchema": { "type": "object", "properties": {
-                "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"ETH\" (includes staking), \"WBTC\"." },
+                "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"ETH\" (includes staking), \"WBTC\", or \"all\" for every token." },
                 "chain": { "type": "string", "description": CHAIN_DESC },
                 "kinds": { "type": "array", "items": { "type": "string", "enum": ["lend", "vault", "savings", "stake", "lp", "fixed"] }, "description": "Only these kinds (fixed is Pendle fixed rates; vault includes Morpho and Yearn). Default all." },
                 "protocol": { "type": "string", "description": "Filter by protocol name (case-insensitive substring, e.g. \"Aave\", \"Morpho\", \"Compound\", \"Fluid\", \"Kamino\", \"Pendle\", \"Yearn\")." },
                 "sortBy": { "type": "string", "enum": ["apy", "totalApy", "tvl"], "description": "Sort order: \"apy\" (default, base APY), \"totalApy\" (base + rewards), or \"tvl\" (largest TVL first)." },
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Skip smaller markets. Default 1000000." },
                 "stableOnly": { "type": "boolean", "description": "Only markets whose rate has been steady (1 day vs 7 days, or now vs 30 days)." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." }
+                "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." },
+                "offset": { "type": "integer", "minimum": 0, "description": "Skip this many, to read the next page (matches is the total)." }
             }, "required": ["token"] },
             "annotations": read,
         }),
@@ -608,7 +610,7 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
         "merkl_incentives" => crate::merkl::incentives(args, ctx.http).await,
         "borrow_options" => crate::lend::borrow_options(args, ctx).await,
         "pendle_markets" => crate::pendle::pendle_markets(args, ctx.http).await,
-        "aero_allocate" => crate::aero::aero_allocate(args, ctx.http).await,
+        "aero_allocate" => crate::aero::aero_allocate(args, ctx.http).await.map(|mut v| { crate::aero::with_pools(&mut v, &ctx.snap.pools); v }),
         "token_price" => crate::prices::token_price(args),
         "price" => crate::worldprice::price(args, ctx.http).await,
         "price_list" => crate::worldprice::price_list(args),
@@ -806,6 +808,8 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
             Ok(crate::launchpads::build_launch_claim(ctx.http, &w).await)
         }
         "build_swap" => crate::builders::build_swap(args, ctx).await,
+        "build_sell_many" => crate::sellmany::build(args, ctx).await,
+        "sell_many_status" => crate::sellmany::status(args, ctx).await,
         "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
         "build_zap_liquidity" => crate::autotools::zap(args, ctx).await,
         "position_details" => crate::positions::manage::details(args, ctx).await,

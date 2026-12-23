@@ -1,95 +1,96 @@
-//! The Smart LPs page (`/smart-lps`): the LPs who stayed in range and beat just holding, best first, from the `smart_lps`
-//! tool. "Copy range" opens Add LP on that pool with the range's half width.
+//! The Smart LPs page (`/smart-lps`): the LPs who stayed in range and beat just holding, from the `smart_lps` tool, which
+//! also filters, sorts and pages. "Copy range" opens Add LP on that pool with the same low and high around today's price.
 
 use super::*;
 
-const STYLE: &str = r#"<style>
-.slc{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}.slc a{height:34px;display:inline-flex;align-items:center;padding:0 14px;border-radius:999px;border:1px solid var(--line2);color:var(--soft);font-weight:600;font-size:var(--t-sub)}.slc a.on{background:var(--card2);color:var(--text)}
-.slr{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}.slr:last-child{border-bottom:0}
-.slr .l{flex:1 1 240px;min-width:0}.slr .l b{font-size:var(--t-head)}.slr .l .m{color:var(--mute);font-size:var(--t-sub);margin-top:2px}.slr .r{text-align:right}.slr .r .v{font-size:var(--t-head);font-weight:600}.slr .r .k{color:var(--mute);font-size:var(--t-foot)}
-@media (max-width:640px){.slr{display:grid;grid-template-columns:minmax(0,1fr) auto}.slr .btn{grid-column:1/-1;height:44px}}
-</style>"#;
+const SORTS: [(&str, &str); 5] = [("best", "Best"), ("vsHold", "vs hold"), ("feeApr", "Fee APR"), ("value", "Size"), ("days", "Days")];
+const MINS: [(&str, &str); 4] = [("0", "Any size"), ("1000", "$1K+"), ("10000", "$10K+"), ("100000", "$100K+")];
+const PER_PAGE: usize = 50;
+
+const STYLE: &str = r#"<style>table.slp .warn{color:var(--amber)}table.slp td{white-space:nowrap}
+@media (max-width:820px){table.slp td[data-label=Now]{grid-column:3;grid-row:1;justify-self:end;align-self:start}table.slp td[data-label=Now]::before,table.slp td.hide{display:none!important}table.slp td:first-child{white-space:normal}table.slp td[data-label=Range]{grid-column:span 2}}</style>"#;
 
 fn signed(x: f64) -> String {
     format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))
 }
 
-/// The rows from the tool answer. Pure, so it is tested.
-fn render(r: &Value, chain: &str) -> String {
-    let lps = r["lps"].as_array().cloned().unwrap_or_default();
-    let mut chains: Vec<String> = Vec::new();
-    for l in &lps {
-        let c = s(l, "chain").to_string();
-        if !c.is_empty() && !chains.contains(&c) {
-            chains.push(c);
-        }
+/// One LP in the same shape as a pool.
+fn row(l: &Value) -> String {
+    let f = |k: &str| l[k].as_f64().unwrap_or(0.0);
+    let href = pool_href(s(l, "pool"));
+    let copy = if l["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add?low={}&amp;high={}">Copy range</a>"#, f("lowPct"), f("highPct")) } else { String::new() };
+    let short = |x: f64| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain((x * 10.0).round() / 10.0));
+    format!(
+        r#"<tr><td><div class="pc">{}<div><a href="{href}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}</div></div></div></td><td class="n {}">{}</td><td class="n">{}</td><td class="n">{} to {}</td><td class="n hide">{}</td><td class="n">{}</td><td class="n hide">{}</td><td>{}</td><td class="acts">{copy}</td></tr>"#,
+        pair_logos(l), esc(s(l, "pair")), mini(Some(&crate::logos::chain_logo_path(s(l, "chain")))), esc(s(l, "chain")), mini(l["dexLogo"].as_str()), esc(&shown_dex(s(l, "dex"))),
+        if f("netPct") >= 0.0 { "up" } else { "down" }, signed(f("netPct")), pct(&l["feeAprPct"]), short(f("lowPct")), short(f("highPct")),
+        l["inRangePct"].as_f64().map(|x| format!("{x:.0}%")).unwrap_or_else(|| "-".into()), usd_v(&l["valueUsd"]), f("days"),
+        if l["nowInRange"] == false { r#"<span class="warn">Out of range</span>"# } else { "In range" }
+    )
+}
+
+/// The panel with the rows and the page links. Pure, so it is tested.
+fn render(v: &Value, page: usize, link: impl Fn(usize) -> String) -> String {
+    let lps = v["lps"].as_array().cloned().unwrap_or_default();
+    let (count, from) = (v["matches"].as_u64().unwrap_or(lps.len() as u64) as usize, (page - 1) * PER_PAGE);
+    let rows = if lps.is_empty() { r#"<tr><td colspan="9" class="muted">No LPs match. Try fewer filters.</td></tr>"#.to_string() } else { lps.iter().map(row).collect() };
+    let span = if lps.is_empty() { String::new() } else { format!("{} to {}{}", from + 1, from + lps.len(), v["updatedAt"].as_str().map(|t| format!(" · updated {}", nice_time(t))).unwrap_or_default()) };
+    let mut h = format!(
+        r#"<section class="panel"><div class="ph"><h2>{count} smart LPs</h2><span class="muted" style="font-size:var(--t-foot)">{}</span></div><div class="scroll"><table class="pools slp"><thead><tr><th>Pool</th><th class="n">Beat holding</th><th class="n">Fee APR</th><th class="n">Range</th><th class="n hide">Time in range</th><th class="n">Size</th><th class="n hide">Days</th><th>Now</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#,
+        esc(&span)
+    );
+    let pages = count.div_ceil(PER_PAGE);
+    if pages > 1 {
+        let b = |p: usize, l: &str| format!(r#"<a class="btn" href="{}">{l}</a>"#, esc(&link(p)));
+        h.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { b(page - 1, "Previous") } else { String::new() }, if page < pages { b(page + 1, "Next") } else { String::new() }));
     }
-    let mut h = String::from(STYLE);
-    if chains.len() > 1 {
-        h.push_str(r#"<div class="slc">"#);
-        h.push_str(&format!(r#"<a class="{}" href="/smart-lps">All chains</a>"#, if chain.is_empty() { "on" } else { "" }));
-        for c in &chains {
-            h.push_str(&format!(r#"<a class="{}" href="/smart-lps?chain={}">{}</a>"#, if c.eq_ignore_ascii_case(chain) { "on" } else { "" }, urlenc(c), esc(c)));
-        }
-        h.push_str("</div>");
-    }
-    let shown: Vec<&Value> = lps.iter().filter(|l| chain.is_empty() || s(l, "chain").eq_ignore_ascii_case(chain)).take(60).collect();
-    if shown.is_empty() {
-        return h + &note("No smart LPs yet. The list fills in as the daily scan measures each pool.", false);
-    }
-    h.push_str(r#"<div class="rows" data-fold>"#);
-    for l in shown {
-        let net = l["netPct"].as_f64().unwrap_or(0.0);
-        let mut meta = format!("{} to {} · {}d", signed(l["lowPct"].as_f64().unwrap_or(0.0)), signed(l["highPct"].as_f64().unwrap_or(0.0)), l["days"].as_f64().unwrap_or(0.0));
-        if let Some(i) = l["inRangePct"].as_f64() {
-            meta.push_str(&format!(" · {}% in range", pct_plain(i)));
-        }
-        if l["nowInRange"] == false {
-            meta.push_str(" · out of range now");
-        }
-        let mut sub = format!("fees {}% APR", pct_plain(l["feeAprPct"].as_f64().unwrap_or(0.0)));
-        if let Some(v) = l["valueUsd"].as_f64() {
-            sub.push_str(&format!(" · {}", usd_v(&json!(v))));
-        }
-        sub.push_str(&format!(" · {}", s(l, "owner")));
-        let href = pool_href(s(l, "pool"));
-        let copy = if l["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add?range={}">Copy range</a>"#, l["halfWidthPct"].as_f64().unwrap_or(5.0).max(0.1)) } else { String::new() };
-        h.push_str(&format!(
-            r#"<div class="slr"><div class="l"><a href="{href}"><b>{}</b></a><div class="m">{} · {}</div><div class="m">{}</div><div class="m">{}</div></div><div class="r"><div class="v {}">{}</div><div class="k">vs hold</div></div>{copy}</div>"#,
-            esc(s(l, "pair")), esc(&shown_dex(s(l, "dex"))), esc(s(l, "chain")), esc(&meta), esc(&sub), if net >= 0.0 { "up" } else { "down" }, signed(net)
-        ));
-    }
-    h.push_str("</div>");
     h
 }
 
-/// `/smart-lps`: the shell answers at once; the list fills in.
-pub async fn smart_lps(Query(qm): Q) -> Response {
-    let mut pg = Page::new("Smart LPs", "smart-lps", None);
-    pg.tools.push("smart_lps");
-    pg.extra_js = Some(super::swap_page::FILL_JS);
-    let body = format!(r#"<h1 class="sr">Smart LPs</h1>{}"#, super::swap_page::pending(&format!("/smart-lps/data?chain={}", urlenc(q(&qm, "chain")))));
-    ok(pg.render(&body), "no-store")
+/// The choices of a menu from the tool's own counts.
+fn menu(v: &Value, all: &str, shown: impl Fn(&str) -> String) -> Vec<(String, String)> {
+    std::iter::once((String::new(), all.to_string())).chain(v.as_array().into_iter().flatten().map(|x| (s(x, "name").to_string(), format!("{} ({})", shown(s(x, "name")), x["count"])))).collect()
 }
 
-/// `/smart-lps/data`: the list as a fragment (cached 5 min in RAM).
-pub async fn data(State(app): State<App>, Query(qm): Q) -> Response {
-    static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, Value)>>> =
-        std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
-    let chain = q(&qm, "chain").to_string();
-    if let Some(v) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 300).map(|(_, v)| v.clone())) {
-        return super::swap_page::fragment(render(&v, &chain));
-    }
-    let r = api(&app, "smart_lps", args(&[("limit", json!(100))])).await;
-    super::swap_page::fragment(match r {
-        Ok(v) => {
-            if let Ok(mut g) = CACHE.write() {
-                *g = Some((std::time::Instant::now(), v.clone()));
-            }
-            render(&v, &chain)
+/// `/smart-lps`
+pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
+    let mut pg = Page::new("Smart LPs", "smart-lps", None);
+    pg.tools.push("smart_lps");
+    let (chain, dex, now) = (q(&qm, "chain"), q(&qm, "dex"), q(&qm, "now") == "1");
+    let sort = SORTS.iter().map(|x| x.0).find(|x| *x == q(&qm, "sort")).unwrap_or("best");
+    let min = MINS.iter().map(|x| x.0).find(|x| *x == q(&qm, "min")).unwrap_or("0");
+    let page: usize = q(&qm, "page").parse().unwrap_or(1).clamp(1, 1000);
+    let mut a = args(&[("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("sortBy", json!(sort)), ("minValueUsd", json!(min.parse::<f64>().unwrap_or(0.0))), ("inRangeNow", json!(now))]);
+    for (k, v) in [("chain", chain), ("dex", dex)] {
+        if !v.is_empty() {
+            a.insert(k.into(), json!(v));
         }
-        Err(e) => note(&e, true),
-    })
+    }
+    let r = api(&app, "smart_lps", a).await;
+    let none = Value::Null;
+    let v = r.as_ref().unwrap_or(&none);
+    let (chains, dexes) = (menu(&v["chains"], "All chains", |x| x.to_string()), menu(&v["dexes"], "All DEXes", shown_dex));
+    let logos: Vec<String> = chains.iter().map(|c| if c.0.is_empty() { String::new() } else { crate::logos::chain_logo_path(&c.0) }).collect();
+    let own = |l: &[(&str, &str)]| -> Vec<(String, String)> { l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
+    let (sorts, mins) = (own(&SORTS), own(&MINS));
+    let pick = |name, title, cur, none, opts, logos| ui::Pick { name, title, cur, none, opts, logos };
+    let bar = ui::Bar {
+        action: "/smart-lps",
+        filters: vec![pick("chain", "Chain", chain, "", &chains, &logos), pick("dex", "DEX", dex, "", &dexes, &[]), pick("min", "Size", min, "0", &mins, &[])],
+        toggles: vec![("now", "In range now", now)],
+        settings: vec![pick("sort", "Sort", sort, "best", &sorts, &[])],
+        ..Default::default()
+    }
+    .html();
+    let link = |p: usize| format!("/smart-lps?{}", qs(&[("chain", chain.into()), ("dex", dex.into()), ("min", min.into()), ("now", if now { "1".into() } else { String::new() }), ("sort", sort.into()), ("page", p.to_string())]));
+    let list = match &r {
+        Ok(v) => render(v, page, link),
+        Err(e) => note(e, true),
+    };
+    let body = format!(
+        r#"{STYLE}<section class="bar"><h1 class="sr">Smart LPs</h1>{bar}</section>{list}<p class="muted" style="font-size:var(--t-foot)">Liquidity providers who stayed in range and made more than just holding both tokens, measured daily. "Copy range" opens Add LP with the same low and high around today's price. Past results can change.</p>"#
+    );
+    ok(pg.render(&body), if r.is_ok() { "public, max-age=60" } else { "no-store" })
 }
 
 #[cfg(test)]
@@ -97,17 +98,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn draws_the_list_and_filters_by_chain() {
-        let r = json!({ "lps": [
-            { "pool": "base:0xabc", "pair": "WETH-USDC", "dex": "Uniswap V3", "chain": "Base", "netPct": 3.2, "feeAprPct": 40.0, "lowPct": -5.0, "highPct": 6.0, "days": 12.0, "inRangePct": 91.0, "nowInRange": true, "valueUsd": 5200.0, "owner": "0x1234...abcd", "halfWidthPct": 5.5, "canAddOnBtb": true },
-            { "pool": "ethereum:0xdef", "pair": "WBTC-WETH", "dex": "Uniswap V3", "chain": "Ethereum", "netPct": -1.0, "feeAprPct": 8.0, "lowPct": -2.0, "highPct": 2.0, "days": 30.0, "nowInRange": false, "owner": "0x9999...0000", "canAddOnBtb": false },
+    fn draws_the_list_like_pools() {
+        let r = json!({ "matches": 60, "updatedAt": "2026-12-23T04:00:00Z", "lps": [
+            { "pool": "base:0xabc", "pair": "WETH-USDC", "dex": "PancakeSwap", "chain": "Base", "netPct": 3.2, "feeAprPct": 40.0, "lowPct": -5.04, "highPct": 6.0, "days": 12, "inRangePct": 91.0, "nowInRange": true, "valueUsd": 5200.0, "halfWidthPct": 5.5, "canAddOnBtb": true },
+            { "pool": "ethereum:0xdef", "pair": "WBTC-WETH", "dex": "Uniswap V3", "chain": "Ethereum", "netPct": -1.0, "feeAprPct": 8.0, "lowPct": -2.0, "highPct": 2.0, "days": 30, "nowInRange": false, "canAddOnBtb": false },
         ] });
-        let all = render(&r, "");
-        for want in ["WETH-USDC", "-5% to +6%", "91% in range", "Copy range", "range=5.5", "WBTC-WETH", "out of range now", "All chains"] {
-            assert!(all.contains(want), "missing {want}");
+        let h = render(&r, 1, |p| format!("/smart-lps?page={p}"));
+        for want in ["60 smart LPs", "WETH-USDC", "+3.2%", "-5% to +6%", "91%", "/add?low=-5.04&amp;high=6", "Pancake", "Out of range", "Page 1 of 2", "page=2"] {
+            assert!(h.contains(want), "missing {want}: {h}");
         }
-        let eth = render(&r, "Ethereum");
-        assert!(eth.contains("WBTC-WETH") && !eth.contains("WETH-USDC"));
-        assert!(render(&json!({ "lps": [] }), "").contains("No smart LPs yet"));
+        assert_eq!(h.matches("Copy range").count(), 1);
+        assert!(render(&json!({ "lps": [] }), 1, |_| String::new()).contains("No LPs match"));
+        assert_eq!(menu(&json!([{ "name": "Base", "count": 3 }]), "All chains", |x| x.into())[1].1, "Base (3)");
     }
 }

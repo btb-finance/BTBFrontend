@@ -33,11 +33,11 @@ mod nav;
 mod watch_page;
 mod pairs_page;
 mod lp_manage;
+mod sell_page;
 mod earn_page;
 mod allocate_page;
 mod widgets_page;
 mod scan_page;
-mod overview_page;
 mod smartlps_page;
 mod dev_page;
 mod seo_pages;
@@ -151,10 +151,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/share", get(ask::share_state).post(ask::share))
         .route("/ask/s/{id}", get(ask::shared_page))
         .route("/ask/s/{id}/data", get(ask::shared_data))
-        .route("/overview", get(overview_page::overview))
-        .route("/overview/data", get(overview_page::data))
+        .route("/overview", get(|| async { redirect_perm("/") }))
         .route("/smart-lps", get(smartlps_page::smart_lps))
-        .route("/smart-lps/data", get(smartlps_page::data))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/scan/find", get(scan_page::find))
@@ -167,12 +165,19 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn", get(earn_page::earn))
         .route("/earn/data", get(earn_page::data))
         .route("/earn/build", get(earn_page::build))
+        .route("/earn/deposit", get(earn_page::deposit))
+        .route("/earn/withdraw", get(earn_page::withdraw))
         .route("/earn/{asset}", get(earn_page::earn_asset))
         .route("/simulate", get(sim_nft_page::simulate_page))
         .route("/nft", get(bears_page::page))
         .route("/nft/data", get(bears_page::data))
         .route("/nft/build", get(bears_page::build))
         .route("/stake", get(|| async { redirect_perm("/earn") }))
+        .route("/sell", get(sell_page::page))
+        .route("/sell/list", get(sell_page::list))
+        .route("/sell/plan", get(sell_page::plan))
+        .route("/sell/build", get(sell_page::build))
+        .route("/sell/status", get(sell_page::status))
         .route("/lp/view", get(lp_manage::view))
         .route("/lp/build", get(lp_manage::build))
         .route("/lp/{chain}/{id}", get(lp_manage::page))
@@ -210,7 +215,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/agents/playground", get(|| async { redirect_perm("/try") }))
         .route("/vs/{slug}", get(seo_pages::vs_slug_page))
         .route("/bridge", get(|| async { redirect_perm("/swap/bridge") }))
-        .route("/home", get(|| async { redirect_perm("/overview") }))
+        .route("/home", get(|| async { redirect_perm("/") }))
         // Old app tabs: Mine replaced the dashboard, Pools the discover list, Ask the agent, Allocate the vote tab.
         .route("/dashboard", get(|| async { redirect_perm("/mine") }))
         .route("/discover", get(|| async { redirect_perm("/pools") }))
@@ -1109,12 +1114,14 @@ footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!
 /* Add LP opens on top of the page: a panel from the right with a dimmed page behind it. */
 .drw{position:fixed;inset:0;z-index:95}.drw[hidden]{display:none}
 .drb{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:drfade .2s ease both}
-.drp{position:absolute;top:12px;right:12px;bottom:12px;width:min(760px,calc(100vw - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:22px;box-shadow:var(--lift);overflow:hidden;animation:drin .26s cubic-bezier(.2,.8,.2,1) both}
+.drp{position:absolute;top:12px;right:12px;bottom:12px;width:min(480px,calc(100vw - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:22px;box-shadow:var(--lift);overflow:hidden;animation:drin .26s cubic-bezier(.2,.8,.2,1) both}
 .drp iframe{display:block;width:100%;height:100%;border:0;background:var(--bg)}
-.drx{position:absolute;top:14px;right:14px;z-index:2;width:40px;height:40px;border-radius:50%;border:0;background:var(--card2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}.drx:hover{background:var(--line2)}
+.drx{position:absolute;top:17px;right:14px;z-index:2;width:32px;height:32px;padding:0;min-height:0;border-radius:50%;border:0;background:var(--card2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}.drx:hover{background:var(--line2)}
 @keyframes drin{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}@keyframes drfade{from{opacity:0}to{opacity:1}}
-@media (max-width:640px){.drp{inset:0;width:100%;border-radius:0;border:0}}
-html.embed header,html.embed nav.tabbar,html.embed footer{display:none!important}html.embed .shell{padding-left:0!important;min-height:0}html.embed body{padding-bottom:0!important}html.embed main{padding-top:24px;padding-bottom:24px;max-width:none}
+.drg{display:none}
+@media (max-width:760px){.drp{inset:max(44px,env(safe-area-inset-top)) 0 0;width:100%;border-radius:22px 22px 0 0;border-width:1px 0 0;animation-name:drup;display:flex;flex-direction:column}.drp iframe{flex:1;min-height:0;height:auto}.drg{display:block;flex:none;height:28px;touch-action:none;cursor:grab}.drg::after{content:"";display:block;width:40px;height:5px;border-radius:3px;background:var(--line2);margin:0 auto;position:relative;top:10px}.drx{top:36px}html.embed main{padding-top:6px}}
+@keyframes drup{from{transform:translateY(100%)}to{transform:none}}
+html.embed .noembed{display:none!important}html.embed h1.emh{position:static!important;width:auto;height:auto;margin:0 0 20px;clip:auto;clip-path:none;overflow:visible;white-space:normal;font-size:var(--t-title2)}html.embed header,html.embed nav.tabbar,html.embed footer{display:none!important}html.embed .shell{padding-left:0!important;min-height:0}html.embed body{padding-bottom:0!important}html.embed main{padding-top:16px;padding-bottom:16px;max-width:none}
 @media (max-width:640px){header{flex-wrap:nowrap!important;min-height:44px!important;height:44px!important;gap:6px!important;padding:4px 10px!important}header a{min-height:0!important}header .hlogo{width:28px!important;height:28px!important;margin-right:2px!important}header .sp{flex:1 1 0!important;min-width:0}header .hbar{height:32px!important}header .hbar .hb{min-width:28px!important;width:28px!important;height:28px!important;min-height:28px!important;padding:0!important}header .nw{height:32px!important;min-height:32px!important;padding:0 10px!important;font-size:var(--t-sub)!important;gap:0!important}header .nw::before{display:none!important}header .wal{height:32px!important;min-height:32px!important;padding:2px!important;gap:0!important}header .wal svg{display:none}header .wal .av{width:26px!important;height:26px!important;font-size:var(--t-foot)!important}header .wal.off{padding:0 11px!important;font-size:var(--t-foot)!important}}
 /* Sidebar: brand row with the collapse button, collapsible groups with chevrons, a profile card at the bottom. */
 @media (min-width:1001px){
@@ -1249,11 +1256,13 @@ const SPEC_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"urls"
 
 const SITE_JS: &str = r#"window.__ng=()=>{let st={};try{st=JSON.parse(localStorage.getItem('btb-ng')||'{}')}catch(_){}document.querySelectorAll('header nav .ng[data-g]').forEach(g=>g.classList.toggle('shut',st[g.dataset.g]===undefined?innerHeight<1100&&/^(Advanced|Developers)$/.test(g.dataset.g)&&!g.querySelector('a.on'):!!st[g.dataset.g]))};window.__ng();
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('header nav .nt');if(!t)return;const g=t.parentElement;g.classList.toggle('shut');let st={};try{st=JSON.parse(localStorage.getItem('btb-ng')||'{}')}catch(_){}st[g.dataset.g]=g.classList.contains('shut');try{localStorage.setItem('btb-ng',JSON.stringify(st))}catch(_){}});
-document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#nprof')){const w=document.getElementById('walletbtn');if(w)w.click()}});(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||window.top!==window)return;const close=()=>{w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow=''};
-document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}if(u.origin!==location.origin||!/^\/pools\/[^\/]+\/[^\/]+\/add\/?$/.test(u.pathname))return;e.preventDefault();e.stopPropagation();u.searchParams.set('embed','1');f.src=u.pathname+u.search+u.hash;w.hidden=false;document.documentElement.style.overflow='hidden'},true);
-document.getElementById('drx').addEventListener('click',close);document.getElementById('drb').addEventListener('click',close);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)close()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
+document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#nprof')){const w=document.getElementById('walletbtn');if(w)w.click()}});if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw)|sell|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else window.parent.location.href=u.href},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw)|sell|lp\/[a-z0-9]+\/\d+)\/?$/;let home='';const close=()=>{if(home){const h=home;home='';w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';window.__go?window.__go(h):location.href=h;return}w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';if(window.__drDirty){window.__drDirty=0;if(window.__pfPoll&&document.getElementById('pf'))window.__pfPoll()}};window.__drClose=close;const open=(u,sim)=>{u.searchParams.set('embed','1');f.src=u.pathname+u.search+(sim?'':u.hash);w.hidden=false;document.documentElement.style.overflow='hidden'};
+document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}const sim=u.hash==='#sim'&&/^\/pools\/[^\/]+\/[^\/]+\/?$/.test(u.pathname);if(sim&&u.pathname===location.pathname)return;if(u.origin!==location.origin||!sim&&!PANEL.test(u.pathname))return;e.preventDefault();e.stopPropagation();open(u,sim)},true);
+/* A panel page opened by its own address (a shared link, a reload) is the same sheet on a phone; closing it goes to its list. */
+if(PANEL.test(location.pathname)&&matchMedia('(max-width:760px)').matches){home=location.pathname.startsWith('/pools')?'/pools':location.pathname.startsWith('/earn')?'/earn':'/portfolio';open(new URL(location.href))}
+(()=>{const g=document.getElementById('drg'),b=w.querySelector('.drp');let y=null;g.addEventListener('pointerdown',e=>{y=e.clientY;b.style.animation='none';b.style.transition='none';try{g.setPointerCapture(e.pointerId)}catch(_){}});g.addEventListener('pointermove',e=>{if(y!==null)b.style.transform='translateY('+Math.max(0,e.clientY-y)+'px)'});const up=e=>{if(y===null)return;const d=e.clientY-y;y=null;b.style.transition='transform .2s';if(d>90){b.style.transform='translateY(100%)';setTimeout(()=>{close();b.style.cssText=''},200)}else b.style.transform=''};g.addEventListener('pointerup',up);g.addEventListener('pointercancel',up)})();document.getElementById('drx').addEventListener('click',close);document.getElementById('drb').addEventListener('click',close);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)close()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
 (()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn'),E=document.getElementById('hsesc');if(!i||!r||!P||!B)return;
-const KEYS={'/portfolio':'H','/overview':'O','/pools':'P','/earn':'E','/funding':'F','/tokenized-stocks/venues':'S','/scanners':'C','/intel':'I','/swap':'X','/swap/bridge':'B','/ask':'A','/docs':'D'};
+const KEYS={'/portfolio':'H','/pools':'P','/earn':'E','/funding':'F','/tokenized-stocks/venues':'S','/scanners':'C','/intel':'I','/swap':'X','/swap/bridge':'B','/ask':'A','/docs':'D'};
 const GOTO=[...document.querySelectorAll('header nav .ng>a')].map(a=>({l:a.textContent.trim(),d:a.title,u:a.getAttribute('href'),s:a.querySelector('svg').innerHTML}));
 {const n=GOTO.findIndex(g=>g.u==='/swap');if(n>=0)GOTO.splice(n+1,0,{l:'Bridge',d:'Move tokens to another chain',u:'/swap/bridge',s:GOTO[n].s})}
 GOTO.forEach(g=>g.k=KEYS[g.u]?['G',KEYS[g.u]]:[]);
@@ -1279,7 +1288,7 @@ async function pull(u){const k=key(u);const r=await fetch(u.href,{credentials:'s
 async function load(u,force){const k=key(u),c=cache.get(k),age=c?Date.now()-c.at:0;if(c&&!force&&age<MAXAGE){if(age>TTL&&!c.busy){c.busy=1;pull(u).catch(()=>{c.busy=0})}return c}return pull(u)}
 function run(code){const s=document.createElement('script');s.textContent=code;document.body.appendChild(s);s.remove()}
 function swap(e){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;{const bm=d.querySelector('meta[name=btb-build]'),cm=document.querySelector('meta[name=btb-build]');if(bm&&cm&&bm.content!==cm.content)throw 0}document.title=d.title;for(const sel of ['header nav','header .hd','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.innerHTML=m.innerHTML;cur.querySelectorAll('script:not([type])').forEach(o=>run(o.textContent));window.__label&&window.__label();window.__ng&&window.__ng();window.__np&&window.__np();window.__uiInit&&window.__uiInit();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0)}
-async function go(u,push){document.documentElement.classList.add('nav');try{const e=await load(u,false);swap(e);if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash)}catch(_){location.href=u.href;return}document.documentElement.classList.remove('nav')}
+async function go(u,push){document.documentElement.classList.add('nav');try{const e=await load(u,false);swap(e);if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash);const at=u.hash&&document.getElementById(u.hash.slice(1));if(at)at.scrollIntoView()}catch(_){location.href=u.href;return}document.documentElement.classList.remove('nav')}
 const pre=a=>{try{const u=new URL(a.href,location.href);if(!skip(u)&&!cache.has(key(u)))load(u).catch(()=>{})}catch(_){}};
 addEventListener('click',ev=>{if(ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;const a=ev.target.closest&&ev.target.closest('a[href]');if(!a||a.target||a.hasAttribute('download'))return;const u=new URL(a.href,location.href);if(skip(u)||(u.pathname===location.pathname&&u.search===location.search&&u.hash))return;ev.preventDefault();go(u,true)});
 addEventListener('submit',ev=>{const f=ev.target;if(ev.defaultPrevented||(f.method||'get').toLowerCase()!=='get')return;const u=new URL(f.getAttribute('action')||location.pathname,location.href);if(skip(u))return;const q=new URLSearchParams(new FormData(f));q.forEach((v,k)=>{if(v==='')q.delete(k)});u.search=q.toString();ev.preventDefault();go(u,true)});
@@ -1384,7 +1393,6 @@ struct Page<'a> {
 /// The icon shown beside a menu item in the desktop sidebar.
 fn nav_svg(id: &str) -> String {
     let d = match id {
-        "overview" => r#"<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/>"#,
         "portfolio" => r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#,
         "pools" => r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#,
         "swap" => r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#,
@@ -1463,7 +1471,6 @@ impl<'a> Page<'a> {
             "intel" => Some("/intel"),
             "smart-lps" => Some("/smart-lps"),
             "mine" => Some("/mine"),
-            "overview" => Some("/overview"),
             "earn" => Some("/earn"),
             "portfolio" => Some("/portfolio"),
             "widgets" => Some("/widgets"),
@@ -1484,7 +1491,7 @@ impl<'a> Page<'a> {
         };
         let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance","email":"hello@btb.finance","sameAs":["https://x.com/BTB_Finance","https://discord.gg/bqFEPA56Tc","https://github.com/btb-finance"]}}</script>"#;
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json">{ld_json}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages, actions, tokens..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Esc</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Add liquidity"><button type="button" class="drx" id="drx" aria-label="Close"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Add liquidity"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json">{ld_json}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages, actions, tokens..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Esc</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Panel"><div class="drg" id="drg"></div><button type="button" class="drx" id="drx" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Panel"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
             esc(self.title),
             esc(desc),
             esc(self.title),
@@ -1511,6 +1518,9 @@ pub(crate) fn home_of(path: &str) -> String {
         _ => format!("https://mcp.btb.finance{path}"),
     }
 }
+
+/// Who may show the sign page in a frame: this site and the Safe app.
+const SIGN_FRAMES: &str = "frame-ancestors 'self' https://app.safe.global";
 
 fn ok(body: String, cache: &'static str) -> Response {
     (
@@ -1879,7 +1889,11 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     if !done && !failed && st.iter().any(|x| x["status"] == "pending") {
         pg.refresh = Some(6);
     }
-    ok(pg.render(&body), "no-store")
+    let mut r = ok(pg.render(&body), "no-store");
+    // "Open in Safe" shows this page in a frame at app.safe.global: that site may, no other.
+    r.headers_mut().remove("x-frame-options");
+    r.headers_mut().insert("content-security-policy", axum::http::HeaderValue::from_static(SIGN_FRAMES));
+    r
 }
 
 // ---- docs: built from the API's own catalog (GET /api/v1) and MCP tools/list ----
@@ -2842,7 +2856,8 @@ fn brief_args(v: &Value) -> String {
 
 // ---- app pages: pools, DEXes, RWA. Every filter, sort, page and number comes from an API tool. ----
 
-const PER_PAGE: usize = 50;
+/// Rows on a page of pools, asked from the tool in two halves (it answers 50 at most).
+const PER_PAGE: usize = 100;
 
 /// A short percent for chart labels: 1004%, 98.5%, 0.42%.
 fn pct_short(x: f64) -> String {
@@ -2920,7 +2935,7 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
             format!(r#"<td>{} <span class="muted">{}</span></td>"#, esc(s(r, "symbol")), esc(&[s(r, "type"), r["issuer"].as_str().unwrap_or("")].iter().filter(|x| !x.is_empty()).cloned().collect::<Vec<_>>().join(" · ")))
         } else { String::new() };
         let href = pool_href(s(p, "key"));
-        let acts = if p["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}/add#sim">Simulate</a>"#) } else { String::new() };
+        let acts = if p["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}#sim">Simulate</a>"#) } else { String::new() };
         let conf = match s(p, "aprConfidence") { "low" => r#" <span class="muted" title="Few days measured">*</span>"#, _ => "" };
         format!(
             r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
@@ -2977,14 +2992,17 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
         }
     }
     let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
-    let mut a = args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
+    let mut a = args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE / 2)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
     for (k, v) in [("chain", &chain), ("dex", &dex), ("query", &query), ("maxRisk", &risk)] {
         if !v.is_empty() { a.insert(k.into(), json!(v)); }
     }
     if stable { a.insert("stableOnly".into(), json!(true)); }
     if rwa { a.insert("rwaOnly".into(), json!(true)); }
-    let (list, chains, dexes) = futures::join!(
+    let mut rest = a.clone();
+    rest.insert("offset".into(), json!((page - 1) * PER_PAGE + PER_PAGE / 2));
+    let (list, rest, chains, dexes) = futures::join!(
         api(&app, "top_pools", a),
+        api_uncounted(&app, "top_pools", rest),
         api_uncounted(&app, "chain_summary", Map::new()),
         api_uncounted(&app, "dex_summary", args(&[("minTvlUsd", json!(100_000))])),
     );
@@ -3016,7 +3034,10 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
         Err(e) => body.push_str(&note(&e, true)),
         Ok(v) => {
             let total = v["total"].as_u64().unwrap_or(0) as usize;
-            let pools = v["pools"].as_array().cloned().unwrap_or_default();
+            let mut pools = v["pools"].as_array().cloned().unwrap_or_default();
+            if let Ok(r) = &rest {
+                pools.extend(r["pools"].as_array().cloned().unwrap_or_default());
+            }
             let from = (page - 1) * PER_PAGE;
             body.push_str(&format!(
                 r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:var(--t-foot)">{} to {} · updated {}</span></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th>{}<th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#,
@@ -3100,8 +3121,8 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let ask_q = format!("Is {pair} on {dex_s} ({chain_s}) a good pool for $1,000?");
     let add = if link.as_ref().ok().map(|l| l["canAddOnBtb"] == true).unwrap_or(false) { format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id)) } else { link.as_ref().ok().and_then(|l| l["link"].as_str().map(String::from)).unwrap_or_else(|| s(&d, "link").to_string()) };
     let mut body = format!(
-        r#"<section class="bar"><a class="muted" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn" href="/ask?q={}">Ask AI about this pool</a><a class="btn" href="/try?tool=pool_details&amp;args={}">API JSON</a></div></section>
-<div class="strip"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">score {}</div></div></div>"#,
+        r#"<section class="bar"><a class="muted noembed" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn noembed" href="/ask?q={}">Ask AI about this pool</a><a class="btn noembed" href="/try?tool=pool_details&amp;args={}">API JSON</a></div></section>
+<div class="strip noembed"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">score {}</div></div></div>"#,
         esc(&heading), risk_badge(risk_s), esc(&dex_s), esc(&fee_s), esc(&short(s(&d, "poolAddressOrId"))),
         esc(&add), esc(&urlenc(&ask_q)), esc(&urlenc(&json!({ "pool": key }).to_string())),
         apr_s, esc(s(&d, "aprKind")), tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
@@ -3122,7 +3143,7 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
         let href = format!("/scan?token={}&chain={}", urlenc(addr), urlenc(&chain));
         format!(r#"<tr><td><a href="{href}"><b>{}</b><div class="mono muted" style="font-size:var(--t-cap);white-space:normal;overflow-wrap:anywhere">{}</div></a></td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(addr), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| s(&t["safety"], "note").to_string())))
     }).collect();
-    body.push_str(&format!(r#"<div class="cols2"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:16px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
+    body.push_str(&format!(r#"<div class="cols2 noembed"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:16px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
         d["aprNote"].as_str().map(|n| format!(r#"<div class="pad">{}</div>"#, note(n, true))).unwrap_or_default(),
         if reasons.is_empty() { "<li>No deductions.</li>".into() } else { reasons }));
     // Range simulation from lp_range_sim.
@@ -3134,15 +3155,14 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
         )).collect();
         let items: Vec<(String, f64, String)> = sv["ranges"].as_array().into_iter().flatten().filter_map(|r| r["feeAprPct"].as_f64().map(|x| (s(r, "range").to_string(), x, pct_short(x)))).collect();
         let t = ui::bars("Fee APR by range width", &items);
-        if !t.is_empty() {
-            body.push_str(&t);
-        }
+        let keep = if q(&qm, "embed") == "1" { r#"<input type="hidden" name="embed" value="1">"# } else { "" };
         body.push_str(&format!(
-            r#"<section class="panel"><div class="ph"><h2>Which range? {} for {} days</h2><form action="" method="get" class="row"><input name="amount" aria-label="Simulation amount in USD" value="{amt}" style="width:110px" inputmode="decimal"><button>Simulate</button></form></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">Time in range</th><th class="n">Fees</th><th class="n">Rebalances</th><th class="n">Loss at a typical move</th><th class="n">Net vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:var(--t-foot)">Volatility {}% a day ({}). APR anchored on {}.</div></section>"#,
+            r#"<section class="panel" id="sim" style="scroll-margin-top:72px"><div class="ph"><h2>Which range? {} for {} days</h2><form action="" method="get" class="row">{keep}<input name="amount" aria-label="Simulation amount in USD" value="{amt}" style="width:110px" inputmode="decimal"><button>Simulate</button></form></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">Fee APR</th><th class="n">Time in range</th><th class="n">Fees</th><th class="n">Rebalances</th><th class="n">Loss at a typical move</th><th class="n">Net vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:var(--t-foot)">Volatility {}% a day ({}). APR anchored on {}.</div></section>"#,
             usd(amt), sv["days"], sv["dailyVolatilityPct"], esc(s(sv, "volatilitySource")), esc(s(sv, "aprAnchor"))
         ));
+        body.push_str(&t);
     }
-    body.push_str(&format!(r#"<div class="note">Ask your AI: <span class="mono">"Is {} on {} a good place for $1,000?"</span> It reads the same data.</div>"#, esc(s(&d, "pair")), esc(s(&d, "chain"))));
+    body.push_str(&format!(r#"<div class="note noembed">Ask your AI: <span class="mono">"Is {} on {} a good place for $1,000?"</span> It reads the same data.</div>"#, esc(s(&d, "pair")), esc(s(&d, "chain"))));
     ok(pg.render(&body), "public, max-age=60")
 }
 

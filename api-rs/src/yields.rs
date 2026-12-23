@@ -9,7 +9,7 @@ const ETH_STAKED: &[&str] = &["steth", "wsteth", "weeth", "eeth", "reth", "cbeth
 
 fn same_token(symbol: &str, want: &str) -> bool {
     let s = symbol.to_lowercase();
-    s == want || (want == "eth" && (s == "weth" || s == "eth")) || (want == "weth" && s == "eth") || (want == "btc" && (s == "wbtc" || s == "cbbtc" || s == "tbtc"))
+    s == want || want == "all" || (want == "eth" && (s == "weth" || s == "eth")) || (want == "weth" && s == "eth") || (want == "btc" && (s == "wbtc" || s == "cbbtc" || s == "tbtc"))
 }
 
 /// Whether a rate has been steady: 1 day against 7 days, or now against the 30-day average.
@@ -30,6 +30,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let min_tvl = opt_num(a, "minTvlUsd")?.unwrap_or(1_000_000.0);
     let stable_only = opt_bool(a, "stableOnly")?.unwrap_or(false);
     let n = limit(a, 50.0, 15)?;
+    let skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
     let kinds: Option<Vec<String>> = a.get("kinds").and_then(|k| k.as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect());
     let want_kind = |k: &str| kinds.as_ref().is_none_or(|ks| ks.iter().any(|x| x == k));
     let by_address = token.starts_with("0x") && token.len() == 42;
@@ -67,7 +68,9 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let need_pendle = !by_address && want_kind("fixed");
     let mut pa = Map::new();
     if need_pendle {
-        pa.insert("token".into(), json!(token));
+        if token != "all" {
+            pa.insert("token".into(), json!(token));
+        }
         if let Some(c) = &chain {
             pa.insert("chain".into(), json!(c));
         }
@@ -204,7 +207,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             let slug = crate::pools::chain_key(m["chain"].as_str().unwrap_or(""));
             rows.push((fixed, json!({
                 "kind": "fixed", "protocol": "Pendle", "name": format!("{} fixed until {}", m["name"].as_str().unwrap_or(""), m["maturity"].as_str().unwrap_or("")), "chain": m["chain"],
-                "token": token.to_uppercase(), "baseApyPct": num(round2(fixed)), "rewardApyPct": 0, "totalApyPct": num(round2(fixed)),
+                "token": if token == "all" { m["name"].clone() } else { json!(token.to_uppercase()) }, "baseApyPct": num(round2(fixed)), "rewardApyPct": 0, "totalApyPct": num(round2(fixed)),
                 "steady": true, "tvlUsd": m["liquidityUsd"], "maturity": m["maturity"],
                 "url": format!("https://app.pendle.finance/trade/markets/{}/swap?chain={}", m["market"].as_str().unwrap_or(""), slug),
                 "howToDeposit": "On Pendle's own app; the rate is fixed if held to maturity.", "source": "Pendle",
@@ -267,7 +270,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     };
     rows.sort_by(|x, y| sort_key(y.0, &y.1).partial_cmp(&sort_key(x.0, &x.1)).unwrap_or(std::cmp::Ordering::Equal));
     let total = rows.len();
-    let markets: Vec<Value> = rows.into_iter().take(n).map(|(_, v)| v).collect();
+    let markets: Vec<Value> = rows.into_iter().skip(skip).take(n).map(|(_, v)| v).collect();
     let indexed = ctx.index.markets.read().await.len();
     Ok(json!({
         "token": token, "matches": total, "markets": markets,

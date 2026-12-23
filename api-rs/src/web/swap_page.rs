@@ -46,16 +46,22 @@ pub(super) const STYLE: &str = r#"<style>
 
 /// Sends a built plan's steps to the person's own wallet: one batched confirmation (EIP-5792) when the wallet can, otherwise
 /// each step in turn. Shared by Swap and the pool Add liquidity panel. Throws on any failure; code 4001 is a cancel.
-pub(super) const RUN_JS: &str = r##"if(!window.btbRun)window.btbRun=async function(P,ui){
+pub(super) const RUN_JS: &str = r##"/* Can this wallet send several steps in one confirmation? No answer in 3 seconds counts as no. */
+if(!window.btbCan)window.btbCan=async function(chain){var eth=window.ethereum;if(!eth)return false;var cid='0x'+Number(chain).toString(16);
+try{var a=(await eth.request({method:'eth_accounts'}))[0];if(!a)return false;
+var caps=await Promise.race([eth.request({method:'wallet_getCapabilities',params:[a]}),new Promise(function(r){setTimeout(function(){r(null)},3000)})]);
+var c=caps&&(caps[cid]||caps[parseInt(cid,16)]||caps['0x0']);return !!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){return false}};
+if(!window.btbRun)window.btbRun=async function(P,ui){
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})};
 var short=function(v){return v.slice(0,6)+'...'+v.slice(-4)};
 var post=function(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})};
 var eth=window.ethereum;if(!eth)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
 var a=(await eth.request({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
 var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){ui.go('Switch network in wallet',true);await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
-var fresh=async function(st){if(!st.swap)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
+/* The route was just built for this press: only one that has waited (a slow approval) is fetched again. */
+var born=Date.now(),fresh=async function(st){if(!st.swap||Date.now()-born<45000)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
 var batched=false;
-if(P.steps.length>1){var can=false;try{var caps=await eth.request({method:'wallet_getCapabilities',params:[a]});var c=caps&&(caps[cid]||caps[parseInt(cid,16)]);can=!!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){can=false}
+if(P.steps.length>1&&!P.oneByOne){var can=await window.btbCan(P.chainId);
  if(can){try{var calls=[];for(var j=0;j<P.steps.length;j++){var sj=await fresh(P.steps[j]);calls.push({to:sj.to,data:sj.data||'0x',value:hx(sj.value)})}
   ui.go('Confirm in wallet',true);ui.say(P.steps.length+' steps, one confirmation');
   var sent=await eth.request({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls:calls}]});var bid=sent&&sent.id?sent.id:sent;
@@ -63,7 +69,7 @@ if(P.steps.length>1){var can=false;try{var caps=await eth.request({method:'walle
   for(var k=0;k<150;k++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(2000)}
   if(!fin)throw new Error('Still pending in your wallet. Check your wallet for the result.');if(fin.status!==200)throw new Error('The transaction failed on chain.');
   var rc2=fin.receipts||[];for(var m=0;m<P.steps.length;m++){var th=(rc2[m]||rc2[rc2.length-1]||{}).transactionHash;if(th)post('/api/v1/sign-status',{id:P.id,step:P.steps[m].n,hash:th,safe:false})}
-  batched=true}catch(e){if((e&&(e.code===4001||e.code===5750))||!/not support|unsupported|unknown method|4200|5710|5740|-32601/i.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e}}}
+  batched=true}catch(e){if((e&&e.code===4001)||!/not support|unsupported|unknown method|4200|5710|5740|5750|-32601/i.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e}}}
 if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  ui.go(P.steps.length>1?('Confirm '+(i+1)+' of '+P.steps.length+' in wallet'):'Confirm in wallet',true);ui.say(P.steps[i].label||'');
  var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
@@ -186,7 +192,7 @@ pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Respons
         return reply(StatusCode::OK, json!({ "fallback": link }));
     }
     let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default().iter().enumerate().map(|(i, x)| json!({ "n": i + 1, "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null() })).collect();
-    reply(StatusCode::OK, json!({ "id": plan["id"], "token": token, "wallet": wallet, "chainId": chain_id, "steps": steps, "warnings": r["warnings"], "balanceOk": r["balanceOk"] }))
+    reply(StatusCode::OK, json!({ "id": plan["id"], "token": token, "wallet": wallet, "chainId": chain_id, "steps": steps, "warnings": r["warnings"], "balanceOk": r["balanceOk"], "oneByOne": r["oneByOne"] == json!(true) }))
 }
 
 /// `/swap/build`: builds the swap for the connected wallet and returns the steps for the page to send to the wallet itself.
