@@ -76,6 +76,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/vs", get(seo_pages::vs_hub_page))
         .route("/vs/yield-migration", get(seo_pages::vs_yield_migration_page))
         .route("/vs/summer-fi", get(seo_pages::vs_yield_migration_page))
+        .route("/vs/defillama-yields", get(seo_pages::vs_defillama_yields_page))
+        .route("/defillama-yields-alternative", get(|| async { redirect_perm("/vs/defillama-yields") }))
+        .route("/defillama-alternative", get(|| async { redirect_perm("/vs/defillama-yields") }))
         .route("/vs/coingecko", get(seo_pages::vs_coingecko_page))
         .route("/coingecko-alternative", get(seo_pages::vs_coingecko_page))
         .route("/metrix-finance-alternative", get(|| async { seo_pages::render_lp_competitor("metrix-finance").unwrap() }))
@@ -1479,7 +1482,7 @@ impl<'a> Page<'a> {
             "report" => Some("/report"),
             _ => None,
         };
-        let canon = self.canonical.or(default_canon).map(|p| format!(r#"<link rel="canonical" href="https://btb.finance{p}">"#)).unwrap_or_default();
+        let canon = self.canonical.or(default_canon).map(|p| format!(r#"<link rel="canonical" href="{}">"#, home_of(p))).unwrap_or_default();
         let robots_meta = if self.noindex {
             r#"<meta name="robots" content="noindex, nofollow">"#
         } else {
@@ -1493,6 +1496,25 @@ impl<'a> Page<'a> {
             esc(self.title),
             esc(desc),
         )
+    }
+}
+
+/// Pages the older site on btb.finance answers too; search engines are sent there for these. Every other page exists only
+/// on this server, and naming btb.finance as its home sent them to a page that is not found. When btb.finance moves to
+/// this server, home_of returns btb.finance for every path.
+const ON_BTB_FINANCE: &[&str] = &[
+    "", "/", "/allocate", "/ask", "/checkins", "/docs", "/nft", "/portfolio", "/privacy", "/risk", "/scan", "/simulate", "/smart-lps", "/swap", "/terms", "/vs",
+];
+const LP_ON_BTB_FINANCE: &[&str] = &["drippy-finance", "hawkfi", "krystal", "maxfi", "metrix-finance", "revert-finance", "snuggle", "vfat"];
+
+/// The one address search engines should list for a page.
+pub(crate) fn home_of(path: &str) -> String {
+    if ON_BTB_FINANCE.contains(&path) {
+        return format!("https://btb.finance{path}");
+    }
+    match path.strip_prefix("/vs/") {
+        Some(s) if LP_ON_BTB_FINANCE.contains(&s) => format!("https://btb.finance/{s}-alternative"),
+        _ => format!("https://mcp.btb.finance{path}"),
     }
 }
 

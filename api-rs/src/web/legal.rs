@@ -4,7 +4,7 @@
 
 use super::*;
 
-const SITE: &str = "https://btb.finance";
+const SITE: &str = "https://mcp.btb.finance";
 const LLMS: &str = include_str!("../../assets/llms.txt");
 
 const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:8px 2px 32px}.lg h1{font-size:var(--t-title);margin:8px 0 8px}.lg .eye{color:var(--blue);font-weight:600;font-size:var(--t-foot);text-transform:none;letter-spacing:0}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:var(--t-title3);margin:24px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:8px 0}.lg li{margin:8px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
@@ -304,7 +304,8 @@ pub async fn llms_full() -> Response {
     text(out, "text/markdown; charset=utf-8")
 }
 
-/// Every page of the new site that is public and static enough to list.
+/// Every page of the new site that is public and static enough to list. Pages whose home is btb.finance are left out
+/// of the file: a sitemap may only name pages of its own host.
 const SITEMAP: &[(&str, &str, &str)] = &[
     ("", "daily", "1.0"),
     ("/developers", "daily", "0.95"),
@@ -319,6 +320,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/vs/maxfi", "weekly", "0.9"),
     ("/vs/hawkfi", "weekly", "0.9"),
     ("/vs/coingecko", "weekly", "0.95"),
+    ("/vs/defillama-yields", "weekly", "0.95"),
     ("/vs/yield-migration", "weekly", "0.95"),
     ("/alternatives", "weekly", "0.95"),
     ("/use-cases/wallet-portfolio-api", "weekly", "0.9"),
@@ -365,7 +367,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
 ];
 
 fn sitemap_xml() -> String {
-    let rows: String = SITEMAP.iter().map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc><changefreq>{f}</changefreq><priority>{pr}</priority></url>")).collect();
+    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(SITE)).map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc><changefreq>{f}</changefreq><priority>{pr}</priority></url>")).collect();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
 }
 
@@ -385,6 +387,7 @@ mod tests {
         }
         assert!(LLMS.starts_with("# BTB Finance") && LLMS.contains("/api/mcp"));
         let s = sitemap_xml();
-        assert!(s.contains("<loc>https://btb.finance/terms</loc>") && s.contains("<loc>https://btb.finance</loc>"));
+        assert!(s.contains("<loc>https://mcp.btb.finance/pools</loc>") && s.contains("/vs/defillama-yields</loc>"));
+        assert!(!s.contains("https://btb.finance") && !s.contains("/terms<") && !s.contains("/vs/krystal<"));
     }
 }

@@ -836,7 +836,20 @@ static EDGE_SECRET: std::sync::LazyLock<Option<String>> = std::sync::LazyLock::n
 
 /// Who is calling, for limits and the hashed caller records.
 pub(crate) fn client_ip(h: &HeaderMap) -> String {
-    caller_address(h, EDGE_SECRET.as_deref())
+    one_line(caller_address(h, EDGE_SECRET.as_deref()))
+}
+
+/// One internet connection as one caller: an IPv6 line gets at least a /64 (billions of addresses), so only that part
+/// counts. Otherwise changing the address on every call would escape every limit.
+fn one_line(ip: String) -> String {
+    match ip.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
+        Ok(std::net::IpAddr::V6(a)) => {
+            let s = a.segments();
+            format!("{}/64", std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
+        Ok(a) => a.to_string(),
+        Err(_) => ip,
+    }
 }
 
 fn caller_address(h: &HeaderMap, secret: Option<&str>) -> String {
@@ -867,6 +880,9 @@ fn has_api_key(h: &HeaderMap, q: &HashMap<String, String>) -> bool {
 }
 
 const KEY_PER_MINUTE: u32 = 120;
+/// Free calls a minute from one address with any keys together: a second or third account behind the same address still
+/// works in full, a pile of accounts made to multiply the free limit does not. Calls paid from a balance never count.
+const KEYS_PER_ADDRESS_MINUTE: u32 = 360;
 /// Sign page reports: one per signed step, so a person never comes near it.
 const REPORTS_PER_MINUTE: u32 = 60;
 
@@ -894,6 +910,13 @@ fn take_limited(app: &App, id: &str, limit: u32) -> Result<(u32, u64), u64> {
     Ok((limit - e.1, (now + 1) * 60))
 }
 
+/// The free limits of a call with a key: the account's own, then all keys of the caller's address together.
+fn take_keyed(app: &App, wallet: &str, ip: &str) -> Result<(), (u64, String)> {
+    take_limited(app, &format!("key:{wallet}"), KEY_PER_MINUTE).map_err(|w| (w, format!("This key's free limit of {KEY_PER_MINUTE} calls a minute is reached")))?;
+    take_limited(app, &format!("keys:{ip}"), KEYS_PER_ADDRESS_MINUTE).map_err(|w| (w, format!("The free limit of {KEYS_PER_ADDRESS_MINUTE} calls a minute for all keys used from one address is reached")))?;
+    Ok(())
+}
+
 /// A call with a BTB Data key (btb_...): paid from the balance when it covers the price (no rate limit), else free at
 /// the key's rate limit, then 402 with the ways to pay.
 async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static str, &'static str)], path: HashMap<String, String>, mut q: HashMap<String, String>, body: Option<Bytes>, url: &str, headers: &HeaderMap) -> Response {
@@ -903,14 +926,14 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
     };
     let cost = (x402::price(tool) * 1_000_000.0).round() as i64;
     let paid = cost > 0 && acct.balance >= cost;
-    if !paid && let Err(wait) = take_limited(&app, &format!("key:{}", acct.wallet), KEY_PER_MINUTE) {
+    if !paid && let Err((wait, why)) = take_keyed(&app, &acct.wallet, &client_ip(headers)) {
         // A free tool has no price to pay, so its only way on is to wait.
         if cost == 0 {
-            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("This key's limit of {KEY_PER_MINUTE} calls a minute is reached. Retry in {wait}s."));
+            let mut r = rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("{why}. Retry in {wait}s."));
             r.headers_mut().insert("retry-after", wait.into());
             return r;
         }
-        let mut r = x402::payment_required(&app.http, tool, url, &format!("Your key's free limit of {KEY_PER_MINUTE} calls a minute is reached and its balance is empty: top up at /account, retry in {wait}s, or pay for this call with x402.")).await;
+        let mut r = x402::payment_required(&app.http, tool, url, &format!("{why} and this account's balance is empty: top up at /account, retry in {wait}s, or pay for this call with x402.")).await;
         r.headers_mut().insert("retry-after", wait.into());
         return r;
     }
@@ -1039,7 +1062,7 @@ fn rest_catalog(base: &str) -> Value {
         // The server's root answers MCP (POST); /api/mcp stays for clients set up with it.
         "name": "BTB API", "base": format!("{base}/api/v1"), "mcp": base.to_string(), "mcpAlso": format!("{base}/api/mcp"),
         "howToCall": "GET with tool arguments as query parameters (path parameters fill the rest), or POST a JSON body of arguments. Every route answers with the same JSON the MCP tool returns. Any MCP tool can also be called directly at GET/POST /api/v1/tools/{name}.",
-        "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": 120, "getAKey": format!("Sign in at {base}/account") },
+        "limits": { "anonymousPerMinute": *ANON_PER_MINUTE, "withFreeKeyPerMinute": KEY_PER_MINUTE, "allKeysFromOneAddressPerMinute": KEYS_PER_ADDRESS_MINUTE, "getAKey": format!("Sign in at {base}/account") },
         "routes": routes,
         "tools": "MCP tools/list at the mcp address describes every tool and its arguments.",
     })
@@ -1657,7 +1680,7 @@ const MCP_ANON_PER_MINUTE: u32 = 60;
 
 /// Who pays for an MCP call: an account by its key (?key= in the connector URL, x-api-key or Bearer), else the IP.
 enum Caller {
-    Account(accounts::Account),
+    Account(accounts::Account, String),
     Anonymous(String),
 }
 
@@ -1671,10 +1694,10 @@ async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller, meta: &Req
     let id = m.get("id").cloned().unwrap_or(Value::Null);
     let cost = (x402::price(&tool) * 1_000_000.0).round() as i64;
     let (wallet, paid) = match caller {
-        Caller::Account(a) => {
+        Caller::Account(a, ip) => {
             let paid = cost > 0 && a.balance >= cost;
-            if !paid && let Err(wait) = take_limited(app, &format!("key:{}", a.wallet), KEY_PER_MINUTE) {
-                return Some(rpc_result(&id, text_content(&json!(format!("This key's free limit of {KEY_PER_MINUTE} calls a minute is reached and its balance is empty. Top up at https://mcp.btb.finance/account, or wait {wait}s.")), true)));
+            if !paid && let Err((wait, why)) = take_keyed(app, &a.wallet, ip) {
+                return Some(rpc_result(&id, text_content(&json!(format!("{why} and this account's balance is empty. Top up at https://mcp.btb.finance/account, or wait {wait}s.")), true)));
             }
             (Some(a.wallet.clone()), paid)
         }
@@ -1700,13 +1723,13 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
     let key = q.get("key").cloned().or_else(|| api_key_of(&h, &q)).filter(|k| k.starts_with("btb_") || k.starts_with("pl_live_"));
     let caller = match key {
         Some(k) => match accounts::get_by_key(&app, &k).await {
-            Some(a) => Caller::Account(a),
+            Some(a) => Caller::Account(a, client_ip(&h)),
             None => return json_response(StatusCode::UNAUTHORIZED, &rpc_error(&parsed.get("id").cloned().unwrap_or(Value::Null), -32001, "Unknown BTB key in the connector address. See or make yours at https://mcp.btb.finance/account.")),
         },
         None => Caller::Anonymous(client_ip(&h)),
     };
     let meta = match &caller {
-        Caller::Account(a) => req_meta(&h, "key", Some(a.wallet.clone())),
+        Caller::Account(a, _) => req_meta(&h, "key", Some(a.wallet.clone())),
         Caller::Anonymous(_) => req_meta(&h, "mcp", None),
     };
     match parsed {
@@ -2192,5 +2215,14 @@ mod caller_tests {
         assert_eq!(caller_address(&h, secret), "direct");
         h.insert("x-btb-edge", "0123456789abcdef".parse().unwrap());
         assert_eq!(caller_address(&h, secret), "1.2.3.4");
+    }
+
+    #[test]
+    fn one_connection_is_one_caller() {
+        let l = |s: &str| one_line(s.into());
+        assert_eq!(l("2001:db8:1:2::1"), l("2001:db8:1:2:ffff:1:2:3"));
+        assert_ne!(l("2001:db8:1:2::1"), l("2001:db8:1:3::1"));
+        assert_eq!(l("::ffff:1.2.3.4"), "1.2.3.4");
+        assert_eq!((l("1.2.3.4"), l("direct")), ("1.2.3.4".into(), "direct".into()));
     }
 }

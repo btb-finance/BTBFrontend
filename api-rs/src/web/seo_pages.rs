@@ -258,6 +258,7 @@ fn seo_links() -> &'static str {
 <a class="btn" href="/vs/hawkfi">HawkFi</a>
 <a class="btn" href="/vs/olas">Olas Agent</a>
 <a class="btn" href="/vs/coingecko">CoinGecko API</a>
+<a class="btn" href="/vs/defillama-yields">DefiLlama Yields API</a>
 <a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
 <a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>
 <a class="btn go" href="/developers">OpenAPI Docs</a>
@@ -286,6 +287,7 @@ pub async fn vs_hub_page() -> Response {
 <div class="grid">
 <div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
 <div class="card"><b><a href="/vs/coingecko">BTB vs CoinGecko API ($103 to $799/mo) &rarr;</a></b><span>No 10k/mo credit cap: free onchain pools, tokens, 2 KB logos, RWAs, wallets, webhooks &amp; MCP tools.</span></div>
+<div class="card"><b><a href="/vs/defillama-yields">Replace the free DefiLlama yields API &rarr;</a></b><span>The free /pools and /chart endpoints are marked deprecated. What maps to what, with code, and what BTB does not have.</span></div>
 <div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi &amp; veAERO Optimizers &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live and optimize veAERO votes for free.</span></div>
 <div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
 </div>
@@ -337,6 +339,90 @@ curl -s "https://mcp.btb.finance/api/v1/rwa?chain=base" | jq</pre>
 <p class="muted" style="font-size:var(--t-foot)">CoinGecko pricing checked against coingecko.com/en/api/pricing. CoinGecko is a trademark of its owner and is not affiliated with BTB Finance.</p>
 {}
 </div>"#,
+        seo_links()
+    );
+    ok(pg.render(&body), "public, max-age=3600")
+}
+
+/// `GET /vs/defillama-yields`: for developers whose app calls yields.llama.fi, which DefiLlama marks as shutting down.
+/// The example is run against the live API before it changes; the gaps are listed as plainly as the matches.
+pub async fn vs_defillama_yields_page(State(app): State<App>) -> Response {
+    let mut pg = Page::new("Free DefiLlama Yields API Alternative", "developers", None);
+    pg.desc = Some("DefiLlama marks the free yields.llama.fi /pools and /chart endpoints as deprecated. A free replacement without a key for lending, vault, staking and LP yields: field mapping, code to copy, and what is missing.");
+    pg.canonical = Some("/vs/defillama-yields");
+    let markets = app.index.markets.read().await.len();
+    let markets = if markets > 0 { format!("{markets} lending, vault, savings and staking markets") } else { "lending, vault, savings and staking markets".into() };
+    let body = format!(
+        r##"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"Is the free DefiLlama yields API shutting down?","acceptedAnswer":{{"@type":"Answer","text":"DefiLlama's API documentation marks the free yields.llama.fi /pools and /chart endpoints as deprecated and says they will shut down soon. The same data stays available with a paid DefiLlama API key. No date was given when we checked on 2026-12-23."}}}},{{"@type":"Question","name":"What is a free alternative to the DefiLlama yields API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance has a free REST API for lending, vault, savings, staking and liquidity pool yields. It needs no key for 20 calls a minute, or 120 with a free key. It covers fewer pools than DefiLlama and has no daily history endpoint."}}}}]}}</script><div class="seo">
+<h1>Free DefiLlama Yields API alternative</h1>
+<p class="lede">DefiLlama's docs mark the free <code>yields.llama.fi/pools</code> and <code>/chart</code> endpoints as deprecated and say they will shut down soon. If your app calls them, this page shows what you can move to BTB for free, and what you cannot.</p>
+<div class="acts"><a class="btn go" href="/developers">Open the API docs</a><a class="btn" href="/account">Get a free key</a><a class="btn" href="/earn">See the rates</a></div>
+
+<h2>Which call replaces which</h2>
+<div class="tbl"><table>
+<thead><tr><th>You use DefiLlama for</th><th class="hi">Call on BTB</th></tr></thead>
+<tbody>
+<tr><td>Lending, vault and savings rates of a token</td><td class="hi"><code>/api/v1/yield/compare?token=USDC</code></td></tr>
+<tr><td>Supply rates of one protocol</td><td class="hi"><code>/api/v1/lend/rates?token=USDC&amp;protocol=Aave</code></td></tr>
+<tr><td>Staked ETH and staked SOL</td><td class="hi"><code>/api/v1/yield/staking</code></td></tr>
+<tr><td>Liquidity pool APR, volume and size</td><td class="hi"><code>/api/v1/pool/top?chain=base</code></td></tr>
+<tr><td>Fixed rates on Pendle</td><td class="hi"><code>/api/v1/yield/pendle</code></td></tr>
+<tr><td>Daily history, <code>/chart/&#123;pool&#125;</code></td><td>Not available. Some rates carry 1, 7 and 30 day averages.</td></tr>
+</tbody>
+</table></div>
+
+<h2>Field by field</h2>
+<div class="tbl"><table>
+<thead><tr><th>DefiLlama</th><th class="hi">BTB <code>yield/compare</code></th></tr></thead>
+<tbody>
+<tr><td><code>project</code></td><td class="hi"><code>protocol</code>, a display name such as "Aave V3", not a slug</td></tr>
+<tr><td><code>chain</code></td><td class="hi"><code>chain</code> and <code>chainId</code></td></tr>
+<tr><td><code>symbol</code></td><td class="hi"><code>token</code> and <code>tokenAddress</code></td></tr>
+<tr><td><code>tvlUsd</code></td><td class="hi"><code>tvlUsd</code>. For Aave V3 it is everything supplied; DefiLlama subtracts what is borrowed</td></tr>
+<tr><td><code>apyBase</code></td><td class="hi"><code>baseApyPct</code></td></tr>
+<tr><td><code>apyReward</code></td><td class="hi"><code>rewardApyPct</code></td></tr>
+<tr><td><code>apy</code></td><td class="hi"><code>totalApyPct</code></td></tr>
+<tr><td><code>apyMean30d</code></td><td class="hi"><code>apy30dPct</code>, left out when not known</td></tr>
+<tr><td><code>pool</code> (their id)</td><td class="hi">No match. Use <code>address</code> with <code>chainId</code></td></tr>
+<tr><td><code>predictions</code>, <code>sigma</code></td><td>Not available</td></tr>
+</tbody>
+</table></div>
+
+<h2>Keep your code, change the source</h2>
+<p>This returns rows in the shape you already use, for one token.</p>
+<pre id="llama-shape">async function pools(token, chain) {{
+  const url = new URL("https://mcp.btb.finance/api/v1/yield/compare");
+  url.search = new URLSearchParams({{ token, chain, kinds: "lend,vault,savings,stake", limit: 50 }});
+  const res = await fetch(url);
+  if (!res.ok) throw new Error("BTB answered " + res.status);
+  const {{ markets }} = await res.json();
+  return markets.map((m) =&gt; ({{
+    chain: m.chain,
+    project: m.protocol,
+    symbol: m.token,
+    tvlUsd: m.tvlUsd,
+    apyBase: m.baseApyPct,
+    apyReward: m.rewardApyPct,
+    apy: m.totalApyPct,
+    apyMean30d: m.apy30dPct ?? null,
+    pool: [m.chainId, m.address ?? m.name, m.token].join(":"),
+  }}));
+}}
+
+console.log(await pools("USDC", "base"));</pre>
+
+<h2>What BTB does not have</h2>
+<div class="grid">
+<div class="card"><b>Fewer pools</b><span>DefiLlama listed over 18,000 when we checked. BTB has {markets}, plus liquidity pools. Check that yours is there first.</span></div>
+<div class="card"><b>No single dump</b><span>You ask by token, chain or protocol. There is no one call that returns everything.</span></div>
+<div class="card"><b>No daily history</b><span>If you need past rates, save each read yourself or use DefiLlama's paid key.</span></div>
+</div>
+
+<h2>Limits and source</h2>
+<p>20 calls a minute without a key, 120 with a free key. Lending rates are read about every 30 minutes from each protocol's contracts or its own API. The code is public under the MIT license. Missing a protocol you need? Write to <a href="mailto:hello@btb.finance">hello@btb.finance</a>.</p>
+<p class="muted" style="font-size:var(--t-foot)">Checked on 2026-12-23 against <a href="https://api-docs.defillama.com/" rel="noopener" target="_blank">DefiLlama's API docs</a>. DefiLlama is not affiliated with BTB Finance.</p>
+{}
+</div>"##,
         seo_links()
     );
     ok(pg.render(&body), "public, max-age=3600")

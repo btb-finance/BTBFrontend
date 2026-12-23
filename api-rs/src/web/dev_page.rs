@@ -378,7 +378,7 @@ pub async fn developers_page(h: HeaderMap) -> Response {
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API reference</title>
 <meta name="description" content="Interactive OpenAPI reference for the BTB Finance multi-chain DeFi API and MCP server."/>
-<link rel="canonical" href="https://btb.finance/developers"/>
+<link rel="canonical" href="https://mcp.btb.finance/developers"/>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"/>
 <style>
 body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}}
@@ -444,7 +444,7 @@ const EXAMPLES: &str = r##"<!doctype html><html lang="en"><head><meta charset="u
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API examples</title>
 <meta name="description" content="Copy-paste examples for the BTB Finance API: live pool APRs and risk grades, lending rates, LP range simulation, out-of-range webhooks and wallet LP positions."/>
-<link rel="canonical" href="https://btb.finance/developers/examples"/>
+<link rel="canonical" href="https://mcp.btb.finance/developers/examples"/>
 <style>
 body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff;color:#0b0f16}
 .top{background:#0b0f16;color:#e6ecf5;padding:22px 24px}

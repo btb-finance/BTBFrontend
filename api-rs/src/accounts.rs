@@ -718,11 +718,38 @@ pub async fn http_account(State(app): State<crate::App>, h: HeaderMap) -> Respon
     }))
 }
 
+/// New accounts that may get their first key from one address in a day.
+const NEW_ACCOUNTS_A_DAY: usize = 3;
+
+/// Whether `wallet` may get its first key from `ip` today. The same account asking again never counts twice.
+fn may_start(seen: &mut (i64, HashMap<String, Vec<String>>), day: i64, ip: &str, wallet: &str) -> bool {
+    if seen.0 != day {
+        *seen = (day, HashMap::new());
+    }
+    let list = seen.1.entry(ip.into()).or_default();
+    if list.iter().any(|w| w == wallet) {
+        return true;
+    }
+    if list.len() >= NEW_ACCOUNTS_A_DAY {
+        return false;
+    }
+    list.push(wallet.into());
+    true
+}
+static STARTED: LazyLock<Mutex<(i64, HashMap<String, Vec<String>>)>> = LazyLock::new(Default::default);
+
 /// POST /api/v1/account/key {name?}: create a new named API key (does not revoke existing keys).
 pub async fn http_new_key(State(app): State<crate::App>, h: HeaderMap, body: axum::body::Bytes) -> Response {
     let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
     let v: Value = serde_json::from_slice(&body).unwrap_or_default();
     let name = v["name"].as_str().unwrap_or("");
+    // An account with a key or a balance is not new, so it is never held up here.
+    if list_keys(&app.index.db, &w).await.is_empty()
+        && get(&app.index.db, &w).await.balance <= 0
+        && !may_start(&mut STARTED.lock().unwrap(), now() / 86_400, &crate::client_ip(&h), &w)
+    {
+        return err(StatusCode::TOO_MANY_REQUESTS, "Too many new accounts from your connection today. Use the key you have, or try again tomorrow. Need more calls? Write to hello@btb.finance.");
+    }
     match create_named_key(&app.index.db, &w, name).await {
         Ok((meta, key)) => reply(StatusCode::OK, json!({
             "key": key, "id": meta.id, "name": meta.name, "prefix": meta.key_prefix,
@@ -757,6 +784,14 @@ pub async fn http_topup(State(app): State<crate::App>, h: HeaderMap, body: axum:
 mod tests {
     use alloy_primitives::{eip191_hash_message, keccak256, Address};
     use k256::ecdsa::SigningKey;
+
+    #[test]
+    fn a_pile_of_new_accounts_stops() {
+        use super::may_start;
+        let mut s = Default::default();
+        assert!(["a", "b", "c", "a"].iter().all(|w| may_start(&mut s, 1, "ip", w)));
+        assert!(!may_start(&mut s, 1, "ip", "d") && may_start(&mut s, 1, "other", "d") && may_start(&mut s, 2, "ip", "d"));
+    }
 
     #[test]
     fn wallet_sign_in() {

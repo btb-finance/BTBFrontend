@@ -3,7 +3,7 @@
 //! Every job replaces its own source as a whole, so a market that disappears upstream disappears here too.
 
 use crate::store::{Index, Market};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::time::Duration;
 
 fn now() -> i64 {
@@ -108,23 +108,13 @@ const AAVE: &[(i64, &str, &str)] = &[
     (100, "0xb50201558B00496A145fE76f7424749556E326D8", "xdai"),
 ];
 
-/// Many eth_calls in one JSON-RPC batch. Returns each call's hex result (None on error).
-async fn eth_calls(http: &reqwest::Client, chain: i64, calls: &[(String, String)]) -> anyhow::Result<Vec<Option<String>>> {
-    let mut out = vec![None; calls.len()];
-    for (chunk_i, chunk) in calls.chunks(40).enumerate() {
-        let body: Vec<Value> = chunk
-            .iter()
-            .enumerate()
-            .map(|(i, (to, data))| json!({ "jsonrpc": "2.0", "id": chunk_i * 40 + i, "method": "eth_call", "params": [{ "to": to, "data": data }, "latest"] }))
-            .collect();
-        let r: Value = crate::rpcpool::post(http, chain, &Value::Array(body), Duration::from_secs(20)).await.map_err(anyhow::Error::msg)?;
-        for item in r.as_array().cloned().unwrap_or_default() {
-            if let (Some(id), Some(res)) = (item["id"].as_u64(), item["result"].as_str()) && let Some(slot) = out.get_mut(id as usize) {
-                *slot = Some(res.to_string());
-            }
-        }
-    }
-    Ok(out)
+/// Many contract reads bundled into one call (Multicall3). A JSON-RPC batch is refused by several free nodes (some allow
+/// three calls), which used to drop the whole chain. Returns each call's hex result (None when that call failed).
+async fn eth_calls(http: &reqwest::Client, chain: i64, calls: &[(String, String)]) -> Vec<Option<String>> {
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let bytes = |h: &str| { let h = h.trim_prefix("0x"); (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect::<Vec<u8>>() };
+    let raw: Vec<(String, Vec<u8>)> = calls.iter().map(|(to, d)| (to.clone(), bytes(d))).collect();
+    crate::positions::mc(http, chain, &raw).await.into_iter().map(|r| r.map(|b| format!("0x{}", hex(&b)))).collect()
 }
 
 fn words(hex: &str) -> Vec<&str> {
@@ -163,7 +153,7 @@ fn ray_apy_pct(rate: f64) -> f64 {
 
 async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain: &str) -> anyhow::Result<Vec<Market>> {
     // getReservesList()
-    let list = eth_calls(http, chain, &[(pool.to_string(), "0xd1946dbc".into())]).await?;
+    let list = eth_calls(http, chain, &[(pool.to_string(), "0xd1946dbc".into())]).await;
     let list = list.first().cloned().flatten().ok_or_else(|| anyhow::anyhow!("getReservesList failed"))?;
     let w = words(&list);
     let n = w.get(1).map(|x| u128::from_str_radix(x, 16).unwrap_or(0) as usize).unwrap_or(0);
@@ -175,11 +165,12 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain:
         calls.push((a.clone(), "0x95d89b41".into()));
         calls.push((a.clone(), "0x313ce567".into()));
     }
-    let res = eth_calls(http, chain, &calls).await?;
+    let res = eth_calls(http, chain, &calls).await;
     // aToken totalSupply() for the size of each market.
     let mut reserves = Vec::new();
     for (i, a) in assets.iter().enumerate() {
-        let Some(rd) = res[i * 3].clone() else { continue };
+        // Every listed reserve answers this, so a gap means the read is not whole.
+        let rd = res[i * 3].clone().ok_or_else(|| anyhow::anyhow!("getReserveData({a}) did not answer"))?;
         let rw = words(&rd);
         if rw.len() < 9 {
             continue;
@@ -191,7 +182,8 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain:
         let decimals = res[i * 3 + 2].as_deref().map(|h| word_u128(words(h).first().copied().unwrap_or("0")) as i32).unwrap_or(18);
         reserves.push((a.clone(), symbol, decimals, word_u128(rw[2]), word_addr(rw[8]), active && !frozen && !paused));
     }
-    let supply = eth_calls(http, chain, &reserves.iter().map(|r| (r.4.clone(), "0x18160ddd".to_string())).collect::<Vec<_>>()).await?;
+    let supply = eth_calls(http, chain, &reserves.iter().map(|r| (r.4.clone(), "0x18160ddd".to_string())).collect::<Vec<_>>()).await;
+    anyhow::ensure!(supply.iter().all(Option::is_some), "a market size did not answer");
     // USD prices from DefiLlama's price API, all assets in one call.
     let keys = reserves.iter().map(|r| format!("{price_chain}:{}", r.0)).collect::<Vec<_>>().join(",");
     let prices = get_json(http, &format!("https://coins.llama.fi/prices/current/{keys}")).await.unwrap_or(Value::Null);
@@ -228,17 +220,25 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain:
     Ok(out)
 }
 
+/// The Aave rows of one chain from the last good read, up to a day old.
+fn kept_rows<'a>(rows: impl Iterator<Item = &'a Market>, chain: i64, now: i64) -> Vec<Market> {
+    rows.filter(|m| m.source == "aave" && m.chain_id == chain && now - m.updated_at < 86_400).cloned().collect()
+}
+
 pub async fn aave(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
     let all = futures::future::join_all(AAVE.iter().map(|(c, p, pc)| aave_chain(http, *c, p, pc))).await;
+    anyhow::ensure!(all.iter().any(|r| r.as_ref().is_ok_and(|m| !m.is_empty())), "no Aave reserves read");
     let mut fresh = Vec::new();
     for (res, (chain, ..)) in all.into_iter().zip(AAVE) {
         match res {
-            Ok(m) => fresh.extend(m),
-            Err(e) => tracing::warn!(chain, error = %e, "aave chain skipped"),
+            Ok(m) if !m.is_empty() => fresh.extend(m),
+            other => {
+                // The chain's last good rates stay (their updatedAt says how old they are) instead of vanishing.
+                let kept = kept_rows(index.markets.read().await.values(), *chain, now());
+                tracing::warn!(chain, kept = kept.len(), error = %other.err().map(|e| e.to_string()).unwrap_or_else(|| "no reserves".into()), "aave chain not read");
+                fresh.extend(kept);
+            }
         }
-    }
-    if fresh.is_empty() {
-        anyhow::bail!("no Aave reserves read");
     }
     let n = fresh.len();
     index.replace_source("aave", fresh).await;
