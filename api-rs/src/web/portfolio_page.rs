@@ -413,7 +413,7 @@ fn notifications_html(o: &Value, demo: bool) -> (usize, String) {
                     if demo { "/portfolio".to_string() } else { w["manageLink"].as_str().unwrap_or("/portfolio").to_string() },
                 ),
                 "aave_health" => (
-                    format!("<b>Aave on {}</b> health factor {:.2}", esc(s(w, "chain")), num(&w["healthFactor"])),
+                    format!("<b>{} on {}</b> health factor {:.2}", esc(w["protocol"].as_str().unwrap_or("Aave")), esc(s(w, "chain")), num(&w["healthFactor"])),
                     format!("Below 1 the loan can be liquidated. {} borrowed.", dollars(num(&w["borrowedUsd"]))),
                     "/portfolio".to_string(),
                 ),

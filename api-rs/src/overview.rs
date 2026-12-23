@@ -1,6 +1,6 @@
 //! wallet_overview: one call that tells a person (or the agent helping them) where they stand and what to do.
 //! Net worth across protocols, liquidity pools and the wallet itself (counted once), warnings that need attention
-//! (Aave health factor, pools out of range), and money that could earn more (idle stablecoins, vaults well below
+//! (health factor of loans, pools out of range), and money that could earn more (idle stablecoins, vaults well below
 //! the best rate on their chain), each with the exact build tool and arguments to act on it.
 
 use crate::tools::{bad, opt_str, Ctx, ToolError};
@@ -186,7 +186,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let protocols_usd = f(&portfolio["totalUsd"]);
     let debt = f(&portfolio["debtUsd"]);
     let mut counted: HashSet<(i64, String)> = HashSet::new();
-    let mut aave = Vec::new();
+    let mut loans = Vec::new();
     let mut vaults = Vec::new();
     for g in portfolio["protocols"].as_array().into_iter().flatten() {
         for p in g["positions"].as_array().into_iter().flatten() {
@@ -194,7 +194,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
                 counted.insert((c, ad.to_lowercase()));
             }
             match p["kind"].as_str() {
-                Some("lent") => aave.push(p.clone()),
+                Some("lent") => loans.push((g["protocol"].as_str().unwrap_or("").to_string(), p.clone())),
                 Some("vault") => vaults.push((g["protocol"].as_str().unwrap_or("").to_string(), p.clone())),
                 _ => {}
             }
@@ -221,14 +221,14 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
 
     // ---- warnings ----
     let mut warnings = Vec::new();
-    for p in &aave {
+    for (lender, p) in &loans {
         let hf = p["healthFactor"].as_f64();
         if let Some(h) = hf.filter(|h| *h < HF_WARN) {
             warnings.push(json!({
                 "severity": if h < HF_DANGER { "danger" } else { "warning" },
-                "type": "aave_health",
+                "type": "aave_health", "protocol": lender,
                 "chain": p["chain"], "chainId": p["chainId"],
-                "message": format!("Aave on {}: health factor {:.2}. Below 1 the loan can be liquidated. Repay some of the {} borrowed or add collateral.", p["chain"].as_str().unwrap_or(""), h, money(f(&p["borrowedUsd"]))),
+                "message": format!("{lender} on {}: health factor {:.2}. Below 1 the loan can be liquidated. Repay some of the {} borrowed or add collateral.", p["chain"].as_str().unwrap_or(""), h, money(f(&p["borrowedUsd"]))),
                 "borrowedUsd": p["borrowedUsd"], "suppliedUsd": p["suppliedUsd"], "healthFactor": hf,
             }));
         }

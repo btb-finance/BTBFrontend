@@ -8,8 +8,10 @@ use crate::tools::{bad, opt_str, Ctx, ToolError};
 use futures::future::join_all;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+mod venus;
 
 const CACHE_SECS: u64 = 60;
 
@@ -82,7 +84,8 @@ fn candidates(ctx: &Ctx<'_>, markets: &[crate::store::Market]) -> Vec<Candidate>
     let mut protos: Vec<&Value> = crate::registry::protocols().iter().collect();
     // Issuers first, so USDC belongs to Circle and not to a protocol that merely uses it.
     protos.sort_by_key(|p| if p["category"].as_str() == Some("Stablecoin Issuer") { 0 } else { 1 });
-    for p in protos {
+    // vTokens are read with the Venus account, next to the debt against them.
+    for p in protos.into_iter().filter(|p| p["slug"] != VENUS.slug) {
         for c in p["contracts"].as_array().into_iter().flatten() {
             let role = c["role"].as_str().unwrap_or("");
             if !matches!(role, "token" | "vault" | "staking") {
@@ -490,22 +493,53 @@ const MORE_AAVE: &[(i64, &str)] = &[
     (534352, "0x11fcfe756c05ad438e312a7fd934381537d3cffe"),
 ];
 
+/// Other lending markets where a wallet can owe money: SparkLend and HyperLend are copies of Aave V3, Venus is not.
+/// Venus also has pools with almost nothing borrowed (Optimism, Unichain and the small ones on BNB Chain and Ethereum),
+/// which are not read; nor is SparkLend on Gnosis, where there is no node.
+const OTHER_LENDERS: &[(i64, &str, Lender)] = &[
+    (1, "0xc13e21b648a5ee794902342038ff3adab66be987", SPARK),
+    (999, "0x00a89d7a5a02160f20150ebea7a2b5e4879a1a8b", HYPERLEND),
+    (99901, "0xdd254b2ebabd203684f04f085ca147a038bcb025", HYPERLEND),
+    (56, "0xfd36e2c2a6789db23113685031d7f16329158384", VENUS), // Core
+    (56, "0xd933909a4a2b7a4638903028f44d1d38ce27c352", VENUS), // Liquid Staked BNB
+    (1, "0x687a01ecf6d3907658f7a7c714749fac32336d1b", VENUS),
+    (42161, "0x317c1a5739f39046e20b08ac9beea3f10fd43326", VENUS),
+    (8453, "0x0c7973f9598aa62f9e03b94e92c967fd5437426c", VENUS),
+];
+
+#[derive(Clone, Copy, PartialEq)]
+struct Lender {
+    name: &'static str,
+    slug: &'static str,
+}
+const AAVE: Lender = Lender { name: "Aave V3", slug: "aave-v3" };
+const SPARK: Lender = Lender { name: "SparkLend", slug: "sparklend" };
+const HYPERLEND: Lender = Lender { name: "HyperLend", slug: "hyperlend-pooled" };
+const VENUS: Lender = Lender { name: venus::NAME, slug: "venus-core-pool" };
+
+/// Supplied USD, borrowed USD, health factor, and one row per receipt token held.
+type Account = (f64, f64, Option<f64>, Vec<Value>);
+
+async fn loan_account(http: &reqwest::Client, chain: i64, pool: &str, lender: Lender, wallet: &str) -> Option<Account> {
+    if lender == VENUS { venus::account(http, chain, pool, wallet).await } else { aave_account(http, chain, pool, lender.name, wallet).await }
+}
+
 /// Cached global Aave V3 reserve metadata per (chain, pool): (underlying_lower, aToken_lower, decimals, symbol).
-async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(String, String, i32, String)> {
+async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str, lender: &str) -> Vec<(String, String, i32, String)> {
     static CACHE: std::sync::LazyLock<std::sync::Mutex<HashMap<(i64, String), (std::time::Instant, Vec<(String, String, i32, String)>)>>> = std::sync::LazyLock::new(Default::default);
     let key = (chain, pool.to_lowercase());
     if let Some((at, rows)) = CACHE.lock().unwrap().get(&key) && at.elapsed() < Duration::from_secs(7200) {
         return rows.clone();
     }
     let Ok(l) = crate::swap::eth_call(http, chain, pool, "0xd1946dbc", None).await else {
-        crate::missed::note(chain, "Aave V3");
+        crate::missed::note(chain, lender);
         return vec![];
     };
     let b = crate::launchpads::unhex(&l);
     let n = b.get(32..64).map(|x| u128::from_be_bytes(x[16..].try_into().unwrap()) as usize).unwrap_or(0);
     let reserves: Vec<String> = (0..n.min(80)).filter_map(|i| b.get(64 + i * 32 + 12..64 + i * 32 + 32).map(|x| format!("0x{}", x.iter().map(|y| format!("{y:02x}")).collect::<String>()))).collect();
     if reserves.is_empty() {
-        crate::missed::note(chain, "Aave V3");
+        crate::missed::note(chain, lender);
         return vec![];
     }
     let data_calls: Vec<(String, String)> = reserves.iter().map(|r| (pool.to_string(), format!("0x35ea6a75{}", pad_addr(r)))).collect();
@@ -528,22 +562,22 @@ async fn aave_reserves(http: &reqwest::Client, chain: i64, pool: &str) -> Vec<(S
         })
         .collect();
     if !whole {
-        crate::missed::note(chain, "Aave V3");
+        crate::missed::note(chain, lender);
     } else if !rows.is_empty() {
         CACHE.lock().unwrap().insert(key, (std::time::Instant::now(), rows.clone()));
     }
     rows
 }
 
-/// Aave V3 on one chain: (supplied USD, borrowed USD, health factor, one row per aToken held). Supplies are read from
+/// Aave V3, or a copy of it, on one chain: (supplied USD, borrowed USD, health factor, one row per aToken held). Supplies are read from
 /// the aToken balances themselves: getUserAccountData counts only deposits enabled as collateral, so a deposit with
 /// collateral off would otherwise read as nothing (and its aToken as a plain wallet token).
-async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -> Option<(f64, f64, Option<f64>, Vec<Value>)> {
+async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, lender: &str, wallet: &str) -> Option<Account> {
     let q = format!("0xbf92857c{}", pad_addr(wallet));
-    let (acct, reserves) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), aave_reserves(http, chain, pool));
+    let (acct, reserves) = futures::join!(crate::swap::eth_call(http, chain, pool, &q, None), aave_reserves(http, chain, pool, lender));
     // A debt that could not be read is not a wallet without debt.
     let Some(h) = acct.ok().filter(|h| word(h, 5).is_some()) else {
-        crate::missed::note(chain, "Aave V3");
+        crate::missed::note(chain, lender);
         return None;
     };
     let usd = |i: usize| word(&h, i).map(word_dec).map(|d| as_f64(&d, 8)).unwrap_or(0.0);
@@ -551,7 +585,7 @@ async fn aave_account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &s
     let hf = (borrowed > 0.0).then(|| word(&h, 5).map(word_dec).map(|d| as_f64(&d, 18)).unwrap_or(0.0));
     let bal_calls: Vec<(String, String)> = reserves.iter().map(|(_, a, _, _)| (a.clone(), format!("0x70a08231{}", pad_addr(wallet)))).collect();
     let bals = calls(http, chain, &bal_calls).await.unwrap_or_else(|_| {
-        crate::missed::note(chain, "Aave V3");
+        crate::missed::note(chain, lender);
         vec![]
     });
     let mut held: Vec<(String, String, String, f64)> = Vec::new();
@@ -670,14 +704,15 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let checked_protocols: HashSet<String> = by_chain.values().flatten().filter(|c| !c.from_index).map(|c| c.slug.clone()).collect();
     let known: HashSet<(i64, String)> = by_chain.values().flatten().map(|c| (c.chain, c.address.clone())).collect();
     let extra_chains: Vec<i64> = [1, 8453, 56, 10, 42161, 130, 4663, 5042, 57073].into_iter().filter(|c| only.as_ref().map(|o| o.contains(c)).unwrap_or(true)).collect();
-    let aave_pools: Vec<(i64, String)> = crate::registry::protocols()
+    let pools: Vec<(i64, String, Lender)> = crate::registry::protocols()
         .iter()
         .filter(|p| p["slug"].as_str() == Some("aave-v3"))
         .flat_map(|p| p["contracts"].as_array().cloned().unwrap_or_default())
         .filter(|c| c["role"].as_str() == Some("pool"))
-        .filter_map(|c| Some((c["chainId"].as_i64()?, c["address"].as_str()?.to_string())))
-        .chain(MORE_AAVE.iter().map(|(c, a)| (*c, a.to_string())))
-        .filter(|(c, _)| only.as_ref().map(|o| o.contains(c)).unwrap_or(true))
+        .filter_map(|c| Some((c["chainId"].as_i64()?, c["address"].as_str()?.to_lowercase(), AAVE)))
+        .chain(MORE_AAVE.iter().map(|(c, a)| (*c, a.to_string(), AAVE)))
+        .chain(OTHER_LENDERS.iter().map(|(c, a, l)| (*c, a.to_string(), *l)))
+        .filter(|(c, ..)| only.as_ref().map(|o| o.contains(c)).unwrap_or(true))
         .collect();
 
     // Smart scan: a full scan the first time (and once a day), then only the tokens the wallet held, and only on
@@ -710,8 +745,8 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         if crate::txstatus::rpc_for(chain).is_none() {
             continue;
         }
-        // A chain that gained an Aave market is read in full again.
-        let list = list_hash(&cands).wrapping_add(MORE_AAVE.iter().filter(|(c, _)| *c == chain).count() as u64);
+        // A chain that gained a lending market is read in full again.
+        let list = list_hash(&cands).wrapping_add(pools.iter().filter(|(c, ..)| *c == chain).count() as u64);
         let known = mem.get(&chain).filter(|m| {
             !fresh && !crate::walletcheck::stale(&wallet, chain, m.scanned_at * 1000) && m.list == list && now - m.scanned_at < FULL_EVERY_SECS && nonces.get(&chain).copied().flatten() == Some(m.nonce)
         });
@@ -735,20 +770,20 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         let wallet = wallet.clone();
         async move { (chain, full, tokio::time::timeout(Duration::from_secs(25), scan_chain(http, chain, &wallet, cands)).await) }
     }));
-    let aave = join_all(
-        aave_pools
+    let loans = join_all(
+        pools
             .iter()
-            .filter(|(c, _)| full_chains.contains(c) || !live.contains(c) || mem.get(c).map(|m| m.aave).unwrap_or(false))
-            .map(|(c, p)| {
+            .filter(|(c, ..)| full_chains.contains(c) || !live.contains(c) || mem.get(c).map(|m| m.aave).unwrap_or(false))
+            .map(|(c, p, l)| {
                 let w = wallet.clone();
-                async move { (*c, p.to_lowercase(), aave_account(http, *c, p, &w).await) }
+                async move { (*c, p.clone(), *l, loan_account(http, *c, p, *l, &w).await) }
             }),
     );
     // EigenLayer is one cheap read on Ethereum (getDeposits), so it always runs.
     // Locked positions, every Yield Basis market, and tokens no registry entry names (pairs, vaults): src/extra.rs.
-    let (scans, aave, late, eigen, extra) = futures::join!(scans, aave, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known));
+    let (scans, loans, late, eigen, extra) = futures::join!(scans, loans, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known));
     nonces.extend(late);
-    let aave_on: HashSet<i64> = aave.iter().filter(|(_, _, x)| x.is_some()).map(|(c, _, _)| *c).collect();
+    let loan_on: HashSet<i64> = loans.iter().filter(|(.., x)| x.is_some()).map(|(c, ..)| *c).collect();
 
     let mut holdings = Vec::new();
     let mut scanned = Vec::new();
@@ -762,7 +797,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
                     scanned.push(chain);
                     let held: HashSet<String> = h.iter().map(|x| x.c.address.clone()).collect();
                     if let Some(n) = nonces.get(&chain).copied().flatten() {
-                        updates.push((chain, ChainMemory { nonce: n, held, aave: aave_on.contains(&chain), scanned_at: now, list: lists.get(&chain).copied().unwrap_or(0) }));
+                        updates.push((chain, ChainMemory { nonce: n, held, aave: loan_on.contains(&chain), scanned_at: now, list: lists.get(&chain).copied().unwrap_or(0) }));
                     }
                 } else {
                     quick.push(chain);
@@ -778,7 +813,9 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     save_memory(ctx, &wallet, updates).await;
     holdings.retain(|h| !extra.counted.contains(&(h.c.chain, h.c.address.clone())));
     let mode = if full_chains.is_empty() { "quick" } else if quick.is_empty() && skipped.is_empty() { "full" } else { "mixed" };
-    // Aave aTokens are counted through the account totals, not as loose tokens.
+    // aTokens and vTokens are counted through the account totals, not as loose tokens.
+    let receipts: HashSet<(i64, &str)> = loans.iter().filter_map(|(c, _, _, acct)| acct.as_ref().map(|a| (*c, a))).flat_map(|(c, a)| a.3.iter().filter_map(move |r| Some((c, r["address"].as_str()?)))).collect();
+    holdings.retain(|h| !receipts.contains(&(h.c.chain, h.c.address.as_str())));
     let mut keys: Vec<(i64, String)> = Vec::new();
     for h in &holdings {
         keys.push((h.c.chain, h.c.address.clone()));
@@ -817,25 +854,18 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         g.3.push(pos);
     }
     let mut debt = 0.0;
-    let mut aave_rows = Vec::new();
-    let mut atoken_rows: Vec<Value> = Vec::new();
-    for (chain, pool, acct) in aave {
-        if let Some((sup, bor, hf, assets)) = acct {
-            atoken_rows.extend(assets);
-            total += sup;
-            debt += bor;
-            *by_kind.entry("lent").or_default() += sup;
-            aave_rows.push(json!({
-                "chainId": chain, "chain": chain_label(chain), "kind": "lent", "name": "Aave V3 account", "pool": pool, "suppliedUsd": r2(sup), "borrowedUsd": r2(bor),
-                "healthFactor": hf.map(|h| r2(h.min(1e6))), "usd": r2(sup - bor),
-            }));
-        }
-    }
-    if !aave_rows.is_empty() {
-        let g = groups.entry("Aave V3".into()).or_insert_with(|| ("aave-v3".into(), "Lending".into(), 0.0, vec![]));
-        g.2 += aave_rows.iter().filter_map(|r| r["usd"].as_f64()).sum::<f64>();
-        g.3.extend(aave_rows);
-        g.3.extend(atoken_rows);
+    for (chain, pool, lender, acct) in loans {
+        let Some((sup, bor, hf, receipts)) = acct else { continue };
+        total += sup;
+        debt += bor;
+        *by_kind.entry("lent").or_default() += sup;
+        let g = groups.entry(lender.name.into()).or_insert_with(|| (lender.slug.into(), "Lending".into(), 0.0, vec![]));
+        g.2 += sup - bor;
+        g.3.push(json!({
+            "chainId": chain, "chain": chain_label(chain), "kind": "lent", "name": format!("{} account", lender.name), "pool": pool, "suppliedUsd": r2(sup), "borrowedUsd": r2(bor),
+            "healthFactor": hf.map(|h| r2(h.min(1e6))), "usd": r2(sup - bor),
+        }));
+        g.3.extend(receipts);
     }
     if !eigen.is_empty() {
         let usd: f64 = eigen.iter().filter_map(|r| r["usd"].as_f64()).sum();
@@ -893,12 +923,12 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "howItWorks": "First look: every protocol on every chain. After that, only what the wallet held, re-scanning a chain fully when the wallet sends a transaction there, and everything once a day. Pass fresh=true to scan everything now.",
             "chainsFailed": parts.iter().map(|(c, what)| json!({ "chainId": c, "chain": chain_label(*c), "notRead": what })).collect::<Vec<_>>(),
             "chainsNotCovered": unavailable.iter().map(|c| json!({ "chainId": c, "chain": chain_label(*c) })).collect::<Vec<_>>(),
-            "protocolsChecked": checked_protocols.len() + usize::from(!aave_pools.is_empty() && !checked_protocols.contains("aave-v3")),
+            "protocolsChecked": checked_protocols.iter().map(String::as_str).chain(pools.iter().map(|(.., l)| l.slug)).collect::<HashSet<_>>().len(),
             "vaultsChecked": markets.iter().filter(|m| m.kind != "lend" && m.address.as_deref().map(|a| a.len() == 42).unwrap_or(false)).count(),
             "otherBlockchains": non_evm,
             "notReadHereYet": pending,
         },
-        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
+        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
@@ -912,7 +942,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "wallet_portfolio",
         "title": "Everything a wallet holds in DeFi",
-        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave supplied and borrowed with the health factor, Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
+        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave, SparkLend, HyperLend and Venus supplied and borrowed with the health factor, Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "An EVM address (0x...) or a Solana address." },
             "fresh": { "type": "boolean", "description": "Scan every protocol on every chain now instead of only what the wallet used (default false)." },
@@ -1076,15 +1106,27 @@ mod missed_reads {
         let w = std::env::var("AAVE_WALLET").unwrap().to_lowercase();
         for (c, p) in MORE_AAVE {
             let at = std::time::Instant::now();
-            let (r, m) = crate::missed::trial(aave_account(&http, *c, p, &w)).await;
-            println!("{} reserves {} account {:?} missed {m:?} {:?}", chain_label(*c), aave_reserves(&http, *c, p).await.len(), r.map(|x| (x.0, x.1, x.2)), at.elapsed());
+            let (r, m) = crate::missed::trial(aave_account(&http, *c, p, "Aave V3", &w)).await;
+            println!("{} reserves {} account {:?} missed {m:?} {:?}", chain_label(*c), aave_reserves(&http, *c, p, "Aave V3").await.len(), r.map(|x| (x.0, x.1, x.2)), at.elapsed());
+        }
+    }
+
+    #[test]
+    fn lenders_are_known_to_the_registry() {
+        for (c, a, l) in OTHER_LENDERS {
+            assert_eq!(*a, a.to_lowercase());
+            assert!(crate::registry::protocols().iter().any(|p| p["slug"] == l.slug), "{} on {c}", l.name);
         }
     }
 
     #[tokio::test]
     async fn a_debt_that_cannot_be_read_is_reported() {
         let http = dead();
-        let (acct, m) = missed_in(aave_account(&http, 1, "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2", W)).await;
+        for (c, pool, l) in OTHER_LENDERS {
+            let (acct, m) = missed_in(loan_account(&http, *c, pool, *l, W)).await;
+            assert!(acct.is_none() && m.contains(&(*c, l.name.into())), "{m:?}");
+        }
+        let (acct, m) = missed_in(aave_account(&http, 1, "0x87870bca3f3fd6335c3f4ce8392d69350b4fa4e2", "Aave V3", W)).await;
         assert!(acct.is_none());
         assert!(m.contains(&(1, "Aave V3".into())), "{m:?}");
         let (rows, m) = missed_in(eigenlayer(&http, W)).await;
