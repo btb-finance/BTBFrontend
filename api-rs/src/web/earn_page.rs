@@ -357,7 +357,7 @@ r.addEventListener('click',async function(e){
  var o=e.target.closest('[data-open]');if(o){o.closest('.erow').classList.add('open');var i=o.closest('.erow').querySelector('input');if(i&&!/Mobi|Android|iPhone/.test(navigator.userAgent))i.focus();return}
  var m=e.target.closest('[data-max]');if(m){m.closest('.erow').querySelector('input').value='max';return}
  var b=e.target.closest('button[data-q]');if(!b||busy)return;var inp=b.closest('.erow').querySelector('input'),v=(inp.value||'').trim();
- if(!/^(\d+(\.\d+)?|max)$/.test(v)){say('Enter an amount.','err');return}
+ if(!/^(\d+(\.\d+)?|max)$/.test(v)){inp.setAttribute('aria-invalid','true');inp.focus();say('Enter an amount.','err');return}
  busy=true;var orig=b.textContent,done=false;say('');var go=function(t){b.textContent=t};
  try{go('Preparing...');var x=await fetch('/earn/build?'+b.dataset.q+'&amount='+encodeURIComponent(v),{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
   if(P.fallback){location.href=P.fallback;return}

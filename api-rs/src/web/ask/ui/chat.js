@@ -1,5 +1,5 @@
 // Starting up, the model list, and asking: the stream of events becomes charts, approval cards, then the answer.
-(async function(){var j=await chats();stored=!!(j&&j.stored);
+var booted=(async function(){var j=await chats();stored=!!(j&&j.stored);
  if(stored){$('ask-hist-btn').hidden=false;$('ask-menu').querySelector('[data-a=hist]').hidden=false;$('ask-menu').querySelector('[data-a=share]').hidden=false;$('ask-share-btn').hidden=false;$('ask-note').textContent='Chats are saved on BTB for 90 days. Delete them any time in History. Free models may log questions: do not paste private keys.';
   var last='';try{last=localStorage.getItem('btb-ask-chat')||''}catch(e){}
   var ok=last?await loadChat(last):false;if(!ok&&j.chats.length)await loadChat(j.chats[0].id);paintSide()}
@@ -9,7 +9,10 @@ function renderModelMenu(curId){var menu=$('ask-mdl-menu'),lbl=$('ask-mdl-lbl');
 fetch('/ask/models',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){models=j.models||[];var inp=$('ask-model'),saved='';try{saved=localStorage.getItem('btb-ask-model')||''}catch(e){}
  var cur=(saved&&models.some(function(m){return m.id===saved}))?saved:(models[0]?models[0].id:'');
  inp.value=cur;renderModelMenu(cur);
- if(j.configured===false){$('ask-note').textContent='The agent is not switched on yet.'}}).catch(function(){});
+ if(j.configured===false){$('ask-note').textContent='The agent is not switched on yet.'}
+ // A question typed on the home page starts a new chat here; without the agent it waits in the box.
+ var next='';try{next=sessionStorage.getItem('btb-ask-next')||'';sessionStorage.removeItem('btb-ask-next')}catch(e){}
+ if(next)booted.catch(function(){}).then(function(){newChat();if(j.configured===false){$('ask-in').value=next;grow()}else ask(next)})}).catch(function(){});
 (function(){var btn=$('ask-mdl-btn'),menu=$('ask-mdl-menu'),inp=$('ask-model');if(!btn||!menu)return;
  btn.addEventListener('click',function(e){e.stopPropagation();var pm=$('ask-menu');if(pm)pm.hidden=true;menu.hidden=!menu.hidden;btn.setAttribute('aria-expanded',String(!menu.hidden))});
  menu.addEventListener('click',function(e){var b=e.target.closest('button[data-id]');if(!b)return;var id=b.dataset.id;inp.value=id;try{localStorage.setItem('btb-ask-model',id)}catch(_){}renderModelMenu(id);menu.hidden=true;btn.setAttribute('aria-expanded','false')});

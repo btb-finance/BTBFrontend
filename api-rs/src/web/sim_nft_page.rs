@@ -31,8 +31,8 @@ const STYLE: &str = r#"<style>
 const SIM_JS: &str = r##"(function(){
 var $=function(id){return document.getElementById(id)};
 var esc=function(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')};
-var usd=function(x){var n=Number(x);return isFinite(n)?(n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
-var pct=function(x){var n=Number(x);return isFinite(n)?n.toFixed(1)+'%':'—'};
+var usd=function(x){var n=Number(x);return isFinite(n)?(n<0?'-':'')+'$'+Math.abs(n).toLocaleString('en-US',{maximumFractionDigits:2}):'n/a'};
+var pct=function(x){var n=Number(x);return isFinite(n)?n.toFixed(1)+'%':'n/a'};
 var sel=$('sim-pool'),amt=$('sim-amt'),days=$('sim-days'),out=$('sim-out'),msg=$('sim-msg'),ch=$('sim-chain');
 function loadPools(){
   var c=ch.value;sel.innerHTML='<option>Loading pools...</option>';
@@ -102,8 +102,8 @@ function load(){
   var w=cw()||'0x000000000000000000000000000000000000dEaD';
   fetch('/api/v1/btb?action=bear_status&wallet='+encodeURIComponent(w)).then(function(r){return r.json()}).then(function(d){
     var m=d.mint||{};
-    $('n-rem').textContent=m.remaining!=null?m.remaining:'—';
-    $('n-price').textContent=m.priceEth?(m.priceEth+' ETH'):'—';
+    $('n-rem').textContent=m.remaining!=null?m.remaining:'n/a';
+    $('n-price').textContent=m.priceEth?(m.priceEth+' ETH'):'n/a';
     $('n-held').textContent=cw()?(d.bearsInWallet!=null?d.bearsInWallet:'0'):'Connect';
     $('n-staked').textContent=cw()?(d.bearsStaked!=null?d.bearsStaked:'0'):'Connect';
     $('n-pend').textContent=cw()?(d.claimableBtbb!=null?d.claimableBtbb:'0'):'Connect';
@@ -129,7 +129,7 @@ load();
 
 /// `GET /nft`: BTB Bear NFT mint, stake, claim BTBB, and unstake — powered directly by `/api/v1/btb` (`build_btb`).
 pub async fn nft_page() -> Response {
-    let mut pg = Page::new("BTB Bear NFT — Mint & Stake", "mine", None);
+    let mut pg = Page::new("BTB Bear NFT, Mint & Stake", "mine", None);
     pg.desc = Some("Mint and stake BTB Bear NFTs on Ethereum to earn BTBB rewards and weekly XP. Powered by /api/v1/btb and MCP tool build_btb.");
     pg.canonical = Some("/nft");
     pg.extra_js = Some(NFT_JS);
@@ -138,11 +138,11 @@ pub async fn nft_page() -> Response {
 <h1>BTB Bear NFT</h1>
 <p class="sub">Mint and stake BTB Bears on Ethereum to earn BTBB rewards and 1,000 XP per Bear.</p>
 <div class="sn-kpis">
-<div class="sn-kpi"><div class="k">Remaining</div><div class="v" id="n-rem">—</div></div>
-<div class="sn-kpi"><div class="k">Mint price</div><div class="v" id="n-price">—</div></div>
-<div class="sn-kpi"><div class="k">Your Bears</div><div class="v" id="n-held">—</div></div>
-<div class="sn-kpi"><div class="k">Staked</div><div class="v" id="n-staked">—</div></div>
-<div class="sn-kpi"><div class="k">Pending BTBB</div><div class="v" id="n-pend">—</div></div>
+<div class="sn-kpi"><div class="k">Remaining</div><div class="v" id="n-rem">...</div></div>
+<div class="sn-kpi"><div class="k">Mint price</div><div class="v" id="n-price">...</div></div>
+<div class="sn-kpi"><div class="k">Your Bears</div><div class="v" id="n-held">...</div></div>
+<div class="sn-kpi"><div class="k">Staked</div><div class="v" id="n-staked">...</div></div>
+<div class="sn-kpi"><div class="k">Pending BTBB</div><div class="v" id="n-pend">...</div></div>
 </div>
 <div class="sn-box">
 <div class="sn-row">

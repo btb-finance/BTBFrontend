@@ -510,8 +510,8 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     let conc_panel = if let Some(c) = d["concentration"].as_object() {
         let parts: [(&str, f64, &str); 5] = [
             ("Top 10", c.get("top10").and_then(|v| v.as_f64()).unwrap_or(0.0), "var(--text)"),
-            ("Ranks 11–50", c.get("r11to50").and_then(|v| v.as_f64()).unwrap_or(0.0), "color-mix(in srgb,var(--text) 62%,transparent)"),
-            ("Ranks 51–100", c.get("r51to100").and_then(|v| v.as_f64()).unwrap_or(0.0), "color-mix(in srgb,var(--text) 38%,transparent)"),
+            ("Ranks 11 to 50", c.get("r11to50").and_then(|v| v.as_f64()).unwrap_or(0.0), "color-mix(in srgb,var(--text) 62%,transparent)"),
+            ("Ranks 51 to 100", c.get("r51to100").and_then(|v| v.as_f64()).unwrap_or(0.0), "color-mix(in srgb,var(--text) 38%,transparent)"),
             ("Pools & lockers", c.get("pools").and_then(|v| v.as_f64()).unwrap_or(0.0), "var(--green)"),
             ("Everyone else", c.get("rest").and_then(|v| v.as_f64()).unwrap_or(0.0), "color-mix(in srgb,var(--text) 16%,transparent)"),
         ];
@@ -815,10 +815,10 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             let quote = p["quote"].as_str().unwrap_or("?");
             let dex = p["dex"].as_str().unwrap_or("");
             let ver = p["version"].as_str().unwrap_or("");
-            let fee = p["feePct"].as_f64().map(|f| format!("{f:.2}%")).unwrap_or_else(|| "—".into());
+            let fee = p["feePct"].as_f64().map(|f| format!("{f:.2}%")).unwrap_or_else(|| "n/a".into());
             let liq = usd(p["liquidityUsd"].as_f64().unwrap_or(0.0));
             let vol = usd(p["volume24hUsd"].as_f64().unwrap_or(0.0));
-            let apr = p["feeApr"].as_f64().map(|a| format!("{:.0}%", a * 100.0)).unwrap_or_else(|| "—".into());
+            let apr = p["feeApr"].as_f64().map(|a| format!("{:.0}%", a * 100.0)).unwrap_or_else(|| "n/a".into());
             let url = p["url"].as_str().unwrap_or("#");
             rows.push_str(&format!(
                 r#"<tr><td><b>{sym} / {quote}</b><div class="muted" style="font-size:var(--t-cap)">{dex} {ver}</div></td><td class="n">{fee}</td><td class="n">{liq}</td><td class="n">{vol}</td><td class="n up">{apr}</td><td class="acts"><a class="btn" href="{url}" target="_blank" rel="noreferrer">View</a></td></tr>"#,
@@ -1031,8 +1031,9 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     let result = if token.is_empty() { String::new() } else { super::swap_page::pending(&data_url) };
     app.tokens.warm(&app.http);
     let first = if token.is_empty() { popular(&app).await } else { String::new() };
+    let back = if token.is_empty() { "" } else { r#"<a class="muted" href="/scan">&larr; Token check</a>"# };
     let body = format!(
-        r#"{STYLE}<h1 style="margin:4px 0 12px;font-size:var(--t-title2)">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp go" type="submit">Scan token</button></div></form><div class="schits" id="schits">{first}</div>{quick_actions}{result}{pools_html}"#,
+        r#"{STYLE}{back}<h1 style="margin:4px 0 12px;font-size:var(--t-title2)">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp go" type="submit">Scan token</button></div></form><div class="schits" id="schits">{first}</div>{quick_actions}{result}{pools_html}"#,
         esc(&heading), ui::search("token", "", token, "Token name, symbol or address")
     );
     ok(pg.render(&body), "public, max-age=30")
@@ -1072,9 +1073,9 @@ mod tests {
                 "tiers": { "gte5": 200, "gte100": 180, "gte1k": 150, "gte10k": 87, "gte100k": 25 },
                 "cohorts": [
                     { "name": "Whale", "range": "$100k+", "wallets": 25, "usd": 50000000.0 },
-                    { "name": "Dolphin", "range": "$10k–$100k", "wallets": 87, "usd": 12000000.0 },
-                    { "name": "Lobster", "range": "$1k–$10k", "wallets": 63, "usd": 2000000.0 },
-                    { "name": "Shrimp", "range": "$5–$1k", "wallets": 25, "usd": 10000.0 }
+                    { "name": "Dolphin", "range": "$10k to $100k", "wallets": 87, "usd": 12000000.0 },
+                    { "name": "Lobster", "range": "$1k to $10k", "wallets": 63, "usd": 2000000.0 },
+                    { "name": "Shrimp", "range": "$5 to $1k", "wallets": 25, "usd": 10000.0 }
                 ]
             },
             "topHolders": [{ "address": "0x1111111111111111111111111111111111111111", "share": 0.12, "usd": 10104000.0, "label": null, "contract": false }],

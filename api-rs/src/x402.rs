@@ -137,7 +137,7 @@ pub async fn requirements(http: &reqwest::Client, tool: &str, url: &str) -> Valu
 /// resources (CDP, PayAI and others) list it after a settled payment. The body example comes from the tool's schema.
 fn bazaar(tool: &str) -> Value {
     static EXAMPLES: LazyLock<std::collections::HashMap<String, Value>> = LazyLock::new(|| {
-        crate::tools::definitions().iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), example_body(&d["inputSchema"])))).collect()
+        crate::tools::legacy_definitions().iter().chain(crate::tools::definitions().iter()).filter_map(|d| Some((d["name"].as_str()?.to_string(), example_body(&d["inputSchema"])))).collect()
     });
     let body = EXAMPLES.get(tool).cloned().unwrap_or_else(|| json!({}));
     json!({
@@ -272,7 +272,10 @@ pub fn attach_settlement(r: &mut Response, settlement: &Value) {
 
 /// GET /api/v1/pricing: prices per tool and the ways to pay.
 pub async fn pricing_json(http: &reqwest::Client) -> Value {
-    let tools: Vec<Value> = crate::tools::definitions().iter().filter_map(|t| t["name"].as_str()).map(|n| json!({ "tool": n, "usd": price(n) })).collect();
+    // Every single tool with its own price, then the grouped MCP tools under the names they were listed by before.
+    let (each, grouped) = (crate::tools::legacy_definitions(), crate::tools::definitions());
+    let mut seen = std::collections::HashSet::new();
+    let tools: Vec<Value> = each.iter().chain(grouped.iter()).filter_map(|t| t["name"].as_str()).filter(|n| seen.insert(n.to_string())).map(|n| json!({ "tool": n, "usd": price(n) })).collect();
     let solana = solana_fee_payer(http).await.is_some();
     json!({
         "protocol": "x402 v2 (HTTP 402 Payment Required)",
@@ -432,6 +435,16 @@ pub fn attach_receipt(r: &mut Response, key: u64) {
 #[cfg(test)]
 mod cdp_test {
     use super::*;
+    /// The price list names every tool that can be called, with what it really costs.
+    #[tokio::test]
+    async fn the_price_list_has_every_tool() {
+        let v = super::pricing_json(&reqwest::Client::new()).await;
+        let usd = |n: &str| v["tools"].as_array().unwrap().iter().find(|t| t["tool"] == n).map(|t| t["usd"].as_f64().unwrap());
+        assert_eq!(usd("build_swap"), Some(0.0));
+        assert_eq!(usd("wallet_portfolio"), Some(super::price("wallet_portfolio")));
+        assert!(usd("wallet").is_some(), "the grouped names stay listed");
+    }
+
     #[test]
     fn jwt_verifies() {
         use ed25519_dalek::Verifier;

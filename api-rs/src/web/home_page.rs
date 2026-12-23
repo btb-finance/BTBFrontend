@@ -1,113 +1,210 @@
-//! `/`: the API and the AI connection. The app's own pages (pools, earn, portfolio) are one tap away in the menu, so
-//! they are not repeated here. Every number is an answer of an API tool; the page only lays it out.
+//! `/`: one question box and live answers. Tapping a question shows its answer in large type; the box hands anything
+//! else to Ask. Below it, one panel to connect an AI or an app. Every number is an answer of an API tool.
 
 use super::*;
 
 const STYLE: &str = r#"<style>
-.ho{display:flex;flex-direction:column;gap:clamp(36px,5vw,64px);padding:clamp(12px,3vw,40px) 0 32px}
-.ho h2{font-size:var(--t-title);letter-spacing:var(--tight);line-height:1.15;margin:0}.ho-h{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin:0 2px 14px}.ho-h a{font-size:var(--t-sub);font-weight:600;white-space:nowrap}
-.ho-top{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:clamp(20px,4vw,56px);align-items:center}
-.ho h1{font-size:var(--t-hero);line-height:1.04;letter-spacing:var(--tight);font-weight:600;margin:0;text-wrap:balance}
-.ho-sub{font-size:var(--t-title3);line-height:1.5;color:var(--soft);margin:16px 0 22px;max-width:520px;text-wrap:pretty}
-.ho-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
-.ho-card{background:var(--card);border:1px solid var(--line);border-radius:20px;overflow:hidden;min-width:0}
-.ho-n{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);border-radius:20px;background:var(--card);overflow:hidden}.ho-n div{padding:18px 20px;border-left:1px solid var(--line)}.ho-n div:first-child{border-left:0}.ho-n b{display:block;font-size:var(--t-title);letter-spacing:var(--tight);font-variant-numeric:tabular-nums}.ho-n span{font-size:var(--t-sub);color:var(--mute)}
-.ho-do{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ho-do a{display:flex;flex-direction:column;gap:5px;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--text);transition:border-color .12s,transform .12s}.ho-do a:hover{border-color:var(--green);transform:translateY(-2px);color:var(--text)}
-.ho-do svg{width:22px;height:22px;color:var(--green);margin-bottom:8px}.ho-do b{font-size:var(--t-title3);letter-spacing:var(--tight)}.ho-do span{font-size:var(--t-sub);line-height:1.45;color:var(--mute)}
-.ho-steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;counter-reset:s}.ho-steps div{counter-increment:s;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card)}.ho-steps div:before{content:counter(s);display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--green-soft);color:var(--green);font-size:var(--t-sub);font-weight:600;margin-bottom:12px}.ho-steps b{font-size:var(--t-title3)}.ho-steps p{margin:4px 0 0;font-size:var(--t-sub);color:var(--mute)}
-.ho-top .hm-endbar{margin-top:16px;max-width:520px}.ho-top .ho-links{margin-top:0}
-.ho-code{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:clamp(18px,4vw,48px);align-items:center}.ho-code p{font-size:var(--t-head);line-height:1.5;color:var(--soft);margin:12px 0 18px}
-.ho-code pre{margin:0;padding:14px 18px;font-family:var(--mono);font-size:var(--t-foot);line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}.ho-code pre+pre{border-top:1px solid var(--line);color:var(--soft)}.ho-code pre i{font-style:normal;color:var(--green)}
-.ho-price{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.ho-price a{display:block;padding:18px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--text)}.ho-price a:hover{border-color:var(--green);color:var(--text)}.ho-price span{font-size:var(--t-sub);color:var(--mute)}.ho-price b{display:block;font-size:var(--t-title);letter-spacing:var(--tight);margin:4px 0}
-.ho .faq summary{font-size:var(--t-head)}.ho .faq p{font-size:var(--t-sub)}
-@media (max-width:900px){.ho-top,.ho-code,.ho-steps,.ho-price{grid-template-columns:minmax(0,1fr)}.ho-steps div{display:grid;grid-template-columns:28px minmax(0,1fr);column-gap:12px;padding:13px 15px}.ho-steps div:before{grid-row:1/3;margin:0}.ho-n,.ho-do{grid-template-columns:repeat(2,minmax(0,1fr))}.ho-n div:nth-child(3){border-left:0}.ho-n div:nth-child(n+3){border-top:1px solid var(--line)}.ho-do a{padding:15px}.ho-price a{padding:14px 15px}.ho-sub{font-size:var(--t-body)}}
+.hq h1{font-size:clamp(44px,6.8vw,88px);line-height:1;letter-spacing:-.035em;font-weight:600;margin:0;text-align:center;text-wrap:balance}
+.hq{padding-top:clamp(12px,3.5vh,64px)}.hq-s{font-size:var(--t-title3);line-height:1.45;color:var(--soft);text-align:center;margin:14px auto 22px;max-width:760px;text-wrap:balance}
+.hq-f{display:flex;align-items:center;gap:8px;max-width:680px;height:64px;margin:0 auto;padding:0 10px 0 26px;border-radius:999px;background:var(--card);border:1px solid var(--line2);transition:border-color .12s,box-shadow .12s}.hq-f:focus-within{border-color:var(--blue);box-shadow:0 0 0 4px var(--blue-soft)}
+.hq-f input,.hq-f input:focus{flex:1;min-width:0;height:100%;padding:0;border:0;outline:0;box-shadow:none;background:none;color:var(--text);font:inherit;font-size:19px}.hq-f input::placeholder{color:var(--mute)}
+.hq-f button{flex:none;display:grid;place-items:center;width:44px;height:44px;min-height:0;padding:0;border:0;border-radius:50%;background:var(--text);color:var(--bg)}.hq-f button svg{width:20px;height:20px}
+.hq-q{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:16px auto 0;max-width:820px;padding:0;border:0}.hq-q .tbp{height:40px;max-width:none}.hq-q .tbp:has(input:focus-visible){box-shadow:0 0 0 3px var(--blue-soft)}
+.hq-a{display:none;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(28px,6vw,88px);align-items:center;min-height:290px;margin-top:clamp(28px,5vh,64px);animation:hqin .35s ease-out}@keyframes hqin{from{opacity:0;transform:translateY(10px)}}@media (prefers-reduced-motion:reduce){.hq-a{animation:none}}
+.hq:has(#q0:checked) .a0,.hq:has(#q1:checked) .a1,.hq:has(#q2:checked) .a2,.hq:has(#q3:checked) .a3,.hq:has(#q4:checked) .a4{display:grid}
+.hq-n{font-size:clamp(60px,8vw,116px);line-height:.98;letter-spacing:-.045em;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.hq-n.w{font-size:clamp(48px,6.2vw,84px)}
+.hq-a p{font-size:clamp(19px,2vw,24px);line-height:1.35;letter-spacing:-.01em;color:var(--soft);margin:16px 0 20px;max-width:21em;text-wrap:pretty}.hq-a p b{color:var(--text)}.hq-o{font-size:var(--t-head);font-weight:600}
+.ho-r{display:flex;align-items:center;gap:14px;min-height:68px;padding:10px 0;border-top:1px solid var(--line);color:var(--text)}.hq-l>:first-child{border-top:0}a.ho-r:hover{color:var(--text)}a.ho-r:hover b{text-decoration:underline;text-underline-offset:3px}
+.ho-r .m{flex:1;min-width:0}.ho-r b{display:block;font-size:17px;font-weight:600;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ho-r i{display:block;font-style:normal;font-weight:400;font-size:var(--t-sub);color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ho-r .v{text-align:right;font-variant-numeric:tabular-nums}
+.ho-lg{display:inline-flex;flex:none}.ho-lg span{position:relative;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--card2);border:2px solid var(--bg);font-size:var(--t-foot);font-weight:600;color:var(--soft);overflow:hidden}.ho-lg span+span{margin-left:-13px}.ho-lg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hc{margin-top:clamp(56px,9vh,110px);padding:clamp(28px,5vw,64px);border-radius:32px;background:var(--card);border:1px solid var(--line)}
+.hc h2,.he h2{font-size:clamp(32px,4.6vw,56px);line-height:1.05;letter-spacing:-.03em;margin:0;text-wrap:balance}.hc .hq-q{justify-content:flex-start;margin:24px 0 0}
+.hc-p{display:none;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:clamp(24px,4vw,56px);align-items:center;min-height:250px;margin-top:24px}.hc:has(#c0:checked) .p0,.hc:has(#c1:checked) .p1,.hc:has(#c2:checked) .p2,.hc:has(#c3:checked) .p3{display:grid}
+.hc-p p{font-size:var(--t-title3);line-height:1.45;color:var(--soft);margin:0 0 22px}.hc-p .tbp{height:44px;padding:0 22px}
+.hc-c{min-width:0;border-radius:18px;background:var(--bg2);overflow:hidden}.hc-c pre{margin:0;padding:20px 22px;font-family:var(--mono);font-size:var(--t-foot);line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text)}.hc-c pre+pre{border-top:1px solid var(--line);color:var(--soft)}
+.hc-u{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:20px 22px}.hc-u code{font-size:var(--t-head);overflow-wrap:anywhere}.hc-u small{display:block;font-size:var(--t-foot);color:var(--mute);margin-bottom:4px;font-family:var(--font)}
+.he{text-align:center;padding:clamp(64px,11vh,130px) 0 clamp(32px,6vh,72px)}.he p{font-size:var(--t-title3);line-height:1.5;color:var(--soft);max-width:560px;margin:18px auto 26px;text-wrap:balance}.he div{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}.he .tbp{height:44px;padding:0 22px}.he small{display:block;margin-top:28px;font-size:var(--t-foot);color:var(--mute)}
+@media (max-width:900px){.hq-a{grid-template-columns:minmax(0,1fr);gap:22px;align-items:start;min-height:0}.hc-p{grid-template-columns:minmax(0,1fr);min-height:0}}
+@media (max-width:640px){.hq-s{font-size:var(--t-body);margin:14px auto 22px}.hq-f{height:58px;padding:0 7px 0 20px}.hq-f input,.hq-f input:focus{font-size:17px}.hq-q:not(.k){flex-wrap:nowrap;justify-content:flex-start;overflow-x:auto;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);padding:2px var(--pad);scrollbar-width:none}.hq-q::-webkit-scrollbar{display:none}.hq-q .tbp{flex:none}.hc{border-radius:24px;padding:28px 18px}.hc-c pre{padding:16px}}
 </style>"#;
 
-/// What the API and a connected AI can do: (title, line, icon path).
-const CAN: [(&str, &str, &str); 6] = [
-    ("Read any wallet", "Tokens, positions, fees, loans and rewards in one call.", r#"<rect x="3" y="6" width="18" height="14" rx="3"/><path d="M3 10h18M16 15h2"/>"#),
-    ("Rank pools", "Real fees and returns, with a risk grade and fake volume left out.", r#"<path d="M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11Z"/>"#),
-    ("Compare yields", "Lending, vaults, staking and borrowing on the same terms.", r#"<path d="M4 18 10 12l4 4 6-8"/><path d="M15 8h5v5"/>"#),
-    ("Check tokens", "Taxes, holders, locks and a safety grade before you buy.", r#"<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6l-8-3Z"/><path d="m9 12 2 2 4-4"/>"#),
-    ("Follow real world assets", "Tokenized stocks, treasuries and gold, and who can buy them.", r#"<path d="M3 10 12 4l9 6H3ZM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/>"#),
-    ("Prepare transactions", "Swap, bridge, lend and manage liquidity. You sign.", r#"<path d="M16 3l4 4-4 4M20 7H4M8 21l-4-4 4-4M4 17h16"/>"#),
-];
+/// Round logos side by side: each shows its first letter until (or unless) the image loads.
+fn logos(list: &[(Option<&str>, &str)]) -> String {
+    let one = |(url, name): &(Option<&str>, &str)| {
+        let img = url.filter(|u| u.starts_with('/') || u.starts_with("https://")).map(|u| format!(r#"<img src="{}" alt="" width="34" height="34" decoding="async" onerror="this.remove()">"#, esc(u))).unwrap_or_default();
+        format!("<span>{}{img}</span>", esc(&name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()))
+    };
+    format!(r#"<span class="ho-lg" aria-hidden="true">{}</span>"#, list.iter().map(one).collect::<String>())
+}
 
-const CHAT: &str = r#"<path d="M21 14a3 3 0 0 1-3 3H8l-5 4V6a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v8Z"/>"#;
-const CODE: &str = r#"<path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/>"#;
-const PHONE: &str = r#"<rect x="7" y="2" width="10" height="20" rx="3"/><path d="M11 18h2"/>"#;
+/// A row as the app draws it: logos, a name with a line under it, a value with a line under it.
+fn row(href: &str, logos: &str, name: &str, line: &str, value: &str, under: &str) -> String {
+    let (open, close) = if href.is_empty() { (r#"<div class="ho-r">"#.to_string(), "</div>") } else { (format!(r#"<a class="ho-r" href="{}">"#, esc(href)), "</a>") };
+    format!(r#"{open}{logos}<span class="m"><b>{}</b><i>{}</i></span><span class="v"><b>{}</b><i>{}</i></span>{close}"#, esc(name), esc(line), esc(value), esc(under))
+}
+
+/// One answer: the number in large type, a sentence about it, a way in, and what comes next to it.
+struct Answer {
+    ask: &'static str,
+    big: String,
+    text: String,
+    href: String,
+    open: &'static str,
+    rows: String,
+}
+
+fn num(v: &Value) -> f64 {
+    v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok())).unwrap_or(0.0)
+}
+
+/// The questions that have a live answer now. One without an answer is left out.
+fn answers(pools: &[Value], markets: &[Value], borrow: &[Value], stocks: &Value, check: Option<&Value>) -> Vec<Answer> {
+    let cap = overview_page::cap_first;
+    let mut out = Vec::new();
+    let pair = |p: &Value| {
+        let names: Vec<&str> = s(p, "pair").split(['-', '/']).collect();
+        let l = |i: usize| (p["tokenLogos"][i].as_str(), names.get(i).copied().unwrap_or("?"));
+        logos(&[l(0), l(1)])
+    };
+    if let Some(p) = pools.first() {
+        out.push(Answer {
+            ask: "Top lower risk pool",
+            big: usd(num(&p["fees24hUsd"])),
+            text: format!("in fees in 24 hours, on <b>{}</b> at {} on {}. Risk grade {}.", esc(s(p, "pair")), esc(s(p, "dex")), esc(s(p, "chain")), esc(s(p, "risk"))),
+            href: pool_href(s(p, "key")),
+            open: "Open this pool",
+            rows: pools.iter().skip(1).take(4).map(|p| row(&pool_href(s(p, "key")), &pair(p), s(p, "pair"), &format!("{} on {}", s(p, "dex"), s(p, "chain")), &usd(num(&p["fees24hUsd"])), &format!("Risk {}", s(p, "risk")))).collect(),
+        });
+    }
+    // One market of each protocol, so the list compares.
+    let one_each = |list: &[Value]| { let mut seen = std::collections::HashSet::new(); list.iter().filter(|m| seen.insert(s(m, "protocol").to_string())).take(5).cloned().collect::<Vec<Value>>() };
+    let icon = |m: &Value| format!(r#"<span class="ho-lg" aria-hidden="true">{}</span>"#, overview_page::proto_icon(s(m, "protocol")).replace(r#"<span class="pi">"#, "<span>"));
+    let best = one_each(markets);
+    if let Some(m) = best.first() {
+        out.push(Answer {
+            ask: "Best USDC yield",
+            big: format!("{}%", pct_plain(num(&m["totalApyPct"]))),
+            text: format!("a year on <b>{}</b>, {}. {} is supplied there now.", esc(s(m, "protocol")), esc(&cap(s(m, "chain"))), usd(num(&m["tvlUsd"]))),
+            href: "/earn?token=USDC".into(),
+            open: "See all USDC rates",
+            rows: best.iter().skip(1).map(|m| row("", &icon(m), s(m, "protocol"), &cap(s(m, "chain")), &format!("{}%", pct_plain(num(&m["totalApyPct"]))), "a year")).collect(),
+        });
+    }
+    let loans = one_each(borrow);
+    if let Some(m) = loans.first() {
+        out.push(Answer {
+            ask: "Cheapest ETH loan",
+            big: format!("{}%", pct_plain(num(&m["borrowApyPct"]))),
+            text: format!("a year to borrow USDC on <b>{}</b>, {}. Up to {}% of your ETH.", esc(s(m, "protocol")), esc(&cap(s(m, "chain"))), pct_plain(num(&m["maxLtvPct"]))),
+            href: "/earn".into(),
+            open: "Open Earn",
+            rows: loans.iter().skip(1).map(|m| row("", &icon(m), s(m, "protocol"), &cap(s(m, "chain")), &format!("{}%", pct_plain(num(&m["borrowApyPct"]))), "a year")).collect(),
+        });
+    }
+    let priced: Vec<&Value> = stocks["tokens"].as_array().into_iter().flatten().filter(|t| t["priceUsd"].is_number()).collect();
+    if let Some(t) = priced.first() {
+        out.push(Answer {
+            ask: "NVIDIA on chain",
+            big: format!("${:.2}", num(&t["priceUsd"])),
+            text: format!("for <b>{}</b> from {}. {} tokens track NVIDIA today.", esc(s(t, "symbol")), esc(s(t, "issuer")), thousands(stocks["matched"].as_u64().unwrap_or(priced.len() as u64))),
+            href: "/tokenized-stocks/venues".into(),
+            open: "See all stocks",
+            rows: priced.iter().skip(1).take(4).map(|t| row("", "", s(t, "symbol"), t["issuer"].as_str().unwrap_or("Issuer"), &format!("${:.2}", num(&t["priceUsd"])), "")).collect(),
+        });
+    }
+    if let Some(c) = check.filter(|c| c["checked"] == true) {
+        let fact = |k: &str, v: &str| row("", "", k, "", v, "");
+        out.push(Answer {
+            ask: "AERO warnings",
+            big: cap(s(c, "verdict")),
+            text: match c["flags"][0].as_str() {
+                Some(w) => format!("on <b>{}</b>: {}.", esc(s(c, "symbol")), esc(w)),
+                None => format!("on <b>{}</b> in the quick check.", esc(s(c, "symbol"))),
+            },
+            href: format!("/scan?chain=base&token={AERO}"),
+            open: "See the full check",
+            rows: [
+                fact("Buy tax", &format!("{}%", pct_plain(num(&c["buyTaxPct"])))),
+                fact("Sell tax", &format!("{}%", pct_plain(num(&c["sellTaxPct"])))),
+                fact("Can be sold", if c["honeypot"] == false { "Yes" } else { "Check first" }),
+                c["holders"].as_u64().map(|n| fact("Holders", &thousands(n))).unwrap_or_default(),
+            ].concat(),
+        });
+    }
+    out
+}
+
+/// The questions as choices and their answers; the first one is open. Works without JavaScript.
+fn stage(list: &[Answer]) -> String {
+    let pick: String = list.iter().enumerate().map(|(i, a)| format!(r#"<label class="tbp"><input type="radio" name="hq" id="q{i}"{}>{}</label>"#, if i == 0 { " checked" } else { "" }, esc(a.ask))).collect();
+    let panes: String = list.iter().enumerate().map(|(i, a)| {
+        let word = if a.big.starts_with(|c: char| c == '$' || c.is_ascii_digit()) && !a.big.contains(' ') { "" } else { " w" };
+        format!(r#"<div class="hq-a a{i}"><div><div class="hq-n{word}">{}</div><p>{}</p><a class="hq-o" href="{}">{}</a></div><div class="hq-l">{}</div></div>"#, esc(&a.big), a.text, esc(&a.href), a.open, a.rows)
+    }).collect();
+    format!(r#"<fieldset class="hq-q" aria-label="Questions with a live answer">{pick}</fieldset>{panes}"#)
+}
+
+const AERO: &str = "0x940181a94a35a4569e4529a3cdfb74e38fd98631";
+
+/// Hands the question to Ask inside this browser: it never becomes part of an address.
+const JS: &str = r#"(()=>{const f=document.getElementById('hqf');if(!f)return;f.addEventListener('submit',e=>{e.preventDefault();const v=f.querySelector('input').value.trim();if(!v){f.querySelector('input').focus();return}try{sessionStorage.setItem('btb-ask-next',v)}catch(_){}location.href='/ask'})})();"#;
 
 /// The page, and whether its live answers are all there (right after a restart some tools are still loading).
 pub async fn build(app: &App, base: &str) -> (String, bool) {
     let mut pg = Page::new("DeFi API and MCP Server for AI and Apps", "home", None);
-    pg.desc = Some("One API for live DeFi data and ready to sign transactions. Connect Claude, ChatGPT, Cursor or your own code. Free to start, no signup.");
+    pg.desc = Some("Ask DeFi anything: live answers from 50+ chains, here, in Claude, ChatGPT and Cursor, or through one API. Free to start, no signup.");
+    pg.extra_js = Some(JS);
     let (claude, cursor, _) = install_links(base);
-    let (cov, pools, yields, borrow, rwa) = futures::join!(
-        coverage(app),
-        quick(app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("B")), ("minTvlUsd", json!(1_000_000)), ("limit", json!(1))])),
-        quick(app, "compare_yield", args(&[("token", json!("USDC")), ("kinds", json!(["lend", "vault"])), ("sortBy", json!("totalApy")), ("minTvlUsd", json!(10_000_000)), ("limit", json!(1))])),
-        quick(app, "borrow_options", args(&[("collateral", json!("ETH")), ("borrow", json!("USDC")), ("minAvailableUsd", json!(100_000)), ("limit", json!(1))])),
+    let (pools, yields, borrow, rwa, check) = futures::join!(
+        quick(app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("B")), ("minTvlUsd", json!(1_000_000)), ("limit", json!(5))])),
+        quick(app, "compare_yield", args(&[("token", json!("USDC")), ("kinds", json!(["lend", "vault"])), ("sortBy", json!("totalApy")), ("minTvlUsd", json!(10_000_000)), ("limit", json!(50))])),
+        quick(app, "borrow_options", args(&[("collateral", json!("ETH")), ("borrow", json!("USDC")), ("minAvailableUsd", json!(100_000)), ("limit", json!(50))])),
         quick(app, "rwa_tokens", args(&[("query", json!("NVDA")), ("limit", json!(6))])),
+        quick(app, "quick_token_check", args(&[("chain", json!("base")), ("token", json!(AERO))])),
     );
-    pg.tools.extend(["top_pools", "compare_yield", "borrow_options", "rwa_tokens"]);
-    let (npools, _, nprotos, nrwa, _, _) = cov;
-    let f = |v: &Value| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok())).unwrap_or(0.0);
+    pg.tools.extend(["top_pools", "compare_yield", "borrow_options", "rwa_tokens", "quick_token_check"]);
     let list = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_array().cloned()).unwrap_or_default();
     let (pools, markets) = (list(&pools, "pools"), list(&yields, "markets"));
     let full = !pools.is_empty() && !markets.is_empty();
-
-    // What a connected AI answers, from live calls.
-    let convo: Vec<Value> = [
-        ("Which lower risk pool earned the most fees in 24 hours?", "top_pools", pools.first().map(|p| format!("{} on {} ({}) earned {} in fees on {} of liquidity. Risk grade {}.", s(p, "pair"), s(p, "chain"), s(p, "dex"), usd(f(&p["fees24hUsd"])), usd(f(&p["tvlUsd"])), s(p, "risk")))),
-        ("Where does USDC earn the most?", "compare_yield", markets.first().map(|m| format!("{} pays {}% APY on {}, with {} supplied.", s(m, "name"), pct_plain(f(&m["totalApyPct"])), overview_page::cap_first(s(m, "chain")), usd(f(&m["tvlUsd"]))))),
-        ("Where is it cheapest to borrow USDC against ETH?", "borrow_options", list(&borrow, "markets").first().map(|m| format!("{} on {}: {}% a year, up to {}% of your ETH.", s(m, "protocol"), s(m, "chain"), pct_plain(f(&m["borrowApyPct"])), pct_plain(f(&m["maxLtvPct"]))))),
-        ("Which tokenized NVIDIA stocks trade on chain?", "rwa_tokens", rwa.as_ref().map(|r| format!("{} found: {}.", r["matched"], list(&rwa, "tokens").iter().take(5).map(|t| format!("{} ({})", s(t, "symbol"), t["issuer"].as_str().unwrap_or("issuer"))).collect::<Vec<_>>().join(", ")))),
-    ].into_iter().filter_map(|(q, t, a)| a.map(|a| json!({ "q": q, "tool": t, "a": a }))).collect();
-    let first = convo.first().cloned().unwrap_or(json!({ "q": "What is in my wallet?", "tool": "wallet_overview", "a": "Paste any EVM or Solana address to see balances, positions and loans in one answer." }));
-    pg.extra_js = Some(HOME_JS);
+    let live = answers(&pools, &markets, &list(&borrow, "markets"), &rwa.unwrap_or(Value::Null), check.as_ref());
     let mut body = format!(
-        r#"{STYLE}<div class="ho"><section class="ho-top"><div><h1>The DeFi API for AI and apps.</h1>
-<p class="ho-sub">Give Claude, ChatGPT or your own code live data from 50+ chains, and transactions that are ready to sign. Free to start, no signup.</p>
-<div class="ho-links"><a class="tbp go" href="{}">Add to Claude</a><a class="tbp" href="/account">Get an API key</a><a class="tbp" href="/ask">Ask BTB</a></div>
-<div class="hm-endbar"><code class="mono" id="mcp">{}</code><button type="button" data-copy="mcp">Copy</button></div></div>
-<div class="hm-term"><div class="msgs" id="msgs" style="height:300px;min-height:0;overflow-y:auto"><div class="msg me">{}</div><div class="toolchip"><span class="spin"></span>BTB · <span class="mono">{}</span></div><div class="msg ai">{}</div></div><div class="composer"><span id="typing" class="muted">Ask anything</span><span class="send">&#8593;</span></div></div><script type="application/json" id="convo">{}</script></section>"#,
-        esc(&claude), esc(base), esc(s(&first, "q")), esc(s(&first, "tool")), esc(s(&first, "a")), Value::Array(convo).to_string().replace('<', "\\u003c")
+        r#"{STYLE}<section class="hq"><h1>Ask DeFi anything.</h1><p class="hq-s">Live answers from 50+ chains. Here, in your AI, or through one API.</p>
+<form class="hq-f" id="hqf" action="/ask"><input type="text" maxlength="1000" autocomplete="off" enterkeyhint="send" placeholder="A pool, a token, any wallet" aria-label="Your question"><button type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button></form>{}</section>"#,
+        stage(&live)
     );
-    let tile = |href: &str, t: &str, d: &str, i: &str| format!(r#"<a href="{}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{i}</svg><b>{t}</b><span>{d}</span></a>"#, esc(href));
-    let can: String = CAN.iter().map(|(t, d, i)| tile("/data", t, d, i)).collect();
-    body.push_str(&format!(r#"<section><div class="ho-h"><h2>What your AI can do with it</h2><a href="/data">See all data</a></div><div class="ho-do">{can}</div></section>"#));
-
-    // A real request and the start of its real answer.
-    if let Some(p) = pools.first() {
-        let line = |k: &str| format!("  <i>\"{k}\"</i>: {}", esc(&p[k].to_string()));
-        let answer = ["pair", "chain", "dex", "tvlUsd", "fees24hUsd", "aprPct", "risk"].map(line).join(",\n");
-        body.push_str(&format!(
-            r#"<section class="ho-code"><div><h2>One call, one clear answer</h2><p>Plain REST and JSON. No key needed to try it, and the same tools work over MCP for AI agents.</p><div class="ho-links"><a class="tbp go" href="/try">Try it live</a><a class="tbp" href="/docs">Read the docs</a></div></div>
-<div class="ho-card"><pre>curl "{}/api/v1/pools?sortBy=fees&amp;maxRisk=B&amp;minTvlUsd=1000000&amp;limit=1"</pre><pre>{{
-{answer}
-}}</pre></div></section>"#,
-            esc(base)
-        ));
-    }
-    let apps = [
-        (claude.as_str(), "Claude", "Add it in one click, on web, desktop and phone.", CHAT),
-        ("/docs#chatgpt", "ChatGPT", "Paste the address as a custom connector.", CHAT),
-        (cursor.as_str(), "Cursor", "Install it in your editor in one click.", CODE),
-        ("/docs#rest", "Your own code", "REST and JSON from any language.", CODE),
-        ("/widgets", "Phone widget", "Live numbers on your Home Screen.", PHONE),
-        ("/ask", "Ask BTB", "Nothing to set up. Ask right here.", CHAT),
-    ].map(|(h, t, d, i)| tile(h, t, d, i)).concat();
-    body.push_str(&format!(r#"<section id="apps"><div class="ho-h"><h2>Works where you work</h2></div><div class="ho-do">{apps}</div></section>"#));
+    // The same answer as an app gets it.
+    let answer = pools.first().map(|p| format!("<pre>{{\n{}\n}}</pre>", ["pair", "chain", "fees24hUsd", "tvlUsd", "risk"].map(|k| format!("  \"{k}\": {}", esc(&p[k].to_string()))).join(",\n"))).unwrap_or_default();
+    let address = |id: &str| format!(r#"<div class="hc-c hc-u"><span><small>Connector address</small><code class="mono" id="{id}">{}</code></span><button type="button" data-copy="{id}">Copy</button></div>"#, esc(base));
+    let pane = |i: usize, text: &str, href: &str, go: &str, side: String| format!(r#"<div class="hc-p p{i}"><div><p>{text}</p><a class="tbp go" href="{}">{go}</a></div>{side}</div>"#, esc(href));
     body.push_str(&format!(
-        r#"<section class="ho-n" aria-label="Live coverage"><div><b>{}</b><span>Liquidity pools</span></div><div><b>{nprotos}</b><span>Protocols</span></div><div><b>{}</b><span>Real world assets</span></div><div><b>50+</b><span>Chains and Solana</span></div></section>"#,
-        thousands(npools as u64), thousands(nrwa as u64)
+        r#"<section class="hc"><h2>The same answers in your AI and your app.</h2><fieldset class="hq-q k" aria-label="Where to use BTB">{}</fieldset>{}{}{}{}</section>"#,
+        ["Claude", "ChatGPT", "Cursor", "Your code"].iter().enumerate().map(|(i, t)| format!(r#"<label class="tbp"><input type="radio" name="hc" id="c{i}"{}>{t}</label>"#, if i == 0 { " checked" } else { "" })).collect::<String>(),
+        pane(0, "One click, then just ask. Works on the web, on your desktop and on your phone.", &claude, "Add to Claude", address("mcp")),
+        pane(1, "Paste the address as a custom connector. The guide shows each step.", "/docs#chatgpt", "Open the guide", address("mcp2")),
+        pane(2, "Install it in your editor, and let it read the chain while you build.", &cursor, "Add to Cursor", address("mcp3")),
+        pane(3, "Plain JSON from any language. No key needed to try it.", "/try", "Try it live", format!(r#"<div class="hc-c"><pre>curl "{}/api/v1/pools?sortBy=fees&amp;maxRisk=B&amp;minTvlUsd=1000000&amp;limit=1"</pre>{answer}</div>"#, esc(base))),
     ));
-    body.push_str(r#"<section><div class="ho-h"><h2>Safe to give to an AI</h2></div><div class="ho-steps"><div><b>Tested</b><p>Each step runs on the live chain first. If one would fail, you get no link.</p></div><div><b>Explained</b><p>What leaves your wallet, what comes back and what it costs.</p></div><div><b>Signed by you</b><p>Only your wallet can approve. BTB never holds your keys.</p></div></div></section>"#);
-    body.push_str(r#"<section><div class="ho-h"><h2>Simple pricing</h2><a href="/pricing">All prices</a></div><div class="ho-price"><a href="/try"><span>No signup</span><b>Free</b><span>20 calls a minute. Enough to try everything.</span></a><a href="/account"><span>Free key</span><b>Free</b><span>120 calls a minute after one sign in.</span></a><a href="/pricing"><span>Pay as you go</span><b>From $0.01</b><span>per call, in USDC. No cap per minute, and failed calls are free.</span></a></div></section>"#);
-    body.push_str(r#"<section class="faq"><div class="ho-h"><h2>Questions</h2></div>
-<details><summary>Do I need an account?</summary><p>No. Connect your AI or call the API right away. A free key gives you higher limits.</p></details>
-<details><summary>Can BTB or an AI move my funds?</summary><p>No. BTB only prepares transactions. You review them and approve in your own wallet.</p></details>
-<details><summary>Where do the numbers come from?</summary><p>From the chains themselves, cross checked with protocol contracts and public market data. Suspicious volume is left out of rankings.</p></details>
-<details><summary>Is this financial advice?</summary><p>No. BTB shows data and risk grades. Every decision is yours.</p></details></section></div>"#);
+    body.push_str(r#"<section class="he"><h2>Free to start. Yours to sign.</h2><p>120 calls a minute with a free key, then from $0.01 a call. BTB prepares transactions, and only your wallet can approve them.</p><div><a class="tbp go" href="/account">Get a free key</a><a class="tbp" href="/pricing">See pricing</a></div><small>Data and risk grades, not financial advice.</small></section>"#);
     (pg.render(&body), full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Each question shows its live answer, and one whose answer is missing is not asked.
+    #[test]
+    fn asks_only_what_it_can_answer() {
+        let markets = [json!({ "protocol": "Aave V3", "chain": "base", "totalApyPct": 4.0, "tvlUsd": 1e6 }), json!({ "protocol": "Aave V3", "chain": "ethereum", "totalApyPct": 3.0 }), json!({ "protocol": "Fluid", "chain": "base", "totalApyPct": 2.0 })];
+        let check = json!({ "checked": true, "symbol": "AERO", "verdict": "1 warning", "buyTaxPct": 0, "sellTaxPct": 0, "holders": 731081, "honeypot": false, "flags": ["owner can mint more"] });
+        let list = answers(&[], &markets, &[], &json!({ "matched": 10, "tokens": [{ "symbol": "NVDAX", "issuer": "xStocks", "priceUsd": 134.75 }] }), Some(&check));
+        assert_eq!(list.iter().map(|a| a.big.as_str()).collect::<Vec<_>>(), ["4%", "$134.75", "1 warning"]);
+        let h = stage(&list);
+        assert_eq!(h.matches(" checked").count(), 1);
+        for want in ["<b>Aave V3</b>, Base", "10 tokens track", "731,081", "owner can mint more", "hq-n w"] {
+            assert!(h.contains(want), "{want}");
+        }
+        assert_eq!(h.matches("Aave V3").count(), 1, "one market a protocol");
+        assert!(answers(&[], &[], &[], &Value::Null, None).is_empty());
+    }
 }

@@ -69,7 +69,7 @@ if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
  post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');
  for(var k2=0;k2<150;k2++){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc){if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.');break}await sleep(2000)}}
-return true};"##;
+if(window.toast)window.toast('Confirmed on chain','ok');return true};"##;
 
 pub(super) fn tabs(active: &str) -> String {
     let t = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if active == id { r#" class="on""# } else { "" });
@@ -342,7 +342,7 @@ var short=function(v){return /^0x[0-9a-fA-F]{40}$/.test(v)?v.slice(0,6)+'...'+v.
 var isNative=function(a){return !a||a==='native'||a==='SOL'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
 var onSol=function(){return String(s.chain).toLowerCase()==='solana'};var defTo=function(sym,ch){return String(ch).toLowerCase()==='solana'?(sym==='USDC'?'SOL':'USDC'):(sym==='USDC'?'ETH':'USDC')};
 var s={chain:root.dataset.chain,from:root.dataset.from,to:root.dataset.to,amount:root.dataset.amount||''};s.fromSym=short(s.from);s.toSym=short(s.to);
-var tokens=[],tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
+var tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
 var cw=function(){var ck=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};var w=ck('btb_wallet');if(onSol()){var sw=ck('btb_sol');return sw||(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?w:'')}return /^0x/i.test(w)?w:''};
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var sameChain=function(t){var c=String(s.chain).toLowerCase();return String(t.chainId)===c||String(t.chain).toLowerCase()===c||String(t.chain).toLowerCase().replace(/ chain$/,'')===c};
@@ -356,8 +356,8 @@ function cap(x){x=String(x);return x.charAt(0).toUpperCase()+x.slice(1)}
 function paintTk(){$('sw-from').innerHTML=ico(s.fromSym,s.from)+esc(s.fromSym)+chev();$('sw-to').innerHTML=ico(s.toSym,s.to)+esc(s.toSym)+chev()}
 function paint(){$('sw-amount').value=s.amount;$('sw-cl').textContent='on '+cap(cname());paintTk();loadCat();
  var sel=$('sw-chain');if(sel&&sel.value!==s.chain){var has=false;for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===s.chain)has=true;if(!has){var o=document.createElement('option');o.value=s.chain;o.textContent=s.chain;sel.appendChild(o)}sel.value=s.chain}
- var t=mine(),b=$('sw-bal');if(t){b.innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}else b.textContent=''}
-function setGo(label,off){var g=$('sw-go');g.textContent=label;g.disabled=!!off}
+ var t=mine(),b=$('sw-bal');if(t){b.innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}else b.textContent=seen&&cw()?'None found in this wallet':''}
+function setGo(label,off){$('sw-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('sw-go');g.textContent=label;g.disabled=!!off}
 function quote(){clearTimeout(timer);timer=setTimeout(run,300)}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}catch(e){}
  var a=parseFloat(s.amount),q=$('sw-q');if(!(a>0)){q.innerHTML='';$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);return}
@@ -366,7 +366,7 @@ function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}
   if(w&&w.dataset.ok){$('sw-get').textContent=w.dataset.getamt;$('sw-get').className='big';$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;$('sw-to').innerHTML=esc(s.toSym)+chev();
    var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
   else{$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
-function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
+function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
 var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;quote();paint2()});
 function paint2(){var t=mine();if(t){$('sw-bal').innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}}
 document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max');if(m){e.preventDefault();var t=mine();if(t){s.amount=String(t.max!=null?t.max:t.balance);paint();quote()}}});
@@ -529,7 +529,7 @@ function curCid(){return side==='from'?s.fromChain:s.toChain}
 function mine(){return tokens.find(function(t){return String(t.chainId)===String(s.fromChain)&&(String(t.address).toLowerCase()===String(s.from).toLowerCase()||(isNative(s.from)&&isNative(t.address))||String(t.symbol).toLowerCase()===String(s.from).toLowerCase())})}
 function paintTk(){$('br-from').innerHTML=ico(s.fromChain,s.fromSym,s.from)+esc(s.fromSym)+chev();$('br-to').innerHTML=ico(s.toChain,s.toSym,s.to)+esc(s.toSym)+chev()}
 function paint(){$('br-amount').value=s.amount;$('br-fc').value=s.fromChain;$('br-tc').value=s.toChain;paintTk();loadCat(s.fromChain);loadCat(s.toChain);var t=mine(),b=$('br-bal');if(t){b.innerHTML='Bal '+esc(fmt(t.balance))+' <a href="#" id="br-max">Max</a>'}else b.textContent=''}
-function setGo(label,off){var g=$('br-go');g.textContent=label;g.disabled=!!off}
+function setGo(label,off){$('br-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('br-go');g.textContent=label;g.disabled=!!off}
 function quote(){clearTimeout(timer);timer=setTimeout(run,350)}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap/bridge?'+qs())}catch(e){}
  signUrl='';var a=parseFloat(s.amount),q=$('br-q');

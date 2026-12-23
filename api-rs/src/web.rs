@@ -501,7 +501,9 @@ a{color:var(--blue);text-decoration:none}a:hover{color:color-mix(in srgb,var(--b
 .shell{position:relative;z-index:1;min-height:100vh;display:flex;flex-direction:column}
 header{position:sticky;top:0;z-index:5;background:rgba(10,12,16,.96);border-bottom:1px solid var(--line);padding:0 max(clamp(16px,2.5vw,28px),calc((100vw - 1240px)/2));display:flex;flex-wrap:wrap;align-items:center;gap:10px 12px;min-height:56px}
 .brand{display:flex;align-items:center;gap:12px;font-weight:600;font-size:var(--t-head);color:var(--text);letter-spacing:0}.brand:hover{color:var(--text)}
-.logo{width:32px;height:32px;border-radius:50%;box-shadow:0 4px 18px color-mix(in srgb,var(--blue) 35%,transparent)}
+/* The one shadow, for what floats over the page: menus, sheets, hints. */
+:root{--lift:0 18px 50px rgba(0,0,0,.4)}html[data-theme=light]{--lift:0 14px 44px rgba(18,21,26,.13)}
+.logo{width:32px;height:32px;border-radius:50%}
 nav{display:flex;flex-wrap:wrap;gap:4px 4px;align-items:center}
 nav a{color:var(--soft);padding:7px 11px;border-radius:8px;font-size:var(--t-sub)}nav a:hover{color:var(--text);background:var(--card)}nav a.on{color:var(--text);background:var(--card2)}
 main{flex:1;width:100%;max-width:1240px;margin:0 auto;padding:0 clamp(16px,2.5vw,28px)}
@@ -558,7 +560,7 @@ footer a{color:var(--soft)}
 .hero p{font-size:var(--t-head);color:var(--soft);max-width:680px;margin:14px auto 22px}
 .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line2);background:var(--card);border-radius:999px;padding:8px 16px;font-size:var(--t-foot);color:var(--soft);margin-bottom:24px}
 .pill b{color:var(--green);font-weight:600}
-.dot{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 10px var(--green)}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--green)}
 .ais{display:flex;flex-wrap:wrap;gap:12px;justify-content:center}
 .mcpurl{max-width:100%;display:inline-flex;align-items:center;gap:12px;margin-top:16px;background:var(--bg2);border:1px dashed var(--line2);border-radius:10px;padding:8px 8px 8px 16px;font-family:var(--mono);font-size:var(--t-sub);color:var(--soft)}
 .mcpurl button{height:30px;font-size:var(--t-foot)}
@@ -614,7 +616,7 @@ pre.code{margin:0;background:var(--bg2);border:1px solid var(--line);border-radi
 .addcard label{display:flex;flex-direction:column;gap:8px;font-size:var(--t-foot);color:var(--mute)}
 .fake{background:var(--bg2);border:1px solid var(--line2);border-radius:10px;padding:8px 12px;color:var(--text);font-size:var(--t-sub);word-break:break-all}
 .fakebtn{align-self:flex-start;background:var(--text);color:var(--bg);border-radius:10px;padding:8px 16px;font-weight:600;font-size:var(--t-sub)}
-.chat{background:var(--card);border:1px solid var(--line2);border-radius:18px;overflow:hidden;box-shadow:0 20px 60px rgba(0,0,0,.28)}
+.chat{background:var(--card);border:1px solid var(--line2);border-radius:18px;overflow:hidden}
 .chatbar{display:flex;align-items:center;gap:12px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:var(--t-sub);color:var(--soft)}
 .chatbar .dots{display:flex;gap:8px}.chatbar .dots i{width:10px;height:10px;border-radius:50%;background:var(--line2);display:block}
 .chatbar .conn{margin-left:auto;display:flex;align-items:center;gap:8px;font-size:var(--t-foot);color:var(--green)}
@@ -822,7 +824,7 @@ html[data-theme=light] .cta .btn:not(.go):hover{background:var(--card2);border-c
 .pr-hero h1{font-family:var(--font);font-size:var(--t-hero);line-height:1.06;letter-spacing:var(--tight);margin:0}
 .pr-hero h1 em{font-style:normal;color:var(--blue)}
 .pr-hero p{font-size:var(--t-head);line-height:1.55;color:var(--soft);margin:0}
-.pr-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:stretch}
+.pr-card h2{font-size:var(--t-head);margin:0;color:var(--soft)}.pr-card .pr-price b{font-size:var(--t-large)}.pr-list li:has(>b)::before{content:none}.pr-list li>b{font-weight:600;color:var(--text)}.pr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
 .pr-card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden}
 .pr-card.hot{background:var(--card);border-color:var(--blue);box-shadow:0 0 0 1px var(--blue)}
 .pr-top{display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -858,9 +860,9 @@ html[data-theme=light] .cta .btn:not(.go):hover{background:var(--card2);border-c
 .pr-chains{display:flex;flex-wrap:wrap;gap:8px}
 .pr-chain{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--text);background:var(--bg2);border:1px solid var(--line2);border-radius:999px;padding:5px 12px}
 html[data-theme=light] .pr-hero h1 em{background:none;color:var(--blue)}
-html[data-theme=light] .pr-card.hot{background:var(--card);box-shadow:0 16px 40px rgba(20,23,28,.1)}
+html[data-theme=light] .pr-card.hot{background:var(--card);box-shadow:0 12px 40px rgba(20,23,28,.06)}
 html[data-theme=light] .pr-ecard.btb{background:var(--card)}
-@media (max-width:1100px){.pr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.pr-bands{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:1100px){.pr-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.pr-bands{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:720px){
   .pr-wrap{gap:36px;padding:16px 0 28px}
   .pr-hero h1{font-size:var(--t-title);line-height:1.08}
@@ -1012,15 +1014,7 @@ html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(
 .ac-toast{padding:12px 16px;border-radius:12px;background:color-mix(in srgb,var(--blue) 10%,transparent);border:1px solid color-mix(in srgb,var(--blue) 32%,transparent);color:var(--text);font-size:var(--t-sub)}
 .ac-toast.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 35%,transparent);color:var(--green)}
 .ac-toast.err{background:rgba(229,130,106,.12);border-color:rgba(229,130,106,.38);color:var(--red)}
-.ac-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
-.ac-kpi{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;display:flex;flex-direction:column;gap:4px;min-width:0}
-.ac-kpi .v{font-size:var(--t-title2);margin-top:4px;overflow-wrap:anywhere}
-.ac-kpi.bal .v{color:var(--green)}
-.ac-kpi small{font-size:var(--t-foot);color:var(--mute)}
-.ac-mini{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-.ac-mini .ac-kpi{padding:12px 14px;border-radius:12px;background:var(--bg2)}
-.ac-mini .ac-kpi .k{font-size:var(--t-foot)}
-.ac-mini .ac-kpi .v{font-size:var(--t-title3);margin-top:2px}
+#in:not([hidden]){display:flex;flex-direction:column;gap:18px}.ac-walpill{max-width:100%;min-width:0}.ac-walpill #wallet{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (max-width:640px){.ac-head>div:last-child{display:grid!important;grid-template-columns:1fr 1fr;width:100%}.ac-head .ac-walpill{grid-column:1/-1;order:-1;flex-wrap:nowrap;justify-content:space-between}.ac-head #copywal{flex:none}}.ac-sum{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:18px}.ac-sum>div{padding:18px 20px;min-width:0}.ac-sum>div+div{border-left:1px solid var(--line)}.ac-sum .v{font-size:var(--t-title2);font-weight:600;margin:4px 0;overflow-wrap:anywhere}.ac-sum small{font-size:var(--t-foot);color:var(--mute)}
 .ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .ac-col{display:flex;flex-direction:column;gap:16px;min-width:0}
 .ac-card{background:var(--card);border:1px solid var(--line);border-radius:18px;overflow:hidden;min-width:0}
@@ -1040,7 +1034,7 @@ html[data-theme=light] .dt-head,html[data-theme=light] .dt-right{background:var(
 .ac-cost.free{color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent)}
 .ac-cost.paid{color:var(--text);background:var(--bg2);border:1px solid var(--line2)}
 html[data-theme=light] .ac-chead{background:var(--bg2)}
-@media (max-width:960px){.ac-gate,.ac-grid{grid-template-columns:minmax(0,1fr)}.ac-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:960px){.ac-gate,.ac-grid{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:640px){
   .ac-wrap{gap:18px;padding:16px 0 28px}
   .ac-gcard{padding:20px 16px;border-radius:16px;gap:14px}
@@ -1048,9 +1042,6 @@ html[data-theme=light] .ac-chead{background:var(--bg2)}
   .ac-gcard p{font-size:var(--t-head)}
   .ac-head h1{font-size:var(--t-title)}
   .ac-walpill{max-width:100%;flex-wrap:wrap;border-radius:14px;padding:8px 10px;gap:6px 8px;font-size:var(--t-foot)}
-  .ac-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-  .ac-kpi{padding:14px;border-radius:14px}
-  .ac-kpi .v{font-size:var(--t-title3)}
   .ac-card{border-radius:16px}
   .ac-chead{flex-wrap:wrap;padding:14px 16px;gap:8px}
   .ac-chead h2{font-size:var(--t-head)}
@@ -1085,8 +1076,7 @@ header .hbar .nw+.hb{margin-left:0}
 .hsearch-pill .hsp-lbl{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hsearch-pill kbd{font-size:var(--t-cap);padding:1px 6px;border-radius:5px;background:var(--card2);border:1px solid var(--line);color:var(--mute);flex:none}
 .hsp{position:fixed;inset:0;z-index:95;background:rgba(10,12,16,.46);backdrop-filter:blur(4px);display:flex;align-items:flex-start;justify-content:center;padding:min(13vh,110px) 12px 16px}.hsp[hidden]{display:none}
-.cmd-panel{width:min(560px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.42);overflow:hidden;display:flex;flex-direction:column}
-html[data-theme=light] .cmd-panel{box-shadow:0 24px 64px rgba(18,21,26,.16)}
+.cmd-panel{width:min(560px,100%);background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--lift);overflow:hidden;display:flex;flex-direction:column}
 .cmd-top{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
 .cmd-top svg{color:var(--mute);flex:none}
 .cmd-top input{flex:1;height:32px;padding:0;border:0!important;background:transparent!important;color:var(--text);font:inherit;font-size:var(--t-head);outline:0!important;-webkit-appearance:none;appearance:none}
@@ -1115,7 +1105,7 @@ footer{margin-top:24px!important;padding-top:12px!important;padding-bottom:12px!
 /* Add LP opens on top of the page: a panel from the right with a dimmed page behind it. */
 .drw{position:fixed;inset:0;z-index:95}.drw[hidden]{display:none}
 .drb{position:absolute;inset:0;background:rgba(0,0,0,.5);animation:drfade .2s ease both}
-.drp{position:absolute;top:12px;right:12px;bottom:12px;width:min(760px,calc(100vw - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:22px;box-shadow:0 24px 80px rgba(0,0,0,.5);overflow:hidden;animation:drin .26s cubic-bezier(.2,.8,.2,1) both}
+.drp{position:absolute;top:12px;right:12px;bottom:12px;width:min(760px,calc(100vw - 24px));background:var(--bg);border:1px solid var(--line2);border-radius:22px;box-shadow:var(--lift);overflow:hidden;animation:drin .26s cubic-bezier(.2,.8,.2,1) both}
 .drp iframe{display:block;width:100%;height:100%;border:0;background:var(--bg)}
 .drx{position:absolute;top:14px;right:14px;z-index:2;width:40px;height:40px;border-radius:50%;border:0;background:var(--card2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;cursor:pointer}.drx:hover{background:var(--line2)}
 @keyframes drin{from{transform:translateX(40px);opacity:0}to{transform:none;opacity:1}}@keyframes drfade{from{opacity:0}to{opacity:1}}
@@ -1167,7 +1157,7 @@ header{padding-left:max(clamp(16px,3vw,56px),calc((100vw - 232px - 2200px)/2))}}
 .tabbar summary::-webkit-details-marker{display:none}
 .tabbar .on{color:var(--text)}.tabbar>a.on svg,.tabbar summary.on svg{color:var(--blue)}
 .tabbar details{flex:1 1 0;min-width:0;position:static}
-.tabbar .sheet{position:absolute;left:8px;right:8px;bottom:calc(100% + 10px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px;background:var(--card2);border:1px solid var(--line2);border-radius:20px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.tabbar .sheet{position:absolute;left:8px;right:8px;bottom:calc(100% + 10px);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:12px;background:var(--card2);border:1px solid var(--line2);border-radius:20px;box-shadow:var(--lift)}
 .tabbar .sheet a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:78px;padding:12px 4px;border-radius:14px;font-size:var(--t-foot);font-weight:600;color:var(--soft);text-align:center}.tabbar .sheet a:hover{background:var(--card)}.tabbar .sheet a.on{background:var(--card);color:var(--text)}.tabbar .sheet a.on svg{color:var(--blue)}.tabbar .sheet svg{width:24px;height:24px}}
 @media (max-width:820px){th,td{white-space:normal;overflow-wrap:break-word;padding:8px 12px}td:first-child>a,td:last-child>a{white-space:nowrap}.scroll{overflow-x:visible}
 table.stack,table.stack tbody{display:block;width:100%}table.stack thead{display:none}
@@ -1198,8 +1188,7 @@ header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}heade
 .hb.wal{padding:0 16px;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:400;color:var(--text)}.hb.wal.off{background:var(--text);border-color:transparent;color:var(--bg);font-family:inherit;font-weight:600}
 .badge{position:absolute;top:2px;right:2px;min-width:15px;height:15px;padding:0 3.5px;border-radius:999px;background:var(--blue);color:var(--bg);font-size:var(--t-cap2);font-weight:600;line-height:15px;text-align:center;pointer-events:none}
 .i-sun{display:none}html[data-theme=light] .i-sun{display:block}html[data-theme=light] .i-moon{display:none}
-.sheetbox{position:fixed;top:62px;right:max(12px,calc((100vw - 2200px)/2));z-index:85;width:min(390px,calc(100vw - 16px));max-height:76vh;overflow:auto;background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:0 20px 54px rgba(0,0,0,.38);padding:0}.sheetbox[hidden]{display:none}
-html[data-theme=light] .sheetbox{box-shadow:0 20px 54px rgba(18,21,26,.14)}
+.sheetbox{position:fixed;top:62px;right:max(12px,calc((100vw - 2200px)/2));z-index:85;width:min(390px,calc(100vw - 16px));max-height:76vh;overflow:auto;background:var(--card);border:1px solid var(--line2);border-radius:16px;box-shadow:var(--lift);padding:0}.sheetbox[hidden]{display:none}
 #walletmenu{width:min(296px,calc(100vw - 16px))}
 .wm-head{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .wm-av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:var(--t-sub);color:#fff;flex:none}
@@ -1221,11 +1210,13 @@ html[data-theme=light] .sheetbox{box-shadow:0 20px 54px rgba(18,21,26,.14)}
 .sheetbox .empty{padding:22px 16px;color:var(--mute);text-align:center;font-size:var(--t-sub)}
 html[data-theme=light]{--bg:#F5F5F7;--bg2:#EFEFF2;--well:#F5F5F7;--card:#FFFFFF;--card2:#F2F2F4;--line:#E5E5EA;--line2:#D2D2D7;--text:#1D1D1F;--soft:#424245;--mute:#6A6A6F;--accent:#B5450F;--accent-soft:rgba(181,69,15,.1);--blue:#3358D6;--blue-soft:rgba(51,88,214,.12);--green:#0B7A53;--green-soft:rgba(11,122,83,.1);--amber:#8C5A00;--amber-soft:rgba(140,90,0,.1);--red:#C42B21;--red-soft:rgba(196,43,33,.1);color-scheme:light;background:#F5F5F7}
 html[data-theme=light] header{background:rgba(255,255,255,.94)}html[data-theme=light] .tabbar{background:rgba(255,255,255,.96)}html[data-theme=light] body{background:var(--bg)}
-html[data-theme=light] .sheetbox{box-shadow:0 18px 48px rgba(20,23,28,.18)}html[data-theme=light] .hero2::before{opacity:.14}html[data-theme=light] .hero-r .chat{background:rgba(255,255,255,.88)}
+html[data-theme=light] .hero2::before{opacity:.14}html[data-theme=light] .hero-r .chat{background:rgba(255,255,255,.88)}
 @media (max-width:640px){header .hbar{height:40px}header .hbar .hb{height:34px}header .hbar .badge{top:0;right:0;min-width:13px;height:13px;padding:0 3px;font-size:var(--t-cap2);line-height:13px}header .nw{height:40px}header .nw::before{width:32px;height:32px}header .wal{height:40px}header .wal .av{width:32px;height:32px}header nav{display:none}.sheetbox{top:58px;right:8px}}
 .sr{position:absolute!important;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 @media (max-width:900px){.hero h1{font-size:var(--t-large)}.hero{padding:44px 0 24px}.steps,.qs,.cards,.plans,.cols,.cols2{grid-template-columns:minmax(0,1fr)}.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.hide{display:none}}
 .badge[hidden]{display:none!important}
+/* A phone has no room for the page name and the balance: the name wins, the balance is one tap away. */
+@media (max-width:430px){header .nw{display:none!important}}
 /* calm theme: neutral surfaces, one accent, no red brand */
 .up,table.pools td.up,table.pools td a:not(.btn){color:var(--text)}@media (hover:hover){table.pools td a:not(.btn):hover{color:var(--blue)}}
 .grade,.grade.ok,.grade.up,.grade.warn{color:var(--text);background:var(--card2);border-color:transparent}
@@ -1279,7 +1270,7 @@ function run(){const q=i.value.trim();paintGoto(q);if(!q)return;if(c)c.abort();c
 i.addEventListener('input',()=>{clearTimeout(t);t=setTimeout(run,90)});
 i.addEventListener('keydown',e=>{const a=[...r.querySelectorAll('a')];if(e.key==='Escape'){closeP();B.focus();return}if(e.key==='ArrowDown'||e.key==='ArrowUp'){if(!a.length)return;e.preventDefault();cur=(cur+(e.key==='ArrowDown'?1:-1)+a.length)%a.length;a.forEach((x,k)=>x.classList.toggle('on',k===cur));a[cur].scrollIntoView({block:'nearest'});return}if(e.key==='Enter'){e.preventDefault();if(cur>=0&&a[cur]){a[cur].click();return}const q=i.value.trim();closeP();location.href=q?'/pools?q='+encodeURIComponent(q):'/pools'}});
 P.addEventListener('click',e=>{if(e.target===P)closeP()});
-r.addEventListener('click',e=>{if(e.target.closest('a'))setTimeout(()=>{closeP();i.value=''},50)});})();document.addEventListener('click',e=>{const rb=e.target.closest&&e.target.closest('.nrail');if(rb){const on=document.documentElement.toggleAttribute('data-rail');try{localStorage.setItem('btb-rail',on?'1':'0')}catch(_){}return}const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent);const o=b.textContent;b.textContent='Copied';setTimeout(()=>b.textContent=o,1200)}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=()=>{__label();window.__fold&&window.__fold()};(()=>{const cache=new Map(),TTL=20000,MAXAGE=600000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|assets\/|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
+r.addEventListener('click',e=>{if(e.target.closest('a'))setTimeout(()=>{closeP();i.value=''},50)});})();document.addEventListener('click',e=>{const rb=e.target.closest&&e.target.closest('.nrail');if(rb){const on=document.documentElement.toggleAttribute('data-rail');try{localStorage.setItem('btb-rail',on?'1':'0')}catch(_){}return}const b=e.target.closest&&e.target.closest('[data-copy]');if(!b)return;const t=document.getElementById(b.dataset.copy);if(t&&navigator.clipboard){navigator.clipboard.writeText(t.textContent).then(()=>window.toast('Copied','ok'),()=>window.toast('Could not copy. Select the text instead.','err'))}});const __label=()=>{document.querySelectorAll('table').forEach(t=>{const hs=[...t.querySelectorAll('thead th')];const f=t.querySelector('tbody tr');const cols=hs.length||(f?f.children.length:0);if(cols<3)return;const h=hs.map(x=>x.textContent.trim());t.classList.add('stack');if(cols===3)t.classList.add('s3');t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((c,i)=>{if(h[i])c.setAttribute('data-label',h[i])}))});};__label();window.__label=()=>{__label();window.__fold&&window.__fold()};(()=>{const cache=new Map(),TTL=20000,MAXAGE=600000;const skip=u=>u.origin!==location.origin||/^\/(sign|s\/|s$|api|account|try|status|offline|logo|favicon|manifest|sw\.js|assets\/|swap\/go|portfolio\/[^\/]+\/do)/.test(u.pathname);const key=u=>u.pathname+u.search;
 async function pull(u){const k=key(u);const r=await fetch(u.href,{credentials:'same-origin',headers:{'x-btb-page':'1'}});if(!r.ok||!/text\/html/.test(r.headers.get('content-type')||''))throw 0;const e={html:await r.text(),at:Date.now(),url:new URL(r.url)};if(!/id="pf"[^>]*data-state="(loading|partial)"/.test(e.html)){cache.set(k,e);cache.set(key(e.url),e)}return e}
 async function load(u,force){const k=key(u),c=cache.get(k),age=c?Date.now()-c.at:0;if(c&&!force&&age<MAXAGE){if(age>TTL&&!c.busy){c.busy=1;pull(u).catch(()=>{c.busy=0})}return c}return pull(u)}
 function run(code){const s=document.createElement('script');s.textContent=code;document.body.appendChild(s);s.remove()}
@@ -1345,7 +1336,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
  }
  wm.innerHTML=h;wm.hidden=!wm.hidden;nf.hidden=true}
 wb.onclick=()=>menu();
-wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w);const s=a.querySelector('span:last-child');if(s){s.textContent='Copied';setTimeout(()=>{s.textContent='Copy address'},1200)}}return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='theme')tb.click();else if(k==='keys')window.__openSearch&&window.__openSearch();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
+wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w).then(()=>window.toast('Address copied','ok'),()=>window.toast('Could not copy','err'))}wm.hidden=true;return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='theme')tb.click();else if(k==='keys')window.__openSearch&&window.__openSearch();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>{const de=document.documentElement,l=de.getAttribute('data-theme')==='light';if(l)de.removeAttribute('data-theme');else de.setAttribute('data-theme','light');try{localStorage.setItem('btb-theme',l?'dark':'light')}catch(_){}};
 let bt=0;async function bell(){clearTimeout(bt);try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}np();nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(prim()){if(r.headers.get('x-ready')==='1')window.__warm&&window.__warm('/portfolio');else bt=setTimeout(bell,3000)}}catch(_){}}
 bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true;if(!nf.hidden&&!nf.innerHTML)bell()};nf.onclick=e=>{if(e.target.closest('[data-nf-read]')){nf.querySelectorAll('.nf-dot').forEach(d=>d.remove());bg.hidden=true;return}if(e.target.closest('a'))nf.hidden=true};
@@ -1916,20 +1907,6 @@ const DATASETS: &[Dataset] = &[
     Dataset { id: "transactions", name: "Transactions", what: "Unsigned transactions for swaps, bridges, LP deposits, lending, borrowing and claims, each dry run step by step; decoding of any transaction or sign link before signing; status of any transaction.", tools: &["build_swap", "build_bridge", "build_add_liquidity", "build_lend", "build_borrow", "build_tx", "explain_tx", "tx_status"], sample_tool: "tx_status", sample_args: r#"{"chain":"ethereum","hash":"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060"}"# },
 ];
 
-/// Plays the home page conversation: types each question, shows the BTB tool being used, then the live answer.
-const HOME_JS: &str = r#"(()=>{
-document.querySelectorAll('[data-hmtab]').forEach(btn=>{btn.addEventListener('click',()=>{const k=btn.dataset.hmtab;document.querySelectorAll('[data-hmtab]').forEach(b=>b.classList.toggle('on',b===btn));document.querySelectorAll('[data-hmpane]').forEach(p=>{p.hidden=p.dataset.hmpane!==k})})});
-const box=document.getElementById('msgs'),typing=document.getElementById('typing'),data=document.getElementById('convo');if(!box||!data)return;
-const C=JSON.parse(data.textContent);if(!C.length||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
-const sleep=t=>new Promise(r=>setTimeout(r,t));const el=(c,t)=>{const d=document.createElement('div');d.className=c;if(t!=null)d.textContent=t;return d};
-let i=0;const down=()=>box.scrollTo({top:box.scrollHeight,behavior:'smooth'});(async function loop(){while(box.isConnected){const c=C[i%C.length];if(i%C.length===0)box.innerHTML='';i++;
-typing.textContent='';for(const ch of c.q){typing.textContent+=ch;await sleep(26)}await sleep(320);typing.textContent='Ask anything';
-box.appendChild(el('msg me',c.q));down();await sleep(420);
-const chip=el('toolchip');chip.innerHTML='<span class="spin on"></span>Asking BTB · <span class="mono"></span>';chip.querySelector('.mono').textContent=c.tool;box.appendChild(chip);down();await sleep(1100);
-chip.firstChild.className='spin';chip.childNodes[1].textContent='BTB · ';
-const ai=el('msg ai','');box.appendChild(ai);const words=c.a.split(' ');for(const w of words){ai.textContent+=(ai.textContent?' ':'')+w;down();await sleep(38)}
-await sleep(i%C.length===0?5500:3000)}})()})();"#;
-
 /// One-click install links for the AI apps, carrying this server's MCP address.
 fn install_links(mcp: &str) -> (String, String, String) {
     use base64::Engine;
@@ -1965,7 +1942,16 @@ async fn home(app: App, h: HeaderMap) -> Response {
             let _ = job.await;
         }
     }
-    let (html, full) = PAGES.lock().unwrap().get(&base).map(|(_, h, f)| (h.clone(), *f)).unwrap_or_default();
+    // Someone else's visit is building the first copy: wait for it, never answer with an empty page.
+    for _ in 0..150 {
+        if PAGES.lock().unwrap().contains_key(&base) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let Some((html, full)) = PAGES.lock().unwrap().get(&base).map(|(_, h, f)| (h.clone(), *f)) else {
+        return (StatusCode::SERVICE_UNAVAILABLE, [("retry-after", "3"), ("refresh", "3"), ("cache-control", "no-store")], "Starting up. This page reloads by itself.").into_response();
+    };
     // A page with a card still missing is not worth keeping anywhere.
     ok(html, if full { "public, max-age=30" } else { "no-store" })
 }
@@ -2010,7 +1996,7 @@ fn pct_plain(x: f64) -> String {
 }
 
 async fn data(State(app): State<App>, h: HeaderMap) -> Response {
-    let mut pg = Page::new("Datasets — Live Multi-Chain DeFi Data Catalog", "data", None);
+    let mut pg = Page::new("Datasets: Live Multi-Chain DeFi Data Catalog", "data", None);
     pg.tools.push("GET /api/v1");
     let base = crate::base_url(&h);
     let (claude, _, _) = install_links(&base);
@@ -2175,7 +2161,7 @@ function renderForm(tool,vals){
   const props=(tool.schema&&tool.schema.properties)||{};
   const req=new Set((tool.schema&&tool.schema.required)||[]);
   const keys=Object.keys(props);
-  if(!keys.length){box.innerHTML='<div class="muted" style="grid-column:1/-1;font-size:var(--t-sub)">This tool takes no arguments — click <b>Run tool</b> directly.</div>';return}
+  if(!keys.length){box.innerHTML='<div class="muted" style="grid-column:1/-1;font-size:var(--t-sub)">This tool takes no arguments, click <b>Run tool</b> directly.</div>';return}
   keys.forEach(k=>{
     const p=props[k]||{};const f=document.createElement('div');f.className='tr-fld';
     const ty=Array.isArray(p.type)?p.type.join('|'):(p.type||'string');
@@ -2447,7 +2433,7 @@ async fn try_it(State(_app): State<App>, h: HeaderMap, Query(qm): Q) -> Response
 }
 
 async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
-    let pg = Page::new("Pricing — Simple Usage Pricing & x402", "pricing", None);
+    let pg = Page::new("Pricing", "pricing", None);
     let base = crate::base_url(&h);
     let (claude, _, _) = install_links(&base);
 
@@ -2457,10 +2443,11 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
     let mut p02: Vec<String> = Vec::new();
     let mut p03: Vec<String> = Vec::new();
     let mut p05: Vec<String> = Vec::new();
-    for def in crate::tools::definitions() {
+    for def in crate::tools::legacy_definitions() {
         let Some(name) = def["name"].as_str() else { continue };
         let cents = (crate::x402::price(name) * 100.0).round() as u64;
         match cents {
+            _ if crate::x402::price(name) > 0.0 && cents == 0 => p01.push(name.to_string()),
             0 => free_tools.push(name.to_string()),
             1 => p01.push(name.to_string()),
             2 => p02.push(name.to_string()),
@@ -2489,83 +2476,44 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
     body.push_str(
         r#"<section class="pr-hero">
 <h1>Pricing</h1>
-<p>Start free over REST and MCP with no signup. Get 120 free calls/min with a wallet key, or pay per call in USDC with prepaid balance or x402. Failed calls are never charged.</p>
+<p>Start free. Pay only when you need more.</p>
 </section>"#,
     );
 
-    // 2. Four Clear Pricing Tier Cards
+    // 2. Three plans: the price is what people look for, so it leads; each one says what it adds to the one before.
     body.push_str(&format!(
         r#"<section class="pr-grid">
-<div class="pr-card">
-<div class="pr-top"><h2>Open</h2><span class="pr-badge">No signup</span></div>
-<div class="pr-price"><b>$0</b><span>forever</span></div>
-<p class="pr-desc">Connect your AI assistant or test REST calls right away with zero keys or accounts.</p>
-<ul class="pr-list">
-<li>20 calls / minute per IP</li>
-<li>Every read tool across REST &amp; MCP</li>
-<li>All transaction builders ($0 / call)</li>
-<li>50+ EVM chains &amp; Solana included</li>
-</ul>
-<div class="pr-act"><a class="btn" href="/try">Open live playground</a></div>
-</div>
-
-<div class="pr-card">
-<div class="pr-top"><h2>Free Key</h2><span class="pr-badge">Wallet login</span></div>
-<div class="pr-price"><b>$0</b><span>/ month</span></div>
-<p class="pr-desc">Sign in once with your wallet for 6x higher free limits and per-key usage logs.</p>
-<ul class="pr-list">
-<li>120 calls / minute per API key</li>
-<li>No email, password, or credit card</li>
-<li>Live 24h call &amp; spend dashboard</li>
-<li>Instant top-up whenever you scale</li>
-</ul>
-<div class="pr-act"><a class="btn" href="/account">Create free API key</a></div>
-</div>
-
-<div class="pr-card hot">
-<div class="pr-top"><h2>Pay-As-You-Go</h2><span class="pr-badge">Recommended</span></div>
-<div class="pr-price"><b>$0.01</b><span>– $0.05 / call</span></div>
-<p class="pr-desc">Lift rate limits for production apps &amp; autonomous agents with prepaid USDC or x402.</p>
-<ul class="pr-list">
-<li>No per-minute cap while funded or paying via x402</li>
-<li>Pay with prepaid USDC balance or per-call x402 v2</li>
-<li>Base, Polygon, Arbitrum &amp; Solana USDC (zero gas)</li>
-<li>Transaction builders stay $0; failed calls never billed</li>
-</ul>
-<div class="pr-act"><a class="btn go" href="/account">Top up USDC balance</a><a class="btn" href="/api/v1/pricing">View JSON price list</a></div>
-</div>
-
-<div class="pr-card">
-<div class="pr-top"><h2>Enterprise</h2><span class="pr-badge">Custom SLA</span></div>
-<div class="pr-price"><b>Custom</b><span>contract</span></div>
-<p class="pr-desc">Dedicated throughput, continuously tracked user wallet fleets, and real-time alerts.</p>
-<ul class="pr-list">
-<li>Tracked wallet fleets refreshed every 5 minutes</li>
-<li>Webhooks: balances, loan risk, out-of-range LPs</li>
-<li>Batch endpoints &amp; custom rate envelopes</li>
-<li>White-label widget &amp; private MCP gateway</li>
-</ul>
-<div class="pr-act">{}</div>
-</div>
+<div class="pr-card"><h2>Free</h2><div class="pr-price"><b>$0</b><span>forever</span></div>
+<p class="pr-desc">For your AI assistant, a side project or a first try.</p>
+<ul class="pr-list"><li>20 calls a minute with no signup</li><li>120 calls a minute with a free key</li><li>Every tool, every chain</li><li>Building transactions is always free</li></ul>
+<div class="pr-act"><a class="btn" href="/account">Get a free key</a></div></div>
+<div class="pr-card hot"><h2>Pay as you go</h2><div class="pr-price"><b>$0.01</b><span>to $0.05 a call</span></div>
+<p class="pr-desc">For apps and agents in production. No monthly fee.</p>
+<ul class="pr-list"><li><b>Everything in Free, plus:</b></li><li>No limit per minute</li><li>Pay in USDC from a balance, or per call with x402</li><li>Failed calls are never charged</li></ul>
+<div class="pr-act"><a class="btn go" href="/account">Start with USDC</a></div></div>
+<div class="pr-card"><h2>Enterprise</h2><div class="pr-price"><b>Custom</b></div>
+<p class="pr-desc">For wallets, funds and platforms with many users.</p>
+<ul class="pr-list"><li><b>Everything in Pay as you go, plus:</b></li><li>Your users' wallets refreshed every 5 minutes</li><li>Webhooks for balances, loans and ranges</li><li>Private MCP gateway and your own limits</li></ul>
+<div class="pr-act">{}</div></div>
 </section>"#,
-        contact_link("Contact sales")
+        contact_link("Contact us").replace("btn go", "btn")
     ));
 
     // 3. Economics: DIY Web3 Stack vs BTB Finance
     body.push_str(
         r#"<section><div class="hm-head"><h2>Running your own stack vs. BTB</h2><p>What it costs to maintain RPCs, indexers, and wallet APIs yourself compared to calling BTB.</p></div>
 <div class="pr-econ">
-<div class="pr-ecard"><h3><span>Building it yourself</span><span class="pr-badge">$900 – $2,700+/mo</span></h3>
-<div class="pr-erow"><span>Archive &amp; multi-chain RPCs (50+ chains + Solana)</span><b>$300 – $1,200/mo</b></div>
-<div class="pr-erow"><span>Wallet &amp; DeFi position tracking APIs</span><b>$200 – $700/mo</b></div>
-<div class="pr-erow"><span>Indexers, price feeds &amp; CPU/GPU compute workers</span><b>$400 – $800+/mo</b></div>
+<div class="pr-ecard"><h3><span>Building it yourself</span><span class="pr-badge">$900 to $2,700+/mo</span></h3>
+<div class="pr-erow"><span>Archive &amp; multi-chain RPCs (50+ chains + Solana)</span><b>$300 to $1,200/mo</b></div>
+<div class="pr-erow"><span>Wallet &amp; DeFi position tracking APIs</span><b>$200 to $700/mo</b></div>
+<div class="pr-erow"><span>Indexers, price feeds &amp; CPU/GPU compute workers</span><b>$400 to $800+/mo</b></div>
 <div class="pr-erow"><span>Engineering time maintaining ABIs &amp; broken nodes</span><b>Weeks / quarter</b></div>
 </div>
 <div class="pr-ecard btb"><h3><span>Using BTB Finance</span><span class="pr-badge" style="color:var(--green);border-color:color-mix(in srgb,var(--green) 40%,transparent)">$0 fixed / mo</span></h3>
 <div class="pr-erow"><span>50+ EVM chains &amp; Solana RPC pooling &amp; caching</span><b>Included</b></div>
 <div class="pr-erow"><span>Multi-chain wallets, V3/V4 LPs &amp; loan health</span><b>Included</b></div>
 <div class="pr-erow"><span>LP range sims, risk grades &amp; wash-filtered APRs</span><b>Included</b></div>
-<div class="pr-erow"><span>Free 120 req/min key + $0.01–$0.05 overflow calls</span><b>Pay only usage</b></div>
+<div class="pr-erow"><span>Free 120 req/min key + $0.01 to $0.05 overflow calls</span><b>Pay only usage</b></div>
 </div>
 </div></section>"#,
     );
@@ -2575,7 +2523,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
         r#"<section id="rates"><div class="hm-head"><h2>Per-call rates</h2><p>Free tier calls cost $0 up to your rate limit. Past the limit, each call is billed at the rate below. JSON feed: <a class="mono" href="/api/v1/pricing">/api/v1/pricing</a>.</p></div>
 <div class="pr-bands">
 <div class="pr-band"><div class="pr-bandhead"><b>$0.00</b><span>Free</span></div><p>Unsigned transaction builders &amp; sign status checks are always free.</p><div class="pr-tools">{}</div></div>
-<div class="pr-band"><div class="pr-bandhead"><b>$0.01</b><span>Standard</span></div><p>Fast market snapshots, pool lists, DEX summaries &amp; token prices.</p><div class="pr-tools">{}</div></div>
+<div class="pr-band"><div class="pr-bandhead"><b>$0.01</b><span>Standard</span></div><p>Pool lists, DEX summaries, market snapshots. A single token price is only $0.002.</p><div class="pr-tools">{}</div></div>
 <div class="pr-band"><div class="pr-bandhead"><b>$0.02</b><span>Analytics</span></div><p>RWA registries, Pendle/Merkl yields, loan health &amp; pool comparisons.</p><div class="pr-tools">{}</div></div>
 <div class="pr-band"><div class="pr-bandhead"><b>$0.03</b><span>Deep Sim</span></div><p>LP range backtests, calldata decoding, token safety &amp; position scans.</p><div class="pr-tools">{}</div></div>
 <div class="pr-band"><div class="pr-bandhead"><b>$0.05</b><span>Full Scan</span></div><p>Complete multi-chain wallet portfolios &amp; cross-chain borrow routing.</p><div class="pr-tools">{}</div></div>
@@ -2589,7 +2537,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 
     // 5. Two Payment Rails: API Key vs x402 v2
     body.push_str(&format!(
-        r#"<section id="start"><div class="hm-head"><h2>Two ways to pay</h2><p>Use a prepaid API key or pay per request in USDC with x402 — no monthly subscriptions.</p></div>
+        r#"<section id="start"><div class="hm-head"><h2>Two ways to pay</h2><p>Use a prepaid API key or pay per request in USDC with x402. No monthly subscription.</p></div>
 <div class="hm-conn-grid">
 <div class="hm-lcard"><h3>1. Prepaid API key (best for apps)</h3><p style="color:var(--soft);margin:0;font-size:var(--t-head)">Connect your wallet at <a href="/account">/account</a>, click <b>Make my API key</b>, and top up any amount in USDC. Free up to 120 req/min; overflow deducts automatically from your balance.</p>
 {}
@@ -2600,7 +2548,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 <div class="hm-ctas" style="margin-top:auto"><a class="btn" href="/api/v1/pricing">Inspect x402 schema</a><a class="btn" href="/docs">Integration guide</a></div></div>
 </div></section>"#,
         code("c-p1", &format!("# Free anonymous call (20 req/min)\ncurl -s '{base}/api/v1/pools?chain=base&limit=3'\n\n# With your wallet API key (120 req/min free + prepaid overflow)\ncurl -s '{base}/api/v1/pools?chain=base' \\\n  -H 'x-api-key: YOUR_API_KEY'")),
-        code("c-p2", &format!("# Discover accepted chains, USDC contracts & exact tool prices\ncurl -s '{base}/api/v1/pricing'\n\n# Repeat a 402 call with signed payment — failed tools are never settled\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' \\\n  -H 'PAYMENT-SIGNATURE: <base64-x402-payload>'")),
+        code("c-p2", &format!("# Discover accepted chains, USDC contracts & exact tool prices\ncurl -s '{base}/api/v1/pricing'\n\n# Repeat a 402 call with signed payment. Failed tools are never settled\ncurl -s '{base}/api/v1/wallet/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045' \\\n  -H 'PAYMENT-SIGNATURE: <base64-x402-payload>'")),
     ));
 
     // 6. Billing FAQ
@@ -2609,7 +2557,7 @@ async fn pricing(State(_app): State<App>, h: HeaderMap) -> Response {
 <div class="hm-faqgrid">
 <div class="hm-faqcard"><h3>Am I ever charged if a tool call fails?</h3><p>No. For both prepaid API keys and x402 payments, settlement only occurs after the tool returns a valid response. Errors and upstream timeouts are never billed.</p></div>
 <div class="hm-faqcard"><h3>Does the payer need gas for x402 USDC calls?</h3><p>No. You only sign an off-chain authorization; the facilitator verifies and settles the USDC transfer on Base, Polygon, Arbitrum, or Solana without requiring native gas.</p></div>
-<div class="hm-faqcard"><h3>What data do you store about my users?</h3><p>Only public blockchain addresses passed in queries — never names, emails, or passwords. Every wallet response includes the exact timestamp it was read.</p></div>
+<div class="hm-faqcard"><h3>What data do you store about my users?</h3><p>Only public blockchain addresses passed in queries, never names, emails, or passwords. Every wallet response includes the exact timestamp it was read.</p></div>
 <div class="hm-faqcard"><h3>Do transaction tools take custody of funds?</h3><p>Never. All <span class="mono">build_*</span> tools are free ($0.00) and return unsigned transactions + dry-run previews. Users always review and sign in their own wallet.</p></div>
 </div></section>"#,
     );
@@ -2692,7 +2640,7 @@ async fn status(State(app): State<App>) -> Response {
 // ---- account: sign in with a wallet, key, balance, top-up, usage ----
 
 const ACCOUNT_JS: &str = r#"(()=>{const $=id=>document.getElementById(id);
-const say=(t,kind)=>{const el=$('msg');if(!el)return;if(!t){el.hidden=true;return}el.hidden=false;el.className='ac-toast'+(kind?' '+kind:'');el.textContent=t};
+const say=(t,kind)=>{const el=$('msg');if(!el)return;if(t&&window.toast)window.toast(t,kind);if(!t||kind==='ok'){el.hidden=true;return}el.hidden=false;el.className='ac-toast'+(kind?' '+kind:'');el.textContent=t};
 const api=async(p,o)=>{const r=await fetch(p,Object.assign({credentials:'same-origin',headers:{'content-type':'application/json'}},o||{}));const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j};
 const usd=x=>'$'+Number(x||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
 const chainName=id=>({1:'Ethereum',8453:'Base',137:'Polygon',42161:'Arbitrum',10:'Optimism'}[Number(id)]||('Chain '+id));
@@ -2706,7 +2654,7 @@ $('in').hidden=false;$('out').hidden=true;say('');
 const a=d.account;$('wallet').textContent=a.wallet;$('bal').textContent=usd(a.balanceUsd);
 $('calls').textContent=Number(d.last24h.calls||0).toLocaleString('en-US');$('spent').textContent=usd(d.last24h.spentUsd);
 const ks=d.keys||[];
-$('keys-list').innerHTML=ks.length?ks.map(k=>'<tr><td><b>'+k.name.replace(/</g,'&lt;')+'</b></td><td class="mono muted">'+k.prefix+'••••</td><td class="muted">'+new Date((k.created||0)*1000).toLocaleDateString()+'</td><td class="n"><button type="button" data-revkey="'+k.id+'" style="height:26px;padding:0 10px;font-size:var(--t-foot)">Revoke</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No API keys yet. Create one above — you can have up to 20 named keys.</td></tr>';
+$('keys-list').innerHTML=ks.length?ks.map(k=>'<tr><td><b>'+k.name.replace(/</g,'&lt;')+'</b></td><td class="mono muted">'+k.prefix+'••••</td><td class="muted">'+new Date((k.created||0)*1000).toLocaleDateString()+'</td><td class="n"><button type="button" data-revkey="'+k.id+'" style="height:26px;padding:0 10px;font-size:var(--t-foot)">Revoke</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No API keys yet. Create one above. You can have up to 20 named keys.</td></tr>';
 $('use').innerHTML=d.usage.length?d.usage.map(u=>'<tr><td><a class="mono" style="font-weight:600" href="/try?tool='+encodeURIComponent(u.tool)+'">'+u.tool+'</a></td><td class="n"><span class="ac-cost '+(u.costUsd?'paid':'free')+'">'+(u.costUsd?usd(u.costUsd):'free')+'</span></td><td class="n muted">'+new Date(u.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No API calls recorded yet. Try one in the playground.</td></tr>';
 const by={};d.usage.forEach(u=>{if(!by[u.tool])by[u.tool]={n:0,c:0};by[u.tool].n++;by[u.tool].c+=Number(u.costUsd||0)});
 const br=Object.entries(by).sort((x,y)=>y[1].n-x[1].n);
@@ -2716,11 +2664,9 @@ $('tops').innerHTML=d.topups.length?d.topups.map(t=>'<tr><td class="n" style="co
 const c=$('chain');c.innerHTML=d.topup.chains.map(x=>'<option value="'+x.chainId+'" data-usdc="'+x.usdc+'">USDC on '+x.chain+'</option>').join('');
 $('payto').textContent=d.topup.payTo;window.PAYTO=d.topup.payTo;
 if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}
-loadAlerts(a.wallet);loadPnl(a.wallet)}
+loadAlerts(a.wallet)}
 async function loadAlerts(w){try{const r=await api('/api/v1/alerts?wallet='+encodeURIComponent(w));const rows=r.alerts||[];
 $('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||'All LPs')+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||'Watching')+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:var(--t-foot)">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
-async function loadPnl(w){try{const r=await api('/api/v1/wallets/'+encodeURIComponent(w)+'/pnl');
-$('pnl-val').textContent=usd(r.totalPositionUsd);$('pnl-fees').textContent=usd(r.unclaimedFeesUsd);$('pnl-mo').textContent=usd(r.projectedFees&&r.projectedFees.monthlyUsd);$('pnl-rng').textContent=(r.inRangeCount||0)+' in / '+(r.outOfRangeCount||0)+' out'}catch(_){}}
 async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind').value,target=$('al-target').value.trim(),thresh=$('al-thresh').value.trim(),hook=$('al-hook').value.trim();
 const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}if(hook)body.webhookUrl=hook;
 try{await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});$('al-target').value='';$('al-thresh').value='';say('Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
@@ -2732,7 +2678,7 @@ $('addg').href='cursor://anysphere.cursor-deeplink/mcp/install?name=btb-finance&
 $('addv').href='vscode:mcp/install?'+enc(JSON.stringify({name:'btb-finance',type:'http',url:o,headers:{'x-api-key':k}}));
 $('keyurl').textContent=o+'/?key='+k;
 const ck=$('ac-curl');if(ck)ck.textContent="curl -s '"+o+"/api/v1/pools?chain=base' -H 'x-api-key: "+k+"'";
-say('API key "'+r.name+'" created. Copy it now — your other keys keep working.','ok');load()}catch(e){say(e.message,'err')}}
+say('API key "'+r.name+'" created. Copy it now, your other keys keep working.','ok');load()}catch(e){say(e.message,'err')}}
 async function topUp(){const amt=parseFloat($('amt').value);if(!(amt>0)){say('Enter a positive USDC amount.','err');return}if(!eth){say('No wallet detected in this browser.','err');return}
 const o=$('chain').selectedOptions[0],cid=Number(o.value),usdc=o.dataset.usdc;
 try{const[a]=await eth.request({method:'eth_requestAccounts'});const hex='0x'+cid.toString(16);if((await eth.request({method:'eth_chainId'}))!==hex){say('Switching network in your wallet…');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:hex}]})}
@@ -2751,7 +2697,7 @@ document.querySelectorAll('[data-amt]').forEach(b=>b.addEventListener('click',()
 $('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
 
 async fn account(h: HeaderMap) -> Response {
-    let mut pg = Page::new("Account & API Keys — BTB Finance", "account", None);
+    let mut pg = Page::new("Account and API keys", "account", None);
     pg.noindex = true;
     pg.extra_js = Some(ACCOUNT_JS);
     let base = crate::base_url(&h);
@@ -2781,15 +2727,13 @@ async fn account(h: HeaderMap) -> Response {
 
 <div id="in" hidden>
 <div class="ac-head">
-<div><h1>Account &amp; Developer Console</h1></div>
+<div><h1>Account</h1></div>
 <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><a class="btn" href="/developers" style="height:34px;font-size:var(--t-sub)">API Reference</a><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
 </div>
 
-<section class="ac-kpis">
-<div class="ac-kpi bal"><div class="k">Available balance</div><div class="v" id="bal">$0.00</div><small>Only used for overflow paid calls</small></div>
-<div class="ac-kpi"><div class="k">Calls (last 24h)</div><div class="v" id="calls">0</div><small>REST JSON &amp; MCP combined</small></div>
-<div class="ac-kpi"><div class="k">Spend (last 24h)</div><div class="v" id="spent">$0.00</div><small>Failed calls are never charged</small></div>
-<div class="ac-kpi"><div class="k">Free key quota</div><div class="v">120 / min</div><small>No balance required up to limit</small></div>
+<section class="ac-sum">
+<div><div class="k">Balance</div><div class="v" id="bal">$0.00</div><small>Used only past 120 free calls a minute</small></div>
+<div><div class="k">Last 24 hours</div><div class="v"><span id="calls">0</span> calls</div><small><span id="spent">$0.00</span> spent. Failed calls are free</small></div>
 </section>
 
 <section class="ac-grid">
@@ -2799,7 +2743,7 @@ async fn account(h: HeaderMap) -> Response {
 <div class="ac-cbody">
 <form class="ac-formrow" onsubmit="return false"><input id="keyname" aria-label="API key name" placeholder="Key name (e.g. My Bot, Claude, Prod)" style="flex:1 1 200px"><button type="button" id="mk" class="btn go">Create key</button></form>
 <div id="newkey" hidden style="display:flex;flex-direction:column;gap:12px">
-<div class="ac-toast ok" style="margin:0">Copy this API key now — for security it is shown once. Your other keys stay active.</div>
+<div class="ac-toast ok" style="margin:0">Copy this API key now. For security it is shown once. Your other keys stay active.</div>
 <div style="display:flex;gap:8px;align-items:center"><pre class="code" id="fullkey" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="fullkey" style="height:36px;flex:none">Copy key</button></div>
 <div><div class="k" style="margin-bottom:8px">1-click install with this key</div><div class="hm-ctas"><a class="btn go" id="addc">Add to Claude</a><a class="btn" id="addg">Cursor</a><a class="btn" id="addv">VS Code</a></div></div>
 <div><div class="k" style="margin-bottom:6px">Private MCP connector URL (keep secret)</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="keyurl" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="keyurl" style="height:36px;flex:none">Copy URL</button></div></div>
@@ -2840,9 +2784,8 @@ async fn account(h: HeaderMap) -> Response {
 
 <div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/developers" style="font-size:var(--t-foot)">All endpoints &rarr;</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
 
-<div class="ac-card"><div class="ac-chead"><h2>LP P&amp;L &amp; USDC top-ups</h2><a href="/portfolio" style="font-size:var(--t-foot)">Portfolio &rarr;</a></div>
+<div class="ac-card"><div class="ac-chead"><h2>Top-ups</h2></div>
 <div class="ac-cbody">
-<div class="ac-mini"><div class="ac-kpi"><div class="k">LP Value</div><div class="v" id="pnl-val">$0.00</div></div><div class="ac-kpi"><div class="k">Unclaimed Fees</div><div class="v" id="pnl-fees">$0.00</div></div><div class="ac-kpi"><div class="k">Est. Monthly Fees</div><div class="v" id="pnl-mo">$0.00</div></div><div class="ac-kpi"><div class="k">Range Status</div><div class="v" id="pnl-rng">0 / 0</div></div></div>
 <div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Network</th><th>Transaction</th><th class="n">Time</th></tr></thead><tbody id="tops"></tbody></table></div>
 </div></div>
 </div>

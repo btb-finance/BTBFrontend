@@ -278,7 +278,7 @@ Disallow: /btb-pairs/data\n";
 pub async fn llms_full() -> Response {
     let defs = crate::tools::definitions();
     let mut out = String::from(
-        "# BTB Finance — Full API & MCP Reference (llms-full.txt)\n\n\
+        "# BTB Finance: Full API & MCP Reference (llms-full.txt)\n\n\
          > Free multi-chain DeFi REST API & MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://mcp.btb.finance/account (no credit card or subscription).\n\n\
          - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://mcp.btb.finance/\n\
          - REST base: https://mcp.btb.finance/api/v1\n\
@@ -299,7 +299,7 @@ pub async fn llms_full() -> Response {
         let name = d["name"].as_str().unwrap_or("");
         let title = d["title"].as_str().unwrap_or(name);
         let desc = d["description"].as_str().unwrap_or("");
-        out.push_str(&format!("### `{name}` — {title}\n- REST: `GET/POST https://mcp.btb.finance/api/v1/tools/{name}`\n- {desc}\n\n"));
+        out.push_str(&format!("### `{name}`: {title}\n- REST: `GET/POST https://mcp.btb.finance/api/v1/tools/{name}`\n- {desc}\n\n"));
     }
     text(out, "text/markdown; charset=utf-8")
 }

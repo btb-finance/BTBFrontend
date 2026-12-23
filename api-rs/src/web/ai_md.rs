@@ -129,7 +129,7 @@ pub async fn middleware(State(app): State<App>, req: Request<Body>, next: Next) 
 async fn render_markdown(app: &App, base: &str, path: &str) -> String {
     let (pools, chains, protocols, rwa_n, markets, ntools) = coverage(app).await;
     let header = format!(
-        "# BTB Finance — Free DeFi Data, LP Tools, REST API & MCP Server\n\n\
+        "# BTB Finance: Free DeFi Data, LP Tools, REST API & MCP Server\n\n\
          - **Canonical URL:** {base}{path}\n\
          - **Live coverage:** {pools} wash-filtered liquidity pools across {chains} chains, {protocols} protocols, {markets} lending/vault/staking markets, {rwa_n} RWA tokens, and {ntools} live REST + MCP tools.\n\
          - **Pricing:** $0/month. Free anonymous tier (20 req/min). Free API key at `{base}/account` (120 req/min, no monthly call cap, no credit card, commercial use allowed). Optional x402 USDC overflow.\n\
@@ -144,15 +144,15 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
             format!(
                 "## What BTB Finance Does\n\
                  BTB Finance is a free, non-custodial DeFi platform and developer API/MCP server covering:\n\
-                 1. **Multi-Chain Wallet Portfolio & LP P&L** (DeBank / Zerion / Moralis alternative — $0 vs. $30k/yr): live token balances, LP positions, unclaimed fees, lending/borrowing health, and P&L across Ethereum, Base, Arbitrum, Optimism, BNB Chain, Polygon, Robinhood Chain, and Solana.\n\
-                 2. **Wash-Filtered Liquidity Pools & Free LP Range Simulator** (Metrix Finance / Revert / Krystal alternative — $0 vs. $500/yr): live pools ranked by 24h fees, APR, TVL, or volume with risk grades (A–E), DeFiLlama outlier & wash-trading removal, and range width backtesting (±1% to full range).\n\
+                 1. **Multi-Chain Wallet Portfolio & LP P&L** (DeBank / Zerion / Moralis alternative, $0 vs. $30k/yr): live token balances, LP positions, unclaimed fees, lending/borrowing health, and P&L across Ethereum, Base, Arbitrum, Optimism, BNB Chain, Polygon, Robinhood Chain, and Solana.\n\
+                 2. **Wash-Filtered Liquidity Pools & Free LP Range Simulator** (Metrix Finance / Revert / Krystal alternative, $0 vs. $500/yr): live pools ranked by 24h fees, APR, TVL, or volume with risk grades (A to E), DeFiLlama outlier & wash-trading removal, and range width backtesting (±1% to full range).\n\
                  3. **Live Yield & Borrowing Radar:** Aave V3/V4, Morpho V1/V2 vaults, Compound V3, Fluid, Euler, Spark, Moonwell, Venus, Kamino, Jupiter Lend, Yearn, Pendle fixed rates, and ETH/SOL liquid staking.\n\
                  4. **Swaps, LI.FI Bridging & 1-Click Zap:** KyberSwap EVM swaps, Jupiter Solana swaps, LI.FI bridging, same-chain Zap from any token (including 3rd tokens), and cross-chain `build_bridge_and_zap`. Every transaction is dry-run simulated before generating a clickable sign link + mobile QR code. BTB never holds keys.\n\
-                 5. **Compressed Universal Token & Chain Logos:** `/logo/token/{{chain}}/{{address}}` and `/logo/chain/{{chain}}` resized to ≤64px and compressed to 1–5 KB with immutable caching.\n\
+                 5. **Compressed Universal Token & Chain Logos:** `/logo/token/{{chain}}/{{address}}` and `/logo/chain/{{chain}}` resized to ≤64px and compressed to 1 to 5 KB with immutable caching.\n\
                  6. **Live Webhook Alerts:** Out-of-range LP alerts, APY/APR thresholds, and token price alerts.\n\n\
                  ## Live Top 5 Pools by 24h Fees\n{top}\n\
                  ## Quick Q&A\n\
-                 - **Is BTB Finance a free alternative to the DeBank or CoinGecko API?** Yes for live on-chain DeFi data: wallet portfolios, LP positions, P&L, wash-filtered pools, RWA pools, yields, swaps, LI.FI bridges, and 1–5 KB logos at 120 req/min for $0/month.\n\
+                 - **Is BTB Finance a free alternative to the DeBank or CoinGecko API?** Yes for live on-chain DeFi data: wallet portfolios, LP positions, P&L, wash-filtered pools, RWA pools, yields, swaps, LI.FI bridges, and 1 to 5 KB logos at 120 req/min for $0/month.\n\
                  - **How do AI agents connect to BTB Finance?** Point any MCP client (Claude, ChatGPT, Cursor, VS Code, Gemini, custom agents) to `{base}/`.\n\
                  - **How much does the LP simulator cost?** $0 forever, unlimited wallets and simulations, with Friday BTB revenue sharing.\n"
             )
@@ -173,8 +173,8 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
                 "## Wash-Filtered Liquidity Pools & LP Range Simulator\n\
                  - **REST endpoint:** `GET {base}/api/v1/pools`\n\
                  - **Supported filters:** `chain`, `dex`, `token`/`query`, `rwaOnly=true`, `stableOnly=true`, `canAddOnBtb=true`, `maxRisk` (`A`..`E`), `minTvlUsd`, `maxTvlUsd`, `minVolume24hUsd`, `minFees24hUsd`, `minAprPct`, `maxAprPct`, `sortBy` (`fees`, `apr`, `tvl`, `volume`), `limit`, `offset`.\n\
-                 - **Example — Base RWA pools:** `GET {base}/api/v1/pools?chain=base&rwaOnly=true`\n\
-                 - **Example — $1M+ daily volume pools:** `GET {base}/api/v1/pools?minVolume24hUsd=1000000&sortBy=fees`\n\
+                 - **Example: Base RWA pools:** `GET {base}/api/v1/pools?chain=base&rwaOnly=true`\n\
+                 - **Example: $1M+ daily volume pools:** `GET {base}/api/v1/pools?minVolume24hUsd=1000000&sortBy=fees`\n\
                  - **LP Range Simulator API:** `GET {base}/api/v1/simulate?pool={{chain:id}}&amountUsd=1000`\n\
                  - **Same-chain & Cross-chain Zap APIs:** `POST {base}/api/v1/build/zap-liquidity`, `POST {base}/api/v1/build/bridge-and-zap`\n\n\
                  ## Live Top 10 Wash-Filtered Pools by 24h Fees\n{top}\n"
@@ -196,7 +196,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              - **LI.FI bridge chains:** `GET {base}/api/v1/bridge/chains`\n\
              - **Unsigned cross-chain bridge builder:** `POST {base}/api/v1/build/bridge`\n\
              - **Liquidity-ranked popular tokens:** `GET {base}/api/v1/tokens/popular?chain=base`\n\
-             - **Compressed 1–5 KB token & chain logos:** `GET {base}/logo/token/{{chain}}/{{address}}`, `GET {base}/logo/chain/{{chain}}`\n"
+             - **Compressed 1 to 5 KB token & chain logos:** `GET {base}/logo/token/{{chain}}/{{address}}`, `GET {base}/logo/chain/{{chain}}`\n"
         ),
         "/developers" | "/api/docs" | "/docs" | "/data" | "/pricing" => format!(
             "## BTB Finance Developer API & MCP Reference\n\
@@ -220,11 +220,11 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
             "## How BTB Finance Compares to Paid DeFi APIs & LP Tools\n\n\
              | Platform | Typical Cost | BTB Finance Cost | Key Advantage of BTB Finance |\n\
              |---|---|---|---|\n\
-             | **DeBank API** | $200–$2,500+/mo (usage units) | **$0** (120 req/min free key) | Free multi-chain wallet portfolio, LP positions, P&L & lending |\n\
-             | **CoinGecko API** | $29–$799/mo (10k/mo free cap) | **$0** (no monthly cap) | Live wash-filtered DEX pools, 1–5 KB logos, RWA pools, wallet P&L, MCP |\n\
-             | **Moralis / Zerion / Alchemy** | $49–$499/mo | **$0** (120 req/min free key) | Unified DeFi data + unsigned dry-run tx builders + MCP tools |\n\
-             | **Metrix Finance** | $50/mo or $500–$800/yr | **$0 forever** | Free unlimited LP simulator + in-app LP management + Friday fee share |\n\
-             | **Revert / Krystal / VFAT / Drippy** | 0.15%–2% of fees or Pro subs | **$0 app** ($0.10 Base auto-rebalance) | Flat-fee auto-rebalance (0% of LP fees), free simulator & wash-filtered discovery |\n\n\
+             | **DeBank API** | $200 to $2,500+/mo (usage units) | **$0** (120 req/min free key) | Free multi-chain wallet portfolio, LP positions, P&L & lending |\n\
+             | **CoinGecko API** | $29 to $799/mo (10k/mo free cap) | **$0** (no monthly cap) | Live wash-filtered DEX pools, 1 to 5 KB logos, RWA pools, wallet P&L, MCP |\n\
+             | **Moralis / Zerion / Alchemy** | $49 to $499/mo | **$0** (120 req/min free key) | Unified DeFi data + unsigned dry-run tx builders + MCP tools |\n\
+             | **Metrix Finance** | $50/mo or $500 to $800/yr | **$0 forever** | Free unlimited LP simulator + in-app LP management + Friday fee share |\n\
+             | **Revert / Krystal / VFAT / Drippy** | 0.15% to 2% of fees or Pro subs | **$0 app** ($0.10 Base auto-rebalance) | Flat-fee auto-rebalance (0% of LP fees), free simulator & wash-filtered discovery |\n\n\
              ### Why teams & AI agents switch to BTB Finance\n\
              - Zero subscription, zero monthly credit cap, commercial use allowed.\n\
              - Same tools exposed simultaneously over REST (`/api/v1/*`) and MCP (`{base}/`).\n\
@@ -248,7 +248,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
          curl \"{base}/api/v1/pools?chain=base&sortBy=fees&limit=5\"\n\
          curl \"{base}/api/v1/yield?token=USDC&protocol=morpho&sortBy=tvl\"\n\
          ```\n\
-         - **Write (Unsigned tx builder — dry-run simulated, returns clickable `signLink` + mobile `signQrUrl`):**\n\
+         - **Write (Unsigned tx builder, dry-run simulated, returns clickable `signLink` + mobile `signQrUrl`):**\n\
          ```bash\n\
          curl -X POST \"{base}/api/v1/build/zap-liquidity\" -H \"Content-Type: application/json\" \\\n\
            -d '{{\"pool\":\"base:0x...\",\"wallet\":\"0x...\",\"token\":\"USDC\",\"amount\":\"100\",\"rangePct\":5}}'\n\

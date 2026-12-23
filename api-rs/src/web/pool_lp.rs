@@ -476,7 +476,7 @@ var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round
 var usd=function(x){x=+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<0?'-':'')+'$'+(a>=100?Math.round(a).toLocaleString('en-US'):a.toFixed(2))};
 var pc=function(x){x=+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString('en-US'):x.toFixed(1))+'%':'-'};
 function say(t,c){var m=$('al-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
-function go(t,dis){var b=$('al-go');b.textContent=t;b.disabled=!!dis}
+function go(t,dis){[0,1].forEach(function(k){$('al-amt'+k).setAttribute('aria-invalid',!!plan&&t==='Not enough '+(plan.syms||[])[k])});var b=$('al-go');b.textContent=t;b.disabled=!!dis}
 function rangeQ(){return st.mode==='custom'&&parseFloat(st.min)>0&&parseFloat(st.max)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(st.max):'&range='+enc(st.range)}
 r._rangeQ=rangeQ;
 function qs(){var n=nudge?'&nudge='+nudge:'';wasN=!!nudge;nudge='';return n+'&pool='+enc(POOL)+'&side='+st.side+'&amount='+enc(st.amt[st.side]||'')+'&usd='+enc(st.usd)+rangeQ()}

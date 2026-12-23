@@ -52,7 +52,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
             ("Price", "Pro: $50/mo ($500/yr) · Elite: $800/yr", "$0, forever"),
             ("LP simulator", "Full depth gated on Pro ($500/yr)", "Free, unlimited (±2% to full range + IL)"),
             ("Pool discovery", "Pro plan", "Free (wash volume filtered)"),
-            ("Manage positions", "Tracking only — transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
+            ("Manage positions", "Tracking only, transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
             ("Wallets", "1 on Free; more on Elite ($800/yr)", "Unlimited"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
@@ -67,7 +67,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         rows: &[
             ("LP terminal", "Paid membership ($799/yr)", "Free, unlimited"),
             ("Pool discovery", "Membership", "Free"),
-            ("Manage positions", "Analytics only — transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
+            ("Manage positions", "Analytics only, transact elsewhere", "Add, zap, rebalance, stake & remove in one place"),
             ("Education", "Course and coaching bundled in", "Docs, live simulator, and AI /ask, free"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
@@ -92,33 +92,33 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         slug: "vfat", name: "vfat", url: "https://vfat.io",
         what: "A multi-chain yield app whose Sickle smart wallet automates concentrated liquidity: rebalance, harvest, compound and exit.",
         headline: "vfat alternative: LP auto-rebalance for a flat fee, never a % of your position.",
-        paid_summary: "0.01%–0.05% of position per rebalance, 1.8% of rewards on auto-compound, 0.09% on zap",
+        paid_summary: "0.01% to 0.05% of position per rebalance, 1.8% of rewards on auto-compound, 0.09% on zap",
         checked_on: "2026-09-25",
         rows: &[
-            ("Auto-rebalance", "0.01%–0.05% of the whole position every time", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
-            ("Auto-compound", "1.8% of rewards (0.9% manual)", "Same flat fee — 0% cut of rewards"),
+            ("Auto-rebalance", "0.01% to 0.05% of the whole position every time", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
+            ("Auto-compound", "1.8% of rewards (0.9% manual)", "Same flat fee, 0% cut of rewards"),
             ("Swaps on rebalance", "Swaps half the position (pays pool fee + slippage)", "No swap: re-placed one-sided next to price"),
-            ("Custody", "Sickle smart wallet", "Your own auto wallet — only you can withdraw"),
+            ("Custody", "Sickle smart wallet", "Your own auto wallet, only you can withdraw"),
             ("Stays staked", "Yes", "Yes (Aerodrome, UP, Giga)"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
-        auto_cut: Some(("0.01%–0.05% of your position per rebalance + 1.8% of rewards", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$404/yr on vfat (position cut + 1.8% rewards + swap fees) vs ~$10/yr flat on Base with BTB.")),
+        auto_cut: Some(("0.01% to 0.05% of your position per rebalance + 1.8% of rewards", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$404/yr on vfat (position cut + 1.8% rewards + swap fees) vs ~$10/yr flat on Base with BTB.")),
     },
     LpComp {
         slug: "krystal", name: "Krystal", url: "https://krystal.app",
         what: "An LP management app with automation tools and managed vaults across EVM chains and Solana.",
         headline: "Krystal alternative: LP auto-rebalance without 2% fee cuts or 10% vault fees.",
-        paid_summary: "0.01%–0.05% per auto-rebalance, 2% of LP fees on auto-compound, 10% of rewards in vaults",
+        paid_summary: "0.01% to 0.05% per auto-rebalance, 2% of LP fees on auto-compound, 10% of rewards in vaults",
         checked_on: "2026-09-25",
         rows: &[
-            ("Auto-rebalance", "0.01%–0.05% of position per rebalance", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
-            ("Auto-compound", "2% of LP fees", "Same flat fee — 0% cut of fees"),
+            ("Auto-rebalance", "0.01% to 0.05% of position per rebalance", "$0.10 on Base, $0.50 on Robinhood Chain, flat"),
+            ("Auto-compound", "2% of LP fees", "Same flat fee, 0% cut of fees"),
             ("Managed vaults", "10% of rewards", "No vault: your own wallet, 0% cut"),
             ("Robinhood Chain", "Not listed", "UP, Giga, Alandale & Uniswap V3 supported"),
             ("LP simulator & API", "Analytics", "Free simulator + REST & MCP API"),
             ("Revenue share", "None", "Every Friday in BTB"),
         ],
-        auto_cut: Some(("0.01%–0.05% per rebalance + 2% of LP fees (10% in vaults)", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$410/yr on Krystal vs ~$10/yr flat on Base with BTB.")),
+        auto_cut: Some(("0.01% to 0.05% per rebalance + 2% of LP fees (10% in vaults)", "On a $10,000 position earning $3,000/yr rebalanced 100 times: ~$410/yr on Krystal vs ~$10/yr flat on Base with BTB.")),
     },
     LpComp {
         slug: "snuggle", name: "Snuggle", url: "https://www.snuggle.fi",
@@ -129,7 +129,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         rows: &[
             ("What you pay", "15% of all fees and rewards earned", "Flat $0.10/rebalance on Base ($0.50 Robinhood), 0% of earnings"),
             ("Swaps on rebalance", "Swapless", "Swapless: re-placed one-sided next to price"),
-            ("Custody", "Snuggle vault contract", "Your own auto wallet — only you can withdraw"),
+            ("Custody", "Snuggle vault contract", "Your own auto wallet, only you can withdraw"),
             ("Custom range & interval", "Vault strategy + delay", "Your own range, checks every 5 min to daily"),
             ("LP simulator & discovery", "No", "Free simulator + wash-filtered discovery"),
             ("Revenue share", "None", "Every Friday in BTB"),
@@ -145,7 +145,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         rows: &[
             ("What you pay", "15% of all LP fees and rewards", "Flat $0.50/rebalance on Robinhood ($0.10 Base), 0% of earnings"),
             ("Swaps on rebalance", "Swapless", "Swapless: re-placed one-sided next to price"),
-            ("Custody", "MaxFi vault contract", "Your own auto wallet — only you can withdraw"),
+            ("Custody", "MaxFi vault contract", "Your own auto wallet, only you can withdraw"),
             ("Robinhood Chain", "Uniswap stock pools vs USDG", "UP, Giga, Alandale & Uniswap V3, staked where rewarded"),
             ("LP simulator & discovery", "No", "Free simulator + wash-filtered discovery"),
             ("Revenue share", "None", "Every Friday in BTB"),
@@ -155,13 +155,13 @@ pub const LP_COMPETITORS: &[LpComp] = &[
     LpComp {
         slug: "hawkfi", name: "HawkFi", url: "https://hawkfi.gitbook.io/whitepaper",
         what: "LP automation built for Solana (Meteora), formerly Hawksight, now also on Robinhood Chain.",
-        headline: "HawkFi alternative: LP automation without 4%–8% yield cuts.",
+        headline: "HawkFi alternative: LP automation without 4% to 8% yield cuts.",
         paid_summary: "4% of fees on Robinhood Chain, 8% of yield on Solana",
         checked_on: "2026-09-25",
         rows: &[
             ("What you pay", "4% of fees on Robinhood, 8% of yield on Solana", "Flat per-rebalance fee, 0% share of earnings"),
             ("Swaps on rebalance", "Not stated", "Swapless: re-placed one-sided next to price"),
-            ("Custody", "HawkFi program wallet", "Your own auto wallet — only you can withdraw"),
+            ("Custody", "HawkFi program wallet", "Your own auto wallet, only you can withdraw"),
             ("EVM chains", "Robinhood Chain", "Base & Robinhood Chain (auto) + Ethereum, BNB, Arbitrum"),
             ("LP simulator & API", "Analytics", "Free simulator + REST & MCP API"),
             ("Revenue share", "None", "Every Friday in BTB"),
@@ -176,7 +176,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
         checked_on: "2026-12-12",
         rows: &[
             ("Supported chains", "3 chains (Gnosis, Polygon, Robinhood Chain)", "50+ EVM chains + Solana (incl. Ethereum, Base, Arbitrum, Polygon, Gnosis, Robinhood Chain) + LI.FI bridge"),
-            ("DeFi tool coverage", "Basic pay, swap, lend, Omen", "Tools: wash-filtered pools (A–E risk), LP range sim, Aave/Morpho/Pendle yields, RWAs, Safe audit, approval scanner, swaps & zaps"),
+            ("DeFi tool coverage", "Basic pay, swap, lend, Omen", "Tools: wash-filtered pools (A to E risk), LP range sim, Aave/Morpho/Pendle yields, RWAs, Safe audit, approval scanner, swaps & zaps"),
             ("Install & custody", "Requires Pearl desktop app + separate agent wallet", "Zero install: works in Claude, ChatGPT, Cursor, VS Code, or web /ask with your own wallet via dry-run sign links"),
             ("Safety checks", "Prompt-injection & balance prompts", "Dry-run simulation, token safety scan, wash-trading filter, Safe module backdoor audit & ERC-20 approval revoker"),
             ("Pricing", "~$0.05 per completed task via Olas Marketplace", "Free (120 req/min API key) + optional x402 USDC overflow"),
@@ -188,7 +188,7 @@ pub const LP_COMPETITORS: &[LpComp] = &[
 
 pub fn render_lp_competitor(slug: &str) -> Option<Response> {
     let c = LP_COMPETITORS.iter().find(|x| x.slug == slug)?;
-    let title = format!("Free {} Alternative — BTB Finance", c.name);
+    let title = format!("Free {} Alternative", c.name);
     let desc = format!("Compare BTB Finance vs {} ({}). Free LP simulator, wash-filtered pool discovery, flat-fee auto-rebalance, REST & MCP API, and Friday revenue share.", c.name, c.paid_summary);
     let canon = format!("/vs/{}", c.slug);
     let mut pg = Page::new(&title, "pools", None);
@@ -200,7 +200,7 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
     }
     let math_block = match c.auto_cut {
         Some((cut, detail)) => format!("<h2>What {}'s fee cut costs you</h2><p>{} takes <b>{}</b>. {}</p>", esc(c.name), esc(c.name), esc(cut), esc(detail)),
-        None => format!("<h2>What {} costs</h2><p>{} lists <b>{}</b> (checked {}). On BTB Finance, simulating, discovering pools, and managing positions cost $0 forever — and trading fees are shared back to users every Friday.</p>", esc(c.name), esc(c.name), esc(c.paid_summary), esc(c.checked_on)),
+        None => format!("<h2>What {} costs</h2><p>{} lists <b>{}</b> (checked {}). On BTB Finance, simulating, discovering pools, and managing positions cost $0 forever, and trading fees are shared back to users every Friday.</p>", esc(c.name), esc(c.name), esc(c.paid_summary), esc(c.checked_on)),
     };
     let faq = json!({
         "@context": "https://schema.org",
@@ -217,7 +217,7 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{faq}</script><div class="seo">
 <h1>{}</h1>
-<p class="lede">{} BTB Finance gives you free LP simulation, wash-filtered pool discovery, direct position management, and a REST + MCP API — with $0 subscriptions and Friday revenue sharing.</p>
+<p class="lede">{} BTB Finance gives you free LP simulation, wash-filtered pool discovery, direct position management, and a REST + MCP API, with $0 subscriptions and Friday revenue sharing.</p>
 <div class="acts"><a class="btn go" href="/pools">Browse Pools &amp; Simulate Free</a><a class="btn" href="/smart-lps">See Smart LPs</a><a class="btn" href="/developers">API &amp; MCP Docs</a></div>
 
 <h2>{} vs BTB Finance</h2>
@@ -279,13 +279,13 @@ pub async fn vs_hub_page() -> Response {
     let body = format!(
         r#"{STYLE}<div class="seo">
 <h1>Compare BTB Finance vs Paid DeFi Tools &amp; APIs</h1>
-<p class="lede">BTB Finance replaces paid LP simulators, percentage-cut auto-rebalancers, yield migration tools, veAERO optimizers, and $149+/mo DeFi APIs — with $0 subscriptions and Friday revenue sharing.</p>
+<p class="lede">BTB Finance replaces paid LP simulators, percentage-cut auto-rebalancers, yield migration tools, veAERO optimizers, and $149+/mo DeFi APIs, with $0 subscriptions and Friday revenue sharing.</p>
 <h2>LP Simulators &amp; Auto-Rebalancers</h2>
 <div class="grid">{cards}</div>
 <h2>DeFi APIs, Yield Migration &amp; MCP</h2>
 <div class="grid">
 <div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
-<div class="card"><b><a href="/vs/coingecko">BTB vs CoinGecko API ($103–$799/mo) &rarr;</a></b><span>No 10k/mo credit cap: free onchain pools, tokens, 2 KB logos, RWAs, wallets, webhooks &amp; MCP tools.</span></div>
+<div class="card"><b><a href="/vs/coingecko">BTB vs CoinGecko API ($103 to $799/mo) &rarr;</a></b><span>No 10k/mo credit cap: free onchain pools, tokens, 2 KB logos, RWAs, wallets, webhooks &amp; MCP tools.</span></div>
 <div class="card"><b><a href="/vs/yield-migration">BTB vs Summer.fi &amp; veAERO Optimizers &rarr;</a></b><span>Compare Aave V3 vs Morpho vs Compound vs Pendle live and optimize veAERO votes for free.</span></div>
 <div class="card"><b><a href="/use-cases/defi-mcp-server">DeFi MCP Server &rarr;</a></b><span>Stateless MCP 2026-07-28 server with structuredContent, prompts, resources, and QR sign links.</span></div>
 </div>
@@ -298,11 +298,11 @@ pub async fn vs_hub_page() -> Response {
 
 /// `GET /vs/coingecko` & `/coingecko-alternative`: BTB Finance vs CoinGecko API ($0 Demo 10k cap, $29–$799/mo paid).
 pub async fn vs_coingecko_page() -> Response {
-    let mut pg = Page::new("Free CoinGecko API Alternative (No 10k/mo Limit) — BTB Finance", "developers", None);
-    pg.desc = Some("Free onchain alternative to CoinGecko API ($29–$799/mo): no 10k/month call cap, 120 req/min free API key, onchain pools, tokens, 1–5 KB logos, RWAs, wallet P&L, webhooks, swaps, LI.FI bridge & MCP tools.");
+    let mut pg = Page::new("Free CoinGecko API Alternative (No 10k/mo Limit)", "developers", None);
+    pg.desc = Some("Free onchain alternative to CoinGecko API ($29 to $799/mo): no 10k/month call cap, 120 req/min free API key, onchain pools, tokens, 1 to 5 KB logos, RWAs, wallet P&L, webhooks, swaps, LI.FI bridge & MCP tools.");
     pg.canonical = Some("/vs/coingecko");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"Is BTB Finance a free alternative to the CoinGecko API?","acceptedAnswer":{{"@type":"Answer","text":"Yes for onchain DeFi data. CoinGecko's free Demo plan caps usage at 10,000 calls/month and requires attribution, with paid plans from $29 to $799/month. BTB Finance offers 120 requests/minute with a free API key (no monthly call cap, no credit card) covering onchain pools, tokens, 1–5 KB compressed logos, RWAs, wallet portfolios & P&L, webhook alerts, swaps, LI.FI bridging, and MCP tools."}}}},{{"@type":"Question","name":"What does CoinGecko offer that BTB Finance does not?","acceptedAnswer":{{"@type":"Answer","text":"CoinGecko provides multi-year historical OHLCV candles back to 2013, CEX exchange and derivatives orderbook data, public company treasuries, and WebSocket streams. BTB Finance focuses on live onchain DeFi data, wash-filtered LP pools, wallet portfolios & P&L, swaps, bridging, and AI MCP tools."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"Is BTB Finance a free alternative to the CoinGecko API?","acceptedAnswer":{{"@type":"Answer","text":"Yes for onchain DeFi data. CoinGecko's free Demo plan caps usage at 10,000 calls/month and requires attribution, with paid plans from $29 to $799/month. BTB Finance offers 120 requests/minute with a free API key (no monthly call cap, no credit card) covering onchain pools, tokens, 1 to 5 KB compressed logos, RWAs, wallet portfolios & P&L, webhook alerts, swaps, LI.FI bridging, and MCP tools."}}}},{{"@type":"Question","name":"What does CoinGecko offer that BTB Finance does not?","acceptedAnswer":{{"@type":"Answer","text":"CoinGecko provides multi-year historical OHLCV candles back to 2013, CEX exchange and derivatives orderbook data, public company treasuries, and WebSocket streams. BTB Finance focuses on live onchain DeFi data, wash-filtered LP pools, wallet portfolios & P&L, swaps, bridging, and AI MCP tools."}}}}]}}</script><div class="seo">
 <h1>Free CoinGecko API Alternative for Onchain DeFi (No 10k/mo Cap)</h1>
 <p class="lede">CoinGecko's free Demo plan stops at 10,000 calls/month with required attribution, and webhook alerts start at $103.20/month. BTB Finance gives developers 120 requests/minute with a free API key (no monthly credit cap, no credit card) covering onchain pools, tokens, compressed 2 KB logos, RWAs, wallet P&amp;L, webhooks, swaps, LI.FI bridging, and MCP tools.</p>
 <div class="acts"><a class="btn go" href="/developers">Open Swagger API Docs</a><a class="btn" href="/account">Get Free 120 req/min Key</a><a class="btn" href="/alternatives">Compare All DeFi APIs</a></div>
@@ -314,7 +314,7 @@ pub async fn vs_coingecko_page() -> Response {
 <tr><td><b>Free monthly call limit</b></td><td>10,000 calls / month (Demo, attribution required)</td><td class="hi">No monthly cap (120 req/min free key, 20 req/min anon)</td></tr>
 <tr><td><b>Paid tiers</b></td><td>Basic $29/mo · Analyst $103/mo · Lite $399/mo · Pro $799/mo</td><td class="hi">$0 subscription (pay-as-you-go overflow only)</td></tr>
 <tr><td><b>Onchain DEX pools &amp; search</b></td><td>Limited on Demo</td><td class="hi">Free (wash-filtered TVL, fee APR, ±5% range sim)</td></tr>
-<tr><td><b>Onchain tokens, prices &amp; safety</b></td><td>Demo limits</td><td class="hi">Free (liquidity-ranked + honeypot/tax safety + 1–5 KB WebP/JPEG logos)</td></tr>
+<tr><td><b>Onchain tokens, prices &amp; safety</b></td><td>Demo limits</td><td class="hi">Free (liquidity-ranked + honeypot/tax safety + 1 to 5 KB WebP/JPEG logos)</td></tr>
 <tr><td><b>RWA tokens &amp; issuers</b></td><td>Paid for full depth</td><td class="hi">Free (<code>/api/v1/rwa</code> + live DEX liquidity)</td></tr>
 <tr><td><b>Wallet balances, LP positions &amp; P&amp;L</b></td><td>Paid plans</td><td class="hi">Free (40+ EVM chains + Solana, smart on-chain caching)</td></tr>
 <tr><td><b>Webhook alerts</b></td><td>$103/mo (1 webhook) · $399/mo (5 webhooks)</td><td class="hi">Free (<code>POST /api/v1/alerts</code>)</td></tr>
@@ -350,7 +350,7 @@ pub async fn vs_yield_migration_page() -> Response {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"How can I move USDC from low-APY Aave V3 to higher-APY Morpho vaults?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance compares live Aave V3, Morpho, Compound, Fluid, and Pendle rates on /earn and via the compare_yield API/MCP tool, then builds the unsigned withdraw + deposit transactions with dry-run simulation and 0% BTB fee."}}}},{{"@type":"Question","name":"Where can I find the highest APR Aerodrome veAERO gauge votes for free?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance's /allocate page and aero_allocate API/MCP tool rank Aerodrome gauges by live bribe + fee voting APR so veAERO holders can maximize weekly rewards without paying for a subscription."}}}}]}}</script><div class="seo">
 <h1>Free Stablecoin Yield Migration &amp; veAERO Vote Optimizer</h1>
-<p class="lede">Why leave USDC sitting at 3% on Aave V3 when Morpho vaults or Pendle fixed rates are paying 7–10% — or pay Summer.fi / DeFi Saver automation fees? BTB Finance compares every live lending &amp; vault rate, builds the unsigned withdraw + deposit steps with 0% BTB fee, and ranks the highest-APR Aerodrome veAERO votes for free.</p>
+<p class="lede">Why leave USDC sitting at 3% on Aave V3 when Morpho vaults or Pendle fixed rates are paying 7 to 10%, or pay Summer.fi / DeFi Saver automation fees? BTB Finance compares every live lending &amp; vault rate, builds the unsigned withdraw + deposit steps with 0% BTB fee, and ranks the highest-APR Aerodrome veAERO votes for free.</p>
 <div class="acts"><a class="btn go" href="/earn">Compare Live Yields</a><a class="btn" href="/allocate">veAERO Vote Allocator</a><a class="btn" href="/developers">Yield &amp; Borrow API</a></div>
 
 <div class="grid">
@@ -382,7 +382,7 @@ pub async fn alternatives_page() -> Response {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free DeBank, Moralis &amp; Zerion API Alternative</h1>
-<p class="lede">Most DeFi data providers charge $149–$499/month or gate production behind Compute Unit trials — and still require you to stitch together separate APIs for pools, logos, swaps, and bridging. BTB Finance gives you all endpoints over REST and MCP with a permanent free tier (120 req/min with a free key, no credit card).</p>
+<p class="lede">Most DeFi data providers charge $149 to $499/month or gate production behind Compute Unit trials, and still require you to stitch together separate APIs for pools, logos, swaps, and bridging. BTB Finance gives you all endpoints over REST and MCP with a permanent free tier (120 req/min with a free key, no credit card).</p>
 <div class="acts"><a class="btn go" href="/developers">Open Swagger API Docs</a><a class="btn" href="/account">Get Free API Key (120 req/min)</a><a class="btn" href="/try">Live Playground</a></div>
 
 <h2>Feature &amp; Pricing Comparison</h2>
@@ -394,7 +394,7 @@ pub async fn alternatives_page() -> Response {
 <tr><td><b>Multi-chain wallet portfolio</b></td><td class="hi">Yes (EVM + Solana)</td><td>Yes (EVM)</td><td>Yes</td><td>Yes</td><td>Basic balances only</td></tr>
 <tr><td><b>Decoded LP positions &amp; P&amp;L</b></td><td class="hi">Yes (V3/V4, unclaimed fees, range status)</td><td>Yes</td><td>Limited</td><td>Yes</td><td>No</td></tr>
 <tr><td><b>Liquidity pools &amp; fee APR</b></td><td class="hi">Yes (wash-filtered, ±5% range sim)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
-<tr><td><b>Token list &amp; compressed logos</b></td><td class="hi">Yes (liquidity-ranked + 1–5 KB WebP/JPEG proxy)</td><td>Raw URLs</td><td>Raw URLs</td><td>Raw URLs</td><td>No</td></tr>
+<tr><td><b>Token list &amp; compressed logos</b></td><td class="hi">Yes (liquidity-ranked + 1 to 5 KB WebP/JPEG proxy)</td><td>Raw URLs</td><td>Raw URLs</td><td>Raw URLs</td><td>No</td></tr>
 <tr><td><b>Swaps &amp; LI.FI bridge builders</b></td><td class="hi">Yes (KyberSwap, Jupiter, LI.FI)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
 <tr><td><b>MCP Server (AI agents)</b></td><td class="hi">Yes (tools, prompts, resources, 2026-07-28 spec)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
 </tbody>
@@ -425,7 +425,7 @@ pub async fn wallet_portfolio_api_page() -> Response {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free Multi-Chain Wallet Portfolio &amp; LP Positions API</h1>
-<p class="lede">Read any EVM or Solana wallet's token balances, concentrated liquidity positions, unclaimed fees, in-range status, projected monthly fee income, and Aave/Morpho loan health in one API call — without paying $149+/month for DeBank, Zerion, or Moralis.</p>
+<p class="lede">Read any EVM or Solana wallet's token balances, concentrated liquidity positions, unclaimed fees, in-range status, projected monthly fee income, and Aave/Morpho loan health in one API call, without paying $149+/month for DeBank, Zerion, or Moralis.</p>
 <div class="acts"><a class="btn go" href="/developers">Try in OpenAPI Docs</a><a class="btn" href="/account">Get Free 120 req/min Key</a></div>
 
 <div class="grid">
@@ -460,7 +460,7 @@ pub async fn liquidity_pool_api_page() -> Response {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free DeFi Liquidity Pools, Fee APR &amp; Range Simulation API</h1>
-<p class="lede">Get clean, wash-volume-filtered liquidity pool data across Uniswap V3/V4, Aerodrome, PancakeSwap, SushiSwap, and Solana DEXes — with measured ±5% concentrated range APR, impermanent loss simulation, and 1-click cross-chain zap builders.</p>
+<p class="lede">Get clean, wash-volume-filtered liquidity pool data across Uniswap V3/V4, Aerodrome, PancakeSwap, SushiSwap, and Solana DEXes, with measured ±5% concentrated range APR, impermanent loss simulation, and 1-click cross-chain zap builders.</p>
 <div class="acts"><a class="btn go" href="/developers">Try in OpenAPI Docs</a><a class="btn" href="/pools">Browse Live Pools</a></div>
 
 <h2>Example API Calls</h2>
@@ -488,7 +488,7 @@ pub async fn token_logo_api_page() -> Response {
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free Crypto Token List, Prices &amp; Compressed Logo API</h1>
-<p class="lede">Stop loading 1 MB third-party PNGs or showing spam tokens at the top of your swap picker. BTB Finance ranks tokens by real indexed DEX liquidity and serves every token and chain logo resized to ≤64px and compressed to ~1–5 KB with immutable caching.</p>
+<p class="lede">Stop loading 1 MB third-party PNGs or showing spam tokens at the top of your swap picker. BTB Finance ranks tokens by real indexed DEX liquidity and serves every token and chain logo resized to ≤64px and compressed to ~1 to 5 KB with immutable caching.</p>
 <div class="acts"><a class="btn go" href="/developers">Try in OpenAPI Docs</a><a class="btn" href="/swap">See It Live on /swap</a></div>
 
 <h2>Example API Calls</h2>

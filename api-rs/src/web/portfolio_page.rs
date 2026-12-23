@@ -448,7 +448,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pfbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:14px 0 12px}
 .pfbar h1{margin:0;font-size:var(--t-title);letter-spacing:var(--tight)}
 .pfbar .pfsub{font-size:var(--t-sub);color:var(--mute);display:flex;align-items:center;gap:8px;margin-top:3px}
-.pfbar .pfacts{display:flex;flex-wrap:wrap;gap:8px}
+.pfbar .pfacts{display:flex;flex-wrap:wrap;gap:8px}@media (max-width:640px){.pfbar .pfacts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));width:100%;gap:6px}.pfbar .pfacts .btn{padding:0 4px}}
 .btn.orange,.btn.orange:hover{background:var(--text);color:var(--bg);border-color:transparent;font-weight:600}
 .pf-live{display:inline-flex;align-items:center;gap:6px;color:var(--green);font-size:var(--t-foot);font-weight:400}.pf-live i{width:7px;height:7px;border-radius:50%;background:var(--green);display:inline-block}
 .pf-tray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:14px 0}
@@ -719,25 +719,23 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     }
     let shades = ["var(--text)", "var(--soft)", "var(--mute)", "var(--line2)"];
     let mut top_sum = defi_usd;
-    for (i, t) in toks.iter().take(4).enumerate() {
+    // A slice under one percent cannot be seen in the bar: it goes with the rest.
+    for (i, t) in toks.iter().take(4).filter(|t| num(&t["usd"]) >= alloc_total / 100.0).enumerate() {
         let u = num(&t["usd"]);
-        if u > 0.0 {
-            slices.push((s(t, "symbol").to_string(), u, shades[i % shades.len()]));
-            top_sum += u;
-        }
+        slices.push((s(t, "symbol").to_string(), u, shades[i % shades.len()]));
+        top_sum += u;
     }
-    if alloc_total - top_sum > 0.5 {
-        slices.push(("Everything else".into(), (alloc_total - top_sum).max(0.0), "var(--line)"));
+    if alloc_total - top_sum >= alloc_total / 1000.0 && alloc_total - top_sum > 0.5 {
+        slices.push(("Everything else".into(), alloc_total - top_sum, "var(--line)"));
     }
-    if !slices.is_empty() {
-        let bar_segs: String = slices.iter().map(|(_, u, col)| format!(r#"<span style="width:{:.1}%;background:{col}"></span>"#, (u / alloc_total * 100.0).max(1.5))).collect();
+    // The card above already splits wallet from DeFi: this one shows only when it adds the tokens.
+    if slices.len() > 2 {
+        let bar_segs: String = slices.iter().map(|(nm, u, col)| format!(r#"<span title="{}" style="width:{:.1}%;background:{col}"></span>"#, esc(&format!("{nm}: {}", dollars(*u))), (u / alloc_total * 100.0).max(1.5))).collect();
         let legend: String = slices.iter().map(|(nm, u, col)| {
             format!(r#"<div class="pf-aslice"><div class="nm"><span class="sq" style="background:{col}"></span>{}</div><div class="nums"><b>{:.1}%</b><span>{}</span></div></div>"#, esc(nm), u / alloc_total * 100.0, dollars(*u))
         }).collect();
         body.push_str(&format!(
-            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Allocation <span class="sub">{} slices &middot; {}</span></h2></div><div class="pf-in"><div style="padding:14px 16px"><div class="pf-seg" style="height:12px;margin:0">{bar_segs}</div></div><div class="pf-alloc">{legend}</div></div></div>"#,
-            slices.len(),
-            dollars(alloc_total),
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Allocation</h2></div><div class="pf-in"><div style="padding:14px 16px"><div class="pf-seg" style="height:12px;margin:0">{bar_segs}</div></div><div class="pf-alloc">{legend}</div></div></div>"#,
         ));
     }
 
@@ -777,7 +775,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         body.push_str(&format!(
             r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Holdings <span class="sub">{} across {}</span></h2><span class="muted" style="font-size:var(--t-foot)">In the wallet</span></div>
 <div class="pf-in"><div class="tb pf-htool"><div class="tb-l">{find}{nets}{dust}</div></div>
-<div class="scroll"><table class="pf-htbl"><thead><tr><th>Asset</th><th class="n">Price</th><th class="n">24h</th><th class="n">Balance</th><th class="n">Of tokens</th><th class="n">Value</th></tr></thead><tbody>{hrows}</tbody></table></div></div></div>"#,
+<div class="scroll"><table class="pf-htbl" data-sort><thead><tr><th>Asset</th><th class="n">Price</th><th class="n">24h</th><th class="n">Balance</th><th class="n">Of tokens</th><th class="n">Value</th></tr></thead><tbody>{hrows}</tbody></table></div></div></div>"#,
             ui::count(toks.len(), "token"),
             ui::count(net_set.len().max(1), "network"),
         ));
