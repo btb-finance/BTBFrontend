@@ -204,7 +204,7 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let mut calls = Vec::new();
     let mut balance_ok;
     let bal_in: u128;
-    let mut symbol_in = "ETH".to_string();
+    let mut symbol_in = swap::native_symbol(chain).to_string();
     if in_native {
         bal_in = native_balance(http, chain, &wallet).await;
         balance_ok = bal_in >= raw;
@@ -224,7 +224,7 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         balance_ok = false;
     }
     let (symbol_out, grade) = futures::join!(
-        async { if out_native { "ETH".to_string() } else { let s = symbol(http, chain, &token_out).await; if s == "?" { "?".into() } else { s } } },
+        async { if out_native { swap::native_symbol(chain).to_string() } else { let s = symbol(http, chain, &token_out).await; if s == "?" { "?".into() } else { s } } },
         async { if out_native { None } else { crate::tools::token_grade(ctx, Some(chain), &token_out).await } }
     );
     let fee = swap::BTB_SWAP_FEE_BPS as f64 / 100.0;

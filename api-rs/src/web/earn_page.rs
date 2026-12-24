@@ -129,7 +129,7 @@ fn row(m: &Value) -> String {
 /// A staking token from `staking_rates`, with a swap link on EVM chains.
 fn staking_row(x: &Value) -> String {
     let chain = s(x, "chain");
-    let act = if chain.eq_ignore_ascii_case("solana") { String::new() } else { format!(r#"<a class="btn go" href="/swap?chain={}&amp;from=ETH&amp;to={}">Get {}</a>"#, esc(&urlenc(&slug(chain))), esc(&urlenc(s(x, "token"))), esc(s(x, "token"))) };
+    let act = if chain.eq_ignore_ascii_case("solana") { String::new() } else { format!(r#"<a class="btn go" href="/swap?chain={}&amp;from={}&amp;to={}">Get {}</a>"#, if chain == "Hyperliquid L1" { "hyperevm".into() } else { esc(&urlenc(&slug(chain))) }, if chain == "Hyperliquid L1" { "HYPE" } else { "ETH" }, esc(&urlenc(s(x, "token"))), esc(s(x, "token"))) };
     line(Line { logo: String::new(), name: s(x, "token"), chain, by: s(x, "protocol"), note: String::new(), apy: num(&x["stakingApyPct"]), avg: x["avg30dApyPct"].as_f64(), tvl: x["tvlUsd"].as_f64(), kind: "stake", act })
 }
 

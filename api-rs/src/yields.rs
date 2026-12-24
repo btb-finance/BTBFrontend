@@ -180,7 +180,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     // Yearn vaults (from Yearn's own API) and Pendle fixed rates (already fetched in parallel above).
     if need_yearn && let Some(feed) = &rates_feed {
         for p in feed.iter() {
-            if p["project"].as_str() != Some("yearn-finance") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl || !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
+            if !matches!(p["project"].as_str(), Some("yearn-finance" | "liminal")) || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl || !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
                 continue;
             }
             let chain_name = p["chain"].as_str().unwrap_or("").replace("OP Mainnet", "Optimism");
@@ -192,12 +192,13 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             if stable_only && steady_now == Some(false) {
                 continue;
             }
+            let liminal = p["project"] == "liminal";
             rows.push((base, json!({
-                "kind": "vault", "protocol": "Yearn", "name": format!("Yearn {} vault", p["symbol"].as_str().unwrap_or("")), "chain": chain_name,
+                "kind": "vault", "protocol": if liminal { "Liminal" } else { "Yearn" }, "name": if liminal { format!("Liminal {}", p["poolMeta"].as_str().unwrap_or("")) } else { format!("Yearn {} vault", p["symbol"].as_str().unwrap_or("")) }, "chain": chain_name,
                 "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
                 "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
                 "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
-                "url": "https://yearn.fi/vaults", "howToDeposit": "On Yearn's own app; BTB does not build Yearn deposits yet.", "source": "BTB",
+                "url": if liminal { "https://liminal.money" } else { "https://yearn.fi/vaults" }, "howToDeposit": if liminal { "On Liminal's own app. It earns from Hyperliquid funding and lending: the rate moves a lot and can turn negative." } else { "On Yearn's own app; BTB does not build Yearn deposits yet." }, "source": "BTB",
             })));
         }
     }

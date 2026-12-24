@@ -80,7 +80,7 @@ pub const ACTIONS: &[ActionSpec] = &[
 
     // ---- yield ----
     ActionSpec { group: "yield", action: "compare", legacy: "compare_yield", summary: "Compare lending, vault, staking and RWA yields for a token", read_only: true, market_data: true, example: r#"{"token":"USDC","chain":"base"}"# },
-    ActionSpec { group: "yield", action: "staking", legacy: "staking_rates", summary: "Liquid staking yields across ETH, SOL and major assets", read_only: true, market_data: true, example: r#"{}"# },
+    ActionSpec { group: "yield", action: "staking", legacy: "staking_rates", summary: "Liquid staking yields across ETH, SOL and HYPE", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "yield", action: "pendle", legacy: "pendle_markets", summary: "Pendle PT/YT fixed yield markets and implied APYs", read_only: true, market_data: true, example: r#"{"chain":"ethereum"}"# },
     ActionSpec { group: "yield", action: "merkl", legacy: "merkl_incentives", summary: "Active Merkl reward campaigns and extra APR", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
 

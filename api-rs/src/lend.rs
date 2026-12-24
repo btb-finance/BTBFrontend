@@ -48,6 +48,7 @@ fn token_match(sym: &str, addr: Option<&str>, q: &str) -> bool {
         "eth" => s == "weth",
         // Some vaults hold the coin itself (Fluid): the same loan as its wrapped form.
         "weth" => s == "eth",
+        "hype" => s == "whype",
         "btc" => matches!(s.as_str(), "wbtc" | "cbbtc" | "tbtc" | "lbtc" | "btcb" | "btc.b"),
         "usd" | "stable" | "stablecoin" => crate::pools::is_usd_stable(sym),
         _ => q.len() >= 2 && ["x", "on", "b", "c", ".m"].iter().any(|suf| s == format!("{q}{suf}")),
@@ -78,7 +79,9 @@ pub async fn borrow_options(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
         for c in assets().filter(|a| a["ltv"].as_f64().unwrap_or(0.0) > 0.0 && fits(a, &coll)) {
             for b in assets().filter(|a| a["borrowable"].as_bool() == Some(true) && fits(a, &want) && a["address"] != c["address"]) {
                 let avail = b["availableUsd"].as_f64().unwrap_or(0.0);
-                if avail < min_liq {
+                // A minted dollar (Felix feUSD) is made when it is borrowed: there is no pool to run empty.
+                let minted = b["minted"] == json!(true);
+                if !minted && avail < min_liq {
                     thin += 1;
                     continue;
                 }
@@ -90,7 +93,8 @@ pub async fn borrow_options(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
                     "maxLtvPct": crate::pools::num((c["ltv"].as_f64().unwrap_or(0.0) * 1000.0).round() / 10.0),
                     "borrowApyPct": crate::pools::num((base * 100.0).round() / 100.0),
                     "borrowRewardApyPct": (reward > 0.0).then(|| crate::pools::num((reward * 100.0).round() / 100.0)),
-                    "availableToBorrowUsd": crate::pools::num(avail.round()),
+                    "availableToBorrowUsd": if minted { Value::Null } else { crate::pools::num(avail.round()) },
+                    "rateNote": minted.then_some("You choose your own rate; this is what borrowers pay on average. The dollar is minted for you, so no pool can run out. The lowest rates are redeemed first."),
                     "debtCeilingUsd": Value::Null, "collateralSuppliedUsd": c["suppliedUsd"].as_f64().map(|x| crate::pools::num(x.round())),
                     "howTo": if project == "aave-v3" && m["market"].is_null() { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
                 })));
@@ -413,7 +417,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     let w = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     vec![
         json!({ "name": "borrow_options", "title": "Where to borrow against a token",
-            "description": "Every lending market that takes a token as collateral and lends another (stablecoins by default): Aave, Compound, Spark, Euler, Fluid, Moonwell, Venus, Silo, Kamino and every Morpho Blue market, with max LTV, variable borrow APY, what is left to borrow, cheapest first. Answers \"where can I borrow USDC against my ETH\", \"can I borrow against NVDA stock tokens\". \"NVDA\" also finds NVDAx, NVDAon, NVDAb and NVDAc.",
+            "description": "Every lending market that takes a token as collateral and lends another (stablecoins by default): Aave, Compound, Spark, Euler, Fluid, Moonwell, Venus, Silo, Kamino, HyperLend, HypurrFi, Felix and every Morpho Blue market, with max LTV, variable borrow APY, what is left to borrow, cheapest first. Answers \"where can I borrow USDC against my ETH\", \"can I borrow against NVDA stock tokens\". \"NVDA\" also finds NVDAx, NVDAon, NVDAb and NVDAc.",
             "inputSchema": { "type": "object", "properties": {
                 "collateral": { "type": "string", "description": "Token to borrow against: symbol (\"WETH\", \"cbBTC\", \"wstETH\", \"NVDA\") or address. \"ETH\" and \"BTC\" cover their wrapped versions." },
                 "borrow": { "type": "string", "description": "Token to borrow. Default \"stable\" (any US dollar stablecoin); or a symbol like \"USDC\", \"WETH\"." },
@@ -455,6 +459,7 @@ mod tests {
     #[test]
     fn the_coin_and_its_wrapped_form_are_one_loan() {
         assert!(super::token_match("ETH", None, "WETH") && super::token_match("WETH", None, "eth"));
+        assert!(super::token_match("WHYPE", None, "HYPE") && !super::token_match("kHYPE", None, "HYPE"));
         assert!(!super::token_match("wstETH", None, "WETH"));
     }
 }

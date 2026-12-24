@@ -214,7 +214,9 @@ async fn aave_v4(http: &reqwest::Client) -> Read {
 
 // ---- copies of Aave V3, read from their contracts: SparkLend and HyperLend ----
 
-async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str) -> Read {
+/// `prices` is the pool of another market on the chain whose prices size this one first: HypurrFi's own feed was 10% behind
+/// the market on 2026-12-24.
+async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str, prices: Option<&str>) -> Read {
     let p = pool.to_string();
     let r = mc(http, cid, &[(p.clone(), sel("getReservesList()")), (p.clone(), sel("ADDRESSES_PROVIDER()"))]).await;
     let list = r.first().cloned().flatten().ok_or_else(|| anyhow::anyhow!("{project}: no reserves list"))?;
@@ -222,7 +224,11 @@ async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str) 
     let provider = addr_at(&r, 1).ok_or_else(|| anyhow::anyhow!("{project}: no provider"))?;
     let oracle = addr_at(&mc(http, cid, &[(provider, sel("getPriceOracle()"))]).await, 0).ok_or_else(|| anyhow::anyhow!("{project}: no oracle"))?;
     let calls: Vec<_> = assets.iter().flat_map(|a| [(p.clone(), with_addr("getReserveData(address)", a)), (oracle.clone(), with_addr("getAssetPrice(address)", a)), (a.clone(), sel("decimals()"))]).collect();
-    let (d, sym) = futures::join!(mc(http, cid, &calls), symbols(http, cid, &assets));
+    let other = async {
+        let o = match prices { Some(p) => aave_oracle(http, cid, p).await, None => None };
+        match o { Some(o) => mc(http, cid, &assets.iter().map(|a| (o.clone(), with_addr("getAssetPrice(address)", a))).collect::<Vec<_>>()).await, None => vec![] }
+    };
+    let (d, sym, other) = futures::join!(mc(http, cid, &calls), symbols(http, cid, &assets), other);
     // ReserveData: 0 configuration, 2 supply rate, 4 borrow rate, 8 aToken, 10 variable debt token.
     let tokens: Vec<_> = (0..assets.len()).flat_map(|i| { let b = d[i * 3].clone().unwrap_or_default(); [(word_addr(&b, 8), sel("totalSupply()")), (word_addr(&b, 10), sel("totalSupply()"))] }).collect();
     let t = mc(http, cid, &tokens).await;
@@ -236,6 +242,7 @@ async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str) 
         if !bit(56) || bit(57) || bit(60) {
             continue; // not active, frozen or paused
         }
+        let price = at(&other, i, 0).filter(|p| *p > 0.0).unwrap_or(price);
         let usd = price / 1e8 / 10f64.powi(dec as i32);
         let name = sym.get(a).map(String::as_str).unwrap_or("?");
         out.rows.extend(row(Row {
@@ -246,6 +253,145 @@ async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str) 
     }
     anyhow::ensure!(!out.rows.is_empty(), "{project}: no reserve could be read");
     out.markets.push(market(project, cid, None, list));
+    Ok(out)
+}
+
+async fn aave_oracle(http: &reqwest::Client, cid: i64, pool: &str) -> Option<String> {
+    let provider = addr_at(&mc(http, cid, &[(pool.to_string(), sel("ADDRESSES_PROVIDER()"))]).await, 0)?;
+    addr_at(&mc(http, cid, &[(provider, sel("getPriceOracle()"))]).await, 0)
+}
+
+// ---- HyperEVM: Felix, the HYPE staking tokens and Liminal, from their contracts ----
+
+const HYPERLEND_POOL: &str = "0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b";
+const WHYPE: &str = "0x5555555555555555555555555555555555555555";
+const KHYPE: &str = "0xfD739d4e423301CE9385c1fb8850539D657C296D";
+const FEUSD: &str = "0x02c6a2fa58cc01a18b8d9e00ea48d65e4df26c70";
+
+/// Felix's own dollar feUSD (a Liquity V2 copy): one market per collateral. Borrowers set their own rate, so the rate here
+/// is what they pay on average, and feUSD is minted when it is borrowed: no pool can run empty. Three quarters of the
+/// interest goes to the collateral's stability pool, which is the way to earn on feUSD. Felix's other markets are Morpho
+/// markets and come with Morpho.
+async fn felix(http: &reqwest::Client) -> Read {
+    let registry = "0x9De1e57049c475736289Cb006212F3E1DCe4711B".to_string();
+    let n = at(&mc(http, 999, &[(registry.clone(), sel("totalCollaterals()"))]).await, 0, 0).ok_or_else(|| anyhow::anyhow!("felix: no registry"))? as usize;
+    anyhow::ensure!((1..=20).contains(&n), "felix: {n} collaterals");
+    let r = mc(http, 999, &(0..n).map(|i| (registry.clone(), with_num("getTroveManager(uint256)", i as u128))).collect::<Vec<_>>()).await;
+    let managers: Vec<String> = (0..n).filter_map(|i| addr_at(&r, i)).collect();
+    let r = mc(http, 999, &managers.iter().flat_map(|m| ["activePool()", "stabilityPool()", "borrowerOperations()"].map(|f| (m.clone(), sel(f)))).collect::<Vec<_>>()).await;
+    let parts: Vec<(String, String, String)> = (0..managers.len()).filter_map(|i| Some((addr_at(&r, i * 3)?, addr_at(&r, i * 3 + 1)?, addr_at(&r, i * 3 + 2)?))).collect();
+    let mut avg = sel("getNewApproxAvgInterestRateFromTroveChange((uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256))");
+    avg.extend([0u8; 12 * 32]);
+    let calls: Vec<_> = parts
+        .iter()
+        .flat_map(|(active, stable, ops)| [(active.clone(), sel("collToken()")), (active.clone(), sel("getfeUSDDebt()")), (active.clone(), sel("getCollBalance()")), (active.clone(), avg.clone()), (stable.clone(), sel("getTotalfeUSDDeposits()")), (ops.clone(), sel("MCR()")), (ops.clone(), sel("hasBeenShutDown()"))])
+        .collect();
+    let (d, oracle) = futures::join!(mc(http, 999, &calls), aave_oracle(http, 999, HYPERLEND_POOL));
+    let oracle = oracle.ok_or_else(|| anyhow::anyhow!("felix: no prices"))?;
+    let coins: Vec<String> = (0..parts.len()).map(|i| addr_at(&d, i * 7).unwrap_or_default()).collect();
+    let sym = symbols(http, 999, &coins).await;
+    // feUBTC is Felix's own 18 decimal wrapper of UBTC: same price.
+    let priced = |c: &String| if sym.get(c).is_some_and(|s| s == "feUBTC") { "0x9FDBdA0A5e284c32744D2f17Ee5c74B284993463".to_string() } else { c.clone() };
+    let p = mc(http, 999, &coins.iter().flat_map(|c| [(oracle.clone(), with_addr("getAssetPrice(address)", &priced(c))), (c.clone(), sel("decimals()"))]).collect::<Vec<_>>()).await;
+    let mut out = Out::default();
+    for (i, coin) in coins.iter().enumerate() {
+        let w = |k: usize| at(&d, i * 7 + k, 0);
+        let (Some(debt), Some(coll), Some(rate), Some(pool), Some(mcr), Some(shut), Some(price), Some(dec)) = (w(1), w(2), w(3), w(4), w(5), w(6), at(&p, i * 2, 0), at(&p, i * 2 + 1, 0)) else { continue };
+        if shut != 0.0 || mcr < 1e18 {
+            continue;
+        }
+        let (debt, pool, rate, name) = (debt / 1e18, pool / 1e18, rate / 1e16, sym.get(coin).map(String::as_str).unwrap_or("?"));
+        out.rows.extend(row(Row { project: "felix-cdp", chain: 999, key: parts[i].1.clone(), symbol: "feUSD", meta: Some(format!("Stability pool ({name})")), tvl: pool, base: if pool > 0.0 { rate * 0.75 * debt / pool } else { 0.0 }, reward: 0.0, underlying: FEUSD, address: Some(parts[i].1.clone()), probe: None }));
+        let coll = asset(Asset { symbol: name, address: coin, ltv: 1e18 / mcr, borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: coll / 10f64.powi(dec as i32) * price / 1e8 });
+        let mut usd = asset(Asset { symbol: "feUSD", address: FEUSD, ltv: 0.0, borrowable: true, borrow_apy: rate, borrow_reward: 0.0, available: 0.0, supplied: 0.0 });
+        usd["minted"] = json!(true);
+        out.markets.push(market("felix-cdp", 999, Some(&format!("{name} collateral")), vec![coll, usd]));
+    }
+    anyhow::ensure!(!out.markets.is_empty(), "felix: no market could be read");
+    Ok(out)
+}
+
+/// Free HyperEVM nodes that keep old state. Others answer an old block with today's numbers.
+const HYPE_ARCHIVE: &[&str] = &["https://rpc.hyperlend.finance", "https://hyperliquid.drpc.org", "https://rpc.purroofgroup.com"];
+
+/// The same calls some days ago from the first of `nodes` that really has that block, and how many seconds ago it was.
+async fn past_from(http: &reqwest::Client, nodes: &[&str], days: f64, calls: &[(String, Vec<u8>)]) -> anyhow::Result<(Answers, f64)> {
+    let ask = |url: String, method: &'static str, params: Value| async move {
+        let r = http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).timeout(Duration::from_secs(12)).send().await.ok()?;
+        r.json::<Value>().await.ok().map(|v| v["result"].clone()).filter(|v| !v.is_null())
+    };
+    let num = |v: &Value| u64::from_str_radix(s(v).trim_start_matches("0x"), 16).ok();
+    for url in nodes {
+        let block = |tag: String| async move { let b = ask(url.to_string(), "eth_getBlockByNumber", json!([tag, false])).await?; Some((num(&b["number"])?, num(&b["timestamp"])?)) };
+        let Some((top, t1)) = block("latest".into()).await else { continue };
+        let Some((b0, t0)) = block(format!("0x{:x}", top.saturating_sub(20_000))).await else { continue };
+        let per = (t1.saturating_sub(t0)) as f64 / (top - b0).max(1) as f64;
+        let tag = format!("0x{:x}", top.saturating_sub((days * 86400.0 / per.max(0.01)) as u64));
+        let mut all = vec![(MULTICALL3.to_string(), sel("getCurrentBlockTimestamp()"))];
+        all.extend_from_slice(calls);
+        let mut asks = Vec::new();
+        for (to, data) in &all {
+            asks.push(ask(url.to_string(), "eth_call", json!([{ "to": to, "data": format!("0x{}", hex(data)) }, tag])));
+        }
+        let mut r: Answers = futures::future::join_all(asks).await.into_iter().map(|v| v.as_ref().and_then(Value::as_str).map(hexb)).collect();
+        let secs = t1 as f64 - at(&r, 0, 0).unwrap_or(0.0);
+        if (0.5..2.0).contains(&(secs / (days * 86400.0))) && r.iter().all(|x| x.is_some()) {
+            r.remove(0);
+            return Ok((r, secs));
+        }
+    }
+    anyhow::bail!("no node with history")
+}
+
+/// (name, share token, net asset value contract). Liminal's tokens run funding and lending strategies on
+/// Hyperliquid; the value of one is the net asset value over the supply.
+const LIMINAL: &[(&str, &str, &str)] = &[
+    ("limUSD", "0x1822bd335489d84abdd0779a7dCAeDa0625e83c8", "0x47f8d4847f528C18Ea5A6dcb9E0940F6b2977CA7"),
+    ("xLEND", "0x95f6d66c09A22e6F2bB693306b3ed69663066cbB", "0xdbB4da0f1548F6237DF6960532563804A901C2AE"),
+    ("xHYPE", "0xac962fa04bf91b7fd0dc0c5c32414e0ce3c51e03", "0xbF97a22B1229B3FfbA65003C01df8bA9e7bfF042"),
+    ("xBTC", "0x97df58CE4489896F4eC7D16B59B64aD0a56243a8", "0x2A6448fc3A0FAde5811bb0087836a090EaA34715"),
+];
+
+/// kHYPE, stHYPE and Liminal: how much one token grew over 7 days, and over 30.
+async fn hype_growth(http: &reqwest::Client) -> Read {
+    const STHYPE: &str = "0xfFaa4a3D97fE9107Cef8a3F48c069F577Ff76cC1";
+    let mut calls: Vec<(String, Vec<u8>)> = vec![
+        ("0x9209648Ec9D448EF57116B73A2f081835643dc7A".into(), with_num("kHYPEToHYPE(uint256)", ONE)),
+        (KHYPE.into(), sel("totalSupply()")),
+        (STHYPE.into(), sel("balancePerShare()")),
+        (STHYPE.into(), sel("totalSupply()")),
+    ];
+    calls.extend(LIMINAL.iter().flat_map(|l| [(l.2.to_string(), sel("getNAV()")), (l.1.to_string(), sel("totalSupply()"))]));
+    let (now, week, month, oracle) = futures::join!(mc(http, 999, &calls), past_from(http, HYPE_ARCHIVE, 7.0, &calls), past_from(http, HYPE_ARCHIVE, 30.0, &calls), aave_oracle(http, 999, HYPERLEND_POOL));
+    let oracle = oracle.ok_or_else(|| anyhow::anyhow!("no HYPE price"))?;
+    let hype = at(&mc(http, 999, &[(oracle, with_addr("getAssetPrice(address)", WHYPE))]).await, 0, 0).filter(|p| *p > 0.0).ok_or_else(|| anyhow::anyhow!("no HYPE price"))? / 1e8;
+    let (week, week_secs) = week?;
+    let growth = |f: &dyn Fn(&Answers) -> Option<f64>, old: &Answers, secs: f64| Some(grown(f(&now)? / f(old).filter(|x| *x > 0.0)?, secs));
+    let mut out = Out::default();
+    let mut add = |project: &str, symbol: &str, token: &str, meta: Option<String>, usd: f64, supply: f64, worth: f64, underlying: &str, rate: &dyn Fn(&Answers) -> Option<f64>| {
+        let Some(apy) = growth(rate, &week, week_secs) else { return };
+        let Some(mut r) = row(Row { project, chain: 999, key: token.into(), symbol, meta, tvl: usd, base: apy, reward: 0.0, underlying, address: Some(token.into()), probe: None }) else { return };
+        if let Ok((old, secs)) = &month {
+            r["apyMean30d"] = json!(growth(rate, old, *secs));
+        }
+        r["supply"] = json!(supply);
+        r["worth"] = json!(worth);
+        out.rows.push(r);
+    };
+    if let (Some(rate), Some(supply)) = (at(&now, 0, 0), at(&now, 1, 0)) {
+        let (rate, supply) = (rate / 1e18, supply / 1e18);
+        add("kinetiq-khype", "KHYPE", KHYPE, None, supply * rate * hype, supply, rate, WHYPE, &|r| at(r, 0, 0));
+    }
+    if let Some(supply) = at(&now, 3, 0) {
+        // One stHYPE stays one HYPE; the balance grows instead.
+        add("staked-hype", "STHYPE", STHYPE, None, supply / 1e18 * hype, supply / 1e18, 1.0, WHYPE, &|r| at(r, 2, 0));
+    }
+    for (i, l) in LIMINAL.iter().enumerate() {
+        let (a, b) = (4 + i * 2, 5 + i * 2);
+        let (Some(nav), Some(supply)) = (at(&now, a, 0), at(&now, b, 0).filter(|x| *x > 0.0)) else { continue };
+        add("liminal", "USDC", l.1, Some(l.0.into()), nav / 1e18, supply / 1e18, nav / supply, "0xb88339cb7199b77e23db6e890353e22632ba630f", &move |r| Some(at(r, a, 0)? / at(r, b, 0).filter(|x| *x > 0.0)?));
+    }
+    anyhow::ensure!(!out.rows.is_empty(), "no growth rate could be read");
     Ok(out)
 }
 
@@ -669,6 +815,10 @@ async fn eth_staking(http: &reqwest::Client) -> Read {
         // stETH is already counted in ETH; the others grow in price.
         let size = total / 1e18 * if t.0 == "lido" { 1.0 } else { a / 1e18 } * eth;
         out.rows.extend(row(Row { project: t.0, chain: 1, key: t.2.into(), symbol: t.1, meta: None, tvl: size, base: grown(a / b, secs), reward: 0.0, underlying: "0x0000000000000000000000000000000000000000", address: Some(t.2.to_lowercase()), probe: Some((calls[i].0.clone(), calls[i].1.clone(), 0)) }));
+        if let Some(r) = out.rows.last_mut().filter(|r| r["project"] == t.0) {
+            r["supply"] = json!(total / 1e18);
+            r["worth"] = json!(if t.0 == "lido" { 1.0 } else { a / 1e18 });
+        }
     }
     // The same tokens bridged elsewhere earn the same rate.
     for (project, symbol, cid, token) in [("binance-staked-eth", "WBETH", 56i64, "0xa2E3356610840701BDf5611a53974510Ae27E2e1"), ("ether.fi-stake", "WEETH", 8453, "0x04C0599Ae5A44757c0af6F9eC3b93da8976c150A")] {
@@ -734,6 +884,11 @@ async fn sol_staking(http: &reqwest::Client) -> Read {
     for (p, b) in SOL_POOLS.iter().zip(&accounts) {
         let Some((lam, sup, lam0, sup0)) = stake_pool(b) else { continue };
         add(&mut out, p.0, p.1, p.2, lam / 1e9 * sol, grown((lam / sup) / (lam0 / sup0), epoch_secs));
+        if let Some(r) = out.rows.last_mut().filter(|r| r["project"] == p.0) {
+            r["supply"] = json!(sup / 1e9);
+            r["worth"] = json!(lam / sup);
+            r["apyMean30d"] = json!(month_growth(p.1, lam / sup));
+        }
     }
     if let Ok(m) = marinade {
         let supply = u64_at(&accounts[SOL_POOLS.len() + 2], 36).unwrap_or(0.0) / 1e9;
@@ -774,6 +929,76 @@ fn own_growth(name: &str, rate: f64) -> Option<f64> {
     }
     let old = v.iter().rfind(|x| now - x.0 >= 7 * 86400).or(v.first())?;
     (now - old.0 >= 2 * 86400).then(|| grown(rate / old.1, (now - old.0) as f64))
+}
+
+/// What one token was worth in SOL on past days, read from the deposits made on chain then: (symbol, time, rate).
+/// They carry the 30 day rate until BTB's own daily notes reach that far back (end of January 2027).
+const SOL_BEFORE: &[(&str, i64, f64)] = &[
+    ("BBSOL", 1795234714, 1.180362923),
+    ("BBSOL", 1795674815, 1.181165860),
+    ("BBSOL", 1796322215, 1.182382980),
+    ("BBSOL", 1796963914, 1.183514509),
+    ("BBSOL", 1797478725, 1.184480550),
+    ("BNSOL", 1795112890, 1.140973224),
+    ("BNSOL", 1795737954, 1.142063046),
+    ("BNSOL", 1796245121, 1.142843750),
+    ("BNSOL", 1796947550, 1.144112793),
+    ("BNSOL", 1797477505, 1.144924752),
+    ("BSOL", 1795211089, 1.326933302),
+    ("BSOL", 1795725021, 1.327889692),
+    ("BSOL", 1796329938, 1.329140287),
+    ("BSOL", 1797465368, 1.331452739),
+    ("DSOL", 1795587070, 1.226511069),
+    ("DSOL", 1796375986, 1.227923923),
+    ("DSOL", 1797481199, 1.230134111),
+    ("HSOL", 1795232864, 1.197172714),
+    ("HSOL", 1795743710, 1.198199657),
+    ("HSOL", 1796346319, 1.199241149),
+    ("HSOL", 1796644896, 1.199772929),
+    ("HSOL", 1797068004, 1.200660566),
+    ("JITOSOL", 1795235219, 1.312611530),
+    ("JITOSOL", 1795721635, 1.313533514),
+    ("JITOSOL", 1796353072, 1.314808254),
+    ("JITOSOL", 1796961456, 1.316158502),
+    ("JITOSOL", 1797449483, 1.317104499),
+    ("JSOL", 1795168183, 1.387394611),
+    ("JSOL", 1795746510, 1.388751704),
+    ("JSOL", 1796335850, 1.389921197),
+    ("JSOL", 1796958298, 1.391305730),
+    ("JSOL", 1797447760, 1.392297772),
+    ("JUPSOL", 1795222568, 1.220609079),
+    ("JUPSOL", 1795752404, 1.221686432),
+    ("JUPSOL", 1796358062, 1.222765579),
+    ("JUPSOL", 1796963582, 1.224075546),
+    ("JUPSOL", 1797480841, 1.224996144),
+    ("PSOL", 1795235164, 1.107744859),
+    ("PSOL", 1795742336, 1.108792941),
+    ("PSOL", 1796358064, 1.109825660),
+    ("PSOL", 1796941610, 1.111085457),
+    ("PSOL", 1797481046, 1.111953133),
+    ("VSOL", 1795131682, 1.181289325),
+    ("VSOL", 1795711097, 1.182281286),
+    ("VSOL", 1796293777, 1.183436516),
+    ("VSOL", 1796566857, 1.183765327),
+    ("VSOL", 1797339843, 1.185280603),
+];
+
+/// The yearly growth over the last 30 days (up to 38), from BTB's daily notes and SOL_BEFORE.
+fn month_growth(symbol: &str, rate: f64) -> Option<f64> {
+    let file = format!("ownrates_sol_{}", symbol.to_lowercase());
+    let now = chrono::Utc::now().timestamp();
+    let mut v: Vec<(i64, f64)> = crate::persist::load(&file).unwrap_or_default();
+    if v.last().is_none_or(|l| now - l.0 >= 20 * 3600) {
+        v.push((now, rate));
+        v.retain(|x| now - x.0 <= 38 * 86400);
+        crate::persist::save(&file, &v);
+    }
+    v.extend(SOL_BEFORE.iter().filter(|x| x.0 == symbol).map(|x| (x.1, x.2)));
+    since(&v, now, rate)
+}
+fn since(notes: &[(i64, f64)], now: i64, rate: f64) -> Option<f64> {
+    let old = notes.iter().filter(|x| (30 * 86400..=38 * 86400).contains(&(now - x.0))).max_by_key(|x| x.0)?;
+    Some(grown(rate / old.1, (now - old.0) as f64)).filter(|x| (0.0..50.0).contains(x))
 }
 
 // ---- the past, from the contracts themselves ----
@@ -877,6 +1102,7 @@ fn build(merkl: &[crate::merkl::Opp]) -> Built {
                 let own = means.days.get(&id).filter(|v| v.first().is_some_and(|f| now - f.0 >= 20 * 86400)).map(|v| v.iter().map(|x| x.1 as f64).sum::<f64>() / v.len() as f64);
                 r["apyMean30d"] = json!(means.chain.get(&id).copied().or(own));
             }
+            r["asOf"] = json!(chrono::DateTime::from_timestamp(k.at, 0).map(|d| d.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)));
             if let Some(o) = r.as_object_mut() {
                 o.remove("probe");
             }
@@ -915,8 +1141,11 @@ pub async fn refresh(http: &reqwest::Client) -> Map<String, Value> {
     let jobs: Vec<(&'static str, BoxFuture<Read>)> = vec![
         ("aave-v3", Box::pin(aave_v3(http))),
         ("aave-v4", Box::pin(aave_v4(http))),
-        ("sparklend", Box::pin(aave_copy(http, "sparklend", 1, "0xC13e21B648A5Ee794902342038FF3aDAB66BE987"))),
-        ("hyperlend", Box::pin(aave_copy(http, "hyperlend-pooled", 999, "0x00A89d7a5A02160f20150EbEA7a2b5E4879A1A8b"))),
+        ("sparklend", Box::pin(aave_copy(http, "sparklend", 1, "0xC13e21B648A5Ee794902342038FF3aDAB66BE987", None))),
+        ("hyperlend", Box::pin(aave_copy(http, "hyperlend-pooled", 999, HYPERLEND_POOL, None))),
+        ("hypurrfi", Box::pin(aave_copy(http, "hypurrfi-pooled", 999, "0xcecce0eb9dd2ef7996e01e25dd70e461f918a14b", Some(HYPERLEND_POOL)))),
+        ("felix", Box::pin(felix(http))),
+        ("hype-growth", Box::pin(hype_growth(http))),
         ("spark-savings", Box::pin(spark_savings(http))),
         ("compound-v3", Box::pin(compound)),
         ("compound-v2", Box::pin(ctokens(http, "compound-v2", 1, "0x3d9819210A31b4961b30EF54bE2aeD79B9c9Cd3B", Some(12.0)))),
@@ -991,6 +1220,17 @@ mod tests {
         assert!(r(4.7e31, 4.0).is_none());
         assert!(r(1e6, 9e9).is_none());
         assert!(r(f64::NAN, 4.0).is_none());
+    }
+
+    #[test]
+    fn a_month_needs_a_note_that_old() {
+        let day = 86400;
+        let now = 100 * day;
+        assert_eq!(since(&[(now - 29 * day, 1.0)], now, 1.01), None);
+        assert_eq!(since(&[(now - 45 * day, 1.0)], now, 1.01), None);
+        // The nearest one past 30 days counts.
+        let x = since(&[(now - 36 * day, 1.0), (now - 31 * day, 1.005), (now - 5 * day, 1.009)], now, 1.01).unwrap();
+        assert!((x - grown(1.01 / 1.005, 31.0 * day as f64)).abs() < 1e-9);
     }
 
     #[test]

@@ -10,6 +10,7 @@ const PROJECTS: &[(&str, &str)] = &[
     ("aave-v3", "Aave V3"), ("aave-v4", "Aave V4"), ("compound-v3", "Compound V3"), ("compound-v2", "Compound V2"), ("morpho-blue", "Morpho"),
     ("sparklend", "SparkLend"), ("spark-savings", "Spark Savings"), ("euler-v2", "Euler"), ("fluid-lending", "Fluid"), ("moonwell-lending", "Moonwell"),
     ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"), ("jupiter-lend", "Jupiter Lend"), ("hyperlend-pooled", "HyperLend"),
+    ("hypurrfi-pooled", "HypurrFi"), ("felix-cdp", "Felix"),
 ];
 /// project → (name, token, aliases), in the TypeScript file's order.
 const STAKING: &[(&str, &str, &str, &[&str])] = &[
@@ -26,6 +27,9 @@ const STAKING: &[(&str, &str, &str, &[&str])] = &[
     ("frax-ether", "Frax", "sfrxETH", &["sfrxeth", "frxeth"]),
     ("swell-liquid-staking", "Swell", "swETH", &["sweth"]),
     ("stader", "Stader", "ETHx", &["ethx"]),
+    // HyperEVM
+    ("kinetiq-khype", "Kinetiq", "kHYPE", &["khype", "hype"]),
+    ("staked-hype", "StakedHYPE", "stHYPE", &["sthype", "wsthype", "hype"]),
     // Solana
     ("jito-liquid-staking", "Jito", "JitoSOL", &["jitosol", "sol"]),
     ("binance-staked-sol", "Binance", "BNSOL", &["bnsol", "sol"]),
@@ -135,6 +139,7 @@ pub async fn lending(a: &Map<String, Value>, feed: &Feed, http: &reqwest::Client
             m.insert("rewardApyPct".into(), r2(&p["apyReward"]));
             m.insert("avg30dApyPct".into(), r2(&p["apyMean30d"]));
             m.insert("tvlUsd".into(), num(js_round(p["tvlUsd"].as_f64().unwrap_or(0.0))));
+            m.insert("asOf".into(), p["asOf"].clone());
             m.insert("tokenAddresses".into(), if p["underlyingTokens"].is_array() { p["underlyingTokens"].clone() } else { json!([]) });
             if let Some((_, r)) = REGISTRY.iter().find(|(k, _)| *k == project) {
                 m.insert("registry".into(), json!(r));
@@ -181,8 +186,9 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
             "protocol": s.1, "token": s.2,
             "alsoTradesAs": s.3.iter().filter(|x| **x != s.2.to_lowercase()).collect::<Vec<_>>(),
             "stakingApyPct": r2(&p["apy"]), "avg30dApyPct": r2(&p["apyMean30d"]), "tvlUsd": num(js_round(p["tvlUsd"].as_f64().unwrap_or(0.0))),
+            "supply": p["supply"].as_f64().map(|x| num(js_round(x))), "worthInStakedCoin": p["worth"], "asOf": p["asOf"],
             "chain": p["chain"],
-            "howTo": if p["chain"].as_str() == Some("Solana") { format!("build_swap with chain solana from SOL to {} (1% BTB fee; the stake pool's own deposit has none)", s.2) } else { format!("build_swap from ETH to {} (1% BTB fee: about {} months of staking yield; the protocol's own staking page has no fee)", s.2, if p["apy"].as_f64().unwrap_or(0.0) > 0.0 { format!("{:.0}", 12.0 / p["apy"].as_f64().unwrap_or(1.0)) } else { "several".into() }) },
+            "howTo": if p["chainId"] == json!(999) { format!("build_swap with chain hyperevm from HYPE to {} (1% BTB fee; the protocol's own staking page has none)", s.2) } else if p["chain"].as_str() == Some("Solana") { format!("build_swap with chain solana from SOL to {} (1% BTB fee; the stake pool's own deposit has none)", s.2) } else { format!("build_swap from ETH to {} (1% BTB fee: about {} months of staking yield; the protocol's own staking page has no fee)", s.2, if p["apy"].as_f64().unwrap_or(0.0) > 0.0 { format!("{:.0}", 12.0 / p["apy"].as_f64().unwrap_or(1.0)) } else { "several".into() }) },
         }))
         .collect();
     Ok(json!({
@@ -190,6 +196,7 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
         "notes": [
             "A pool with one of these tokens (wstETH-WETH, weETH-ETH...) earns the token's staking APY on that half, on top of the pool APR the pool tools show.",
             "Restaking tokens (ezETH, rsETH, weETH) add restaking risk on top of staking. Solana liquid staking (JitoSOL, mSOL, INF...) earns SOL staking yield plus MEV tips. Source: BTB, measured from how much each token really grew. Not financial advice.",
+            "worthInStakedCoin is how much ETH, SOL or HYPE one token stands for. stakingApyPct is its growth over 7 days (Solana: the last full epoch), avg30dApyPct over 30 days, both as yearly rates with compounding. asOf is when BTB read it.",
         ],
     }))
 }
@@ -199,7 +206,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         json!({
             "name": "lending_rates",
             "title": "Lending and savings rates",
-            "description": "Live supply APYs for lending a token on Aave, Compound, Morpho, Spark, Euler, Fluid, Moonwell, Venus and more, per chain, best first, with TVL and the 30-day average. Filter by token (symbol or address, \"stable\" for all stablecoins), chain and protocol. Use it for \"where do I earn most on my USDC\" and before suggesting any lending; never guess a rate.",
+            "description": "Live supply APYs for lending a token on Aave, Compound, Morpho, Spark, Euler, Fluid, Moonwell, Venus, HyperLend, HypurrFi, Felix and more, per chain, best first, with TVL and the 30-day average. Filter by token (symbol or address, \"stable\" for all stablecoins), chain and protocol. Use it for \"where do I earn most on my USDC\" and before suggesting any lending; never guess a rate.",
             "inputSchema": { "type": "object", "properties": {
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"ETH\", or \"stable\"." },
                 "chain": { "type": "string", "description": "Chain name or id. Omit for all chains." },
@@ -211,8 +218,8 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "staking_rates",
-            "title": "ETH and SOL staking rates",
-            "description": "What ETH and SOL earn staked through each liquid-staking token (ETH: Lido stETH/wstETH, ether.fi weETH, Rocket Pool rETH, Coinbase cbETH, Binance wBETH, Kelp, Renzo...; SOL: Jito JitoSOL, Marinade mSOL, Sanctum INF, Jupiter JupSOL, Binance BNSOL, Drift, Phantom...), best first, token \"sol\" for Solana only, with TVL and the 30-day average. Use it for \"where do I get the best staking APR\" and to add the staking yield to pools that hold these tokens.",
+            "title": "ETH, SOL and HYPE staking rates",
+            "description": "What ETH, SOL and HYPE earn staked through each liquid-staking token (ETH: Lido stETH/wstETH, ether.fi weETH, Rocket Pool rETH, Coinbase cbETH, Binance wBETH, Kelp, Renzo...; SOL: Jito JitoSOL, Marinade mSOL, Sanctum INF, Jupiter JupSOL, Binance BNSOL, Drift, Phantom...; HYPE: Kinetiq kHYPE, stHYPE), best first, token \"sol\" for Solana or \"hype\" for HyperEVM only, with TVL, supply, what one token is worth, the 30-day average and when it was read (asOf). Use it for \"where do I get the best staking APR\" and to add the staking yield to pools that hold these tokens.",
             "inputSchema": { "type": "object", "properties": { "token": { "type": "string", "description": "Only this token or protocol, e.g. \"wstETH\", \"rETH\", \"lido\"." } } },
             "annotations": read,
         }),
