@@ -14,7 +14,7 @@ fn dollars(v: &Value) -> Option<f64> {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))
 }
 
-fn usd(x: f64) -> String {
+pub(crate) fn usd(x: f64) -> String {
     if x.abs() >= 100.0 {
         let d = (x.abs().round() as u64).to_string();
         let mut out = String::new();
@@ -31,11 +31,28 @@ fn usd(x: f64) -> String {
 }
 
 /// A balance as short text: up to 6 significant digits.
-fn short(x: f64) -> String {
+pub(crate) fn short(x: f64) -> String {
     if x == 0.0 { return "0".into(); }
     let s = if x.abs() >= 1000.0 { format!("{:.0}", x) } else if x.abs() >= 1.0 { format!("{:.4}", x) } else { format!("{:.6}", x) };
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s };
     if s.is_empty() { "0".into() } else { s }
+}
+
+/// A price to 6 significant digits, however small ("0.0000334894").
+fn price(x: f64) -> String {
+    if x == 0.0 || !x.is_finite() { return "0".into(); }
+    let d = (5 - x.abs().log10().floor() as i32).clamp(0, 18) as usize;
+    let s = format!("{x:.d$}");
+    if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+}
+
+/// A deposit's range: how far each end is from the price now, and the two prices themselves (none for a full range).
+fn range(r: &Value) -> (String, Option<String>) {
+    let (Some(lo), Some(hi), Some(a), Some(b)) = (r["priceLow"].as_f64(), r["priceHigh"].as_f64(), r["lowPct"].as_f64(), r["highPct"].as_f64()) else {
+        return ("Full range".into(), None);
+    };
+    let pct = |x: f64| format!("{}{}%", if x > 0.0 { "+" } else { "" }, short((x * 100.0).round() / 100.0));
+    (format!("{} to {} from the price now", pct(a), pct(b)), Some(format!("{} to {} {}", price(lo), price(hi), txt(r, "unit"))))
 }
 
 fn num(s: &str) -> Option<f64> {
@@ -91,9 +108,11 @@ pub fn build(r: &Value, title: &str) -> Value {
             let a = txt(d, "amount");
             changes.push(change("You deposit", format!("{sym} on {chain}"), format!("-{a} {sym}"), "out", None, dollars(&d["walletBalance"]), num(a)));
         }
-        changes.push(json!({ "label": "You get", "detail": "A liquidity position", "amount": txt(&r["range"], "rangePct").to_string(), "tone": "in" }));
-        if let Some(c) = changes.last_mut() {
-            c["amount"] = json!(match (r["range"]["tickLower"].is_i64(), r["range"]["rangePct"].as_f64()) { (_, Some(p)) => format!("+/-{}% range", short(p)), (true, None) => "Custom range".into(), _ => "Full range".into() });
+        let (words, prices) = range(&r["range"]);
+        changes.push(json!({ "label": "You get", "detail": "A liquidity position", "amount": words, "tone": "in" }));
+        if let Some(p) = prices {
+            rows.push(json!({ "label": "Price range", "value": p }));
+            rows.push(json!({ "label": "Price now", "value": format!("{} {}", price(r["range"]["priceNow"].as_f64().unwrap_or(0.0)), txt(&r["range"], "unit")) }));
         }
         spend_text = dep.iter().map(|(s, d)| format!("{} {s}", txt(d, "amount"))).collect::<Vec<_>>().join(" and ");
     } else if let (Some(sym), Some(a)) = (r["token"]["symbol"].as_str().or_else(|| r["token"].as_str()), r["amount"].as_str().or_else(|| r["amount"].as_f64().map(|_| "").filter(|x| !x.is_empty()))) {
@@ -163,10 +182,31 @@ mod tests {
 
     #[test]
     fn a_deposit_lists_each_token() {
-        let r = json!({ "chainId": 8453, "deposit": { "WETH": { "amount": "0.001", "walletBalance": "0.5" }, "USDC": { "amount": "1.5", "walletBalance": "10" } }, "range": { "rangePct": 5.0, "tickLower": -10 }, "transactions": [{}, {}, {}], "simulation": { "status": "passed" } });
+        let r = json!({ "chainId": 8453, "deposit": { "WETH": { "amount": "0.001", "walletBalance": "0.5" }, "USDC": { "amount": "1.5", "walletBalance": "10" } }, "range": { "rangePct": 5.0, "tickLower": -10, "priceLow": 1425.0, "priceHigh": 1575.0, "priceNow": 1500.0, "lowPct": -5.0, "highPct": 5.0, "unit": "USDC per WETH" }, "transactions": [{}, {}, {}], "simulation": { "status": "passed" } });
         let p = build(&r, "Open a position");
         assert_eq!(p["changes"].as_array().unwrap().len(), 3);
         assert_eq!(p["changes"][0]["after"], "0.499");
-        assert_eq!(p["changes"][2]["amount"], "+/-5% range");
+        assert_eq!(p["changes"][2]["amount"], "-5% to +5% from the price now");
+        assert_eq!(p["rows"][0]["value"], "1425 to 1575 USDC per WETH");
+        assert_eq!(p["rows"][1]["value"], "1500 USDC per WETH");
+    }
+
+    #[test]
+    fn a_custom_range_shows_its_own_prices_not_the_default_percent() {
+        let args = |v: Value| v.as_object().unwrap().clone();
+        let base = || json!({ "rangePct": 5.0, "tickLower": 1, "tickUpper": 2, "priceLow": 0.0001625, "priceHigh": 0.0002025 });
+        let mut r = base();
+        crate::builders::describe_range(&args(json!({ "minPrice": 0.0001625, "maxPrice": 0.0002025 })), &mut r, true, 0.00018, "WETH per AERO".into());
+        assert!(r["rangePct"].is_null());
+        assert_eq!((&r["kind"], &r["lowPct"], &r["highPct"]), (&json!("custom"), &json!(-9.72), &json!(12.5)));
+        let p = build(&json!({ "chainId": 8453, "deposit": { "WETH": { "amount": "0.001" } }, "range": r, "transactions": [{}] }), "Open");
+        assert_eq!(p["changes"][1]["amount"], "-9.72% to +12.5% from the price now");
+        assert_eq!(p["rows"][0]["value"], "0.0001625 to 0.0002025 WETH per AERO");
+        // One sided and tick ranges ignored rangePct too; a percent range keeps it, a full one has no ends.
+        let kind = |a: Value, pct: Value| { let mut r = base(); r["rangePct"] = pct; crate::builders::describe_range(&args(a), &mut r, false, 0.00018, "x".into()); (r["kind"].clone(), r["rangePct"].clone(), range(&r).0) };
+        assert_eq!(kind(json!({ "oneSide": "above" }), json!(5.0)).0, "oneSided");
+        assert_eq!(kind(json!({ "rangeTicks": 3 }), json!(5.0)), (json!("ticks"), Value::Null, "-9.72% to +12.5% from the price now".into()));
+        assert_eq!(kind(json!({}), json!(5.0)).1, 5.0);
+        assert_eq!(kind(json!({}), Value::Null), (json!("full"), Value::Null, "Full range".into()));
     }
 }

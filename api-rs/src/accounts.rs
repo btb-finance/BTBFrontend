@@ -759,6 +759,18 @@ pub async fn http_new_key(State(app): State<crate::App>, h: HeaderMap, body: axu
     }
 }
 
+/// POST /api/v1/account/heard: how a signed in person heard about BTB, one of `stats::HEARD`. Only the total is kept.
+pub async fn http_heard(h: HeaderMap, body: axum::body::Bytes) -> Response {
+    static SAID: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+    let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };
+    let v: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let Some(from) = crate::stats::HEARD.iter().find(|x| v["from"] == **x) else { return err(StatusCode::BAD_REQUEST, "Pick one of the answers shown.") };
+    if SAID.lock().unwrap().insert(w) {
+        crate::stats::record_heard(from);
+    }
+    reply(StatusCode::OK, json!({ "ok": true }))
+}
+
 /// DELETE /api/v1/account/key/{id}: revoke one specific API key.
 pub async fn http_revoke_key(State(app): State<crate::App>, h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
     let Some(w) = session_wallet(&h) else { return err(StatusCode::UNAUTHORIZED, "Sign in first.") };

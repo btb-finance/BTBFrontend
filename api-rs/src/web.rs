@@ -1483,6 +1483,10 @@ impl<'a> Page<'a> {
             "report" => Some("/report"),
             _ => None,
         };
+        let dated = self.canonical.or(default_canon).and_then(|p| Some((p, legal::changed(p)?))).map(|(p, d)| {
+            let v = json!({ "@context": "https://schema.org", "@type": "WebPage", "name": self.title, "url": home_of(p), "dateModified": d, "publisher": { "@type": "Organization", "name": "BTB Finance", "url": "https://btb.finance" } });
+            format!(r#"<script type="application/ld+json">{}</script>"#, v.to_string().replace('<', "\\u003c"))
+        }).unwrap_or_default();
         let canon = self.canonical.or(default_canon).map(|p| format!(r#"<link rel="canonical" href="{}">"#, home_of(p))).unwrap_or_default();
         let robots_meta = if self.noindex {
             r#"<meta name="robots" content="noindex, nofollow">"#
@@ -1491,7 +1495,7 @@ impl<'a> Page<'a> {
         };
         let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance","email":"hello@btb.finance","sameAs":["https://x.com/BTB_Finance","https://discord.gg/bqFEPA56Tc","https://github.com/btb-finance"]}}</script>"#;
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json">{ld_json}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages, actions, tokens..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Esc</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Panel"><div class="drg" id="drg"></div><button type="button" class="drx" id="drx" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Panel"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(11,11,13)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json">{ld_json}{dated}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}header{{view-transition-name:topbar}}.tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages, actions, tokens..." autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Esc</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{body}</main><footer><a href="/developers">Developers</a><a href="/alternatives">Compare APIs</a><a href="/docs">Docs</a><a href="/pricing">Pricing</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a><a href="/api/v1">API</a><a href="https://discord.gg/bqFEPA56Tc" rel="me noopener" target="_blank">Discord</a><a href="https://x.com/BTB_Finance" rel="me noopener" target="_blank">X</a><a href="https://github.com/btb-finance" rel="me noopener" target="_blank">GitHub</a><a href="mailto:hello@btb.finance">hello@btb.finance</a></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Panel"><div class="drg" id="drg"></div><button type="button" class="drx" id="drx" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Panel"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
             esc(self.title),
             esc(desc),
             esc(self.title),
@@ -1621,28 +1625,55 @@ fn hex_u128(v: &Value) -> u128 {
 const SIGN_JS: &str = r#"(()=>{const P=JSON.parse(document.getElementById('plan').textContent),$=id=>document.getElementById(id),m=$('msg');
 const say=t=>{m.textContent=t};const hx=v=>{v=String(v||'0');return v.startsWith('0x')?v:'0x'+BigInt(v).toString(16)};const sleep=t=>new Promise(r=>setTimeout(r,t));
 const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});
-const report=(step,hash,safe)=>post('/api/v1/sign-status',{id:P.id,step,hash,safe:!!safe}).catch(()=>{});
-const fresh=async s=>{if(!s.swap)return s;say('Refreshing the swap price...');const r=await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
+const report=(step,hash,safe,batch)=>post('/api/v1/sign-status',{id:P.id,step,hash,safe:!!safe,batch:!!batch}).catch(()=>{});
+// Stops before a signature when the terms got worse than shown; the next press goes on with the new ones.
+class Changed extends Error{}let least=null;
+const fresh=async s=>{if(!s.swap)return s;say('Refreshing the swap price...');const r=await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');const min=Number(String(j.quote&&j.quote.minReceived||0).replace(/,/g,''));if(j.changed&&(least===null||min<least*0.999)){least=min;throw new Changed(j.changed)}return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
+// A bundle: what is left is built again from live balances, before the first signature and before each next part.
+async function rest(){if(!P.bundle)return;say('Reading your live balances...');for(let k=0;;k++){const r=await fetch('/api/v1/sign/rest/'+P.token,{cache:'no-store'});const j=await r.json();
+if(r.ok){P.steps=P.steps.slice(0,j.done?P.steps.length:j.from).map(s=>Object.assign(s,{done:true})).concat(j.steps);if(j.changed)throw new Changed(j.changed);return}
+const t=j.error&&j.error.message||'could not build the rest';if(k<8&&/still confirming|read back yet/.test(t)){await sleep(2500);continue}throw new Error(t)}}
+const KEY='btb-batch-'+P.id,mark=v=>{try{v?localStorage.setItem(KEY,v):localStorage.removeItem(KEY)}catch(_){}},marked=()=>{try{return localStorage.getItem(KEY)}catch(_){return null}};
+// Follows a batch the wallet took. It is remembered in this browser until it has a result, so it is never sent twice.
+async function follow(eth,v){const{id,ns}=JSON.parse(v);say('Sent as one transaction. Waiting for it to confirm...');for(let i=0;i<150;i++){const st=await eth.request({method:'wallet_getCallsStatus',params:[id]}).catch(()=>null);
+if(st&&st.status>=200){const rc=st.receipts||[],h=(rc[rc.length-1]||{}).transactionHash;if(h)await all(ns,h,false,true);mark(null);if(st.status===200){P.steps.forEach(s=>{if(ns.includes(s.n))s.done=true});return true}
+say('It failed on chain, so none of these steps happened.');setTimeout(()=>location.reload(),2500);return false}await sleep(2000)}
+say('Still pending in your wallet. Check there, then reload this page.');return false}
+const NO=/not support|unsupported|unknown method|4200|5710|5740|5750|-32601/i;
+let single=false;
+/* null: this wallet cannot; else whether it worked */
+async function batched(a,eth,cid){const t=group();if(single||P.safe||t.length<2)return null;if(!await window.btbCan(P.chainId)){single=true;return null}const calls=[];for(const s of t){const f=await fresh(s);calls.push({to:f.to,data:f.data||'0x',value:hx(f.value)})}
+say('Your wallet signs '+t.length+' steps as one: everything happens, or nothing does. '+(t.length<todo().length?'One more confirmation follows: it needs the number of your new position. ':'')+'Confirm it in your wallet.');
+let r;try{r=await eth.request({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls}]})}
+catch(e){if((e&&e.code===4001)||!NO.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e;single=true;return null}
+const v=JSON.stringify({id:r&&r.id?r.id:r,ns:t.map(s=>s.n)});mark(v);return follow(eth,v)}
 const todo=()=>P.steps.filter(s=>!s.done);
+// What can go into one transaction: up to a step that needs the number of a position opened before it.
+const group=()=>{const t=todo(),i=t.findIndex((s,k)=>k>0&&s.waits);return i<0?t:t.slice(0,i)};
+const all=(ns,h,safe,batch)=>Promise.all(ns.map(n=>report(n,h,safe,batch)));
 // Inside the Safe app: the Safe Apps protocol over postMessage.
 const inFrame=window.parent!==window;let rid=0;const wait={};
 window.addEventListener('message',e=>{const d=e.data;if(d&&d.id&&wait[d.id]){wait[d.id](d);delete wait[d.id]}});
 const sapp=(method,params)=>new Promise((res,rej)=>{const id='btb'+(++rid);wait[id]=d=>d.success===false?rej(new Error(d.error||'Safe refused')):res(d.data);window.parent.postMessage({id,method,params,env:{sdkVersion:'9.1.0'}},'*');setTimeout(()=>{if(wait[id]){delete wait[id];rej(new Error('no answer from the Safe app'))}},120000)});
 async function viaSafeApp(){const info=await sapp('getSafeInfo',{});if(!info||String(info.safeAddress).toLowerCase()!==P.wallet.toLowerCase()){say('This Safe is '+(info&&info.safeAddress)+', but the link is for '+P.wallet+'. Open it in that Safe.');return}
 if(Number(info.chainId)!==Number(P.chainId)){say('Switch the Safe app to the right network for this link.');return}
-const txs=[];for(const s of todo()){const f=await fresh(s);txs.push({to:f.to,value:BigInt(hx(f.value)).toString(),data:f.data||'0x'})}
+await rest();const g=group(),txs=[];for(const s of g){const f=await fresh(s);txs.push({to:f.to,value:BigInt(hx(f.value)).toString(),data:f.data||'0x'})}
 say('Confirm in the Safe: '+txs.length+' step'+(txs.length>1?'s':'')+' as one transaction.');const r=await sapp('sendTransactions',{txs,params:{}});
-await report(0,r.safeTxHash,true);say('Queued in the Safe. It runs once enough owners sign and someone executes it.');setTimeout(()=>location.reload(),2500)}
-async function propose(a,eth){say('Preparing the Safe transaction...');const r=await fetch('/api/v1/safe/prepare/'+P.token);const j=await r.json();if(!r.ok){say(j.error||'could not prepare');return}
+await all(g.map(s=>s.n),r.safeTxHash,true);say('Queued in the Safe. It runs once enough owners sign and someone executes it.');setTimeout(()=>location.reload(),2500)}
+async function propose(a,eth){await rest();say('Preparing the Safe transaction...');const r=await fetch('/api/v1/safe/prepare/'+P.token);const j=await r.json();if(!r.ok){say(j.error||'could not prepare');return}
 say('Sign the Safe transaction in your wallet (a signature, no gas). Nonce '+j.nonce+'.');const sig=await eth.request({method:'eth_signTypedData_v4',params:[a,JSON.stringify(j.typedData)]});
 const p=await post('/api/v1/safe/propose',{token:P.token,sender:a,signature:sig,nonce:j.nonce});const q=await p.json();if(!p.ok){say('The Safe did not take it: '+(q.error||''));return}
-await report(0,q.safeTxHash,true);say('Proposed: it is in every owner’s Safe queue now. '+(P.safe.threshold>1?'It needs '+(P.safe.threshold-1)+' more owner signature(s), then anyone executes it.':'Execute it in the Safe app.'));setTimeout(()=>location.reload(),3000)}
+await all(j.steps,q.safeTxHash,true);say('Proposed: it is in every owner’s Safe queue now. '+(P.safe.threshold>1?'It needs '+(P.safe.threshold-1)+' more owner signature(s), then anyone executes it.':'Execute it in the Safe app.'));setTimeout(()=>location.reload(),3000)}
 async function direct(a,eth){const cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){say('Switching network in your wallet...');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
-for(const s0 of todo()){const s=await fresh(s0);say('Step '+s.n+' of '+P.steps.length+': confirm it in your wallet.');
+const old=marked();if(old&&!await follow(eth,old))return;let part=null;
+for(;;){if(part===null){await rest();if(!todo().length)break;const r=await batched(a,eth,cid);if(r===false)return;if(r)continue}
+const s0=todo()[0];if(!s0||(P.safe&&s0.waits&&P.steps.some(x=>x.done)))break;if(part!==null&&s0.part!==part&&!P.safe){part=null;continue}part=s0.part;const s=await fresh(s0);
+say((P.steps.length>1?'Your wallet confirms the steps one by one. ':'')+'Step '+s.n+' of '+P.steps.length+(s.label?' ('+s.label+')':'')+': confirm it in your wallet.');
 const h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:s.to,data:s.data||'0x',value:hx(s.value)}]});
-if(P.safe){await report(s.n,h,true);say('Step '+s.n+' queued in the Safe.');continue}
-await report(s.n,h);say('Step '+s.n+' sent. Waiting for it to confirm...');
-for(let i=0;i<150;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(()=>null);if(r){if(r.status==='0x0'){say('Step '+s.n+' failed on chain. Nothing after it was sent.');setTimeout(()=>location.reload(),2500);return}break}await sleep(2000)}}
+if(P.safe){await report(s.n,h,true);s0.done=true;say('Step '+s.n+' queued in the Safe.');continue}
+await report(s.n,h);say('Step '+s.n+' sent. Waiting for it to confirm...');let ok=false;
+for(let i=0;i<150&&!ok;i++){const r=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(()=>null);if(r){if(r.status==='0x0'){say('Step '+s.n+' failed on chain. Nothing after it was sent.');setTimeout(()=>location.reload(),2500);return}ok=true}else await sleep(2000)}
+if(!ok){say('Step '+s.n+' has not confirmed yet. Reload this page in a moment to continue.');return}s0.done=true}
 say(P.safe?'Queued in the Safe. It runs once enough owners sign and someone executes it.':'All signed. Checking on chain...');setTimeout(()=>location.reload(),1500)}
 async function go(b){b.disabled=true;try{if(inFrame){await viaSafeApp();b.disabled=false;return}
 const eth=window.ethereum;if(!eth){say('No wallet in this browser. Open this page in your wallet app, in a browser with a wallet extension'+(P.safe?', or use Open in Safe.':'.'));b.disabled=false;return}
@@ -1650,8 +1681,11 @@ const[a]=await eth.request({method:'eth_requestAccounts'});const me=(a||'').toLo
 if(me===P.wallet.toLowerCase()){await direct(a,eth)}
 else if(P.safe&&P.safe.owners.map(o=>o.toLowerCase()).includes(me)){await propose(a,eth)}
 else{say('This is for '+P.wallet+'. Switch to that account'+(P.safe?' (or to one of the Safe’s owners)':'')+' and try again.')}}
-catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':'Stopped: '+((e&&(e.shortMessage||e.message))||e))}b.disabled=false}
-const b=$('sign');if(b)b.addEventListener('click',()=>go(b));if(inFrame&&b){b.textContent='Queue in this Safe'}})();"#;
+catch(e){if(e instanceof Changed){b.textContent='Sign at the new price';say(e.message+' Nothing was sent. Press again to go on.');b.disabled=false;return}
+const some=P.steps.some(s=>s.done);say(e&&e.code===4001?(some?'Cancelled in your wallet. The steps before it are done; press again to continue.':'Cancelled in your wallet. Nothing was sent.'):'Stopped: '+((e&&(e.shortMessage||e.message))||e))}b.disabled=false}
+const b=$('sign');if(b)b.addEventListener('click',()=>go(b));if(inFrame&&b){b.textContent='Queue in this Safe'}
+// Say how this wallet will sign before anything is pressed, when it is already connected.
+else if(b&&!P.safe&&todo().length>1&&window.ethereum)window.ethereum.request({method:'eth_accounts'}).then(async l=>{if(!l||!l[0]||l[0].toLowerCase()!==P.wallet.toLowerCase())return;const one=await window.btbCan(P.chainId);if(!b.disabled)say(one?(group().length<todo().length?'Two confirmations: your wallet signs '+group().length+' steps as one, then the rest, which needs the number of your new position.':'Your wallet can sign all steps as one: everything happens, or nothing does.'):'Your wallet confirms '+todo().length+' transactions one after the other. If it stops halfway, come back to this page to continue.')}).catch(()=>{})})();"#;
 
 /// Solana signing (Wallet Standard: Phantom, Solflare, Backpack...): each step is built fresh by the API when signed.
 const SOL_JS: &str = r#"(()=>{const P=JSON.parse(document.getElementById('plan').textContent),$=id=>document.getElementById(id),say=t=>{$('msg').textContent=t};
@@ -1691,11 +1725,25 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let mut pg = Page::new("Review and sign", "", None);
     pg.noindex = true;
     pg.tools.extend(["sign_status", "explain_tx"]);
-    let plan = match signlink::open(&token) {
+    let mut plan = match signlink::open(&token) {
         signlink::Opened::Ok(p) => p,
         signlink::Opened::Invalid => return bad(pg.render(&note("This link was changed or cut short. Ask whoever sent it for a new one.", true))),
         signlink::Opened::Unavailable => return bad(pg.render(&note("Signing is not set up on this server.", true))),
     };
+    // A bundle opened later than it was built, or stopped halfway: build it again from live balances before showing it.
+    let mut stuck = None;
+    if plan["bundle"].is_array() && let Ok(now) = api(&app, "sign_status", args(&[("signLink", json!(token))])).await {
+        let part = crate::bundle::confirmed(&now);
+        let old = chrono::Utc::now().timestamp_millis() - plan["builtAt"].as_i64().unwrap_or(0) > 300_000;
+        let waits = now["steps"].as_array().into_iter().flatten().any(|x| !matches!(x["status"].as_str(), Some("confirmed" | "failed" | "not_signed_yet")));
+        if now["done"] != true && !waits && (part > 0 || old && now["linkExpired"] != true) && let Some(snap) = crate::snapshot_now(&app).await {
+            let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+            match crate::bundle::refresh(&token, &now, &ctx).await {
+                Ok(_) => if let signlink::Opened::Ok(p) = signlink::open(&token) { plan = p },
+                Err(e) => stuck = Some(e.0),
+            }
+        }
+    }
     let chain_id = plan["chainId"].as_i64().unwrap_or(0);
     let solana = plan["vm"] == "solana";
     let w = s(&plan, "wallet").to_string();
@@ -1710,8 +1758,10 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let status = status.ok();
     // Steps already sent are never dry run again (their tokens have moved): only the ones still to sign are.
     let sent_state = |n: usize| status.as_ref().and_then(|s| s["steps"].as_array()).and_then(|a| a.iter().find(|r| r["step"].as_u64() == Some(n as u64))).and_then(|r| r["status"].as_str()).is_some_and(|x| matches!(x, "confirmed" | "pending" | "unknown" | "failed" | "queued" | "ready_to_execute"));
-    let todo: Vec<usize> = (0..sim_steps.len()).filter(|i| !sent_state(i + 1)).collect();
+    let mut todo: Vec<usize> = (0..sim_steps.len()).filter(|i| !sent_state(i + 1)).collect();
     let all_sent = todo.is_empty() && !sim_steps.is_empty();
+    // Staking a position this link opens can only be checked once its number exists.
+    let later = todo.iter().skip(1).position(|i| steps[*i]["waits"] == true).map(|at| todo.split_off(at + 1)).unwrap_or_default();
     let todo_steps: Vec<crate::sim::Step> = todo.iter().map(|i| { let (t, d, v) = &sim_steps[*i]; crate::sim::Step { to: t, data: d, value: *v } }).collect();
     let (dry_todo, sim_changes, queue, gas_price_res) = futures::join!(
         async { if solana || todo_steps.is_empty() { vec![] } else { crate::sim::steps(&app.http, chain_id, &w, &todo_steps).await } },
@@ -1732,6 +1782,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     for (k, i) in todo.iter().enumerate() {
         if let Some(d) = dry_todo.get(k) { dry_now[*i] = d.clone(); }
     }
+    for i in later { dry_now[i] = json!({ "status": "not reached" }); }
     // What the wallet pays and gets: from the receipts once every step is sent, else from the dry run of what is left.
     let receipt_rows: Vec<(String, f64, String)> = status.as_ref().and_then(|s| s["walletChanges"].as_array()).into_iter().flatten()
         .map(|c| (s(c, "token").to_string(), c["amount"].as_f64().unwrap_or(0.0), s(c, "symbol").to_string())).collect();
@@ -1776,12 +1827,37 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let has_swap = steps.iter().any(|x| !x["swap"].is_null());
     // A Safe signs over hours, not minutes: its link stays usable (every step is dry run again right here).
     let expired = chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0) && (safe.is_none() || has_swap);
-    let state = if done { ("Signed", "ok") } else if failed { ("Failed", "warn") } else if queued { ("Queued in the Safe", "info") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
+    // A bundle stopped halfway is continued from here, also after its 15 minutes.
+    let finished = status.as_ref().map(crate::bundle::confirmed).unwrap_or(0);
+    let halfway = plan["bundle"].is_array() && !done && finished > 0;
+    let expired = expired && !halfway;
+    let state = if done { ("Signed", "ok") } else if halfway { ("Partly done", "warn") } else if failed { ("Failed", "warn") } else if queued { ("Queued in the Safe", "info") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
     let who = match &safe { Some(i) => format!("the Safe <span class=\"mono\" title=\"{}\">{}</span> ({} of {} owners)", esc(&w), esc(&short(&w)), i.threshold, i.owners.len()), None => format!("<span class=\"mono\" title=\"{}\">{}</span>", esc(&w), esc(&short(&w))) };
     let mut body = format!(
         r#"<section class="bar signtop"><div style="display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">{who} on {}</span></section>"#,
         esc(s(&plan, "title")), state.1, state.0, esc(&chain),
     );
+    // One sentence on what this does, then the one warning that matters most; the rest is listed under it.
+    if !done {
+        if halfway {
+            let labels = plan["partLabels"].as_array().cloned().unwrap_or_default();
+            let part = |i: usize| steps.get(i).and_then(|x| x["part"].as_u64()).unwrap_or(0) as usize;
+            let next = part(finished);
+            let mut names: Vec<String> = (0..finished).map(part).filter(|p| *p != next).filter_map(|p| labels.get(p).and_then(|l| l.as_str()).map(String::from)).collect();
+            names.dedup();
+            let now: Vec<String> = status.as_ref().and_then(|x| x["walletChanges"].as_array()).into_iter().flatten().filter(|c| c["amount"].as_f64().unwrap_or(0.0) > 0.0).map(|c| format!("{} {}", crate::outcome::say(c["amount"].as_f64().unwrap_or(0.0)), s(c, "symbol"))).collect();
+            body.push_str(&note(&format!("{finished} of {} transactions are done{}. {} The rest below was built again from your live balances.", steps.len(), if names.is_empty() { String::new() } else { format!(": {}", names.join("; ")) }, if now.is_empty() { "Your money is in your wallet or in the positions named above.".to_string() } else { format!("In your wallet now from these steps: {}.", now.join(", ")) }), false));
+        } else if let Some(t) = plan["summary"].as_str() {
+            body.push_str(&format!(r#"<p class="signsay">{}</p>"#, esc(t)));
+        }
+        if let Some(t) = plan["note"].as_str() { body.push_str(&note(t, true)); }
+        if let Some(t) = plan["warning"].as_str() { body.push_str(&note(t, true)); }
+        if let Some(t) = plan["sendTo"].as_str() { body.push_str(&format!(r#"<p>Sends to <span class="mono" style="overflow-wrap:anywhere">{}</span></p>"#, esc(t))); }
+        let all: Vec<&str> = plan["warnings"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        if !all.is_empty() {
+            body.push_str(&format!(r#"<details class="qdet"><summary><span>All notes ({})</span><span class="chev"></span></summary>{}</details>"#, all.len(), all.iter().map(|x| format!("<p>{}</p>", esc(x))).collect::<String>()));
+        }
+    }
     // The summary: what you pay, what you get, fees, network cost.
     if !solana {
         let fmt = |a: f64| crate::pools::num_text((a.abs() * 1e6).round() / 1e6);
@@ -1861,7 +1937,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         };
         body.push_str(&format!(r#"<tr><td class="n">{n}</td><td class="wrap">{}</td><td class="wrap">{what}</td><td class="n">{}</td><td class="wrap">{dry}</td><td>{status}</td></tr>"#, esc(s(x, "label")), if value > 0 { format!("{} {native}", amount(&format!("{}", value as f64 / 1e18))) } else { "0".into() }));
         let is_done = matches!(state, "confirmed" | "pending" | "unknown" | "queued" | "ready_to_execute");
-        js_steps.push(if solana { json!({ "n": n, "tool": x["solana"]["tool"], "args": x["solana"]["args"], "done": is_done }) } else { json!({ "n": n, "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
+        js_steps.push(if solana { json!({ "n": n, "tool": x["solana"]["tool"], "args": x["solana"]["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
     }
     body.push_str("</tbody></table></div></details>");
     if let Some(alerts) = explained.as_ref().and_then(|e| e["alerts"].as_array()).filter(|a| !a.is_empty()) {
@@ -1869,6 +1945,9 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     }
     if done {
         body.push_str(&note("Every step confirmed on chain. This page stays as the receipt.", false));
+    } else if let Some(why) = stuck.as_ref().filter(|_| !expired) {
+        body.push_str(&note(&format!("The remaining steps cannot be built right now: {why}"), true));
+        body.push_str(r#"<div class="signbar"><a class="go big" href="">Try again</a></div>"#);
     } else if expired {
         body.push_str(&note("This expired: links last 15 minutes so prices and amounts stay fresh. Ask your AI to build it again.", false));
     } else if queued {
@@ -1881,9 +1960,9 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         pg.extra_js = Some(SOL_JS);
     } else {
         let safe_js = safe.as_ref().map(|i| json!({ "threshold": i.threshold, "owners": i.owners, "nonce": i.nonce })).unwrap_or(Value::Null);
-        let plan_js = json!({ "id": plan["id"], "token": token, "wallet": w, "chainId": chain_id, "steps": js_steps, "safe": safe_js }).to_string().replace('<', "\\u003c");
+        let plan_js = json!({ "id": plan["id"], "token": token, "wallet": w, "chainId": chain_id, "steps": js_steps, "safe": safe_js, "bundle": plan["bundle"].is_array() }).to_string().replace('<', "\\u003c");
         let hint = if safe.is_some() { "Connect the Safe or one of its owners.".to_string() } else { format!("Signing as {}", short(&w)) };
-        body.push_str(&format!(r#"<div class="signbar"><button id="sign" class="go big">{}</button><span id="msg" class="muted" role="status" aria-live="polite">{}</span></div><script type="application/json" id="plan">{plan_js}</script>"#, if safe.is_some() { "Sign for the Safe" } else { "Sign in wallet" }, esc(&hint)));
+        body.push_str(&format!(r#"<div class="signbar"><button id="sign" class="go big">{}</button><span id="msg" class="muted" role="status" aria-live="polite">{}</span></div><script type="application/json" id="plan">{plan_js}</script>"#, if safe.is_some() { "Sign for the Safe" } else if halfway { "Continue" } else { "Sign in wallet" }, esc(&hint)));
         pg.extra_js = Some(SIGN_JS);
     }
     if !done && !failed && st.iter().any(|x| x["status"] == "pending") {
@@ -2702,7 +2781,10 @@ $('tops').innerHTML=d.topups.length?d.topups.map(t=>'<tr><td class="n" style="co
 const c=$('chain');c.innerHTML=d.topup.chains.map(x=>'<option value="'+x.chainId+'" data-usdc="'+x.usdc+'">USDC on '+x.chain+'</option>').join('');
 $('payto').textContent=d.topup.payTo;window.PAYTO=d.topup.payTo;
 if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}
+try{$('heard').hidden=!!localStorage.getItem('btb-heard')}catch(_){}
 loadAlerts(a.wallet)}
+document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-heard]');if(!b)return;$('heard').hidden=true;try{localStorage.setItem('btb-heard','1')}catch(_){}
+if(b.dataset.heard)try{await api('/api/v1/account/heard',{method:'POST',body:JSON.stringify({from:b.dataset.heard})});say('Thank you.','ok')}catch(_){}});
 async function loadAlerts(w){try{const r=await api('/api/v1/alerts?wallet='+encodeURIComponent(w));const rows=r.alerts||[];
 $('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||'All LPs')+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||'Watching')+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:var(--t-foot)">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
 async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind').value,target=$('al-target').value.trim(),thresh=$('al-thresh').value.trim(),hook=$('al-hook').value.trim();
@@ -2738,6 +2820,7 @@ async fn account(h: HeaderMap) -> Response {
     let mut pg = Page::new("Account and API keys", "account", None);
     pg.noindex = true;
     pg.extra_js = Some(ACCOUNT_JS);
+    let heard: String = crate::stats::HEARD.iter().map(|x| format!(r#"<button type="button" class="ac-amtbtn" data-heard="{x}">{x}</button>"#)).collect();
     let base = crate::base_url(&h);
     let body = format!(
         r#"<div class="ac-wrap">
@@ -2773,6 +2856,9 @@ async fn account(h: HeaderMap) -> Response {
 <div><div class="k">Balance</div><div class="v" id="bal">$0.00</div><small>Used only past 120 free calls a minute</small></div>
 <div><div class="k">Last 24 hours</div><div class="v"><span id="calls">0</span> calls</div><small><span id="spent">$0.00</span> spent. Failed calls are free</small></div>
 </section>
+
+<div class="ac-card" id="heard" hidden style="margin-bottom:16px"><div class="ac-chead"><h2>How did you hear about us?</h2><button type="button" data-heard="" style="height:28px;font-size:var(--t-foot)">Skip</button></div>
+<div class="ac-cbody"><div style="display:flex;flex-wrap:wrap;gap:8px">{heard}</div><div class="muted" style="font-size:var(--t-foot)">One tap. We only add one to the total, without your account.</div></div></div>
 
 <section class="ac-grid">
 <div class="ac-col">

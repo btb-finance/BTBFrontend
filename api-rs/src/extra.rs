@@ -173,6 +173,10 @@ fn missed(chain: i64) -> Vec<(String, f64, u32)> {
 /// which also answers for wallets holding thousands of spam tokens, where Blockscout runs out of time.
 async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
     const BLOCKSCOUT: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
+    // Arc: the only unlisted tokens that matter here are vaults (no known pair factory is there), and we know them all.
+    if chain == crate::arcvaults::ARC && let Some(l) = crate::arcvaults::held(http, wallet).await {
+        return l;
+    }
     if BLOCKSCOUT.contains(&chain) && let Some(l) = blockscout_tokens(http, chain, wallet).await {
         return l;
     }
@@ -236,6 +240,11 @@ async fn alchemy_tokens(http: &reqwest::Client, url: &str, wallet: &str) -> Opti
         }
     }
     None
+}
+
+/// The first word of an answer as a number.
+pub(crate) fn number(b: &[u8]) -> f64 {
+    word(b, 0).unwrap_or(0.0)
 }
 
 struct Pair { lp: String, t0: String, t1: String, r0: f64, r1: f64, share: f64, dex: (&'static str, &'static str) }

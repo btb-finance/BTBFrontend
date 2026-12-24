@@ -167,40 +167,115 @@ async fn name_errors(http: &reqwest::Client, out: &mut [Value]) {
     }
 }
 
-/// What the wallet sends and receives over the whole flow, from the dry run's traced transfers (ERC-20 Transfer logs,
-/// native coin movements, and WETH-style deposits and withdrawals): token address (0xeeee... for the native coin) to
-/// the net change in base units. Empty when the node cannot trace.
-pub async fn changes(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>]) -> Vec<(String, i128)> {
-    const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
-    const DEPOSIT: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
-    const WITHDRAWAL: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
+/// What a list of transactions did to a wallet, from their logs: a dry run's or a receipt's.
+#[derive(Default, Debug, Clone)]
+pub struct Moved {
+    /// Token address (0xeeee... for the native coin) to the net change in base units.
+    pub net: indexmap::IndexMap<String, i128>,
+    /// NFTs that arrived: (contract, id, minted just now).
+    pub nft_in: Vec<(String, u128, bool)>,
+    pub nft_out: Vec<(String, u128)>,
+    /// Tokens sent straight on to another address: (token, to, amount).
+    pub sent: Vec<(String, String, u128)>,
+}
+
+impl Moved {
+    pub fn read(&mut self, logs: &Value, wallet: &str) {
+        const TRANSFER: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+        const DEPOSIT: &str = "0xe1fffcc4923d04b559f4d29a8bfc6cda04eb5b0d3c460751c2402c5c5cc9109c";
+        const WITHDRAWAL: &str = "0x7fcf532c15f0a6db0bd6d0e038bea71d30d808c7d98cb3bf7268a95bf5081b65";
+        let me = format!("0x{:0>64}", wallet.trim_start_matches("0x").to_lowercase());
+        for l in logs.as_array().into_iter().flatten() {
+            let t: Vec<&str> = l["topics"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+            let addr = l["address"].as_str().unwrap_or("").to_lowercase();
+            let amt = i128::from_str_radix(l["data"].as_str().unwrap_or("0x0").trim_start_matches("0x").trim_start_matches('0').get(..).filter(|s| !s.is_empty() && s.len() <= 31).unwrap_or("0"), 16).unwrap_or(0);
+            let mine = |i: usize| t[i].eq_ignore_ascii_case(&me);
+            match (t.first().copied(), t.len()) {
+                (Some(TRANSFER), 3) => {
+                    if mine(1) {
+                        *self.net.entry(addr.clone()).or_default() -= amt;
+                        if !mine(2) && t[2].len() == 66 { self.sent.push((addr.clone(), format!("0x{}", &t[2][26..].to_lowercase()), amt as u128)); }
+                    }
+                    if mine(2) { *self.net.entry(addr).or_default() += amt; }
+                }
+                (Some(TRANSFER), 4) if mine(1) != mine(2) => {
+                    let id = u128::from_str_radix(t[3].trim_start_matches("0x").trim_start_matches('0'), 16).unwrap_or(0);
+                    if mine(2) {
+                        self.nft_in.push((addr, id, t[1].trim_start_matches("0x").chars().all(|c| c == '0')));
+                    } else if self.nft_in.iter().any(|x| x.0 == addr && x.1 == id) {
+                        self.nft_in.retain(|x| x.0 != addr || x.1 != id);
+                    } else {
+                        self.nft_out.push((addr, id));
+                    }
+                }
+                (Some(DEPOSIT), 2) if mine(1) => *self.net.entry(addr).or_default() += amt,
+                (Some(WITHDRAWAL), 2) if mine(1) => *self.net.entry(addr).or_default() -= amt,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// Every step's result and what the whole list moves, in one traced dry run. None when no node could run it.
+pub async fn run(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>]) -> Option<(Vec<Value>, Moved)> {
     if steps.is_empty() {
-        return vec![];
+        return Some((vec![], Moved::default()));
     }
     let calls: Vec<Value> = steps.iter().map(|s| { let mut c = json!({ "from": from, "to": s.to, "data": s.data }); if s.value > 0 { c["value"] = json!(format!("0x{:x}", s.value)); } c }).collect();
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": calls }], "validation": false, "traceTransfers": true }, "latest"] });
-    let me = format!("0x{:0>64}", from.trim_start_matches("0x").to_lowercase());
-    for _ in 0..2 {
+    for _ in 0..3 {
         let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await else { continue };
         let Some(results) = v["result"][0]["calls"].as_array() else { continue };
-        let mut net: indexmap::IndexMap<String, i128> = indexmap::IndexMap::new();
-        for c in results {
-            for l in c["logs"].as_array().into_iter().flatten() {
-                let t: Vec<&str> = l["topics"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
-                let addr = l["address"].as_str().unwrap_or("").to_lowercase();
-                let amt = i128::from_str_radix(l["data"].as_str().unwrap_or("0x0").trim_start_matches("0x").trim_start_matches('0').get(..).filter(|s| !s.is_empty() && s.len() <= 30).unwrap_or("0"), 16).unwrap_or(0);
-                match (t.first().copied(), t.len()) {
-                    (Some(TRANSFER), 3) => {
-                        if t[1].eq_ignore_ascii_case(&me) { *net.entry(addr.clone()).or_default() -= amt; }
-                        if t[2].eq_ignore_ascii_case(&me) { *net.entry(addr).or_default() += amt; }
-                    }
-                    (Some(DEPOSIT), 2) if t[1].eq_ignore_ascii_case(&me) => *net.entry(addr).or_default() += amt,
-                    (Some(WITHDRAWAL), 2) if t[1].eq_ignore_ascii_case(&me) => *net.entry(addr).or_default() -= amt,
-                    _ => {}
-                }
+        let mut moved = Moved::default();
+        let mut out = Vec::new();
+        let mut failed = false;
+        for (i, r) in results.iter().enumerate() {
+            if failed {
+                out.push(json!({ "status": "not reached" }));
+            } else if r["status"] == "0x1" {
+                moved.read(&r["logs"], from);
+                out.push(json!({ "status": "passed", "gasUsed": u64::from_str_radix(r["gasUsed"].as_str().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0) }));
+            } else {
+                failed = true;
+                let data = r["error"]["data"].as_str().or(r["returnData"].as_str()).unwrap_or("");
+                out.push(json!({ "status": "reverted", "reason": revert_reason(data, r["error"]["message"].as_str().unwrap_or("")), "step": i + 1 }));
             }
         }
-        return net.into_iter().filter(|(_, v)| *v != 0).collect();
+        name_errors(http, &mut out).await;
+        moved.net.retain(|_, v| *v != 0);
+        return Some((out, moved));
     }
-    vec![]
+    None
+}
+
+/// What the wallet sends and receives over the whole flow, from the dry run's traced transfers. Empty when no node can trace.
+pub async fn changes(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>]) -> Vec<(String, i128)> {
+    run(http, chain, from, steps).await.map(|(_, m)| m.net.into_iter().collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    #[test]
+    fn logs_become_what_the_wallet_paid_and_got() {
+        const T: &str = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+        let me = "0x00000000000000000000000000000000000000cc";
+        let w = |a: &str| format!("0x{a:0>64}");
+        let log = |addr: &str, topics: Vec<String>, data: &str| json!({ "address": addr, "topics": std::iter::once(T.to_string()).chain(topics).collect::<Vec<_>>(), "data": data });
+        let mut m = Moved::default();
+        m.read(&json!([
+            log("0xUSDC", vec![w("cc"), w("dd")], "0x64"),
+            log("0xAERO", vec![w("ee"), w("cc")], "0x0a"),
+            log("0xNFT", vec![w("0"), w("cc"), w("2a")], "0x"),
+            log("0xNFT", vec![w("cc"), w("ff"), w("07")], "0x"),
+        ]), me);
+        assert_eq!((m.net["0xusdc"], m.net["0xaero"]), (-100, 10));
+        assert_eq!(m.nft_in, [("0xnft".to_string(), 42, true)]);
+        assert_eq!(m.nft_out, [("0xnft".to_string(), 7)]);
+        assert_eq!(m.sent[0].1, "0x00000000000000000000000000000000000000dd");
+        // Minted and staked in the same list: it neither arrives nor leaves.
+        m.read(&json!([log("0xNFT", vec![w("cc"), w("ff"), w("2a")], "0x")]), me);
+        assert!(m.nft_in.is_empty() && m.nft_out.len() == 1);
+    }
 }

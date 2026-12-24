@@ -4,7 +4,7 @@
 //! live uncollected fees and staking rewards. Where Blockscout indexes the chain (BLOCKSCOUT_API_KEY: Ethereum,
 //! Robinhood Chain, Arc; ALCHEMY_KEY for Base and BNB Chain) the wallet's position NFTs are listed first and only those are decoded, which also replaces
 //! the Uniswap V4 log scan; elsewhere each DEX is asked directly. Reads go through the RPC pool as Multicall3 batches;
-//! chains the wallet never used are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
+//! chains where the wallet never sent anything and holds no position are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
 //! Port of src/lib/mcp/positions.ts and the readers it calls.
 
 use crate::launchpads::{calldata, keccak, selector, unhex, T};
@@ -187,19 +187,35 @@ pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec
     mc_at(http, chain, calls, None).await
 }
 
+/// mc for balanceOf calls: they are small, so 500 go in one request and long token lists take a few requests, not dozens.
+/// A refused batch is still split.
+pub(crate) async fn mc_balances(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
+    mc_sized(http, chain, calls, None, 500).await
+}
+
 /// mc as of a past block (hex number), for reading history; "latest" when None.
 pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
+    mc_sized(http, chain, calls, block, 300).await
+}
+
+/// XDC has no Multicall3: each call is its own request there.
+const NO_MULTICALL: &[i64] = &[50];
+
+async fn mc_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>, size: usize) -> Vec<Option<Vec<u8>>> {
     let tag = block.map(|b| format!("0x{b:x}")).unwrap_or_else(|| "latest".into());
     let tag = &tag;
-    let (out, silent) = in_batches(calls.len(), 300, |r| async move {
-        let n = r.len();
-        let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(calls[r].iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, tag] });
+    let (out, silent) = in_batches(calls.len(), if NO_MULTICALL.contains(&chain) { 1 } else { size }, |r| async move {
+        let (n, r) = (r.len(), r);
+        let data = calldata("aggregate3((address,bool,bytes)[])", &[T::Arr(calls[r.clone()].iter().map(|(to, d)| T::Tup(vec![T::Addr(to.clone()), T::Bool(true), T::Bytes(d.clone())])).collect())]);
+        let single = NO_MULTICALL.contains(&chain);
+        let body = if single { json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": calls[r.start].0, "data": format!("0x{}", hex(&calls[r.start].1)) }, tag] }) } else { json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "to": MULTICALL3, "data": data }, tag] }) };
         // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
         // twice, through the pool, which also moves to another node.
         for attempt in 0..3u64 {
             if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await {
                 match v["result"].as_str().map(unhex) {
+                    // An empty answer is a contract without this function.
+                    Some(b) if single => return Batch::Answers(vec![(!b.is_empty()).then_some(b)]),
                     Some(b) if b.len() >= 64 => return Batch::Answers(decode_batch(&b, n)),
                     _ if crate::missed::refused(&v["error"]) => return Batch::Refused,
                     _ => {}
@@ -733,6 +749,13 @@ const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
 /// One Blockscout PRO request: at most four in flight across the whole server (it refuses more than five at once with
 /// 429), retried twice after a short wait on a 429 or a failure.
 pub(crate) async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<Value> {
+    // Out of credits (402): asking again only makes every wallet wait. Tried again after ten minutes.
+    static BROKE: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = crate::walletcheck::now_ms();
+    if now - BROKE.load(Relaxed) < 600_000 {
+        return None;
+    }
     static GATE: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
     let gate = GATE.get_or_init(|| tokio::sync::Semaphore::new(4));
     for attempt in 0..3 {
@@ -742,6 +765,11 @@ pub(crate) async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<
         };
         match r {
             Ok(r) if r.status().is_success() => return r.json().await.ok(),
+            Ok(r) if r.status().as_u16() == 402 => {
+                tracing::warn!("Blockscout is out of credits (402)");
+                BROKE.store(now, Relaxed);
+                return None;
+            }
             _ => tokio::time::sleep(Duration::from_millis(400 * (attempt + 1))).await,
         }
     }
@@ -908,6 +936,21 @@ async fn v4_log_ids(http: &reqwest::Client, v: &V4, owner: &str) -> Result<Vec<u
     Ok(ids)
 }
 
+/// How many V4 position NFTs a wallet holds, from the position manager itself; None when it did not answer.
+async fn v4_count(http: &reqwest::Client, v: &V4, owner: &str) -> Option<u128> {
+    let r = mc(http, v.chain, &[(v.posm.to_string(), call_data("balanceOf(address)", &[aw(owner)]))]).await;
+    r[0].as_ref().filter(|b| b.len() >= 32).map(|b| u(b, 0))
+}
+
+/// Whether a wallet that never sent anything on a chain was still given a position NFT there. True too when not known.
+async fn given_positions(http: &reqwest::Client, chain: i64, wallet: &str) -> bool {
+    let mut l: Vec<&str> = DEXES.iter().filter(|d| d.chain == chain).map(|d| d.npm).chain(V4S.iter().filter(|v| v.chain == chain).map(|v| v.posm)).collect();
+    l.sort_unstable();
+    l.dedup();
+    let r = mc(http, chain, &l.iter().map(|c| (c.to_string(), call_data("balanceOf(address)", &[aw(wallet)]))).collect::<Vec<_>>()).await;
+    r.iter().any(|b| b.as_ref().is_none_or(|b| b.len() < 32 || u(b, 0) > 0))
+}
+
 async fn v4_positions(http: &reqwest::Client, v: &V4, owner: &str, known: Option<Vec<u128>>) -> Result<Vec<Pos>, String> {
     let ids = match known {
         Some(ids) => ids,
@@ -1009,6 +1052,54 @@ pub(crate) fn round_sig(x: f64) -> Value {
     json!((x * m).round() / m)
 }
 
+/// How far (in %) a pool's own price may be from the market before it is called out.
+const OFF_MARKET_PCT: f64 = 3.0;
+
+/// The price part of a position. `current` is the pool's own price. A pool can stop at the edge of its last range, with
+/// nothing left to trade against, while the market moves on: `market` (from both tokens' USD prices) shows that, and
+/// `marketInRange` says whether the position would be in range at it.
+pub(crate) fn price_json(current: f64, range: Option<(f64, f64)>, market: Option<f64>, unit: String) -> Value {
+    let mut v = json!({ "current": if current > 0.0 { round_sig(current) } else { Value::Null } });
+    match range {
+        Some((lo, hi)) => { v["rangeLow"] = round_sig(lo); v["rangeHigh"] = round_sig(hi); }
+        None => v["range"] = json!("full range"),
+    }
+    v["unit"] = json!(unit);
+    // How far the price has to move, in %, to reach each end; out of range, `toEnterPct` is the move back in.
+    let distances = |v: &mut Value, from: f64| {
+        let Some((lo, hi)) = range.filter(|_| from > 0.0) else { return };
+        let to = |x: f64| json!(((x / from - 1.0) * 10_000.0).round() / 100.0 + 0.0);
+        v["toLowPct"] = to(lo);
+        v["toHighPct"] = to(hi);
+        // Prices from ticks and from the pool's square root differ in the last digits.
+        if from < lo * (1.0 - 1e-9) {
+            v["toEnterPct"] = to(lo);
+        } else if from >= hi * (1.0 - 1e-9) {
+            v["toEnterPct"] = to(hi);
+        }
+    };
+    distances(&mut v, current);
+    let Some(m) = market.filter(|m| m.is_finite() && *m > 0.0 && current > 0.0) else { return v };
+    v["market"] = round_sig(m);
+    let off = (current / m - 1.0) * 100.0;
+    if off.abs() < OFF_MARKET_PCT {
+        return v;
+    }
+    v["offMarketPct"] = json!((off * 10.0).round() / 10.0);
+    let mut note = format!("This pool's own price is {:.1}% {} the market price.", off.abs(), if off > 0.0 { "above" } else { "below" });
+    if let Some((lo, hi)) = range {
+        let inside = m >= lo && m < hi;
+        v["marketInRange"] = json!(inside);
+        if !inside {
+            // The pool's price is stopped at an edge, so the move that counts is the market's.
+            distances(&mut v, m);
+            note.push_str(" At the market price this position is out of range: it holds one token and earns no fees until the market comes back into the range.");
+        }
+    }
+    v["note"] = json!(note);
+    v
+}
+
 async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<Value> {
     if let Some(jobs) = crate::autolp::jobs_of(wallet).await {
         return jobs;
@@ -1093,6 +1184,7 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
             let (f0, f1) = (p.fees0 / 10f64.powi(m0.1 as i32), p.fees1 / 10f64.powi(m1.1 as i32));
             let p0 = prices.get(&(p.chain, wrapped(p.chain, &p.token0))).copied();
             let p1 = prices.get(&(p.chain, wrapped(p.chain, &p.token1))).copied();
+            let market = p0.zip(p1).filter(|(_, y)| *y > 0.0).map(|(x, y)| x / y);
             // One side with no market price (a token DefiLlama does not list) counts as nothing, so the position is
             // still valued at what its priced side is worth instead of showing no value at all.
             let (p0, p1) = match (p0, p1) {
@@ -1115,14 +1207,19 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
             let px = |t: i64| 1.0001f64.powf(t as f64) * scale;
             let current = (p.sqrt_price / 2f64.powi(96)).powi(2) * scale;
             let full = p.tick_lower <= -887_000 && p.tick_upper >= 887_000;
+            // Without the pool's price there is no telling whether the position is in range.
+            let unknown = p.sqrt_price == 0.0 && p.liquidity > 0;
+            if unknown {
+                crate::missed::note(p.chain, &format!("the pool price of {} #{}", p.dex, p.id));
+            }
             let job = jobs.iter().find(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && j["tokenId"].as_str() == Some(&p.id.to_string()));
             let k = kr.and_then(|rows| rows.iter().find(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && r["tokenId"].as_str() == Some(&p.id.to_string())));
             json!({
                 "chain": chain_name(p.chain), "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
                 "feePct": p.fee_ppm.map(|x| x as f64 / 10_000.0), "tokenId": p.id.to_string(), "positionManager": p.npm,
                 "heldBy": if p.owner == wallet { "wallet" } else { "BTB smart wallet" }, "owner": p.owner,
-                "inRange": p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper,
-                "price": if full { json!({ "current": round_sig(current), "range": "full range", "unit": format!("{} per {}", m1.0, m0.0) }) } else { json!({ "current": round_sig(current), "rangeLow": round_sig(px(p.tick_lower)), "rangeHigh": round_sig(px(p.tick_upper)), "unit": format!("{} per {}", m1.0, m0.0) }) },
+                "inRange": if unknown { Value::Null } else { json!(p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper) },
+                "price": price_json(current, (!full).then(|| (px(p.tick_lower), px(p.tick_upper))), market, format!("{} per {}", m1.0, m0.0)),
                 "amounts": { m0.0.clone(): round_sig(a0), m1.0.clone(): round_sig(a1) },
                 "uncollectedFees": { m0.0.clone(): round_sig(f0), m1.0.clone(): round_sig(f1) },
                 "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
@@ -1165,7 +1262,8 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         convex_jobs(http, ctx.convex, &wallet),
         krystal(http, &wallet),
         join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || match crate::tokens::used(http, *c, &w).await.0 {
-            Some(u) => u,
+            Some(true) => true,
+            Some(false) => given_positions(http, *c, &w).await,
             None => {
                 crate::missed::note(*c, "on-chain reads");
                 true
@@ -1215,8 +1313,16 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             // Uniswap V4: the wallet only (BTB smart wallets cannot hold V4).
             let v4 = async {
                 let Some(v) = V4S.iter().find(|v| v.chain == c).filter(|_| used_here) else { return Ok(vec![]) };
+                // The manager's own count first: none held settles it without any index.
+                let held = v4_count(http, v, &wallet).await;
+                if held == Some(0) {
+                    return Ok(vec![]);
+                }
+                let own = match held { Some(n) => crate::v4owners::ids(http, c, &wallet, n).await, None => None };
                 let from_index: Option<Vec<u128>> = indexed.get(&wallet).cloned().flatten().map(|l| l.iter().filter(|(k, _)| k.eq_ignore_ascii_case(v.posm)).map(|(_, id)| *id).collect());
-                let known: Option<Vec<u128>> = if from_index.is_some() {
+                let known: Option<Vec<u128>> = if own.is_some() {
+                    own
+                } else if from_index.is_some() {
                     from_index
                 } else if KRYSTAL_CHAINS.contains(&c) {
                     kr.as_ref().map(|rows| rows.iter().filter(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(c) && r["tokenAddress"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(v.posm))).filter_map(|r| r["tokenId"].as_str().and_then(|s| s.parse().ok())).collect())
@@ -1270,12 +1376,52 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         "positions": rows,
         "notRead": not_read,
         "skippedChains": skipped,
-        "sources": [format!("On-chain reads of {}. Chains the wallet never used are skipped. Closed positions are not listed.", chains.iter().map(|c| chain_name(*c)).collect::<Vec<_>>().join(", ")), if kr.is_some() { "Krystal LP index (PnL, V4 ids)." } else { "Krystal LP index did not answer: no PnL." }],
+        "sources": [format!("On-chain reads of {}. Chains where the wallet never sent anything and holds no position are skipped. Closed positions are not listed.", chains.iter().map(|c| chain_name(*c)).collect::<Vec<_>>().join(", ")), if kr.is_some() { "Krystal LP index (PnL, V4 ids)." } else { "Krystal LP index did not answer: no PnL." }],
     }))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::price_json;
+    use serde_json::json;
+
+    // Ethereum Uniswap V4 #418343 and #335793 on 2026-12-24: both pools really stood at the edge of the range.
+    #[test]
+    fn a_pool_stopped_at_the_edge_shows_the_market_price() {
+        let v = price_json(3.348938e-5, Some((3.348938e-5, 4.09323e-5)), Some(2.005e-5), "USDC per BTB".into());
+        assert_eq!(v["current"], v["rangeLow"]);
+        assert_eq!(v["market"], json!(2.005e-5));
+        assert_eq!(v["offMarketPct"], json!(67.0));
+        assert_eq!(v["marketInRange"], false);
+        assert!(v["note"].as_str().unwrap().contains("above the market") && v["note"].as_str().unwrap().contains("out of range"));
+        let v = price_json(0.000573055, Some((0.000468854, 0.000573055)), Some(0.00065), "WETH per USDC".into());
+        assert_eq!(v["marketInRange"], false);
+        assert!(v["note"].as_str().unwrap().contains("below the market"));
+        // Measured from the market, not from the edge the pool is stopped at (that would say 0%).
+        assert_eq!(v["toEnterPct"], -11.84);
+    }
+
+    #[test]
+    fn a_pool_at_the_market_gets_no_note() {
+        let v = price_json(1541.9, Some((1400.0, 1700.0)), Some(1545.0), "USDC per WETH".into());
+        assert_eq!(v["market"], 1545.0);
+        assert!(v["note"].is_null() && v["offMarketPct"].is_null() && v["marketInRange"].is_null());
+        // No market price for a token: nothing is claimed. No pool price: null, never 0.
+        assert!(price_json(2.0, None, None, "A per B".into())["market"].is_null());
+        assert!(price_json(0.0, None, Some(2.0), "A per B".into())["current"].is_null());
+    }
+
+    #[test]
+    fn the_move_to_each_end_of_the_range() {
+        let v = price_json(100.0, Some((95.0, 110.0)), None, "A per B".into());
+        assert_eq!((&v["toLowPct"], &v["toHighPct"]), (&json!(-5.0), &json!(10.0)));
+        assert!(v["toEnterPct"].is_null());
+        // Above the range the price has to fall, below it has to rise.
+        assert_eq!(price_json(0.0002039, Some((0.0001617, 0.0002015)), None, "WETH per VIRTUAL".into())["toEnterPct"], -1.18);
+        assert_eq!(price_json(100.0, Some((120.0, 130.0)), None, "A per B".into())["toEnterPct"], 20.0);
+        assert!(price_json(100.0, None, None, "A per B".into())["toLowPct"].is_null());
+    }
+
     #[test]
     fn sub_wraps() {
         let a = [0u8; 32];

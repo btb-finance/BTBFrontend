@@ -59,6 +59,8 @@ struct Stats {
     ai_crawlers: HashMap<String, u64>,
     /// Human visits referred from AI assistants (chatgpt.com, perplexity.ai, claude.ai, gemini.google.com, ...).
     ai_referrals: HashMap<String, u64>,
+    /// Answers to "How did you hear about us?" on the account page.
+    heard: HashMap<String, u64>,
     /// Unflushed deltas for `btb_ai_visibility`: (kind, name) -> (delta_hits, last_seen).
     pending_ai: HashMap<(String, String), (u64, i64)>,
     /// Paid calls: (day, tool, via "x402" | "key") -> (calls, micro USD), loaded from DB + live.
@@ -79,6 +81,7 @@ static S: LazyLock<Mutex<Stats>> = LazyLock::new(|| {
         pending_callers: HashMap::new(),
         ai_crawlers: HashMap::new(),
         ai_referrals: HashMap::new(),
+        heard: HashMap::new(),
         pending_ai: HashMap::new(),
         paid: HashMap::new(),
         pending_paid: HashMap::new(),
@@ -179,6 +182,8 @@ pub async fn init(db: &Option<PgPool>) {
                 *s.ai_crawlers.entry(name).or_default() += n;
             } else if kind == "referral" {
                 *s.ai_referrals.entry(name).or_default() += n;
+            } else if kind == "heard" {
+                *s.heard.entry(name).or_default() += n;
             }
         }
         for (day, client, tool, transport, calls, errors, ms) in daily_rows {
@@ -499,6 +504,19 @@ pub fn record_ai_referral(source: &str) {
     }
 }
 
+/// The answers offered to "How did you hear about us?".
+pub const HEARD: [&str; 8] = ["ChatGPT", "Claude", "Another AI", "Google", "X", "YouTube", "A friend", "Somewhere else"];
+
+pub fn record_heard(from: &str) {
+    let ts = chrono::Utc::now().timestamp();
+    if let Ok(mut s) = S.lock() {
+        *s.heard.entry(from.to_string()).or_default() += 1;
+        let e = s.pending_ai.entry(("heard".to_string(), from.to_string())).or_insert((0, ts));
+        e.0 += 1;
+        e.1 = ts;
+    }
+}
+
 /// A paid call: `via` is "x402" (paid on the spot) or "key" (from an account balance); `usd` is what it cost.
 pub fn record_paid(tool: &str, usd: f64, via: &str) {
     let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
@@ -686,6 +704,7 @@ pub fn report() -> Value {
         "aiVisibility": {
             "crawlers": crawlers.into_iter().map(|(k, v)| json!({ "bot": k, "hits": v })).collect::<Vec<_>>(),
             "referrals": referrals.into_iter().map(|(k, v)| json!({ "source": k, "visits": v })).collect::<Vec<_>>(),
+            "heardFrom": HEARD.iter().filter_map(|k| Some(json!({ "answer": k, "count": s.heard.get(*k)? }))).collect::<Vec<_>>(),
         },
         "clients": sorted(&by_client),
         "tools": sorted(&by_tool),

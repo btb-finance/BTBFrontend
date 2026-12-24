@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS al_jobs (id text PRIMARY KEY, address text NOT NULL, 
   compounds bigint NOT NULL DEFAULT 0, spent_btb double precision NOT NULL DEFAULT 0, failures bigint NOT NULL DEFAULT 0, gone bigint NOT NULL DEFAULT 0,
   pool text, snapshot text, snapshot_staked boolean NOT NULL DEFAULT false, active_at bigint NOT NULL DEFAULT 0, dirty boolean NOT NULL DEFAULT false,
   created_at bigint NOT NULL, updated_at bigint NOT NULL);
+ALTER TABLE al_jobs ADD COLUMN IF NOT EXISTS value_usd double precision;
+ALTER TABLE al_jobs ADD COLUMN IF NOT EXISTS cost_said bigint NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS al_jobs_due ON al_jobs (chain, next_check_at) WHERE active;
 CREATE INDEX IF NOT EXISTS al_jobs_address ON al_jobs (address);
 CREATE TABLE IF NOT EXISTS al_txs (id bigserial PRIMARY KEY, job_id text NOT NULL, chain bigint NOT NULL, kind text NOT NULL, nonce bigint NOT NULL,
@@ -76,6 +78,10 @@ struct Job {
     failures: i64,
     /// Checks in a row that could not find the position.
     gone: i64,
+    /// What the position was worth when it was last priced.
+    value_usd: Option<f64>,
+    /// 1: the owner was told the costs passed the position's value; 2: it was paused for that once.
+    cost_said: i64,
     pool: Option<String>,
     snapshot: Option<String>,
     snapshot_staked: bool,
@@ -260,7 +266,7 @@ pub async fn jobs_of(address: &str) -> Option<Vec<Value>> {
     let rows: Vec<Job> = sqlx::query_as("SELECT * FROM al_jobs WHERE address = $1 AND status <> 'stopped' ORDER BY created_at").bind(address.to_lowercase()).fetch_all(live()?).await.map_err(|e| report(se(e))).ok()?;
     Some(rows.iter().map(|j| {
         let mut v = convex_row(j);
-        for (k, x) in [("id", json!(j.id)), ("chainId", json!(j.chain)), ("wallet", json!(j.wallet)), ("positionManager", json!(j.pm)), ("label", json!(j.label)), ("rebalanceBtb", json!(plan::action_btb(j.chain)))] {
+        for (k, x) in [("id", json!(j.id)), ("chainId", json!(j.chain)), ("wallet", json!(j.wallet)), ("positionManager", json!(j.pm)), ("label", json!(j.label)), ("rebalanceBtb", json!(plan::action_btb(j.chain))), ("valueUsd", json!(j.value_usd))] {
             v[k] = x;
         }
         if !j.active {

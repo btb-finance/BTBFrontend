@@ -18,7 +18,7 @@ fn pad_addr(a: &str) -> String {
 pub(crate) fn pad_u(x: u128) -> String {
     format!("{x:064x}")
 }
-fn is_addr(s: &str) -> bool {
+pub(crate) fn is_addr(s: &str) -> bool {
     s.len() == 42 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 fn hex_u128(h: &str) -> u128 {
@@ -31,7 +31,7 @@ pub(crate) fn units(raw: u128, dec: u32) -> String {
 pub(crate) fn parse_units(amount: &str, dec: u32) -> Result<u128, ToolError> {
     to_base_units(amount, dec).parse::<u128>().map_err(|_| ToolError("amount is too large".into()))
 }
-fn is_decimal(s: &str) -> bool {
+pub(crate) fn is_decimal(s: &str) -> bool {
     let (i, f) = s.split_once('.').unwrap_or((s, "0"));
     !i.is_empty() && !f.is_empty() && i.chars().chain(f.chars()).all(|c| c.is_ascii_digit())
 }
@@ -59,7 +59,7 @@ pub(crate) async fn decimals(http: &reqwest::Client, chain: i64, token: &str) ->
 pub(crate) async fn symbol(http: &reqwest::Client, chain: i64, token: &str) -> String {
     swap::eth_call(http, chain, token, "0x95d89b41", None).await.ok().and_then(|h| swap::decode_string(&h)).unwrap_or_else(|| "?".into())
 }
-async fn native_balance(http: &reqwest::Client, chain: i64, owner: &str) -> u128 {
+pub(crate) async fn native_balance(http: &reqwest::Client, chain: i64, owner: &str) -> u128 {
     let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [owner, "latest"] }), Duration::from_secs(12)).await.ok();
     r.and_then(|v| v["result"].as_str().map(hex_u128)).unwrap_or(0)
 }
@@ -279,13 +279,13 @@ pub async fn build_swap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         "expiresInSeconds": 120,
         "notes": [
             "Sign and send the transactions in step order from the wallet; wait for each to confirm.",
-            "Quotes move: rebuild if more than about two minutes pass before sending.",
+            "The sign link reads the price again when it is signed. Sending these transactions yourself instead? Do it within two minutes, or build again.",
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
     let title = format!("Swap {amount} {} for {}", r["quote"]["symbolIn"].as_str().unwrap_or(""), r["quote"]["symbolOut"].as_str().unwrap_or(""));
     let sims = last_sim(n, &r["simulation"]);
-    let swap_params = json!({ "chainId": chain, "tokenIn": token_in, "tokenOut": token_out, "amount": amount, "slippageBps": slippage });
+    let swap_params = json!({ "chainId": chain, "tokenIn": token_in, "tokenOut": token_out, "amount": amount, "slippageBps": slippage, "minReceived": r["quote"]["minReceived"], "symbolOut": r["quote"]["symbolOut"] });
     Ok(with_sign_link(r, &title, &wallet, &sims, Some(swap_params)))
 }
 
@@ -399,7 +399,7 @@ async fn aave_pool(chain: i64) -> Result<String, ToolError> {
         .ok_or_else(|| ToolError(format!("Aave V3 is not in the BTB registry on chain {chain}. Chains: Ethereum, Base, Arbitrum, Optimism, Polygon, Avalanche, BNB Chain.")))
 }
 
-async fn resolve_token(http: &reqwest::Client, cat: &Catalog, chain: i64, token: &str) -> Result<(String, String, u32), ToolError> {
+pub(crate) async fn resolve_token(http: &reqwest::Client, cat: &Catalog, chain: i64, token: &str) -> Result<(String, String, u32), ToolError> {
     if token.eq_ignore_ascii_case("eth") || token.eq_ignore_ascii_case("native") {
         return Err(ToolError("Aave lends the wrapped coin: use WETH (or WBNB, WPOL), swapping ETH to it first with build_swap if needed.".into()));
     }
@@ -1364,6 +1364,33 @@ fn add_minimums(sp: W, tl: i32, tu: i32, a0: W, a1: W, bps: u32) -> (W, W) {
     let m1 = amounts_for(down, tl, tu, l).1;
     (m0.min(a0), m1.min(a1))
 }
+/// The largest deposit a range takes from what is held (base units), and the least of each it may end up using.
+pub(crate) fn fit_deposit(sqrt_price: f64, ticks: [i32; 2], have: [u128; 2], bps: u32) -> ([u128; 2], [u128; 2]) {
+    let sp = W::saturating_from(sqrt_price);
+    let (h0, h1) = (W::from(have[0]), W::from(have[1]));
+    let (mut a0, mut a1) = add_amounts(sp, ticks[0], ticks[1], 0, h0);
+    if a0.is_zero() || a1 > h1 {
+        (a0, a1) = add_amounts(sp, ticks[0], ticks[1], 1, h1);
+        a0 = a0.min(h0);
+    }
+    if a0.is_zero() && a1.is_zero() {
+        return ([0, 0], [0, 0]);
+    }
+    let (m0, m1) = add_minimums(sp, ticks[0], ticks[1], a0, a1, bps);
+    let u = |x: W| x.saturating_to::<u128>();
+    ([u(a0), u(a1)], [u(m0), u(m1)])
+}
+
+/// A pool BTB's list does not have, read from its contract: any pool of a DEX BTB can mint on.
+async fn unlisted_pool(http: &reqwest::Client, chain: i64, addr: &str) -> Option<crate::pools::Pool> {
+    let r = crate::positions::mc(http, chain, &["factory()", "token0()", "token1()"].map(|f| (addr.to_string(), bytes(&sel_hex(f))))).await;
+    let a = |i: usize| r.get(i).cloned().flatten().and_then(|b| a_word(&b, 0));
+    let (factory, t0, t1) = (a(0)?, a(1)?, a(2)?);
+    let d = lp_deployments().iter().find(|d| d.chain == chain && d.factory == factory && d.layout != Layout::Algebra)?;
+    let (s0, s1) = futures::join!(symbol(http, chain, &t0), symbol(http, chain, &t1));
+    Some(crate::pools::Pool { id: addr.to_lowercase(), project: d.protocol.clone(), dex: Some(d.label.clone()), chain: crate::portfolio::chain_label(chain), chain_id: Some(chain as f64), pair: format!("{s0}-{s1}"), underlying_tokens: Some(vec![t0, t1]), ..Default::default() })
+}
+
 fn usable(tick: i32, spacing: i32) -> i32 {
     let r = ((tick as f64) / spacing as f64).round() as i32 * spacing;
     if r < MIN_TICK { r + spacing } else if r > MAX_TICK { r - spacing } else { r }
@@ -1389,6 +1416,27 @@ pub fn shape_range(a: &Map<String, Value>, tick: i32, spacing: i32, tl: i32, tu:
     };
     let (tl, tu) = (tl.max(min), tu.min(max));
     if tu <= tl { Err("The price is at the edge of what this pool allows, so there is no range on that side.".into()) } else { Ok((tl, tu)) }
+}
+
+/// Completes a deposit's `range`: how it was chosen (`kind`), and how far its two ends really are from the price now.
+/// `rangePct` stays only when the range was asked for that way; it was the default 5 on custom ranges before.
+pub fn describe_range(a: &Map<String, Value>, r: &mut Value, custom: bool, now: f64, unit: String) {
+    let one = a.get("oneSide").and_then(|v| v.as_str()).is_some_and(|x| !x.trim().is_empty());
+    let ticks = a.get("rangeTicks").and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).is_some_and(|n| n > 0);
+    let kind = if one { "oneSided" } else if ticks { "ticks" } else if custom { "custom" } else if r["rangePct"].is_number() { "percent" } else { "full" };
+    r["kind"] = json!(kind);
+    r["unit"] = json!(unit);
+    if kind != "percent" {
+        r["rangePct"] = Value::Null;
+    }
+    if now > 0.0 {
+        r["priceNow"] = json!(now);
+        if kind != "full" {
+            for (end, out) in [("priceLow", "lowPct"), ("priceHigh", "highPct")] {
+                r[out] = r[end].as_f64().map(|p| json!(((p / now - 1.0) * 10_000.0).round() / 100.0)).unwrap_or(Value::Null);
+            }
+        }
+    }
 }
 
 /// The range in words, for a step's label.
@@ -1494,7 +1542,14 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             return crate::soldex::build_add(http, a, &pid, "").await.map_err(ToolError);
         }
     }
-    let p = found.ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
+    let mut other = None;
+    if found.is_none() {
+        let (c, pid) = match id.split_once(':') { Some((c, i)) => (Some(c.to_string()), i.to_string()), None => (chain_arg.clone(), id.clone()) };
+        if let (Some(chain), true) = (c.as_deref().and_then(token_chain_id), is_addr(&pid)) {
+            other = unlisted_pool(http, chain, &pid).await;
+        }
+    }
+    let p = found.or(other.as_ref()).ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
     if p.chain == "Solana" {
         if p.project != "orca-whirlpools" && p.project != "raydium-clmm" {
             return Err(ToolError(format!("BTB builds Solana deposits on Orca and Raydium concentrated pools; {} is not built here yet.", p.dex.as_deref().unwrap_or(&p.project))));
@@ -1691,6 +1746,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
+    describe_range(a, &mut r["range"], custom.is_some(), price1per0, format!("{sym1} per {sym0}"));
     if !short.is_empty() {
         r["signLinkWithheld"] = json!(format!("Wallet does not hold enough {}. Swap for it first, then rebuild to get a sign link.", short.join(" and ")));
         return Ok(r);
@@ -1951,6 +2007,7 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
+    describe_range(a, &mut r["range"], custom.is_some(), price1per0, format!("{sym1} per {sym0}"));
     if !short.is_empty() {
         r["signLinkWithheld"] = json!(format!("Wallet does not hold enough {}. Swap for it first, then rebuild to get a sign link.", short.join(" and ")));
         return Ok(r);

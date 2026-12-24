@@ -574,7 +574,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     if unwrap.is_some() {
         steps.push("Unwrap any SOL left over".into());
     }
-    let r = json!({
+    let mut r = json!({
         "pool": format!("solana:{}", p.id), "poolAddress": p.id, "pair": pair, "dex": dex_name(p.kind), "chain": "Solana", "chainId": "solana", "wallet": wallet,
         "deposit": deposit,
         "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": p.tick, "tickSpacing": p.spacing, "inRangeNow": p.tick >= tl && p.tick < tu,
@@ -591,6 +591,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
+    crate::builders::describe_range(a, &mut r["range"], custom.is_some(), p.price(), format!("{s1} per {s0}"));
     if !short_of.is_empty() {
         let mut r = r;
         r["signLinkWithheld"] = json!(format!("Wallet does not hold enough {}. Swap for it first, then build again to get a sign link.", short_of.join(" and ")));
@@ -817,7 +818,7 @@ pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value
             "chain": "Solana", "chainId": "solana", "dex": dex_name(p.kind), "pair": format!("{s0}-{s1}"), "pool": format!("solana:{}", p.pool),
             "feePct": pl.fee_ppm.map(|f| f as f64 / 10_000.0), "tokenId": p.nft, "positionManager": program(p.kind), "heldBy": "wallet", "owner": wallet,
             "inRange": p.liquidity > 0 && pl.tick >= p.lower && pl.tick < p.upper,
-            "price": if full { json!({ "current": sig(pl.price()), "range": "full range", "unit": unit }) } else { json!({ "current": sig(pl.price()), "rangeLow": sig(sqrt_at(p.lower).powi(2) * k), "rangeHigh": sig(sqrt_at(p.upper).powi(2) * k), "unit": unit }) },
+            "price": crate::positions::price_json(pl.price(), (!full).then(|| (sqrt_at(p.lower).powi(2) * k, sqrt_at(p.upper).powi(2) * k)), None, unit),
             "amounts": amts, "uncollectedFees": fees,
             "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
             "closed": p.liquidity == 0,

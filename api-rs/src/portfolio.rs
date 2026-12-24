@@ -1162,7 +1162,7 @@ mod missed_reads {
     async fn a_chain_that_does_not_answer_is_not_a_chain_never_used() {
         let http = dead();
         assert_eq!(crate::tokens::used(&http, 137, W).await, (None, 0));
-        let v = crate::tokens::wallet_tokens_on(&http, W, vec![137], None, 0.0, false).await;
+        let v = crate::tokens::wallet_tokens_on(&http, W, vec![137], None, 0.0).await;
         let c = &v["chainsRead"][0];
         assert!(c["skipped"].is_null() && c["partial"].is_string(), "{c}");
     }

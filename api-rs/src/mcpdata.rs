@@ -27,6 +27,7 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
             "serverInfo": server_info(),
             "instructions": INSTRUCTIONS,
         }))),
+        "server/discover" => Some(rpc_result(&id, mcpmodern::discover(json!({ "tools": { "listChanged": false } }), INSTRUCTIONS))),
         "tools/list" => {
             Some(rpc_result(&id, json!({ "tools": crate::registry_tools::market_data_definitions() })))
         }
@@ -64,10 +65,11 @@ pub async fn mcp_data(State(app): State<App>, h: HeaderMap, body: Bytes) -> Resp
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match one(&app, m, client, &caller, &meta).await {
-            Some(r) => json_response(StatusCode::OK, &r),
-            None => StatusCode::ACCEPTED.into_response(),
-        },
+        m => {
+            let mut era = mcpmodern::Era::of(&h, &m);
+            let reply = match era.refuse() { Some(r) => Some(r), None => one(&app, m, client, &caller, &meta).await };
+            era.respond(reply, &server_info())
+        }
     }
 }
 

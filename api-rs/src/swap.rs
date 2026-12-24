@@ -261,10 +261,22 @@ pub fn fee_receiver() -> String {
     std::env::var("NEXT_PUBLIC_BTB_SWAP_FEE_RECEIVER").unwrap_or_else(|_| "0xfed2Ff614E0289D41937139730B49Ee158D02299".into())
 }
 
+tokio::task_local! { static AVOID: String; }
+
+/// Runs `f` with swap routes that can be dry run on top of other steps: no market maker quotes (they are signed for one
+/// moment), and none of the DEXes named in `avoid` (comma separated).
+pub async fn steady<F: Future>(avoid: String, f: F) -> F::Output {
+    AVOID.scope(avoid, f).await
+}
+
 pub async fn kyber_quote(http: &reqwest::Client, chain_id: i64, token_in: &str, token_out: &str, amount_in: &str, decimals_out: u32, decimals_in: u32, fee_bps: Option<u32>) -> Result<Quote, String> {
     let slug = kyber_slug(chain_id).ok_or_else(|| format!("KyberSwap is not configured for chain {chain_id}"))?;
     let addr = |t: &str| if t.eq_ignore_ascii_case("ETH") { NATIVE_ADDR.to_string() } else { t.to_string() };
     let mut q = format!("tokenIn={}&tokenOut={}&amountIn={amount_in}&saveGas=0&gasInclude=1", addr(token_in), addr(token_out));
+    if let Ok(avoid) = AVOID.try_with(Clone::clone) {
+        q.push_str("&excludeRFQSources=true");
+        if !avoid.is_empty() { q.push_str(&format!("&excludedSources={}", urlencode(&avoid))); }
+    }
     if let Some(bps) = fee_bps {
         let receiver = fee_receiver();
         q.push_str(&format!("&chargeFeeBy=currency_out&isInBps=true&feeAmount={bps}&feeReceiver={receiver}"));
@@ -377,6 +389,10 @@ async fn with_unlisted(http: &reqwest::Client, chain_id: i64, q: &str, listed: &
             ask = name.as_deref() != Some(other);
             note = Some(if ask { "Different tokens use this symbol. Ask which one is meant, and use its address." } else { "Different tokens use this symbol. The first has the most money in its pools; compare the address with the project's website." });
         }
+    } else if rivals(&known, &pools) {
+        // Two listed tokens with real money behind both (Base has the old and the new AERO): the list order is no answer.
+        ask = true;
+        note = Some("Different tokens use this symbol, and more than one of them is widely traded. Ask which one is meant, and use its address.");
     }
     let mut out = json!({ "chainId": chain_id, "tokens": with_tradeable(http, chain_id, tokens).await });
     if let Some(n) = note {
@@ -394,6 +410,14 @@ pub async fn may_be_shared(http: &reqwest::Client, cat: &Catalog, chain_id: i64,
     let list = cat.list(http, chain_id).await;
     let listed: Vec<&str> = list.iter().filter(|t| t.symbol.eq_ignore_ascii_case(symbol)).map(|t| t.address.as_str()).collect();
     bigger_unlisted(&listed, &pools_of(chain_id, symbol)).is_some()
+}
+
+/// Whether two of the listed tokens under one symbol both have real money in their pools, or the first of the list is not
+/// the one that has it: copies have next to nothing, and the list order alone is no answer.
+fn rivals(listed: &[&str], pools: &[(String, f64)]) -> bool {
+    let depth = |l: &str| pools.iter().filter(|(a, _)| a.eq_ignore_ascii_case(l)).map(|p| p.1).fold(0.0, f64::max);
+    let d: Vec<f64> = listed.iter().map(|l| depth(l)).collect();
+    d.iter().filter(|x| **x >= 100_000.0).count() > 1 || d.iter().skip(1).any(|x| *x >= 100_000.0 && *x > d[0])
 }
 
 /// Each token with this symbol on a chain, and the USD in its deepest live pool.
@@ -763,6 +787,12 @@ mod tests {
         assert_eq!(bigger_unlisted(&["0xcopy"], &pools(&[("0xreal", 2_300_000.0)])), Some("0xreal"));
         assert_eq!(bigger_unlisted(&["0xreal"], &pools(&[("0xcopy", 300_000.0), ("0xreal", 2_300_000.0)])), None);
         assert_eq!(bigger_unlisted(&["0xreal"], &pools(&[])), None);
+        // AERO on Base: the old token (Aerodrome Finance) and the new one (Aero) both trade, so neither is picked.
+        let aero = ["0x940181a94a35a4569e4529a3cdfb74e38fd98631", "0x3f5bf3edac59d650d8fdf9657a71f2f904a3a4ee"];
+        assert!(rivals(&aero, &pools(&[(aero[0], 9_000_000.0), (aero[1], 4_000_000.0)])));
+        // The live depths of 2026-12-24, and the old one gone from the pools: still not a reason to pick the old one.
+        assert!(rivals(&aero, &pools(&[(aero[0], 125_345.0), (aero[1], 5_655_813.0)])) && rivals(&aero, &pools(&[(aero[1], 5_655_813.0)])));
+        assert!(!rivals(&aero, &pools(&[(aero[0], 9_000_000.0), (aero[1], 30_000.0)])) && !rivals(&aero[..1], &pools(&[(aero[0], 9e6), (aero[1], 9e6)])));
         let shared = json!({ "chainId": 56, "sharedSymbol": true, "tokens": [{ "name": "GoMining", "address": "0xa" }, { "name": "STEPN", "address": "0xb" }] });
         let e = one_meaning(&shared, "GMT", "56").unwrap_err().0;
         assert!(!e.contains("on 56") && e.contains("GoMining (0xa)") && e.contains("STEPN (0xb)"));

@@ -267,7 +267,10 @@ Disallow: /btb-pairs/data\n";
          User-agent: Perplexity-User\nAllow: /\n{disallow}\n\
          User-agent: ClaudeBot\nAllow: /\n{disallow}\n\
          User-agent: Claude-SearchBot\nAllow: /\n{disallow}\n\
+         User-agent: Claude-User\nAllow: /\n{disallow}\n\
          User-agent: Claude-Web\nAllow: /\n{disallow}\n\
+         User-agent: Google-Extended\nAllow: /\n{disallow}\n\
+         User-agent: Applebot-Extended\nAllow: /\n{disallow}\n\
          User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\n{disallow}\n\
          Sitemap: {SITE}/sitemap.xml\n"
     );
@@ -365,8 +368,33 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/privacy", "monthly", "0.3"),
 ];
 
+/// Guides and comparisons, and the day their words last changed. Change the day only together with the text: search
+/// engines stop trusting dates that move on their own.
+const WRITTEN: &[(&str, &str)] = &[
+    ("/vs", "2026-12-24"),
+    ("/vs/coingecko", "2026-12-24"),
+    ("/vs/defillama-yields", "2026-12-24"),
+    ("/vs/yield-migration", "2026-12-24"),
+    ("/alternatives", "2026-12-24"),
+    ("/use-cases/wallet-portfolio-api", "2026-12-24"),
+    ("/use-cases/liquidity-pool-api", "2026-12-24"),
+    ("/use-cases/token-logo-api", "2026-12-24"),
+    ("/use-cases/defi-mcp-server", "2026-12-24"),
+];
+
+/// When a page last changed: the day for written pages, this hour for pages of live data, None where we do not say.
+pub(super) fn changed(path: &str) -> Option<String> {
+    if let Some((_, d)) = WRITTEN.iter().find(|(p, _)| *p == path) {
+        return Some(d.to_string());
+    }
+    if let Some(c) = path.strip_prefix("/vs/").and_then(|s| super::seo_pages::LP_COMPETITORS.iter().find(|c| c.slug == s)) {
+        return Some(c.checked_on.into());
+    }
+    SITEMAP.iter().any(|(p, f, _)| *p == path && *f == "hourly").then(|| chrono::Utc::now().format("%Y-%m-%dT%H:00:00Z").to_string())
+}
+
 fn sitemap_xml() -> String {
-    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(SITE)).map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc><changefreq>{f}</changefreq><priority>{pr}</priority></url>")).collect();
+    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(SITE)).map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
 }
 
@@ -387,6 +415,9 @@ mod tests {
         assert!(LLMS.starts_with("# BTB Finance") && LLMS.contains("/api/mcp"));
         let s = sitemap_xml();
         assert!(s.contains("<loc>https://mcp.btb.finance/pools</loc>") && s.contains("/vs/defillama-yields</loc>"));
+        assert!(s.contains("/vs/coingecko</loc><lastmod>2026-") && !s.contains("/pricing</loc><lastmod>"));
+        assert_eq!(changed("/vs/metrix-finance").as_deref(), Some("2026-09-13"));
+        assert!(changed("/pools").unwrap().ends_with(":00:00Z") && changed("/account").is_none());
         assert!(!s.contains("https://btb.finance") && !s.contains("/terms<") && !s.contains("/vs/krystal<"));
     }
 }

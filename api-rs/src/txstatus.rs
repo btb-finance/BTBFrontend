@@ -134,6 +134,11 @@ async fn token_meta(http: &reqwest::Client, chain: i64, cat: &HashMap<String, (S
     (symbol, dec as usize)
 }
 
+/// The explorer page of a transaction, where this chain has one BTB knows.
+pub fn tx_link(chain_id: i64, hash: &str) -> Option<String> {
+    chain(chain_id).and_then(|c| c.1).map(|e| format!("{e}/tx/{hash}"))
+}
+
 pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: &Catalog) -> Result<Value, ToolError> {
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let hash = opt_str(a, "hash")?.ok_or_else(|| bad("hash is required"))?;

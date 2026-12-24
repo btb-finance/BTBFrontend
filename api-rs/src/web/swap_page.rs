@@ -59,7 +59,7 @@ var eth=window.ethereum;if(!eth)throw new Error('No wallet found in this browser
 var a=(await eth.request({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
 var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){ui.go('Switch network in wallet',true);await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
 /* The route was just built for this press: only one that has waited (a slow approval) is fetched again. */
-var born=Date.now(),fresh=async function(st){if(!st.swap||Date.now()-born<45000)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
+var born=Date.now(),fresh=async function(st){if(!st.swap||Date.now()-born<45000)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');if(fj.changed)throw new Error(fj.changed+' Nothing was sent for this step. Press again for the new price.');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
 var batched=false;
 if(P.steps.length>1&&!P.oneByOne){var can=await window.btbCan(P.chainId);
  if(can){try{var calls=[];for(var j=0;j<P.steps.length;j++){var sj=await fresh(P.steps[j]);calls.push({to:sj.to,data:sj.data||'0x',value:hx(sj.value)})}
@@ -68,7 +68,7 @@ if(P.steps.length>1&&!P.oneByOne){var can=await window.btbCan(P.chainId);
   ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');var fin=null;
   for(var k=0;k<150;k++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(2000)}
   if(!fin)throw new Error('Still pending in your wallet. Check your wallet for the result.');if(fin.status!==200)throw new Error('The transaction failed on chain.');
-  var rc2=fin.receipts||[];for(var m=0;m<P.steps.length;m++){var th=(rc2[m]||rc2[rc2.length-1]||{}).transactionHash;if(th)post('/api/v1/sign-status',{id:P.id,step:P.steps[m].n,hash:th,safe:false})}
+  var rc2=fin.receipts||[],th=(rc2[rc2.length-1]||{}).transactionHash;if(th)P.steps.forEach(function(x){post('/api/v1/sign-status',{id:P.id,step:x.n,hash:th,batch:true})});
   batched=true}catch(e){if((e&&e.code===4001)||!/not support|unsupported|unknown method|4200|5710|5740|5750|-32601/i.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e}}}
 if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  ui.go(P.steps.length>1?('Confirm '+(i+1)+' of '+P.steps.length+' in wallet'):'Confirm in wallet',true);ui.say(P.steps[i].label||'');

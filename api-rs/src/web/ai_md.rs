@@ -138,6 +138,11 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
          - **Full LLM index:** `{base}/llms-full.txt`\n\n"
     );
 
+    let header = match legal::changed(path) {
+        Some(d) => header.replacen("- **Live coverage:**", &format!("- **Last updated:** {d}\n- **Live coverage:**"), 1),
+        None => header,
+    };
+
     let section = match path {
         "/" => {
             let top = top_pools_md(app, base, 5).await;

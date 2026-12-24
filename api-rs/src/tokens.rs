@@ -1,5 +1,5 @@
 //! Wallet token balances, read from chain: every listed token on a chain through Multicall3 (one eth_call per 500
-//! tokens), skipping chains the wallet never used; and one token's balance on one chain in a single call.
+//! tokens), also where it only ever received something; and one token's balance on one chain in a single call.
 //! Token lists and USD prices come from LI.FI, kept an hour.
 
 use crate::launchpads::{calldata, unhex, word, T};
@@ -271,7 +271,7 @@ pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (Option<b
 async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> (Vec<u128>, bool) {
     let call = unhex(&calldata("balanceOf(address)", &[T::Addr(wallet.into())]));
     let calls: Vec<(String, Vec<u8>)> = tokens.iter().map(|t| (t.address.clone(), call.clone())).collect();
-    let (out, missed) = crate::missed::trial(crate::positions::mc(http, chain, &calls)).await;
+    let (out, missed) = crate::missed::trial(crate::positions::mc_balances(http, chain, &calls)).await;
     (out.into_iter().map(|b| b.filter(|b| b.len() >= 32).map(|b| word(&b, 0)).unwrap_or(0)).collect(), missed.is_empty())
 }
 
@@ -352,9 +352,9 @@ const KEEP_UNUSED_MS: i64 = 10 * 60_000;
 static SLOW: std::sync::LazyLock<Mutex<HashMap<i64, i64>>> = std::sync::LazyLock::new(Default::default);
 
 /// A chain's tokens: the last read while nothing changed there since (see walletcheck.rs), else a new one.
-async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
+async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>) -> Value {
     if search.is_some() {
-        return read_chain_now(http, chain, wallet, search, fresh).await;
+        return read_chain_now(http, chain, wallet, search).await;
     }
     let started = crate::walletcheck::now_ms();
     let k = (wallet.to_lowercase(), chain);
@@ -362,7 +362,7 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
     if let Some((at, v)) = kept && started - at < (if v["skipped"].is_null() { KEEP_MS } else { KEEP_UNUSED_MS }) && !crate::walletcheck::stale(wallet, chain, at) {
         return v;
     }
-    let v = read_chain_now(http, chain, wallet, None, fresh).await;
+    let v = read_chain_now(http, chain, wallet, None).await;
     // A half read chain is not kept: it is read again next time.
     if v["partial"].is_null() && (!v["skipped"].is_null() || v["listed"].as_u64().unwrap_or(0) > 0) {
         let mut m = KEPT.lock().unwrap();
@@ -385,9 +385,9 @@ pub fn mem_stats() -> (usize, usize) {
 }
 
 /// Every token a wallet holds on one chain: gas coin plus every listed token with a balance.
-async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
+async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>) -> Value {
     crate::missed::collect(async {
-        let mut v = read_held(http, chain, wallet, search, fresh).await;
+        let mut v = read_held(http, chain, wallet, search).await;
         let missed: Vec<String> = crate::missed::so_far().into_iter().map(|m| m.1).collect();
         if v["partial"].is_null() && !missed.is_empty() {
             v["partial"] = json!(format!("not read: {}", missed.join(", ")));
@@ -397,11 +397,9 @@ async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search
     .await
 }
 
-async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>, fresh: bool) -> Value {
+async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>) -> Value {
+    // Also where the wallet never sent anything: tokens can be received there without it.
     let (was_used, native) = used(http, chain, wallet).await;
-    if was_used == Some(false) && !fresh {
-        return json!({ "chainId": chain, "chain": chain_name(chain), "skipped": "never used: no transactions and no gas coin", "tokens": [] });
-    }
     let list = token_list(http, chain).await;
     let mut held = Vec::new();
     // The gas coin, even where LI.FI does not list the chain.
@@ -456,19 +454,28 @@ pub const MAIN_CHAINS: &[i64] = &[1, 8453, 42161, 10, 56, 137, 4663, 130];
 /// Most tokens listed in one answer; `tokensOmitted` counts the rest, which the total includes.
 const LISTED: usize = 100;
 
-pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
-    // Every chain BTB has nodes for; the ones the wallet never used are skipped after one quick check each.
+pub async fn wallet_tokens(http: &reqwest::Client, wallet: &str, chain: Option<i64>, search: Option<&str>, min_usd: f64) -> Value {
+    // Every chain BTB has nodes for.
     let chains: Vec<i64> = chain.map(|c| vec![c]).unwrap_or_else(|| crate::rpcpool::chains().into_iter().filter(|c| !crate::portfolio::NO_NODE.contains(c)).collect());
-    wallet_tokens_on(http, wallet, chains, search, min_usd, fresh).await
+    wallet_tokens_on(http, wallet, chains, search, min_usd).await
 }
 
-pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<i64>, search: Option<&str>, min_usd: f64, fresh: bool) -> Value {
+pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<i64>, search: Option<&str>, min_usd: f64) -> Value {
     let single = chains.len() == 1;
     let per = futures::future::join_all(chains.iter().map(|&c| async move {
         let main = single || MAIN_CHAINS.contains(&c);
         let was_slow = SLOW.lock().unwrap().get(&c).is_some_and(|t| crate::walletcheck::now_ms() - t < KEEP_UNUSED_MS);
-        let cap = if main { Duration::from_secs(14) } else if was_slow { Duration::from_millis(1_500) } else { Duration::from_secs(7) };
-        match tokio::time::timeout(cap, read_chain(http, c, wallet, search, fresh || single)).await {
+        // A read that comes back with holes is made once more: one node's bad moment must not make the whole answer incomplete.
+        let cap = if main { Duration::from_secs(18) } else if was_slow { Duration::from_secs(8) } else { Duration::from_secs(14) };
+        let read = async {
+            let v = match tokio::time::timeout(cap / 2, read_chain(http, c, wallet, search)).await {
+                Ok(v) if v["partial"].is_null() => return v,
+                r => r.ok(),
+            };
+            let again = read_chain(http, c, wallet, search);
+            match v { Some(v) => tokio::time::timeout(cap / 3, again).await.unwrap_or(v), None => again.await }
+        };
+        match tokio::time::timeout(cap, read).await {
             Ok(v) => v,
             Err(_) => {
                 if !main && !was_slow {
@@ -493,11 +500,10 @@ pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<
     let omitted = &tokens[tokens.len().min(LISTED)..];
     let omitted_usd: f64 = omitted.iter().filter_map(|t| t["usd"].as_f64()).fold(0.0, |a, b| a + b);
     json!({
-        "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0, "tokens": tokens.iter().take(LISTED).collect::<Vec<_>>(),
+        "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0 + 0.0, "tokens": tokens.iter().take(LISTED).collect::<Vec<_>>(),
         "tokensOmitted": { "count": omitted.len(), "usd": (omitted_usd * 100.0).round() / 100.0 },
         "chainsRead": per.iter().map(|c| { let mut m = json!({ "chainId": c["chainId"], "chain": c["chain"] }); for k in ["skipped", "partial"] { if !c[k].is_null() { m[k] = c[k].clone(); } } m }).collect::<Vec<_>>(),
         "chainsNotCovered": crate::portfolio::NO_NODE.iter().map(|c| json!({ "chainId": c, "chain": crate::portfolio::chain_label(*c) })).collect::<Vec<_>>(),
-        "note": "Chains the wallet never used (no transactions, no gas coin) are skipped; pass chain to read one anyway.",
     })
 }
 
@@ -550,13 +556,13 @@ mod tests {
         let http = reqwest::Client::new();
         let w = "0xA6a1f137D07bE21A0BF4d15B11D295A09DF04d22";
         let t = std::time::Instant::now();
-        let r = super::wallet_tokens(&http, w, None, None, 0.0, false).await;
+        let r = super::wallet_tokens(&http, w, None, None, 0.0).await;
         println!("all chains {:?}: total ${} {} tokens; {}", t.elapsed(), r["totalUsd"], r["tokens"].as_array().unwrap().len(), r["chainsRead"]);
         for x in r["tokens"].as_array().unwrap().iter().take(5) {
             println!("  {} {} {} ${}", x["chain"], x["symbol"], x["balance"], x["usd"]);
         }
         let t = std::time::Instant::now();
-        let r = super::wallet_tokens(&http, w, None, None, 0.5, false).await;
+        let r = super::wallet_tokens(&http, w, None, None, 0.5).await;
         println!("again (lists cached) {:?}", t.elapsed());
         let _ = r;
         let t = std::time::Instant::now();

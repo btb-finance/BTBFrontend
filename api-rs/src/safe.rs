@@ -274,7 +274,7 @@ fn reply(code: StatusCode, v: Value) -> Response {
 }
 
 /// The link's steps still to send, as one Safe transaction, and the Safe it is for.
-async fn prepared(app: &crate::App, token: &str) -> Result<(i64, String, Info, String, U256, Vec<u8>, u8), String> {
+async fn prepared(app: &crate::App, token: &str) -> Result<(i64, String, Info, String, U256, Vec<u8>, u8, Vec<usize>), String> {
     let plan = match crate::signlink::open(token) {
         crate::signlink::Opened::Ok(p) => p,
         _ => return Err("not a valid sign link".into()),
@@ -282,19 +282,24 @@ async fn prepared(app: &crate::App, token: &str) -> Result<(i64, String, Info, S
     let chain = plan["chainId"].as_i64().unwrap_or(0);
     let safe = plan["wallet"].as_str().unwrap_or("").to_string();
     let info = info(&app.http, chain, &safe).await.ok_or("this link's wallet is not a Safe")?;
-    let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default();
-    let (to, value, data, op) = bundle(&app.http, chain, &steps).await;
-    Ok((chain, safe, info, to, value, data, op))
+    // What was signed already stays out, and so does what needs the number of a position opened here.
+    let signed = |n: usize| plan["reports"].as_array().into_iter().flatten().any(|r| r["step"].as_u64() == Some(n as u64));
+    let mut steps: Vec<(usize, Value)> = plan["steps"].as_array().cloned().unwrap_or_default().into_iter().enumerate().map(|(i, s)| (i + 1, s)).filter(|(n, _)| !signed(*n)).collect();
+    if let Some(cut) = steps.iter().skip(1).position(|(_, s)| s["waits"] == true) { steps.truncate(cut + 1); }
+    if steps.is_empty() { return Err("every step of this link was already sent".into()); }
+    let (numbers, calls): (Vec<usize>, Vec<Value>) = steps.into_iter().unzip();
+    let (to, value, data, op) = bundle(&app.http, chain, &calls).await;
+    Ok((chain, safe, info, to, value, data, op, numbers))
 }
 
 /// GET /api/v1/safe/prepare/{token}: the Safe transaction an owner signs for this link (all steps in one).
 pub async fn http_prepare(State(app): State<crate::App>, Path(token): Path<String>) -> Response {
     match prepared(&app, &token).await {
-        Ok((chain, safe, info, to, value, data, op)) => {
+        Ok((chain, safe, info, to, value, data, op, numbers)) => {
             // The next free nonce: after anything already queued.
             let q = queued(&app.http, chain, &safe, info.nonce).await;
             let nonce = q.iter().filter_map(|t| t["nonce"].as_u64()).max().map(|n| n + 1).unwrap_or(info.nonce).max(info.nonce);
-            reply(StatusCode::OK, json!({ "safe": safe, "chainId": chain, "nonce": nonce, "threshold": info.threshold, "owners": info.owners, "typedData": typed_data(chain, &safe, &to, value, &data, op, nonce), "safeTxHash": safe_tx_hash(chain, &safe, &to, value, &data, op, nonce).to_string() }))
+            reply(StatusCode::OK, json!({ "safe": safe, "chainId": chain, "nonce": nonce, "steps": numbers, "threshold": info.threshold, "owners": info.owners, "typedData": typed_data(chain, &safe, &to, value, &data, op, nonce), "safeTxHash": safe_tx_hash(chain, &safe, &to, value, &data, op, nonce).to_string() }))
         }
         Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     }
@@ -304,7 +309,7 @@ pub async fn http_prepare(State(app): State<crate::App>, Path(token): Path<Strin
 pub async fn http_propose(State(app): State<crate::App>, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_default();
     let token = v["token"].as_str().unwrap_or("");
-    let (chain, safe, info, to, value, data, op) = match prepared(&app, token).await {
+    let (chain, safe, info, to, value, data, op, _) = match prepared(&app, token).await {
         Ok(x) => x,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     };

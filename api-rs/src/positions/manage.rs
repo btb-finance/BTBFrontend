@@ -473,6 +473,88 @@ fn bundle(list: Vec<S>, npm: &str) -> Vec<S> {
     out
 }
 
+/// What to know before staking: an out of range position earns nothing there, and leaving soon can cost the rewards.
+async fn stake_warnings(http: &reqwest::Client, f: &Found, reward: &str) -> Vec<String> {
+    let p = &f.p;
+    let mut out = Vec::new();
+    if let Some(w) = idle(p) {
+        out.push(format!("This position is out of range: staked, it earns no {reward} until {w}."));
+    }
+    let (Some(g), Some((kind, _)), Some(pool)) = (&f.target, f.venue, &p.pool) else { return out };
+    let r = mc(http, p.chain, &[(g.clone(), unhex(&selector("gaugeFactory()"))), (MULTICALL3.into(), unhex(&selector("getBlockNumber()"))), (MULTICALL3.into(), unhex(&selector("getCurrentBlockTimestamp()")))]).await;
+    if let Some(gf) = addr_of(&r[0], 0) && let Some((cut, min)) = penalty(http, p.chain, kind, g, &gf, pool, &r[1], &r[2]).await {
+        out.push(format!("Leaving or claiming within {} of staking cuts up to {cut}% of the {reward} earned.", span(min)));
+    }
+    out
+}
+
+fn span(min: i64) -> String {
+    if min > 90 { format!("{} hours", (min + 30) / 60) } else { format!("{min} minutes") }
+}
+
+/// What has to happen before an out of range position earns again; None while it is in range.
+fn idle(p: &Pos) -> Option<String> {
+    let to = |t: i64| (1.0001f64.powi((t - p.tick) as i32) - 1.0) * 100.0;
+    if p.tick < p.tick_lower {
+        Some(format!("the price rises {:.1}%", to(p.tick_lower)))
+    } else if p.tick >= p.tick_upper {
+        Some(format!("the price falls {:.1}%", -to(p.tick_upper)))
+    } else {
+        None
+    }
+}
+
+/// A position's place and range, for the steps a bundle builds around it.
+pub(crate) struct Place {
+    pub pool: String,
+    pub npm: String,
+    pub tokens: [String; 2],
+    pub ticks: [i32; 2],
+    pub sqrt_price: f64,
+    pub v4: bool,
+    pub staked: bool,
+}
+
+pub(crate) async fn place(http: &reqwest::Client, chain: i64, wallet: &str, id: u128, npm: Option<&str>) -> Result<Place, ToolError> {
+    let f = locate(http, chain, &wallet.to_lowercase(), id, npm).await?;
+    Ok(Place {
+        pool: f.p.pool.clone().unwrap_or_default(), npm: f.p.npm.clone(), tokens: [f.p.token0.clone(), f.p.token1.clone()], ticks: [f.p.tick_lower as i32, f.p.tick_upper as i32],
+        sqrt_price: f.p.sqrt_price, v4: f.p.protocol == "uniswap-v4", staked: f.staked_in.is_some(),
+    })
+}
+
+/// More liquidity for a position in the wallet, from up to `have` of each token (base units): exact approvals, then one
+/// increaseLiquidity in the position's own range.
+pub(crate) async fn build_increase(http: &reqwest::Client, chain: i64, wallet: &str, id: u128, npm: Option<&str>, have: [u128; 2], bps: u32) -> Result<Value, ToolError> {
+    let p = place(http, chain, wallet, id, npm).await?;
+    if p.v4 {
+        return Err(ToolError("Adding to an existing Uniswap V4 position is not built here yet: close it and open a new one (recipe rebalance).".into()));
+    }
+    if p.staked {
+        return Err(ToolError("Unstake the position before adding to it.".into()));
+    }
+    let (want, least) = crate::builders::fit_deposit(p.sqrt_price, p.ticks, have, bps);
+    if want == [0, 0] {
+        return Err(ToolError("There is nothing this range can take.".into()));
+    }
+    let meta = token_meta(http, chain, &p.tokens).await;
+    let mut calls: Vec<S> = Vec::new();
+    let mut deposit = Map::new();
+    for i in 0..2 {
+        let (sym, dec) = meta.get(&p.tokens[i]).cloned().unwrap_or(("?".into(), 18));
+        let amount = crate::builders::units(want[i], dec);
+        if want[i] > 0 && crate::builders::allowance(http, chain, &p.tokens[i], wallet, &p.npm).await? < want[i] {
+            calls.push(s(&p.tokens[i], crate::builders::approve_data(&p.npm, want[i]), format!("Approve exactly {amount} {sym} for the position manager")));
+        }
+        deposit.insert(sym, json!({ "address": p.tokens[i], "amount": amount }));
+    }
+    let deadline = chrono::Utc::now().timestamp() as u128 + 1200;
+    let sig = "increaseLiquidity((uint256,uint256,uint256,uint256,uint256,uint256))";
+    calls.push(s(&p.npm, calldata(sig, &[T::Tup(vec![T::U(id), T::U(want[0]), T::U(want[1]), T::U(least[0]), T::U(least[1]), T::U(deadline)])]), format!("Add to position #{id}")));
+    let txs: Vec<Value> = calls.iter().map(|x| json!({ "label": x.label, "chainId": chain, "from": wallet, "to": x.to, "data": x.data, "value": "0x0" })).collect();
+    Ok(json!({ "chainId": chain, "wallet": wallet, "tokenId": id.to_string(), "deposit": deposit, "slippageBps": bps, "transactions": txs, "warnings": [] }))
+}
+
 /// What was just read, so the button pressed after looking at a position does not read it all again.
 type Seen = HashMap<(i64, String, u128, String), (Instant, Found)>;
 static SEEN: std::sync::LazyLock<Mutex<Seen>> = std::sync::LazyLock::new(Default::default);
@@ -539,7 +621,9 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     }
     let bps = a.get("slippageBps").and_then(|v| v.as_u64()).map_or(if chain == 4663 { 300 } else { 100 }, |b| b.clamp(1, 3000) as u32);
     let key = (chain, wallet.clone(), id, npm.clone().unwrap_or_default());
-    let mut seen = SEEN.lock().unwrap().remove(&key).filter(|(at, _)| at.elapsed() < SEEN_FOR).map(|(_, f)| f);
+    // On top of a bundle's earlier steps nothing remembered holds, and what is read there must not be remembered.
+    let dream = crate::rpcpool::is_after();
+    let mut seen = SEEN.lock().unwrap().remove(&key).filter(|_| !dream).filter(|(at, _)| at.elapsed() < SEEN_FOR).map(|(_, f)| f);
     // Off when a position contract does not take the combined call: the steps then go one by one.
     let mut join = true;
     // The wrapped side as the chain's own coin, when asked for. Off again when the position contract does not take it.
@@ -590,7 +674,7 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
             seen = Some(f);
             continue;
         }
-        if sims.iter().all(|x| x["status"] == "passed") {
+        if !dream && sims.iter().all(|x| x["status"] == "passed") {
             remember(chain, &wallet, id, &npm, &f);
         }
         break (f, list, sims, meta, unwrapped);
@@ -617,7 +701,10 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     };
     let mut warnings: Vec<String> = Vec::new();
     if let (Some((cut, min)), true) = (f.penalty, f.staked_in.is_some()) {
-        warnings.push(format!("Staked recently: leaving or claiming in the next {} cuts up to {cut}% of the {reward} earned.", if min > 90 { format!("{} hours", (min + 30) / 60) } else { format!("{min} minutes") }));
+        warnings.push(format!("Staked recently: leaving or claiming in the next {} cuts up to {cut}% of the {reward} earned.", span(min)));
+    }
+    if action == "stake" {
+        warnings.extend(stake_warnings(ctx.http, &f, reward).await);
     }
     if f.smart.is_some() && matches!(action.as_str(), "close" | "withdraw") {
         warnings.push("Auto management ends for this position.".into());
@@ -640,7 +727,7 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
         })
         .collect();
     let mut r = json!({
-        "chainId": chain, "wallet": wallet, "action": action, "pair": pair, "dex": f.p.dex, "tokenId": id.to_string(), "positionManager": f.p.npm,
+        "chainId": chain, "wallet": wallet, "action": action, "pair": pair, "dex": f.p.dex, "tokenId": id.to_string(), "positionManager": f.p.npm, "reward": f.venue.map(|v| v.1),
         "heldBy": f.holder(&wallet), "stakedIn": f.staked_in, "slippageBps": bps, "warnings": warnings,
         "simulation": crate::sim::summary(&sims), "transactions": txs, "expiresInSeconds": 1200, "noXp": true,
         "notes": ["Every step was dry run in order, each on the state the step before leaves.", "Nothing was signed or sent. Not financial advice."],
@@ -754,6 +841,17 @@ mod tests {
         assert_eq!(pct_of(1000, 25.0), 250);
         assert_eq!(pct_of(u128::MAX, 100.0), u128::MAX);
         assert_eq!(pct_of(10_001, 33.33), 3333);
+    }
+
+    #[test]
+    fn out_of_range_says_what_must_happen() {
+        let mut p = found("aero-cl", false, false).p;
+        assert_eq!(idle(&p), None);
+        p.tick = -300;
+        assert_eq!(idle(&p).unwrap(), "the price rises 2.0%");
+        p.tick = 100;
+        assert!(idle(&p).unwrap().starts_with("the price falls"));
+        assert_eq!((span(20), span(120)), ("20 minutes".into(), "2 hours".into()));
     }
 
     #[test]

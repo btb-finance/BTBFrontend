@@ -160,7 +160,7 @@ pub async fn address_screen(a: &Map<String, Value>, http: &reqwest::Client) -> R
 /// Chains our Blockscout PRO key covers.
 const BLOCKSCOUT_CHAINS: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
 
-fn burn(a: &str) -> bool {
+pub(crate) fn burn(a: &str) -> bool {
     let a = a.to_lowercase();
     a == "0x0000000000000000000000000000000000000000" || a == "0x000000000000000000000000000000000000dead" || a.ends_with("dead") && a.trim_start_matches("0x").trim_start_matches('0').len() <= 4
 }

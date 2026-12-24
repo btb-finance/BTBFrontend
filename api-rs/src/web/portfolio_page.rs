@@ -78,7 +78,7 @@ pub(super) fn sig(x: f64) -> String {
 
 /// One liquidity position: value, venue and status, the price range with where the price sits, both token amounts, fees and rewards.
 pub(super) fn lp_card(p: &Value, manage: bool) -> String {
-    let state = match p["inRange"].as_bool() { Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
+    let state = match p["inRange"].as_bool() { Some(true) if p["price"]["marketInRange"] == false => r#"<span class="warn">Market out of range</span>"#, Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
     let auto = if p["autoManaged"].as_bool() == Some(true) || p["autoManaged"]["active"] == true { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
@@ -102,11 +102,19 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
         h.push_str(&format!(r#"<div class="rng"><div class="lbl"><span>Full range</span><span>now <b>{}</b></span></div></div>"#, sig(num(&pr["current"]))));
     } else if let (Some(lo), Some(hi), Some(cur)) = (pr["rangeLow"].as_f64(), pr["rangeHigh"].as_f64(), pr["current"].as_f64()) {
         if hi > lo {
+            // A pool stopped at the edge of its range shows the market price: that is the one that has to come back.
+            let (cur, now) = match pr["market"].as_f64() { Some(m) if pr["marketInRange"] == false => (m, "Market"), _ => (cur, "Now") };
             let at = ((cur - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0);
             let out = cur < lo || cur > hi;
+            let pct = |k: &str| pr[k].as_f64().map(|x| format!("{}%", sig((x.abs() * 10.0).round() / 10.0)));
+            let hint = match (pr["toEnterPct"].as_f64(), pct("toEnterPct"), pct("toLowPct"), pct("toHighPct")) {
+                (Some(x), Some(by), ..) => format!("Back in range if the price {} {by}", if x < 0.0 { "falls" } else { "rises" }),
+                (None, _, Some(down), Some(up)) => format!("Leaves the range {down} down or {up} up"),
+                _ => String::new(),
+            };
             h.push_str(&format!(
-                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>{}</span><span>now <b>{}</b>{}</span><span>{}</span></div></div>"#,
-                if out { " out" } else { "" }, sig(lo), sig(cur), if cur < lo { " (below)" } else if cur > hi { " (above)" } else { "" }, sig(hi)
+                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>Low<b>{}</b></span><span>{now}<b>{}</b></span><span>High<b>{}</b></span></div><div class="hint"><span>{hint}</span><span>{}</span></div></div>"#,
+                if out { " out" } else { "" }, sig(lo), sig(cur), sig(hi), esc(s(pr, "unit"))
             ));
         }
     }
@@ -438,7 +446,8 @@ fn notifications_html(o: &Value, demo: bool) -> (usize, String) {
     let warns = o["warnings"].as_array().cloned().unwrap_or_default();
     let mut html = String::from(r#"<div class="nf-head"><b>Notifications</b><button type="button" data-nf-read="1">Mark all as read</button></div>"#);
     if warns.is_empty() {
-        html.push_str(r#"<div class="empty">Nothing needs attention</div>"#);
+        let gaps = o["notRead"].as_array().is_some_and(|a| !a.is_empty());
+        html.push_str(if gaps { r#"<div class="empty">Part of your wallet could not be read. It is tried again in a few minutes.</div>"# } else { r#"<div class="empty">Nothing needs attention</div>"# });
     } else {
         html.push_str(r#"<div style="display:none">Needs attention</div>"#);
         for w in &warns {
@@ -582,7 +591,7 @@ pub(super) const STYLE: &str = r#"<style>
 /* The first token is green (held above the price), the second blue (below it), as on the Add page. */
 .tk.two span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.tk.two span+span::before{background:var(--blue)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}.rng .lbl b{display:block;font-size:var(--t-sub)}.rng .lbl:has(+.hint) span{flex:1}.rng .lbl:has(+.hint) span:nth-child(2){text-align:center}.rng .lbl:has(+.hint) span:nth-child(3){text-align:right}.rng .hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-top:6px;font-size:var(--t-foot);color:var(--mute)}.rng.out .hint span:first-child{color:var(--amber)}
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
 .pfbadge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
 .pfbadge.bad{background:var(--red-soft);color:var(--red)}.pfbadge.warn{background:var(--amber-soft);color:var(--amber)}.pfbadge.ok{background:var(--card2);color:var(--soft)}
@@ -921,11 +930,11 @@ pub(super) fn sample_overview() -> Value {
             "protocols": [ { "protocol": "Aerodrome", "category": "Dexes", "usd": 4.1, "positions": [1] }, { "protocol": "Aave V3", "category": "Lending", "usd": 1.67, "positions": [1, 2] } ],
             "liquidityPools": [
                 { "chain": "Base", "dex": "Aero", "pair": "WETH-USDC", "valueUsd": 9.23, "inRange": false, "uncollectedFeesUsd": 0.12, "autoManaged": false, "tokenId": "4821907", "feePct": 0.05,
-                  "price": { "current": 3125.4, "rangeLow": 3300.0, "rangeHigh": 3650.0, "unit": "USDC per WETH" }, "amounts": { "WETH": 0.0028, "USDC": 0.4 }, "uncollectedFees": { "WETH": 0.00002, "USDC": 0.05 }, "staked": { "reward": "AERO", "earned": 0.41, "earnedUsd": 0.31 } },
+                  "price": { "current": 3125.4, "rangeLow": 3300.0, "rangeHigh": 3650.0, "unit": "USDC per WETH", "toLowPct": 5.59, "toHighPct": 16.78, "toEnterPct": 5.59 }, "amounts": { "WETH": 0.0028, "USDC": 0.4 }, "uncollectedFees": { "WETH": 0.00002, "USDC": 0.05 }, "staked": { "reward": "AERO", "earned": 0.41, "earnedUsd": 0.31 } },
                 { "chain": "Base", "dex": "Aero", "pair": "SOL-cbBTC", "valueUsd": 7.13, "inRange": false, "uncollectedFeesUsd": 0.08, "autoManaged": false, "tokenId": "4733120", "feePct": 0.3,
                   "price": { "current": 0.00212, "rangeLow": 0.00185, "rangeHigh": 0.00198, "unit": "cbBTC per SOL" }, "amounts": { "SOL": 0.0, "cbBTC": 0.0000761 }, "uncollectedFees": { "SOL": 0.0004, "cbBTC": 0.0 } },
                 { "chain": "Base", "dex": "Uniswap V3", "pair": "ETH-USDC", "valueUsd": 62.0, "inRange": true, "uncollectedFeesUsd": 0.73, "autoManaged": true, "tokenId": "2210455", "feePct": 0.05,
-                  "price": { "current": 3125.4, "rangeLow": 2980.0, "rangeHigh": 3290.0, "unit": "USDC per ETH" }, "amounts": { "ETH": 0.0103, "USDC": 29.8 }, "uncollectedFees": { "ETH": 0.00012, "USDC": 0.35 } },
+                  "price": { "current": 3125.4, "rangeLow": 2980.0, "rangeHigh": 3290.0, "unit": "USDC per ETH", "toLowPct": -4.65, "toHighPct": 5.27 }, "amounts": { "ETH": 0.0103, "USDC": 29.8 }, "uncollectedFees": { "ETH": 0.00012, "USDC": 0.35 } },
                 { "chain": "Base", "dex": "Aero", "pair": "USDC-AMZNc", "valueUsd": 9.79, "inRange": true, "uncollectedFeesUsd": 0.0, "autoManaged": false, "tokenId": "5100022", "feePct": 0.3,
                   "price": { "range": "full range", "current": 0.0043, "unit": "AMZNc per USDC" }, "amounts": { "USDC": 4.9, "AMZNc": 0.0215 }, "uncollectedFees": { "USDC": 0.0, "AMZNc": 0.0 } }
             ],
@@ -991,7 +1000,7 @@ mod tests {
     #[test]
     fn sample_page_renders_every_section() {
         let h = render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true);
-        for want in ["$5.77", "Could earn more", "+$0.06/yr", "To collect", "$1.96", "Liquidity positions", "In protocols", "Sample data", "4821907", "Full range", "<span>Fees</span>", "Staked · earned 0.41 AERO ($0.31)", "now <b>3,125</b> (below)"] {
+        for want in ["$5.77", "Could earn more", "+$0.06/yr", "To collect", "$1.96", "Liquidity positions", "In protocols", "Sample data", "4821907", "Full range", "<span>Fees</span>", "Staked · earned 0.41 AERO ($0.31)", "Low<b>3,300</b>", "Now<b>3,125</b>", "High<b>3,650</b>", "Back in range if the price rises 5.6%", "Leaves the range 4.7% down or 5.3% up", "USDC per WETH"] {
             assert!(h.contains(want), "missing {want}");
         }
         assert!(!h.contains("auto_manage_setup"));
@@ -1002,6 +1011,7 @@ mod tests {
         let empty = render_overview("0x8a5a0000000000000000000000000000b723", &json!({ "netWorthUsd": 0, "breakdown": {}, "warnings": [], "opportunities": [], "holdings": {} }), false);
         assert!(empty.contains("No liquidity positions"));
         assert!(notifications_html(&json!({ "warnings": [], "opportunities": [] }), false).1.contains("Nothing needs attention"));
+        assert!(!notifications_html(&json!({ "warnings": [], "notRead": ["Ethereum Uniswap V4"] }), false).1.contains("Nothing needs attention"));
     }
 
     #[test]

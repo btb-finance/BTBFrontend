@@ -85,12 +85,15 @@ pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
         .iter()
         .map(|j| {
             let every = j["intervalMin"].as_u64().unwrap_or(60);
+            let spent = j["spentBtb"].as_f64().map(|b| b * BTB_USD);
+            let over = spent.zip(j["valueUsd"].as_f64()).filter(|(s, v)| s >= v).map(|(s, v)| format!("Managing this position has cost about ${s:.2}; it is worth about ${v:.2}. Consider pausing it, a wider range or closing it."));
             json!({
                 "id": j["id"], "label": j["label"], "chainId": j["chainId"], "tokenId": j["tokenId"], "positionManager": j["positionManager"], "staked": j["gauge"].as_str().map(|g| !g.is_empty()).unwrap_or(false),
                 "active": j["active"], "status": j["status"], "note": j["note"], "lastInRange": j["lastInRange"],
                 "checkEvery": interval_label(every), "checkBtbPerDay": daily_check_btb(every),
                 "lastCheckedAt": iso(&j["lastCheckedAt"]), "lastRebalancedAt": iso(&j["lastRebalancedAt"]), "nextCheckAt": iso(&j["nextCheckAt"]),
                 "checks": j["checks"], "rebalances": j["rebalances"], "compound": j["compound"], "compounds": j["compounds"], "spentBtb": j["spentBtb"], "rebalanceBtb": j["rebalanceBtb"],
+                "spentUsd": spent.map(|s| (s * 100.0).round() / 100.0), "valueUsd": j["valueUsd"].as_f64().map(|v| (v * 100.0).round() / 100.0), "costWarning": over,
             })
         })
         .collect();

@@ -111,8 +111,8 @@ fn position(i: usize, p: &Value) -> String {
         h.push_str(&kv("Price now", sig(c)));
     }
     if let (Some(lo), Some(hi)) = (pr["rangeLow"].as_f64(), pr["rangeHigh"].as_f64()) {
-        h.push_str(&kv("From", sig(lo)));
-        h.push_str(&kv("To", sig(hi)));
+        h.push_str(&kv("Range low", sig(lo)));
+        h.push_str(&kv("Range high", sig(hi)));
     } else if pr["range"].as_str() == Some("full range") {
         h.push_str(&kv("Range", "Full".into()));
     }

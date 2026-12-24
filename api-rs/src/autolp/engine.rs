@@ -129,6 +129,27 @@ fn with_commas(n: i64) -> String {
     s.as_bytes().rchunks(3).rev().map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(",")
 }
 
+#[derive(Debug, PartialEq)]
+enum Dear {
+    Fine,
+    /// Dollars spent so far.
+    Tell(f64),
+    Pause(f64),
+}
+
+/// `said`: what was already done about it (Job::cost_said).
+fn dear(spent: f64, next: f64, value: f64, said: i64) -> Dear {
+    if spent < value || said >= 2 {
+        Dear::Fine
+    } else if next >= value * 0.1 {
+        Dear::Pause(spent)
+    } else if said < 1 {
+        Dear::Tell(spent)
+    } else {
+        Dear::Fine
+    }
+}
+
 impl Engine {
     // ---- reads ----
 
@@ -228,13 +249,17 @@ impl Engine {
 
     /// The dollar value of the fees waiting in a position; None when neither side is a stablecoin or ETH.
     async fn fees_usd(&self, chain: i64, p: &One) -> Option<f64> {
+        self.worth(chain, p, p.fees0, p.fees1).await
+    }
+
+    async fn worth(&self, chain: i64, p: &One, amount0: f64, amount1: f64) -> Option<f64> {
         let c = plan::chain(chain)?;
         let known = |t: &str| c.stables.contains(&t) || c.weth == t;
         let price01 = 1.0001f64.powf(p.tick as f64) * 10f64.powi(p.dec0 as i32 - p.dec1 as i32);
         let u0 = if known(&p.token0) { self.usd(chain, &p.token0).await } else { None };
         let u1 = if known(&p.token1) { self.usd(chain, &p.token1).await } else { None };
         let (u0, u1) = (u0.or(u1.map(|u| u * price01))?, u1.or(u0.filter(|_| price01 > 0.0).map(|u| u / price01))?);
-        Some(p.fees0 / 10f64.powi(p.dec0 as i32) * u0 + p.fees1 / 10f64.powi(p.dec1 as i32) * u1)
+        Some(amount0 / 10f64.powi(p.dec0 as i32) * u0 + amount1 / 10f64.powi(p.dec1 as i32) * u1)
     }
 
     // ---- transactions ----
@@ -499,7 +524,33 @@ impl Engine {
         if beside_price(&p) {
             return Ok(Next::Settle("watching", Some("Right next to the price, waiting for it to reach the range. Nothing to move.".into()), interval, false));
         }
+        if self.too_dear(j, &p).await? {
+            return Ok(Next::Done);
+        }
         self.rebalance(j, adapter, id, &p, staked).await
+    }
+
+    /// Weighs what the owner has paid, and the next move, against what the position is worth: tells them once when the
+    /// costs passed its value, and pauses once when a single move also takes a tenth of it. Resumed, it is left alone.
+    async fn too_dear(&self, j: &Job, p: &One) -> Result<bool, String> {
+        let Some(value) = self.worth(j.chain, p, p.amount0 + p.fees0, p.amount1 + p.fees1).await else { return Ok(false) };
+        sqlx::query("UPDATE al_jobs SET value_usd = $2, dirty = true WHERE id = $1").bind(&j.id).bind(value).execute(self.db).await.map_err(se)?;
+        let next = plan::action_btb(j.chain) as f64 * plan::BTB_USD;
+        let (spent, pause) = match dear(j.spent_btb * plan::BTB_USD, next, value, j.cost_said) {
+            Dear::Fine => return Ok(false),
+            Dear::Tell(s) => (s, false),
+            Dear::Pause(s) => (s, true),
+        };
+        let facts = format!("{} rebalances have cost about ${spent:.2} in BTB, the position is worth about ${value:.2}, and the next move costs ${next:.2}", j.rebalances);
+        if pause {
+            let note = format!("Paused to save your BTB: {facts}. Resume it if you still want it managed.");
+            sqlx::query("UPDATE al_jobs SET active = false, status = 'paused', note = $2, cost_said = 2, retry_next = false, dirty = true, updated_at = $3 WHERE id = $1 AND active").bind(&j.id).bind(note).bind(now_ms()).execute(self.db).await.map_err(se)?;
+            self.tell(j, "Auto-rebalance paused: it costs more than it is worth", &format!("{} #{}: {facts}. It was not moved. Resume it in Portfolio if you still want it managed; it will not be paused for this again.", j.label, j.token_id)).await?;
+        } else {
+            sqlx::query("UPDATE al_jobs SET cost_said = 1 WHERE id = $1").bind(&j.id).execute(self.db).await.map_err(se)?;
+            self.tell(j, "Auto-rebalance costs passed the position's value", &format!("{} #{}: {facts}. A wider range or a longer check interval costs less.", j.label, j.token_id)).await?;
+        }
+        Ok(pause)
     }
 
     async fn set_gauge(&self, j: &mut Job, gauge: Option<String>) -> Result<(), String> {
@@ -874,6 +925,22 @@ pub(super) async fn record(db: &PgPool, id: i64, receipt: &Value) -> Result<bool
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn costs_are_weighed_against_the_position() {
+        // Position 31415 on Robinhood Chain, 2026-12-24: 597 moves for 9,955,613 BTB, worth about $2.
+        let (spent, next) = (9_955_613.0 * plan::BTB_USD, plan::action_btb(4663) as f64 * plan::BTB_USD);
+        assert!((spent - 298.67).abs() < 0.01 && (next - 0.5).abs() < 0.01);
+        assert_eq!(dear(spent, next, 2.0, 0), Dear::Pause(spent));
+        assert_eq!(dear(spent, next, 2.0, 1), Dear::Pause(spent));
+        // Its owner resumed it: never again.
+        assert_eq!(dear(spent, next, 2.0, 2), Dear::Fine);
+        // Costs passed the value, but a move is a small part of it: told once.
+        assert_eq!(dear(30.0, 0.5, 25.0, 0), Dear::Tell(30.0));
+        assert_eq!(dear(30.0, 0.5, 25.0, 1), Dear::Fine);
+        // New and small: nothing was wasted yet.
+        assert_eq!(dear(0.5, 0.5, 4.0, 0), Dear::Fine);
+    }
 
     /// Against the chains, read only: every active position in Convex is read, and the exact transaction that would move
     /// it is dry run as the agent. Nothing is signed. AUTOLP_JOBS=<file of Convex rows> cargo test real_positions -- --ignored --nocapture

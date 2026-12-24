@@ -152,6 +152,28 @@ fn position_apy(p: &Value) -> Option<f64> {
     None
 }
 
+/// What each part of the wallet read could not reach, in words. An empty list is the only thing that means "all read".
+fn gaps(portfolio: &Value, tokens: &Value, positions: &Value) -> [Vec<String>; 3] {
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let words = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| list(v).iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "));
+    [
+        list(&portfolio["coverage"]["chainsFailed"]).iter().map(|c| format!("{} protocols ({})", c["chain"].as_str().unwrap_or("A chain's"), words(&c["notRead"]))).collect(),
+        list(&tokens["chainsRead"]).iter().filter(|c| !c["partial"].is_null()).map(|c| format!("{} wallet tokens ({})", c["chain"].as_str().unwrap_or("A chain's"), words(&c["partial"]))).collect(),
+        list(&positions["notRead"]).iter().filter_map(|x| x.as_str().map(String::from)).collect(),
+    ]
+}
+
+/// The attention part of the headline. "Nothing needs attention" is only said when everything was read.
+fn attention(danger: usize, warnings: usize, not_read: &[String]) -> String {
+    let s = |n: usize| if n == 1 { "" } else { "s" };
+    let mut out = if danger > 0 { format!("{danger} urgent warning{}. ", s(danger)) } else if warnings > 0 { format!("{warnings} thing{} to look at. ", s(warnings)) } else if not_read.is_empty() { "Nothing needs attention. ".into() } else { String::new() };
+    if !not_read.is_empty() {
+        let more = not_read.len().saturating_sub(3);
+        out.push_str(&format!("Not everything could be read, so this may be incomplete: {}{}. ", not_read[..not_read.len().min(3)].join("; "), if more > 0 { format!(" and {more} more") } else { String::new() }));
+    }
+    out
+}
+
 pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?.trim().to_string();
     if crate::solana::is_address(&wallet) {
@@ -165,7 +187,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     pa.insert("wallet".into(), json!(wallet));
     let (portfolio, tokens, positions) = futures::join!(
         crate::portfolio::wallet_portfolio(&pa, ctx),
-        async { Ok::<Value, String>(crate::tokens::wallet_tokens(ctx.http, &wallet, None, None, 0.5, false).await) },
+        async { Ok::<Value, String>(crate::tokens::wallet_tokens(ctx.http, &wallet, None, None, 0.5).await) },
         async { let mut m = Map::new(); m.insert("address".into(), json!(wallet)); crate::positions::wallet_positions(&m, ctx).await.map_err(|e| e.0) },
     );
     let mut sources = Map::new();
@@ -181,6 +203,16 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         Ok(p) => { sources.insert("liquidityPools".into(), json!("ok")); p }
         Err(e) => { sources.insert("liquidityPools".into(), json!(format!("failed: {e}"))); json!({}) }
     };
+    let mut not_read: Vec<String> = Vec::new();
+    // Pools first: the headline names only the first three.
+    for ((key, name), missing) in [("protocols", "protocols"), ("walletTokens", "wallet tokens"), ("liquidityPools", "liquidity pools")].into_iter().zip(gaps(&portfolio, &tokens, &positions)).rev() {
+        if sources[key] != "ok" {
+            not_read.push(name.into());
+        } else if !missing.is_empty() {
+            sources.insert(key.into(), json!(format!("partial, not read: {}", missing.join("; "))));
+            not_read.extend(missing);
+        }
+    }
 
     // ---- what is where ----
     let protocols_usd = f(&portfolio["totalUsd"]);
@@ -242,6 +274,14 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
                 "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "tokenId": p["tokenId"], "valueUsd": p["valueUsd"],
                 "message": format!("{} on {} ({}) is out of range: {} earning no fees.{}", p["pair"].as_str().unwrap_or(""), p["dex"].as_str().unwrap_or(""), p["chain"].as_str().unwrap_or(""), money(f(&p["valueUsd"])), if auto { " Auto-management will move it." } else { " Move the range, or turn on auto-management (auto_manage_setup)." }),
                 "autoManaged": auto, "manageLink": manage,
+            }));
+        } else if p["price"]["marketInRange"] == false && f(&p["valueUsd"]) >= 1.0 {
+            warnings.push(json!({
+                "severity": "info",
+                "type": "lp_off_market",
+                "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "tokenId": p["tokenId"], "valueUsd": p["valueUsd"],
+                "message": format!("{} on {} ({}), {}: {}", p["pair"].as_str().unwrap_or(""), p["dex"].as_str().unwrap_or(""), p["chain"].as_str().unwrap_or(""), money(f(&p["valueUsd"])), p["price"]["note"].as_str().unwrap_or("")),
+                "manageLink": manage,
             }));
         }
     }
@@ -316,7 +356,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         money(net), money(protocols_usd - debt), money(lp_usd), money(wallet_usd),
         if debt > 0.0 { format!(", after {} borrowed", money(debt)) } else { String::new() },
         if fees + rewards >= 1.0 { format!("{} to collect ({} in LP fees, {} in staking rewards). ", money(fees + rewards), money(fees), money(rewards)) } else { String::new() },
-        if danger > 0 { format!("{danger} urgent warning{}. ", if danger == 1 { "" } else { "s" }) } else if !warnings.is_empty() { format!("{} thing{} to look at. ", warnings.len(), if warnings.len() == 1 { "" } else { "s" }) } else { "Nothing needs attention. ".into() },
+        attention(danger, warnings.len(), &not_read),
         if extra >= 1.0 { format!("Moving idle or low-earning stablecoins could add about {} a year.", money(extra)) } else { String::new() },
     );
 
@@ -436,6 +476,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         },
         "swappable": tokens["tokens"].as_array().map(|a| a.iter().take(120).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "decimals": t["decimals"], "balance": t["balance"], "priceUsd": t["priceUsd"], "usd": t["usd"] })).collect::<Vec<_>>()).unwrap_or_default(),
         "sources": sources,
+        "notRead": not_read,
         "howToAct": "Each opportunity's act list is the build calls to make, in order; each returns a signLink for the person. Nothing here signs or sends. Not financial advice.",
     }))
 }
@@ -516,4 +557,31 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
         "sources": { "solana": "ok" },
         "howToAct": "On Solana BTB builds swaps (build_swap), Orca and Raydium deposits (build_add_liquidity), Pump launches and fee claims. Not financial advice.",
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gap_in_any_source_reaches_the_overview() {
+        let [p, t, l] = gaps(
+            &json!({ "coverage": { "chainsFailed": [{ "chain": "Base", "notRead": ["Aave V3", "vaults"] }] } }),
+            &json!({ "chainsRead": [{ "chain": "ethereum" }, { "chain": "polygon", "partial": "chain timed out" }] }),
+            &json!({ "notRead": ["Ethereum Uniswap V4"] }),
+        );
+        assert_eq!(p, ["Base protocols (Aave V3, vaults)"]);
+        assert_eq!(t, ["polygon wallet tokens (chain timed out)"]);
+        assert_eq!(l, ["Ethereum Uniswap V4"]);
+        assert!(gaps(&json!({}), &json!({ "chainsRead": [{ "chain": "base" }] }), &json!({ "notRead": [] })).iter().all(|g| g.is_empty()));
+    }
+
+    #[test]
+    fn nothing_needs_attention_is_only_said_when_all_was_read() {
+        assert_eq!(attention(0, 0, &[]), "Nothing needs attention. ");
+        let s = attention(0, 0, &["Ethereum Uniswap V4".into()]);
+        assert!(!s.contains("Nothing needs attention") && s.contains("Ethereum Uniswap V4"));
+        let s = attention(1, 2, &["a".into(), "b".into(), "c".into(), "d".into()]);
+        assert!(s.starts_with("1 urgent warning. ") && s.contains("a; b; c and 1 more"));
+    }
 }

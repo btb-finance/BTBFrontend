@@ -45,6 +45,8 @@ fn build_definitions() -> Vec<Value> {
         let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
         more.extend(crate::autotools::definitions(&read, &w));
         more.extend(crate::sellmany::definitions(&read, &w));
+        more.extend(crate::send::definitions(&w));
+        more.extend(crate::bundle::definitions(&w));
         more.extend(crate::positions::manage::definitions(&read, &w));
         more.extend(crate::aero::manage::definitions(&read, &w));
     }
@@ -146,7 +148,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_tokens",
         "title": "Wallet token balances",
-        "description": "The tokens a wallet holds, read from chain now, with USD values: an EVM wallet on every chain BTB reads (about 40) or one chain, or a Solana wallet. Chains the wallet never used (no transactions, no gas coin) are skipped in a fraction of a second. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
+        "description": "The tokens a wallet holds, read from chain now, with USD values: an EVM wallet on every chain BTB reads (about 40) or one chain, or a Solana wallet. Chains where it only received tokens are read too. Pass search (symbol, name or address) for one token. For one token on one chain, token_balance is faster. Public data, read-only.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "description": "0x address, ENS name (vitalik.eth) or Solana address." },
             "chain": { "type": "string", "description": "Only this chain (any chain BTB reads, e.g. base, arbitrum, linea)." },
@@ -492,6 +494,11 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
 }
 
 pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let r = run_legacy(name, args, ctx).await?;
+    Ok(if name.starts_with("build_") { crate::outcome::finish(name, r, ctx).await } else { r })
+}
+
+async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let mut fixed = normalize(name, args);
     // A name like vitalik.eth in place of a wallet or address: resolved through ENS first, for every tool but
     // resolve_name itself (which reads names both ways).
@@ -790,11 +797,11 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
             let search = opt_str(args, "search")?;
             // Internal: the quick first read of a new wallet (main chains only), from the wallet cache.
             if args.get("_mainChains").and_then(|v| v.as_bool()) == Some(true) {
-                let mut v = crate::tokens::wallet_tokens_on(ctx.http, &w, crate::tokens::MAIN_CHAINS.to_vec(), None, 0.01, false).await;
+                let mut v = crate::tokens::wallet_tokens_on(ctx.http, &w, crate::tokens::MAIN_CHAINS.to_vec(), None, 0.01).await;
                 v["note"] = json!("Balances on the main chains (Ethereum, Base, Arbitrum, Optimism, BNB Chain, Polygon, Robinhood Chain, Unichain), read first so the answer is quick.");
                 return Ok(v);
             }
-            Ok(crate::tokens::wallet_tokens(ctx.http, &w, chain, search.as_deref(), opt_num(args, "minUsd")?.unwrap_or(0.0), false).await)
+            Ok(crate::tokens::wallet_tokens(ctx.http, &w, chain, search.as_deref(), opt_num(args, "minUsd")?.unwrap_or(0.0)).await)
         }
         "build_btb" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
@@ -813,6 +820,8 @@ pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -
             Ok(crate::launchpads::build_launch_claim(ctx.http, &w).await)
         }
         "build_swap" => crate::builders::build_swap(args, ctx).await,
+        "build_send" => crate::send::build(args, ctx).await,
+        "build_bundle" => crate::bundle::build(args, ctx).await,
         "build_sell_many" => crate::sellmany::build(args, ctx).await,
         "sell_many_status" => crate::sellmany::status(args, ctx).await,
         "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,

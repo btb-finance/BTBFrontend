@@ -11,6 +11,7 @@ mod activity;
 mod aero;
 mod alerts;
 mod lastrun;
+mod mcpmodern;
 mod feedgen;
 mod mcpdata;
 mod watchdog;
@@ -40,6 +41,10 @@ pub fn soldex_key(a: &serde_json::Map<String, serde_json::Value>) -> Option<Stri
 }
 mod portfolio;
 mod btb;
+mod arcvaults;
+mod bundle;
+mod outcome;
+mod send;
 mod btbpairs;
 mod keys;
 mod rpcpool;
@@ -81,6 +86,7 @@ mod signlink;
 mod sim;
 mod stats;
 mod bigjson;
+mod v4owners;
 mod walletcache;
 mod walletcheck;
 mod retention;
@@ -337,6 +343,9 @@ async fn run() {
     walletcache::keep_warm(app.clone());
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
+    signlink::init(&app.index.db).await;
+    arcvaults::start(app.http.clone());
+    v4owners::start(app.http.clone());
     retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
@@ -430,6 +439,7 @@ async fn run() {
         .route("/api/v1/auth/logout", axum::routing::post(accounts::http_logout))
         .route("/api/v1/account", get(accounts::http_account))
         .route("/api/v1/account/key", axum::routing::post(accounts::http_new_key))
+        .route("/api/v1/account/heard", axum::routing::post(accounts::http_heard))
         .route("/api/v1/account/key/{id}", axum::routing::delete(accounts::http_revoke_key))
         .route("/api/v1/account/topup", axum::routing::post(accounts::http_topup))
         .route("/api/v1/pricing", get(|State(app): State<App>| async move { json_response(StatusCode::OK, &x402::pricing_json(&app.http).await) }))
@@ -447,6 +457,7 @@ async fn run() {
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
         .route("/api/v1/safe/propose", post(safe::http_propose))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
+        .route("/api/v1/sign/rest/{token}", get(sign_rest))
         .route("/manifest.json", get(|| async { (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], json!({ "name": "BTB Finance", "description": "Sign BTB transactions from your Safe: swaps, deposits, loans and more, prepared by your AI and checked before you sign.", "iconPath": "logo.png" }).to_string()) }))
         .route("/api/v1/sign-status/{id}", get(sign_read))
         .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
@@ -1578,7 +1589,13 @@ async fn serve_stdio(app: App) {
                 }
                 (!replies.is_empty()).then_some(Value::Array(replies))
             }
-            Ok(m) => handle_rpc(&app, m).await,
+            Ok(m) => {
+                let mut era = mcpmodern::Era::of(&HeaderMap::new(), &m);
+                match era.refuse() {
+                    Some(r) => Some(r),
+                    None => handle_rpc(&app, m).await.map(|r| era.complete(r, &mcp_server_info())),
+                }
+            }
         };
         if let Some(r) = reply {
             let mut bytes = serde_json::to_vec(&r).expect("json");
@@ -1602,12 +1619,7 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
             "serverInfo": mcp_server_info(),
             "instructions": INSTRUCTIONS,
         })),
-        "server/discover" => rpc_result(&id, json!({
-            "supportedProtocolVersions": MCP_VERSIONS,
-            "capabilities": mcp_capabilities(),
-            "serverInfo": mcp_server_info(),
-            "instructions": INSTRUCTIONS,
-        })),
+        "server/discover" => rpc_result(&id, mcpmodern::discover(mcp_capabilities(), INSTRUCTIONS)),
         "ping" => rpc_result(&id, json!({})),
         "tools/list" => {
             rpc_result(&id, json!({ "tools": tools::definitions() }))
@@ -1673,6 +1685,11 @@ async fn counted_rpc(app: &App, msg: Value, client: &str, meta: &ReqMeta) -> Opt
         }
         Some("initialize") => {
             stats::connected(msg["params"]["clientInfo"]["name"].as_str().unwrap_or(""));
+            handle_rpc(app, msg).await
+        }
+        // Clients of the 2026-07-28 version never send initialize: this is how they connect.
+        Some("server/discover") => {
+            stats::connected(msg["params"]["_meta"]["io.modelcontextprotocol/clientInfo"]["name"].as_str().unwrap_or(""));
             handle_rpc(app, msg).await
         }
         _ => handle_rpc(app, msg).await,
@@ -1745,10 +1762,11 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match paid_rpc(&app, m, client, &caller, &meta).await {
-            Some(r) => json_response(StatusCode::OK, &r),
-            None => StatusCode::ACCEPTED.into_response(),
-        },
+        m => {
+            let mut era = mcpmodern::Era::of(&h, &m);
+            let reply = match era.refuse() { Some(r) => Some(r), None => paid_rpc(&app, m, client, &caller, &meta).await };
+            era.respond(reply, &mcp_server_info())
+        }
     }
 }
 
@@ -1783,13 +1801,14 @@ async fn sign_report(State(app): State<App>, h: HeaderMap, body: Bytes) -> Respo
     let hash = v["hash"].as_str().unwrap_or("");
     let step = v["step"].as_u64().unwrap_or(0) as u32;
     let is_safe = v["safe"] == true;
+    let is_batch = v["batch"] == true;
     let hex = |s: &str, n: usize| s.len() == n + 2 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit());
     // EVM hashes are 0x + 64 hex; Solana signatures are base58 of 64 bytes (kept as they are: base58 is case sensitive).
     let solana_sig = bs58::decode(hash).into_vec().map(|b| b.len() == 64).unwrap_or(false);
-    if !(16..=64).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_hexdigit()) || !(hex(hash, 64) || solana_sig) || !(if is_safe { 0..=10 } else { 1..=10 }).contains(&step) {
-        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {id, step (1-10), hash (0x + 64 hex, or a Solana signature)}.");
+    if !(16..=64).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_hexdigit()) || !(hex(hash, 64) || solana_sig) || !(if is_safe { 0..=60 } else { 1..=60 }).contains(&step) {
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {id, step (1-60), hash (0x + 64 hex, or a Solana signature)}.");
     }
-    let hash = if solana_sig { hash.to_string() } else if is_safe { format!("safe:{}", hash.to_lowercase()) } else { hash.to_lowercase() };
+    let hash = if solana_sig { hash.to_string() } else if is_safe { format!("safe:{}", hash.to_lowercase()) } else if is_batch { format!("batch:{}", hash.to_lowercase()) } else { hash.to_lowercase() };
     let now = chrono::Utc::now().timestamp();
     if let Ok(mut m) = app.signed.lock() {
         m.retain(|_, steps| steps.iter().any(|s| now - s.2 < 86_400));
@@ -1801,7 +1820,14 @@ async fn sign_report(State(app): State<App>, h: HeaderMap, body: Bytes) -> Respo
         steps.push((step, hash.clone(), now));
         steps.sort_by_key(|s| s.0);
     }
-    if !solana_sig && !is_safe {
+    // With the plan as well, which outlives a restart: a bundle must never do a finished step twice.
+    signlink::change(id, |p| {
+        let mut l = p["reports"].as_array().cloned().unwrap_or_default();
+        l.retain(|r| r["step"].as_u64() != Some(step as u64));
+        l.push(json!({ "step": step, "hash": hash }));
+        p["reports"] = json!(l);
+    });
+    if !solana_sig && !is_safe && !is_batch {
         rewards::reported(&app.http, id, &hash);
     }
     json_response(StatusCode::ACCEPTED, &json!({ "ok": true }))
@@ -2049,10 +2075,11 @@ async fn mcp_group(State(app): State<App>, Path(group): Path<String>, h: HeaderM
             }
             if out.is_empty() { StatusCode::ACCEPTED.into_response() } else { json_response(StatusCode::OK, &Value::Array(out)) }
         }
-        m => match mcp_group_one(&app, spec, m, client, &caller, &meta).await {
-            Some(r) => json_response(StatusCode::OK, &r),
-            None => StatusCode::ACCEPTED.into_response(),
-        },
+        m => {
+            let mut era = mcpmodern::Era::of(&h, &m);
+            let reply = match era.refuse() { Some(r) => Some(r), None => mcp_group_one(&app, spec, m, client, &caller, &meta).await };
+            era.respond(reply, &mcp_server_info())
+        }
     }
 }
 
@@ -2155,9 +2182,32 @@ async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, u
     a.insert("wallet".into(), plan["wallet"].clone());
     match run_tool_now(&app, "build_swap", &a).await {
         Ok(v) => {
+            // Less than the least that was shown: the person decides again, once.
+            let least = |x: &Value| x.as_str().and_then(|s| s.replace(',', "").parse::<f64>().ok());
+            let changed = match (least(&sw.get("minReceived").cloned().unwrap_or(Value::Null)), least(&v["quote"]["minReceived"])) {
+                (Some(was), Some(is)) if is < was * 0.999 => Some(format!("The price moved: you now get at least {is} {}, not {was}.", sw.get("symbolOut").and_then(|s| s.as_str()).unwrap_or(""))),
+                _ => None,
+            };
             let last = v["transactions"].as_array().and_then(|t| t.last()).cloned().unwrap_or(Value::Null);
-            json_response(StatusCode::OK, &json!({ "to": last["to"], "data": last["data"], "value": last["value"], "fresh": true, "quote": v["quote"] }))
+            json_response(StatusCode::OK, &json!({ "to": last["to"], "data": last["data"], "value": last["value"], "fresh": true, "quote": v["quote"], "changed": changed }))
         }
+        Err(tools::ToolError(e)) => rest_error(StatusCode::BAD_REQUEST, "rebuild_failed", &e),
+    }
+}
+
+/// GET /api/v1/sign/rest/{token}: what is left of a bundle's link, built again from the chain as it is now.
+async fn sign_rest(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -> Response {
+    if let Err(wait) = take_limited(&app, &format!("rest:{}", client_ip(&h)), 30) {
+        return rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Too many tries. Wait {wait}s."));
+    }
+    let status = match run_tool_now(&app, "sign_status", &Map::from_iter([("signLink".to_string(), json!(token))])).await {
+        Ok(s) => s,
+        Err(tools::ToolError(e)) => return rest_error(StatusCode::BAD_REQUEST, "invalid_link", &e),
+    };
+    let Some(snap) = snapshot_now(&app).await else { return rest_error(StatusCode::SERVICE_UNAVAILABLE, "starting", "BTB is starting. Try again in a moment.") };
+    let ctx = tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
+    match bundle::refresh(&token, &status, &ctx).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
         Err(tools::ToolError(e)) => rest_error(StatusCode::BAD_REQUEST, "rebuild_failed", &e),
     }
 }
@@ -2197,10 +2247,10 @@ mod feed_cache_tests {
 /// MCP protocol versions this server speaks, newest first.
 pub const MCP_VERSIONS: [&str; 4] = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"];
 
-/// The version to answer `initialize` with: the client's own when this server speaks it, else the latest this
-/// server knows (the client then decides whether it can go on), as the MCP spec asks.
+/// The version to answer `initialize` with: the client's own when this server speaks it, else the latest one that has a
+/// handshake (2026-07-28 has none, see mcpmodern.rs); the client then decides whether it can go on.
 pub fn mcp_version(asked: Option<&str>) -> &'static str {
-    asked.and_then(|v| MCP_VERSIONS.iter().find(|x| **x == v).copied()).unwrap_or("2025-11-25")
+    asked.and_then(|v| MCP_VERSIONS[1..].iter().find(|x| **x == v).copied()).unwrap_or("2025-11-25")
 }
 
 #[cfg(test)]

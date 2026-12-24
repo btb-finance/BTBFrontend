@@ -24,6 +24,9 @@ pub struct Alert {
     pub token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pool: Option<String>,
+    /// lp_out_of_range: only this position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threshold: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -134,6 +137,7 @@ pub fn create(a: &Map<String, Value>) -> Result<Value, ToolError> {
         chain,
         token,
         pool,
+        token_id: opt_str(a, "tokenId")?.map(|t| t.trim_start_matches('#').to_string()),
         threshold,
         webhook_url,
         created_at: chrono::Utc::now().timestamp(),
@@ -237,21 +241,22 @@ async fn check_one(app: &crate::App, snap: Option<&crate::snapshot::Snapshot>, a
             pa.insert("address".into(), json!(w));
             let ctx = Ctx { snap, http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed };
             let pos = crate::positions::wallet_positions(&pa, &ctx).await.ok()?;
-            let out: Vec<String> = pos["positions"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| p["inRange"].as_bool() == Some(false))
-                .map(|p| format!("{} ({})", p["pair"].as_str().unwrap_or("LP"), p["chain"].as_str().unwrap_or("")))
-                .collect();
-            if out.is_empty() {
-                None
-            } else {
-                Some(format!("{} LP position(s) out of range: {}", out.len(), out.join(", ")))
-            }
+            out_of_range(&pos, al.token_id.as_deref())
         }
         _ => None,
     }
+}
+
+/// The message for positions that earn no fees now, staked ones and those in the BTB smart wallet included.
+fn out_of_range(pos: &Value, only: Option<&str>) -> Option<String> {
+    let out: Vec<String> = pos["positions"].as_array().into_iter().flatten()
+        .filter(|p| p["inRange"] == false && only.is_none_or(|id| p["tokenId"].as_str() == Some(id)))
+        .map(|p| {
+            let far = p["price"]["toEnterPct"].as_f64().map(|x| format!(", the price must {} {}% to get back in", if x < 0.0 { "fall" } else { "rise" }, crate::pools::num_text((x.abs() * 100.0).round() / 100.0))).unwrap_or_default();
+            format!("{} #{} on {}{}{far}", p["pair"].as_str().unwrap_or("LP"), p["tokenId"].as_str().unwrap_or("?"), p["chain"].as_str().unwrap_or("?"), if p["staked"].is_object() || p["staked"] == true { " (staked, earns no rewards)" } else { "" })
+        })
+        .collect();
+    (!out.is_empty()).then(|| format!("{} LP position{} out of range: {}", out.len(), if out.len() == 1 { "" } else { "s" }, out.join("; ")))
 }
 
 /// Starts the background alert evaluator (checks every 5 minutes).
@@ -327,6 +332,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                     "chain": { "type": "string", "description": "Chain name or ID for price alerts (default base)." },
                     "token": { "type": "string", "description": "Token symbol or 0x address for price_above / price_below." },
                     "pool": { "type": "string", "description": "Pool key (e.g. base:0x...) for pool_apr_below / pool_apr_above." },
+                    "tokenId": { "type": "string", "description": "lp_out_of_range: only this position. Without it, any position of the wallet." },
                     "threshold": { "type": "number", "description": "Target USD price or APR %." },
                     "webhookUrl": { "type": "string", "description": "Optional https:// webhook URL to notify when triggered." }
                 },
@@ -363,6 +369,17 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_staked_position_out_of_range_is_told() {
+        let pos = serde_json::json!({ "positions": [
+            { "pair": "WETH-AERO", "tokenId": "7", "chain": "Base", "inRange": false, "staked": { "in": "Aero" }, "price": { "toEnterPct": -3.412 } },
+            { "pair": "WETH-USDC", "tokenId": "8", "chain": "Base", "inRange": true },
+            { "pair": "A-B", "tokenId": "9", "chain": "Base", "inRange": null }] });
+        let m = super::out_of_range(&pos, None).unwrap();
+        assert!(m.starts_with("1 LP position out") && m.contains("#7") && m.contains("staked") && m.contains("fall 3.41%"), "{m}");
+        assert!(super::out_of_range(&pos, Some("8")).is_none() && super::out_of_range(&pos, Some("7")).is_some());
+    }
+
     #[test]
     fn one_caller_cannot_fill_the_list() {
         let made = (0..100).filter(|_| super::take_one("test-caller", i64::MAX)).count();

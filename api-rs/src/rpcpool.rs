@@ -147,7 +147,112 @@ async fn try_one(http: &reqwest::Client, chain: i64, url: &'static str, body: &V
 
 /// One JSON-RPC request (or a batch) to the chain with hedged racing on the top 2 nodes and fallback to node 3.
 /// If node 0 does not answer within 450ms, node 1 is fired in parallel and the first valid answer wins.
+///
+/// Inside `after`, reads of that chain see the state its steps leave: a bundle builds each action on the one before.
 pub async fn post(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
+    match AHEAD.try_with(Clone::clone) {
+        Ok(a) if a.chain == chain => match body {
+            Value::Array(l) => Ok(Value::Array(futures::future::try_join_all(l.iter().map(|b| post_after(http, &a, b, timeout))).await?)),
+            one => post_after(http, &a, one, timeout).await,
+        },
+        _ => send(http, chain, body, timeout).await,
+    }
+}
+
+/// Steps not on chain yet, whose effects reads must see.
+pub struct Ahead {
+    pub chain: i64,
+    /// eth_simulateV1 calls: from, to, data, value.
+    pub calls: Vec<Value>,
+    /// The block all of it is read at. One block, or a number such as the next position's id would differ between reads.
+    pub at: String,
+}
+tokio::task_local! { static AHEAD: std::sync::Arc<Ahead>; }
+
+/// Runs `f` with every read of `ahead.chain` answered as if its calls had just confirmed.
+pub async fn after<F: Future>(ahead: std::sync::Arc<Ahead>, f: F) -> F::Output {
+    AHEAD.scope(ahead, f).await
+}
+
+/// Whether this task runs inside `after`: what it reads is not the real chain and must not be remembered.
+pub fn is_after() -> bool {
+    AHEAD.try_with(|_| ()).is_ok()
+}
+
+/// The request that asks the same thing on top of the steps, or None for one they cannot change (receipts, gas price).
+fn on_top(a: &Ahead, body: &Value) -> Option<Value> {
+    let p = &body["params"];
+    let sim = |calls: Vec<Value>, over: &Value| {
+        let mut block = serde_json::json!({ "calls": a.calls.iter().cloned().chain(calls).collect::<Vec<_>>() });
+        if over.is_object() {
+            block["stateOverrides"] = over.clone();
+        }
+        serde_json::json!({ "jsonrpc": "2.0", "id": body["id"], "method": "eth_simulateV1", "params": [{ "blockStateCalls": [block], "validation": false }, a.at] })
+    };
+    let now = |i: usize| p[i].is_null() || p[i] == "latest" || p[i] == "pending";
+    match body["method"].as_str()? {
+        "eth_call" if now(1) => Some(sim(vec![p[0].clone()], &p[2])),
+        // Multicall3 getEthBalance(address)
+        "eth_getBalance" if now(1) => Some(sim(vec![serde_json::json!({ "to": "0xca11bde05977b3631167028862be2a173976ca11", "data": format!("0x4d2301cc{:0>64}", p[0].as_str()?.trim_start_matches("0x").to_lowercase()) })], &Value::Null)),
+        "eth_simulateV1" => {
+            let mut b = body.clone();
+            let list = b["params"][0]["blockStateCalls"][0]["calls"].as_array_mut()?;
+            list.splice(0..0, a.calls.iter().cloned());
+            b["params"][1] = serde_json::json!(a.at);
+            Some(b)
+        }
+        _ => None,
+    }
+}
+
+/// The simulated answer in the shape the original request expects.
+fn as_asked(a: &Ahead, body: &Value, mut v: Value) -> Result<Value, String> {
+    let n = a.calls.len();
+    let Some(calls) = v.pointer_mut("/result/0/calls").and_then(Value::as_array_mut).filter(|c| c.len() > n) else {
+        return Err(v.pointer("/error/message").and_then(Value::as_str).unwrap_or("this node cannot dry run steps in sequence").to_string());
+    };
+    if calls[..n].iter().any(|c| c["status"] != "0x1") {
+        return Err("an earlier step no longer passes".into());
+    }
+    if body["method"] == "eth_simulateV1" {
+        calls.drain(..n);
+        return Ok(v);
+    }
+    let c = &calls[n];
+    Ok(if c["status"] == "0x1" {
+        serde_json::json!({ "jsonrpc": "2.0", "id": body["id"], "result": c["returnData"] })
+    } else {
+        serde_json::json!({ "jsonrpc": "2.0", "id": body["id"], "error": { "code": 3, "message": c["error"]["message"].as_str().unwrap_or("execution reverted"), "data": c["error"]["data"].as_str().or(c["returnData"].as_str()).unwrap_or("0x") } })
+    })
+}
+
+/// The same request at the block of the bundle, while no step comes before it.
+fn at_block(a: &Ahead, body: &Value) -> Value {
+    let mut b = body.clone();
+    if matches!(body["method"].as_str(), Some("eth_call" | "eth_getBalance" | "eth_simulateV1")) && matches!(body["params"][1].as_str(), Some("latest" | "pending")) {
+        b["params"][1] = serde_json::json!(a.at);
+    }
+    b
+}
+
+async fn post_after(http: &reqwest::Client, a: &Ahead, body: &Value, timeout: Duration) -> Result<Value, String> {
+    if a.calls.is_empty() {
+        return send(http, a.chain, &at_block(a, body), timeout).await;
+    }
+    let Some(ask) = on_top(a, body) else { return send(http, a.chain, body, timeout).await };
+    let mut last = String::new();
+    // Not every node offers eth_simulateV1: the pool may pick another one next time.
+    for wait in [0u64, 200, 600] {
+        tokio::time::sleep(Duration::from_millis(wait)).await;
+        match send(http, a.chain, &ask, timeout).await.and_then(|v| as_asked(a, body, v)) {
+            Ok(v) => return Ok(v),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+async fn send(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
     let nodes: Vec<&'static str> = order(chain).into_iter().take(3).collect();
     if nodes.is_empty() {
         return Err("no RPC for this chain".into());
@@ -410,5 +515,45 @@ mod tests {
             if super::post(&http, 1, &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] }), std::time::Duration::from_secs(8)).await.is_ok() { ok += 1; }
         }
         println!("30 calls: {ok} ok in {:?}", t.elapsed());
+    }
+}
+
+#[cfg(test)]
+mod after_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn ahead() -> Ahead {
+        Ahead { chain: 8453, calls: vec![json!({ "to": "0xa" }), json!({ "to": "0xb" })], at: "0x64".into() }
+    }
+
+    #[test]
+    fn reads_go_on_top_of_the_steps() {
+        let a = ahead();
+        let r = on_top(&a, &json!({ "id": 4, "method": "eth_call", "params": [{ "to": "0xc" }, "latest"] })).unwrap();
+        let calls = r["params"][0]["blockStateCalls"][0]["calls"].as_array().unwrap();
+        assert_eq!((calls.len(), &calls[2]["to"], &r["id"], &r["params"][1]), (3, &json!("0xc"), &json!(4), &json!("0x64")));
+        let r = on_top(&a, &json!({ "method": "eth_getBalance", "params": ["0xAb", "latest"] })).unwrap();
+        assert!(r["params"][0]["blockStateCalls"][0]["calls"][2]["data"].as_str().unwrap().ends_with("00ab"));
+        let r = on_top(&a, &json!({ "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": [{ "to": "0xd" }] }] }, "latest"] })).unwrap();
+        assert_eq!((&r["params"][0]["blockStateCalls"][0]["calls"][2]["to"], &r["params"][1]), (&json!("0xd"), &json!("0x64")));
+        // History and receipts are the real chain's.
+        assert!(on_top(&a, &json!({ "method": "eth_call", "params": [{}, "0x10"] })).is_none());
+        assert!(on_top(&a, &json!({ "method": "eth_getTransactionReceipt", "params": ["0x1"] })).is_none());
+    }
+
+    #[test]
+    fn answers_come_back_in_the_asked_shape() {
+        let a = ahead();
+        let ok = json!({ "status": "0x1", "returnData": "0x" });
+        let run = |last: Value| json!({ "result": [{ "calls": [ok, ok, last] }] });
+        let call = json!({ "id": 1, "method": "eth_call" });
+        assert_eq!(as_asked(&a, &call, run(json!({ "status": "0x1", "returnData": "0x07" }))).unwrap()["result"], "0x07");
+        let r = as_asked(&a, &call, run(json!({ "status": "0x0", "error": { "message": "execution reverted", "data": "0x08c3" } }))).unwrap();
+        assert_eq!(r["error"]["data"], "0x08c3");
+        let r = as_asked(&a, &json!({ "method": "eth_simulateV1" }), run(json!({ "status": "0x1", "gasUsed": "0x5" }))).unwrap();
+        assert_eq!(r["result"][0]["calls"].as_array().unwrap().len(), 1);
+        assert!(as_asked(&a, &call, json!({ "error": { "message": "method not found" } })).is_err());
+        assert!(as_asked(&a, &call, json!({ "result": [{ "calls": [ok, { "status": "0x0" }, ok] }] })).is_err());
     }
 }
