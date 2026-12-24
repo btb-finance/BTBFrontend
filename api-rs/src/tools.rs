@@ -434,7 +434,8 @@ fn by_desc(a: f64, b: f64) -> std::cmp::Ordering {
 pub fn normalize(name: &str, args: &Map<String, Value>) -> Map<String, Value> {
     static PROPS: std::sync::OnceLock<std::collections::HashMap<String, Map<String, Value>>> = std::sync::OnceLock::new();
     let props = PROPS.get_or_init(|| {
-        definitions().iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), d["inputSchema"]["properties"].as_object()?.clone()))).collect()
+        // The single tools, not the grouped list: `name` here is always a single tool's name.
+        legacy_definitions().iter().filter_map(|d| Some((d["name"].as_str()?.to_string(), d["inputSchema"]["properties"].as_object()?.clone()))).collect()
     });
     let Some(p) = props.get(name) else { return args.clone() };
     let mut a = args.clone();
@@ -447,6 +448,10 @@ pub fn normalize(name: &str, args: &Map<String, Value>) -> Map<String, Value> {
         ("token", &["tokenAddress", "token_address", "symbol", "mint"]),
         ("hash", &["txHash", "tx_hash", "transactionHash", "signature"]),
         ("query", &["q", "search", "name"]),
+        ("pool", &["poolId", "pool_id", "poolKey", "id"]),
+        ("pools", &["ids", "poolIds", "keys"]),
+        ("amountUsd", &["depositUsd", "amount_usd"]),
+        ("protocol", &["name"]),
     ];
     for (canon, aliases) in ALIASES {
         if !p.contains_key(*canon) || a.get(*canon).is_some_and(|v| !v.is_null()) {

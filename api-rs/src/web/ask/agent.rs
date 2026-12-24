@@ -1,5 +1,5 @@
 //! The agent loop: ask a model, run the tools it calls, show charts and sign cards as they come, then answer.
-//! Up to 15 rounds (10 minute safety ceiling, 40s per-model failover timeout). Stops immediately if the user clicks Stop.
+//! Up to 10 rounds (3 minutes at most, 30s per-model failover timeout). Stops immediately if the user clicks Stop.
 
 use super::*;
 
@@ -9,17 +9,14 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
         return;
     };
     let started = std::time::Instant::now();
-    let left = || 600_i64 - started.elapsed().as_secs() as i64;
+    let left = || 180_i64 - started.elapsed().as_secs() as i64;
     let list = free_models(&app).await;
-    // The chosen model first, then up to 8 others as fallbacks.
-    let mut order: Vec<String> = Vec::new();
-    if list.iter().any(|m| m.id == wanted) {
-        order.push(wanted.clone());
-    }
-    order.extend(list.iter().map(|m| m.id.clone()).filter(|id| *id != wanted).take(8));
-    let tools = model_tools(&app, wallet.is_some()).await;
-    let offered: std::collections::HashSet<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
-    let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system_prompt(wallet.as_deref(), psx, order.first().map(|m| m.as_str()).unwrap_or("an AI model")) })];
+    let chosen: Vec<&skills::Skill> = if psx { Vec::new() } else { skills::pick(&message, &history) };
+    let recipes = chosen.iter().map(|s| skills::render(s, wallet.as_deref())).collect::<Vec<_>>().join("\n\n");
+    let mut with_psx = psx || chosen.iter().any(|s| s.name == "psx");
+    let mut tools = model_tools(&app, wallet.is_some(), with_psx).await;
+    let mut offered: std::collections::HashSet<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+    let mut messages: Vec<Value> = vec![json!({ "role": "system", "content": system_prompt(wallet.as_deref(), psx, super::config::AUTO_FREE, &recipes) })];
     messages.extend(history);
     messages.push(json!({ "role": "user", "content": message }));
 
@@ -33,43 +30,77 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     let mut reply = String::new();
     let mut used = String::new();
     let mut last_err = String::new();
-    let mut model_ix = 0usize;
-    'rounds: for round in 0..15 {
+    let mut tried: std::collections::HashSet<String> = Default::default();
+    let mut waited = 0;
+    // A whole page of HTML takes a model longer to write than an answer.
+    let longest = if chosen.iter().any(|s| s.name == "page") { 120 } else { 30 };
+    let mut asked: std::collections::HashSet<String> = Default::default();
+    let mut repeats = 0;
+    'rounds: for round in 0..10 {
         if tx.is_closed() {
             return;
         }
-        let final_round = round == 14 || (round > 0 && left() < 45);
+        // A small model can go round in circles: after enough calls, or two repeats, it gets no tools and has to answer.
+        let final_round = round == 9 || repeats >= 2 || asked.len() >= 14 || (round > 0 && left() < 45);
+        if final_round && round > 0 {
+            messages.push(json!({ "role": "user", "content": "Write the final answer to my question now, from the results above. Do not call a tool. If something is missing, say so." }));
+        }
         // Ask the current model; if it fails or returns an empty answer with no tool calls, move down the fallback list.
         let msg = loop {
-            let Some(model) = order.get(model_ix) else {
-                // The visitor gets a plain message; the real reason (a rejected key, a privacy setting, no credit) goes to the log.
+            let now = models::next(&list, &wanted, &tried);
+            if now.is_empty() || waited > 150 {
                 tracing::warn!("ask: every model failed, last error: {}", last_err.chars().take(400).collect::<String>());
-                let _ = tx.send(Ev::Fail(if last_err.starts_with("429") || last_err.contains("rate") { "The free models are busy right now. Try again in a minute.".into() } else { "The agent could not answer just now. Try again in a little while.".into() }));
+                let _ = tx.send(Ev::Fail(if waited > 150 || last_err.starts_with("429") || last_err.contains("rate") { "The free models are busy right now. Try again in a minute.".into() } else { "The agent could not answer just now. Try again in a little while.".into() }));
                 return;
-            };
+            }
             if left() < 10 {
                 break 'rounds;
             }
-            messages[0] = json!({ "role": "system", "content": system_prompt(wallet.as_deref(), psx, model) });
-            match chat_once(&app, &key, model, &messages, if final_round { None } else { Some(&tools) }, left().clamp(10, 40) as u64).await {
+            if let Some(wait) = models::place() {
+                // The card to sign is on the page already: the closing sentence is not worth a wait.
+                if !cards.is_empty() {
+                    break 'rounds;
+                }
+                if waited == 0 {
+                    let _ = tx.send(Ev::Thought("Many people are asking right now. Waiting for a free place…".into()));
+                }
+                let secs = wait.as_secs().clamp(1, 6);
+                waited += secs;
+                tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+                continue;
+            }
+            match chat_once(&app, &key, &now, &messages, if final_round { None } else { Some(&tools) }, left().clamp(10, if cards.is_empty() { longest } else { 15 }) as u64).await {
                 Ok(m) => {
                     let has_calls = m["tool_calls"].as_array().is_some_and(|a| !a.is_empty());
                     let has_text = m["content"].as_str().is_some_and(|s| !s.trim().is_empty());
+                    let who = m["_model"].as_str().unwrap_or("").to_string();
                     if !has_calls && !has_text {
-                        last_err = format!("{model}: empty response");
-                        model_ix += 1;
-                        let _ = tx.send(Ev::Thought("Switching to another model…".into()));
+                        last_err = format!("{who}: empty response");
+                        models::had_trouble(&who, "empty");
+                        // Whoever was named first is not asked again either, so this always ends.
+                        tried.insert(now[0].clone());
+                        tried.insert(who);
                         continue;
                     }
-                    used = m["_model"].as_str().map(String::from).unwrap_or_else(|| model.clone());
+                    used = who;
                     break m;
                 }
+                // The minute is used up: no model is at fault, the next place decides when to go on.
+                Err(e) if e.contains("free-models-per-min") => last_err = e,
+                Err(e) if e.contains("free-models-per-day") => {
+                    tracing::warn!("ask: {e}");
+                    let _ = tx.send(Ev::Fail("The free AI models have reached their limit for today. They start again at midnight UTC.".into()));
+                    return;
+                }
+                Err(_) if !cards.is_empty() => break 'rounds,
                 Err(e) => {
-                    last_err = e;
-                    model_ix += 1;
-                    if order.get(model_ix).is_some() {
-                        let _ = tx.send(Ev::Thought("Switching to another model…".into()));
+                    // No answer in time says something about the first one only, and nothing at all when the network was down.
+                    let silent = e.starts_with(models::NO_ANSWER);
+                    for m in now.iter().take(if silent { 1 } else { now.len() }) {
+                        models::had_trouble(m, &e);
+                        tried.insert(m.clone());
                     }
+                    last_err = e;
                 }
             }
         };
@@ -95,6 +126,16 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
             let name = c["function"]["name"].as_str().unwrap_or("").to_string();
             let args: Map<String, Value> = serde_json::from_str(c["function"]["arguments"].as_str().unwrap_or("{}")).ok().and_then(|v: Value| v.as_object().cloned()).unwrap_or_default();
             let id = c["id"].as_str().unwrap_or("").to_string();
+            if name == skills::NAME {
+                let which = args.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if which.trim() == "psx" && !with_psx {
+                    with_psx = true;
+                    tools = model_tools(&app, wallet.is_some(), true).await;
+                    offered = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
+                }
+                messages.push(json!({ "role": "tool", "tool_call_id": id, "content": skills::open(which, wallet.as_deref()) }));
+                continue;
+            }
             if name == charts::NAME {
                 let text = if charts.len() >= 3 {
                     "Already showed 3 charts. Continue with your text answer."
@@ -106,6 +147,11 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
                     "Chart skipped (needs title, headline, and at least 2 valid numeric items)."
                 };
                 messages.push(json!({ "role": "tool", "tool_call_id": id, "content": text }));
+                continue;
+            }
+            if !asked.insert(exec::same_call(&name, &args)) {
+                repeats += 1;
+                messages.push(json!({ "role": "tool", "tool_call_id": id, "content": "You already made exactly this call; its result is above. Do not repeat it: answer from it, or call with different arguments." }));
                 continue;
             }
             let label = labels::step_label_for(&name, &args);
@@ -167,6 +213,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     } else {
         reply
     };
+    let reply = if cards.is_empty() { reply } else { finish::without_sign_links(&reply) };
     // An approval card already carries the sign button, so the text gets none.
     let reply = finish::clean(&reply, wallet.is_some(), if cards.is_empty() { sign_link.as_deref() } else { None }, &charts);
     let total_ms: u64 = ran.iter().map(|r| r["ms"].as_u64().unwrap_or(0)).sum();
@@ -176,7 +223,7 @@ pub(super) async fn run(app: App, message: String, history: Vec<Value>, wallet: 
     let window = list.iter().find(|m| m.id == used).map(|m| m.ctx).filter(|c| *c > 0).unwrap_or(32_000) as f64;
     let context = json!({ "tokens": tokens, "window": window, "pct": ((tokens as f64 / window * 1000.0).round() / 10.0).min(100.0) });
     // When the chosen model was busy or failed and a backup answered, say which one was chosen so the line under the answer is honest.
-    let chosen = if wanted != super::config::AUTO_FREE && !used.is_empty() && used != wanted && !used.starts_with(wanted.trim_end_matches(":free")) { Value::String(wanted.clone()) } else { Value::Null };
-    let extra = json!({ "model": used, "chosen": chosen, "context": context, "charts": charts, "cards": cards, "thought": thought, "actions": actions, "ran": { "tools": ran, "ms": total_ms, "rows": total_rows, "wall": started.elapsed().as_millis() as u64 } });
+    let asked_for = if wanted != super::config::AUTO_FREE && !used.is_empty() && used != wanted && !used.starts_with(wanted.trim_end_matches(":free")) { Value::String(wanted.clone()) } else { Value::Null };
+    let extra = json!({ "model": used, "chosen": asked_for, "context": context, "charts": charts, "cards": cards, "thought": thought, "actions": actions, "ran": { "tools": ran, "ms": total_ms, "rows": total_rows, "wall": started.elapsed().as_millis() as u64 } });
     let _ = tx.send(Ev::Done { reply, steps, model: used, extra });
 }

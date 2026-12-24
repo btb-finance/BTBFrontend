@@ -87,6 +87,14 @@ fn token_risk_grade(symbol: &str, tvl_usd: f64, live: bool, pools: usize) -> Val
     })
 }
 
+fn risk_rank(level: &str) -> u8 {
+    match level.trim().to_lowercase().as_str() {
+        "low" => 0,
+        "medium" => 1,
+        _ => 2,
+    }
+}
+
 /// 1. `funding_basis_scan`: ranked funding rate and basis opportunities with gas, impact, bridge time, and token risk.
 pub async fn funding_basis_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let trade_usd = a.get("tradeSizeUsd").and_then(|v| v.as_f64()).unwrap_or(10_000.0).max(100.0);
@@ -96,6 +104,11 @@ pub async fn funding_basis_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result
     let mut fa = Map::new();
     fa.insert("minAprPct".into(), json!(min_apr));
     fa.insert("limit".into(), json!(limit));
+    for k in ["mode", "symbol", "minOpenInterestUsd", "maxPriceGapPct", "steadyOnly"] {
+        if let Some(v) = a.get(k) {
+            fa.insert(k.into(), v.clone());
+        }
+    }
     let arb = crate::funding::funding_arb(&fa)?;
     let gas_map = gas_by_chain(ctx.http).await;
     let base_gas = gas_map.get(&8453).copied().or_else(|| gas_map.get(&42161).copied()).unwrap_or(0.05);
@@ -142,6 +155,9 @@ pub async fn price_gap_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     let trade_usd = a.get("tradeSizeUsd").and_then(|v| v.as_f64()).unwrap_or(5_000.0).max(100.0);
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(30).clamp(1, 100) as usize;
     let sym_filter = opt_str(a, "symbol")?.map(|s| s.trim().to_uppercase());
+    let min_pool = num_arg(a, "minPoolTvlUsd").unwrap_or(0.0);
+    let min_net = num_arg(a, "minNetProfitUsd");
+    let max_risk = opt_str(a, "maxTokenRisk")?.map(|s| risk_rank(&s));
 
     let gas_map = gas_by_chain(ctx.http).await;
     let symbols = crate::prices::live_symbols();
@@ -193,6 +209,11 @@ pub async fn price_gap_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
         }));
     }
 
+    opps.retain(|o| {
+        min_net.is_none_or(|m| o["estNetProfitUsd"].as_f64().is_some_and(|n| n >= m))
+            && max_risk.is_none_or(|m| risk_rank(o["tokenRisk"]["level"].as_str().unwrap_or("high")) <= m)
+            && o["tokenRisk"]["poolTvlUsd"].as_f64().unwrap_or(0.0) >= min_pool
+    });
     opps.sort_by(|a, b| b["gapPct"].as_f64().unwrap_or(0.0).total_cmp(&a["gapPct"].as_f64().unwrap_or(0.0)));
     opps.truncate(limit);
 
@@ -202,7 +223,7 @@ pub async fn price_gap_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
         "minGapPct": min_gap_pct,
         "count": opps.len(),
         "opportunities": opps,
-        "note": "Prices come from live 10-second on-chain pool reads (prices.rs). Gaps above 50% are excluded to filter unrelated tokens sharing a symbol.",
+        "note": "Prices come from live 10-second on-chain pool reads (prices.rs). estNetProfitUsd subtracts gas and price impact, not the swap fees of the two pools or a bridge fee. Gaps above 50% are excluded to filter unrelated tokens sharing a symbol.",
     }))
 }
 
@@ -505,6 +526,11 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {
                 "tradeSizeUsd": { "type": "number", "minimum": 100, "description": "Reference trade size in USD for impact estimate. Default 10000." },
                 "minAprPct": { "type": "number", "description": "Minimum annualized spread APR %. Default 8." },
+                "mode": { "type": "string", "enum": ["all", "perp_vs_perp", "spot_vs_perp"], "description": "Arbitrage type. Default all." },
+                "symbol": { "type": "string", "description": "Only this coin (e.g. BTC)." },
+                "minOpenInterestUsd": { "type": "number", "minimum": 0, "description": "Leave out venues with less open interest than this." },
+                "maxPriceGapPct": { "type": "number", "minimum": 0, "description": "Leave out rows where the two prices are further apart than this %." },
+                "steadyOnly": { "type": "boolean", "description": "Only rates that kept their sign over recent samples." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Results to return. Default 30." }
             } },
             "annotations": read
@@ -516,6 +542,9 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {
                 "symbol": { "type": "string", "description": "Optional token symbol filter (e.g. WETH, WBTC, USDC)." },
                 "minGapPct": { "type": "number", "minimum": 0.05, "description": "Minimum price gap %. Default 0.25." },
+                "minNetProfitUsd": { "type": "number", "description": "Only gaps with at least this estimated profit after gas and price impact, for tradeSizeUsd." },
+                "maxTokenRisk": { "type": "string", "enum": ["low", "medium", "high"], "description": "Worst token risk to include. Default high (all)." },
+                "minPoolTvlUsd": { "type": "number", "minimum": 0, "description": "Smallest pool on either side. 200000 removes most gaps that cannot be traded." },
                 "tradeSizeUsd": { "type": "number", "minimum": 100, "description": "Reference trade size in USD. Default 5000." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Results to return. Default 30." }
             } },

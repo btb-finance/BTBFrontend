@@ -60,20 +60,20 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "token", action: "info", legacy: "token", summary: "Token details, contracts across chains and live market view", read_only: true, market_data: true, example: r#"{"query":"AERO"}"# },
     ActionSpec { group: "token", action: "find", legacy: "find_token", summary: "Resolve a token symbol or name to contract addresses", read_only: true, market_data: true, example: r#"{"query":"USDC","chain":"base"}"# },
     ActionSpec { group: "token", action: "quick_check", legacy: "quick_token_check", summary: "Fast token price, liquidity and basic risk check", read_only: true, market_data: true, example: r#"{"chain":"base","token":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}"# },
-    ActionSpec { group: "token", action: "safety", legacy: "token_safety", summary: "Honeypot, tax, proxy and contract safety check", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}"# },
+    ActionSpec { group: "token", action: "safety", legacy: "token_safety", summary: "Honeypot, tax, proxy and contract safety check", read_only: true, market_data: true, example: r#"{"chain":"base","token":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}"# },
     ActionSpec { group: "token", action: "scan", legacy: "token_scan", summary: "Full live token analytics scan: grade, pillars, ranks, 60d chart, hourly netflow, concentration, cohorts, top wallets, security and LP plan", read_only: true, market_data: true, example: r#"{"chain":"base","token":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}"# },
-    ActionSpec { group: "token", action: "holders", legacy: "token_holders", summary: "Top token holders and concentration metrics", read_only: true, market_data: true, example: r#"{"chain":"ethereum","address":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"}"# },
+    ActionSpec { group: "token", action: "holders", legacy: "token_holders", summary: "Top token holders and concentration metrics", read_only: true, market_data: true, example: r#"{"chain":"ethereum","token":"0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"}"# },
     ActionSpec { group: "token", action: "balance", legacy: "token_balance", summary: "Check one wallet's balance of a specific token", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","token":"USDC"}"# },
 
     // ---- pool ----
     ActionSpec { group: "pool", action: "search", legacy: "search_pools", summary: "Search pools by token, chain, DEX, TVL or risk grade", read_only: true, market_data: true, example: r#"{"query":"USDC","chain":"base"}"# },
     ActionSpec { group: "pool", action: "top", legacy: "top_pools", summary: "Top liquidity pools ranked by APR or TVL", read_only: true, market_data: true, example: r#"{"chain":"base","limit":10}"# },
-    ActionSpec { group: "pool", action: "details", legacy: "pool_details", summary: "Full details, APR breakdown and risk grade for one pool", read_only: true, market_data: true, example: r#"{"id":"..."}"# },
+    ActionSpec { group: "pool", action: "details", legacy: "pool_details", summary: "Full details, APR breakdown and risk grade for one pool", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
     ActionSpec { group: "pool", action: "price", legacy: "pool_price", summary: "Live on-chain spot price of a specific pool", read_only: true, market_data: true, example: r#"{"chain":"base","pool":"0x..."}"# },
-    ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"ids":["...","..."]}"# },
-    ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Best pools for a given token or token pair", read_only: true, market_data: true, example: r#"{"token":"ETH","chain":"base"}"# },
-    ActionSpec { group: "pool", action: "range_sim", legacy: "lp_range_sim", summary: "Simulate concentrated LP range widths, IL and fee APR", read_only: true, market_data: true, example: r#"{"pool":"...","depositUsd":1000}"# },
-    ActionSpec { group: "pool", action: "plan", legacy: "lp_plan", summary: "Plan a deposit into a liquidity pool with token amounts", read_only: true, market_data: true, example: r#"{"pool":"...","amountUsd":1000}"# },
+    ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372","base:0x..."]}"# },
+    ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Best pools for a given token or token pair", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
+    ActionSpec { group: "pool", action: "range_sim", legacy: "lp_range_sim", summary: "Simulate concentrated LP range widths, IL and fee APR", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372","amountUsd":1000}"# },
+    ActionSpec { group: "pool", action: "plan", legacy: "lp_plan", summary: "Plan a deposit into a liquidity pool with token amounts", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
     ActionSpec { group: "pool", action: "estimate_earnings", legacy: "estimate_lp_earnings", summary: "Estimate daily, monthly and yearly LP earnings", read_only: true, market_data: true, example: r#"{"pool":"...","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "dex_summary", legacy: "dex_summary", summary: "Aggregate TVL, volume and pool counts by DEX", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "pool", action: "smart_lps", legacy: "smart_lps", summary: "Pools eligible for automated BTB LP range management", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
@@ -106,7 +106,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "perps", action: "positions", legacy: "perp_positions", summary: "Open perpetual positions and margin for a wallet", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "perps", action: "history", legacy: "perp_history", summary: "Perpetual trade and funding history for a wallet", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "perps", action: "funding_rates", legacy: "funding_rates", summary: "Normalized 8h and simple APR funding rates across venues (list or matrix)", read_only: true, market_data: true, example: r#"{"view":"list","limit":20}"# },
-    ActionSpec { group: "perps", action: "funding_arb", legacy: "funding_arb", summary: "Ranked perp-vs-perp and spot-vs-perp funding arbitrage opportunities", read_only: true, market_data: true, example: r#"{"mode":"all","minAprPct":5}"# },
+    ActionSpec { group: "perps", action: "funding_arb", legacy: "funding_arb", summary: "Ranked perp-vs-perp and spot-vs-perp funding arbitrage opportunities", read_only: true, market_data: true, example: r#"{"mode":"perp_vs_perp","minAprPct":10,"minOpenInterestUsd":1000000,"maxPriceGapPct":1}"# },
     ActionSpec { group: "perps", action: "funding_basis", legacy: "funding_basis_scan", summary: "Funding and basis arbitrage scanner with gas, impact and risk fields", read_only: true, market_data: true, example: r#"{"tradeSizeUsd":10000}"# },
 
     // ---- stocks ----
@@ -117,7 +117,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "stocks", action: "venues", legacy: "stock_venues", summary: "Tokenized stock venue rankings, share and reporting coverage", read_only: true, market_data: true, example: r#"{}"# },
 
     // ---- scan ----
-    ActionSpec { group: "scan", action: "price_gap", legacy: "price_gap_scan", summary: "DEX-to-DEX and cross-chain live token price gaps", read_only: true, market_data: true, example: r#"{"minGapPct":0.25}"# },
+    ActionSpec { group: "scan", action: "price_gap", legacy: "price_gap_scan", summary: "DEX-to-DEX and cross-chain live token price gaps", read_only: true, market_data: true, example: r#"{"minGapPct":0.25,"maxTokenRisk":"medium"}"# },
     ActionSpec { group: "scan", action: "depeg", legacy: "depeg_watch", summary: "Stablecoin, LST and LRT peg deviations against target ratio", read_only: true, market_data: true, example: r#"{"minDeviationPct":0.15}"# },
     ActionSpec { group: "scan", action: "new_listings", legacy: "new_listings", summary: "Newly discovered launchpad and high-turnover DEX pools", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
 
@@ -127,10 +127,10 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "market", action: "stablecoin_flows", legacy: "stablecoin_flows", summary: "Stablecoin supply and cross-chain inflows/outflows", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "hacks", legacy: "defi_hacks", summary: "Recent DeFi exploits and security incidents", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "chain_summary", legacy: "chain_summary", summary: "TVL, pools and protocol summary by chain", read_only: true, market_data: true, example: r#"{}"# },
-    ActionSpec { group: "market", action: "protocol_tvl", legacy: "protocol_tvl", summary: "Protocol TVL rankings and chain splits", read_only: true, market_data: true, example: r#"{"protocol":"aave"}"# },
+    ActionSpec { group: "market", action: "protocol_tvl", legacy: "protocol_tvl", summary: "Protocol TVL rankings and chain splits", read_only: true, market_data: true, example: r#"{"query":"aave"}"# },
     ActionSpec { group: "market", action: "gas", legacy: "gas_prices", summary: "Live gas prices across EVM chains and Solana plus 24 ETH base fees", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "list_protocols", legacy: "list_protocols", summary: "List DeFi protocols indexed by BTB", read_only: true, market_data: true, example: r#"{}"# },
-    ActionSpec { group: "market", action: "get_protocol", legacy: "get_protocol", summary: "Protocol contracts, chains and metadata", read_only: true, market_data: true, example: r#"{"name":"aave"}"# },
+    ActionSpec { group: "market", action: "get_protocol", legacy: "get_protocol", summary: "Protocol contracts, chains and metadata", read_only: true, market_data: true, example: r#"{"protocol":"aave-v3"}"# },
 
     // ---- contract ----
     ActionSpec { group: "contract", action: "abi", legacy: "get_abi", summary: "Fetch verified contract ABI from block explorers", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x..."}"# },
@@ -145,9 +145,9 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "build", action: "sell_many", legacy: "build_sell_many", summary: "Sell several tokens of one wallet or Safe at once", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","tokens":"0x...,0x...","tokenOut":"USDC"}"# },
     ActionSpec { group: "build", action: "sell_many_status", legacy: "sell_many_status", summary: "Where the orders of sell_many stand", read_only: true, market_data: false, example: r#"{"chain":"base","orders":"0x..."}"# },
     ActionSpec { group: "build", action: "quote", legacy: "quote_swap", summary: "Get a swap quote across DEX aggregators without building a tx", read_only: true, market_data: false, example: r#"{"chain":"base","tokenIn":"USDC","tokenOut":"WETH","amount":"100"}"# },
-    ActionSpec { group: "build", action: "add_liquidity", legacy: "build_add_liquidity", summary: "Build an unsigned concentrated LP deposit transaction on EVM or Solana", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"0x...","wallet":"0x..."}"# },
+    ActionSpec { group: "build", action: "add_liquidity", legacy: "build_add_liquidity", summary: "Build an unsigned concentrated LP deposit transaction on EVM or Solana", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"base:0x...","wallet":"0x...","token":"USDC","amount":"100","rangePct":10}"# },
     ActionSpec { group: "build", action: "add_liquidity_link", legacy: "add_liquidity_link", summary: "Generate a pre-filled BTB Add Liquidity web link", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"0x..."}"# },
-    ActionSpec { group: "build", action: "zap", legacy: "build_zap_liquidity", summary: "Build a single-token zap into an LP position", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"0x...","wallet":"0x...","tokenIn":"USDC","amount":"100"}"# },
+    ActionSpec { group: "build", action: "zap", legacy: "build_zap_liquidity", summary: "Build a single-token zap into an LP position", read_only: true, market_data: false, example: r#"{"chain":"base","pool":"base:0x...","wallet":"0x...","token":"USDC","amount":"100"}"# },
     ActionSpec { group: "build", action: "manage_position", legacy: "build_manage_position", summary: "Collect, remove, close, stake, unstake or claim an LP position", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","tokenId":"123","action":"remove","percent":50}"# },
     ActionSpec { group: "build", action: "lend", legacy: "build_lend", summary: "Build an unsigned Aave V3 supply transaction", read_only: true, market_data: false, example: r#"{"chain":"base","token":"USDC","wallet":"0x...","amount":"100"}"# },
     ActionSpec { group: "build", action: "borrow", legacy: "build_borrow", summary: "Build an unsigned Aave V3 borrow transaction", read_only: true, market_data: false, example: r#"{"chain":"base","token":"USDC","wallet":"0x...","amount":"100"}"# },
@@ -155,35 +155,35 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "build", action: "withdraw", legacy: "build_withdraw", summary: "Build an unsigned Aave V3 withdraw transaction", read_only: true, market_data: false, example: r#"{"chain":"base","token":"USDC","wallet":"0x...","amount":"100"}"# },
     ActionSpec { group: "build", action: "vault_deposit", legacy: "build_vault_deposit", summary: "Build an unsigned ERC-4626 / Morpho vault deposit", read_only: true, market_data: false, example: r#"{"chain":"base","vault":"0x...","wallet":"0x...","amount":"100"}"# },
     ActionSpec { group: "build", action: "vault_withdraw", legacy: "build_vault_withdraw", summary: "Build an unsigned ERC-4626 / Morpho vault withdrawal", read_only: true, market_data: false, example: r#"{"chain":"base","vault":"0x...","wallet":"0x...","amount":"max"}"# },
-    ActionSpec { group: "build", action: "bridge", legacy: "build_bridge", summary: "Build an unsigned cross-chain bridge transaction", read_only: true, market_data: false, example: r#"{"fromChain":"ethereum","toChain":"base","token":"USDC","amount":"100","wallet":"0x..."}"# },
-    ActionSpec { group: "build", action: "bridge_and_zap", legacy: "build_bridge_and_zap", summary: "Build a cross-chain bridge followed by LP zap", read_only: true, market_data: false, example: r#"{"fromChain":"ethereum","toChain":"base","pool":"0x...","wallet":"0x..."}"# },
+    ActionSpec { group: "build", action: "bridge", legacy: "build_bridge", summary: "Build an unsigned cross-chain bridge transaction", read_only: true, market_data: false, example: r#"{"fromChain":"ethereum","toChain":"base","tokenIn":"USDC","tokenOut":"USDC","amount":"100","wallet":"0x..."}"# },
+    ActionSpec { group: "build", action: "bridge_and_zap", legacy: "build_bridge_and_zap", summary: "Build a cross-chain bridge followed by LP zap", read_only: true, market_data: false, example: r#"{"fromChain":"ethereum","tokenIn":"USDC","amount":"100","pool":"base:0x...","wallet":"0x..."}"# },
     ActionSpec { group: "build", action: "merkl_claim", legacy: "build_merkl_claim", summary: "Build an unsigned Merkl rewards claim transaction", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x..."}"# },
     ActionSpec { group: "build", action: "pump_launch", legacy: "build_pump_launch", summary: "Build a Solana Pump token launch transaction", read_only: true, market_data: false, example: r#"{"wallet":"...","name":"...","symbol":"..."}"# },
     ActionSpec { group: "build", action: "pump_claim", legacy: "build_pump_claim", summary: "Build a Solana Pump creator fee claim transaction", read_only: true, market_data: false, example: r#"{"wallet":"..."}"# },
-    ActionSpec { group: "build", action: "token_launch", legacy: "build_token_launch", summary: "Build an EVM launchpad token deployment (Clanker, Zora, Flap, Pons)", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","name":"...","symbol":"..."}"# },
-    ActionSpec { group: "build", action: "launch_claim", legacy: "build_launch_claim", summary: "Build a launchpad fee claim transaction", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x..."}"# },
+    ActionSpec { group: "build", action: "token_launch", legacy: "build_token_launch", summary: "Build an EVM launchpad token deployment (Clanker, Zora, Flap, Pons)", read_only: true, market_data: false, example: r#"{"launchpad":"clanker","chain":"base","wallet":"0x...","name":"...","symbol":"..."}"# },
+    ActionSpec { group: "build", action: "launch_claim", legacy: "build_launch_claim", summary: "Build a launchpad fee claim transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "build", action: "aero_allocate", legacy: "build_aero_allocate", summary: "Change where an sAERO position's votes are (best split, your own split, or back to idle)", read_only: true, market_data: false, example: r#"{"wallet":"0x...","tokenId":"40"}"# },
     ActionSpec { group: "build", action: "aero_claim", legacy: "build_aero_claim", summary: "Claim sAERO voting rewards on every chain, kept or sold into one token", read_only: true, market_data: false, example: r#"{"wallet":"0x...","sellTo":"USDC"}"# },
     ActionSpec { group: "build", action: "aero_plan", legacy: "aero_allocate", summary: "Rank Aero pools by what sAERO votes would earn there, with the best split", read_only: true, market_data: false, example: r#"{"amountSaero":10000}"# },
-    ActionSpec { group: "build", action: "btb", legacy: "build_btb", summary: "Build a BTB token buy or stake transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
-    ActionSpec { group: "build", action: "btb_pair_seed", legacy: "build_btb_pair_seed", summary: "Build a BTB pair seeding transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
-    ActionSpec { group: "build", action: "tx", legacy: "build_tx", summary: "Build any unsigned contract call or revoke transaction with sign link", read_only: true, market_data: false, example: r#"{"chain":"base","to":"0x...","data":"0x..."}"# },
+    ActionSpec { group: "build", action: "btb", legacy: "build_btb", summary: "Build a BTB token buy or stake transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x...","action":"bear_status"}"# },
+    ActionSpec { group: "build", action: "btb_pair_seed", legacy: "build_btb_pair_seed", summary: "Build a BTB pair seeding transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x...","token":"0x..."}"# },
+    ActionSpec { group: "build", action: "tx", legacy: "build_tx", summary: "Build any unsigned contract call or revoke transaction with sign link", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","address":"0x...","function":"approve(address,uint256)","args":["0x...","0"]}"# },
 
     // ---- tx ----
     ActionSpec { group: "tx", action: "status", legacy: "tx_status", summary: "Check confirmation status of an EVM or Solana transaction hash", read_only: true, market_data: false, example: r#"{"chain":"base","hash":"0x..."}"# },
-    ActionSpec { group: "tx", action: "sign_status", legacy: "sign_status", summary: "Check status of a BTB sign link token", read_only: true, market_data: false, example: r#"{"token":"..."}"# },
-    ActionSpec { group: "tx", action: "bridge_status", legacy: "bridge_status", summary: "Track cross-chain bridge transaction status", read_only: true, market_data: false, example: r#"{"txHash":"0x..."}"# },
+    ActionSpec { group: "tx", action: "sign_status", legacy: "sign_status", summary: "Check status of a BTB sign link token", read_only: true, market_data: false, example: r#"{"signLink":"https://..."}"# },
+    ActionSpec { group: "tx", action: "bridge_status", legacy: "bridge_status", summary: "Track cross-chain bridge transaction status", read_only: true, market_data: false, example: r#"{"hash":"0x..."}"# },
 
     // ---- btb ----
     ActionSpec { group: "btb", action: "rewards", legacy: "btb_rewards", summary: "BTB weekly Friday rewards pot, schedule and wallet share", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "btb", action: "pairs", legacy: "btb_pairs", summary: "BTB token liquidity pairs across chains", read_only: true, market_data: true, example: r#"{}"# },
 
     // ---- manage (writes state, readOnlyHint: false) ----
-    ActionSpec { group: "manage", action: "create_alert", legacy: "create_alert", summary: "Create a webhook alert for price, APR or wallet conditions", read_only: false, market_data: false, example: r#"{"wallet":"0x...","type":"price"}"# },
+    ActionSpec { group: "manage", action: "create_alert", legacy: "create_alert", summary: "Create a webhook alert for price, APR or wallet conditions", read_only: false, market_data: false, example: r#"{"kind":"price_above","chain":"base","token":"0x...","threshold":2,"webhookUrl":"https://..."}"# },
     ActionSpec { group: "manage", action: "list_alerts", legacy: "list_alerts", summary: "List active alerts for a wallet", read_only: false, market_data: false, example: r#"{"wallet":"0x..."}"# },
-    ActionSpec { group: "manage", action: "delete_alert", legacy: "delete_alert", summary: "Delete an existing alert by ID", read_only: false, market_data: false, example: r#"{"id":"..."}"# },
-    ActionSpec { group: "manage", action: "auto_manage_setup", legacy: "auto_manage_setup", summary: "Configure automated LP range management for a wallet", read_only: false, market_data: false, example: r#"{"wallet":"0x..."}"# },
-    ActionSpec { group: "manage", action: "auto_manage_status", legacy: "auto_manage_status", summary: "Check automated LP management status for a wallet", read_only: false, market_data: false, example: r#"{"wallet":"0x..."}"# },
+    ActionSpec { group: "manage", action: "delete_alert", legacy: "delete_alert", summary: "Delete an existing alert by ID", read_only: false, market_data: false, example: r#"{"id":"...","manageKey":"..."}"# },
+    ActionSpec { group: "manage", action: "auto_manage_setup", legacy: "auto_manage_setup", summary: "Configure automated LP range management for a wallet", read_only: false, market_data: false, example: r#"{"chain":"base"}"# },
+    ActionSpec { group: "manage", action: "auto_manage_status", legacy: "auto_manage_status", summary: "Check automated LP management status for a wallet", read_only: false, market_data: false, example: r#"{"address":"0x..."}"# },
 ];
 
 static LEGACY_DEF_MAP: LazyLock<HashMap<String, Value>> = LazyLock::new(|| {
@@ -442,6 +442,29 @@ pub fn flatten_group_args(raw: &Map<String, Value>) -> Map<String, Value> {
     merged
 }
 
+/// Whether arguments name only what the action takes and leave out nothing it requires (a wallet may be missing: Ask fills
+/// it in). The error lists what is wrong. Used by the tests that keep examples and Ask's skills true.
+#[cfg(test)]
+pub fn check_args(spec: &ActionSpec, args: &Map<String, Value>) -> Result<(), String> {
+    let schema = legacy_schema(spec.legacy);
+    let props = schema["properties"].as_object().cloned().unwrap_or_default();
+    let unknown: Vec<&String> = args.keys().filter(|k| !props.contains_key(*k)).collect();
+    let missing: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).filter(|r| *r != "wallet" && !args.contains_key(*r)).collect();
+    if unknown.is_empty() && missing.is_empty() { Ok(()) } else { Err(format!("{} {}: unknown {unknown:?}, missing {missing:?}", spec.group, spec.action)) }
+}
+
+/// One line with everything an action takes: `*` marks what it needs, choices are listed.
+pub fn args_line(spec: &ActionSpec) -> String {
+    let schema = legacy_schema(spec.legacy);
+    let required: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).collect();
+    let list: Vec<String> = schema["properties"].as_object().into_iter().flatten().map(|(k, v)| {
+        let star = if required.contains(&k.as_str()) { "*" } else { "" };
+        let of = v["enum"].as_array().map(|e| format!("={}", e.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join("|"))).unwrap_or_default();
+        format!("{k}{star}{of}")
+    }).collect();
+    format!("{} {}: {}", spec.group, spec.action, if list.is_empty() { "no arguments".into() } else { list.join(", ") })
+}
+
 /// Return an action's full schema and example without executing it.
 pub fn action_schema_response(spec: &ActionSpec) -> Value {
     let ex: Value = serde_json::from_str(spec.example).unwrap_or_else(|_| json!({}));
@@ -505,6 +528,26 @@ pub fn audit_unmapped() -> (Vec<String>, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_example_fits_its_schema() {
+        let mut bad = Vec::new();
+        for a in ACTIONS {
+            let ex: Map<String, Value> = serde_json::from_str(a.example).expect(a.action);
+            if let Err(e) = check_args(a, &ex) {
+                bad.push(e);
+            }
+        }
+        assert!(bad.is_empty(), "examples that would fail:\n{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn other_argument_names_reach_the_tool() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let q = crate::tools::normalize("quote_swap", &m(json!({ "chainId": 8453, "fromToken": "ETH", "toToken": "USDC", "amountIn": "0.1 ETH" })));
+        assert_eq!((q["chain"].as_str(), q["tokenIn"].as_str(), q["tokenOut"].as_str(), q["amount"].as_str()), (Some("8453"), Some("ETH"), Some("USDC"), Some("0.1")));
+        assert_eq!(crate::tools::normalize("pool_details", &m(json!({ "id": "base:0x1" })))["pool"], "base:0x1");
+    }
 
     #[test]
     fn every_action_has_schema_summary_and_unique_legacy_name() {

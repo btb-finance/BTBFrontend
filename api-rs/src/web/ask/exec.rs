@@ -49,9 +49,10 @@ pub(super) fn prepare_call(
     seen: &str,
 ) -> Result<Map<String, Value>, String> {
     if is_hidden_call(name, &args) {
-        return Err("Not available here: give the person a pool or swap button instead.".into());
+        return Err("Not available here. Use build zap (one token in, both sides made for you), or give the person the pool's Add liquidity button.".into());
     }
-    if is_build_call(name) && wallet.is_none() {
+    let open_build = name == "build" && args.get("action").and_then(|v| v.as_str()).is_some_and(|a| BUILD_WITHOUT_WALLET.contains(&a.trim()));
+    if is_build_call(name) && wallet.is_none() && !open_build {
         return Err("Error: no wallet connected. Ask the person to connect one first.".into());
     }
     if !offered.contains(name) {
@@ -80,11 +81,73 @@ pub(super) async fn call(app: &App, name: &str, args: Map<String, Value>, wallet
             sign_link: v["signLink"].as_str().map(String::from),
             rows: charts::rows_of(&v),
             ms: t0.elapsed().as_millis() as u64,
-            text: new_links(&v.to_string()).chars().take(7000).collect(),
+            text: new_links(&fit(&v, 9000)),
         },
-        Ok(Err(e)) => Outcome::failed(format!("Error: {e}").chars().take(500).collect::<String>()),
+        Ok(Err(e)) => {
+            // A wrong argument is corrected from this line, not by guessing.
+            let takes = args.get("action").and_then(|v| v.as_str()).and_then(|a| crate::registry_tools::find_action(name, a.trim())).map(|s| format!(" What it takes (* is needed): {}", crate::registry_tools::args_line(s))).unwrap_or_default();
+            Outcome::failed(format!("Error: {}{takes}", e.chars().take(500).collect::<String>()))
+        }
         Err(_) => Outcome::failed("Error: this lookup took too long; answer without it or suggest the matching page."),
     }
+}
+
+/// One text for a call, the same however its arguments are ordered or nested, to notice a repeat.
+pub(super) fn same_call(name: &str, args: &Map<String, Value>) -> String {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("").trim();
+    let flat: std::collections::BTreeMap<String, String> = crate::registry_tools::flatten_group_args(args).into_iter().map(|(k, v)| (k, v.to_string().to_lowercase())).collect();
+    format!("{name} {action} {flat:?}")
+}
+
+/// A result as text the model can use, at most about `max` characters. What only a page or a wallet needs (logos, calldata,
+/// empty fields) goes first; then the longest list loses rows from its end, whole rows only, and the text says how many.
+/// Cutting the text itself gave the model half a row and no sign that more existed.
+pub(super) fn fit(v: &Value, max: usize) -> String {
+    fn slim(v: &mut Value) {
+        match v {
+            Value::Object(m) => {
+                m.retain(|k, x| !x.is_null() && !matches!(k.as_str(), "tokenLogos" | "dexLogo" | "chainLogo" | "logo" | "logos" | "data" | "calldata" | "signQrUrl"));
+                m.values_mut().for_each(slim);
+            }
+            Value::Array(a) => a.iter_mut().for_each(slim),
+            _ => {}
+        }
+    }
+    /// The path to the list with the most text that still has more than one row.
+    fn longest(v: &Value, at: String, best: &mut (usize, String)) {
+        match v {
+            Value::Array(a) => {
+                let n = v.to_string().len();
+                if a.len() > 1 && n > best.0 {
+                    *best = (n, at.clone());
+                }
+                a.iter().enumerate().for_each(|(i, x)| longest(x, format!("{at}/{i}"), best));
+            }
+            Value::Object(m) => m.iter().for_each(|(k, x)| longest(x, format!("{at}/{}", k.replace('~', "~0").replace('/', "~1")), best)),
+            _ => {}
+        }
+    }
+    let mut v = v.clone();
+    slim(&mut v);
+    let mut cut: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+    let mut text = v.to_string();
+    while text.len() > max {
+        let mut best = (0, String::new());
+        longest(&v, String::new(), &mut best);
+        let Some(Value::Array(a)) = (best.0 > 0).then(|| v.pointer_mut(&best.1)).flatten() else { break };
+        let had = a.len();
+        // Straight to about the right size, always at least one row less.
+        let keep = (had * max / text.len()).clamp(1, had - 1);
+        a.truncate(keep);
+        cut.entry(best.1).and_modify(|e| e.0 = keep).or_insert((keep, had));
+        text = v.to_string();
+    }
+    let mut text: String = if text.len() > max { text.chars().take(max).collect() } else { text };
+    if !cut.is_empty() {
+        let said: Vec<String> = cut.iter().map(|(k, (n, of))| format!("{} shows {n} of {of}", if k.is_empty() { "the list" } else { k.trim_start_matches('/') })).collect();
+        text.push_str(&format!("\n(Shortened: {}. Ask with a filter or a smaller limit for others.)", said.join("; ")));
+    }
+    text
 }
 
 #[cfg(test)]
@@ -93,6 +156,37 @@ mod tests {
 
     fn offered_with_build() -> std::collections::HashSet<String> {
         ["build".to_string(), "token".to_string()].into_iter().collect()
+    }
+
+    #[test]
+    fn long_results_lose_whole_rows() {
+        let rows: Vec<Value> = (0..60).map(|i| json!({ "name": format!("row {i}"), "apr": i, "dexLogo": "x".repeat(200), "note": "n".repeat(300), "none": null })).collect();
+        let t = fit(&json!({ "markets": rows, "notes": ["keep me"], "count": 60 }), 5000);
+        let (body, said) = t.split_once('\n').expect("says it was shortened");
+        let v: Value = serde_json::from_str(body).expect("still whole");
+        let n = v["markets"].as_array().unwrap().len();
+        assert!(body.len() <= 5000 && (8..60).contains(&n), "{n} rows");
+        assert_eq!((v["markets"][0]["name"].as_str(), v["notes"][0].as_str()), (Some("row 0"), Some("keep me")));
+        assert!(!body.contains("dexLogo") && !body.contains("null"));
+        assert!(said.contains(&format!("markets shows {n} of 60")), "{said}");
+        assert_eq!(fit(&json!({ "a": [1, 2] }), 5000), r#"{"a":[1,2]}"#);
+        assert!(fit(&json!([["x".repeat(9000)]]), 500).len() < 700, "one huge row still ends");
+    }
+
+    #[test]
+    fn the_same_call_is_noticed() {
+        let m = |v: Value| v.as_object().unwrap().clone();
+        let a = same_call("pool", &m(json!({ "action": "top", "args": { "chain": "base", "limit": 5 } })));
+        assert_eq!(a, same_call("pool", &m(json!({ "limit": 5, "chain": "Base", "action": "top" }))));
+        assert_ne!(a, same_call("pool", &m(json!({ "action": "top", "args": { "chain": "base", "limit": 6 } }))));
+        assert_ne!(a, same_call("pool", &m(json!({ "action": "search", "args": { "chain": "base", "limit": 5 } }))));
+    }
+
+    #[test]
+    fn a_quote_needs_no_wallet() {
+        let args = |a: &str| json!({ "action": a, "args": {} }).as_object().unwrap().clone();
+        assert!(prepare_call("build", args("quote"), &None, &offered_with_build(), "").is_ok());
+        assert!(prepare_call("build", args("swap"), &None, &offered_with_build(), "").is_err());
     }
 
     #[test]

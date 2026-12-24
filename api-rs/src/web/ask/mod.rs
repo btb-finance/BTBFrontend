@@ -5,6 +5,7 @@
 //! One folder, one job per file:
 //! - `config`, `labels`, `prompt`: settings, the phrase shown for each tool, the agent's instructions
 //! - `models`: OpenRouter's free models and one call to a model
+//! - `skills/`: one recipe per subject, added to the instructions when a question needs it
 //! - `tools`: the tools the model may call and the checks it cannot talk its way past
 //! - `agent`: the loop that ties them together; `exec`: one tool call; `sign`: the sign card;
 //!   `finish`: the last pass over an answer; `events`: what it tells the page while it works
@@ -28,6 +29,7 @@ mod models;
 mod page;
 mod prompt;
 mod sign;
+mod skills;
 pub(crate) mod store;
 mod tools;
 

@@ -721,15 +721,33 @@ pub fn funding_rates(a: &Map<String, Value>) -> Result<Value, ToolError> {
     }))
 }
 
+/// A number given as a number (JSON, MCP) or as text (a REST query string).
+fn f_arg(a: &Map<String, Value>, k: &str) -> Option<f64> {
+    a.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().parse().ok())).filter(|x: &f64| x.is_finite())
+}
+
+/// The caller's limits on one opportunity: how far apart the two prices may be, and whether the rate must have held.
+/// A row whose price gap is not known does not pass a price limit.
+fn keep_arb(o: &Value, max_gap: Option<f64>, steady_only: bool) -> bool {
+    let gap = o["priceGapPct"].as_f64().or_else(|| o["basisPct"].as_f64());
+    max_gap.is_none_or(|m| gap.is_some_and(|g| g.abs() <= m)) && (!steady_only || o["steady"] == true)
+}
+
 /// `funding_arb`: ranked perp-vs-perp and spot-vs-perp funding arbitrage opportunities with price gap, fees, and risks.
 pub fn funding_arb(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let snap = snapshot();
     let mode = opt_str(a, "mode")?.unwrap_or_else(|| "all".into()).to_lowercase();
     let min_apr = a.get("minAprPct").and_then(|v| v.as_f64()).unwrap_or(5.0);
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(40).clamp(1, 200) as usize;
+    let min_oi = f_arg(a, "minOpenInterestUsd").unwrap_or(0.0);
+    let max_gap = f_arg(a, "maxPriceGapPct");
+    let steady_only = a.get("steadyOnly").is_some_and(|v| v == true || v == "true");
+    let only = opt_str(a, "symbol")?.map(|s| norm_sym(&s)).filter(|s| !s.is_empty());
+    // A venue too small to trade on is left out before the pair is chosen, so the next best venue takes its place.
+    let usable = |r: &FundingRow| only.as_ref().is_none_or(|s| *s == r.symbol) && (min_oi <= 0.0 || r.open_interest_usd.is_some_and(|o| o >= min_oi));
 
     let mut by_sym: HashMap<String, Vec<&FundingRow>> = HashMap::new();
-    for r in &snap.rows {
+    for r in snap.rows.iter().filter(|r| usable(r)) {
         if !r.symbol.is_empty() {
             by_sym.entry(r.symbol.clone()).or_default().push(r);
         }
@@ -788,7 +806,7 @@ pub fn funding_arb(a: &Map<String, Value>) -> Result<Value, ToolError> {
 
     // 2. Spot vs Perp (cash and carry): hold spot on-chain, short positive-funding perp.
     if mode == "all" || mode == "spot_vs_perp" || mode == "spot" {
-        for r in &snap.rows {
+        for r in snap.rows.iter().filter(|r| usable(r)) {
             if r.apr_pct < min_apr {
                 continue;
             }
@@ -823,6 +841,7 @@ pub fn funding_arb(a: &Map<String, Value>) -> Result<Value, ToolError> {
         }
     }
 
+    opps.retain(|o| keep_arb(o, max_gap, steady_only));
     opps.sort_by(|a, b| b["spreadAprPct"].as_f64().unwrap_or(0.0).total_cmp(&a["spreadAprPct"].as_f64().unwrap_or(0.0)));
     let matched = opps.len();
     opps.truncate(limit);
@@ -871,6 +890,10 @@ pub fn definitions(read: &Value) -> Vec<Value> {
                 "properties": {
                     "mode": { "type": "string", "enum": ["all", "perp_vs_perp", "spot_vs_perp"], "description": "Arbitrage type. Default all." },
                     "minAprPct": { "type": "number", "description": "Minimum annualized spread APR %. Default 5." },
+                    "symbol": { "type": "string", "description": "Only this coin (e.g. BTC)." },
+                    "minOpenInterestUsd": { "type": "number", "minimum": 0, "description": "Leave out venues with less open interest than this for the coin. 1000000 removes thin markets." },
+                    "maxPriceGapPct": { "type": "number", "minimum": 0, "description": "Leave out rows where the two prices are further apart than this %. 1 removes coins in trouble." },
+                    "steadyOnly": { "type": "boolean", "description": "Only rates that kept their sign over recent samples." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Opportunities to return. Default 40." }
                 }
             },
@@ -882,6 +905,21 @@ pub fn definitions(read: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arb_limits_drop_spikes() {
+        let spike = json!({ "priceGapPct": -13.5, "steady": true });
+        let calm = json!({ "priceGapPct": 0.2, "steady": true });
+        let spot = json!({ "basisPct": 0.4, "steady": false });
+        let unknown = json!({ "priceGapPct": null, "steady": true });
+        for o in [&spike, &calm, &spot, &unknown] {
+            assert!(keep_arb(o, None, false));
+        }
+        assert!(!keep_arb(&spike, Some(1.0), false));
+        assert!(keep_arb(&calm, Some(1.0), true));
+        assert!(keep_arb(&spot, Some(1.0), false) && !keep_arb(&spot, Some(1.0), true));
+        assert!(!keep_arb(&unknown, Some(1.0), false));
+    }
 
     #[test]
     fn normalizes_symbols_and_apr() {

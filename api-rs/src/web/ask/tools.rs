@@ -3,14 +3,22 @@ use super::*;
 
 /// The tools the model may call: the same catalog the connector serves, minus hidden ones; build tools only with a wallet,
 /// and always for the connected wallet (the wallet argument is not offered).
+/// Without a wallet only the build actions that need none are offered.
+pub(super) const BUILD_WITHOUT_WALLET: &[&str] = &["quote", "aero_plan"];
+
 pub(super) fn to_model_tools(defs: Vec<Value>, wallet: bool) -> Vec<Value> {
     defs.into_iter().filter_map(|t| {
         let name = t["name"].as_str()?.to_string();
         let is_build = name == "build" || name.starts_with("build_");
-        if HIDDEN.contains(&name.as_str()) || (is_build && !wallet) {
+        if HIDDEN.contains(&name.as_str()) || (is_build && !wallet && name != "build") {
             return None;
         }
         let mut params = t["inputSchema"].clone();
+        if name == "build" {
+            let all = params["properties"]["action"]["enum"].as_array().cloned().unwrap_or_default();
+            // add_liquidity is refused here (exec.rs), so it is not offered either.
+            params["properties"]["action"]["enum"] = if wallet { all.into_iter().filter(|a| a != "add_liquidity").collect() } else { json!(BUILD_WITHOUT_WALLET) };
+        }
         if let Some(o) = params.as_object_mut() {
             o.remove("$schema");
             if is_build {
@@ -23,7 +31,10 @@ pub(super) fn to_model_tools(defs: Vec<Value>, wallet: bool) -> Vec<Value> {
                 }
             }
         }
-        let desc: String = t["description"].as_str().or(t["title"].as_str()).unwrap_or(&name).chars().take(900).collect();
+        if name == "build" && !wallet {
+            return Some(json!({ "type": "function", "function": { "name": name, "description": "Quote a trade, or rank Aero pools for votes. Transactions need a connected wallet.", "parameters": params } }));
+        }
+        let desc: String = t["description"].as_str().or(t["title"].as_str()).unwrap_or(&name).replace(" add_liquidity,", "").chars().take(900).collect();
         Some(json!({ "type": "function", "function": { "name": name, "description": desc, "parameters": params } }))
     }).collect()
 }
@@ -33,15 +44,21 @@ pub(super) fn to_model_tools(defs: Vec<Value>, wallet: bool) -> Vec<Value> {
 pub(super) fn new_links(text: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"https://btb\.finance/discover/([A-Za-z0-9_-]+)/[^?\s\x22)]*\?id=([^\s\x22&)]+)").unwrap());
-    re.replace_all(text, "https://btb.finance/pools/$1/$2").to_string()
+    let text = re.replace_all(text, "https://btb.finance/pools/$1/$2");
+    // The pages live here until the main domain moves to this site: several of them do not exist there yet.
+    text.replace("https://btb.finance/", "https://mcp.btb.finance/")
 }
 
-/// The same catalog the MCP server lists: the tools built into this service.
-pub(super) async fn model_tools(_app: &App, wallet: bool) -> Vec<Value> {
+/// The same catalog the MCP server lists: the tools built into this service. The Pakistan stock tools are many, so they
+/// come only with a question about that market.
+pub(super) async fn model_tools(_app: &App, wallet: bool, psx: bool) -> Vec<Value> {
     let defs = crate::tools::definitions();
     let mut list = to_model_tools(defs, wallet);
     // Pakistan Stock Exchange market data, the same tools psxlens.com serves (reads only).
-    list.extend(to_model_tools(crate::psx::edge::ask_tools(), false));
+    if psx {
+        list.extend(to_model_tools(crate::psx::edge::ask_tools(), false));
+    }
+    list.push(skills::tool_def());
     list.push(charts::tool_def());
     list
 }
@@ -62,8 +79,14 @@ pub(super) fn guard_build(name: &str, args: &Map<String, Value>, seen: &str) -> 
             }
         }
     }
+    // Several tokens at once: a list, or one text with commas.
+    match flat.get("tokens") {
+        Some(Value::Array(l)) => addrs.extend(l.iter().filter_map(|x| x.as_str()).filter(|x| is_addr(x)).map(String::from)),
+        Some(Value::String(l)) => addrs.extend(l.split(',').map(str::trim).filter(|x| is_addr(x)).map(String::from)),
+        _ => {}
+    }
     if let Some(a) = addrs.iter().find(|a| !known(a)) {
-        return Err(format!("Error: the address {a} did not come from a tool. Look it up first (token/find, market/get_protocol, yield/compare), then build again."));
+        return Err(format!("Error: the address {a} did not come from a tool. Look it up first (token find, wallet tokens, market get_protocol or yield compare), then build again."));
     }
     let is_raw_tx = name == "build_tx" || (name == "build" && args.get("action").and_then(|v| v.as_str()) == Some("tx"));
     if is_raw_tx {
@@ -108,7 +131,7 @@ mod tests {
     #[test]
     fn old_pool_links_become_new_ones() {
         let t = "see https://btb.finance/discover/base/eth-usdc?id=0xabc123 and (https://btb.finance/discover/ethereum/x?id=uuid-1)";
-        assert_eq!(new_links(t), "see https://btb.finance/pools/base/0xabc123 and (https://btb.finance/pools/ethereum/uuid-1)");
+        assert_eq!(new_links(t), "see https://mcp.btb.finance/pools/base/0xabc123 and (https://mcp.btb.finance/pools/ethereum/uuid-1)");
     }
 
     #[test]
@@ -116,6 +139,10 @@ mod tests {
         let with = to_model_tools(crate::tools::definitions(), true);
         let bld = with.iter().find(|t| t["function"]["name"] == "build").expect("build offered with a wallet");
         assert!(bld["function"]["parameters"]["properties"].get("wallet").is_none());
-        assert!(to_model_tools(crate::tools::definitions(), false).iter().all(|t| t["function"]["name"] != "build"));
+        let acts = bld["function"]["parameters"]["properties"]["action"]["enum"].as_array().unwrap();
+        assert!(acts.contains(&json!("zap")) && !acts.contains(&json!("add_liquidity")));
+        let without = to_model_tools(crate::tools::definitions(), false);
+        let bld = without.iter().find(|t| t["function"]["name"] == "build").expect("quotes need no wallet");
+        assert_eq!(bld["function"]["parameters"]["properties"]["action"]["enum"], json!(BUILD_WITHOUT_WALLET));
     }
 }
