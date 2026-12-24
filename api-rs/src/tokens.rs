@@ -408,9 +408,17 @@ async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search
 
 /// The tokens a wallet holds that are not on the chain's list: those with a market price, and how many have none. None when
 /// the chain has no index of holdings, or it did not answer in time.
-async fn unlisted(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], search: Option<&str>) -> Option<(Vec<(Tok, u128)>, usize)> {
-    let all = tokio::time::timeout(Duration::from_secs(6), crate::extra::indexed_tokens(http, chain, wallet)).await.ok()??;
-    Some(priced_new(http, chain, wallet, list, all, search).await)
+async fn unlisted(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], all: Option<Vec<(String, f64, u32)>>, search: Option<&str>) -> Option<(Vec<(Tok, u128)>, usize)> {
+    Some(priced_new(http, chain, wallet, list, all?, search).await)
+}
+
+/// The listed tokens to read a balance of. With an index of what the wallet holds only those, plus the first few hundred of
+/// the list in one request, in case the index is behind; without one, the whole list. Asking about every listed token
+/// (thousands on Ethereum) for every wallet made public nodes refuse us as soon as three wallets were read at once.
+fn to_read(listed: Vec<Tok>, held: Option<&[(String, f64, u32)]>) -> Vec<Tok> {
+    let Some(held) = held else { return listed };
+    let held: std::collections::HashSet<String> = held.iter().map(|t| t.0.to_lowercase()).collect();
+    listed.into_iter().enumerate().filter(|(i, t)| *i < 400 || held.contains(&t.address)).map(|x| x.1).collect()
 }
 
 /// Of the tokens an index names: those off the list with a price and a balance, and how many more have no price.
@@ -446,7 +454,10 @@ async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Opt
         held.push((t, native));
     }
     let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
-    let ((amounts, all_read), other) = futures::join!(balances(http, chain, wallet, &erc), unlisted(http, chain, wallet, &list, search));
+    let index = tokio::time::timeout(Duration::from_secs(5), crate::extra::indexed_tokens(http, chain, wallet)).await.ok().flatten();
+    // On Arc the index is our own list of vaults, which names no other token.
+    let erc = to_read(erc, index.as_deref().filter(|_| chain != crate::arcvaults::ARC));
+    let ((amounts, all_read), other) = futures::join!(balances(http, chain, wallet, &erc), unlisted(http, chain, wallet, &list, index, search));
     let (other, unpriced) = other.map_or((vec![], None), |(l, n)| (l, Some(n)));
     held.extend(other);
     held.extend(erc.iter().cloned().zip(amounts).filter(|(_, x)| *x > 0));
@@ -599,6 +610,16 @@ pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, tok
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_index_saves_reading_the_whole_list() {
+        let list: Vec<super::Tok> = (0..5000).map(|i| super::Tok { address: format!("0x{i:040x}"), symbol: "T".into(), name: "T".into(), decimals: 18, price: None }).collect();
+        // Held token 4321 is far down the list, and written with capitals by the index.
+        let held = [(format!("0X{:040X}", 4321).replace("0X", "0x"), 1.0, 18u32)];
+        let r = super::to_read(list.clone(), Some(&held));
+        assert!(r.len() == 401 && r[400].address == list[4321].address);
+        assert_eq!((super::to_read(list.clone(), None).len(), super::to_read(list, Some(&[])).len()), (5000, 400));
+    }
+
     /// KIBBLE on Base is on no list, and was left out of wallet_tokens without a word (2026-12-24). Read at a wallet that
     /// holds it for good: its own pool.
     #[tokio::test]
