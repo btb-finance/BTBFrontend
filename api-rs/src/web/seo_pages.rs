@@ -7,7 +7,7 @@
 
 use super::*;
 
-const STYLE: &str = r#"<style>
+pub(super) const STYLE: &str = r#"<style>
 .seo{max-width:960px;margin:0 auto;padding:16px 0 56px}
 .seo h1{font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight);margin:0 0 10px;line-height:1.2}
 .seo .lede{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 22px;max-width:740px}
@@ -245,7 +245,7 @@ pub async fn vs_slug_page(Path(slug): Path<String>) -> Response {
 }
 
 /// The day the words last changed, then links to the other guides.
-fn seo_links(path: &str) -> String {
+pub(super) fn seo_links(path: &str) -> String {
     let day = legal::changed(path).map(|d| format!(r#"<p class="muted" style="font-size:var(--t-foot)">Last updated {d}.</p>"#)).unwrap_or_default();
     format!("{day}{LINKS}")
 }
@@ -266,6 +266,9 @@ const LINKS: &str = r#"<h2>Compare BTB Finance &amp; API Guides</h2>
 <a class="btn" href="/vs/defillama-yields">DefiLlama Yields API</a>
 <a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
 <a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>
+<a class="btn" href="/guides/lp-management-tools">LP Management Tools</a>
+<a class="btn" href="/guides/auto-rebalance-platforms">Auto-Rebalance Costs</a>
+<a class="btn" href="/guides/free-lp-position-tracker">Free LP Trackers</a>
 <a class="btn go" href="/developers">OpenAPI Docs</a>
 </div>"#;
 

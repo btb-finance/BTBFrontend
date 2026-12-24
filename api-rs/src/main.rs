@@ -98,6 +98,7 @@ mod screen;
 mod memreport;
 mod edgecache;
 mod agentready;
+mod agentsearch;
 mod accounts;
 mod backup;
 mod web;
@@ -310,6 +311,7 @@ async fn run() {
     let stdio = std::env::args().any(|a| a == "--stdio");
     if !stdio {
         watchdog::start(port);
+        agentsearch::start(port);
     }
     let http = reqwest::Client::builder()
         .user_agent("btb-api/0.1")
@@ -473,6 +475,7 @@ async fn run() {
         .route("/.well-known/x402.json", get(x402_manifest))
         .route("/x402.json", get(x402_manifest))
         .route("/.well-known/api-catalog", get(agentready::api_catalog))
+        .route("/.well-known/search", axum::routing::any(agentsearch::search))
         .route("/.well-known/agent-skills/index.json", get(agentready::skills_index))
         .route("/.well-known/agent-skills/btb-finance-defi/SKILL.md", get(agentready::skill_md))
         .route("/auth.md", get(agentready::auth_md))

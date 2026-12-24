@@ -19,6 +19,7 @@ const LINK: &str = "</.well-known/ard.json>; rel=\"ard\"; type=\"application/jso
 </openapi.json>; rel=\"service-desc\"; type=\"application/json\", \
 </developers>; rel=\"service-doc\"; type=\"text/html\", \
 </llms.txt>; rel=\"describedby\"; type=\"text/plain\", \
+</.well-known/search>; rel=\"search\"; type=\"text/markdown\", \
 </.well-known/mcp/server-card.json>; rel=\"mcp-server-card\"; type=\"application/json\", \
 </.well-known/agent-card.json>; rel=\"agent-card\"; type=\"application/json\", \
 </.well-known/agent-skills/index.json>; rel=\"agent-skills\"; type=\"application/json\"";
@@ -204,7 +205,7 @@ pub async fn markdown_pages(mut req: Request, next: Next) -> Response {
 }
 
 /// HTML page to markdown: the title as the heading, then the main content without menus, scripts or forms.
-fn to_markdown(html: &str) -> String {
+pub(crate) fn to_markdown(html: &str) -> String {
     let title = html.split_once("<title>").and_then(|(_, r)| r.split_once("</title>")).map(|(t, _)| t.trim()).unwrap_or("");
     let title = title.replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"");
     // Prefer <main> when the page has one: it skips the header and footer menus.

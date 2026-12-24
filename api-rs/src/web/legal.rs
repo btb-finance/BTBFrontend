@@ -313,6 +313,9 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("", "daily", "1.0"),
     ("/developers", "daily", "0.95"),
     ("/developers/examples", "weekly", "0.85"),
+    ("/guides/lp-management-tools", "weekly", "0.95"),
+    ("/guides/auto-rebalance-platforms", "weekly", "0.95"),
+    ("/guides/free-lp-position-tracker", "weekly", "0.95"),
     ("/vs", "weekly", "0.95"),
     ("/vs/metrix-finance", "weekly", "0.95"),
     ("/vs/drippy-finance", "weekly", "0.9"),
@@ -371,6 +374,9 @@ const SITEMAP: &[(&str, &str, &str)] = &[
 /// Guides and comparisons, and the day their words last changed. Change the day only together with the text: search
 /// engines stop trusting dates that move on their own.
 const WRITTEN: &[(&str, &str)] = &[
+    ("/guides/lp-management-tools", "2026-12-24"),
+    ("/guides/auto-rebalance-platforms", "2026-12-24"),
+    ("/guides/free-lp-position-tracker", "2026-12-24"),
     ("/vs", "2026-12-24"),
     ("/vs/coingecko", "2026-12-24"),
     ("/vs/defillama-yields", "2026-12-24"),
@@ -391,6 +397,11 @@ pub(super) fn changed(path: &str) -> Option<String> {
         return Some(c.checked_on.into());
     }
     SITEMAP.iter().any(|(p, f, _)| *p == path && *f == "hourly").then(|| chrono::Utc::now().format("%Y-%m-%dT%H:00:00Z").to_string())
+}
+
+/// The path of every page in the sitemap list, for the agent search.
+pub(crate) fn paths() -> impl Iterator<Item = &'static str> {
+    SITEMAP.iter().map(|p| p.0)
 }
 
 fn sitemap_xml() -> String {

@@ -88,6 +88,11 @@ fn is_page_path(path: &str) -> bool {
     true
 }
 
+/// Pages of live data or tools with a summary written for agents in render_markdown. All others are given as they are.
+fn has_own_summary(path: &str) -> bool {
+    matches!(path, "/" | "/report" | "/pools" | "/rwa" | "/dexes" | "/smart-lps" | "/simulate" | "/earn" | "/allocate" | "/swap" | "/swap/bridge" | "/developers" | "/api/docs" | "/data" | "/portfolio" | "/ask" | "/account" | "/try")
+}
+
 fn has_md_query(query: Option<&str>) -> bool {
     query.unwrap_or("").split('&').any(|p| p == "format=md")
 }
@@ -111,7 +116,27 @@ pub async fn middleware(State(app): State<App>, req: Request<Body>, next: Next) 
         return next.run(req).await;
     }
     let base = crate::base_url(req.headers());
-    let md = render_markdown(&app, &base, &path).await;
+    // The same notice Cloudflare's "Search for Agents" puts on Markdown pages: there is a search, no need to crawl.
+    let page = if has_own_summary(&path) {
+        render_markdown(&app, &base, &path).await
+    } else {
+        // Written pages, and pages about one coin: what the page itself says. A summary of the whole site in their place
+        // hid every comparison and guide from the assistants (found 2026-12-24).
+        let mut req = req;
+        req.headers_mut().insert("accept", axum::http::HeaderValue::from_static("text/html"));
+        let r = next.run(req).await;
+        let html = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("text/html"));
+        if !html || !r.status().is_success() || r.headers().contains_key("content-encoding") {
+            return r;
+        }
+        match axum::body::to_bytes(r.into_body(), 8 * 1024 * 1024).await {
+            Ok(b) => format!("{}\n---\n\nSource: {base}{path}\nBTB Finance: free DeFi data, LP tools, REST API and MCP server. Guide for agents: {base}/llms.txt\n", crate::agentready::to_markdown(&String::from_utf8_lossy(&b)).trim_end()),
+            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+        }
+    };
+    let md = format!(
+        "---\nagent:\n  instructions: \"Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.\"\n  endpoint: \"{base}/.well-known/search?q={{query}}\"\n  method: \"GET\"\n  documentation: \"{base}/llms.txt\"\n---\n\n{page}"
+    );
     (
         StatusCode::OK,
         [
