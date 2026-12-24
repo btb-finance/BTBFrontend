@@ -242,6 +242,9 @@ pub fn official_token(chain_id: Option<i64>, addr: &str) -> bool {
     crate::tokens::wrapped_native(c).is_some_and(|w| w.eq_ignore_ascii_case(addr)) || crate::registry::by_address(c, addr).is_some()
 }
 
+/// Daily volume below this share of TVL ($1 for every $10,000) counts as no trading.
+const QUIET_SHARE: f64 = 0.0001;
+
 pub const LETTERS: [char; 5] = ['A', 'B', 'C', 'D', 'E'];
 
 /// The newest open safety scan of a token (data.ts TokenGrade).
@@ -303,6 +306,11 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
         } else if vol > 30.0 * tvl {
             take(15, format!("volume {x}x TVL a day is far above normal and may be wash trading"));
         }
+    }
+    // The other end: a pool that holds money but has no trades earns its LPs nothing, and its TVL may rest on a
+    // token price nobody trades at. Only when the volume is known: a missing number says nothing.
+    if tvl > 0.0 && p.volume_24h_usd.is_some_and(|v| v < tvl * QUIET_SHARE) {
+        take(25, "almost no trades in 24 hours: it earns next to nothing and its TVL may not be real".into());
     }
     let apr = headline_apr(p);
     if apr > 1_000.0 {
@@ -605,4 +613,27 @@ pub fn median(xs: &mut [f64]) -> Option<f64> {
     xs.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let m = xs.len() / 2;
     Some(if xs.len() % 2 == 1 { xs[m] } else { (xs[m - 1] + xs[m]) / 2.0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pool(tvl: f64, volume: Option<f64>) -> Pool {
+        Pool { pair: "ATC-USDB".into(), chain: "Base".into(), tvl_usd: Some(tvl), volume_24h_usd: volume, ..Pool::default() }
+    }
+
+    /// ATC-USDB on Base (2026-12-24): $201M of TVL, no trades, and it led the list of A and B pools.
+    #[test]
+    fn a_pool_without_trades_is_not_graded_safe() {
+        let quiet = |p: &Pool| pool_risk(p).reasons.iter().any(|r| r.contains("almost no trades"));
+        let dead = pool(201_412_383.0, Some(0.0));
+        assert!(quiet(&dead));
+        assert!(pool_risk(&dead).score < 70, "{:?}", pool_risk(&dead).reasons);
+        assert!(quiet(&pool(38_047_327.0, Some(579.0))));
+        // Normal trading, a slow but real pool, and a pool whose volume is unknown lose nothing.
+        for volume in [Some(36_000_000.0), Some(9_000.0), None] {
+            assert!(!quiet(&pool(73_000_000.0, volume)));
+        }
+    }
 }
