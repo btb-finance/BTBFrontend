@@ -196,8 +196,24 @@ pub(crate) async fn symbols(http: &reqwest::Client, chain: i64, addrs: &[String]
 
 // ---- stage 2: Robinhood Chain (DexScreener) ----
 
-/// Robinhood's ERC-20s (Blockscout PRO, up to 250), their pairs from DexScreener, each pool's fee read on chain.
-pub async fn robinhood_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
+/// Robinhood's biggest ERC-20s (Blockscout PRO, up to 250). The list hardly changes and five pages cost 150 of 100,000 free
+/// credits a day, so it is read once a day; when that fails, yesterday's list still serves.
+async fn robinhood_tokens(http: &reqwest::Client) -> anyhow::Result<Vec<String>> {
+    let now = chrono::Utc::now().timestamp();
+    let kept = crate::persist::load::<(i64, Vec<String>)>("robinhood_tokens").filter(|k| !k.1.is_empty());
+    if let Some((at, l)) = &kept && now - at < 24 * 3600 {
+        return Ok(l.clone());
+    }
+    match robinhood_tokens_now(http).await {
+        Ok(l) => {
+            crate::persist::save("robinhood_tokens", &(now, &l));
+            Ok(l)
+        }
+        Err(e) => kept.map(|k| k.1).ok_or(e),
+    }
+}
+
+async fn robinhood_tokens_now(http: &reqwest::Client) -> anyhow::Result<Vec<String>> {
     let key = crate::keys::get("BLOCKSCOUT_API_KEY").ok_or_else(|| anyhow::anyhow!("no Blockscout key"))?;
     let mut tokens: Vec<String> = Vec::new();
     let mut next = String::new();
@@ -217,6 +233,12 @@ pub async fn robinhood_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value
     if tokens.is_empty() {
         anyhow::bail!("Robinhood token registry unavailable");
     }
+    Ok(tokens)
+}
+
+/// Robinhood's ERC-20s, their pairs from DexScreener, each pool's fee read on chain.
+pub async fn robinhood_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
+    let tokens = robinhood_tokens(http).await?;
     let pages = futures::future::join_all(tokens.chunks(30).map(|b| {
         let url = format!("https://api.dexscreener.com/tokens/v1/robinhood/{}", b.join(","));
         async move { http.get(url).timeout(Duration::from_secs(15)).send().await.ok()?.json::<Vec<Value>>().await.ok() }

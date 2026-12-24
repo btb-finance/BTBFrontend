@@ -346,6 +346,7 @@ async fn run() {
     signlink::init(&app.index.db).await;
     arcvaults::start(app.http.clone());
     v4owners::start(app.http.clone());
+    tokens::warm(app.http.clone());
     retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
@@ -2147,9 +2148,9 @@ async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {
     }
 }
 
-async fn api_alerts_create(axum::Json(body): axum::Json<Value>) -> Response {
+async fn api_alerts_create(State(app): State<App>, axum::Json(body): axum::Json<Value>) -> Response {
     let a = body.as_object().cloned().unwrap_or_default();
-    match alerts::create(&a) {
+    match run_tool_now(&app, "create_alert", &a).await {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
         Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
     }
@@ -2180,8 +2181,11 @@ async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, u
         if let Some(v) = sw.get(k) { a.insert(if k == "chainId" { "chain".into() } else { k.into() }, if k == "chainId" { json!(v.to_string()) } else { v.clone() }); }
     }
     a.insert("wallet".into(), plan["wallet"].clone());
-    match run_tool_now(&app, "build_swap", &a).await {
-        Ok(v) => {
+    let bridge = sw.get("kind").is_some_and(|k| k == "bridge");
+    if bridge { for k in ["fromChain", "toChain"] { a.insert(k.into(), sw.get(k).cloned().unwrap_or(Value::Null)); } }
+    match run_tool_now(&app, if bridge { "build_bridge" } else { "build_swap" }, &a).await {
+        Ok(mut v) => {
+            if bridge { v["quote"]["minReceived"] = json!(v["quote"]["receiveAtLeast"].as_str().and_then(|x| x.split(' ').next())); }
             // Less than the least that was shown: the person decides again, once.
             let least = |x: &Value| x.as_str().and_then(|s| s.replace(',', "").parse::<f64>().ok());
             let changed = match (least(&sw.get("minReceived").cloned().unwrap_or(Value::Null)), least(&v["quote"]["minReceived"])) {

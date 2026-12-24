@@ -604,8 +604,14 @@ pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         row["staked"]["earlyExit"] = json!({ "rewardCutPct": pct, "minutesLeft": min });
     }
     row["payout"] = side.map_or(Value::Null, |i| json!({ "native": crate::swap::native_symbol(chain), "wrappedToken": if i == 0 { &f.p.token0 } else { &f.p.token1 } }));
-    row["actions"] = json!(f.actions());
-    row["note"] = json!("Read live from the chain. Build an action with build_manage_position.");
+    let mut acts = f.actions();
+    // Adding money is a bundle: a staked position has to come out and go back in.
+    if f.p.liquidity > 0 && f.smart.is_none() && !V4S.iter().any(|v| v.chain == chain && v.posm.eq_ignore_ascii_case(&f.p.npm)) {
+        acts.insert(0, "add_to_position");
+        row["addToPosition"] = json!({ "action": "build.bundle", "args": { "chain": chain, "wallet": wallet, "recipe": "increase", "tokenId": id.to_string(), "positionManager": f.p.npm, "token": "the token to add (any)", "amount": "how much of it" }, "note": if f.staked_in.is_some() { "Unstakes, adds and stakes again from one link." } else { "Swaps into what the range takes and adds it, from one link." } });
+    }
+    row["actions"] = json!(acts);
+    row["note"] = json!("Read live from the chain. Build an action with build_manage_position; add_to_position is the bundle in addToPosition.");
     Ok(row)
 }
 

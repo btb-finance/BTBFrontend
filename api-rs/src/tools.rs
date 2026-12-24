@@ -129,7 +129,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "build_launch_claim",
         "title": "Claim launchpad creator fees (ready to sign)",
-        "description": "Find a creator's unclaimed fees on Clanker (Base, BNB Chain, Robinhood Chain, Monad) and Pons (Robinhood Chain) and build the claim transactions, one per chain, each with a dry run. Zora and Flap pay creators automatically. Claiming through BTB is free. Pump on Solana is build_pump_claim.",
+        "description": "List every coin a wallet launched on Pons (fees earned, claimed and claimable now, also when zero), Clanker and Zora, and build the claim transactions for what is unclaimed on Clanker (Base, BNB Chain, Robinhood Chain, Monad) and Pons (Robinhood Chain), one per chain, each with a dry run. Zora and Flap pay creators automatically. Claiming through BTB is free. Pump on Solana is build_pump_claim.",
         "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } }, "required": ["wallet"] },
         "annotations": read,
     }));
@@ -734,6 +734,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
                 return Err(bad("devBuy must be between 0 and 10"));
             }
             let desc = meta.description.clone();
+            let own_picture = [&meta.image_url, &meta.image_base64].iter().any(|x| x.as_deref().is_some_and(|x| !x.trim().is_empty()));
             let chain = opt_str(args, "chain")?.unwrap_or_else(|| "base".into());
             let base = |uri: String, image: String, tax_pct: f64| crate::launchpads::Launch {
                 wallet: w.clone(),
@@ -745,7 +746,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
                 description: desc.clone(),
                 tax_pct,
             };
-            match pad.as_str() {
+            let made = match pad.as_str() {
                 "flap" => crate::launchpads::build_flap_launch(ctx.http, base(String::new(), String::new(), tax.unwrap_or(3.0)), meta, dev).await.map_err(ToolError),
                 "clanker" | "zora" | "pons" => {
                     let socials = crate::launchpads::Socials { twitter: meta.twitter.clone().unwrap_or_default(), telegram: meta.telegram.clone().unwrap_or_default(), website: meta.website.clone().unwrap_or_default() };
@@ -758,7 +759,8 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
                     .map_err(ToolError)
                 }
                 _ => Err(bad("launchpad must be clanker, zora, pons or flap (Pump on Solana is build_pump_launch)")),
-            }
+            };
+            made.map(|r| crate::launchpads::show_coin(r, &desc, own_picture))
         }
         "wallet_positions" => match args.get("address").or(args.get("wallet")).and_then(|v| v.as_str()).map(str::trim).filter(|w| crate::solana::is_address(w)) {
             Some(w) => crate::soldex::positions_tool(ctx.http, w).await.map_err(ToolError),
@@ -829,7 +831,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "position_details" => crate::positions::manage::details(args, ctx).await,
         "build_manage_position" => crate::positions::manage::build(args, ctx).await,
         "build_bridge_and_zap" => crate::autotools::bridge_and_zap(args, ctx).await,
-        "create_alert" | "list_alerts" | "delete_alert" => crate::alerts::dispatch(name, args, ctx),
+        "create_alert" | "list_alerts" | "delete_alert" => crate::alerts::dispatch(name, args, ctx).await,
         "wallet_pnl" => crate::pnl::wallet_pnl(args, ctx).await,
         "auto_manage_status" => crate::autotools::status(args, ctx).await,
         "auto_manage_setup" => crate::autotools::setup(args),

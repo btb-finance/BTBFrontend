@@ -11,6 +11,7 @@ CALL wallet {"action":"positions","args":{"address":"0xWALLET"}}
 CALL build {"action":"manage_position","args":{"chain":"base","tokenId":"123","action":"collect"}}
 CALL build {"action":"manage_position","args":{"chain":"base","tokenId":"123","action":"remove","percent":50}}
 CALL build {"action":"bundle","args":{"chain":"base","recipe":"rebalance","tokenId":"123","rangePct":5}}
+CALL build {"action":"bundle","args":{"chain":"base","recipe":"increase","tokenId":"123","token":"USDC","amount":"50"}}
 CALL build {"action":"bundle","args":{"chain":"base","recipe":"exit","tokenId":"123","tokenOut":"USDC"}}
 CALL manage {"action":"auto_manage_status","args":{"address":"0xWALLET"}}
 Removing pays out both tokens. Say the range and whether it is in range now.

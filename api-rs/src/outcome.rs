@@ -18,27 +18,70 @@ pub struct Line {
     pub usd: Option<f64>,
     pub before: Option<f64>,
     pub decimals: u32,
+    /// Set for a lender's bookkeeping token: it is not money that moves.
+    pub of: Option<Of>,
+}
+
+/// Where a chain's coin is priced: ETH is ETH on every chain, so it takes Ethereum's price (Robinhood Chain has none of its
+/// own); any other coin goes by its wrapped token.
+pub fn coin_key(chain: i64) -> (i64, String) {
+    let c = if crate::swap::native_symbol(chain) == "ETH" { 1 } else { chain };
+    (c, crate::tokens::wrapped_native(c).unwrap_or("").to_lowercase())
+}
+
+/// What a lender's token stands for: a debt (variableDebtBasUSDC) or a deposit (aBasWETH), and of which token.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Of {
+    pub debt: bool,
+    pub symbol: String,
+    pub token: String,
+}
+
+impl Of {
+    pub fn label(&self, up: bool) -> &'static str {
+        match (self.debt, up) { (true, true) => "You owe", (true, false) => "Debt repaid", (false, true) => "Supplied to Aave", (false, false) => "Withdrawn from Aave" }
+    }
+}
+
+/// What an Aave token stands for; None for every other token. The contract names its underlying token itself.
+pub async fn of(http: &reqwest::Client, chain: i64, token: &str, symbol: &str) -> Option<Of> {
+    static KNOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(i64, String), Of>>> = std::sync::LazyLock::new(Default::default);
+    let debt = symbol.starts_with("variableDebt") || symbol.starts_with("stableDebt");
+    let mut c = symbol.chars();
+    if !debt && !(c.next() == Some('a') && c.next().is_some_and(|x| x.is_ascii_uppercase())) { return None; }
+    let k = (chain, token.to_lowercase());
+    if let Some(o) = KNOWN.lock().unwrap().get(&k) { return Some(o.clone()); }
+    let r = crate::swap::eth_call(http, chain, token, &crate::launchpads::selector("UNDERLYING_ASSET_ADDRESS()"), None).await.ok();
+    let under = r.map(|h| h.trim_start_matches("0x").to_string()).filter(|h| h.len() == 64 && h.starts_with(&"0".repeat(24))).map(|h| format!("0x{}", &h[24..]));
+    let Some(under) = under else {
+        // A debt stays a debt, also when its token could not be asked.
+        return debt.then(|| Of { debt, symbol: symbol.trim_start_matches("variableDebt").trim_start_matches("stableDebt").into(), token: String::new() });
+    };
+    let sym = crate::positions::token_meta(http, chain, std::slice::from_ref(&under)).await.get(&under).map(|m| m.0.clone())?;
+    let o = Of { debt, symbol: sym, token: under };
+    KNOWN.lock().unwrap().insert(k, o.clone());
+    Some(o)
 }
 
 /// The dry run's movements as lines with symbols, dollars and the balance held now. What leaves comes first.
 pub async fn lines(http: &reqwest::Client, tokens: &crate::swap::Catalog, chain: i64, wallet: &str, m: &Moved) -> Vec<Line> {
-    let wrapped = crate::tokens::wrapped_native(chain).unwrap_or("").to_lowercase();
-    let keys: Vec<(i64, String)> = m.net.keys().map(|t| (chain, if t == COIN { wrapped.clone() } else { t.clone() })).collect();
+    let keys: Vec<(i64, String)> = m.net.keys().map(|t| if t == COIN { coin_key(chain) } else { (chain, t.clone()) }).collect();
     let (px, rows) = futures::join!(
         crate::portfolio::prices(http, &keys),
         futures::future::join_all(m.net.iter().map(|(t, v)| async move {
             if t == COIN {
-                return (crate::swap::native_symbol(chain).to_string(), 18, Some(crate::builders::native_balance(http, chain, wallet).await), *v);
+                return (crate::swap::native_symbol(chain).to_string(), 18, Some(crate::builders::native_balance(http, chain, wallet).await), *v, None);
             }
             let (meta, held) = futures::join!(crate::swap::token_meta(http, tokens, chain, t), crate::builders::balance_of(http, chain, t, wallet));
             let (sym, dec) = meta.map(|x| (x.0, x.1)).unwrap_or(("?".into(), 18));
-            (sym, dec, held.ok(), *v)
+            let of = of(http, chain, t, &sym).await;
+            (sym, dec, held.ok(), *v, of)
         }))
     );
-    let mut out: Vec<Line> = m.net.keys().zip(&keys).zip(rows).map(|((t, k), (symbol, dec, held, v))| {
+    let mut out: Vec<Line> = m.net.keys().zip(&keys).zip(rows).map(|((t, k), (symbol, dec, held, v, of))| {
         let d = 10f64.powi(dec as i32);
         let amount = v as f64 / d;
-        Line { token: t.clone(), symbol, amount, usd: px.get(k).map(|p| p * amount), before: held.map(|h| h as f64 / d), decimals: dec }
+        Line { token: t.clone(), symbol, amount, usd: px.get(k).map(|p| p * amount), before: held.map(|h| h as f64 / d), decimals: dec, of }
     }).collect();
     out.sort_by(|a, b| (a.amount > 0.0).cmp(&(b.amount > 0.0)));
     out
@@ -46,9 +89,18 @@ pub async fn lines(http: &reqwest::Client, tokens: &crate::swap::Catalog, chain:
 
 /// The lines as preview `changes`. `reward`: a token that arrives as earnings, named so.
 pub fn changes(l: &[Line], chain: &str, reward: Option<&str>) -> Vec<Value> {
-    l.iter().map(|x| {
+    // A deposit taken out or put in is the same money as the token that moves: one line, named for what it is.
+    let same = |x: &Line| l.iter().find(|o| o.of.as_ref().is_some_and(|f| !f.debt && f.token == x.token) && (o.amount + x.amount).abs() <= x.amount.abs() * 0.01);
+    l.iter().filter(|x| !(x.of.as_ref().is_some_and(|f| !f.debt) && l.iter().any(|y| y.of.is_none() && same(y).is_some_and(|o| o.token == x.token)))).map(|x| {
+        if let Some(f) = &x.of {
+            let up = x.amount > 0.0;
+            let mut c = json!({ "label": f.label(up), "detail": if f.debt { format!("{} loan on {chain}", f.symbol) } else { format!("{} on {chain}", f.symbol) }, "amount": format!("{} {}", short(x.amount.abs()), f.symbol), "tone": if f.debt == up { "out" } else { "in" } });
+            if let Some(u) = x.usd { c["usd"] = json!(crate::preview::usd(u)); }
+            if let Some(b) = x.before.filter(|b| f.debt && b + x.amount >= 0.0) { c["before"] = json!(short(b)); c["after"] = json!(short(b + x.amount)); }
+            return c;
+        }
         let out = x.amount < 0.0;
-        let label = if out { "You send" } else if reward == Some(x.symbol.as_str()) { "Rewards claimed" } else { "You get" };
+        let label = if let Some(f) = same(x).and_then(|o| o.of.as_ref()) { f.label(out) } else if out { "You send" } else if reward == Some(x.symbol.as_str()) { "Rewards claimed" } else { "You get" };
         let mut c = json!({ "label": label, "detail": format!("{} on {chain}", x.symbol), "amount": format!("{}{} {}", if out { "-" } else { "+" }, short(x.amount.abs()), x.symbol), "tone": if out { "out" } else { "in" } });
         if let Some(u) = x.usd { c["usd"] = json!(format!("{}{}", if out { "-" } else { "+" }, crate::preview::usd(u))); }
         if let Some(b) = x.before {
@@ -105,7 +157,7 @@ fn fit(s: String, chain: &str, plain: &str) -> String {
 
 /// One sentence for one build.
 pub fn sentence(tool: &str, r: &Value, l: &[Line], chain: &str) -> String {
-    let (out, get): (Vec<&Line>, Vec<&Line>) = l.iter().partition(|x| x.amount < 0.0);
+    let (out, get): (Vec<&Line>, Vec<&Line>) = l.iter().filter(|x| x.of.is_none()).partition(|x| x.amount < 0.0);
     let (pay, got) = (join(&out), join(&get));
     let pair = name(r["pair"].as_str().unwrap_or("this position"));
     let on = format!(" on {chain}");
@@ -130,7 +182,23 @@ pub fn sentence(tool: &str, r: &Value, l: &[Line], chain: &str) -> String {
         "build_withdraw" if !get.is_empty() => format!("Withdraw {got}{on}."),
         "build_vault_deposit" if !out.is_empty() => format!("Deposit {pay} into a vault{on}."),
         "build_vault_withdraw" if !get.is_empty() => format!("Take about {got} out of a vault{on}."),
-        "build_bridge" if !out.is_empty() => format!("Move {pay} from {chain} to {}.", name(r["quote"]["onChain"].as_str().unwrap_or("another chain"))),
+        "build_bridge" if !out.is_empty() => {
+            let to = name(r["quote"]["onChain"].as_str().unwrap_or("another chain"));
+            match r["quote"]["receive"].as_str().and_then(|x| x.split_once(' ')).and_then(|(n, s)| Some((n.parse::<f64>().ok()?, s))) {
+                Some((n, sym)) => format!("Move {pay} from {chain} to {to}, arriving as about {} {}.", say(n), name(sym)),
+                None => format!("Move {pay} from {chain} to {to}."),
+            }
+        }
+        "build_token_launch" if r["coin"].is_object() => {
+            let (long, sym) = (r["coin"]["name"].as_str().unwrap_or("").trim(), r["coin"]["symbol"].as_str().unwrap_or(""));
+            let clean = |s: &str| !s.is_empty() && s.len() <= 32 && !s.to_lowercase().contains("http") && s.chars().all(|c| c.is_ascii_alphanumeric() || " -+$&".contains(c));
+            let coin = match (clean(long), clean(sym)) { (true, true) => format!("{long} ({sym})"), (_, true) => sym.to_string(), _ => "a new coin".into() };
+            let pad = match r["launchpad"].as_str().unwrap_or("") { "pons" => "PONS", "clanker" => "Clanker", "zora" => "Zora", "flap" => "Flap", _ => "a launchpad" };
+            // Never called free when the transaction sends coin, also when no node could run it.
+            let sends: u128 = r["transactions"].as_array().into_iter().flatten().map(|t| { let v = t["value"].as_str().unwrap_or("0"); v.strip_prefix("0x").map_or_else(|| v.parse().ok(), |h| u128::from_str_radix(h, 16).ok()).unwrap_or(0) }).sum();
+            let cost = if !out.is_empty() { format!(" for {pay}") } else if sends > 0 { format!(" for {} {}", say(sends as f64 / 1e18), crate::swap::native_symbol(r["chainId"].as_i64().unwrap_or(1))) } else { " (you pay only gas)".into() };
+            format!("Launch {coin} on {pad}{cost}. It's public and can't be undone.")
+        }
         "build_merkl_claim" | "build_launch_claim" | "build_aero_claim" if !get.is_empty() => format!("Claim about {got}{on}."),
         _ => match (out.is_empty(), get.is_empty()) {
             (false, false) => format!("Pay {pay} and get about {got}{on}."),
@@ -171,6 +239,7 @@ const SPOKEN: &[(&[&str], u8, &str)] = &[
 /// The warning that matters most, short enough to say. None when there is nothing to warn about.
 pub fn warning(all: &[String]) -> Option<String> {
     all.iter().filter(|w| !w.contains(" is in the BTB registry") && !(w.contains("in the BTB registry.") && !w.contains("not in"))).map(|w| {
+        if w.starts_with(crate::lend::MUST_REPAY) { return (1, w.clone()); }
         let low = w.to_lowercase();
         SPOKEN.iter().find(|(k, _, _)| k.iter().any(|k| low.contains(k))).map(|(_, rank, s)| (*rank, s.to_string())).unwrap_or_else(|| (3, plain(w)))
     }).min_by_key(|x| x.0).map(|x| x.1)
@@ -200,14 +269,17 @@ pub async fn finish(tool: &str, mut r: Value, ctx: &Ctx<'_>) -> Value {
         return r;
     }
     let chain_id = r["chainId"].as_i64().unwrap_or(0);
-    let wallet = r["wallet"].as_str().unwrap_or("").to_string();
+    // Some builders (launches) name the wallet only as the sender of their transactions.
+    let wallet = r["wallet"].as_str().or_else(|| r["transactions"][0]["from"].as_str()).unwrap_or("").to_string();
     let chain = if chain_id == 0 { "Solana".to_string() } else { crate::portfolio::chain_label(chain_id) };
     let own: Vec<(String, String, u128)> = r["transactions"].as_array().into_iter().flatten().filter(|t| t["chainId"].is_null() || t["chainId"].as_i64() == Some(chain_id)).map(|t| (t["to"].as_str().unwrap_or("").into(), t["data"].as_str().unwrap_or("0x").into(), u(&t["value"]))).collect();
     let mut l = Vec::new();
+    let mut gas_used = 0u64;
     let failed = matches!(r["simulation"]["status"].as_str(), Some("reverted" | "failed")) || r["signLinkWithheld"].is_string();
     if !failed && chain_id > 0 && !own.is_empty() && crate::builders::is_addr(&wallet) {
         let steps: Vec<crate::sim::Step> = own.iter().map(|(t, d, v)| crate::sim::Step { to: t, data: d, value: *v }).collect();
         if let Some((sims, moved)) = crate::sim::run(ctx.http, chain_id, &wallet, &steps).await && sims.iter().all(|s| s["status"] == "passed") {
+            gas_used = sims.iter().filter_map(|s| s["gasUsed"].as_u64()).sum();
             l = lines(ctx.http, ctx.tokens, chain_id, &wallet, &moved).await;
             let reward = r["reward"].as_str().map(String::from);
             let made = changes(&l, &chain, reward.as_deref());
@@ -228,6 +300,17 @@ pub async fn finish(tool: &str, mut r: Value, ctx: &Ctx<'_>) -> Value {
             }
         }
     }
+    // What the network takes, for builders that did not say it themselves.
+    if gas_used > 0 && r["preview"]["rows"].as_array().is_some_and(|x| !x.iter().any(|c| matches!(c["label"].as_str(), Some("Network fee" | "Fees")))) {
+        let coin = [coin_key(chain_id)];
+        let (gp, px) = futures::join!(crate::bundle::gas_price(ctx.http, chain_id), crate::portfolio::prices(ctx.http, &coin));
+        if let Some(g) = gp {
+            let n = gas_used as f64 * g / 1e18;
+            let usd = px.get(&coin[0]).map(|p| n * p);
+            let text = format!("{}{} {} in gas{}", if n < 0.0001 { "" } else { "about " }, say(n), crate::swap::native_symbol(chain_id), usd.map(|x| format!(" ({})", if x < 0.01 { "under $0.01".into() } else { crate::preview::usd(x) })).unwrap_or_default());
+            if let Some(rows) = r["preview"]["rows"].as_array_mut() { rows.push(json!({ "label": "Network fee", "value": text })); }
+        }
+    }
     let mut all = texts(&r);
     if r["range"]["inRangeNow"] == false {
         let w = "The chosen range is not at the current price: it earns nothing until the price moves into it.".to_string();
@@ -238,7 +321,7 @@ pub async fn finish(tool: &str, mut r: Value, ctx: &Ctx<'_>) -> Value {
         for c in r["preview"]["changes"].as_array().into_iter().flatten() {
             let a = c["amount"].as_str().unwrap_or("");
             if let Some((n, sym)) = a.split_once(' ') && let Ok(x) = n.replace(',', "").parse::<f64>() {
-                l.push(Line { token: String::new(), symbol: sym.into(), amount: x, usd: None, before: None, decimals: 18 });
+                l.push(Line { token: String::new(), symbol: sym.into(), amount: x, usd: None, before: None, decimals: 18, of: None });
             }
         }
     }
@@ -275,8 +358,30 @@ pub fn u(v: &Value) -> u128 {
 mod tests {
     use super::*;
 
+    /// A loan's debt token was shown as money received, and a repaid one as money sent (2026-12-24).
+    #[test]
+    fn a_launch_is_never_called_free_when_it_sends_coin() {
+        let r = |v: &str| json!({ "launchpad": "pons", "chainId": 4663, "coin": { "name": "BTB Launch Test", "symbol": "BTBTEST" }, "transactions": [{ "value": v }] });
+        assert_eq!(sentence("build_token_launch", &r("0x1c6bf52634000"), &[], "Robinhood Chain"), "Launch BTB Launch Test (BTBTEST) on PONS for 0.0005 ETH. It's public and can't be undone.");
+        assert!(sentence("build_token_launch", &r("0x0"), &[], "Robinhood Chain").contains("only gas"));
+    }
+
+    #[test]
+    fn debts_and_deposits_are_not_money_that_moves() {
+        let of = |t: &str, debt: bool, s: &str, x: f64| Line { token: t.into(), of: Some(Of { debt, symbol: s.into(), token: format!("0x{s}") }), ..l("aToken", x) };
+        let real = |s: &str, x: f64| Line { token: format!("0x{s}"), ..l(s, x) };
+        let seen = |l: &[Line]| changes(l, "Base", None).iter().map(|c| format!("{}: {} ({})", c["label"].as_str().unwrap(), c["amount"].as_str().unwrap(), c["tone"].as_str().unwrap())).collect::<Vec<_>>();
+        let loan = [real("USDC", 0.25), of("0xd", true, "USDC", 0.25)];
+        assert_eq!(seen(&loan), ["You get: +0.25 USDC (in)", "You owe: 0.25 USDC (out)"]);
+        assert_eq!(sentence("build_borrow", &json!({}), &loan, "Base"), "Borrow 0.25 USDC on Base.");
+        let back = [real("USDC", -0.219), of("0xd", true, "USDC", -0.25), of("0xa", false, "WETH", -0.000804), real("WETH", 0.000804)];
+        assert_eq!(seen(&back), ["You send: -0.219 USDC (out)", "Debt repaid: 0.25 USDC (in)", "Withdrawn from Aave: +0.000804 WETH (in)"]);
+        let w = format!("{} If your collateral falls about 76%, it can be sold.", crate::lend::MUST_REPAY);
+        assert_eq!(warning(&["Gas (about $1) is high".into(), w.clone()]).unwrap(), w);
+    }
+
     fn l(symbol: &str, amount: f64) -> Line {
-        Line { token: "0x1".into(), symbol: symbol.into(), amount, usd: Some(amount), before: Some(10.0), decimals: 18 }
+        Line { token: "0x1".into(), symbol: symbol.into(), amount, usd: Some(amount), before: Some(10.0), decimals: 18, of: None }
     }
     fn speakable(s: &str) {
         assert!(words(s) <= 20 && !s.contains("0x") && !s.contains("://") && !s.contains(['*', '`', '[', '#']), "{s}");

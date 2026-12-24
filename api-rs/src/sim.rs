@@ -222,10 +222,16 @@ pub async fn run(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'
         return Some((vec![], Moved::default()));
     }
     let calls: Vec<Value> = steps.iter().map(|s| { let mut c = json!({ "from": from, "to": s.to, "data": s.data }); if s.value > 0 { c["value"] = json!(format!("0x{:x}", s.value)); } c }).collect();
+    // The coin's change is the wallet's balance before and after: some chains' nodes (Robinhood Chain) do not log coins that
+    // move, so a launch fee looked free. Multicall3's getEthBalance, asked as the first and the last call.
+    let bal = json!({ "from": "0x000000000000000000000000000000000000dead", "to": "0xca11bde05977b3631167028862be2a173976ca11", "data": format!("0x4d2301cc{:0>64}", from.trim_start_matches("0x").to_lowercase()) });
+    let n = calls.len();
+    let calls: Vec<Value> = std::iter::once(bal.clone()).chain(calls).chain(std::iter::once(bal)).collect();
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": calls }], "validation": false, "traceTransfers": true }, "latest"] });
     for _ in 0..3 {
         let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await else { continue };
-        let Some(results) = v["result"][0]["calls"].as_array() else { continue };
+        let Some(all) = v["result"][0]["calls"].as_array().filter(|a| a.len() == n + 2) else { continue };
+        let results = &all[1..=n];
         let mut moved = Moved::default();
         let mut out = Vec::new();
         let mut failed = false;
@@ -242,6 +248,10 @@ pub async fn run(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'
             }
         }
         name_errors(http, &mut out).await;
+        let held = |r: &Value| r["returnData"].as_str().filter(|h| r["status"] == "0x1" && h.len() == 66).and_then(|h| i128::from_str_radix(&h[2..], 16).ok());
+        if !failed && let (Some(a), Some(b)) = (held(&all[0]), held(&all[n + 1])) {
+            moved.net.insert(crate::outcome::COIN.into(), b - a);
+        }
         moved.net.retain(|_, v| *v != 0);
         return Some((out, moved));
     }

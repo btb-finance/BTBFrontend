@@ -169,16 +169,25 @@ fn missed(chain: i64) -> Vec<(String, f64, u32)> {
     vec![]
 }
 
-/// Every ERC-20 a wallet holds on a chain with an indexer; empty on the other chains. Blockscout first, then Alchemy,
-/// which also answers for wallets holding thousands of spam tokens, where Blockscout runs out of time.
+/// Every ERC-20 a wallet holds on a chain with an indexer; empty on the other chains. Alchemy first: a list costs it 20 of
+/// 30 million free units a month. Blockscout has 100,000 free credits a day for everything, so it is only the backup.
 async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
+    match indexed_tokens(http, chain, wallet).await {
+        Some(l) => l,
+        None if INDEXED.contains(&chain) => missed(chain),
+        None => vec![],
+    }
+}
+
+/// The chains with an index of every token a wallet holds.
+const INDEXED: &[i64] = &[1, 10, 56, 130, 8453, 42161, 4663, 57073, 5042];
+
+/// The same list, or None when the chain has no index or none answered.
+pub async fn indexed_tokens(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
     const BLOCKSCOUT: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
     // Arc: the only unlisted tokens that matter here are vaults (no known pair factory is there), and we know them all.
     if chain == crate::arcvaults::ARC && let Some(l) = crate::arcvaults::held(http, wallet).await {
-        return l;
-    }
-    if BLOCKSCOUT.contains(&chain) && let Some(l) = blockscout_tokens(http, chain, wallet).await {
-        return l;
+        return Some(l);
     }
     let net = match chain {
         1 => "eth-mainnet",
@@ -189,14 +198,17 @@ async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(St
         42161 => "arb-mainnet",
         4663 => "robinhood-mainnet",
         57073 => "ink-mainnet",
-        // Arc: Alchemy answers, but a list with tokens in it was never seen, and a wrong empty list would hide a position.
-        _ if BLOCKSCOUT.contains(&chain) => return missed(chain),
-        _ => return vec![],
+        // Its lists matched the balances on chain for every vault share checked (2026-12-24).
+        5042 => "arc-mainnet",
+        _ => return None,
     };
-    match crate::keys::get("ALCHEMY_KEY") {
-        Some(key) => alchemy_tokens(http, &format!("https://{net}.g.alchemy.com/v2/{key}"), wallet).await.unwrap_or_else(|| missed(chain)),
-        None => missed(chain),
+    if let Some(key) = crate::keys::get("ALCHEMY_KEY") && let Some(l) = alchemy_tokens(http, &format!("https://{net}.g.alchemy.com/v2/{key}"), wallet).await {
+        return Some(l);
     }
+    if BLOCKSCOUT.contains(&chain) && let Some(l) = blockscout_tokens(http, chain, wallet).await {
+        return Some(l);
+    }
+    None
 }
 
 async fn blockscout_tokens(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
@@ -291,7 +303,7 @@ async fn classify(http: &reqwest::Client, chain: i64, tokens: &[(String, f64, u3
 }
 
 /// Symbol and decimals for tokens, in one multicall.
-async fn metas(http: &reqwest::Client, chain: i64, addrs: &[String]) -> HashMap<String, (String, u32)> {
+pub async fn metas(http: &reqwest::Client, chain: i64, addrs: &[String]) -> HashMap<String, (String, u32)> {
     let calls: Vec<(String, Vec<u8>)> = addrs.iter().flat_map(|a| [call(a, "symbol()", &[]), call(a, "decimals()", &[])]).collect();
     let res = crate::positions::mc(http, chain, &calls).await;
     addrs.iter().enumerate().map(|(i, a)| {

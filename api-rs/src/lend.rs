@@ -294,6 +294,17 @@ fn wallet_of(a: &Map<String, Value>) -> Result<String, ToolError> {
     Ok(w.to_lowercase())
 }
 
+/// What a wallet still owes on Aave V3 on a chain, in dollars; None when it cannot be read.
+pub async fn owed_usd(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<f64> {
+    let av = aave(http, chain).await.ok()?;
+    let a = read(http, chain, &av.pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(wallet).ok()?]).await.ok()?;
+    a.get(1)?;
+    Some(u128_of(a.get(1)) as f64 / 1e8)
+}
+
+/// How the warning of every loan starts.
+pub const MUST_REPAY: &str = "You must repay this with interest.";
+
 pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
@@ -326,12 +337,15 @@ pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         }
         steps.push((av.pool.clone(), encode("function supply(address,uint256,address,uint16)", vec![addr(&sasset)?, uint(sraw), addr(&wallet)?, DynSolValue::Uint(U256::ZERO, 16)]), format!("Supply {sa} {ssym} to Aave as collateral")));
     }
-    let (acct, price, cfg) = futures::join!(
+    let (acct, price, cfg, rates) = futures::join!(
         read(http, chain, &av.pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(&wallet)?]),
         read(http, chain, &av.oracle, "function getAssetPrice(address) returns (uint256)", vec![addr(&asset)?]),
         read(http, chain, &av.provider, "function getReserveConfigurationData(address) returns (uint256,uint256,uint256,uint256,uint256,bool,bool,bool,bool,bool)", vec![addr(&asset)?]),
+        read(http, chain, &av.provider, "function getReserveData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint256,uint40)", vec![addr(&asset)?]),
     );
     let acct = acct?;
+    // Aave gives a yearly rate that compounds every second.
+    let apy = rates.ok().map(|r| u128_of(r.get(6)) as f64 / 1e27).filter(|r| *r > 0.0).map(|r| (r.exp_m1() * 10_000.0).round() / 100.0);
     if !cfg?.get(6).and_then(|v| v.as_bool()).unwrap_or(false) {
         return Err(ToolError(format!("{sym} cannot be borrowed on Aave V3 here.")));
     }
@@ -355,19 +369,29 @@ pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         )));
     }
     steps.push((av.pool.clone(), encode("function borrow(address,uint256,uint256,uint16,address)", vec![addr(&asset)?, uint(raw), uint(2), DynSolValue::Uint(U256::ZERO, 16), addr(&wallet)?]), format!("Borrow {amount} {sym} from Aave (variable rate)")));
+    let drop = (1.0 - 1.0 / hf_after) * 100.0;
+    let cents = |x: f64| crate::pools::num((x * 100.0).round() / 100.0);
     let plan: Vec<crate::sim::Step> = steps.iter().map(|(to, data, _)| crate::sim::Step { to, data, value: 0 }).collect();
     let sims = crate::sim::steps(http, chain, &wallet, &plan).await;
     let txs: Vec<Value> = steps.iter().enumerate().map(|(i, (to, data, label))| json!({ "step": i + 1, "label": label, "chainId": chain, "from": wallet, "to": to, "data": data, "value": "0x0" })).collect();
     let r = json!({
         "chainId": chain, "wallet": wallet, "protocol": "Aave V3",
-        "borrow": { "token": sym, "amount": amount, "usd": crate::pools::num(borrow_usd.round()) },
-        "after": { "collateralUsd": crate::pools::num(new_coll.round()), "debtUsd": crate::pools::num(new_debt.round()), "healthFactor": crate::pools::num((hf_after * 100.0).round() / 100.0), "collateralDropToLiquidationPct": crate::pools::num(((1.0 - 1.0 / hf_after) * 1000.0).round() / 10.0) },
+        "borrow": { "token": sym, "amount": amount, "usd": cents(borrow_usd), "apyPct": apy, "rate": "variable" },
+        "after": { "collateralUsd": cents(new_coll), "debtUsd": cents(new_debt), "healthFactor": crate::pools::num((hf_after * 100.0).round() / 100.0), "collateralDropToLiquidationPct": crate::pools::num(((1.0 - 1.0 / hf_after) * 1000.0).round() / 10.0) },
         "simulation": crate::sim::summary(&sims),
         "transactions": txs,
+        "warnings": [format!("{MUST_REPAY} If your collateral falls about {drop:.0}%, it can be sold.")],
         "notes": ["Variable rate: the interest changes with demand. Repay with build_repay. Watch the health factor with loan_health; under 1 the collateral is sold at a discount.", "Nothing was signed or sent. Not financial advice."],
     });
     let per: Vec<Option<Value>> = sims.iter().map(|s| Some(s.clone())).collect();
-    Ok(crate::signlink::with_sign_link(r, &format!("Borrow {amount} {sym} on Aave"), &wallet, &per, None))
+    let mut r = crate::signlink::with_sign_link(r, &format!("Borrow {amount} {sym} on Aave"), &wallet, &per, None);
+    if let Some(rows) = r["preview"]["rows"].as_array_mut() {
+        let row = |k: &str, v: String| json!({ "label": k, "value": v });
+        rows.push(row("Borrow rate", apy.map_or("Variable. The rate could not be read right now".into(), |a| format!("{a}% a year now. It is variable, so it can change"))));
+        rows.push(row("Health factor after", format!("{hf_after:.2}. Under 1, the collateral can be sold")));
+        rows.push(row("Room before that", format!("Your collateral can fall {drop:.1}%")));
+    }
+    Ok(r)
 }
 
 pub async fn build_repay(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {

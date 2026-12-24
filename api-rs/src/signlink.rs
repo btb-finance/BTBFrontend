@@ -450,16 +450,87 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
         native_out += first_num(&st["nativeSent"]).unwrap_or(0.0);
         if gas_unit.is_empty() { gas_unit = st["fee"].as_str().and_then(|x| x.split_whitespace().nth(1)).unwrap_or("").to_string(); }
     }
+    // A wallet's batch is one transaction to the wallet itself: the coin its steps carried is in the plan.
+    let all_steps = plan["steps"].as_array().cloned().unwrap_or_default();
+    let ran: Vec<Value> = all_steps.iter().zip(&steps).filter(|(_, st)| st["status"] == "confirmed").map(|(p, _)| p.clone()).collect();
+    native_out += all_steps.iter().zip(&steps).filter(|(_, st)| st["status"] == "confirmed" && st["batch"] == true).map(|(p, _)| crate::outcome::u(&p["value"]) as f64 / 1e18).sum::<f64>();
+    // The exact change of the coin, received coins included; read once and kept with the plan, as nodes forget old balances.
+    let mut hashes: Vec<String> = steps.iter().filter(|s| s["status"] == "confirmed").filter_map(|s| s["hash"].as_str().map(String::from)).collect();
+    hashes.sort();
+    hashes.dedup();
+    let coin = if solana || hashes.is_empty() { None } else {
+        let k = hashes.join(",");
+        match plan["coinChange"].get(&k).and_then(|v| v.as_str()?.parse::<i128>().ok()) {
+            Some(v) => Some(v),
+            None => {
+                let v = crate::bundle::coin_change(http, chain_id, &wallet, &hashes).await;
+                if let Some(v) = v { change(&link, |p| p["coinChange"] = json!({ k: v.to_string() })); }
+                v
+            }
+        }
+    };
+    let coin = coin.map_or(-native_out, |v| v as f64 / 1e18);
+    if gas_unit.is_empty() && !solana { gas_unit = crate::swap::native_symbol(chain_id).to_string(); }
+    let sent = if solana { vec![] } else { sends(http, chain_id, &wallet, &ran).await };
+    // Change left over from rounding is listed, but it is not what the person "got": under 1% of what went through.
+    let mut through: std::collections::HashMap<String, f64> = Default::default();
+    for t in steps.iter().filter(|s| s["status"] == "confirmed").flat_map(|s| s["tokenTransfers"].as_array().into_iter().flatten()) {
+        *through.entry(t["token"].as_str().unwrap_or("").to_lowercase()).or_default() += t["amount"].as_str().and_then(|a| a.parse::<f64>().ok()).unwrap_or(0.0);
+    }
+    for (i, x) in plan["expect"].as_array().into_iter().flatten().enumerate() {
+        if !all_steps.iter().zip(&steps).any(|(p, s)| p["part"].as_u64() == Some(i as u64) && s["batch"] == true) { continue; }
+        for (t, v) in x.as_object().into_iter().flatten() {
+            if let (Some(v), Some(d)) = (v.as_str().and_then(|v| v.parse::<f64>().ok()), plan["names"][t][1].as_i64()) { *through.entry(t.clone()).or_default() += v.abs() / 10f64.powi(d as i32); }
+        }
+    }
     let mut wallet_changes: Vec<Value> = net.into_iter().filter(|(_, (_, a))| a.abs() > 0.0).map(|(token, (symbol, amount))| json!({ "token": token, "symbol": symbol, "amount": amount })).collect();
-    if native_out > 0.0 { wallet_changes.push(json!({ "token": "native", "symbol": gas_unit, "amount": -native_out })); }
+    if coin != 0.0 { wallet_changes.push(json!({ "token": "native", "symbol": gas_unit, "amount": coin })); }
+    // A lender's debt or deposit token is named for what it is, and never counted as money paid or got.
+    let ofs = futures::future::join_all(wallet_changes.iter().map(|c| crate::outcome::of(http, chain_id, c["token"].as_str().unwrap_or(""), c["symbol"].as_str().unwrap_or("")))).await;
+    let mut owes = String::new();
+    for (c, o) in wallet_changes.iter_mut().zip(ofs) {
+        let Some(o) = o else { continue };
+        c["kind"] = json!(if o.debt { "debt" } else { "deposit" });
+        c["of"] = json!(o.symbol);
+        let a = c["amount"].as_f64().unwrap_or(0.0);
+        c["label"] = json!(o.label(a > 0.0));
+        if o.debt && a > 0.0 && o.symbol.chars().all(|x| x.is_ascii_alphanumeric() || ".-+$".contains(x)) { owes = format!(" You owe {} {}, plus interest.", crate::outcome::say(a), o.symbol); }
+    }
     let queued = steps.iter().any(|s| matches!(s["status"].as_str(), Some("queued" | "ready_to_execute")));
     let failed = steps.iter().any(|s| s["status"] == "failed");
-    let (summary, warning) = said(&steps, &wallet_changes, done, queued, failed);
+    let (mut summary, warning) = said(&steps, &wallet_changes.iter().filter(|c| c["kind"].is_null() && c["amount"].as_f64().unwrap_or(0.0).abs() >= through.get(c["token"].as_str().unwrap_or("")).copied().unwrap_or(0.0) * 0.01).cloned().collect::<Vec<_>>(), done, queued, failed);
+    if done && !solana {
+        let rows: Vec<(String, String, f64)> = wallet_changes.iter().filter(|c| c["kind"].is_null()).map(|c| (c["token"].as_str().unwrap_or("").to_string(), c["symbol"].as_str().unwrap_or("?").to_string(), c["amount"].as_f64().unwrap_or(0.0))).collect();
+        if let Some(t) = result_line(is_sale(&plan), sent.len() == all_steps.len(), &before_sending(&rows, &sent), &sent).or_else(|| if bundle { story(&plan, &by_part(&plan, &steps), &sent) } else { None }) { summary = t; }
+        summary.push_str(&owes);
+        if wallet_changes.iter().any(|c| c["kind"] == "debt" && c["amount"].as_f64().unwrap_or(0.0) < 0.0) && let Some(t) = repaid_line(&plan, &wallet_changes, crate::lend::owed_usd(http, chain_id, &wallet).await) { summary = t; }
+    }
+    // A bridge is not done when its source side is: only when the money has arrived.
+    let mut delivery = Value::Null;
+    let mut done = done;
+    if done && let Some(b) = bridge_of(&plan) && let Some(h) = steps.last().and_then(|s| s["hash"].as_str().map(String::from)) {
+        delivery = if plan["delivered"].is_object() { plan["delivered"].clone() } else {
+            let mut m = Map::new();
+            for (k, v) in [("hash", h), ("fromChain", chain_id.to_string()), ("toChain", b["toChainId"].to_string())] { m.insert(k.into(), json!(v)); }
+            let v = crate::lite::bridge_status(&m, http).await.unwrap_or(Value::Null);
+            if v["status"] == "DONE" { change(&link, |p| p["delivered"] = v.clone()); }
+            v
+        };
+        let (line, stage) = bridge_line(b, &delivery);
+        summary = line;
+        done = stage == "delivered";
+        if !delivery.is_object() { delivery = json!({ "status": "PENDING" }); }
+        delivery["stage"] = json!(stage);
+        delivery["toChain"] = b["to"].clone();
+        delivery["expected"] = b["receive"].clone();
+    }
+    let on_the_way = !delivery.is_null() && !done;
     Ok(json!({
+        "bridge": delivery,
         "title": plan["title"], "wallet": plan["wallet"], "chainId": plan["chainId"], "done": done, "summary": summary, "warning": warning, "steps": steps,
-        "walletChanges": wallet_changes, "gasPaid": if gas > 0.0 { json!(format!("{} {gas_unit}", crate::pools::num_text((gas * 1e9).round() / 1e9))) } else { Value::Null },
+        "walletChanges": wallet_changes, "sent": sent, "gasPaid": if gas > 0.0 { json!(format!("{} {gas_unit}", crate::pools::num_text((gas * 1e9).round() / 1e9))) } else { Value::Null },
         "linkExpired": chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0),
-        "next": if done { "All steps confirmed." } else if queued { "Queued in the Safe: it runs once enough owners sign and someone executes it. Check again later." } else if failed { "A step failed on chain: rebuild it and check the dry run." } else { "Not finished yet: the person can keep signing from the same link while it is valid." },
+        "next": if on_the_way { "The source side is confirmed. Check again in a minute: done turns true when the money has arrived." } else if done { "All steps confirmed." } else if queued { "Queued in the Safe: it runs once enough owners sign and someone executes it. Check again later." } else if failed { "A step failed on chain: rebuild it and check the dry run." } else { "Not finished yet: the person can keep signing from the same link while it is valid." },
     }))
 }
 
@@ -505,12 +576,253 @@ async fn batch_status(http: &reqwest::Client, chain: i64, wallet: &str, hash: &s
     json!({ "status": "confirmed", "hash": hash, "link": link, "batch": true, "tokenTransfers": moves, "fee": if own { json!(format!("{fee} {}", crate::swap::native_symbol(chain))) } else { Value::Null } })
 }
 
+/// The money these steps send straight to another address, read from their calldata: (token or "native", raw amount, recipient).
+fn raw_sends(steps: &[Value], wallet: &str) -> Vec<(String, u128, String)> {
+    steps.iter().filter_map(|s| {
+        let to = s["to"].as_str()?.to_lowercase();
+        let data = s["data"].as_str().unwrap_or("0x").to_lowercase();
+        let (token, amount, who) = if let Some(a) = data.strip_prefix("0xa9059cbb").filter(|a| a.len() >= 128 && a.is_ascii()) {
+            (to, u128::from_str_radix(a[64..128].trim_start_matches('0'), 16).ok()?, format!("0x{}", &a[24..64]))
+        } else if data.len() <= 2 {
+            ("native".into(), crate::outcome::u(&s["value"]), to)
+        } else {
+            return None;
+        };
+        (amount > 0 && !who.eq_ignore_ascii_case(wallet)).then_some((token, amount, who))
+    }).collect()
+}
+
+/// The sends of these steps with their token's name: `{token, symbol, amount, to}`.
+pub async fn sends(http: &reqwest::Client, chain: i64, wallet: &str, steps: &[Value]) -> Vec<Value> {
+    let raw = raw_sends(steps, wallet);
+    let mut toks: Vec<String> = raw.iter().map(|r| r.0.clone()).filter(|t| t != "native").collect();
+    toks.sort();
+    toks.dedup();
+    let meta = if toks.is_empty() { Default::default() } else { crate::positions::token_meta(http, chain, &toks).await };
+    raw.into_iter().filter_map(|(t, v, to)| {
+        let (sym, dec) = if t == "native" { (crate::swap::native_symbol(chain).to_string(), 18) } else { meta.get(&t).cloned()? };
+        let amount: f64 = crate::builders::units(v, dec).parse().ok()?;
+        Some(json!({ "token": t, "symbol": sym, "amount": amount, "to": to }))
+    }).collect()
+}
+
+/// What the other steps did, without the sends: the net change of each token (token, symbol, amount) plus what was sent of it.
+pub fn before_sending(net: &[(String, String, f64)], sent: &[Value]) -> Vec<(String, String, f64)> {
+    let mut l = net.to_vec();
+    for s in sent {
+        let (t, a) = (s["token"].as_str().unwrap_or(""), s["amount"].as_f64().unwrap_or(0.0));
+        match l.iter_mut().find(|x| x.0 == t) {
+            Some(x) => {
+                x.2 += a;
+                // What is left of a token that was only sent is rounding.
+                if x.2.abs() < a * 1e-9 { x.2 = 0.0; }
+            }
+            None => l.push((t.into(), s["symbol"].as_str().unwrap_or("?").into(), a)),
+        }
+    }
+    l.retain(|x| x.2 != 0.0);
+    l
+}
+
+/// Whether a plan only swaps, or swaps and sends: then its result can be told as a sale.
+fn is_sale(plan: &Value) -> bool {
+    const SALES: &[&str] = &["swap", "sell_all", "sell_many"];
+    match plan["bundle"].as_array() {
+        Some(b) => {
+            let act = |x: &Value| x["do"].as_str().unwrap_or("").trim_start_matches("build_").to_string();
+            b.iter().any(|x| SALES.contains(&act(x).as_str())) && b.iter().all(|x| SALES.contains(&act(x).as_str()) || act(x) == "send")
+        }
+        None => plan["steps"].as_array().into_iter().flatten().any(|s| !s["swap"].is_null() && s["swap"]["kind"] != "bridge"),
+    }
+}
+
+/// Where a link's money goes when it leaves the chain: `{toChainId, to, from, receive}`; None when it stays.
+pub fn bridge_of(plan: &Value) -> Option<&Value> {
+    Some(&plan["bridge"]).filter(|b| b.is_object()).or_else(|| plan["steps"].as_array()?.iter().map(|s| &s["swap"]).find(|s| s["kind"] == "bridge"))
+}
+
+/// "0.000797362028513857 ETH" as a person says it.
+fn say_amount(t: &str) -> Option<String> {
+    let (n, sym) = t.split_once(' ')?;
+    (!sym.is_empty() && sym.len() <= 24 && sym.chars().all(|c| c.is_ascii_alphanumeric() || ".-+$".contains(c))).then_some(())?;
+    Some(format!("{} {sym}", crate::outcome::say(n.replace(',', "").parse().ok()?)))
+}
+
+/// A bridge after its source side confirmed: the sentence, and "arriving", "failed" or "delivered".
+fn bridge_line(b: &Value, st: &Value) -> (String, &'static str) {
+    let (from, to) = (b["from"].as_str().unwrap_or("the source chain"), b["to"].as_str().unwrap_or("the other chain"));
+    let what = b["receive"].as_str().and_then(|r| r.split_once(' ')).and_then(|r| say_amount(&format!("1 {}", r.1))).and_then(|t| t.split_once(' ').map(|x| x.1.to_string())).unwrap_or_else(|| "money".into());
+    match st["status"].as_str() {
+        Some("DONE") => {
+            let sent = st["sent"].as_str().and_then(say_amount).map(|s| format!("Bridged {s} from {from}.")).unwrap_or_else(|| format!("Bridged from {from}."));
+            let got = st["received"].as_str().and_then(say_amount).unwrap_or_else(|| format!("Your {what}"));
+            (format!("{sent} {got} arrived on {to}."), "delivered")
+        }
+        Some("FAILED") => (format!("The bridge did not deliver. The money is usually paid back on {from}."), "failed"),
+        _ => (format!("Sent from {from}. Waiting for your {what} on {to}."), "arriving"),
+    }
+}
+
+/// A repaid loan, told first: "Loan repaid in full (0.25 USDC). 0.000804 WETH withdrawn from Aave. You have no debt left."
+fn repaid_line(plan: &Value, moved: &[Value], owed: Option<f64>) -> Option<String> {
+    if plan["bundle"].as_array().into_iter().flatten().any(|x| !matches!(x["do"].as_str(), Some("swap" | "sell_all" | "balance" | "repay" | "withdraw"))) { return None; }
+    let of = |kind: &str| moved.iter().filter(|c| c["kind"] == kind && c["amount"].as_f64().unwrap_or(0.0) < 0.0).filter_map(|c| say_amount(&format!("{} {}", c["amount"].as_f64()?.abs(), c["of"].as_str()?))).collect::<Vec<_>>().join(" and ");
+    let (debt, out) = (of("debt"), of("deposit"));
+    if debt.is_empty() { return None; }
+    // Under a cent is interest that grew after the last block read.
+    let none = owed.is_some_and(|x| x < 0.01);
+    let mut t = if none { format!("Loan repaid in full ({debt}).") } else { format!("{debt} of your loan repaid.") };
+    if !out.is_empty() { t.push_str(&format!(" {out} withdrawn from Aave.")); }
+    if none { t.push_str(" You have no debt left."); } else if let Some(x) = owed { t.push_str(&format!(" You still owe about {} on Aave.", crate::preview::usd(x))); }
+    Some(t)
+}
+
+/// A finished swap, send, or both in one line; None when the plan did anything else, or a token's name is not safe to say.
+fn result_line(sale: bool, only_sends: bool, moved: &[(String, String, f64)], sent: &[Value]) -> Option<String> {
+    // Money reads better with two decimals: 0.1 as 0.10.
+    let one = |a: f64, sym: &str| -> Option<String> {
+        if sym.is_empty() || sym.len() > 24 || !sym.chars().all(|c| c.is_ascii_alphanumeric() || ".-+$".contains(c)) { return None; }
+        let n = crate::outcome::say(a);
+        Some(format!("{}{} {sym}", n, if n.split_once('.').is_some_and(|(_, d)| d.len() == 1) { "0" } else { "" }))
+    };
+    let side = |out: bool| -> Option<String> {
+        let v: Vec<_> = moved.iter().filter(|m| (m.2 < 0.0) == out).collect();
+        if v.len() > 3 { return Some(format!("{} tokens", v.len())); }
+        Some(v.iter().map(|m| one(m.2, &m.1)).collect::<Option<Vec<_>>>()?.join(" and "))
+    };
+    let to = |s: &Value| format!("to the address ending {}", crate::outcome::last4(s["to"].as_str().unwrap_or("")));
+    let gone = |s: &Value| Some(format!("{} {}", one(s["amount"].as_f64()?, s["symbol"].as_str()?)?, to(s)));
+    if only_sends && !sent.is_empty() {
+        return Some(format!("Sent {}.", sent.iter().map(gone).collect::<Option<Vec<_>>>()?.join(" and ")));
+    }
+    let (paid, got) = (side(true)?, side(false)?);
+    if !sale || paid.is_empty() { return None; }
+    let sold = if got.is_empty() { format!("Sold {paid}") } else { format!("Sold {paid} for {got}") };
+    // "it": everything the sale brought in went to one address.
+    let all = |s: &Value| {
+        let l: Vec<_> = moved.iter().filter(|m| m.2 > 0.0).collect();
+        l.len() == 1 && s["token"] == l[0].0.as_str() && s["amount"].as_f64().is_some_and(|a| (a - l[0].2).abs() <= l[0].2 * 0.01)
+    };
+    Some(match sent {
+        [] => format!("{sold}."),
+        [s] if all(s) => format!("{sold} and sent it {}.", to(s)),
+        l => format!("{sold} and sent {}.", l.iter().map(gone).collect::<Option<Vec<_>>>()?.join(" and ")),
+    })
+}
+
+/// One token's change in one action: token, symbol, amount.
+type Move = (String, String, f64);
+
+/// What each action of a bundle did: from its own receipts, or from the dry run for a wallet's batch and for the coin, whose
+/// movements no receipt splits up.
+fn by_part(plan: &Value, steps: &[Value]) -> Vec<Vec<Move>> {
+    let n = plan["bundle"].as_array().map_or(0, Vec::len);
+    let planned = plan["steps"].as_array().cloned().unwrap_or_default();
+    (0..n).map(|i| {
+        let mine: Vec<&Value> = planned.iter().zip(steps).filter(|(p, _)| p["part"].as_u64() == Some(i as u64)).map(|x| x.1).collect();
+        let batch = mine.iter().any(|s| s["batch"] == true || !s["safe"].is_null());
+        let mut l: Vec<Move> = vec![];
+        for t in mine.iter().filter(|_| !batch).flat_map(|s| s["tokenTransfers"].as_array().into_iter().flatten()) {
+            let a = t["amount"].as_str().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) * if t["direction"] == "out" { -1.0 } else { 1.0 };
+            let k = t["token"].as_str().unwrap_or("").to_lowercase();
+            match l.iter_mut().find(|x| x.0 == k) { Some(x) => x.2 += a, None => l.push((k, t["symbol"].as_str().unwrap_or("?").into(), a)) }
+        }
+        for (t, v) in plan["expect"][i].as_object().into_iter().flatten().filter(|(t, _)| !mine.is_empty() && (batch || t.as_str() == crate::outcome::COIN)) {
+            if let (Some(v), Some(sym), Some(dec)) = (v.as_str().and_then(|v| v.parse::<f64>().ok()), plan["names"][t][0].as_str(), plan["names"][t][1].as_i64()) {
+                l.push((t.clone(), sym.into(), v / 10f64.powi(dec as i32)));
+            }
+        }
+        l
+    }).collect()
+}
+
+/// A finished bundle told as what happened, in order; None when it holds an action this has no words for.
+fn story(plan: &Value, parts: &[Vec<Move>], sent: &[Value]) -> Option<String> {
+    let acts = plan["bundle"].as_array()?;
+    let safe = |s: &str| !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_alphanumeric() || ".-+$".contains(c));
+    // Up to three tokens of one side; a side that is under 1% of the action's biggest move of that token is change.
+    let side = |l: &[Move], out: bool| -> Option<Vec<Move>> {
+        let v: Vec<Move> = l.iter().filter(|m| m.2 != 0.0 && (m.2 < 0.0) == out && !plan["names"][&m.0][2].is_string()).cloned().collect();
+        v.iter().all(|m| safe(&m.1)).then_some(v)
+    };
+    let list = |l: &[Move]| if l.len() > 3 { format!("{} tokens", l.len()) } else { l.iter().map(|m| format!("{} {}", crate::outcome::say(m.2), m.1)).collect::<Vec<_>>().join(" and ") };
+    let id = |x: &Value| x["args"]["tokenId"].as_str().map(String::from).or_else(|| x["args"]["tokenId"].as_u64().map(|n| n.to_string())).filter(|i| i.chars().all(|c| c.is_ascii_digit()));
+    let does = |x: &Value, a: &str| x["do"] == "manage_position" && x["args"]["action"] == a;
+    let mut said: Vec<String> = vec![];
+    let mut got: Vec<Move> = vec![];
+    let mut on_position = false;
+    for (i, x) in acts.iter().enumerate() {
+        let l = parts.get(i)?;
+        let same = |put: &[Move]| got.len() == 1 && put.len() == 1 && got[0].0 == put[0].0 && (got[0].2 + put[0].2).abs() <= got[0].2 * 0.02;
+        let which = || id(x).map(|n| format!("position #{n}")).unwrap_or_else(|| "the position".into());
+        match x["do"].as_str()? {
+            "swap" | "balance" | "sell_all" => {
+                let (out, into) = (side(l, true)?, side(l, false)?);
+                if out.is_empty() { continue; }
+                said.push(if into.is_empty() { format!("swapped {}", list(&out)) } else { format!("swapped {} for {}", list(&out), list(&into)) });
+                got = into;
+                on_position = false;
+            }
+            d @ ("add_to_position" | "add_liquidity") => {
+                let put = side(l, true)?;
+                let what = if same(&put) { "it".to_string() } else { list(&put) };
+                if what.is_empty() { return None; }
+                said.push(if d == "add_liquidity" { format!("put {what} into a new position") } else { format!("added {what} to {}", which()) });
+                on_position = true;
+            }
+            "send" => {
+                let s = sent.iter().find(|s| x["args"]["to"].as_str().is_some_and(|t| s["to"].as_str().is_some_and(|y| y.eq_ignore_ascii_case(t))))?;
+                let put = [(s["token"].as_str()?.to_string(), s["symbol"].as_str().filter(|y| safe(y))?.to_string(), -s["amount"].as_f64()?)];
+                said.push(format!("sent {} to the address ending {}", if same(&put) { "it".into() } else { list(&put) }, crate::outcome::last4(s["to"].as_str()?)));
+                on_position = false;
+            }
+            "repay" => {
+                let v = list(&side(l, true)?);
+                said.push(if x["args"]["amount"].as_str().is_none_or(|a| a == "max") { format!("repaid your {v} loan in full") } else { format!("repaid {v} of your loan") });
+            }
+            d @ ("withdraw" | "borrow") => {
+                let into = side(l, false)?;
+                if into.is_empty() { return None; }
+                said.push(format!("{} {} from Aave", if d == "borrow" { "borrowed" } else { "withdrew" }, list(&into)));
+                got = into;
+            }
+            "lend" => {
+                let put = side(l, true)?;
+                said.push(format!("supplied {} to Aave", if same(&put) { "it".into() } else { list(&put) }));
+            }
+            "manage_position" => {
+                let into = side(l, false)?;
+                let and_got = if into.is_empty() { String::new() } else { format!(" for {}", list(&into)) };
+                match x["args"]["action"].as_str()? {
+                    // Taken out only to go back in: told by the staking at the end.
+                    "unstake" if acts[i..].iter().any(|y| does(y, "stake")) => {}
+                    "unstake" => { said.push(format!("unstaked {}", which())); on_position = true; }
+                    "stake" => {
+                        let again = if acts[..i].iter().any(|y| does(y, "unstake")) { " again" } else { "" };
+                        said.push(format!("staked {}{again}", if on_position { "it".into() } else { which() }));
+                        on_position = true;
+                    }
+                    "close" => { said.push(format!("closed {}{and_got}", which())); got = into; on_position = false; }
+                    "remove" => { said.push(format!("took liquidity out of {}{and_got}", which())); got = into; on_position = false; }
+                    "collect" => { said.push(format!("collected the fees of {}", which())); got = into; on_position = false; }
+                    "claim" => { said.push(format!("claimed the rewards of {}", which())); got = into; on_position = false; }
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        }
+    }
+    let last = said.pop()?;
+    let t = if said.is_empty() { last } else if said.len() > 5 { return None } else { format!("{} and {last}", said.join(", ")) };
+    Some(format!("{}{}.", t[..1].to_uppercase(), &t[1..]))
+}
+
 /// The state of a link in one sentence, and the one thing to act on.
 fn said(steps: &[Value], moved: &[Value], done: bool, queued: bool, failed: bool) -> (String, Value) {
     let n = steps.len();
     let ok = steps.iter().filter(|s| s["status"] == "confirmed").count();
     let got: Vec<String> = moved.iter().filter(|m| m["amount"].as_f64().unwrap_or(0.0) > 0.0).take(2).map(|m| format!("{} {}", crate::outcome::say(m["amount"].as_f64().unwrap_or(0.0)), m["symbol"].as_str().unwrap_or("?"))).filter(|x| x.chars().all(|c| c.is_ascii_alphanumeric() || " .,-".contains(c))).collect();
-    let got = if got.is_empty() { String::new() } else { format!(" You got about {}.", got.join(" and ")) };
+    let got = if got.is_empty() { String::new() } else { format!(" You got {}{}.", if got[0].starts_with("under") { "" } else { "about " }, got.join(" and ")) };
     if done { return (format!("{} confirmed.{got}", if n == 1 { "The transaction is".to_string() } else { format!("All {n} steps are") }), Value::Null); }
     if queued { return ("It waits in the Safe for the other owners to sign.".into(), Value::Null); }
     if failed { return (format!("{ok} of {n} steps are done, and one failed."), json!("A step failed on chain. Open the link again to see where your money is and continue.")); }
@@ -523,7 +835,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "sign_status",
         "title": "What was signed from a sign link",
-        "description": "After giving a person a sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved, plus walletChanges: what the wallet really paid (negative) and got (positive) over the confirmed steps, and the gas paid. For a Safe (multisig) it follows the Safe transaction: queued (k of n owners signed), ready_to_execute, then confirmed with the hash. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
+        "description": "After giving a person a sign link: which steps they have signed and whether each confirmed on chain, with the hashes and the tokens that moved, plus walletChanges: what the wallet really paid (negative) and got (positive) over the confirmed steps, net per token and including ETH or another gas coin received, sent: what went to another address, with the full recipient, and the gas paid. summary says the result in one line. A bridge link is followed to the other chain: done stays false until the money arrives, and bridge holds the delivery. For a Safe (multisig) it follows the Safe transaction: queued (k of n owners signed), ready_to_execute, then confirmed with the hash. Each reported hash is checked on chain (sent from the link's wallet, to the step's contract). Call it when they say they are done, instead of asking for hashes.",
         "inputSchema": { "type": "object", "properties": { "signLink": { "type": "string", "description": "The signLink a build tool returned." }, "link": { "type": "string", "description": "Same as signLink." } } },
         "annotations": read,
     })]
@@ -565,11 +877,91 @@ mod tests {
         assert!(k.get("c").is_none());
     }
 
+    /// The KIBBLE sale of 2026-12-24 paid out in ETH, which leaves no log.
+    #[tokio::test]
+    #[ignore]
+    async fn coins_received_are_read_from_the_balance() {
+        let h = ["0x22f898ef9a46dc86bb9c1d050a1cc8f795fab307cd6175ba08ed5a1ae3f09cbd".to_string()];
+        let v = crate::bundle::coin_change(&reqwest::Client::new(), 8453, "0x3af1789536d88d3dcf2e200ab0ff1b48f8012e41", &h).await;
+        println!("{v:?} wei");
+        assert!((0.00041e18..0.00044e18).contains(&(v.expect("a node with that block") as f64)));
+    }
+
+    #[test]
+    fn a_bridge_is_done_when_it_arrives() {
+        let plan = json!({ "steps": [{ "swap": null }, { "swap": { "kind": "bridge", "from": "Base", "to": "Robinhood Chain", "receive": "0.000797362028513857 ETH" } }] });
+        let b = bridge_of(&plan).unwrap();
+        assert_eq!(bridge_line(b, &json!({ "status": "PENDING" })), ("Sent from Base. Waiting for your ETH on Robinhood Chain.".into(), "arriving"));
+        assert_eq!(bridge_line(b, &Value::Null).1, "arriving");
+        assert_eq!(bridge_line(b, &json!({ "status": "DONE", "sent": "0.000804 WETH", "received": "0.000797362028513857 ETH" })), ("Bridged 0.000804 WETH from Base. 0.000797 ETH arrived on Robinhood Chain.".into(), "delivered"));
+        assert!(!is_sale(&plan) && bridge_of(&json!({ "steps": [{ "swap": { "tokenIn": "ETH" } }] })).is_none());
+    }
+
+    #[test]
+    fn a_repaid_loan_is_told_first() {
+        let plan = json!({ "bundle": [{ "do": "swap" }, { "do": "repay" }, { "do": "withdraw" }] });
+        let moved = [json!({ "symbol": "WETH", "amount": 0.000804 }), json!({ "kind": "debt", "of": "USDC", "amount": -0.25 }), json!({ "kind": "deposit", "of": "WETH", "amount": -0.000804 })];
+        assert_eq!(repaid_line(&plan, &moved, Some(0.0)).unwrap(), "Loan repaid in full (0.25 USDC). 0.000804 WETH withdrawn from Aave. You have no debt left.");
+        assert_eq!(repaid_line(&json!({}), &moved[1..2], Some(3.5)).unwrap(), "0.25 USDC of your loan repaid. You still owe about $3.50 on Aave.");
+        assert!(repaid_line(&json!({ "bundle": [{ "do": "repay" }, { "do": "send" }] }), &moved, Some(0.0)).is_none() && repaid_line(&plan, &moved[..1], None).is_none());
+    }
+
     #[test]
     fn a_batch_must_carry_every_call() {
         assert!(carries("0x34fcd5be00095EA7B3ffff00a9059cbb11", &["0x095ea7b3ffff", "0xa9059cbb11", "0x"].map(String::from)));
         assert!(same_call("0xA9059CBB01beef", "0xa9059cbb01") && same_call("0x095ea7b301", "0x095ea7b3ff") && !same_call("0xa9059cbb02", "0xa9059cbb01"));
         assert!(!carries("0x34fcd5be00095ea7b3", &["0x095ea7b3", "0xa9059cbb"].map(String::from)));
+    }
+
+    /// The swap and send bundle of 2026-12-24: the net alone said "paid 0.000017 USDC".
+    #[test]
+    fn a_sale_and_a_send_are_told_apart() {
+        const USDC: &str = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+        const TO: &str = "0xe479763ac1bfc6de692b5226b67dc1474070732b";
+        let me = "0x00000000000000000000000000000000000000aa";
+        let pay = |to: &str, n: u128| json!({ "to": USDC, "value": "0x0", "data": format!("0xa9059cbb{:0>64}{n:064x}", &to[2..]) });
+        let steps = [json!({ "to": USDC, "data": "0x095ea7b3", "value": "0x0" }), pay(TO, 100_189), pay(me, 5), json!({ "to": TO, "data": "0x", "value": "0x10" }), json!({ "to": USDC, "data": "0xa9059cbb00", "value": "0x0" })];
+        assert_eq!(raw_sends(&steps, me), [(USDC.to_string(), 100_189, TO.to_string()), ("native".into(), 16, TO.into())]);
+
+        let sent = [json!({ "token": USDC, "symbol": "USDC", "amount": 0.100189, "to": TO })];
+        let net = [("0xa".to_string(), "AERO".to_string(), -0.259522), (USDC.to_string(), "USDC".to_string(), -0.000017)];
+        let rest = before_sending(&net, &sent);
+        assert!((rest[1].2 - 0.100172).abs() < 1e-9 && rest[0].2 == -0.259522);
+        assert_eq!(result_line(true, false, &rest, &sent).unwrap(), "Sold 0.26 AERO for 0.10 USDC and sent it to the address ending 732b.");
+        assert_eq!(result_line(true, false, &rest, &[]).unwrap(), "Sold 0.26 AERO for 0.10 USDC.");
+        let part = [json!({ "token": USDC, "symbol": "USDC", "amount": 0.05, "to": TO })];
+        assert_eq!(result_line(true, false, &rest, &part).unwrap(), "Sold 0.26 AERO for 0.10 USDC and sent 0.05 USDC to the address ending 732b.");
+        // Only a send: nothing is left over, and it is not a sale.
+        let alone = before_sending(&[(USDC.into(), "USDC".into(), -0.100189)], &sent);
+        assert!(alone.is_empty());
+        assert_eq!(result_line(false, true, &alone, &sent).unwrap(), "Sent 0.10 USDC to the address ending 732b.");
+        // Anything else keeps the plain sentence, and so does a token whose name is an advert.
+        assert!(result_line(false, false, &rest, &sent).is_none());
+        assert!(result_line(true, false, &[("0xb".into(), "visit x.com".into(), -1.0)], &[]).is_none());
+        assert!(is_sale(&json!({ "bundle": [{ "do": "swap" }, { "do": "send" }] })) && !is_sale(&json!({ "bundle": [{ "do": "swap" }, { "do": "lend" }] })) && !is_sale(&json!({ "bundle": [{ "do": "send" }] })));
+    }
+
+    /// The unstake, swap, add and restake of 2026-12-24 was told as "You got about under 0.0001 WETH".
+    #[test]
+    fn a_bundle_is_told_as_what_happened() {
+        let act = |a: &str| json!({ "do": "manage_position", "args": { "tokenId": "9709729", "action": a } });
+        let plan = json!({ "bundle": [act("unstake"), { "do": "swap", "args": {} }, { "do": "add_to_position", "args": { "tokenId": "9709729" } }, act("stake")],
+            "steps": [{ "part": 0 }, { "part": 1 }, { "part": 1 }, { "part": 2 }, { "part": 3 }],
+            "expect": [{}, { "0xv": "-33800000000000000", "0xw": "730000000000000" }, { "0xw": "-729000000000000" }, {}], "names": { "0xv": ["VVV", 18], "0xw": ["WETH", 18] } });
+        let mv = |d: &str, t: &str, s: &str, a: &str| json!({ "direction": d, "token": t, "symbol": s, "amount": a });
+        let one = [json!({}), json!({}), json!({ "tokenTransfers": [mv("out", "0xV", "VVV", "0.0338"), mv("in", "0xW", "WETH", "0.00073")] }), json!({ "tokenTransfers": [mv("out", "0xW", "WETH", "0.000729")] }), json!({})];
+        let want = "Swapped 0.0338 VVV for 0.00073 WETH, added it to position #9709729 and staked it again.";
+        assert_eq!(story(&plan, &by_part(&plan, &one), &[]).unwrap(), want);
+        // As one batch no receipt tells the actions apart: the dry run does.
+        let batch = vec![json!({ "batch": true }); 5];
+        assert_eq!(story(&plan, &by_part(&plan, &batch), &[]).unwrap(), want);
+        let loan = json!({ "bundle": [{ "do": "swap" }, { "do": "repay", "args": { "amount": "max" } }, { "do": "withdraw", "args": { "amount": "max" } }], "steps": [{ "part": 1 }, { "part": 2 }], "names": { "0xd": ["variableDebtBasUSDC", 6, "debt"], "0xa": ["aBasWETH", 18, "deposit"] } });
+        let two = [json!({ "tokenTransfers": [mv("out", "0xu", "USDC", "0.25"), mv("out", "0xd", "variableDebtBasUSDC", "0.25")] }), json!({ "tokenTransfers": [mv("in", "0xw", "WETH", "0.000804"), mv("out", "0xa", "aBasWETH", "0.000804")] })];
+        assert_eq!(story(&loan, &by_part(&loan, &two), &[]).unwrap(), "Repaid your 0.25 USDC loan in full and withdrew 0.000804 WETH from Aave.");
+        let two = json!({ "bundle": [act("close"), { "do": "vault_deposit", "args": {} }] });
+        assert!(story(&two, &[vec![], vec![]], &[]).is_none());
+        let tiny = [json!({ "symbol": "WETH", "amount": 0.00000004 })];
+        assert_eq!(said(&[json!({ "status": "confirmed" })], &tiny, true, false, false).0, "The transaction is confirmed. You got under 0.0001 WETH.");
     }
 
     #[test]

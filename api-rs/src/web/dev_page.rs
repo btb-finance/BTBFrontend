@@ -240,7 +240,10 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
                     "type": "object",
                     "required": ["kind"],
                     "properties": {
-                        "kind": { "type": "string", "enum": ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range"] },
+                        "kind": { "type": "string", "enum": ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range", "lp_back_in_range", "lp_range_change"] },
+                        "tokenId": { "type": "string" },
+                        "positionManager": { "type": "string" },
+                        "warnWithinPct": { "type": "number" },
                         "wallet": { "type": "string" },
                         "chain": { "type": "string" },
                         "token": { "type": "string" },
@@ -508,7 +511,7 @@ curl -s {BASE}/api/v1/tools/lp_range_sim \
   -d '{"pool": "base:0xd0b53d9277642d899df5c87a3966a349a798f224", "rangePct": 10}'</pre>
 
 <h2>Webhook when an LP position goes out of range</h2>
-<p class="lead">Checked every 5 minutes. Discord and Slack webhooks work as they are. Keep the <code>manageKey</code> from the answer: it is needed to delete the alert.</p>
+<p class="lead">Checked every 5 minutes, one message per change. Use <code>lp_range_change</code> to also hear when it comes back, and <code>warnWithinPct</code> for an early warning. Discord, Slack and Telegram bot addresses work as they are. A message that fails is tried again for about a day with the same <code>deliveryId</code>. Keep the <code>manageKey</code> from the answer: it is needed to delete the alert.</p>
 <pre>curl -s {BASE}/api/v1/alerts \
   -H 'content-type: application/json' \
   -d '{"kind": "lp_out_of_range", "wallet": "0xYourWallet", "webhookUrl": "https://discord.com/api/webhooks/..."}'</pre>

@@ -189,7 +189,7 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
             "amount": format_units(&raw, decimals), "counterparty": format!("0x{}", &other[26.min(other.len())..]),
         }));
     }
-    let gas = hex_big(&receipt["gasUsed"]) * hex_big(&receipt["effectiveGasPrice"]);
+    let gas = hex_big(&receipt["gasUsed"]) * hex_big(&receipt["effectiveGasPrice"]) + hex_big(&receipt["l1Fee"]);
     let value = tx.as_ref().map(|t| hex_big(&t["value"])).unwrap_or(0);
     // Receipts from before the Byzantium fork (2017) have no status field: those transactions landed.
     let ok = match receipt["status"].as_str() { Some(st) => st == "0x1", None => true };

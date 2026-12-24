@@ -550,10 +550,180 @@ pub async fn build_zora_launch(http: &reqwest::Client, l: Launch) -> Result<Valu
 }
 
 /// Unclaimed launchpad fees for a wallet across Clanker and Pons, with claim transactions.
+/// Puts the coin itself in the preview and on the sign page: what will be public under the creator's name for good.
+pub fn show_coin(mut r: Value, description: &str, own_picture: bool) -> Value {
+    let c = r["coin"].clone();
+    let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let image = if t(&c["image"]).starts_with("ipfs://") { t(&c["image"]).replacen("ipfs://", "https://ipfs.io/ipfs/", 1) } else { t(&c["image"]) };
+    let mut rows = vec![("Name", t(&c["name"])), ("Ticker", t(&c["symbol"])), ("Description", if description.is_empty() { "None given".into() } else { description.to_string() })];
+    rows.push(("Picture", match (own_picture, image.is_empty()) {
+        (true, true) => "The one you gave".into(),
+        (true, false) => image.clone(),
+        (false, true) => "None was given, so a default picture with the ticker is used".into(),
+        (false, false) => format!("None was given, so a default picture with the ticker is used: {image}"),
+    }));
+    if let Some(p) = r["creatorTax"]["pct"].as_f64() { rows.push(("Creator tax", if p > 0.0 { format!("{}% of every trade", crate::pools::num_text(p)) } else { "None".into() })); }
+    rows.push(("Token address", match c["address"].as_str() { Some(a) => format!("{a} (expected; final once the launch confirms)"), None => "Known once the launch confirms".into() }));
+    for (k, f) in [("Launch fee", "launchFee"), ("First buy", "firstBuy")] { if let Some(v) = r[f].as_str() { rows.push((k, v.to_string())); } }
+    if let Some(old) = r["preview"]["rows"].as_array_mut() {
+        let mut new: Vec<Value> = rows.iter().map(|(k, v)| json!({ "label": k, "value": v })).collect();
+        new.append(old);
+        *old = new;
+        r["preview"]["image"] = json!({ "url": (!image.is_empty()).then_some(&image), "isDefault": !own_picture });
+    }
+    if !own_picture {
+        r["coin"]["imageIsDefault"] = json!(true);
+        let l = r["warnings"].as_array().cloned().unwrap_or_default();
+        r["warnings"] = json!(l.into_iter().chain([json!("No picture was given, so a default one with the ticker is used. Pass imageUrl or imageBase64 to use your own.")]).collect::<Vec<_>>());
+    }
+    if let Some(link) = r["signLink"].as_str() {
+        crate::signlink::change(link, |p| p["launch"] = json!({ "rows": rows.iter().map(|x| json!([x.0, x.1])).collect::<Vec<_>>(), "image": image }));
+    }
+    r
+}
+
+/// A wallet's Pons launches: (token, its curve, block).
+type Launched = Vec<(String, String, u64)>;
+
+/// Robinhood Chain's own node answers logs of up to ten million blocks at once; the pool's other nodes answer far less.
+async fn pons_logs(http: &reqwest::Client, address: &str, topics: Value, from: u64, to: u64) -> Option<Vec<Value>> {
+    let spans: Vec<(u64, u64)> = (from..=to).step_by(9_000_000).map(|a| (a, (a + 8_999_999).min(to))).collect();
+    let mut out = Vec::new();
+    for group in spans.chunks(5) {
+        for r in futures::future::join_all(group.iter().map(|(a, b)| {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{ "address": address, "topics": topics, "fromBlock": format!("0x{a:x}"), "toBlock": format!("0x{b:x}") }] });
+            async move {
+                for wait in [600, 1500, 0] {
+                    if let Ok(r) = http.post("https://rpc.mainnet.chain.robinhood.com").json(&body).timeout(Duration::from_secs(12)).send().await && let Ok(v) = r.json::<Value>().await && let Some(l) = v["result"].as_array() {
+                        return Some(l.clone());
+                    }
+                    tokio::time::sleep(Duration::from_millis(wait)).await;
+                }
+                None
+            }
+        })).await {
+            out.extend(r?);
+        }
+    }
+    Some(out)
+}
+
+/// Every coin the wallet launched on Pons with what its creator fees did, from the factory's and the escrow's own logs. None
+/// when they could not be read.
+async fn pons_launches(http: &reqwest::Client, wallet: &str) -> Option<Vec<Value>> {
+    const LAUNCHED: &str = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607";
+    const CREDITED: &str = "0x4e45da441832cf53bdaa69235704fc0575e68210f459ee1562911024b12967d5";
+    const CLAIMED: &str = "0xd8138f8a3f377c5259ca548e70e4c2de94f129f5a11036a15b69513cba2b426a";
+    // The wallet's launches up to a block: only what came after is read again.
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, (u64, Launched)>>> = std::sync::LazyLock::new(|| std::sync::Mutex::new(crate::persist::load("pons_launches").unwrap_or_default()));
+    let me = format!("0x{:0>64}", wallet.trim_start_matches("0x").to_lowercase());
+    let who = wallet.to_lowercase();
+    let head = crate::rpcpool::post(http, PONS_CHAIN, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] }), Duration::from_secs(8)).await.ok()?["result"].as_str().and_then(|h| u64::from_str_radix(h.trim_start_matches("0x"), 16).ok())?;
+    let (from, mut l) = SEEN.lock().unwrap().get(&who).cloned().map_or((0, vec![]), |(b, l)| (b + 1, l));
+    let at = |v: &Value| u64::from_str_radix(v["blockNumber"].as_str().unwrap_or("0x0").trim_start_matches("0x"), 16).unwrap_or(0);
+    let short = |v: &Value| v.as_str().filter(|t| t.len() == 66).map(|t| format!("0x{}", &t[26..].to_lowercase()));
+    if from <= head {
+        for x in pons_logs(http, PONS_FACTORY, json!([LAUNCHED, null, null, me]), from, head).await? {
+            if let (Some(t), Some(c)) = (short(&x["topics"][1]), short(&x["topics"][2])) { l.push((t, c, at(&x))); }
+        }
+        let mut s = SEEN.lock().unwrap();
+        if s.len() > 5_000 { s.clear(); }
+        // A few blocks are read twice, in case the node was behind.
+        let done = head.saturating_sub(100);
+        s.insert(who, (done, l.iter().filter(|x| x.2 <= done).cloned().collect()));
+        crate::persist::save("pons_launches", &*s);
+    }
+    let Some(first) = l.iter().map(|x| x.2).min() else { return Some(vec![]) };
+    let toks: Vec<String> = l.iter().map(|x| x.0.clone()).collect();
+    let owed_call = calldata("balanceOf(address)", &[T::Addr(wallet.into())]);
+    let (credits, claims, meta, owed) = futures::join!(
+        pons_logs(http, PONS_ESCROW, json!([CREDITED, me]), first, head),
+        pons_logs(http, PONS_ESCROW, json!([CLAIMED, me]), first, head),
+        crate::positions::token_meta(http, PONS_CHAIN, &toks),
+        call(http, PONS_CHAIN, PONS_ESCROW, &owed_call),
+    );
+    let sum = |l: &[Value]| l.iter().map(|x| crate::outcome::u(&x["data"])).sum::<u128>();
+    let (credits, claims, owed) = (credits?, sum(&claims?), word(&owed.ok()?, 0));
+    Some(pons_rows(&l, &credits.iter().filter_map(|c| Some((short(&c["topics"][2])?, crate::outcome::u(&c["data"])))).collect::<Vec<_>>(), claims, owed, |t| meta.get(t).map(|m| m.0.clone()).unwrap_or_else(|| "?".into())))
+}
+
+/// One row per coin. While a coin trades on its own curve its fees name it; once it graduates, Pons pays from one place for
+/// all coins, so with several coins that part is a row of its own.
+fn pons_rows(l: &Launched, credits: &[(String, u128)], claimed: u128, owed: u128, name: impl Fn(&str) -> String) -> Vec<Value> {
+    let all: u128 = credits.iter().map(|c| c.1).sum();
+    let one = l.len() == 1;
+    let mut out: Vec<Value> = l.iter().map(|(t, curve, _)| {
+        let sym = name(t);
+        let earned = if one { all } else { credits.iter().filter(|c| c.0 == *curve).map(|c| c.1).sum() };
+        let mut r = json!({ "launchpad": "pons", "chain": "robinhood", "token": t, "symbol": sym, "earned": format!("{} ETH", eth(earned)) });
+        r["text"] = json!(if earned == 0 { format!("{sym} on PONS: no fees yet.") } else if one {
+            format!("{sym} on PONS: {} ETH earned, {} ETH claimed, {} ETH to claim now.", eth(earned), eth(claimed), eth(owed))
+        } else { format!("{sym} on PONS: {} ETH earned.", eth(earned)) });
+        if one { r["claimed"] = json!(format!("{} ETH", eth(claimed))); r["claimable"] = json!(format!("{} ETH", eth(owed))); }
+        r
+    }).collect();
+    if !one {
+        let own: u128 = credits.iter().filter(|c| l.iter().any(|x| x.1 == c.0)).map(|c| c.1).sum();
+        out.push(json!({ "launchpad": "pons", "chain": "robinhood", "token": null, "symbol": "All coins together", "earned": format!("{} ETH", eth(all)), "afterGraduation": format!("{} ETH", eth(all - own)), "claimed": format!("{} ETH", eth(claimed)), "claimable": format!("{} ETH", eth(owed)),
+            "text": format!("All {} coins on PONS: {} ETH earned, {} ETH claimed, {} ETH to claim now.", l.len(), eth(all), eth(claimed), eth(owed)) }));
+    }
+    out
+}
+
+/// The coins a wallet launched on Clanker, from Clanker's own list.
+async fn clanker_launches(http: &reqwest::Client, wallet: &str, claims: &[Value]) -> Option<Vec<Value>> {
+    let v: Value = http.get(format!("https://www.clanker.world/api/search-creator?q={wallet}")).header("user-agent", "curl/8.4.0").timeout(Duration::from_secs(10)).send().await.ok()?.json().await.ok()?;
+    Some(v["tokens"].as_array()?.iter().map(|t| {
+        let id = t["chain_id"].as_i64().or_else(|| t["chain_id"].as_str()?.parse().ok()).unwrap_or(0);
+        let chain = CLANKER.iter().find(|c| c.id == id).map(|c| crate::portfolio::chain_label(c.id)).unwrap_or_else(|| crate::portfolio::chain_label(id));
+        // Clanker keeps one balance per wallet and chain, not one per coin.
+        let due = claims.iter().find(|c| c["chainId"].as_i64() == Some(id)).and_then(|c| c["unclaimed"].as_str());
+        let sym = t["symbol"].as_str().unwrap_or("?");
+        json!({ "launchpad": "clanker", "chain": chain, "token": t["contract_address"], "symbol": sym, "claimableOnChain": due.unwrap_or("0"),
+            "text": match due { Some(d) => format!("{sym} on Clanker ({chain}): {d} to claim now, for all your Clanker coins on this chain together."), None => format!("{sym} on Clanker ({chain}): nothing to claim now.") } })
+    }).collect())
+}
+
+/// The coins a wallet launched on Zora. Fees there are paid out with every trade, so there is nothing to claim.
+async fn zora_launches(http: &reqwest::Client, wallet: &str) -> Option<Vec<Value>> {
+    let v: Value = http.get(format!("https://api-sdk.zora.engineering/profileCoins?identifier={wallet}&count=50")).header("user-agent", "curl/8.4.0").timeout(Duration::from_secs(10)).send().await.ok()?.json().await.ok()?;
+    if v["profile"].is_null() { return Some(vec![]); }
+    Some(v["profile"]["createdCoins"]["edges"].as_array()?.iter().map(|e| {
+        let sym = e["node"]["symbol"].as_str().unwrap_or("?");
+        json!({ "launchpad": "zora", "chain": "base", "token": e["node"]["address"], "symbol": sym, "text": format!("{sym} on Zora: fees are paid to your wallet with every trade, nothing to claim.") })
+    }).collect())
+}
+
 pub async fn build_launch_claim(http: &reqwest::Client, wallet: &str) -> Value {
-    let (mut a, b) = futures::join!(clanker_claims(http, wallet), pons_claims(http, wallet));
+    let (mut a, b, pons, zora) = futures::join!(clanker_claims(http, wallet), pons_claims(http, wallet), pons_launches(http, wallet), zora_launches(http, wallet));
+    let clanker = clanker_launches(http, wallet, &a).await;
     a.extend(b);
-    json!({ "wallet": wallet, "claims": a, "note": if a.is_empty() { "Nothing to claim on Clanker or Pons right now. Flap pays tax to the creator's wallet automatically." } else { "Each claim is its own transaction on its chain. Claiming through BTB is free." } })
+    let mut coins: Vec<Value> = Vec::new();
+    let mut unread: Vec<&str> = vec![];
+    for (name, l) in [("PONS", pons), ("Clanker", clanker), ("Zora", zora)] { match l { Some(l) => coins.extend(l), None => unread.push(name) } }
+    let told: Vec<&str> = coins.iter().filter_map(|c| c["text"].as_str()).collect();
+    let mut summary = match told.len() { 0 if unread.is_empty() => "This wallet has launched no coins on PONS, Clanker or Zora.".to_string(), 0 => "No launched coins found.".to_string(), n if n <= 5 => told.join(" "), n => format!("{} And {} more in launched.", told[..5].join(" "), n - 5) };
+    if !unread.is_empty() { summary.push_str(&format!(" {} could not be read right now.", unread.join(" and "))); }
+    json!({ "wallet": wallet, "summary": summary, "launched": coins, "notRead": unread, "claims": a,
+        "note": format!("{} Flap coins are not listed here: Flap pays its tax to the creator's wallet on its own.", if a.is_empty() { "Nothing to claim right now." } else { "Each claim is its own transaction on its chain. Claiming through BTB is free." }) })
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::*;
+
+    #[test]
+    fn every_launched_coin_is_named_also_without_fees() {
+        let a = |t: &str, c: &str| (t.to_string(), c.to_string(), 5u64);
+        let name = |t: &str| if t == "0x1" { "BTBTEST".to_string() } else { "OTHER".into() };
+        let one = pons_rows(&vec![a("0x1", "0xc1")], &[], 0, 0, name);
+        assert_eq!((one.len(), one[0]["text"].as_str().unwrap(), one[0]["claimable"].as_str().unwrap()), (1, "BTBTEST on PONS: no fees yet.", "0 ETH"));
+        let e = 1_000_000_000_000_000u128;
+        let one = pons_rows(&vec![a("0x1", "0xc1")], &[("0xc1".into(), 2 * e), ("0xlocker".into(), e)], e, 2 * e, name);
+        assert_eq!(one[0]["text"], "BTBTEST on PONS: 0.003 ETH earned, 0.001 ETH claimed, 0.002 ETH to claim now.");
+        let two = pons_rows(&vec![a("0x1", "0xc1"), a("0x2", "0xc2")], &[("0xc2".into(), 2 * e), ("0xlocker".into(), e)], 0, 3 * e, name);
+        assert_eq!((two[0]["text"].as_str().unwrap(), two[1]["earned"].as_str().unwrap(), two[2]["afterGraduation"].as_str().unwrap()), ("BTBTEST on PONS: no fees yet.", "0.002 ETH", "0.001 ETH"));
+    }
 }
 
 #[cfg(test)]
@@ -573,6 +743,12 @@ mod live2 {
             let r = build_pons_launch(&http, l("0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e", "robinhood"), s(), buy).await.unwrap();
             println!("pons buy {buy}: {} coin {}", r["simulation"], r["coin"]["address"]);
             assert_eq!(r["simulation"]["status"], "passed");
+            // The fee shows as coin that leaves the wallet, although Robinhood Chain's node logs no coin transfers.
+            let t = &r["transactions"][0];
+            let value = u128::from_str_radix(t["value"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap();
+            let steps = [crate::sim::Step { to: t["to"].as_str().unwrap(), data: t["data"].as_str().unwrap(), value }];
+            let (_, moved) = crate::sim::run(&http, PONS_CHAIN, "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e", &steps).await.unwrap();
+            assert!(value > 0 && moved.net[crate::outcome::COIN] == -(value as i128), "{:?}", moved.net);
         }
     }
 

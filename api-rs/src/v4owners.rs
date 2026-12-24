@@ -13,9 +13,10 @@ use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 /// (chain, position manager). The nodes of the other V4 chains answer a wallet's whole transfer history at once.
-const MANAGERS: [(i64, &str); 3] = [(5042, "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b"), (1, "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e"), (56, "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b")];
+const MANAGERS: [(i64, &str); 4] = [(5042, "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b"), (1, "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e"), (56, "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b"), (8453, "0x7c5f5a4bbd8fd63184577525326123b519429bdc")];
 const STEP: usize = 2_000;
-const FULL_EVERY_MS: i64 = 24 * 3_600_000;
+/// Base and BNB Chain have millions of positions, and few change hands: every three days is enough.
+const FULL_EVERY_MS: i64 = 72 * 3_600_000;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 struct Owners {

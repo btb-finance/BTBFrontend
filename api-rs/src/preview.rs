@@ -95,7 +95,7 @@ pub fn build(r: &Value, title: &str) -> Value {
         let send = txt(q, "send");
         let (amt, from) = send.split_once(" on ").unwrap_or((send, ""));
         changes.push(change("You send", format!("on {from}"), format!("-{amt}"), "out", dollars(&q["sendUsd"]), before, num(amt)));
-        changes.push(change("You get", format!("on {}", txt(q, "onChain")), format!("+{}", txt(q, "receive")), "in", dollars(&q["receiveUsd"]), None, None));
+        changes.push(change("You get", format!("on {}", txt(q, "onChain")), format!("+{}", txt(q, "receive")), "in", dollars(&q["receiveUsd"]), dollars(&r["balanceOut"]), num(txt(q, "receive")).map(|x| -x)));
         if !txt(q, "eta").is_empty() { rows.push(json!({ "label": "Arrives", "value": txt(q, "eta") })); }
         let (f, g) = (dollars(&q["feesUsd"]).unwrap_or(0.0), dollars(&q["gasUsd"]).unwrap_or(0.0));
         rows.push(json!({ "label": "Fees", "value": format!("{} bridge, {} gas", usd(f), usd(g)) }));

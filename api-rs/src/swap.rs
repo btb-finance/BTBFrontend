@@ -204,7 +204,10 @@ pub async fn token_meta(http: &reqwest::Client, cat: &Catalog, chain_id: i64, to
     let (sym, dec) = futures::join!(eth_call(http, chain_id, token, "0x95d89b41", None), eth_call(http, chain_id, token, "0x313ce567", None));
     let dec = dec.map(|h| u32::from_str_radix(h.trim_prefix("0x").trim_start_matches('0'), 16).unwrap_or(0))?;
     let symbol = sym.ok().and_then(|h| decode_string(&h)).unwrap_or_else(|| token[..8].to_string());
-    Ok((symbol, dec, None))
+    // Not in the list: priced as the wallet tools price it. No price is a missing figure, not a reason to fail.
+    let k = (chain_id, token.to_lowercase());
+    let price = crate::missed::trial(crate::portfolio::prices(http, std::slice::from_ref(&k))).await.0.get(&k).copied();
+    Ok((symbol, dec, price))
 }
 
 // ---- KyberSwap ----
@@ -435,6 +438,31 @@ pub fn one_meaning(found: &Value, t: &str, chain: &str) -> Result<(), ToolError>
     Err(ToolError(format!("Different tokens on {on} use the symbol \"{t}\": {}. Ask which one is meant, then pass its address.", list.join(", "))))
 }
 
+/// How many letters differ (insert, delete or replace), for short names.
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut left = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let v = (row[j] + usize::from(x != *y)).min(row[j + 1] + 1).min(left + 1);
+            row[j] = left;
+            left = v;
+        }
+        row[b.len()] = left;
+    }
+    row[b.len()]
+}
+
+/// How close a token's symbol is to what was typed; None when it is not close. "KIBBL" is one letter from KIBBLE.
+fn closeness(typed: &str, symbol: &str) -> Option<usize> {
+    let (t, s) = (typed.trim_start_matches('$').to_lowercase(), symbol.trim_start_matches('$').to_lowercase());
+    let n = t.chars().count();
+    if n < 3 || s.is_empty() || s.chars().count() > 30 { return None; }
+    let d = distance(&t, &s);
+    (d <= if n <= 5 { 1 } else { 2 }).then_some(d).or_else(|| s.starts_with(&t).then_some(3))
+}
+
 pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_in: &str) -> Result<Value, ToolError> {
     let q: String = query.trim().chars().take(80).collect();
     let chain_id = token_chain_id(chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -482,6 +510,10 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
         let a = t["address"].as_str().unwrap_or("").to_string();
         return Ok(with_unlisted(http, chain_id, &q, std::slice::from_ref(&a), Some(&a), vec![t]).await);
     }
+    // Names close to it, only ever offered as a question: (letters off, liquidity, the token).
+    let mut close: Vec<(usize, f64, Value)> = if is_addr(&lower) { vec![] } else {
+        list.iter().filter_map(|t| closeness(&lower, &t.symbol).map(|d| (d, if t.verified { 1e12 } else { 1e6 }, json!({ "address": t.address, "symbol": t.symbol, "name": t.name, "verified": t.verified })))).collect()
+    };
     // 3. DEX Screener: anything trading on a DEX, most liquid first.
     if let Some(ds) = ds_chain(chain_id) {
         if let Ok(r) = http.get(format!("https://api.dexscreener.com/latest/dex/search?q={}", urlencode(&q))).header("user-agent", "curl/8.4.0").timeout(Duration::from_secs(6)).send().await {
@@ -495,6 +527,11 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
                         let Some(a) = side["address"].as_str() else { continue };
                         let (sym, name) = (side["symbol"].as_str().unwrap_or(""), side["name"].as_str().unwrap_or(""));
                         if !(sym.to_lowercase() == lower || name.to_lowercase() == lower || a.to_lowercase() == lower) {
+                            let liq = p["liquidity"]["usd"].as_f64().unwrap_or(0.0);
+                            // Copies with almost no market are not offered.
+                            if liq >= 5_000.0 && !is_addr(&lower) && let Some(d) = closeness(&lower, sym) {
+                                close.push((d, liq, json!({ "address": a.to_lowercase(), "symbol": sym, "name": name, "liquidityUsd": liq.round() })));
+                            }
                             continue;
                         }
                         let e = found.entry(a.to_lowercase()).or_insert((sym.to_string(), name.to_string(), 0.0, None));
@@ -527,6 +564,14 @@ pub async fn find_one(http: &reqwest::Client, cat: &Catalog, query: &str, chain_
                 }
             }
         }
+    }
+    close.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    let mut seen = std::collections::HashSet::new();
+    close.retain(|c| seen.insert(c.2["address"].as_str().unwrap_or("").to_string()));
+    let close: Vec<Value> = close.into_iter().take(3).map(|c| c.2).collect();
+    if !close.is_empty() {
+        let names: Vec<String> = close.iter().map(|c| format!("{} ({})", c["symbol"].as_str().unwrap_or("?"), c["address"].as_str().unwrap_or("?"))).collect();
+        return Ok(json!({ "chainId": chain_id, "tokens": [], "didYouMean": close, "note": format!("No token \"{q}\" on this chain. Close names: {}. Ask the person which one they mean before using it.", names.join(", ")) }));
     }
     Ok(json!({ "chainId": chain_id, "tokens": [], "note": format!("No token \"{q}\" found on chain {chain_id}. Do not guess an address; ask for the contract address.") }))
 }
@@ -628,10 +673,11 @@ pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Ca
     // Every main chain in one call: where a token lives is often the question.
     let chains = MAIN_CHAINS;
     let found = futures::future::join_all(chains.iter().map(|c| find_one(http, cat, &query, c))).await;
+    let mut close: Vec<Value> = vec![];
     let hits: Vec<Value> = found
         .into_iter()
         .filter_map(|f| f.ok())
-        .filter(|f| f["tokens"].as_array().is_some_and(|t| !t.is_empty()))
+        .filter(|f| if f["tokens"].as_array().is_some_and(|t| !t.is_empty()) { true } else { if f["didYouMean"].is_array() { close.push(json!({ "chainId": f["chainId"], "tokens": f["didYouMean"] })); } false })
         .map(|f| {
             let mut m = Map::new();
             m.insert("chainId".into(), f["chainId"].clone());
@@ -646,7 +692,10 @@ pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Ca
     out.insert("query".into(), json!(query));
     let empty = hits.is_empty();
     out.insert("chains".into(), Value::Array(hits));
-    if empty {
+    if empty && !close.is_empty() {
+        out.insert("didYouMean".into(), Value::Array(close));
+        out.insert("note".into(), json!(format!("No token \"{query}\" by that exact name. didYouMean lists close names per chain: ask the person which one they mean before using it.")));
+    } else if empty {
         out.insert("note".into(), json!(format!("No token \"{query}\" on {}. Ask for the contract address and chain.", chains.join(", "))));
     }
     Ok(Value::Object(out))
@@ -676,7 +725,10 @@ pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain
         .find(|x| x["tradeable"].as_bool() == Some(true))
         .or_else(|| matches.first())
         .and_then(|x| x["address"].as_str().map(String::from))
-        .ok_or_else(|| ToolError(format!("No token \"{t}\" on {chain}. Use find_token, or pass the token address.")))
+        .ok_or_else(|| ToolError(match found["didYouMean"].as_array() {
+            Some(_) => found["note"].as_str().unwrap_or("").to_string(),
+            None => format!("No token \"{t}\" on {chain}. Use find_token, or pass the token address."),
+        }))
 }
 
 // ---- quote_swap ----
@@ -780,6 +832,12 @@ pub fn definitions(read: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_names_are_offered() {
+        assert_eq!((closeness("kibbl", "KIBBLE"), closeness("KIBLBE", "$KIBBLE"), closeness("virt", "VIRTUAL")), (Some(1), Some(2), Some(3)));
+        assert!(closeness("usd", "WETH").is_none() && closeness("ki", "KIB").is_none() && closeness("AERO", "ZORA").is_none());
+    }
 
     #[test]
     fn a_catalog_with_only_the_copy_is_noticed() {

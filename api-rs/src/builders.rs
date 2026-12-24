@@ -1102,6 +1102,12 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         warnings.push(format!("Fees and gas (about ${}) are more than 10% of what you send.", crate::pools::num_text(js_round((gas + fees) * 100.0) / 100.0)));
     }
     let n = calls.len();
+    // What the wallet already holds of it where it arrives.
+    let bal_out = if token_out == ZERO {
+        bridge_rpc_post(http, &to_c, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [wallet, "latest"] })).await.ok().and_then(|v| v["result"].as_str().map(hex_u128))
+    } else {
+        bridge_eth_call(http, &to_c, &token_out, &format!("0x70a08231{}", pad_addr(&wallet))).await.ok().map(|h| hex_u128(&h))
+    };
     let r = json!({
         "chainId": from, "toChainId": to, "wallet": wallet,
         "quote": {
@@ -1114,17 +1120,24 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
             "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
         },
-        "balanceOk": balance_ok, "balanceIn": bal_in.map(|b| units(b, dec)), "simulation": sim, "warnings": warnings,
+        "balanceOk": balance_ok, "balanceIn": bal_in.map(|b| units(b, dec)), "balanceOut": bal_out.map(|b| units(b, to_dec as u32)), "simulation": sim, "warnings": warnings,
         "transactions": tx_out(&calls, from, &wallet),
         "notes": [
             "Sign on the source chain; the tokens arrive in the same wallet on the destination chain, usually within the estimated time.",
-            "Follow the delivery with bridge_status and the source transaction hash. Quotes go stale in a few minutes: rebuild rather than sign an old one.",
+            "sign_status follows the delivery too (or bridge_status with the source transaction hash). The sign page asks for a fresh quote right before the signature, and stops if it got worse.",
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
     let title = format!("Send {human} {from_sym} on {} to {} as {to_sym}", from_c.name, to_c.name);
     let sims = last_sim(n, &r["simulation"]);
-    Ok(with_sign_link(r, &title, &wallet, &sims, None))
+    let mut again = bridge_info(&r);
+    for (k, v) in [("kind", json!("bridge")), ("fromChain", json!(from.to_string())), ("toChain", json!(to.to_string())), ("tokenIn", json!(tin)), ("tokenOut", json!(tout)), ("amount", json!(human)), ("slippageBps", json!(slippage as u32)), ("minReceived", json!(min)), ("symbolOut", json!(to_sym))] { again[k] = v; }
+    Ok(with_sign_link(r, &title, &wallet, &sims, Some(again)))
+}
+
+/// What a link needs to follow a bridge: where it goes and what should arrive.
+pub fn bridge_info(r: &Value) -> Value {
+    json!({ "toChainId": r["toChainId"], "to": r["quote"]["onChain"], "from": r["quote"]["send"].as_str().and_then(|s| s.split_once(" on ")).map(|x| x.1), "receive": r["quote"]["receive"] })
 }
 
 pub fn definitions() -> Vec<Value> {

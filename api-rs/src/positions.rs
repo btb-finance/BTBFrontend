@@ -190,18 +190,19 @@ pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec
 /// mc for balanceOf calls: they are small, so 500 go in one request and long token lists take a few requests, not dozens.
 /// A refused batch is still split.
 pub(crate) async fn mc_balances(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
-    mc_sized(http, chain, calls, None, 500).await
+    // A node that hangs is left after 5 seconds for the next one.
+    mc_sized(http, chain, calls, None, 500, Duration::from_secs(5)).await
 }
 
 /// mc as of a past block (hex number), for reading history; "latest" when None.
 pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
-    mc_sized(http, chain, calls, block, 300).await
+    mc_sized(http, chain, calls, block, 300, Duration::from_secs(20)).await
 }
 
 /// XDC has no Multicall3: each call is its own request there.
 const NO_MULTICALL: &[i64] = &[50];
 
-async fn mc_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>, size: usize) -> Vec<Option<Vec<u8>>> {
+async fn mc_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>, size: usize, patience: Duration) -> Vec<Option<Vec<u8>>> {
     let tag = block.map(|b| format!("0x{b:x}")).unwrap_or_else(|| "latest".into());
     let tag = &tag;
     let (out, silent) = in_batches(calls.len(), if NO_MULTICALL.contains(&chain) { 1 } else { size }, |r| async move {
@@ -212,7 +213,7 @@ async fn mc_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)
         // A batch that fails would silently hide every position in it (one Base batch is 300 Aero gauges): retry it
         // twice, through the pool, which also moves to another node.
         for attempt in 0..3u64 {
-            if let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await {
+            if let Ok(v) = crate::rpcpool::post(http, chain, &body, patience).await {
                 match v["result"].as_str().map(unhex) {
                     // An empty answer is a contract without this function.
                     Some(b) if single => return Batch::Answers(vec![(!b.is_empty()).then_some(b)]),
@@ -744,8 +745,6 @@ impl PipeUnhex for String {
 /// Chain has no Blockscout.
 const BLOCKSCOUT_CHAINS: &[i64] = &[1, 4663, 5042];
 
-/// Every ERC-721 the owner holds on the chain, as (contract, token id), from Blockscout's index in about a second;
-/// None when there is no key, no index for the chain, or it does not answer (then the chain is read the slow way).
 /// One Blockscout PRO request: at most four in flight across the whole server (it refuses more than five at once with
 /// 429), retried twice after a short wait on a 429 or a failure.
 pub(crate) async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<Value> {
@@ -776,62 +775,25 @@ pub(crate) async fn blockscout_get(http: &reqwest::Client, url: &str) -> Option<
     None
 }
 
-async fn indexed_nfts(http: &reqwest::Client, chain: i64, owner: &str) -> Option<Vec<(String, u128)>> {
-    if !BLOCKSCOUT_CHAINS.contains(&chain) {
-        return alchemy_nfts(http, chain, owner).await;
+/// The V4 positions a wallet holds, from Blockscout: the last resort, when the chain itself could not be asked. Its free
+/// credits are few, and the V3 managers list a wallet's positions themselves.
+async fn blockscout_v4(http: &reqwest::Client, v: &V4, owner: &str) -> Option<Vec<u128>> {
+    if !BLOCKSCOUT_CHAINS.contains(&v.chain) {
+        return None;
     }
     let key = crate::keys::get("BLOCKSCOUT_API_KEY")?;
-    // Ask per position manager ("which of this contract's NFTs does the owner hold?"), all at once, instead of
-    // listing every NFT the wallet has: collectors hold hundreds of unrelated NFTs.
-    let mut contracts: Vec<&str> = DEXES.iter().filter(|d| d.chain == chain).map(|d| d.npm).collect();
-    contracts.extend(V4S.iter().filter(|v| v.chain == chain).map(|v| v.posm));
-    contracts.sort_by_key(|c| c.to_lowercase());
-    contracts.dedup_by_key(|c| c.to_lowercase());
-    let one = |c: String| {
-        let key = key.clone();
-        async move {
-            let mut ids = Vec::new();
-            let mut next = String::new();
-            for _ in 0..5 {
-                let url = format!("https://api.blockscout.com/{chain}/api/v2/tokens/{c}/instances?holder_address_hash={owner}&apikey={key}{next}");
-                let v: Value = blockscout_get(http, &url).await?;
-                for i in v["items"].as_array().into_iter().flatten() {
-                    if let Some(id) = i["id"].as_str().and_then(|x| x.parse::<u128>().ok()) {
-                        ids.push((c.to_lowercase(), id));
-                    }
-                }
-                match v["next_page_params"].as_object() {
-                    Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
-                    _ => break,
-                }
-            }
-            Some(ids)
+    let mut ids = Vec::new();
+    let mut next = String::new();
+    for _ in 0..5 {
+        let page = blockscout_get(http, &format!("https://api.blockscout.com/{}/api/v2/tokens/{}/instances?holder_address_hash={owner}&apikey={key}{next}", v.chain, v.posm)).await?;
+        ids.extend(page["items"].as_array()?.iter().filter_map(|i| i["id"].as_str()?.parse::<u128>().ok()));
+        match page["next_page_params"].as_object() {
+            Some(p) if !p.is_empty() => next = p.iter().map(|(k, v)| format!("&{k}={}", v.as_str().map(String::from).unwrap_or_else(|| v.to_string()))).collect(),
+            _ => return Some(ids),
         }
-    };
-    // Four at a time per chain; blockscout_get also caps the whole server at four (Blockscout answers 429 past five).
-    let mut per: Vec<Option<Vec<(String, u128)>>> = Vec::new();
-    for group in contracts.chunks(4) {
-        let res = join_all(group.iter().map(|c| {
-            let one = &one;
-            async move {
-                match one(c.to_string()).await {
-                    Some(x) => Some(x),
-                    None => {
-                        tokio::time::sleep(Duration::from_millis(500)).await;
-                        one(c.to_string()).await
-                    }
-                }
-            }
-        }))
-        .await;
-        per.extend(res);
     }
-    // Every manager must answer; otherwise the chain is read the direct way.
-    let mut out = Vec::new();
-    for r in per {
-        out.extend(r?);
-    }
-    Some(out)
+    // More pages than we read: half a list is not the list.
+    None
 }
 
 /// Base and BNB Chain through Alchemy's NFT API (ALCHEMY_KEY, a limited free key): only the position managers BTB
@@ -1293,7 +1255,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             let mut missed: Vec<String> = Vec::new();
             // V3-style managers and staking for every owner, and Uniswap V4 for the wallet, all at the same time.
             // NFT index first: which position NFTs each owner holds, in one call, so only those are decoded.
-            let indexed: HashMap<String, Option<Vec<(String, u128)>>> = join_all(owners.iter().map(|o| async move { (o.clone(), indexed_nfts(http, c, o).await) })).await.into_iter().collect();
+            let indexed: HashMap<String, Option<Vec<(String, u128)>>> = join_all(owners.iter().map(|o| async move { (o.clone(), alchemy_nfts(http, c, o).await) })).await.into_iter().collect();
             let v3_and_staked = async {
                 let (reads, st) = futures::join!(
                     join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| {
@@ -1335,7 +1297,10 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
                 }
                 match tokio::time::timeout(Duration::from_secs(25), v4_positions(http, v, &wallet, known)).await {
                     Ok(Ok(ps)) => Ok(ps),
-                    _ => Err(()),
+                    _ => {
+                        let ids = blockscout_v4(http, v, &wallet).await.ok_or(())?;
+                        tokio::time::timeout(Duration::from_secs(12), v4_positions(http, v, &wallet, Some(ids))).await.map_err(|_| ())?.map_err(|_| ())
+                    }
                 }
             };
             let (a, b) = futures::join!(v3_and_staked, v4);

@@ -30,7 +30,7 @@ const BUILDERS: &[(&str, &str)] = &[
 ];
 /// Actions only a bundle has.
 const OWN: [&str; 3] = ["balance", "sell_all", "add_to_position"];
-const RECIPES: [&str; 4] = ["rebalance", "exit", "compound", "zap_and_stake"];
+const RECIPES: [&str; 5] = ["rebalance", "exit", "compound", "increase", "zap_and_stake"];
 const RANGE: [&str; 6] = ["rangePct", "minPrice", "maxPrice", "rangeTicks", "oneSide", "slippageBps"];
 const MAX_ACTIONS: usize = 12;
 /// What a price may do to a withdrawal between this build and the signature, when the wallet cannot cover the difference.
@@ -313,6 +313,7 @@ impl World<'_> {
         let px = crate::portfolio::prices(self.ctx.http, &extras.iter().map(|(k, _)| (self.chain, k.clone())).collect::<Vec<_>>()).await;
         for (from, raw) in extras {
             let (sym, dec) = self.meta(&from).await;
+            if outcome::of(self.ctx.http, self.chain, &from, &sym).await.is_some() { continue; }
             if px.get(&(self.chain, from.clone())).is_some_and(|p| p * raw as f64 / 10f64.powi(dec as i32) < 0.05) { continue; }
             // With the pair's tokens there as well: all of it into the side that is short, and one more swap evens it out.
             let now = self.left();
@@ -342,6 +343,8 @@ impl World<'_> {
         for (from, raw) in self.left() {
             if from == to { continue; }
             let sym = self.meta(&from).await.0;
+            // A debt or a deposit is not a token to sell.
+            if outcome::of(self.ctx.http, self.chain, &from, &sym).await.is_some() { continue; }
             if let Err(e) = self.swap(&from, &to, raw, a, b).await {
                 b.warnings.push(format!("{sym} could not be sold and stays in the wallet ({}).", e.chars().take(120).collect::<String>()));
             }
@@ -513,6 +516,23 @@ async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ct
             if yes(a, "restake", p.staked) { l.push(manage(&id, "stake")); }
             Ok((format!("Compound position #{id}"), l))
         }
+        "increase" => {
+            let id = id()?;
+            let (Some(token), Some(amount)) = (text(a, "token"), text(a, "amount")) else { return Err(bad("token and amount are required: what to add to the position")) };
+            let p = place(id.clone()).await?;
+            if p.v4 { return Err(ToolError("Adding to a Uniswap V4 position is not built here yet. A new position in the same range (build_add_liquidity) does the same.".into())); }
+            let mut b = position(&id, "");
+            b.remove("action");
+            if let Some(s) = a.get("slippageBps") { b.insert("slippageBps".into(), s.clone()); }
+            let mut first = b.clone();
+            first.insert("funds".into(), json!({ "token": token, "amount": amount }));
+            // The swap comes before the unstaking: rewards paid out there stay in the wallet.
+            let mut l = vec![json!({ "do": "balance", "args": first })];
+            if p.staked { l.push(manage(&id, "unstake")); }
+            l.push(json!({ "do": "add_to_position", "args": b }));
+            if yes(a, "restake", p.staked) { l.push(manage(&id, "stake")); }
+            Ok((format!("Add {amount} {} to position #{id}", if crate::builders::is_addr(&token) { "of a token" } else { &token }), l))
+        }
         "zap_and_stake" => {
             let (Some(pool), Some(token), Some(amount)) = (text(a, "pool"), text(a, "token"), text(a, "amount")) else { return Err(bad("pool, token and amount are required")) };
             range.insert("pool".into(), json!(pool));
@@ -560,6 +580,62 @@ struct Whole {
     sims: Vec<Value>,
     lines: Vec<Line>,
     moved: Moved,
+    /// What went into a position: (action number, its name, the tokens).
+    added: Vec<(usize, String, Vec<Line>)>,
+    /// Symbol and decimals of every token an action moved.
+    names: IndexMap<String, (String, u32)>,
+    /// The lender tokens among them.
+    of: std::collections::HashMap<String, outcome::Of>,
+}
+
+impl Whole {
+    /// The one token an action moved for real, as text: "0.25 USDC".
+    fn moved_by(&self, i: usize, out: bool) -> Option<String> {
+        let (t, v) = self.done.get(i)?.net.iter().find(|(t, v)| (**v < 0) == out && **v != 0 && !self.of.contains_key(*t))?;
+        let (s, d) = self.names.get(t)?;
+        Some(format!("{} {s}", outcome::say(v.unsigned_abs() as f64 / 10f64.powi(*d as i32))))
+    }
+
+    /// Token names kept with the plan: symbol, decimals, and for a lender's token what it stands for.
+    fn names_json(&self) -> Map<String, Value> {
+        self.names.iter().map(|(t, (s, d))| (t.clone(), json!([s, d, self.of.get(t).map(|o| if o.debt { "debt" } else { "deposit" })]))).collect()
+    }
+
+    /// A loan is told by its actions, as totals would count its bookkeeping: "Repay your 0.25 USDC loan in full and withdraw
+    /// 0.000804 WETH from Aave." None for a list with other actions.
+    fn loan(&self, actions: &[Value]) -> Option<String> {
+        let mut say: Vec<String> = vec![];
+        for (i, x) in actions.iter().enumerate() {
+            match x["do"].as_str()? {
+                "swap" | "balance" | "sell_all" => {}
+                "repay" => {
+                    let all = x["args"]["amount"].as_str().is_none_or(|a| a == "max");
+                    let v = self.moved_by(i, true)?;
+                    say.push(if all { format!("repay your {v} loan in full") } else { format!("repay {v} of your loan") });
+                }
+                "withdraw" => say.push(format!("withdraw {} from Aave", self.moved_by(i, false)?)),
+                "borrow" => say.push(format!("borrow {} from Aave", self.moved_by(i, false)?)),
+                "lend" => say.push(format!("supply {} to Aave", self.moved_by(i, true)?)),
+                _ => return None,
+            }
+        }
+        let last = say.pop()?;
+        let t = if say.is_empty() { last } else { format!("{} and {last}", say.join(", ")) };
+        let t = format!("{}{}.", t[..1].to_uppercase(), &t[1..]);
+        (t.split_whitespace().count() <= 20).then_some(t)
+    }
+
+    /// The totals without what is only left over from rounding: under 1% of what went through the wallet.
+    fn felt(&self) -> Vec<Line> {
+        self.lines.iter().filter(|x| {
+            let through: f64 = self.done.iter().filter_map(|d| d.net.get(&x.token)).map(|v| v.unsigned_abs() as f64).sum::<f64>() / 10f64.powi(x.decimals as i32);
+            x.amount.abs() >= through * 0.01
+        }).cloned().collect()
+    }
+    /// "0.00073 WETH" for each token that went into a position.
+    fn added_text(l: &[Line]) -> String {
+        l.iter().map(|x| format!("{} {}", outcome::say(x.amount), x.symbol)).collect::<Vec<_>>().join(" and ")
+    }
 }
 
 /// Builds the actions from `start` on, then dry runs every transaction once more in one go.
@@ -587,7 +663,28 @@ async fn run(l: &[Value], start: usize, before: Vec<Done>, floor: u128, chain: i
         return Err(ToolError(format!("Step {} ({}) fails when the whole list runs in order, so no link was made: {}", part.0, part.1, sims[at]["reason"].as_str().unwrap_or("no reason given"))));
     }
     let lines = outcome::lines(ctx.http, ctx.tokens, chain, wallet, &moved).await;
-    Ok(Whole { done: w.done, parts, sims, lines, moved })
+    let mut names: IndexMap<String, (String, u32)> = IndexMap::new();
+    for t in w.done.iter().flat_map(|d| d.net.keys()) {
+        if !names.contains_key(t) { names.insert(t.clone(), w.meta(t).await); }
+    }
+    let wrapped = crate::tokens::wrapped_native(chain).unwrap_or("").to_lowercase();
+    let coin = |t: &str| (chain, if t == COIN { wrapped.clone() } else { t.to_string() });
+    let px = crate::missed::trial(crate::portfolio::prices(ctx.http, &names.keys().map(|t| coin(t)).collect::<Vec<_>>())).await.0;
+    let added = parts.iter().filter_map(|(i, _, _)| {
+        let which = match l[*i]["do"].as_str() {
+            Some("add_to_position") => format!("position #{}", text(l[*i]["args"].as_object()?, "tokenId")?),
+            Some("add_liquidity") => "the new position".to_string(),
+            _ => return None,
+        };
+        let put: Vec<Line> = w.done[*i].net.iter().filter(|(_, v)| **v < 0).filter_map(|(t, v)| {
+            let (symbol, decimals) = names.get(t).cloned()?;
+            let amount = v.unsigned_abs() as f64 / 10f64.powi(decimals as i32);
+            Some(Line { token: t.clone(), symbol, amount, usd: px.get(&coin(t)).map(|p| p * amount), before: None, decimals, of: None })
+        }).collect();
+        (!put.is_empty()).then_some((*i, which, put))
+    }).collect();
+    let of = futures::future::join_all(names.iter().map(|(t, (s, _))| async move { Some((t.clone(), outcome::of(ctx.http, chain, t, s).await?)) })).await.into_iter().flatten().collect();
+    Ok(Whole { done: w.done, parts, sims, lines, moved, added, names, of })
 }
 
 /// Whether an action needs the number of a position an earlier one opens. Others open positions all the time, so that number
@@ -610,9 +707,13 @@ fn expect(d: &[Done]) -> Value {
     json!(d.iter().map(|d| d.net.iter().map(|(t, v)| (t.clone(), json!(v.to_string()))).collect::<Map<_, _>>()).collect::<Vec<_>>())
 }
 
+fn added_json(l: &[(usize, String, Vec<Line>)]) -> Value {
+    json!(l.iter().flat_map(|(_, which, l)| l.iter().map(move |x| json!({ "to": which, "token": x.token, "symbol": x.symbol, "amount": x.amount }))).collect::<Vec<_>>())
+}
+
 /// The totals the person agreed to, kept to notice when a rebuild gives less, and roughly how many dollars move in all.
 fn promise(l: &[Line], sent: &[(f64, String, String)], gross: f64) -> Value {
-    json!({ "net": l.iter().map(|x| (x.token.clone(), json!([x.symbol, x.amount, x.usd]))).collect::<Map<_, _>>(), "sent": sent.iter().map(|s| json!([s.1, s.0])).collect::<Vec<_>>(), "gross": gross })
+    json!({ "net": l.iter().filter(|x| x.of.is_none()).map(|x| (x.token.clone(), json!([x.symbol, x.amount, x.usd]))).collect::<Map<_, _>>(), "sent": sent.iter().map(|s| json!([s.1, s.0])).collect::<Vec<_>>(), "gross": gross })
 }
 
 /// Dollars all actions bring in together, by the prices of the tokens in the totals.
@@ -640,6 +741,11 @@ fn worse(old: &Value, new: &[Line], sent: &[(f64, String, String)]) -> Option<St
     new.iter().find(|x| x.amount < 0.0 && old["net"].get(&x.token).is_none() && x.usd.is_none_or(|u| u.abs() > 0.02)).map(|x| format!("It now also takes {} {}.", outcome::say(x.amount), x.symbol))
 }
 
+/// Whether the list leaves more debt than there was: a loan taken and repaid in it is none.
+fn owes(w: &Whole) -> bool {
+    w.lines.iter().any(|x| x.of.as_ref().is_some_and(|o| o.debt) && x.amount > 0.0)
+}
+
 fn warnings_of(w: &Whole) -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for (_, _, b) in &w.parts {
@@ -648,6 +754,7 @@ fn warnings_of(w: &Whole) -> Vec<String> {
         }
         all.extend(b.warnings.iter().cloned());
     }
+    if !owes(w) { all.retain(|x| !x.starts_with(crate::lend::MUST_REPAY)); }
     let mut seen = std::collections::HashSet::new();
     all.retain(|x| !x.starts_with("Gas (about $0)") && seen.insert(x.clone()));
     all
@@ -663,12 +770,12 @@ fn spoken(w: &Whole, chain: &str) -> Vec<String> {
     }).collect()
 }
 
-fn headline(title: &str, n: usize, l: &[Line], sent: Option<&(f64, String, String)>, chain: &str) -> String {
-    let say = |out: bool| { let v: Vec<String> = l.iter().filter(|x| (x.amount < 0.0) == out && x.usd.is_none_or(|u| u.abs() >= 0.05)).take(2).map(|x| format!("{} {}", outcome::say(x.amount), x.symbol)).collect(); v.join(" and ") };
+fn headline(title: &str, n: usize, l: &[Line], sent: Option<&(f64, String, String)>, added: &str, chain: &str) -> String {
+    let say = |out: bool| { let v: Vec<String> = l.iter().filter(|x| x.of.is_none() && (x.amount < 0.0) == out && x.usd.is_none_or(|u| u.abs() >= 0.05)).take(2).map(|x| format!("{} {}", outcome::say(x.amount), x.symbol)).collect(); v.join(" and ") };
     let (pay, got) = (say(true), say(false));
     let t = title.replace('#', "number ");
     let steps = format!("{n} step{} on {chain}", if n == 1 { "" } else { "s" });
-    let end = if let Some((a, s, to)) = sent { format!(": {} {s} goes to the address ending {}.", outcome::say(*a), outcome::last4(to)) } else { match (pay.is_empty(), got.is_empty()) {
+    let end = if let Some((a, s, to)) = sent { format!(": {} {s} goes to the address ending {}.", outcome::say(*a), outcome::last4(to)) } else if !added.is_empty() { format!(": {added} goes into the position.") } else { match (pay.is_empty(), got.is_empty()) {
         (true, true) => ".".to_string(),
         (true, false) => format!(": you get about {got}."),
         (false, true) => format!(", using {pay}."),
@@ -688,14 +795,21 @@ fn sent_of(w: &Whole) -> Vec<(f64, String, String)> {
     w.parts.iter().flat_map(|p| &p.2.results).filter(|(t, _)| *t == "build_send").filter_map(|(_, r)| Some((r["amount"].as_str()?.parse().ok()?, r["token"]["symbol"].as_str()?.to_string(), r["recipient"].as_str()?.to_string()))).collect()
 }
 
-async fn gas_price(http: &reqwest::Client, chain: i64) -> Option<f64> {
+pub(crate) async fn gas_price(http: &reqwest::Client, chain: i64) -> Option<f64> {
     let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_gasPrice", "params": [] }), std::time::Duration::from_secs(6)).await.ok()?;
     Some(outcome::u(&r["result"]) as f64)
 }
 
 fn preview(title: &str, chain_id: i64, chain: &str, w: &Whole, warnings: &[String], gas_usd: Option<f64>) -> Value {
     let results = || w.parts.iter().flat_map(|p| &p.2.results);
-    let mut changes = outcome::changes(&w.lines, chain, None);
+    let mut changes = outcome::changes(&w.felt(), chain, None);
+    for (_, which, l) in &w.added {
+        for x in l {
+            let mut c = json!({ "label": "Added to position", "detail": format!("{} into {which}", x.symbol), "amount": format!("{} {}", outcome::short(x.amount), x.symbol), "tone": "in" });
+            if let Some(u) = x.usd { c["usd"] = json!(crate::preview::usd(u)); }
+            changes.push(c);
+        }
+    }
     for (a, sym, to) in sent_of(w) { changes.push(json!({ "label": "You send away", "detail": format!("{sym} to {to}"), "amount": format!("-{} {sym}", outcome::short(a)), "tone": "out" })); }
     let opened = results().filter(|(t, r)| *t == "build_add_liquidity" && r["range"].is_object()).last();
     if let Some((_, id)) = w.moved.nft_out.first() { changes.push(json!({ "label": "Position", "detail": format!("on {chain}"), "amount": format!("#{id} leaves the wallet"), "tone": "out" })); }
@@ -705,6 +819,9 @@ fn preview(title: &str, chain_id: i64, chain: &str, w: &Whole, warnings: &[Strin
     let mut rows: Vec<Value> = w.parts.iter().map(|(i, l, _)| json!({ "label": format!("Step {}", i + 1), "value": l })).collect();
     if let Some((_, r)) = opened {
         for x in r["preview"]["rows"].as_array().into_iter().flatten() { rows.push(x.clone()); }
+    }
+    for (_, r) in results().filter(|(t, _)| *t == "build_borrow" && owes(w)) {
+        rows.extend(r["preview"]["rows"].as_array().into_iter().flatten().cloned());
     }
     for (_, r) in results().filter(|(t, _)| *t == "build_send") {
         rows.push(json!({ "label": "Sent to", "value": r["recipient"] }));
@@ -742,12 +859,12 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let gas_usd = gp.zip(px.get(&coin)).map(|(g, p)| gas_units as f64 * g / 1e18 * p);
     let steps = steps_of(&w, &actions);
     let n = steps.len();
-    let summary = headline(if title.contains("0x") { "Run this list" } else { &title }, count, &w.lines, sent_of(&w).first(), &label);
+    let summary = w.loan(&actions).unwrap_or_else(|| headline(if title.contains("0x") { "Run this list" } else { &title }, count, &w.felt(), sent_of(&w).first(), &w.added.iter().map(|x| Whole::added_text(&x.2)).collect::<Vec<_>>().join(" and "), &label));
     let warning = outcome::warning(&warnings);
     let now = chrono::Utc::now().timestamp_millis();
     let swaps = w.parts.iter().flat_map(|p| &p.2.results).any(|(t, r)| *t == "build_swap" && r["quote"]["btbFeePct"].as_f64().unwrap_or(0.0) > 0.0);
     let fee = swaps.then(|| format!("{}% of each swap, already taken from the amounts", crate::pools::num_text(crate::swap::BTB_SWAP_FEE_BPS as f64 / 100.0)));
-    let extra = json!({ "bundle": actions, "builtAt": now, "promise": promise(&w.lines, &sent_of(&w), gross(&w.done, &w.lines)), "fee": fee, "expect": expect(&w.done), "summary": summary, "warning": warning, "warnings": warnings, "sendTo": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_send").map(|(_, r)| r["recipient"].clone()), "partLabels": w.parts.iter().map(|p| p.1.clone()).collect::<Vec<_>>() });
+    let extra = json!({ "bundle": actions, "builtAt": now, "promise": promise(&w.lines, &sent_of(&w), gross(&w.done, &w.lines)), "fee": fee, "expect": expect(&w.done), "bridge": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_bridge").map(|(_, r)| crate::builders::bridge_info(r)), "names": w.names_json(), "added": added_json(&w.added), "summary": summary, "warning": warning, "warnings": warnings, "sendTo": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_send").map(|(_, r)| r["recipient"].clone()), "partLabels": w.parts.iter().map(|p| p.1.clone()).collect::<Vec<_>>() });
     let bridge = actions.last().is_some_and(|x| x["do"] == "bridge");
     let mut r = json!({
         "chainId": chain, "wallet": wallet, "title": title,
@@ -790,6 +907,32 @@ pub async fn receipt(http: &reqwest::Client, chain: i64, wallet: &str, hash: &st
     }
     m.net.retain(|_, v| *v != 0);
     Some((m, outcome::u(&r["blockNumber"])))
+}
+
+/// What these confirmed transactions did to the wallet's coin, in wei, without their fees. The coin leaves no log when a
+/// swap pays it out, so it is the balance's change over each block they are in: a block is read once, however many of them it
+/// holds. None when no node still has those balances.
+pub async fn coin_change(http: &reqwest::Client, chain: i64, wallet: &str, hashes: &[String]) -> Option<i128> {
+    let ask = |m: &str, p: Value| { let b = json!({ "jsonrpc": "2.0", "id": 1, "method": m, "params": p }); async move { crate::rpcpool::post(http, chain, &b, std::time::Duration::from_secs(8)).await.ok().map(|v| v["result"].clone()).filter(|v| !v.is_null()) } };
+    let receipts = futures::future::join_all(hashes.iter().map(|h| ask("eth_getTransactionReceipt", json!([h])))).await;
+    let mut fees: std::collections::BTreeMap<u128, u128> = Default::default();
+    let mut paid = 0u128;
+    for r in receipts {
+        let r = r?;
+        let own = r["from"].as_str().is_some_and(|f| f.eq_ignore_ascii_case(wallet));
+        let fee = if own { outcome::u(&r["gasUsed"]) * outcome::u(&r["effectiveGasPrice"]) + outcome::u(&r["l1Fee"]) } else { 0 };
+        *fees.entry(outcome::u(&r["blockNumber"])).or_default() += fee;
+        paid += fee;
+    }
+    let ask = &ask;
+    let per = futures::future::join_all(fees.iter().map(|(n, fee)| async move {
+        let at = |n: u128| ask("eth_getBalance", json!([wallet, format!("0x{n:x}")]));
+        let (a, b) = futures::join!(at(n.saturating_sub(1)), at(*n));
+        Some(outcome::u(&b?) as i128 - outcome::u(&a?) as i128 + *fee as i128)
+    })).await;
+    let sum: i128 = per.into_iter().sum::<Option<i128>>()?;
+    // Some chains take small extra fees that no receipt names: those are not money that moved.
+    Some(if sum.unsigned_abs() * 20 < paid { 0 } else { sum })
 }
 
 /// Said while a signed step has no result yet: nothing may be built on it, or it could run twice.
@@ -858,6 +1001,8 @@ pub async fn refresh(token: &str, status: &Value, ctx: &Ctx<'_>) -> Result<Value
         all.extend(fresh.iter().cloned());
         p["steps"] = json!(all);
         p["expect"] = expect(&w.done);
+        for (t, n) in w.names_json() { p["names"][&t] = n; }
+        if !w.added.is_empty() { p["added"] = added_json(&w.added); }
         p["builtAt"] = json!(chrono::Utc::now().timestamp_millis());
         p["warning"] = json!(outcome::warning(&warnings));
         p["note"] = json!(changed);
@@ -880,7 +1025,7 @@ pub fn definitions(write: &Value) -> Vec<Value> {
     let does: Vec<&str> = BUILDERS.iter().map(|b| b.0).chain(OWN).collect();
     vec![json!({
         "name": "build_bundle", "title": "Several actions, one sign link (unsigned)",
-        "description": "Any ordered list of build actions on one EVM chain as one dry run and one sign link, or a ready-made recipe. Use it whenever a person wants more than one thing done. A step can use an earlier one's result: \"$1.WETH\" is all WETH step 1 brings in, \"$3.tokenId\" the position step 3 opens, \"$net.USDC\" what all earlier steps leave. If any step would fail there is no link, and the answer names the step and why. Wallets with atomic batches sign once, all or nothing; others confirm in order on the same page, and a stop halfway is continued from live balances. Recipes: rebalance (tokenId, a new range, restake), exit (tokenId or tokenIds, tokenOut, optional to), compound (tokenId), zap_and_stake (pool, token, amount, a range, stake).",
+        "description": "Any ordered list of build actions on one EVM chain as one dry run and one sign link, or a ready-made recipe. Use it whenever a person wants more than one thing done. A step can use an earlier one's result: \"$1.WETH\" is all WETH step 1 brings in, \"$3.tokenId\" the position step 3 opens, \"$net.USDC\" what all earlier steps leave. If any step would fail there is no link, and the answer names the step and why. Wallets with atomic batches sign once, all or nothing; others confirm in order on the same page, and a stop halfway is continued from live balances. Recipes: rebalance (tokenId, a new range, restake), exit (tokenId or tokenIds, tokenOut, optional to), compound (tokenId), increase (tokenId, token, amount: adds money to an open position; a staked one is unstaked and staked again), zap_and_stake (pool, token, amount, a range, stake).",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Chain name or id. Everything happens on this chain; a bridge may come last." },
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The wallet that signs." },
@@ -891,8 +1036,8 @@ pub fn definitions(write: &Value) -> Vec<Value> {
             "tokenIds": { "type": "array", "items": { "type": "string" }, "description": "exit: several positions." },
             "positionManager": { "type": "string", "description": "Recipes: the contract the position lives in, when the number alone is not enough." },
             "pool": { "type": "string", "description": "zap_and_stake: the pool key." },
-            "token": { "type": "string", "description": "zap_and_stake: the token to start from." },
-            "amount": { "type": "string", "description": "zap_and_stake: how much of it, or \"max\"." },
+            "token": { "type": "string", "description": "zap_and_stake and increase: the token to start from." },
+            "amount": { "type": "string", "description": "zap_and_stake and increase: how much of it, or \"max\"." },
             "tokenOut": { "type": "string", "description": "exit: the token to end up with." },
             "to": { "type": "string", "description": "exit: send the result to this full address." },
             "rangePct": { "type": "number", "description": "New range: percent each way. rebalance without a range keeps the old width." },
@@ -980,7 +1125,7 @@ mod tests {
 
     #[test]
     fn a_worse_price_is_shown_first() {
-        let l = |t: &str, x: f64| Line { token: t.into(), symbol: "USDC".into(), amount: x, usd: Some(x), before: None, decimals: 6 };
+        let l = |t: &str, x: f64| Line { token: t.into(), symbol: "USDC".into(), amount: x, usd: Some(x), before: None, decimals: 6, of: None };
         let to = |x: f64| [(x, "USDC".to_string(), "0x1".to_string())];
         let old = promise(&[l("a", 100.0), l("b", -50.0)], &[], 150.0);
         assert_eq!(worse(&old, &[l("a", 99.5), l("b", -50.2)], &[]), None);
@@ -1015,9 +1160,9 @@ mod tests {
 
     #[test]
     fn the_headline_can_be_said() {
-        let l = |s: &str, x: f64| Line { token: s.into(), symbol: s.into(), amount: x, usd: Some(x), before: None, decimals: 18 };
-        assert_eq!(headline("Close position #7 into USDC and send it", 3, &[l("USDC", 0.04)], Some(&(9.08, "USDC".into(), "0x00000000000000000000000000000000000012aB".into())), "Base"), "Close position number 7 into USDC and send it: 9.08 USDC goes to the address ending 12aB.");
-        for h in [headline("Move position #123 to a new range", 4, &[l("AERO", 1.0), l("WETH", 0.5)], None, "Base"), headline("A very long title that goes on and on for far too many words to be said at once by anyone", 4, &[l("AERO", 1.0)], None, "Base"), headline("Close position #1 into USDC", 2, &[], None, "Base")] {
+        let l = |s: &str, x: f64| Line { token: s.into(), symbol: s.into(), amount: x, usd: Some(x), before: None, decimals: 18, of: None };
+        assert_eq!(headline("Close position #7 into USDC and send it", 3, &[l("USDC", 0.04)], Some(&(9.08, "USDC".into(), "0x00000000000000000000000000000000000012aB".into())), "", "Base"), "Close position number 7 into USDC and send it: 9.08 USDC goes to the address ending 12aB.");
+        for h in [headline("Move position #123 to a new range", 4, &[l("AERO", 1.0), l("WETH", 0.5)], None, "", "Base"), headline("A very long title that goes on and on for far too many words to be said at once by anyone", 4, &[l("AERO", 1.0)], None, "", "Base"), headline("Add 0.0338 VVV to position #9709729", 3, &[l("VVV", -0.4)], None, "0.00073 WETH", "Base"), headline("Close position #1 into USDC", 2, &[], None, "", "Base")] {
             assert!(h.split_whitespace().count() <= 20 && !h.contains('#') && !h.contains("0x"), "{h}");
         }
     }

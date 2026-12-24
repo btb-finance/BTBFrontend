@@ -1628,7 +1628,7 @@ const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/js
 const report=(step,hash,safe,batch)=>post('/api/v1/sign-status',{id:P.id,step,hash,safe:!!safe,batch:!!batch}).catch(()=>{});
 // Stops before a signature when the terms got worse than shown; the next press goes on with the new ones.
 class Changed extends Error{}let least=null;
-const fresh=async s=>{if(!s.swap)return s;say('Refreshing the swap price...');const r=await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');const min=Number(String(j.quote&&j.quote.minReceived||0).replace(/,/g,''));if(j.changed&&(least===null||min<least*0.999)){least=min;throw new Changed(j.changed)}return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
+const fresh=async s=>{if(!s.swap)return s;say('Refreshing the price...');const r=await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');const min=Number(String(j.quote&&j.quote.minReceived||0).replace(/,/g,''));if(j.changed&&(least===null||min<least*0.999)){least=min;throw new Changed(j.changed)}return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
 // A bundle: what is left is built again from live balances, before the first signature and before each next part.
 async function rest(){if(!P.bundle)return;say('Reading your live balances...');for(let k=0;;k++){const r=await fetch('/api/v1/sign/rest/'+P.token,{cache:'no-store'});const j=await r.json();
 if(r.ok){P.steps=P.steps.slice(0,j.done?P.steps.length:j.from).map(s=>Object.assign(s,{done:true})).concat(j.steps);if(j.changed)throw new Changed(j.changed);return}
@@ -1784,22 +1784,33 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     }
     for i in later { dry_now[i] = json!({ "status": "not reached" }); }
     // What the wallet pays and gets: from the receipts once every step is sent, else from the dry run of what is left.
-    let receipt_rows: Vec<(String, f64, String)> = status.as_ref().and_then(|s| s["walletChanges"].as_array()).into_iter().flatten()
-        .map(|c| (s(c, "token").to_string(), c["amount"].as_f64().unwrap_or(0.0), s(c, "symbol").to_string())).collect();
-    let wrapped_key = (chain_id, crate::tokens::wrapped_native(chain_id).unwrap_or("").to_string());
-    let (money, native_px) = if solana {
-        (vec![], None)
+    // Money sent to someone else is shown on its own: in the net it would hide what a swap before it brought in.
+    let receipt_rows: Vec<(String, String, f64)> = status.as_ref().and_then(|s| s["walletChanges"].as_array()).into_iter().flatten().filter(|c| c["kind"].is_null())
+        .map(|c| (s(c, "token").to_string(), s(c, "symbol").to_string(), c["amount"].as_f64().unwrap_or(0.0))).collect();
+    // Debts and deposits at a lender: rows of their own, never "paid" or "got".
+    let mut lender: Vec<(String, String, f64)> = status.as_ref().filter(|_| all_sent).and_then(|x| x["walletChanges"].as_array()).into_iter().flatten().filter(|c| c["kind"].is_string()).map(|c| (s(c, "label").to_string(), s(c, "of").to_string(), c["amount"].as_f64().unwrap_or(0.0).abs())).collect();
+    let left: Vec<Value> = todo.iter().filter_map(|i| steps.get(*i).cloned()).collect();
+    let coin_key = |t: &str| if t == "native" || t.starts_with("0xeeee") { crate::outcome::coin_key(chain_id) } else { (chain_id, t.to_string()) };
+    let wrapped_key = crate::outcome::coin_key(chain_id);
+    let (money, sent, native_px) = if solana {
+        (vec![], vec![], None)
     } else if all_sent {
-        let mut keys: Vec<(i64, String)> = receipt_rows.iter().map(|(t, _, _)| (chain_id, if t == "native" { wrapped_key.1.clone() } else { t.clone() })).collect();
+        let sent = status.as_ref().and_then(|x| x["sent"].as_array().cloned()).unwrap_or_default();
+        let rows = crate::signlink::before_sending(&receipt_rows, &sent);
+        let mut keys: Vec<(i64, String)> = rows.iter().map(|r| coin_key(&r.0)).chain(sent.iter().map(|x| coin_key(s(x, "token")))).collect();
         keys.push(wrapped_key.clone());
         let px = crate::portfolio::prices(&app.http, &keys).await;
-        let rows = receipt_rows.iter().zip(keys.iter()).map(|((_, a, sym), k)| (sym.clone(), *a, px.get(k).map(|p| p * a))).collect();
-        (rows, px.get(&wrapped_key).copied())
+        let rows = rows.into_iter().map(|(t, sym, a)| (sym, a, px.get(&coin_key(&t)).map(|p| p * a))).collect::<Vec<_>>();
+        let sent = sent.into_iter().map(|x| { let u = px.get(&coin_key(s(&x, "token"))).zip(x["amount"].as_f64()).map(|(p, a)| p * a); (x, u) }).collect::<Vec<_>>();
+        (rows, sent, px.get(&wrapped_key).copied())
     } else {
-        let mut keys: Vec<(i64, String)> = sim_changes.iter().map(|(t, _)| (chain_id, if t.starts_with("0xeeee") { wrapped_key.1.clone() } else { t.clone() })).collect();
+        let mut keys: Vec<(i64, String)> = sim_changes.iter().map(|(t, _)| coin_key(t)).collect();
+        // A token that only passes through nets to nothing, so the dry run's changes do not list it.
+        keys.extend(left.iter().filter_map(|x| x["to"].as_str()).map(|t| (chain_id, t.to_lowercase())));
         keys.push(wrapped_key.clone());
-        let (px, metas) = futures::join!(
+        let (px, sent, metas) = futures::join!(
             crate::portfolio::prices(&app.http, &keys),
+            crate::signlink::sends(&app.http, chain_id, &w, &left),
             futures::future::join_all(sim_changes.iter().map(|(t, _)| {
                 let app = app.clone();
                 let t = t.clone();
@@ -1812,11 +1823,14 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
                 }
             }))
         );
-        let rows = sim_changes.iter().zip(keys.iter()).zip(metas).map(|(((_, d), k), (sym, dec))| {
-            let amt = *d as f64 / 10f64.powi(dec as i32);
-            (sym, amt, px.get(k).map(|p| p * amt))
-        }).collect();
-        (rows, px.get(&wrapped_key).copied())
+        let net: Vec<(String, String, f64)> = sim_changes.iter().zip(metas).map(|((t, d), (sym, dec))| (if t.starts_with("0xeeee") { "native".into() } else { t.to_lowercase() }, sym, *d as f64 / 10f64.powi(dec as i32))).collect();
+        let ofs = futures::future::join_all(net.iter().map(|(t, sym, _)| crate::outcome::of(&app.http, chain_id, t, sym))).await;
+        let net: Vec<_> = net.into_iter().zip(ofs).filter_map(|(r, o)| match o { Some(o) => { lender.push((o.label(r.2 > 0.0).into(), o.symbol, r.2.abs())); None } None => Some(r) }).collect();
+        // Without a dry run there is nothing to split.
+        let rows = if net.is_empty() { vec![] } else { crate::signlink::before_sending(&net, &sent) };
+        let rows = rows.into_iter().map(|(t, sym, a)| (sym, a, px.get(&coin_key(&t)).map(|p| p * a))).collect::<Vec<_>>();
+        let sent = sent.into_iter().map(|x| { let u = px.get(&coin_key(s(&x, "token"))).zip(x["amount"].as_f64()).map(|(p, a)| p * a); (x, u) }).collect::<Vec<_>>();
+        (rows, sent, px.get(&wrapped_key).copied())
     };
     let chain = if solana { "Solana".to_string() } else { crate::portfolio::chain_label(chain_id) };
     let native = crate::txstatus::native_symbol(chain_id).unwrap_or("ETH");
@@ -1829,16 +1843,22 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let expired = chrono::Utc::now().timestamp_millis() > plan["exp"].as_i64().unwrap_or(0) && (safe.is_none() || has_swap);
     // A bundle stopped halfway is continued from here, also after its 15 minutes.
     let finished = status.as_ref().map(crate::bundle::confirmed).unwrap_or(0);
-    let halfway = plan["bundle"].is_array() && !done && finished > 0;
+    // The source side of a bridge is confirmed: nothing is left to sign, the money is on its way.
+    let bridge = crate::signlink::bridge_of(&plan).cloned();
+    let stage = status.as_ref().and_then(|x| x["bridge"]["stage"].as_str()).unwrap_or("").to_string();
+    let bridging = !done && !stage.is_empty();
+    let halfway = plan["bundle"].is_array() && !done && finished > 0 && !bridging;
     let expired = expired && !halfway;
-    let state = if done { ("Signed", "ok") } else if halfway { ("Partly done", "warn") } else if failed { ("Failed", "warn") } else if queued { ("Queued in the Safe", "info") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
+    let state = if done { (if bridge.is_some() { "Delivered" } else { "Signed" }, "ok") } else if stage == "failed" { ("Not delivered", "warn") } else if bridging { ("On its way", "info") } else if halfway { ("Partly done", "warn") } else if failed { ("Failed", "warn") } else if queued { ("Queued in the Safe", "info") } else if expired { ("Expired", "muted") } else { ("Waiting for signature", "up") };
     let who = match &safe { Some(i) => format!("the Safe <span class=\"mono\" title=\"{}\">{}</span> ({} of {} owners)", esc(&w), esc(&short(&w)), i.threshold, i.owners.len()), None => format!("<span class=\"mono\" title=\"{}\">{}</span>", esc(&w), esc(&short(&w))) };
     let mut body = format!(
         r#"<section class="bar signtop"><div style="display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline"><h1>{}</h1><span class="{}" style="font-weight:600">{}</span></div><span class="muted">{who} on {}</span></section>"#,
         esc(s(&plan, "title")), state.1, state.0, esc(&chain),
     );
     // One sentence on what this does, then the one warning that matters most; the rest is listed under it.
-    if !done {
+    if done || bridging {
+        if let Some(t) = status.as_ref().and_then(|x| x["summary"].as_str()) { body.push_str(&format!(r#"<p class="signsay">{}</p>"#, esc(t))); }
+    } else {
         if halfway {
             let labels = plan["partLabels"].as_array().cloned().unwrap_or_default();
             let part = |i: usize| steps.get(i).and_then(|x| x["part"].as_u64()).unwrap_or(0) as usize;
@@ -1858,10 +1878,18 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
             body.push_str(&format!(r#"<details class="qdet"><summary><span>All notes ({})</span><span class="chev"></span></summary>{}</details>"#, all.len(), all.iter().map(|x| format!("<p>{}</p>", esc(x))).collect::<String>()));
         }
     }
+    // A coin launch: the coin itself, as everyone will see it.
+    if let Some(l) = plan["launch"]["rows"].as_array() {
+        let img = s(&plan["launch"], "image");
+        let pic = if img.starts_with("https://") { format!(r#"<img src="{}" alt="The coin's picture" width="72" height="72" style="border-radius:14px;margin:12px 0 4px">"#, esc(img)) } else { String::new() };
+        body.push_str(&format!(r#"<section class="sumcard2">{pic}{}</section>"#, l.iter().map(|r| format!(r#"<div class="sr1"><div class="k">{}</div><div class="vals" style="overflow-wrap:anywhere">{}</div></div>"#, esc(r[0].as_str().unwrap_or("")), esc(r[1].as_str().unwrap_or("")))).collect::<String>()));
+    }
     // The summary: what you pay, what you get, fees, network cost.
     if !solana {
         let fmt = |a: f64| crate::pools::num_text((a.abs() * 1e6).round() / 1e6);
         let line = |r: &(String, f64, Option<f64>)| format!(r#"<div class="mline"><span class="amt">{} {}</span><span class="muted">{}</span></div>"#, fmt(r.1), esc(&r.0), r.2.map(|u| format!("${}", crate::pools::num_text((u.abs() * 100.0).round() / 100.0))).unwrap_or_default());
+        // Change from rounding in a bundle is not worth a line.
+        let money: Vec<_> = if plan["bundle"].is_array() { money.into_iter().filter(|r| r.2.is_none_or(|u| u.abs() >= 0.005)).collect() } else { money };
         let pay: String = money.iter().filter(|r| r.1 < 0.0).map(line).collect();
         let get: String = money.iter().filter(|r| r.1 > 0.0).map(line).collect();
         let gas_units: u64 = dry_now.iter().filter_map(|d| d["gasUsed"].as_u64()).sum();
@@ -1871,13 +1899,38 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         } else if gas_units > 0 {
             gas_price_res.zip(native_px).map(|(g, p)| gas_units as f64 * g as f64 / 1e18 * p)
         } else { None };
+        // What a bridge brings arrives on the other chain, so no receipt here shows it.
+        let get = match &bridge {
+            Some(b) => {
+                let d = status.as_ref().map(|x| x["bridge"].clone()).unwrap_or(Value::Null);
+                let amount = if done { d["received"].as_str().map(String::from) } else { b["receive"].as_str().map(|r| format!("about {r}")) }.unwrap_or_default();
+                let link = d["receivingLink"].as_str().filter(|l| l.starts_with("https://")).map(|l| format!(r#"<div class="muted" style="font-size:var(--t-foot)"><a href="{}">Delivery transaction</a></div>"#, esc(l))).unwrap_or_default();
+                format!(r#"{get}<div class="mline"><span class="amt">{}</span><span class="muted">on {}</span></div>{link}"#, esc(&amount), esc(s(b, "to")))
+            }
+            None => get,
+        };
         let fee = s(&plan, "fee");
+        let gone: String = sent.iter().map(|(x, u)| format!(r#"{}<div class="muted mono" style="font-size:var(--t-foot);overflow-wrap:anywhere">to {}</div>"#, line(&(s(x, "symbol").to_string(), x["amount"].as_f64().unwrap_or(0.0), *u)), esc(s(x, "to")))).collect();
+        let row = |k: &str, v: &str| format!(r#"<div class="sr1"><div class="k">{k}</div><div class="vals">{v}</div></div>"#);
+        let quiet = |t: &str| format!(r#"<div class="muted">{t}</div>"#);
+        let mut rows = String::new();
+        // A plain send has neither a price nor a result: only the send is shown.
+        if gone.is_empty() || !pay.is_empty() || !get.is_empty() {
+            let swaps = has_swap || plan["bundle"].as_array().into_iter().flatten().any(|x| matches!(x["do"].as_str(), Some("swap" | "sell_all" | "sell_many")));
+            let approvals = !steps.is_empty() && steps.iter().all(|x| s(x, "data").starts_with("0x095ea7b3"));
+            let none = if swaps && all_sent { format!("The amount in {native} could not be read right now. It is in the transaction linked under Steps") } else if approvals { "Nothing: this only gives an approval".to_string() } else if all_sent { "No tokens came back to the wallet".to_string() } else { "No tokens come back to the wallet".to_string() };
+            rows.push_str(&row(if all_sent { "You paid" } else { "You pay" }, &if pay.is_empty() { quiet("No tokens leave your wallet (only gas)") } else { pay }));
+            if !get.is_empty() || lender.is_empty() && !plan["added"].as_array().is_some_and(|x| !x.is_empty()) { rows.push_str(&row(if all_sent { "You got" } else { "You get" }, &if get.is_empty() { quiet(&none) } else { get })); }
+        }
+        for (label, sym, a) in &lender {
+            rows.push_str(&row(label, &format!(r#"<div class="mline"><span class="amt">{} {}</span></div>"#, fmt(*a), esc(sym))));
+        }
+        for x in plan["added"].as_array().into_iter().flatten() {
+            rows.push_str(&row(if all_sent { "Added to position" } else { "Goes into the position" }, &format!(r#"<div class="mline"><span class="amt">{} {}</span><span class="muted">{}</span></div>"#, fmt(x["amount"].as_f64().unwrap_or(0.0)), esc(s(x, "symbol")), esc(s(x, "to")))));
+        }
+        if !gone.is_empty() { rows.push_str(&row(if all_sent { "You sent" } else { "You send" }, &gone)); }
         body.push_str(&format!(
-            r#"<section class="sumcard2"><div class="sr1"><div class="k">{}</div><div class="vals">{}</div></div><div class="sr1"><div class="k">{}</div><div class="vals">{}</div></div><details class="qdet"><summary><span>Fees and network</span><span class="chev"></span></summary><div class="qr"><span>Fees</span><b>{}</b></div><div class="qr"><span>Network</span><b>{}</b></div></details></section>"#,
-            if all_sent { "You paid" } else { "You pay" },
-            if pay.is_empty() { r#"<div class="muted">No tokens leave your wallet (only gas)</div>"#.to_string() } else { pay },
-            if all_sent { "You got" } else { "You get" },
-            if get.is_empty() { r#"<div class="muted">Nothing comes back to the wallet in this step (a deposit, an approval or a position)</div>"#.to_string() } else { get },
+            r#"<section class="sumcard2">{rows}<details class="qdet"><summary><span>Fees and network</span><span class="chev"></span></summary><div class="qr"><span>Fees</span><b>{}</b></div><div class="qr"><span>Network</span><b>{}</b></div></details></section>"#,
             if fee.is_empty() { "None from BTB" } else { fee },
             match gas_usd { Some(u) if all_sent => format!("${} in {native} for gas, paid", if u < 0.01 { "under 0.01".to_string() } else { crate::pools::num_text((u * 100.0).round() / 100.0) }), Some(u) => format!("about ${} in {native} for gas", if u < 0.01 { "0.01".to_string() } else { crate::pools::num_text((u * 100.0).round() / 100.0) }), None => format!("gas, paid in {native}") },
         ));
@@ -1900,7 +1953,8 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         if all_sent { ("sent", "muted") } else if verdicts.iter().any(|x| *x == "reverted") { ("dry run fails", "warn") } else if !verdicts.is_empty() && verdicts.iter().all(|x| matches!(*x, "passed" | "not reached")) { ("dry run passes", "ok") } else { ("", "muted") }
     };
     body.push_str(&format!(r#"<details class="panel stepsd"><summary><span>Steps <span class="cnt">{}</span></span><span class="{}">{}</span><span class="chev"></span></summary><div class="scroll"><table><thead>"#, steps.len(), dry_label.1, dry_label.0));
-    body.push_str(r#"<tr><th>#</th><th>Step</th><th>What it calls</th><th class="n">Sends</th><th>Dry run now</th><th>Status</th></tr></thead><tbody>"#);
+    // Once everything is sent there is nothing left to dry run.
+    body.push_str(&format!(r#"<tr><th>#</th><th>Step</th><th>What it calls</th><th class="n">Sends</th>{}<th>Status</th></tr></thead><tbody>"#, if all_sent { "" } else { "<th>Dry run now</th>" }));
     let decoded: Vec<Value> = explained.as_ref().and_then(|e| e["steps"].as_array().cloned()).unwrap_or_default();
     let mut js_steps = vec![];
     for (i, x) in steps.iter().enumerate() {
@@ -1914,13 +1968,13 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
             None if solana => "built when you sign".into(),
             None => format!("<span class=\"mono muted\">{}</span>", esc(&short(s(x, "to")))),
         };
-        let dry = if sent_state(n) { r#"<span class="muted">sent, see status</span>"#.to_string() } else { match dry_now.get(i).and_then(|d| d["status"].as_str()) {
+        let dry = if all_sent { String::new() } else { format!(r#"<td class="wrap">{}</td>"#, if sent_state(n) { r#"<span class="muted">sent, see status</span>"#.to_string() } else { match dry_now.get(i).and_then(|d| d["status"].as_str()) {
             Some("passed") => r#"<span class="ok">passes</span>"#.to_string(),
             Some("reverted") => format!(r#"<span class="warn">fails: {}</span>"#, esc(dry_now[i]["reason"].as_str().unwrap_or("would revert"))),
             Some("not reached") => r#"<span class="muted">after the step before</span>"#.into(),
             _ if solana => r#"<span class="muted">when you sign</span>"#.into(),
             _ => r#"<span class="muted">n/a</span>"#.into(),
-        } };
+        } }) };
         let status = match state {
             "confirmed" => match row.and_then(|r| r["link"].as_str()).filter(|l| l.starts_with("https://")) {
                 Some(l) => format!(r#"<a href="{}">confirmed</a>"#, esc(l)),
@@ -1935,7 +1989,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
             "pending" | "unknown" => r#"<span class="info">sent</span>"#.into(),
             _ => r#"<span class="muted">to sign</span>"#.into(),
         };
-        body.push_str(&format!(r#"<tr><td class="n">{n}</td><td class="wrap">{}</td><td class="wrap">{what}</td><td class="n">{}</td><td class="wrap">{dry}</td><td>{status}</td></tr>"#, esc(s(x, "label")), if value > 0 { format!("{} {native}", amount(&format!("{}", value as f64 / 1e18))) } else { "0".into() }));
+        body.push_str(&format!(r#"<tr><td class="n">{n}</td><td class="wrap">{}</td><td class="wrap">{what}</td><td class="n">{}</td>{dry}<td>{status}</td></tr>"#, esc(s(x, "label")), if value > 0 { format!("{} {native}", amount(&format!("{}", value as f64 / 1e18))) } else { "0".into() }));
         let is_done = matches!(state, "confirmed" | "pending" | "unknown" | "queued" | "ready_to_execute");
         js_steps.push(if solana { json!({ "n": n, "tool": x["solana"]["tool"], "args": x["solana"]["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
     }
@@ -1945,6 +1999,11 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     }
     if done {
         body.push_str(&note("Every step confirmed on chain. This page stays as the receipt.", false));
+    } else if bridging {
+        if stage != "failed" {
+            body.push_str(&note("Nothing is left to sign. This page updates on its own when the money arrives.", false));
+            pg.refresh = Some(15);
+        }
     } else if let Some(why) = stuck.as_ref().filter(|_| !expired) {
         body.push_str(&note(&format!("The remaining steps cannot be built right now: {why}"), true));
         body.push_str(r#"<div class="signbar"><a class="go big" href="">Try again</a></div>"#);
@@ -2786,10 +2845,10 @@ loadAlerts(a.wallet)}
 document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-heard]');if(!b)return;$('heard').hidden=true;try{localStorage.setItem('btb-heard','1')}catch(_){}
 if(b.dataset.heard)try{await api('/api/v1/account/heard',{method:'POST',body:JSON.stringify({from:b.dataset.heard})});say('Thank you.','ok')}catch(_){}});
 async function loadAlerts(w){try{const r=await api('/api/v1/alerts?wallet='+encodeURIComponent(w));const rows=r.alerts||[];
-$('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||'All LPs')+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||'Watching')+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:var(--t-foot)">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
+$('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||(x.token_id?'LP #'+x.token_id:'All LPs'))+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||(x.positions&&x.positions.length===1?x.positions[0].state:'Watching'))+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:var(--t-foot)">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
 async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind').value,target=$('al-target').value.trim(),thresh=$('al-thresh').value.trim(),hook=$('al-hook').value.trim();
-const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}if(hook)body.webhookUrl=hook;
-try{await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});$('al-target').value='';$('al-thresh').value='';say('Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
+const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}else{if(target)body.tokenId=target;if(thresh&&kind!=='lp_back_in_range')body.warnWithinPct=Number(thresh)}if(hook)body.webhookUrl=hook;
+try{const r=await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});try{const k=JSON.parse(localStorage.getItem('btb-alert-keys')||'{}');k[r.alert.id]=r.manageKey;localStorage.setItem('btb-alert-keys',JSON.stringify(k))}catch(_){}$('al-target').value='';$('al-thresh').value='';say(r.summary||'Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
 function exportCsv(){const u=window.__USAGE||[];if(!u.length){say('No usage rows to export.');return}const csv='tool,cost_usd,timestamp\n'+u.map(x=>x.tool+','+(x.costUsd||0)+','+new Date(x.at*1000).toISOString()).join('\n');const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='btb-api-usage.csv';a.click()}
 async function newKey(){const nm=($('keyname')&&$('keyname').value||'').trim();try{const r=await api('/api/v1/account/key',{method:'POST',body:JSON.stringify({name:nm})});if($('keyname'))$('keyname').value='';$('newkey').hidden=false;$('fullkey').textContent=r.key;
 const o=location.origin,k=r.key,b64=x=>btoa(JSON.stringify(x)),enc=encodeURIComponent;
@@ -2811,7 +2870,7 @@ $('signin').onclick=signIn;$('mk').onclick=newKey;$('top').onclick=topUp;$('clai
 if($('al-add'))$('al-add').onclick=addAlert;if($('expcsv'))$('expcsv').onclick=exportCsv;
 document.addEventListener('click',async e=>{
  const rk=e.target.closest&&e.target.closest('[data-revkey]');if(rk){if(!confirm('Revoke this API key? Apps using it will stop working.'))return;try{await api('/api/v1/account/key/'+encodeURIComponent(rk.dataset.revkey),{method:'DELETE'});say('API key revoked.','ok');load()}catch(err){say(err.message,'err')}return}
- const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE'});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
+ const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;let k='';try{k=JSON.parse(localStorage.getItem('btb-alert-keys')||'{}')[b.dataset.delal]||''}catch(_){}if(!k){say('This alert was made in another place. Delete it with the manageKey you got there.','err');return}try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE',headers:{'x-alert-key':k}});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
 $('copywal').onclick=function(){navigator.clipboard.writeText($('wallet').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)};
 document.querySelectorAll('[data-amt]').forEach(b=>b.addEventListener('click',()=>{$('amt').value=b.dataset.amt}));
 $('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
@@ -2882,8 +2941,8 @@ async fn account(h: HeaderMap) -> Response {
 <div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:var(--t-foot)">Checked every 5 min</span></div>
 <div class="ac-cbody">
 <form class="ac-formrow" onsubmit="return false">
-<select id="al-kind" aria-label="Alert type" style="flex:1 1 160px"><option value="lp_out_of_range">LP out of range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
-<input id="al-target" aria-label="Alert token or pool key" placeholder="Token (WETH) or pool key" style="flex:1 1 160px">
+<select id="al-kind" aria-label="Alert type" style="flex:1 1 160px"><option value="lp_range_change">LP leaves or returns to its range</option><option value="lp_out_of_range">LP out of range</option><option value="lp_back_in_range">LP back in range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
+<input id="al-target" aria-label="Alert token or pool key" placeholder="Token, pool key, or LP number" style="flex:1 1 160px">
 <input id="al-thresh" type="number" step="any" aria-label="Alert threshold" placeholder="Target ($ or %)" style="flex:1 1 130px;min-width:120px">
 <input id="al-hook" aria-label="Webhook URL (optional)" placeholder="Webhook URL (optional)" style="flex:1 1 200px">
 <button type="button" id="al-add" class="btn go">Add alert</button>
@@ -2920,11 +2979,12 @@ async fn account(h: HeaderMap) -> Response {
     ok(pg.render(&body), "no-store")
 }
 
-/// A call's arguments in one short line: up to four named values, long hex and addresses shortened.
+/// A call's arguments in one short line: up to four named values, long hex shortened, addresses always whole (they are
+/// what a person checks).
 fn brief_args(v: &Value) -> String {
     let one = |x: &Value| -> String {
         match x {
-            Value::String(t) if t.starts_with("0x") && t.len() == 42 => short(t),
+            Value::String(t) if t.starts_with("0x") && t.len() == 42 => t.clone(),
             Value::String(t) if t.starts_with("0x") && t.len() > 20 => format!("{}…", t.chars().take(10).collect::<String>()),
             Value::String(t) if t.chars().count() > 24 => format!("{}…", t.chars().take(20).collect::<String>()),
             Value::String(t) => t.clone(),
