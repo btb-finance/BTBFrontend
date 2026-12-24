@@ -40,7 +40,7 @@ pub const GUIDES: &[Guide] = &[
         parts: &[
             ("What a percentage fee costs on a large position", "Moving the range of a $100,000 position 50 times in a year costs $7,500 at 0.15%, $500 to $2,500 at 0.01% to 0.05%, and $5 at a flat $0.10. Network gas and swap costs come on top with every tool."),
             ("What to check first", "Who can withdraw the money, whether the fee grows with the position, whether the tool swaps half of the position at each move, and whether your DEX and chain are supported. A tool that does not support your pool is no use, however cheap."),
-            ("Where BTB is not the right choice", "BTB moves ranges automatically only on Base and Robinhood Chain. For automation on Ethereum, Arbitrum, Optimism or Polygon, Krystal lists all four. For lending against a Uniswap V3 position, use Revert."),
+            ("Where BTB is not the right choice", "BTB moves ranges automatically only on Base and Robinhood Chain. For automation on Ethereum, Arbitrum, Optimism or Polygon, Krystal lists all four, but it paused its automation in November 2026 after an attack: check that it is running again first. For lending against a Uniswap V3 position, use Revert."),
         ],
         faq: &[
             ("Which LP management tool is cheapest for a large position?", "One with a flat fee. BTB Finance charges $0.10 per rebalance on Base and $0.50 on Robinhood Chain at any position size. Revert and Aperture charge 0.15% of the position, Krystal and vfat 0.01% to 0.05%."),
@@ -66,6 +66,7 @@ pub const GUIDES: &[Guide] = &[
         parts: &[
             ("What is left out", "Network gas, and the cost of swapping where a tool swaps to rebalance, come on top everywhere. Fees on compounding are separate: 2% of fees on Revert and Krystal, about 3% on Aperture, 1.8% of rewards on vfat, and the same flat fee as a rebalance on BTB."),
             ("Rebalancing can lose money", "Each move after a price change makes the loss against holding permanent. A range that is too narrow is moved often and can lose more than it earns in fees. Try several widths on real pool data before you turn anything on."),
+            ("Check that the service is running", "Automation needs rights over your position, so an attack on the service can reach it. Krystal paused its automation on 23 November 2026 after one, said its vaults were not affected and promised to repay users. We found no notice that it is back (checked on 2026-12-24)."),
             ("How BTB does it", "The position sits in a smart wallet that you own. It is checked every 5 minutes to once a day, as you choose, and moved only when the price leaves the range. A check costs 1 BTB, a small fraction of a cent. The first 10 rebalances are free. It works on Base and Robinhood Chain."),
         ],
         faq: &[
