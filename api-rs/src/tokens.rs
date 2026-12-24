@@ -1,11 +1,11 @@
-//! Wallet token balances, read from chain: every listed token on a chain through Multicall3 (one eth_call per 500
+//! Wallet token balances, read from chain: every listed token on a chain (one eth_call per 500
 //! tokens), also where it only ever received something; and one token's balance on one chain in a single call.
 //! Token lists and USD prices come from LI.FI, kept an hour.
 
 use crate::launchpads::{calldata, unhex, word, T};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 
@@ -52,7 +52,12 @@ pub fn listed(chain: i64, symbols: &[&str]) -> Vec<String> {
 pub fn warm(http: reqwest::Client) {
     tokio::spawn(async move {
         for c in MAIN_CHAINS.iter().copied().chain([999]) {
-            token_list(&http, c).await;
+            for _ in 0..4 {
+                if !token_list(&http, c).await.is_empty() && lists().lock().unwrap().contains_key(&c) {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_secs(6)).await;
+            }
         }
     });
 }
@@ -62,9 +67,30 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
     if let Some((at, l)) = lists().lock().unwrap().get(&chain) && at.elapsed() < Duration::from_hours(1) {
         return l.clone();
     }
+    // On its own task: a slow download goes on when the wallet that asked stops waiting, and serves the next one.
+    let h = http.clone();
+    let (l, read) = tokio::spawn(async move { load_list(&h, chain).await }).await.unwrap_or_default();
+    if !read {
+        crate::missed::note(chain, "token list");
+    }
+    l
+}
+
+/// Downloads a chain's list, and whether it could be read (an older list counts).
+async fn load_list(http: &reqwest::Client, chain: i64) -> (List, bool) {
+    // Wallets read at the same time share one download.
+    static BUSY: LazyLock<Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>> = LazyLock::new(Default::default);
+    let one = BUSY.lock().unwrap().entry(chain).or_default().clone();
+    let _one = one.lock().await;
+    if let Some((at, l)) = lists().lock().unwrap().get(&chain) && at.elapsed() < Duration::from_hours(1) {
+        return (l.clone(), true);
+    }
+    // A download that just failed is not tried again by each of those waiting, one after another.
+    static FAILED: LazyLock<Mutex<HashMap<i64, Instant>>> = LazyLock::new(Default::default);
+    let just_failed = FAILED.lock().unwrap().get(&chain).is_some_and(|t| t.elapsed() < Duration::from_secs(5));
     let mut out = Vec::new();
     let mut read = false;
-    if let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain}")).timeout(Duration::from_secs(10)).send().await {
+    if !just_failed && let Ok(r) = http.get(format!("https://li.quest/v1/tokens?chains={chain}")).timeout(Duration::from_secs(25)).send().await {
         let ok = r.status().is_success();
         // LI.FI answers 400 for a chain it does not list: a real answer, there is no list.
         let not_listed = r.status().as_u16() == 400;
@@ -91,11 +117,13 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
         }
     }
     if !read {
+        if !just_failed {
+            FAILED.lock().unwrap().insert(chain, Instant::now());
+        }
         // The last list, however old, is better than none; with none, what is read with it is incomplete.
         if let Some((_, l)) = lists().lock().unwrap().get(&chain) {
-            return l.clone();
+            return (l.clone(), true);
         }
-        crate::missed::note(chain, "token list");
     }
     // BTB's own tokens are not on LI.FI's list; always read them on Ethereum.
     if chain == 1 {
@@ -115,7 +143,7 @@ pub async fn token_list(http: &reqwest::Client, chain: i64) -> List {
     if read && !l.is_empty() {
         lists().lock().unwrap().insert(chain, (Instant::now(), l.clone()));
     }
-    l
+    (l, read)
 }
 
 /// Unified liquidity-ranked token catalog for a chain: merges LI.FI tokens with our indexed pools,
@@ -278,10 +306,76 @@ pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (Option<b
 /// balanceOf(wallet) for many tokens in one Multicall3 aggregate3 call (failures read as zero).
 /// Balances of a wallet, and whether every token was read. mc reads around the tokens that burn a batch's gas.
 async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> (Vec<u128>, bool) {
+    let mut out = vec![0u128; tokens.len()];
+    let short = !crate::rpcpool::is_after() && !NO_SHORT.lock().unwrap().get(&chain).is_some_and(|t| t.elapsed() < Duration::from_mins(10));
+    let mut left: Vec<usize> = Vec::new();
+    if short {
+        let all: Vec<usize> = (0..tokens.len()).collect();
+        let parts = futures::future::join_all(all.chunks(500).map(|c| async move { (c, short_balances(http, chain, wallet, &c.iter().map(|&i| tokens[i].address.as_str()).collect::<Vec<_>>()).await) })).await;
+        // A node that allows little work per call is asked again in smaller parts.
+        let parts = futures::future::join_all(parts.into_iter().map(|(c, r)| async move {
+            if !matches!(r, Err(true)) {
+                return vec![(c, r)];
+            }
+            futures::future::join_all(c.chunks(125).map(|c| async move { (c, short_balances(http, chain, wallet, &c.iter().map(|&i| tokens[i].address.as_str()).collect::<Vec<_>>()).await) })).await
+        })).await;
+        for (c, r) in parts.into_iter().flatten() {
+            match r {
+                Ok(r) => c.iter().zip(r).for_each(|(&i, b)| match b {
+                    Some(b) => out[i] = b,
+                    None => left.push(i),
+                }),
+                Err(_) => left.extend(c),
+            }
+        }
+    } else {
+        left.extend(0..tokens.len());
+    }
+    if left.is_empty() {
+        return (out, true);
+    }
+    // What the short way did not answer is asked through Multicall3, which reads around the tokens that burn a batch's gas.
     let call = unhex(&calldata("balanceOf(address)", &[T::Addr(wallet.into())]));
-    let calls: Vec<(String, Vec<u8>)> = tokens.iter().map(|t| (t.address.clone(), call.clone())).collect();
-    let (out, missed) = crate::missed::trial(crate::positions::mc_balances(http, chain, &calls)).await;
-    (out.into_iter().map(|b| b.filter(|b| b.len() >= 32).map(|b| word(&b, 0)).unwrap_or(0)).collect(), missed.is_empty())
+    let calls: Vec<(String, Vec<u8>)> = left.iter().map(|&i| (tokens[i].address.clone(), call.clone())).collect();
+    let (got, missed) = crate::missed::trial(crate::positions::mc_balances(http, chain, &calls)).await;
+    for (i, b) in left.into_iter().zip(got) {
+        out[i] = b.filter(|b| b.len() >= 32).map(|b| word(&b, 0)).unwrap_or(0);
+    }
+    (out, missed.is_empty())
+}
+
+/// Chains whose nodes do not run code sent with a call and when that was seen.
+static NO_SHORT: LazyLock<Mutex<HashMap<i64, Instant>>> = LazyLock::new(Default::default);
+
+/// Asks balanceOf for each address appended to it, 200,000 gas each, and returns 32 bytes per token: the balance, 0 when the
+/// token answered nothing, all ones when it failed. It runs inside an eth_call and is never put on chain.
+/// Multicall3 needs 448 characters of request per token, this needs 40: five wallets at once sent 151 MB to the nodes and
+/// every request timed out on our own connection (2026-12-24).
+const BALANCES_CODE: &str = "602460486000396060606c5b601481604c396020826024600060405162030d40fa801560000390601f3d11168351021782526014019060200190388110600b5750606090036060f3";
+
+fn short_call(wallet: &str, tokens: &[&str]) -> String {
+    let mut d = format!("0x{BALANCES_CODE}70a08231{:0>64}", wallet.trim_start_matches("0x").to_lowercase());
+    tokens.iter().for_each(|t| d.push_str(t.trim_start_matches("0x")));
+    d
+}
+
+/// The balances of up to 500 tokens: None for a token that failed. Err when the node did not run it, true when it was too
+/// much work for one call.
+async fn short_balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[&str]) -> Result<Vec<Option<u128>>, bool> {
+    if wallet.len() != 42 || tokens.iter().any(|t| t.len() != 42) {
+        return Err(false);
+    }
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "data": short_call(wallet, tokens) }, "latest"] });
+    let v = crate::rpcpool::post(http, chain, &body, Duration::from_secs(5)).await.map_err(|_| false)?;
+    if v["error"]["message"].as_str().is_some_and(|m| m.to_lowercase().contains("out of gas")) {
+        return Err(true);
+    }
+    let b = v["result"].as_str().map(unhex).unwrap_or_default();
+    if b.len() != tokens.len() * 32 {
+        NO_SHORT.lock().unwrap().insert(chain, Instant::now());
+        return Err(false);
+    }
+    Ok(b.chunks(32).enumerate().map(|(i, w)| (!w.iter().all(|x| *x == 0xff)).then(|| word(&b, i))).collect())
 }
 
 /// Decodes (bool success, bytes returnData)[] and takes the first word of each successful result.
@@ -610,6 +704,33 @@ pub async fn token_balance(http: &reqwest::Client, wallet: &str, chain: i64, tok
 
 #[cfg(test)]
 mod tests {
+    /// Real nodes: the short request and Multicall3 give the same balances.
+    #[tokio::test]
+    #[ignore]
+    async fn short_balances_match_multicall() {
+        let http = reqwest::Client::new();
+        let w = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+        for chain in [1, 56, 137, 143, 5000, 8453] {
+            let list: Vec<super::Tok> = super::token_list(&http, chain).await.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000").take(400).cloned().collect();
+            let short = super::short_balances(&http, chain, w, &list.iter().map(|t| t.address.as_str()).collect::<Vec<_>>()).await.unwrap_or_else(|_| panic!("{chain} did not run it"));
+            let call = super::unhex(&super::calldata("balanceOf(address)", &[super::T::Addr(w.into())]));
+            let long = crate::positions::mc_balances(&http, chain, &list.iter().map(|t| (t.address.clone(), call.clone())).collect::<Vec<_>>()).await;
+            // A balance can grow between the two reads (tokens that pay interest), so held or not is what must agree.
+            let odd: Vec<_> = list.iter().zip(short.iter().zip(&long)).filter(|(_, (s, l))| s.is_some_and(|s| (s > 0) != l.as_ref().is_some_and(|b| b.len() >= 32 && super::word(b, 0) > 0))).map(|(t, _)| &t.address).collect();
+            println!("{chain}: {} tokens, {} held, {} left to Multicall3, differ {odd:?}", list.len(), short.iter().flatten().filter(|b| **b > 0).count(), short.iter().filter(|b| b.is_none()).count());
+            assert!(list.len() > 100 && odd.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_short_request_carries_only_addresses() {
+        let t = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
+        let d = super::short_call("0x1111111111111111111111111111111111111111", &[t; 500]);
+        // 72 bytes of code, 36 of the question, 20 per token.
+        assert_eq!(d.len(), 2 + 2 * (72 + 36 + 20 * 500));
+        assert!(d.ends_with(&t[2..]));
+    }
+
     #[test]
     fn an_index_saves_reading_the_whole_list() {
         let list: Vec<super::Tok> = (0..5000).map(|i| super::Tok { address: format!("0x{i:040x}"), symbol: "T".into(), name: "T".into(), decimals: 18, price: None }).collect();
