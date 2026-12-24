@@ -605,7 +605,7 @@ pre.code{margin:0;background:var(--bg2);border:1px solid var(--line);border-radi
 .hero2 h1{font-size:var(--t-hero);line-height:1.02;letter-spacing:var(--tight);margin:0}
 .hero2 h1 em{font-style:normal;color:var(--blue)}
 .hero2 .sub{font-size:var(--t-title3);color:var(--soft);margin:20px 0 24px;max-width:560px}
-.ais.left{justify-content:flex-start}
+.ais.left{justify-content:flex-start}.tkn{display:flex;flex-wrap:wrap;gap:4px 16px;margin-top:4px;font-size:var(--t-sub)}.tkn a{color:var(--blue);padding:6px 0}
 .hero-r{position:relative}
 .hero-r .glow{position:absolute;inset:-30px 0;background:radial-gradient(closest-side,color-mix(in srgb,var(--blue) 22%,transparent),transparent 70%),radial-gradient(closest-side at 70% 80%,color-mix(in srgb,var(--blue) 16%,transparent),transparent 70%);z-index:0}
 .hero-r .chat{position:relative;z-index:1;background:rgba(19,21,25,.82);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}.hero-r .msgs{height:clamp(280px,calc(100vh - 350px),400px);min-height:0;overflow-y:auto;scrollbar-width:none;justify-content:flex-start}.hero-r .msgs::-webkit-scrollbar{display:none}
@@ -3086,6 +3086,28 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
     ok(rendered, "public, max-age=60")
 }
 
+/// Where a token leads next, so its name is never a dead end: swap to it, its pools, its safety check.
+/// `here` is the page these links are on ("swap" leaves out the swap link).
+pub(crate) fn token_links(chain: &str, token: &str, symbol: &str, here: &str) -> String {
+    let address = token.starts_with("0x") || crate::solana::is_address(token);
+    let name = if symbol.is_empty() { token } else { symbol };
+    let mut links = Vec::new();
+    if here != "swap" { links.push(format!(r#"<a href="/swap?chain={}&amp;to={}">Swap</a>"#, urlenc(chain), urlenc(token))); }
+    links.push(format!(r#"<a href="/pools?q={}">{} pools</a>"#, urlenc(name), esc(name)));
+    if address { links.push(format!(r#"<a href="/scan?chain={}&amp;token={}">Check {}</a>"#, urlenc(chain), urlenc(token), esc(name))); }
+    format!(r#"<div class="tkn">{}</div>"#, links.concat())
+}
+
+#[cfg(test)]
+#[test]
+fn a_token_always_leads_somewhere() {
+    let h = token_links("base", "0x940181a94a35a4569e4529a3cdfb74e38fd98631", "AERO", "");
+    for want in ["/swap?chain=base&amp;to=0x9401", "/pools?q=AERO", "/scan?chain=base&amp;token=0x9401"] { assert!(h.contains(want), "missing {want}: {h}"); }
+    let h = token_links("base", "ETH", "ETH", "swap");
+    assert!(!h.contains("/swap") && !h.contains("/scan") && h.contains("ETH pools"));
+    assert!(!token_links("base", "x", "<b>", "").contains("<b>"));
+}
+
 async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
     let title: String;
     let desc: String;
@@ -3141,7 +3163,7 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let tokens: String = d["tokens"].as_array().into_iter().flatten().map(|t| {
         let addr = s(t, "address");
         let href = format!("/scan?token={}&chain={}", urlenc(addr), urlenc(&chain));
-        format!(r#"<tr><td><a href="{href}"><b>{}</b><div class="mono muted" style="font-size:var(--t-cap);white-space:normal;overflow-wrap:anywhere">{}</div></a></td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(addr), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| s(&t["safety"], "note").to_string())))
+        format!(r#"<tr><td><a href="{href}"><b>{}</b><div class="mono muted" style="font-size:var(--t-cap);white-space:normal;overflow-wrap:anywhere">{}</div></a>{}</td><td class="wrap muted">{}</td></tr>"#, esc(s(t, "symbol")), esc(addr), token_links(&chain, addr, s(t, "symbol"), ""), esc(&t["safety"]["score"].as_f64().map(|x| format!("Safety score {x}")).unwrap_or_else(|| "Not checked today".to_string())))
     }).collect();
     body.push_str(&format!(r#"<div class="cols2 noembed"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:16px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
         d["aprNote"].as_str().map(|n| format!(r#"<div class="pad">{}</div>"#, note(n, true))).unwrap_or_default(),

@@ -119,10 +119,16 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
     let sol_only = cookie_sol(&h).is_some() && cookie_wallet(&h).filter(|w| is_evm(w)).is_none();
     let chain = if !q(&qm, "chain").is_empty() { q(&qm, "chain") } else if sol_only { "solana" } else { "base" };
     let on_sol = chain.eq_ignore_ascii_case("solana");
-    let from = if q(&qm, "from").is_empty() { if on_sol { "SOL" } else { "USDC" } } else { q(&qm, "from") };
-    let to = if q(&qm, "to").is_empty() { if on_sol { "USDC" } else { "ETH" } } else { q(&qm, "to") };
+    // Older links and the bridge say tokenIn and tokenOut.
+    let named = |a: &str, b: &str| if q(&qm, a).is_empty() { q(&qm, b).to_string() } else { q(&qm, a).to_string() };
+    let (from, to) = (named("from", "tokenIn"), named("to", "tokenOut"));
+    let from = if from.is_empty() { if on_sol { "SOL" } else { "USDC" } } else { &from };
+    let to = if to.is_empty() { if on_sol { "USDC" } else { "ETH" } } else { &to };
+    // Opened without any choice: start with a common amount, so the page shows a live quote instead of an empty form.
+    let example = ["from", "to", "tokenIn", "tokenOut", "amount"].iter().all(|k| q(&qm, k).is_empty());
+    let amount = if !example { q(&qm, "amount") } else if on_sol { "1" } else { "100" };
     let body = format!(
-        r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}">
+        r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}" data-eg="{}">
 <select id="sw-chain" aria-label="Select network" hidden></select>
 <div class="swapbox">
 <div class="fld"><div class="fh"><label for="sw-amount">You pay <span id="sw-cl" class="cl"></span></label><span id="sw-bal"></span></div><div class="rw"><input id="sw-amount" class="big" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Amount to pay"><button type="button" id="sw-from" class="tkb" aria-label="Select token to pay"></button></div></div>
@@ -133,7 +139,7 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
 <div id="sw-msg" class="swmsg" role="status" aria-live="polite"></div>
 </div>
 <div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Search a token or paste an address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
-        tabs("swap"), esc(chain), esc(from), esc(to), esc(q(&qm, "amount"))
+        tabs("swap"), esc(chain), esc(from), esc(to), esc(amount), if example { "1" } else { "" }
     );
     pg.extra_js = Some(SWAP_JS);
     ok(pg.render(&body), "no-store")
@@ -152,7 +158,10 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
         return json_resp("none", vec![]);
     }
     let pick = |v: &Value, bal: &str| -> Vec<Value> {
-        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "max": crate::builders::spend_max(&s(t, "chain"), &s(t, "address"), &s(t, bal)), "usd": t["usd"] })).collect();
+        let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| {
+            let max = crate::builders::spend_max(s(t, "chain"), s(t, "address"), s(t, bal));
+            json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "parts": crate::builders::spend_parts(&max), "max": max, "usd": t["usd"] })
+        }).collect();
         out.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
         out
     };
@@ -324,7 +333,7 @@ pub async fn swap_quote(State(app): State<App>, Query(qm): Q) -> Response {
     match api(&app, "quote_swap", args(&[("chain", json!(chain)), ("tokenIn", json!(from)), ("tokenOut", json!(to)), ("amount", json!(amount))])).await {
         Ok(r) => fragment(format!(
             r#"<div class="qwrap" data-ok="1" data-getamt="{}" data-getusd="{}" data-getsym="{}">{}</div>"#,
-            esc(&plain(&r["get"]["amount"])), esc(&usd_small(&r["get"]["usd"])), esc(s(&r["get"], "symbol")), swap_details(&r)
+            esc(&plain(&r["get"]["amount"])), esc(&usd_small(&r["get"]["usd"])), esc(s(&r["get"], "symbol")), swap_details(&r).replacen("</details>", &format!("{}</details>", token_links(chain, to, s(&r["get"], "symbol"), "swap")), 1)
         )),
         Err(e) => fragment(format!(r#"<div class="warnbox">{}</div>"#, note(&e, true))),
     }
@@ -348,7 +357,7 @@ var short=function(v){return /^0x[0-9a-fA-F]{40}$/.test(v)?v.slice(0,6)+'...'+v.
 var isNative=function(a){return !a||a==='native'||a==='SOL'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
 var onSol=function(){return String(s.chain).toLowerCase()==='solana'};var defTo=function(sym,ch){return String(ch).toLowerCase()==='solana'?(sym==='USDC'?'SOL':'USDC'):(sym==='USDC'?'ETH':'USDC')};
 var s={chain:root.dataset.chain,from:root.dataset.from,to:root.dataset.to,amount:root.dataset.amount||''};s.fromSym=short(s.from);s.toSym=short(s.to);
-var tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
+var eg=!!root.dataset.eg,tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
 var cw=function(){var ck=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};var w=ck('btb_wallet');if(onSol()){var sw=ck('btb_sol');return sw||(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?w:'')}return /^0x/i.test(w)?w:''};
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var sameChain=function(t){var c=String(s.chain).toLowerCase();return String(t.chainId)===c||String(t.chain).toLowerCase()===c||String(t.chain).toLowerCase().replace(/ chain$/,'')===c};
@@ -362,7 +371,7 @@ function cap(x){x=String(x);return x.charAt(0).toUpperCase()+x.slice(1)}
 function paintTk(){$('sw-from').innerHTML=ico(s.fromSym,s.from)+esc(s.fromSym)+chev();$('sw-to').innerHTML=ico(s.toSym,s.to)+esc(s.toSym)+chev()}
 function paint(){$('sw-amount').value=s.amount;$('sw-cl').textContent='on '+cap(cname());paintTk();loadCat();
  var sel=$('sw-chain');if(sel&&sel.value!==s.chain){var has=false;for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===s.chain)has=true;if(!has){var o=document.createElement('option');o.value=s.chain;o.textContent=s.chain;sel.appendChild(o)}sel.value=s.chain}
- var t=mine(),b=$('sw-bal');if(t){b.innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}else b.textContent=seen&&cw()?'None found in this wallet':''}
+ var t=mine(),b=$('sw-bal');if(t){b.innerHTML=balH(t)}else b.textContent=seen&&cw()?'None found in this wallet':''}
 function setGo(label,off){$('sw-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('sw-go');g.textContent=label;g.disabled=!!off}
 function quote(){clearTimeout(timer);timer=setTimeout(run,300)}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}catch(e){}
@@ -372,12 +381,13 @@ function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}
   if(w&&w.dataset.ok){$('sw-get').textContent=w.dataset.getamt;$('sw-get').className='big';$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;$('sw-to').innerHTML=esc(s.toSym)+chev();
    var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
   else{$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
-function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
-var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;quote();paint2()});
-function paint2(){var t=mine();if(t){$('sw-bal').innerHTML='Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+' <a href="#" id="sw-max">Max</a>'}}
-document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max');if(m){e.preventDefault();var t=mine();if(t){s.amount=String(t.max!=null?t.max:t.balance);paint();quote()}}});
+function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';var et=eg&&mine();if(et&&parseFloat(et.max)>0&&parseFloat(et.max)<parseFloat(s.amount)){s.amount=String(et.max);quote()}paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
+var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;eg=false;quote();paint2()});
+function balH(t){return 'Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+(t.parts?' <a href="#" data-part="0">25%</a> <a href="#" data-part="1">50%</a>':'')+' <a href="#" id="sw-max">Max</a>'}
+function paint2(){var t=mine();if(t)$('sw-bal').innerHTML=balH(t)}
+document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max,#sw-bal [data-part]');if(m){e.preventDefault();var t=mine(),k=m.dataset.part;if(t){eg=false;s.amount=String(k!=null&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance);paint();quote()}}});
 $('sw-chain').addEventListener('change',function(e){s.chain=e.target.value;paint();quote()});
-$('sw-flip').addEventListener('click',function(){var a=[s.from,s.fromSym];s.from=s.to;s.fromSym=s.toSym;s.to=a[0];s.toSym=a[1];paint();quote()});
+$('sw-flip').addEventListener('click',function(){var a=[s.from,s.fromSym],w=$('sw-q').querySelector('.qwrap');if(eg)s.amount=w&&w.dataset.ok?w.dataset.getamt.replace(/,/g,''):'';s.from=s.to;s.fromSym=s.toSym;s.to=a[0];s.toSym=a[1];paint();quote()});
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})},busy=false;
 function say(t,c){var m=$('sw-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})}
@@ -416,7 +426,7 @@ $('sw-chips').addEventListener('click',function(e){var b=e.target.closest('butto
 list.addEventListener('click',function(e){var tb=e.target.closest('button[data-tab]');if(tb){pkTab=tb.dataset.tab;list.scrollTop=0;render(search.value.trim());return}var b=e.target.closest('.trow');if(!b)return;var k=b.dataset.k,v,sym;if(k==='more'){more[b.dataset.sec]=true;render(search.value.trim());return}
  if(k==='m'){var t=tokens[+b.dataset.i];sym=t.symbol;v=isNative(t.address)?t.symbol:t.address;if(side==='from'&&!sameChain(t)){s.chain=String(t.chain).toLowerCase()==='solana'?'solana':String(t.chain);var d=defTo(sym,s.chain);s.to=d;s.toSym=d}}
  else{if(k==='s'){sym=b.dataset.s;v=sym}else{sym=b.dataset.sym;v=b.dataset.a||sym}if(side==='from'&&pkChain!=='all'&&pkChain.toLowerCase()!==String(s.chain).toLowerCase()&&!sameChainName(pkChain)){s.chain=pkChain;var d2=defTo(sym,pkChain);s.to=d2;s.toSym=d2}}
- if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
+ if(side==='from'){if(eg&&v!==s.from){s.amount='';eg=false}s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
 paint();loadTokens();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
 
 /// The part of a quote under the form: the rate on one line, the rest one tap away.

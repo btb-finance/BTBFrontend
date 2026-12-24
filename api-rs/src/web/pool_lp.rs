@@ -259,7 +259,9 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
                 Some((_, x)) => crate::builders::spend_max(&chain.to_lowercase(), "native", &x),
                 None => crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance")),
             };
-            out["max"] = json!({ syms[0].clone(): mx(&syms[0]), syms[1].clone(): mx(&syms[1]) });
+            let (m0, m1) = (mx(&syms[0]), mx(&syms[1]));
+            out["parts"] = json!({ syms[0].clone(): crate::builders::spend_parts(&m0), syms[1].clone(): crate::builders::spend_parts(&m1) });
+            out["max"] = json!({ syms[0].clone(): m0, syms[1].clone(): m1 });
             if !probe {
                 out["deposit"] = b["deposit"].clone();
                 let missing: Vec<String> = b["missingTokens"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(|m| syms.iter().find(|k| b["deposit"][k.as_str()]["nativeSymbol"] == json!(m)).cloned().unwrap_or_else(|| m.to_string()))).collect();
@@ -568,7 +570,7 @@ function paint(){var P=plan;if(!P)return;sides(P);var s0=P.syms[0],s1=P.syms[1],
  for(var k=0;k<2;k++){var other=k!==st.side||!st.amt[st.side];var d=P.deposit;
   if(k!==st.side){$('al-amt'+k).value=d&&d[P.syms[k]]&&parseFloat(st.amt[st.side])>0?amt(d[P.syms[k]].amount).replace(/,/g,''):''}
   $('al-usd'+k).textContent=V.amountsUsd[k]>0?usd(V.amountsUsd[k]):'';
-  var bal=P.balances&&P.balances[P.syms[k]];$('al-bal'+k).innerHTML=(cw()&&bal!=null)?'Balance '+amt(bal)+(P.heldAs&&P.heldAs[P.syms[k]]?' '+P.heldAs[P.syms[k]]:'')+' <a data-max="'+k+'">Max</a>':''}
+  var bal=P.balances&&P.balances[P.syms[k]];$('al-bal'+k).innerHTML=(cw()&&bal!=null)?'Balance '+amt(bal)+(P.heldAs&&P.heldAs[P.syms[k]]?' '+P.heldAs[P.syms[k]]:'')+(P.parts&&P.parts[P.syms[k]]?' <a data-max="'+k+'" data-part="0">25%</a> <a data-max="'+k+'" data-part="1">50%</a>':'')+' <a data-max="'+k+'">Max</a>':''}
  var pc2=P.payChoice;if(pc2&&cw()&&!payAs)payAs=pc2.used;for(var w=0;w<2;w++){var sg=$('al-pay'+w),me=!!(pc2&&P.syms[w]===pc2.symbol);sg.hidden=!me;sg.parentNode.querySelector('.tkb').hidden=me;if(me){var us=payAs||pc2.used,mk=function(v,t){return '<button type="button" data-pay="'+v+'" aria-pressed="'+(us===v)+'"'+(us===v?' class="on"':'')+'>'+String(t).replace(/[<&]/g,'')+'</button>'},ht=mk('native',pc2.native)+mk('wrapped',pc2.symbol);if(sg._h!==ht){sg._h=ht;sg.innerHTML=ht}}}
  var tot=V.depositUsd;
  var sim=P.sim||{},U=P.simAmountUsd,apr=sim.feeAprPct,E=V.earn||{};$('al-aprh').textContent=apr!=null?(tot>0?'on '+usd(U)+' · ':'')+pc(apr)+' APR':'';
@@ -624,7 +626,7 @@ r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)
  else if(b.classList.contains('stp')){if(!plan)return;var p0=plan.price1Per0,lo=plan.range.low,hi=plan.range.high,f=Math.pow(1.0001,plan.tickSpacing||1)-1;if(!STB)f=Math.max(f,0.01);f=1+b.dataset.d*f;if(lo==null&&hi==null){lo=p0*0.95;hi=p0*1.05}if(b.dataset.n==='min'){if(lo!=null)lo*=f}else if(hi!=null)hi*=f;if(lo==null||hi==null||hi>lo){rel='';st.mode='custom';st.min=String(lo==null?1e-30:lo);st.max=String(hi==null?1e30:hi);guess();later()}}
  else if(b.dataset.pay){payAs=b.dataset.pay;var c=plan&&plan.payChoice;if(c){c.used=payAs;plan.balances[c.symbol]=c.have[payAs];plan.max[c.symbol]=c.max[payAs];plan.heldAs[c.symbol]=payAs==='native'?c.native:null;guess()}load()}
  else if(b.dataset.u){st.usd=b.dataset.u;var cs=r.querySelectorAll('.simchips button');for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);guess();load()}
- else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),bal=(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);guess();load()}}});
+ else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),pt=b.dataset.part!=null&&plan.parts&&plan.parts[plan.syms[k]],bal=(pt&&pt[b.dataset.part])||(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);guess();load()}}});
 async function add(){if(busy)return;busy=true;var done=false,pay=payAs?'&pay='+payAs:'';say('');
  try{var side=st.side,amtv=st.amt[side];var sym=function(k){return plan.syms[k]};
   if(SOL&&plan&&plan.zap){go('Preparing...',true);var rz=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pz=await rz.json();if(!rz.ok)throw new Error(Pz.error||'Could not build the zap');location.href=Pz.fallback;return}

@@ -1759,6 +1759,28 @@ pub fn spend_max(chain: &str, token: &str, balance: &str) -> String {
     if s.is_empty() { "0".into() } else { s }
 }
 
+/// A quarter and a half of a spendable amount, rounded down, for the quick amount buttons. None when there is nothing to split.
+pub fn spend_parts(max: &str) -> Option<[String; 2]> {
+    let m = max.trim().parse::<f64>().ok().filter(|x| x.is_finite() && *x > 0.0)?;
+    // No more decimals than the balance itself shows (at least 4), so a token never gets more than it has.
+    let dp = max.trim().split_once('.').map_or(0, |(_, f)| f.len()).clamp(4, 9);
+    let cut = |share: f64| {
+        let f = 10f64.powi(dp as i32);
+        let s = format!("{:.dp$}", (m * share * f).floor() / f);
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    };
+    Some([cut(0.25), cut(0.5)]).filter(|p| p[0] != "0")
+}
+
+#[cfg(test)]
+#[test]
+fn quick_amounts_never_pass_the_balance() {
+    assert_eq!(spend_parts("10").unwrap(), ["2.5", "5"]);
+    assert_eq!(spend_parts("1.234567").unwrap(), ["0.308641", "0.617283"]);
+    assert_eq!(spend_parts("400").unwrap(), ["100", "200"]);
+    assert!(spend_parts("0").is_none() && spend_parts("").is_none() && spend_parts("0.0001").is_none());
+}
+
 async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &str, id: &str, chain: i64, wallet: &str, posm: &str, state_view: &str, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let id = id.to_string();

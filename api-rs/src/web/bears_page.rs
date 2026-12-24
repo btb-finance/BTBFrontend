@@ -10,6 +10,7 @@ const STYLE: &str = r#"<style>
 .crew{position:absolute;left:clamp(18px,3vw,32px);right:18px;bottom:100%;height:72px;display:flex;align-items:flex-end;overflow:hidden;margin-bottom:-1px}.crew .cub{--w:64px;flex:none;margin-right:-4px;margin-bottom:-4px;animation:pop .4s cubic-bezier(.34,1.56,.64,1) backwards;cursor:pointer}.crew small{color:var(--mute);margin:0 0 10px 12px;font-size:var(--t-sub)}.crew .off{opacity:.45}
 .stp{display:flex;align-items:center;gap:14px;margin:24px 0 0}.stp button{width:48px;height:48px;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:24px;line-height:1;cursor:pointer}.stp button:active{transform:scale(.94)}#bcount{font:inherit;font-size:52px!important;letter-spacing:-.03em;font-weight:600;width:2.2em;height:64px!important;padding:0!important;text-align:center;font-variant-numeric:tabular-nums;color:var(--text);background:transparent!important;border:0!important;border-bottom:2px solid var(--line2)!important;border-radius:0!important;box-shadow:none!important}#bcount:focus{outline:0;border-bottom-color:var(--blue)!important}@media (max-width:420px){.stp{gap:8px}#bcount{font-size:40px!important}}.stp span{margin-left:auto;text-align:right;color:var(--mute);font-size:var(--t-sub)}.stp span em{display:block;font-style:normal;font-weight:600;font-size:var(--t-title3);color:var(--text)}
 .bc .btn{height:50px;font-size:var(--t-head)}.bc>.btn{margin-top:24px;width:100%}.bl{display:flex;align-items:center;gap:10px;padding:14px 0;border-top:1px solid var(--line);flex-wrap:wrap}.bl:first-of-type{margin-top:16px}.bl div{flex:1;min-width:110px}.bl div b{display:block;font-size:var(--t-title3);font-weight:600;font-variant-numeric:tabular-nums}.bl div span{color:var(--mute);font-size:var(--t-sub)}.bl .btn{height:44px;padding:0 18px}
+.bst{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:20px 0 0;padding:0}.bst li{border-top:4px solid var(--line2);border-radius:2px;padding-top:8px;font-size:var(--t-sub);color:var(--mute)}.bst li.ok{border-color:var(--green)}.bst li[aria-current]{border-color:var(--blue);color:var(--text);font-weight:600}.bst small{display:block;font-weight:400;font-size:var(--t-foot);color:var(--mute)}.brs{margin:0 0 14px;color:var(--soft);font-size:var(--t-sub);line-height:1.5}.brs b{color:var(--text);font-weight:600}
 .bc>.bw1{margin:auto 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:var(--t-sub)}.bw1 b{font-weight:600;color:var(--text)}.bc>.bj{margin:18px 0 0;min-height:1.5em;font-size:var(--t-sub)}.bj b{color:var(--text);font-weight:600}.bj+.btn{margin-top:14px!important}.be{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(20px,4vw,56px);align-items:center;margin-top:clamp(44px,8vh,80px)}.be[hidden]{display:none}.ea b{display:block;font-size:clamp(64px,10vw,124px);line-height:.95;letter-spacing:-.045em;font-weight:600;font-variant-numeric:tabular-nums}.ea span{display:block;margin-top:12px;font-size:var(--t-title3);line-height:1.4;color:var(--soft)}.ex{display:grid;grid-template-columns:1fr auto;padding:14px 0;border-top:1px solid var(--line);align-items:baseline;column-gap:16px}.ex:first-child{border-top:0}.ex span{color:var(--soft)}.ex b{font-size:var(--t-title3);font-weight:600;text-align:right;font-variant-numeric:tabular-nums}.ex small{grid-column:1/-1;text-align:right;color:var(--mute);font-size:var(--t-sub)}.bf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:clamp(40px,7vh,72px) 0 0;text-align:center}.bf b{display:block;font-size:clamp(28px,4vw,48px);letter-spacing:-.03em;font-weight:600;font-variant-numeric:tabular-nums}.bf span{color:var(--soft);line-height:1.45;display:block;margin:4px auto 0;max-width:240px}.bn{text-align:center;color:var(--mute);font-size:var(--t-sub);line-height:1.6;max-width:620px;margin:40px auto 0}
 @media (max-width:760px){.be{grid-template-columns:minmax(0,1fr)}.bg{grid-template-columns:minmax(0,1fr);gap:96px}.bf{grid-template-columns:minmax(0,1fr);gap:28px}.bl .btn{flex:1}.bl div{min-width:100%}}
 @media (prefers-reduced-motion:reduce){.crew .cub{animation:none}}
@@ -65,6 +66,17 @@ fn daily(e: &Value, count: u64) -> Option<String> {
     Some(format!("Based on this week, {who} about <b>{}</b> a day.", cents(usd)))
 }
 
+/// The way to a staked bear, with what is really done already. Gone once a bear is staked.
+fn path(connected: bool, held: u64, staked: u64) -> String {
+    if staked > 0 { return String::new() }
+    let done = [connected, connected && held > 0, false];
+    let now = done.iter().position(|d| !d).unwrap_or(2);
+    let steps: String = ["Connect wallet", "Get a bear", "Stake it"].iter().enumerate().map(|(i, name)| {
+        format!(r#"<li class="{}"{}>{name}{}</li>"#, if done[i] { "ok" } else { "" }, if i == now { r#" aria-current="step""# } else { "" }, if done[i] { "<small>Done</small>" } else if i == now { "<small>Next</small>" } else { "" })
+    }).collect();
+    format!(r#"<ol class="bst">{steps}</ol>"#)
+}
+
 /// What the connected wallet has, as rows with their buttons. A row only shows a button that can work now.
 fn mine(st: &Value) -> String {
     let n = |k: &str| st[k].as_u64().unwrap_or(0);
@@ -78,7 +90,11 @@ fn mine(st: &Value) -> String {
     };
     let row = |value: String, name: &str, buttons: String| format!(r#"<div class="bl"><div><b>{value}</b><span>{name}</span></div>{buttons}</div>"#);
     let claimable = some("claimableBtbb");
-    let mut out = row(group(held), "in your wallet, resting", pair("bear_stake", held, "Stake", true));
+    let mut out = path(true, held, staked);
+    out.push_str(&row(group(held), "in your wallet, resting", pair("bear_stake", held, "Stake", true)));
+    if let Some(usd) = st["earnings"]["last7dPerDay"]["usdPerBear"].as_f64().filter(|x| held > 0 && *x > 0.0) {
+        out.push_str(&format!(r#"<p class="brs">Resting bears earn nothing. Staked, {} about <b>{}</b> a day, based on this week.</p>"#, if held == 1 { "this one would earn" } else { "these would earn" }, cents(usd * held as f64)));
+    }
     out.push_str(&row(group(staked), "staked, earning", pair("bear_unstake", staked, "Unstake", false)));
     out.push_str(&row(format!("{} BTBB", whole(&st["claimableBtbb"])), "earned, ready to claim", if claimable { btn("bear_claim", 0, "Claim", held == 0) } else { String::new() }));
     if some("btbbInWallet") {
@@ -97,11 +113,11 @@ pub async fn page(h: HeaderMap) -> Response {
     let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
     let yours = match wallet {
         Some(_) => r#"<div id="bmine"><div class="bl"><div class="skel" style="height:46px"></div></div><div class="bl"><div class="skel" style="height:46px"></div></div><div class="bl"><div class="skel" style="height:46px"></div></div></div>"#.to_string(),
-        None => format!(r#"<p>Connect an Ethereum wallet to see your bears and what they earned.</p>{}"#, super::swap_page::connect_button("Connect wallet")),
+        None => format!(r#"<p>Connect an Ethereum wallet to see your bears and what they earned.</p>{}{}"#, path(false, 0, 0), super::swap_page::connect_button("Connect wallet")),
     };
     let body = format!(
         r#"{STYLE}<style>{}</style><div id="bears"><section class="bh"><h1>Get a bear. Put it to work.</h1><p>Mint a BTB Bear, stake it, and it earns a share of every BTBB transfer.</p></section>
-<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><p>Your bear lands in your wallet on Ethereum.</p><div class="stp"><button type="button" data-d="-1" aria-label="One less">&minus;</button><input id="bcount" inputmode="numeric" autocomplete="off" maxlength="3" value="1" aria-label="How many bears, up to 200"><button type="button" data-d="1" aria-label="One more">+</button><span><em id="bcost">...</em>plus the network fee</span></div><p class="bj" id="bnote" hidden>Over 100 bears takes two confirmations in your wallet.</p><p class="bj" id="bdaily"></p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><div class="swmsg" data-msg role="status"></div></div>
+<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><p>Your bear lands in your wallet on Ethereum.</p><div class="stp"><button type="button" data-d="-1" aria-label="One less">&minus;</button><input id="bcount" inputmode="numeric" autocomplete="off" maxlength="3" value="1" aria-label="How many bears, up to 200"><button type="button" data-d="1" aria-label="One more">+</button><span><em id="bcost">...</em>plus the network fee</span></div><p class="bj" id="bnote" hidden>Over 100 bears takes two confirmations in your wallet.</p><p class="bj" id="bdaily"></p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><p class="brs" style="margin:12px 0 0">You pay in ETH on Ethereum. <a href="/swap?chain=ethereum&amp;to=ETH" style="color:var(--blue)">Get ETH</a></p><div class="swmsg" data-msg role="status"></div></div>
 <div class="bc"><div class="crew" id="bcrew" aria-hidden="true">{}</div><h2>Your bears</h2>{yours}<p class="bw1"><b>Love one bear? Keep it in your wallet.</b> Staked bears share one pool, so unstaking can give you a different bear back.</p><div class="swmsg" data-msg role="status"></div></div></section>
 <section class="be" id="bearn" hidden></section>
 <section class="bf"><div><b id="bpaid">...</b><span>BTBB paid to staked bears so far</span></div><div><b id="bstaked">...</b><span>bears staked now, sharing the rewards</span></div><div><b id="bleft">...</b><span>bears left to mint</span></div></section>
@@ -200,6 +216,10 @@ mod tests {
         for want in ["Stake 1", "Stake all", "Unstake 200", "1,234 BTBB", ">Claim<", "under 1 BTBB", "Change to BTB"] {
             assert!(all.contains(want), "missing {want}: {all}");
         }
+        assert!(one.matches("Done").count() == 2 && one.contains(r#"aria-current="step">Stake it"#) && !all.contains("class=\"bst\""), "{one}");
+        assert!(none.matches("Done").count() == 1 && !path(false, 0, 0).contains("Done"));
+        let rest = mine(&json!({ "bearsInWallet": 2, "bearsStaked": 0, "earnings": { "last7dPerDay": { "usdPerBear": 0.04 } } }));
+        assert!(rest.contains("these would earn about <b>$0.080</b> a day"), "{rest}");
         let week = json!({ "last7dPerDay": { "usdPerBear": 0.04 } });
         assert_eq!(daily(&week, 1).unwrap(), "Based on this week, one staked bear earns about <b>$0.040</b> a day.");
         assert_eq!(daily(&week, 5).unwrap(), "Based on this week, 5 staked bears earn about <b>$0.20</b> a day.");

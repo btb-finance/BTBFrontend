@@ -999,7 +999,7 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
             String::new()
         };
         quick_actions = format!(
-            r#"<div class="ais left" style="margin:0 0 12px"><a class="btn go" href="/swap?chain={chain}&amp;tokenOut={}">Swap {}</a><a class="btn" href="/pools?q={}">All pools</a><a class="btn" href="/ask?q={}">Ask BTB</a>{wallet_btn}</div>"#,
+            r#"<div class="ais left" style="margin:0 0 12px"><a class="btn go" href="/swap?chain={chain}&amp;to={}">Swap {}</a><a class="btn" href="/pools?q={}">All pools</a><a class="btn" href="/ask?q={}">Ask BTB</a>{wallet_btn}</div>"#,
             urlenc(token), esc(&label), urlenc(token), urlenc(&ask_q)
         );
         if !top_pools.is_empty() {
