@@ -197,6 +197,42 @@ fn lp_share_of(slot0_words: usize, fp: Option<U256>, unstaked: Option<U256>) -> 
     (fp <= 1_000_000).then(|| 1.0 - fp as f64 / 1_000_000.0)
 }
 
+/// Reads the LP fee share of listed pools that have none yet (the daily run gives it to the busiest ones only), so a new
+/// pool never shows the protocol's part of the fees as its LPs'. Returns how many were read; a pool that cannot be
+/// read is tried again at the next build.
+pub async fn fill_shares(http: &reqwest::Client, rows: &[Value]) -> usize {
+    let mut todo: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+    {
+        let g = STATE.lock().unwrap();
+        for p in rows {
+            let (Some(c), Some(id)) = (chain_of(p), p["id"].as_str().map(str::to_lowercase)) else { continue };
+            if p["liquidityModel"] == "CLMM" && p["project"] != "metric" && id.len() == 42 && id.starts_with("0x") && crate::rpcpool::has_chain(c) && !g.get(&c).is_some_and(|s| s.shares.contains_key(&id)) {
+                todo.entry(c).or_default().push(id);
+            }
+        }
+    }
+    let mut read = 0;
+    for (chain, ids) in todo {
+        let calls: Vec<(String, Vec<u8>)> = ids.iter().flat_map(|id| [(id.clone(), call("slot0()", &[])), (id.clone(), call("unstakedFee()", &[]))]).collect();
+        let res = mc(http, chain, &calls, None).await;
+        let found: Vec<(String, f64)> = ids
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                let s = res[2 * i].as_ref()?;
+                let share = lp_share_of(words(s), word(s, 5), res[2 * i + 1].as_ref().and_then(|b| word(b, 0)))?;
+                Some((id, (share * 10_000.0).round() / 10_000.0))
+            })
+            .collect();
+        read += found.len();
+        STATE.lock().unwrap().entry(chain).or_default().shares.extend(found);
+    }
+    if read > 0 {
+        save_state();
+    }
+    read
+}
+
 async fn read_now(http: &reqwest::Client, chain: i64, pools: &[YPool], block: Option<u64>) -> Vec<Option<Now>> {
     let calls: Vec<(String, Vec<u8>)> = pools
         .iter()

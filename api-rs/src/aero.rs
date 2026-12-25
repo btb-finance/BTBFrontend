@@ -4,6 +4,8 @@
 //!
 //! Data: the hourly scan published by aero-vote-radar (MIT, github.com/araxis33/aero-vote-radar): per gauge the fees
 //! and incentives paid per day (96 hour window), the sAERO allocated, and a steadiness record. Kept 30 minutes.
+//! Pools are ranked by what lasts: the lower of that and the pool's average over the week, so a few good days do not
+//! win votes.
 //! Your share per day = (fees + incentives) x yours / (allocated + yours): big stakes dilute small pools.
 
 use crate::tools::{bad, opt_num, opt_str, ToolError};
@@ -36,6 +38,8 @@ async fn scan(http: &reqwest::Client) -> Result<Value, ToolError> {
 struct G {
     v: Value,
     pay: f64,
+    /// What it can be expected to go on paying (`lasting`).
+    last: f64,
     weight: f64,
 }
 
@@ -47,6 +51,16 @@ fn earn(pay: f64, weight: f64, amt: f64) -> f64 {
 /// What a gauge pays its voters per day.
 fn pays(g: &Value) -> f64 {
     g["feesUsdPerDay"].as_f64().unwrap_or(0.0) + g["incentivesUsdPerDay"].as_f64().unwrap_or(0.0)
+}
+
+/// What a gauge pays per day when a short jump does not count: the lower of the last 96 hours and its average over the
+/// week, for the sAERO there now. Without a day of record it is not proven and counts for nothing.
+fn lasting(g: &Value) -> f64 {
+    let s = &g["steady"];
+    match (s["avgPer10k"].as_f64(), s["of"].as_f64()) {
+        (Some(avg), Some(of)) if of >= 24.0 => pays(g).min(avg.max(0.0) * g["weight"].as_f64().unwrap_or(0.0) / 10_000.0),
+        _ => 0.0,
+    }
 }
 
 fn pair(g: &Value) -> String {
@@ -131,13 +145,15 @@ async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, 
         .into_iter()
         .flatten()
         .filter(|g| q.chain.as_ref().is_none_or(|c| g["chain"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(c) || (c == "op" && x == "optimism"))))
-        .map(|g| G { pay: pays(g), weight: weigh(g), v: g.clone() })
+        .map(|g| G { pay: pays(g), last: lasting(g), weight: weigh(g), v: g.clone() })
         .filter(|g| g.weight >= q.min_pool && g.v["partial"] != true && g.pay > 0.0 && (!q.steady_only || steady(&g.v)))
         .collect();
     if gs.is_empty() {
         return Err(ToolError("No pools pass these filters right now.".into()));
     }
-    gs.sort_by(|x, y| earn(y.pay, y.weight, amount).total_cmp(&earn(x.pay, x.weight, amount)));
+    // Pools too new to have a record come last, by what they pay now.
+    gs.sort_by(|x, y| earn(y.last, y.weight, amount).total_cmp(&earn(x.last, x.weight, amount)).then(earn(y.pay, y.weight, amount).total_cmp(&earn(x.pay, x.weight, amount))));
+    let any = gs.iter().any(|g| g.last > 0.0);
     // Split: 5% steps, each to the pool where it adds the most (dilution included), across at most three pools.
     let top: Vec<&G> = gs.iter().take(12).collect();
     let mut alloc = vec![0.0f64; top.len()];
@@ -147,7 +163,7 @@ async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, 
         let best = (0..top.len())
             .filter(|i| alloc[*i] > 0.0 || used < 3)
             .max_by(|i, j| {
-                let gain = |k: usize| earn(top[k].pay, top[k].weight, alloc[k] + step) - earn(top[k].pay, top[k].weight, alloc[k]);
+                let gain = |k: usize| { let p = if any { top[k].last } else { top[k].pay }; earn(p, top[k].weight, alloc[k] + step) - earn(p, top[k].weight, alloc[k]) };
                 gain(*i).total_cmp(&gain(*j))
             })
             .unwrap_or(0);
@@ -156,45 +172,51 @@ async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, 
     let price = crate::portfolio::prices(http, &[(8453, AERO_BASE.to_string())]).await.get(&(8453, AERO_BASE.to_string())).copied();
     let value = price.map(|p| p * amount);
     let row = |g: &G, amt: f64| {
-        let day = earn(g.pay, g.weight, amt);
+        let (day, last) = (earn(g.pay, g.weight, amt), earn(g.last, g.weight, amt));
+        let apr = |day: f64| price.filter(|p| *p > 0.0 && amt > 0.0).map(|p| (day * 365.0 / (amt * p) * 10000.0).round() / 100.0);
         json!({
             "chain": g.v["chain"], "pair": pair(&g.v), "kind": g.v["kind"],
             "pool": g.v["pool"], "gauge": g.v["gauge"],
             "poolPaysUsdPerDay": (g.pay * 100.0).round() / 100.0, "feesUsdPerDay": (g.v["feesUsdPerDay"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0, "incentivesUsdPerDay": (g.v["incentivesUsdPerDay"].as_f64().unwrap_or(0.0) * 100.0).round() / 100.0,
             "saeroAllocatedNow": g.weight.round(),
             "yoursUsdPerDay": (day * 100.0).round() / 100.0,
-            "aprPct": price.filter(|p| *p > 0.0 && amt > 0.0).map(|p| (day * 365.0 / (amt * p) * 10000.0).round() / 100.0),
+            "aprPct": apr(day),
+            "lastingUsdPerDay": (last * 100.0).round() / 100.0, "lastingAprPct": apr(last),
             "steady": steady(&g.v), "steadyRecord": g.v["steady"],
         })
     };
     let plan: Vec<Value> = top.iter().zip(&alloc).filter(|(_, x)| **x > 0.0).map(|(g, x)| { let mut r = row(g, *x); r["allocateSaero"] = json!(x.round()); r["sharePct"] = json!((x / amount * 100.0).round()); r }).collect();
     let plan_day: f64 = top.iter().zip(&alloc).map(|(g, x)| earn(g.pay, g.weight, *x)).sum();
+    let plan_last: f64 = top.iter().zip(&alloc).map(|(g, x)| earn(g.last, g.weight, *x)).sum();
     // The person's own split, valued the same way.
     let yours: Vec<Value> = q
         .split
         .iter()
         .filter_map(|(gauge, pct)| {
             let g = data["gauges"].as_array()?.iter().find(|g| g["chain"] == "base" && g["gauge"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(gauge)))?;
-            Some(json!({ "gauge": gauge, "pair": pair(g), "pct": pct, "usdPerDay": (earn(pays(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0 }))
+            Some(json!({ "gauge": gauge, "pair": pair(g), "pct": pct, "usdPerDay": (earn(pays(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0, "lastingUsdPerDay": (earn(lasting(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0 }))
         })
         .collect();
     let yours_day: f64 = yours.iter().filter_map(|x| x["usdPerDay"].as_f64()).sum();
+    let yours_last: f64 = yours.iter().filter_map(|x| x["lastingUsdPerDay"].as_f64()).sum();
     let matches = gs.len();
     let plan_rows = plan;
     match q.sort.as_str() {
+        "now" => gs.sort_by(|x, y| earn(y.pay, y.weight, amount).total_cmp(&earn(x.pay, x.weight, amount))),
         "pays" => gs.sort_by(|x, y| y.pay.total_cmp(&x.pay)),
         "saero" => gs.sort_by(|x, y| y.weight.total_cmp(&x.weight)),
         _ => {}
     }
     Ok(json!({
-        "amountSaero": amount.round(), "yourSplit": if q.split.is_empty() { Value::Null } else { json!({ "pools": yours, "pct": q.split.iter().map(|x| x.1).sum::<f64>(), "usdPerDay": (yours_day * 100.0).round() / 100.0 }) },
+        "amountSaero": amount.round(), "yourSplit": if q.split.is_empty() { Value::Null } else { json!({ "pools": yours, "pct": q.split.iter().map(|x| x.1).sum::<f64>(), "usdPerDay": (yours_day * 100.0).round() / 100.0, "lastingUsdPerDay": (yours_last * 100.0).round() / 100.0 }) },
         "aeroPriceUsd": price, "valueUsd": value.map(|v| v.round()),
-        "plan": { "split": plan_rows, "usdPerDay": (plan_day * 100.0).round() / 100.0, "aprPct": value.filter(|v| *v > 0.0).map(|v| (plan_day * 365.0 / v * 10000.0).round() / 100.0) },
+        "plan": { "split": plan_rows, "usdPerDay": (plan_day * 100.0).round() / 100.0, "aprPct": value.filter(|v| *v > 0.0).map(|v| (plan_day * 365.0 / v * 10000.0).round() / 100.0), "lastingUsdPerDay": (plan_last * 100.0).round() / 100.0, "lastingAprPct": value.filter(|v| *v > 0.0).map(|v| (plan_last * 365.0 / v * 10000.0).round() / 100.0) },
         "matches": matches, "ranked": gs.iter().skip(q.skip).take(q.limit).map(|g| row(g, amount)).collect::<Vec<_>>(),
         "moveCostUsd": data["moveCostUsd"],
         "dataAsOf": data["checkedAt"], "windowHours": data["windowHours"],
         "how": "build_aero_allocate puts a position's votes on Base pools; other chains go through app.aero.xyz/markets/allocate. Votes can be moved again about 47 hours after the last move on a network; moving across chains costs the moveCostUsd fee.",
         "notes": [
+            "lastingAprPct and lastingUsdPerDay count the lower of the last 96 hours and the pool's average over the last week, so a few good days do not win votes. The plan and the order of ranked use them. aprPct is the pace of the last 96 hours alone. 0 lasting: the pool has less than a day of record.",
             "Earnings use the last 96 hours of fees plus incentives streaming now, shared pro rata with everyone allocated to the pool, your amount included.",
             "Fees move with trading, and incentives end: steady marks pools that paid at least half their average in most hours of the last week.",
             "Pools with under minPoolSaero (default 100,000) allocated are left out: one stake would change their rate.",
@@ -213,7 +235,7 @@ fn steady(g: &Value) -> bool {
 
 pub fn definition(read: &Value) -> Value {
     json!({ "name": "aero_allocate", "title": "Where to allocate sAERO",
-        "description": "Aero rewards: where staked AERO (sAERO) earns the most when allocated to pools on Base, Ethereum, OP Mainnet, Arbitrum, Ink, Robinhood Chain and Arc. For an amount (or a wallet's own sAERO) it ranks pools by what that amount would earn per day after diluting the pool, gives APR, marks steady pools, and recommends a split across up to three pools. Answers \"where should I allocate my AERO\" and \"how do I earn more fees with sAERO\".",
+        "description": "Aero rewards: where staked AERO (sAERO) earns the most when allocated to pools on Base, Ethereum, OP Mainnet, Arbitrum, Ink, Robinhood Chain and Arc. For an amount (or a wallet's own sAERO) it ranks pools by what that amount would earn per day at the rate that lasted over the week, after diluting the pool, gives APR, marks steady pools, and recommends a split across up to three pools. Answers \"where should I allocate my AERO\" and \"how do I earn more fees with sAERO\".",
         "inputSchema": { "type": "object", "properties": {
             "amountSaero": { "type": "number", "description": "How much sAERO to place. Leave out to use the wallet's sAERO (a wallet with none gets an example of 10,000)." },
             "tokenId": { "type": "string", "description": "With wallet: only this sAERO position." },
@@ -222,7 +244,7 @@ pub fn definition(read: &Value) -> Value {
             "chain": { "type": "string", "description": "Only this chain: base, ethereum, optimism, arbitrum, ink, robinhood, arc." },
             "steadyOnly": { "type": "boolean", "description": "Only pools that paid steadily over the last week." },
             "minPoolSaero": { "type": "number", "description": "Leave out pools with less sAERO allocated. Default 100000." },
-            "sortBy": { "type": "string", "enum": ["apr", "pays", "saero"], "description": "Order of ranked: what your amount would earn (default), what the pool pays per day, or the sAERO already there." },
+            "sortBy": { "type": "string", "enum": ["apr", "now", "pays", "saero"], "description": "Order of ranked: what your amount would earn at the rate that lasted all week (default), at the pace of the last 96 hours (now), what the pool pays per day, or the sAERO already there." },
             "offset": { "type": "integer", "minimum": 0, "description": "Skip this many of ranked, to read the next page (matches is the total)." },
             "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
         } }, "annotations": read })
@@ -398,4 +420,14 @@ pub fn build_definition() -> Value {
             "returnToIdle": { "type": "boolean", "description": "Take everything on Base back to idle instead." } }, "required": ["wallet"], "additionalProperties": false },
         "annotations": { "readOnlyHint": true, "openWorldHint": true },
     })
+}
+
+#[cfg(test)]
+#[test]
+fn a_short_jump_wins_no_votes() {
+    let g = |pay: f64, avg: Value, of: f64| json!({ "weight": 200_000.0, "feesUsdPerDay": pay, "incentivesUsdPerDay": 0.0, "steady": { "avgPer10k": avg, "of": of, "held": of } });
+    // Paid $80 a day lately, $20 a day over the week; the other one $50 all week long.
+    assert_eq!((lasting(&g(80.0, json!(1.0), 169.0)), lasting(&g(50.0, json!(2.5), 169.0))), (20.0, 50.0));
+    // Falling: what it pays now counts. New or without a record: nothing is proven.
+    assert_eq!((lasting(&g(10.0, json!(2.5), 169.0)), lasting(&g(80.0, json!(4.0), 5.0)), lasting(&g(80.0, Value::Null, 169.0))), (10.0, 0.0, 0.0));
 }

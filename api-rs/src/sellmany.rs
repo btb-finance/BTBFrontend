@@ -536,8 +536,12 @@ mod tests {
 
     /// The test network takes our order, fee included, and gives it the id we worked out ourselves.
     #[tokio::test]
-    #[ignore]
+    #[ignore = "posts an order to CoW's test network; needs POST_TEST_ORDER=yes"]
     async fn sepolia_takes_the_order() {
+        // Running every ignored test at once must not post anything.
+        if std::env::var("POST_TEST_ORDER").as_deref() != Ok("yes") {
+            return;
+        }
         let o = order((chrono::Utc::now().timestamp() + 72 * 3600) as u32);
         let got = cow_post(&reqwest::Client::new(), "sepolia", "orders", &o.body()).await.expect("taken");
         assert_eq!(got.as_str().unwrap(), o.uid(11155111));

@@ -57,7 +57,8 @@ const STYLE: &str = r#"<style>
 .scbar>i{position:absolute;left:0;top:0;bottom:0;border-radius:4px;display:block}
 .scstack{display:flex;height:14px;border-radius:6px;overflow:hidden;gap:2px;margin:10px 0}
 .scrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--t-sub)}
-.scrow:first-of-type{border-top:0}
+.scrow:first-of-type{border-top:0}.scrow{flex-wrap:wrap}.scrow a.scmono{white-space:nowrap}
+@media(max-width:640px){.sckpis[style*="repeat(4"]{grid-template-columns:repeat(2,minmax(0,1fr))!important}.sctile>div:has(>.v){flex-wrap:wrap}}.sctile>div>.v{overflow-wrap:normal;white-space:nowrap}
 .scsig{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;margin-bottom:6px;font-size:var(--t-sub);background:var(--card2)}
 .scdot{width:8px;height:8px;border-radius:4px;flex-shrink:0}
 .scdot.ok{background:var(--green)}.scdot.warn{background:var(--amber)}.scdot.bad{background:var(--red)}

@@ -160,23 +160,108 @@ pub async fn borrow_options(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
 
 // ---- loan_health ----
 
-pub async fn loan_health(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    // A live Aave V3 position.
-    if let Some(w) = opt_str(a, "wallet")? {
-        let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required with wallet"))?;
-        let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
-        let pool = aave_pool(chain).await?;
-        let d = read(ctx.http, chain, &pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(&w)?]).await?;
-        let u = |i: usize| d.get(i).and_then(|v| v.as_uint()).map(|x| x.0.to::<u128>() as f64).unwrap_or(0.0);
-        let (coll, debt, avail, lt, ltv) = (u(0) / 1e8, u(1) / 1e8, u(2) / 1e8, u(3) / 100.0, u(4) / 100.0);
-        if coll == 0.0 && debt == 0.0 {
-            return Ok(json!({ "wallet": w, "chainId": chain, "protocol": "Aave V3", "position": null, "note": "No Aave V3 position on this chain: nothing supplied as collateral and nothing borrowed. Supplied assets that are not enabled as collateral do not count here." }));
+/// Everything a wallet owes on one chain, as rows: the same fields as loan_health's own answer, for every market.
+fn position(chain: i64, x: crate::loans::Row) -> Value {
+    let mut base = json!({ "chain": crate::tokens::chain_name(chain), "chainId": chain, "protocol": x.protocol, "market": x.market });
+    if let (Some(b), Value::Object(d)) = (base.as_object_mut(), x.details) {
+        b.extend(d);
+    }
+    let mut r = summary(base, x.collateral, x.debt, x.threshold, x.max_ltv, x.health.unwrap_or(f64::INFINITY), x.can_borrow);
+    // Said once for the whole answer.
+    r.as_object_mut().unwrap().remove("note");
+    r
+}
+
+/// The loans of a wallet on the main lending chains, the one closest to liquidation first.
+async fn everywhere(wallet: &str, http: &reqwest::Client) -> Value {
+    let all = futures::future::join_all(crate::loans::MAIN_CHAINS.iter().map(|&c| async move {
+        let (p, l) = crate::loans::recent(http, c, wallet).await;
+        let missing = crate::loans::not_read(&p, &l);
+        let (rows, unpriced) = crate::loans::rows(http, c, &l).await;
+        let name = crate::tokens::chain_name(c);
+        let holes: Vec<String> = missing.iter().map(|m| format!("{m} on {name}: could not be read right now")).chain(unpriced.iter().map(|m| format!("{m} ({name})"))).collect();
+        (rows.into_iter().filter(|r| r.debt > 0.0 || r.collateral > 0.0).map(|r| (r.health.unwrap_or(f64::INFINITY), position(c, r))).collect::<Vec<_>>(), holes)
+    })).await;
+    let mut rows: Vec<(f64, Value)> = Vec::new();
+    let mut holes = Vec::new();
+    for (r, h) in all {
+        rows.extend(r);
+        holes.extend(h);
+    }
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut r = json!({
+        "wallet": wallet, "chains": crate::loans::MAIN_CHAINS.iter().map(|c| crate::tokens::chain_name(*c)).collect::<Vec<_>>(),
+        "positions": rows.into_iter().map(|x| x.1).collect::<Vec<_>>(),
+        "note": "Aave V3, SparkLend, Compound V3 and the listed Morpho markets, closest to liquidation first. Health factor = collateral x liquidation threshold / debt. Under 1 the loan is liquidated. crash_test shows what a price drop does. Not financial advice.",
+    });
+    if !holes.is_empty() {
+        r["notRead"] = json!(holes);
+    }
+    r
+}
+
+/// A wallet's live position: Aave V3 as always, and what it owes elsewhere on the chain. Without a chain: everywhere.
+async fn live(w: &str, chain_in: Option<String>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    addr(w)?;
+    let Some(chain_in) = chain_in.filter(|c| !c.trim().is_empty()) else {
+        return Ok(everywhere(w.trim(), http).await);
+    };
+    let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
+    let pool = aave_pool(chain).await;
+    let (p, l) = crate::loans::recent(http, chain, w.trim()).await;
+    if let Err(e) = &pool && p.pools.is_empty() && p.comets.is_empty() && p.ids.is_empty() {
+        return Err(ToolError(e.0.clone()));
+    }
+    let (rows, unpriced) = crate::loans::rows(http, chain, &l).await;
+    let missing = crate::loans::not_read(&p, &l);
+    let main = pool.ok().map(|x| x.to_lowercase());
+    // Aave's own account data: from the one request, or asked alone as before.
+    let read_here = l.aave.iter().flatten().find(|x| Some(&x.pool) == main.as_ref()).map(|x| x.account);
+    let account: Option<[f64; 5]> = match (&main, read_here) {
+        (Some(_), Some(x)) => Some(std::array::from_fn(|i| crate::loans::f(x[i]))),
+        (Some(pool), None) => {
+            let d = read(http, chain, pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(w)?]).await?;
+            Some(std::array::from_fn(|i| d.get(i).and_then(|v| v.as_uint()).map(|x| x.0.to::<u128>() as f64).unwrap_or(0.0)))
         }
-        let hf = if debt > 0.0 { coll * lt / 100.0 / debt } else { f64::INFINITY };
-        return Ok(summary(json!({ "wallet": w, "chainId": chain, "protocol": "Aave V3" }), coll, debt, lt, ltv, hf, Some(avail)));
+        (None, _) => None,
+    };
+    let mut others: Vec<Value> = Vec::new();
+    let mut assets = Value::Null;
+    for r in rows {
+        if account.is_some() && r.protocol == "Aave V3" {
+            assets = r.details["assets"].clone();
+        } else if r.debt > 0.0 || r.collateral > 0.0 {
+            others.push(position(chain, r));
+        }
+    }
+    let mut r = match account {
+        Some([coll, debt, avail, lt, ltv]) if coll > 0.0 || debt > 0.0 => {
+            let (coll, debt, avail, lt, ltv) = (coll / 1e8, debt / 1e8, avail / 1e8, lt / 100.0, ltv / 100.0);
+            let hf = if debt > 0.0 { coll * lt / 100.0 / debt } else { f64::INFINITY };
+            summary(json!({ "wallet": w, "chainId": chain, "protocol": "Aave V3" }), coll, debt, lt, ltv, hf, Some(avail))
+        }
+        Some(_) => json!({ "wallet": w, "chainId": chain, "protocol": "Aave V3", "position": null, "note": "No Aave V3 position on this chain: nothing supplied as collateral and nothing borrowed. Supplied assets that are not enabled as collateral do not count here." }),
+        None => json!({ "wallet": w, "chainId": chain, "position": null, "note": "Aave V3 is not read on this chain; otherLoans has the other lending markets." }),
+    };
+    if assets.as_array().is_some_and(|x| !x.is_empty()) {
+        r["assets"] = assets;
+    }
+    if !others.is_empty() {
+        r["otherLoans"] = json!(others);
+    }
+    let holes: Vec<String> = missing.into_iter().map(|m| format!("{m}: could not be read right now")).chain(unpriced).collect();
+    if !holes.is_empty() {
+        r["notRead"] = json!(holes);
+    }
+    Ok(r)
+}
+
+pub async fn loan_health(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if let Some(w) = opt_str(a, "wallet")? {
+        return live(&w, opt_str(a, "chain")?, ctx.http).await;
     }
     // A loan described by numbers.
-    let coll = opt_num(a, "collateralUsd")?.ok_or_else(|| bad("give wallet and chain (a live Aave V3 position), or collateralUsd and debtUsd with liquidationThresholdPct"))?;
+    let coll = opt_num(a, "collateralUsd")?.ok_or_else(|| bad("give wallet (its live loans), or collateralUsd and debtUsd with liquidationThresholdPct"))?;
     let debt = opt_num(a, "debtUsd")?.unwrap_or(0.0);
     let lt = opt_num(a, "liquidationThresholdPct")?.or(opt_num(a, "maxLtvPct")?.map(|l| l + 3.0)).ok_or_else(|| bad("liquidationThresholdPct (or maxLtvPct) is required: borrow_options gives it"))?;
     let ltv = opt_num(a, "maxLtvPct")?.unwrap_or(lt - 3.0);
@@ -294,10 +379,11 @@ fn wallet_of(a: &Map<String, Value>) -> Result<String, ToolError> {
     Ok(w.to_lowercase())
 }
 
-/// What a wallet still owes on Aave V3 on a chain, in dollars; None when it cannot be read.
+/// What a wallet still owes on Aave V3 on a chain, in dollars; None when it cannot be read. One request: the pool's
+/// address is in the registry, so nothing has to be looked up first.
 pub async fn owed_usd(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<f64> {
-    let av = aave(http, chain).await.ok()?;
-    let a = read(http, chain, &av.pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(wallet).ok()?]).await.ok()?;
+    let pool = aave_pool(chain).await.ok()?;
+    let a = read(http, chain, &pool, "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(wallet).ok()?]).await.ok()?;
     a.get(1)?;
     Some(u128_of(a.get(1)) as f64 / 1e8)
 }
@@ -450,14 +536,15 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
             }, "required": ["collateral"] }, "annotations": read }),
         json!({ "name": "loan_health", "title": "Loan health and liquidation risk",
-            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For a live Aave V3 position give wallet and chain; for any loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
+            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains; for any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
             "inputSchema": { "type": "object", "properties": {
-                "wallet": w.clone(), "chain": { "type": "string" },
+                "wallet": w.clone(), "chain": { "type": "string", "description": "Leave out to read all main lending chains." },
                 "collateralUsd": { "type": "number" }, "debtUsd": { "type": "number" },
                 "liquidationThresholdPct": { "type": "number" }, "maxLtvPct": { "type": "number" },
                 "collateralApyPct": { "type": "number", "description": "For loops: what the collateral earns (e.g. wstETH staking)." },
                 "borrowApyPct": { "type": "number", "description": "For loops: the borrow rate." }
             } }, "annotations": read }),
+        crate::crashtest::definition(read),
         json!({ "name": "build_borrow", "title": "Build an Aave borrow (unsigned)",
             "description": "Borrow on Aave V3, optionally supplying collateral in the same link (supplyToken, supplyAmount): exact approval, supply, then the borrow, with the health factor after it. Refuses a borrow that would leave the health factor under minHealthFactor (default 1.3) and says how much would fit. Every step is dry run in order. Returns a signLink.",
             "inputSchema": { "type": "object", "properties": {
@@ -485,5 +572,43 @@ mod tests {
         assert!(super::token_match("ETH", None, "WETH") && super::token_match("WETH", None, "eth"));
         assert!(super::token_match("WHYPE", None, "HYPE") && !super::token_match("kHYPE", None, "HYPE"));
         assert!(!super::token_match("wstETH", None, "WETH"));
+    }
+
+    /// loan_health against the one plain call it used to be, for wallets that borrowed lately.
+    /// cargo test loan_health_live -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "asks public nodes"]
+    async fn loan_health_live() {
+        use super::*;
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::refresh(&http).await;
+        crate::rpcpool::rank(&http).await;
+        for chain in [8453i64, 1, 42161] {
+            let top = crate::loans::tests::top(&http, chain).await;
+            let (mut same, mut all, mut new_ms, mut old_ms) = (0, 0, vec![], vec![]);
+            let ws = crate::loans::tests::real(&http, chain, top).await;
+            for (i, w) in ws.iter().enumerate() {
+                let t = Instant::now();
+                let r = live(w, Some(chain.to_string()), &http).await.map_err(|e| e.0).unwrap();
+                new_ms.push(t.elapsed().as_millis());
+                let t = Instant::now();
+                let d = read(&http, chain, &aave_pool(chain).await.ok().unwrap(), "function getUserAccountData(address) returns (uint256,uint256,uint256,uint256,uint256,uint256)", vec![addr(w).ok().unwrap()]).await.ok().unwrap();
+                old_ms.push(t.elapsed().as_millis());
+                let (c, debt) = (u128_of(d.first()) as f64 / 1e8, u128_of(d.get(1)) as f64 / 1e8);
+                all += 1;
+                // Not at one block: interest and prices move a little between the two.
+                let near = |k: &str, x: f64| (r[k].as_f64().unwrap_or(0.0) - x).abs() <= 0.02 + x * 0.003;
+                if near("collateralUsd", c) && near("debtUsd", debt) { same += 1 } else { println!("{chain} {w}: {c} {debt} against {r}") }
+                if i == 0 || r["notRead"].is_array() {
+                    println!("{r}");
+                }
+            }
+            new_ms.sort();
+            old_ms.sort();
+            println!("{chain}: same {same} of {all}; now {} ms, the one call alone {} ms (middle)", new_ms[new_ms.len() / 2], old_ms[old_ms.len() / 2]);
+            let t = Instant::now();
+            let r = live(&ws[0], None, &http).await.map_err(|e| e.0).unwrap();
+            println!("everywhere {:?}: {} positions, not read {}", t.elapsed(), r["positions"].as_array().unwrap().len(), r["notRead"]);
+        }
     }
 }

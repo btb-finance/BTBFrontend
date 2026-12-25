@@ -382,9 +382,9 @@ fn treemap(tiles: Vec<Tile>, height: f64) -> String {
     let mut s = format!(r#"<div class="relative w-full overflow-hidden rounded-card" style="aspect-ratio:{w} / {height}">"#);
     for (rc, t) in rects.iter().zip(items.iter()) {
         let big = rc.w > 80.0 && rc.h > 46.0;
-        let inner = if big { format!(r#"<div class="truncate text-[12.5px] font-semibold text-ink">{}</div><div class="tnum truncate text-[12px] text-ink2">{}</div>"#, esc(&t.label), esc(&t.sub)) } else { String::new() };
+        let inner = if big { format!(r#"<div class="{} text-[12.5px] font-semibold text-ink">{}</div><div class="m tnum text-[12px] text-ink2">{}</div>"#, match t.label.len() { 0..=4 => "s4", 5..=6 => "s6", _ => "s9" }, esc(&t.label), esc(&t.sub)) } else { String::new() };
         s.push_str(&format!(
-            r#"<a href="{}" title="{}" class="absolute overflow-hidden border border-bg p-2 transition-[filter] hover:brightness-125" style="left:{:.3}%;top:{:.3}%;width:{:.3}%;height:{:.3}%;background:{}">{inner}</a>"#,
+            r#"<a href="{}" title="{}" class="lx-tile absolute overflow-hidden border border-bg p-2 transition-[filter] hover:brightness-125" style="left:{:.3}%;top:{:.3}%;width:{:.3}%;height:{:.3}%;background:{}">{inner}</a>"#,
             esc(&t.href),
             esc(&t.title),
             rc.x / w * 100.0,
@@ -817,7 +817,7 @@ fn dividend_story(example: Option<&Value>, just_ex: &[Value], open_count: f64, r
     }
     // Two columns only when there is a second card; a lone notice spans the row.
     s.push_str(if just_ex.is_empty() { r#"<section class="grid grid-cols-1 gap-4">"# } else { r#"<section class="grid grid-cols-1 gap-4 lg:grid-cols-2">"# });
-    s.push_str(r#"<div class="flex flex-col gap-2 rounded-card border border-[#f3d9b1] bg-[#fff4e6] p-5 text-[#6b3a00]">"#);
+    s.push_str(r#"<div class="flex flex-col gap-2 rounded-card border border-warn/30 bg-warn/10 p-5 text-ink">"#);
     s.push_str(&format!(
         r#"<strong class="text-[14px] font-extrabold">{}</strong><p class="text-[13px] leading-relaxed">{}</p><p class="text-[12.5px]">Tip: the company's own PSX filings still arrive. Look for "book closure" or "dividend" on its page.</p></div>"#,
         if open_count > 0.0 { format!("{open_count:.0} announced payout{} still open to buyers.", if open_count == 1.0 { "" } else { "s" }) } else { "Coming up: we can't see them right now.".into() },
@@ -1297,7 +1297,7 @@ pub async fn compare(Query(q): Q) -> Response {
     let mut b = String::from(r#"<div class="enter mx-auto flex max-w-[1400px] flex-col gap-3 px-2 py-3 sm:gap-5 sm:px-6 sm:py-6"><h1 class="lx-title">Compare<span>PSX companies side by side</span></h1>"#);
     // picker
     let full = symbols.len() >= COMPARE_MAX;
-    b.push_str(r#"<section class="overflow-hidden rounded-xl bg-panel"><div class="flex flex-col gap-3 px-4 pb-4 pt-1 sm:px-[18px] sm:py-4">"#);
+    b.push_str(r#"<section class="overflow-hidden rounded-xl bg-panel"><div class="flex flex-col gap-3 px-4 py-4 sm:px-[18px]">"#);
     if !symbols.is_empty() {
         b.push_str(r#"<div class="flex flex-wrap gap-2">"#);
         for s in &symbols {

@@ -3,7 +3,7 @@
 //! Every number comes from `build_sell_many` (prices first, then the transaction) and `sell_many_status`; the person
 //! signs in their own wallet (`window.btbRun`), a Safe on the sign page.
 
-use super::portfolio_page::{dollars, num, token_ico};
+use super::portfolio_page::{dollars, live, live_key, live_parts, num, token_ico};
 use super::*;
 
 const MAX: usize = 20;
@@ -61,7 +61,7 @@ fn rows(o: &Value) -> String {
                 token_ico(id, s(t, "chain"), s(t, "address"), sym, true),
                 esc(sym),
                 esc(&super::portfolio_page::sig(t["amount"].as_f64().or_else(|| s(t, "amount").parse().ok()).unwrap_or(0.0))),
-                dollars(num(&t["usd"])),
+                live(&live_key("t", &id.to_string(), s(t, "address")), &dollars(num(&t["usd"]))),
             )
         })
         .collect();
@@ -85,11 +85,18 @@ pub async fn page() -> Response {
     ok(pg.render(&body), "no-store")
 }
 
-/// `/sell/list`: the wallet's tokens. 202 while the wallet is still being read.
+/// `/sell/list`: the wallet's tokens. 202 while the wallet is still being read. With `live=1` only what each is worth now,
+/// for a page that has the list.
 pub async fn list(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let Some(w) = wallet(&h) else {
         return super::swap_page::fragment(format!(r#"<div class="pad" data-err>{}</div>"#, super::swap_page::connect_button("Connect wallet")));
     };
+    if !q(&qm, "live").is_empty() {
+        return match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
+            crate::walletcache::Peek::Ready(o) => reply(StatusCode::OK, live_parts(&rows(&o))),
+            _ => reply(StatusCode::OK, json!({})),
+        };
+    }
     crate::walletcache::look_first(&app, &w).await;
     match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
         // A read still going may miss a network: the page asks again for a few seconds before it settles for this one.
@@ -192,7 +199,7 @@ go.addEventListener('click',async function(){if(busy)return;if(!plan){price(true
   await window.btbRun(P,{go:function(t){go.textContent=t},say:say});try{window.parent.__drDirty=1}catch(_){}fetch('/swap/done',{credentials:'same-origin'});
   go.textContent='Signed';if(ids){say('Your orders are on. Each token sells on its own now.','ok');watch(ids,l.length)}else say('Done.','ok')}
  catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Anything you already confirmed still counts.':((e&&(e.shortMessage||e.message))||'Stopped'),'err');busy=false;lock(false);go.textContent=label;go.disabled=false}});
-(function load(n){fetch('/sell/list?n='+n,{credentials:'same-origin',cache:'no-store'}).then(function(x){if(x.status===202){if(n<60)setTimeout(function(){load(n+1)},1000);else throw 0;return null}if(!x.ok)throw 0;return x.text()}).then(function(h){if(h==null)return;r.innerHTML=h;var b=r.querySelector('[data-net].on');if(!b){go.hidden=true;return}net=b.dataset.net;paint()}).catch(function(){r.innerHTML='<div class="pad muted">Could not read this wallet. Reload to try again.</div>'})})(0)})();
+(function load(n){fetch('/sell/list?n='+n,{credentials:'same-origin',cache:'no-store'}).then(function(x){if(x.status===202){if(n<60)setTimeout(function(){load(n+1)},1000);else throw 0;return null}if(!x.ok)throw 0;return x.text()}).then(function(h){if(h==null)return;r.innerHTML=h;var b=r.querySelector('[data-net].on');if(!b){go.hidden=true;return}net=b.dataset.net;paint();window.btbLive(r,function(){return busy?'':'/sell/list?live=1'},function(d){window.btbPut(r,d)})}).catch(function(){r.innerHTML='<div class="pad muted">Could not read this wallet. Reload to try again.</div>'})})(0)})();
 "##;
 
 #[cfg(test)]

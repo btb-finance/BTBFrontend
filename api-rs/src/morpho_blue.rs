@@ -21,6 +21,11 @@ const BLUE: &[(i64, &str)] = &[
     (4663, "0x9D53d5E3bd5E8d4Cbfa6DB1ca238AEA02E651010"), (5042, "0x34CD04070dD72b14E241112F6d83812Df5Af7fCD"), (196, "0xeb00C490E888286357dC5B0a35D37D9260D11Ab5"),
 ];
 
+/// The Morpho Blue contract of a chain.
+pub fn blue(chain: i64) -> Option<&'static str> {
+    BLUE.iter().find(|b| b.0 == chain).map(|b| b.1)
+}
+
 /// What Morpho lists, as (chain, address or market id).
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Lists {
@@ -183,6 +188,40 @@ async fn vault_markets(http: &reqwest::Client, vaults: Vec<(i64, String)>) -> Ve
     }))
     .await;
     read.into_iter().flatten().collect()
+}
+
+/// The market ids of one chain a wallet's loans are looked for in: those Morpho lists and those the listed vaults lend
+/// into. Kept an hour per chain (one short list for each chain in BLUE). Never waits long: with no list yet it answers
+/// what it has.
+pub async fn ids(http: &reqwest::Client, chain: i64) -> Vec<String> {
+    type Kept = HashMap<i64, (std::time::Instant, Vec<String>)>;
+    static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
+    if blue(chain).is_none() {
+        return vec![];
+    }
+    if let Some((_, v)) = KEPT.lock().unwrap().get(&chain).filter(|x| x.0.elapsed() < Duration::from_hours(1)) {
+        return v.clone();
+    }
+    // An older list is good enough here: `markets` asks for a new one every day.
+    let had = LISTS.lock().unwrap().clone();
+    let l = if had.markets.is_empty() {
+        // Asked on its own, so a slow answer is still kept for the next one who asks.
+        let http = http.clone();
+        tokio::time::timeout(Duration::from_secs(8), tokio::spawn(async move { lists(&http).await })).await.ok().and_then(Result::ok).unwrap_or(had)
+    } else {
+        had
+    };
+    let here = |v: Vec<(i64, String)>| v.into_iter().filter(|x| x.0 == chain).collect::<Vec<_>>();
+    let listed = here(l.markets);
+    let used = vault_markets(http, here(l.vaults)).await;
+    let whole = !listed.is_empty() && !used.is_empty();
+    let mut out: Vec<String> = listed.into_iter().chain(used).map(|x| x.1).collect::<HashSet<_>>().into_iter().collect();
+    out.sort();
+    // Half a list is used once and asked again next time.
+    if whole {
+        KEPT.lock().unwrap().insert(chain, (std::time::Instant::now(), out.clone()));
+    }
+    out
 }
 
 pub async fn markets(http: &reqwest::Client) -> Option<Vec<Value>> {

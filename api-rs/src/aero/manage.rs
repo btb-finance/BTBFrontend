@@ -387,21 +387,24 @@ pub async fn positions(a: &Map<String, Value>, http: &reqwest::Client) -> Result
         .iter()
         .map(|h| {
             let free = whole(h.idle + h.on_base);
-            let mut day = [0.0, 0.0];
+            let (mut day, mut last) = ([0.0, 0.0], [0.0, 0.0]);
             let mut votes: Vec<Value> = h
                 .places
                 .iter()
                 .map(|p| {
                     let g = gauges.get(&(chain_name(p.chain).to_string(), p.gauge.clone()));
                     let mine = whole(p.raw) * h.weight();
-                    let earns = g.map(|g| earn(pays(g), (g["weight"].as_f64().unwrap_or(0.0) - mine).max(0.0), mine));
+                    let at = |pay: fn(&Value) -> f64| g.map(|g| earn(pay(g), (g["weight"].as_f64().unwrap_or(0.0) - mine).max(0.0), mine));
+                    let (earns, lasts) = (at(pays), at(lasting));
+                    last[0] += lasts.unwrap_or(0.0);
                     day[0] += earns.unwrap_or(0.0);
                     if p.chain == BASE {
                         day[1] += earns.unwrap_or(0.0);
+                        last[1] += lasts.unwrap_or(0.0);
                     }
                     json!({
                         "chain": chain_name(p.chain), "gauge": p.gauge, "pool": g.map(|g| g["pool"].clone()), "pair": g.map(|g| pair(g)), "kind": g.map(|g| g["kind"].clone()),
-                        "saero": r2(whole(p.raw)), "pct": if p.chain == BASE && free > 0.0 { json!((whole(p.raw) / free * 1000.0).round() / 10.0) } else { Value::Null }, "usdPerDay": earns.map(r2), "movable": p.chain == BASE,
+                        "saero": r2(whole(p.raw)), "pct": if p.chain == BASE && free > 0.0 { json!((whole(p.raw) / free * 1000.0).round() / 10.0) } else { Value::Null }, "usdPerDay": earns.map(r2), "lastingUsdPerDay": lasts.map(r2), "movable": p.chain == BASE,
                     })
                 })
                 .collect();
@@ -411,7 +414,7 @@ pub async fn positions(a: &Map<String, Value>, http: &reqwest::Client) -> Result
                 "lockEnds": if h.permanent { Value::Null } else { json!(chrono::DateTime::from_timestamp(h.end, 0).map(|d| d.format("%Y-%m-%d").to_string())) },
                 "expired": !h.permanent && h.end <= now, "idle": r2(whole(h.idle)), "onBase": r2(whole(h.on_base)),
                 "canMoveInSeconds": (h.free_at - now).max(0), "operator": h.operator, "votes": votes,
-                "usdPerDay": r2(day[0]), "usdPerDayOnBase": r2(day[1]),
+                "usdPerDay": r2(day[0]), "usdPerDayOnBase": r2(day[1]), "lastingUsdPerDay": r2(last[0]), "lastingUsdPerDayOnBase": r2(last[1]),
             })
         })
         .collect();
@@ -435,7 +438,7 @@ pub async fn positions(a: &Map<String, Value>, http: &reqwest::Client) -> Result
     r["best"] = best;
     r["rewards"] = claim;
     r["dataAsOf"] = data["checkedAt"].clone();
-    r["notes"] = json!(["Votes on Base can be changed here with build_aero_allocate, once per wait (about two days). Votes on other chains stay where they are.", "Earnings per day use the last 96 hours of fees plus incentives streaming now. Not financial advice."]);
+    r["notes"] = json!(["Votes on Base can be changed here with build_aero_allocate, once per wait (about two days). Votes on other chains stay where they are.", "usdPerDay uses the last 96 hours of fees plus incentives streaming now; lastingUsdPerDay the lower of that and the average of the last week. best is chosen by what lasts. Not financial advice."]);
     Ok(r)
 }
 

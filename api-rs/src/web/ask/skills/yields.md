@@ -1,11 +1,13 @@
 about: compare what a token can earn: lending, vaults, staking, fixed rates, rewards
 when: yield, yields, apy, earn, interest, staking, stake, lst, pendle, fixed rate, fixed yield, merkl, rewards, incentive, vault, vaults, supply rate, lend, lending, aave, morpho, compound, best place for my, idle, last year, history of rates
-use: yield.compare yield.staking yield.pendle yield.merkl lend.rates
+use: yield.compare yield.vaults yield.staking yield.pendle yield.merkl lend.rates
 ---
 1. "Where do I earn most on X": yield compare with that token. For low risk add stableOnly true and minTvlUsd 10000000.
 2. Two protocols against each other: yield compare with the token and one protocol, once for each protocol, both calls together. lend rates also shows what borrowing costs.
 3. Staking ETH, SOL or HYPE: yield staking. A rate locked until a date: yield pendle. Sponsored rewards: yield merkl.
+Vaults of any project, or only those that give the money back at once: yield vaults. It leaves out vaults of unknown makers; never recommend one that says unverified.
 CALL yield {"action":"compare","args":{"token":"USDC","minTvlUsd":10000000,"limit":6}}
+CALL yield {"action":"vaults","args":{"chain":"base","token":"USDC","instantOnly":true,"limit":6}}
 CALL yield {"action":"compare","args":{"token":"USDC","protocol":"aave","minTvlUsd":10000000,"limit":5}}
 CALL yield {"action":"compare","args":{"token":"USDC","protocol":"morpho","minTvlUsd":10000000,"limit":5}}
 CALL lend {"action":"rates","args":{"token":"USDC","chain":"base","limit":5}}

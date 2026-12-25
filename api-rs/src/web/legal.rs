@@ -131,7 +131,7 @@ const TERMS: Doc = Doc {
     eyebrow: "Terms",
     title: "Terms of use",
     lead: "Plain rules for using BTB Finance. By connecting a wallet or using any part of btb.finance, you agree to them. Please read the Risks page too.",
-    updated: "22 December 2026",
+    updated: "25 December 2026",
     sections: &[
         ("1. What BTB is", &[B::P("BTB Finance (\"BTB\", \"we\") is software at btb.finance that helps liquidity providers find pools, measure results and manage positions on decentralised exchanges (DEXes). BTB is not a bank, broker, exchange, custodian or financial adviser. Trades and liquidity go to third party DEXes and blockchains that BTB does not control.")]),
         ("2. Who may use it", &[B::L(&[
@@ -166,14 +166,29 @@ const TERMS: Doc = Doc {
             B::P("We give at least <strong>60 days notice</strong> before we lower a free limit, start charging for a free endpoint, raise a price, remove an endpoint, or change a response in a way that breaks existing apps. Notices are listed under <a href=\"/developers#changes\">API changes</a>."),
             B::P("We may act sooner to stop abuse, fix a security problem, follow the law, or when a data source we depend on stops working. We then list the change as soon as we can."),
         ]),
-        ("9. What you must not do", &[B::L(&[
+        ("9. Using and reselling our data", &[
+            B::P("What you get from our API or MCP server is yours to use. We put no limits on what you do with it:"),
+            B::L(&[
+                "You may resell it, on its own or inside your own product, at any price.",
+                "You may store it on your own servers for as long as you like.",
+                "You may change it, combine it with other data and publish it. You do not have to name BTB.",
+            ]),
+            B::P("We only ask that you get it the fair way:"),
+            B::L(&[
+                "Take data through the <a href=\"/developers\">API or MCP server</a>. Do not copy it from our website with bots or scripts, and do not use the website's own internal requests in place of the API. Search engines and AI assistants may read our public pages to answer people and link to them.",
+                "Do not get around limits or payment, for example with several accounts, keys, wallets or IP addresses. If you need more, pay per call or write to us.",
+            ]),
+            B::P("We may slow down, block or close access that breaks these rules."),
+        ]),
+        ("10. What you must not do", &[B::L(&[
             "Break the law, or use BTB for money laundering or to avoid sanctions.",
             "Attack, overload, or try to exploit the app, its contracts or other users.",
             "Use bots, scripts or many wallets to collect points or rewards.",
+            "Scrape the website for data, or use several accounts to get around limits (see section 9).",
             "Pretend to be BTB or its team.",
         ])]),
-        ("10. No guarantees", &[B::P("BTB is provided \"as is\" and \"as available\", without warranties of any kind. To the fullest extent the law allows, BTB and the people behind it are not liable for any loss, including lost tokens, lost profit, or losses caused by smart contracts, DEXes, blockchains, automation, data errors or outages. Where liability cannot be excluded, it is limited to the BTB you paid for services in the last three months.")]),
-        ("11. Changes and contact", &[B::P("We may update these terms. The date at the top shows the latest version, and using BTB after a change means you accept it. Questions: {MAIL}. Read the <a href=\"/risk\">Risks</a> and <a href=\"/privacy\">Privacy</a> pages as well.")]),
+        ("11. No guarantees", &[B::P("BTB is provided \"as is\" and \"as available\", without warranties of any kind. To the fullest extent the law allows, BTB and the people behind it are not liable for any loss, including lost tokens, lost profit, or losses caused by smart contracts, DEXes, blockchains, automation, data errors or outages. Where liability cannot be excluded, it is limited to the BTB you paid for services in the last three months.")]),
+        ("12. Changes and contact", &[B::P("We may update these terms. The date at the top shows the latest version, and using BTB after a change means you accept it. Questions: {MAIL}. Read the <a href=\"/risk\">Risks</a> and <a href=\"/privacy\">Privacy</a> pages as well.")]),
     ],
 };
 
@@ -359,6 +374,8 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/smart-lps", "hourly", "0.8"),
     ("/rwa", "daily", "0.75"),
     ("/scan", "weekly", "0.7"),
+    ("/where", "hourly", "0.9"),
+    ("/aero-staking", "hourly", "0.8"),
     ("/allocate", "daily", "0.7"),
     ("/btb-pairs", "daily", "0.7"),
     ("/ask", "weekly", "0.8"),
@@ -419,7 +436,7 @@ mod tests {
 
     #[test]
     fn pages_and_files() {
-        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "11. Changes and contact")] {
+        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "9. Using and reselling our data"), (&TERMS, "12. Changes and contact")] {
             let h = render(d);
             assert!(h.contains(want) && h.contains("mailto:hello@btb.finance") && !h.contains("{MAIL}") && !h.to_lowercase().contains("opos") && !h.contains("Convex"));
         }

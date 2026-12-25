@@ -1,4 +1,4 @@
-//! Transactions built for a wallet to sign: swaps (KyberSwap), Aave V3 lend and withdraw, Morpho vault deposit and
+//! Transactions built for a wallet to sign: swaps (KyberSwap), Aave V3 lend and withdraw, vault deposit and
 //! withdraw, and cross-chain swaps (LI.FI). Ports of src/lib/mcp/build.ts, aave.ts, vaults.ts and bridge.ts: same
 //! steps, labels, dry runs and sign links. Nothing here signs or sends.
 
@@ -604,7 +604,7 @@ pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
 
-// ---- Morpho vaults (ERC-4626) ----
+// ---- standard vaults (ERC-4626): Morpho's, and those of any other maker (src/vaults.rs) ----
 
 async fn morpho_vault(http: &reqwest::Client, chain: i64, vault: &str) -> Option<(String, String)> {
     for version in ["v2", "v1"] {
@@ -628,9 +628,10 @@ async fn morpho_vault(http: &reqwest::Client, chain: i64, vault: &str) -> Option
         .ok()
         .and_then(|h| swap::decode_string(&h))
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "Morpho vault".to_string());
-    // Morpho V2 vaults expose MORPHO_V2 / adapters, or return maxDeposit=0; treat fallback as v2 so deposit isn't falsely blocked by maxDeposit==0.
-    Some((name, "v2".to_string()))
+        .unwrap_or_else(|| "Vault".to_string());
+    // Not from Morpho's list: another project's vault, or Morpho did not answer. maxDeposit is not believed for these
+    // (Morpho V2 always says 0), the dry run decides.
+    Some((name, "standard".to_string()))
 }
 
 struct Vault {
@@ -641,29 +642,63 @@ struct Vault {
     dec: u32,
     share_dec: u32,
     name: String,
+    /// "v1" or "v2" for Morpho's own, "standard" for every other.
     version: String,
+    /// Who made it, when BTB knows.
+    maker: Option<String>,
 }
-async fn open_vault(a: &Map<String, Value>, http: &reqwest::Client) -> Result<(Vault, String), ToolError> {
+impl Vault {
+    fn unverified(&self) -> Option<String> {
+        self.maker.is_none().then(|| format!("Unverified vault. {}", crate::vaults::UNVERIFIED))
+    }
+    fn morpho(&self) -> Option<&str> {
+        (self.version != "standard").then_some(self.version.as_str())
+    }
+}
+async fn open_vault(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<(Vault, String), ToolError> {
+    let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let vault = opt_str(a, "vault")?.ok_or_else(|| bad("vault is required"))?;
     let wallet = wallet_arg(a)?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
     if !is_addr(&vault) {
-        return Err(ToolError("vault must be the vault address (compare_yield gives it).".into()));
+        return Err(ToolError("vault must be the vault address (compare_yield or find_vaults gives it).".into()));
     }
     let vault = vault.to_lowercase();
-    let (name, version) = morpho_vault(http, chain, &vault).await.ok_or_else(|| ToolError("This is not a vault Morpho knows on this chain. Use compare_yield for vault addresses, or build_tx for other contracts.".into()))?;
-    let (asset, share_dec) = futures::join!(read_addr(http, chain, &vault, "0x38d52e0f"), decimals(http, chain, &vault));
+    let (name, version) = morpho_vault(http, chain, &vault).await.ok_or_else(|| ToolError("This is not a standard vault (ERC-4626) on this chain. Use compare_yield or find_vaults for vault addresses, or build_tx for other contracts.".into()))?;
+    let maker = async { if version == "standard" { crate::vaults::maker(ctx, chain, &vault).await } else { Some("Morpho".to_string()) } };
+    let (asset, share_dec, maker) = futures::join!(read_addr(http, chain, &vault, "0x38d52e0f"), decimals(http, chain, &vault), maker);
     let asset = asset?;
     let (sym, dec) = futures::join!(symbol(http, chain, &asset), decimals(http, chain, &asset));
     let sym = if sym == "?" { "tokens".to_string() } else { sym };
-    Ok((Vault { chain, vault, asset, sym, dec: dec?, share_dec: share_dec?, name, version }, wallet))
+    Ok((Vault { chain, vault, asset, sym, dec: dec?, share_dec: share_dec?, name, version, maker }, wallet))
+}
+
+/// Why BTB does not build a deposit into a vault nobody is known for: only one that took a pretended deposit and gave
+/// money back passes.
+fn refuse_unverified(t: crate::vaults::Tried) -> Option<&'static str> {
+    use crate::vaults::Tried;
+    match t {
+        Tried::Back(b) if b > 0.0 => None,
+        Tried::Back(_) => Some("a pretended deposit went in but nothing came back out"),
+        Tried::Refused => Some("it refused a pretended deposit"),
+        Tried::Open => Some("a deposit and withdrawal could not be tried on a node now"),
+    }
+}
+
+/// Said whenever more than 1% would be gone, or out of reach, right after the deposit.
+fn loss_warning(t: crate::vaults::Tried) -> Option<String> {
+    match t {
+        crate::vaults::Tried::Back(b) if b <= 0.0 => Some("Nothing came back when a withdrawal right after the deposit was tried: this vault makes you wait, or has nothing free now. Read its withdrawal rules first.".into()),
+        crate::vaults::Tried::Back(b) if b < 0.99 => Some(format!("You would lose {:.1}% at once: a withdrawal right after the deposit gives back only {:.1}% of the money.", (1.0 - b) * 100.0, b * 100.0)),
+        _ => None,
+    }
 }
 
 pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
-    let (v, wallet) = open_vault(a, http).await?;
+    let (v, wallet) = open_vault(a, ctx).await?;
     let (bal, allow, max_dep) = futures::join!(
         balance_of(http, v.chain, &v.asset, &wallet),
         allowance(http, v.chain, &v.asset, &wallet, &v.vault),
@@ -690,7 +725,12 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     if v.version == "v1" && max_dep.as_ref().ok() == Some(&0) {
         return Err(ToolError(format!("{} is not taking deposits from this wallet right now (it may be full or gated).", v.name)));
     }
-    let shares = read_u(http, v.chain, &v.vault, format!("0xef8b30f7{}", pad_u(amount))).await?;
+    // In and out again, pretended: whether the money would come back, before anyone puts it in.
+    let (shares, tried) = futures::join!(read_u(http, v.chain, &v.vault, format!("0xef8b30f7{}", pad_u(amount))), crate::vaults::try_now(http, v.chain, &v.vault, &v.asset, amount, Duration::from_secs(if v.maker.is_some() { 4 } else { 12 })));
+    let shares = shares?;
+    if v.maker.is_none() && let Some(why) = refuse_unverified(tried) {
+        return Err(ToolError(format!("{} is an unverified vault and {why}, so BTB builds no deposit into it. {}", v.name, crate::vaults::UNVERIFIED)));
+    }
     let human = units(amount, v.dec);
     let mut calls = Vec::new();
     if pay_coin {
@@ -710,11 +750,12 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     // What the vault pays on top (Merkl campaigns), so the person knows what they sign up for.
     let incentives: Vec<Value> = crate::merkl::for_address(http, v.chain, &v.vault).await.iter().map(|o| json!({ "rewardAprPct": num(js_round(o.apr * 100.0) / 100.0), "rewards": o.rewards, "what": o.name, "onlySomeUsers": o.restricted })).collect();
     let r = json!({
-        "chainId": v.chain, "wallet": wallet, "vault": v.vault, "vaultName": v.name, "morphoVersion": v.version, "token": { "address": v.asset, "symbol": v.sym },
+        "chainId": v.chain, "wallet": wallet, "vault": v.vault, "vaultName": v.name, "morphoVersion": v.morpho(), "madeBy": v.maker, "unverified": v.maker.is_none(),
+        "moneyBackNowPct": if let crate::vaults::Tried::Back(b) = tried { round2(b * 100.0) } else { Value::Null }, "token": { "address": v.asset, "symbol": v.sym },
         "deposit": human, "sharesAbout": units(shares, v.share_dec),
         "rewardsOnTop": incentives,
         "simulation": sim, "transactions": tx_out(&calls, v.chain, &wallet),
-        "warnings": if bal < amount { json!([format!("Not enough {pay_sym}: the wallet can spend {}.", units(bal, v.dec))]) } else { json!([]) },
+        "warnings": v.unverified().into_iter().chain((bal < amount).then(|| format!("Not enough {pay_sym}: the wallet can spend {}.", units(bal, v.dec)))).chain(loss_warning(tried)).chain(crate::vaults::doubted(v.chain, &v.vault).map(|d| format!("Do not rely on this vault's numbers: {d}."))).collect::<Vec<_>>(),
         "notes": ["The shares grow in value as the vault earns; withdraw any time with build_vault_withdraw (subject to the vault having liquidity).", "Vaults carry smart-contract and curator risk. Not financial advice."],
     });
     let title = format!("Deposit {human} {} into {}", v.sym, v.name);
@@ -725,13 +766,16 @@ pub async fn build_vault_deposit(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
 pub async fn build_vault_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
-    let (v, wallet) = open_vault(a, http).await?;
+    let (v, wallet) = open_vault(a, ctx).await?;
     let (shares, max_w) = futures::join!(balance_of(http, v.chain, &v.vault, &wallet), read_u(http, v.chain, &v.vault, format!("0xce96cb77{}", pad_addr(&wallet))));
     let shares = shares?;
     if shares == 0 {
         return Err(ToolError(format!("This wallet has nothing in {}.", v.name)));
     }
-    let value = read_u(http, v.chain, &v.vault, format!("0x07a2d13a{}", pad_u(shares))).await?;
+    let (value, get) = futures::join!(read_u(http, v.chain, &v.vault, format!("0x07a2d13a{}", pad_u(shares))), read_u(http, v.chain, &v.vault, format!("0x4cdad506{}", pad_u(shares))));
+    let value = value?;
+    // What the vault says it pays out for all shares against what they are worth: a fee for leaving shows here.
+    let fee = get.ok().filter(|g| *g > 0 && value > 0).map(|g| 1.0 - g as f64 / value as f64).filter(|f| *f > 0.01);
     let all = amount_in == "max";
     let amount = if all { value } else { parse_units(&amount_in, v.dec)? };
     let human = units(amount, v.dec);
@@ -745,11 +789,13 @@ pub async fn build_vault_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resu
     // Morpho V2 vaults always report maxWithdraw 0 (liquidity is checked inside withdraw): the dry run decides there.
     let withdrawable = if v.version == "v1" { max_w.ok() } else { None };
     let r = json!({
-        "chainId": v.chain, "wallet": wallet, "vault": v.vault, "vaultName": v.name, "token": { "address": v.asset, "symbol": v.sym },
+        "chainId": v.chain, "wallet": wallet, "vault": v.vault, "vaultName": v.name, "madeBy": v.maker, "unverified": v.maker.is_none(), "token": { "address": v.asset, "symbol": v.sym },
         "withdraw": human,
         "position": { "worthNow": units(value, v.dec), "withdrawableNow": withdrawable.map(|w| json!(units(w, v.dec))).unwrap_or(json!("see the dry run")) },
         "simulation": sim, "transactions": tx_out(&calls, v.chain, &wallet),
-        "warnings": match withdrawable { Some(w) if amount > w => json!([format!("Only {} {} can be withdrawn right now (the rest is lent out). Withdraw less, or wait.", units(w, v.dec), v.sym)]), _ => json!([]) },
+        "warnings": withdrawable.filter(|w| amount > *w).map(|w| format!("Only {} {} can be withdrawn right now (the rest is lent out). Withdraw less, or wait.", units(w, v.dec), v.sym)).into_iter()
+            .chain(fee.map(|f| format!("Leaving costs {:.1}%: the vault pays out less than the shares are worth.", f * 100.0)))
+            .chain(v.unverified()).collect::<Vec<_>>(),
     });
     let title = format!("Withdraw {human} {} from {}", v.sym, v.name);
     let sims = vec![Some(r["simulation"].clone())];
@@ -1188,16 +1234,16 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, or \"max\" for all of it." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_vault_deposit", "title": "Deposit into a vault (ready to sign)",
-            "description": "Deposit into a Morpho vault (V1 or V2, any ERC-4626 vault Morpho knows): the exact approval only if needed, then the deposit, as ONE signLink, with the shares you get and a dry run. Fast: no contract lookup. Get the vault address from compare_yield.",
+            "description": "Deposit into a vault: Morpho (V1 or V2) or any other standard vault (ERC-4626). The exact approval only if needed, then the deposit, as ONE signLink, with the shares you get and a dry run. Before that a deposit and a withdrawal are pretended: a loss of more than 1% or money that cannot come back at once is said in the warnings. A vault whose maker BTB does not know carries a plain warning, show it first; one that fails the test is not built. Get the vault address from compare_yield or find_vaults.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string", "description": "Chain name or id." }, "vault": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The vault address, from compare_yield." },
+                "chain": { "type": "string", "description": "Chain name or id." }, "vault": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The vault address, from compare_yield or find_vaults." },
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the vault's token, or \"max\" for the whole balance." },
                 "payWith": { "type": "string", "description": "ETH (or the chain's own coin) pays into a WETH vault from the coin itself, wrapped 1:1 in a first step. Default: the vault's token." }
             }, "required": ["chain", "vault", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_vault_withdraw", "title": "Withdraw from a vault (ready to sign)",
-            "description": "Take tokens back from a Morpho vault (V1 or V2): an amount, or \"max\" to redeem every share including interest, as a signLink, with what the position is worth, what can be withdrawn right now and a dry run.",
+            "description": "Take tokens back from a vault, Morpho (V1 or V2) or any other standard vault (ERC-4626): an amount, or \"max\" to redeem every share including interest, as a signLink, with what the position is worth, what can be withdrawn right now and a dry run.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string", "description": "Chain name or id." }, "vault": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The vault address, from compare_yield." },
+                "chain": { "type": "string", "description": "Chain name or id." }, "vault": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The vault address, from compare_yield or find_vaults." },
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the token, or \"max\" for everything." }
             }, "required": ["chain", "vault", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_bridge", "title": "Swap across chains (ready to sign)",
@@ -2033,6 +2079,16 @@ async fn build_add_v4(a: &Map<String, Value>, listed_pair: &str, chain_name: &st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unknown_vault_must_give_money_back() {
+        use crate::vaults::Tried::*;
+        assert!(refuse_unverified(Back(0.995)).is_none() && refuse_unverified(Back(0.5)).is_none());
+        assert!([Back(0.0), Refused, Open].into_iter().all(|t| refuse_unverified(t).is_some()));
+        assert!(loss_warning(Back(1.0)).is_none() && loss_warning(Back(0.995)).is_none() && loss_warning(Open).is_none());
+        assert!(loss_warning(Back(0.95)).unwrap().starts_with("You would lose 5.0% at once"));
+        assert!(loss_warning(Back(0.0)).unwrap().starts_with("Nothing came back"));
+    }
 
     #[test]
     fn one_tick_and_one_side() {

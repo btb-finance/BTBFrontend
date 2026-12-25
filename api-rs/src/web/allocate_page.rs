@@ -9,7 +9,7 @@ use super::portfolio_page::{dollars, sig};
 
 const CHAINS: [(&str, &str); 8] = [("", "All chains"), ("base", "Base"), ("ethereum", "Ethereum"), ("optimism", "Optimism"), ("arbitrum", "Arbitrum"), ("ink", "Ink"), ("robinhood", "Robinhood"), ("arc", "Arc")];
 
-const SORTS: [(&str, &str); 3] = [("apr", "You earn"), ("pays", "Pool pays"), ("saero", "sAERO there")];
+const SORTS: [(&str, &str); 4] = [("apr", "You earn"), ("now", "APR now"), ("pays", "Pool pays"), ("saero", "sAERO there")];
 const MINS: [(&str, &str); 4] = [("100000", "100K+ sAERO"), ("1000000", "1M+ sAERO"), ("10000", "10K+ sAERO"), ("0", "Any size")];
 const PER_PAGE: usize = 50;
 
@@ -64,13 +64,13 @@ fn row(r: &Value) -> String {
     // Votes can be put on Base pools from here; the button shows only next to an open editor.
     let add = if s(r, "chain") == "base" { format!(r#"<button type="button" class="btn" data-add="{}">Vote here</button>"#, esc(s(r, "gauge"))) } else { String::new() };
     format!(
-        r#"<tr><td>{}</td><td class="n up">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n hide">{}</td><td>{steady}</td><td class="acts">{add}</td></tr>"#,
-        pool_cell(r, ""), pc(num(&r["aprPct"])), per_day(num(&r["yoursUsdPerDay"])), per_day(num(&r["poolPaysUsdPerDay"])), amount(&num(&r["saeroAllocatedNow"]).to_string())
+        r#"<tr><td>{}</td><td class="n up">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n hide">{}</td><td class="n hide">{}</td><td>{steady}</td><td class="acts">{add}</td></tr>"#,
+        pool_cell(r, ""), pc(num(&r["lastingAprPct"])), pc(num(&r["aprPct"])), per_day(num(&r["lastingUsdPerDay"])), per_day(num(&r["poolPaysUsdPerDay"])), amount(&num(&r["saeroAllocatedNow"]).to_string())
     )
 }
 
 fn panel(rows: &str, count: usize, span: &str) -> String {
-    format!(r#"<section class="panel"><div class="ph"><h2>{} paying votes</h2><span class="muted" style="font-size:var(--t-foot)">{span}</span></div><div class="scroll"><table class="pools votes"><thead><tr><th>Pool</th><th class="n">APR</th><th class="n">You earn</th><th class="n">Pool pays</th><th class="n hide">sAERO there</th><th>Steady</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, ui::count(count, "pool"))
+    format!(r#"<section class="panel"><div class="ph"><h2>{} paying votes</h2><span class="muted" style="font-size:var(--t-foot)">{span}</span></div><div class="scroll"><table class="pools votes"><thead><tr><th>Pool</th><th class="n">APR that lasted</th><th class="n">APR now</th><th class="n">You earn</th><th class="n hide">Pool pays</th><th class="n hide">sAERO there</th><th>Steady</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, ui::count(count, "pool"))
 }
 
 /// The page body for an `aero_allocate` answer: the best split, then every pool. `link` makes the address of a page.
@@ -81,7 +81,7 @@ fn render(v: &Value, page: usize, link: impl Fn(usize) -> String) -> String {
     if !split.is_empty() {
         h.push_str(&format!(
             r#"<section class="panel"><div class="ph"><h2>Best split for {} sAERO</h2><span class="muted" style="font-size:var(--t-foot)">{} · {} APR</span></div><div class="alsp">{split}</div></section>"#,
-            amount(&num(&v["amountSaero"]).to_string()), per_day(num(&plan["usdPerDay"])), pc(num(&plan["aprPct"]))
+            amount(&num(&v["amountSaero"]).to_string()), per_day(num(&plan["lastingUsdPerDay"])), pc(num(&plan["lastingAprPct"]))
         ));
     }
     let ranked = v["ranked"].as_array().cloned().unwrap_or_default();
@@ -94,7 +94,7 @@ fn render(v: &Value, page: usize, link: impl Fn(usize) -> String) -> String {
         h.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { b(page - 1, "Previous") } else { String::new() }, if page < pages { b(page + 1, "Next") } else { String::new() }));
     }
     let example = if v["amountIsExample"] == true { "Shown for an example of 10,000 sAERO; type your own amount above. " } else { "" };
-    h.push_str(&format!(r#"<p class="muted" style="font-size:var(--t-foot)">{example}"You earn" already counts your votes diluting the pool. Votes on Base are placed here; for other chains <a href="https://app.aero.xyz/markets/allocate" target="_blank" rel="noopener noreferrer">allocate on Aero</a>.</p>"#));
+    h.push_str(&format!(r#"<p class="muted" style="font-size:var(--t-foot)">{example}"APR that lasted" is the lower of the last 4 days and the average of the last week, so a few good days do not win votes. "You earn" uses it and already counts your votes diluting the pool. Votes on Base are placed here; for other chains <a href="https://app.aero.xyz/markets/allocate" target="_blank" rel="noopener noreferrer">allocate on Aero</a>.</p>"#));
     h
 }
 
@@ -138,7 +138,7 @@ fn editor(split: &Value) -> String {
         .map(|p| {
             format!(
                 r#"<div class="avr"><div><b>{0}</b><span>Base</span></div><div class="e">{1}</div><label><input data-g="{2}" inputmode="decimal" value="{3}" aria-label="Share for {0}, percent">%</label><button type="button" class="btn" data-del aria-label="Remove {0}">&times;</button></div>"#,
-                esc(s(p, "pair")), per_day(num(&p["usdPerDay"])), esc(s(p, "gauge")), sig(num(&p["pct"]))
+                esc(s(p, "pair")), per_day(num(&p["lastingUsdPerDay"])), esc(s(p, "gauge")), sig(num(&p["pct"]))
             )
         })
         .collect();
@@ -148,7 +148,7 @@ fn editor(split: &Value) -> String {
     } else if pct > 100.001 {
         format!(r#"<span class="bad">{}% used, take off {}%</span>"#, sig(pct), sig(pct - 100.0))
     } else {
-        format!("<span>{}% used{}</span><b>{}</b>", sig(pct), if pct < 99.999 { ", the rest earns nothing" } else { "" }, per_day(num(&split["usdPerDay"])))
+        format!("<span>{}% used{}</span><b>{}</b>", sig(pct), if pct < 99.999 { ", the rest earns nothing" } else { "" }, per_day(num(&split["lastingUsdPerDay"])))
     };
     format!(r#"{rows}<div class="avsum">{sum}</div>"#)
 }
@@ -174,7 +174,7 @@ fn mine_card(v: &Value) -> String {
     h.push_str(&format!(
         r#"<div class="avc" id="avc" data-id="{}"><div class="top"><h2>Your votes</h2><span class="muted" style="font-size:var(--t-sub)">sAERO #{} · {} AERO · {}</span></div><div class="avt">{}{}{}{}</div>"#,
         esc(sel), esc(sel), amount(&num(&p["aeroStaked"]).to_string()), esc(&lock),
-        tile("To claim", &dollars(owed)), tile("Earning now", &per_day(num(&p["usdPerDay"]))), tile("Best split", &if v["best"].is_object() { per_day(num(&v["best"]["usdPerDay"])) } else { "None".into() }), tile("Voting power", &amount(&num(&p["power"]).to_string()))
+        tile("To claim", &dollars(owed)), tile("Earning", &per_day(num(&p["lastingUsdPerDay"]))), tile("Best split", &if v["best"].is_object() { per_day(num(&v["best"]["lastingUsdPerDay"])) } else { "None".into() }), tile("Voting power", &amount(&num(&p["power"]).to_string()))
     ));
     // Rewards.
     let toks = rw["tokens"].as_array().cloned().unwrap_or_default();
@@ -193,9 +193,9 @@ fn mine_card(v: &Value) -> String {
     h.push_str("</div>");
     // Votes.
     let votes = p["votes"].as_array().cloned().unwrap_or_default();
-    let far: String = votes.iter().filter(|x| x["movable"] != true).map(|x| format!(r#"<div class="avr"><div><b>{}</b><span>{}</span></div><div class="e">{}</div><span>{} sAERO</span><i></i></div>"#, esc(x["pair"].as_str().unwrap_or("Votes")), esc(&cap(s(x, "chain"))), per_day(num(&x["usdPerDay"])), amount(&num(&x["saero"]).to_string()))).collect();
-    let here: Vec<Value> = votes.iter().filter(|x| x["movable"] == true).map(|x| json!({ "gauge": x["gauge"], "pair": x["pair"].as_str().unwrap_or("Pool"), "pct": x["pct"], "usdPerDay": x["usdPerDay"] })).collect();
-    let split = json!({ "pct": here.iter().map(|x| num(&x["pct"])).sum::<f64>(), "usdPerDay": p["usdPerDayOnBase"], "pools": here });
+    let far: String = votes.iter().filter(|x| x["movable"] != true).map(|x| format!(r#"<div class="avr"><div><b>{}</b><span>{}</span></div><div class="e">{}</div><span>{} sAERO</span><i></i></div>"#, esc(x["pair"].as_str().unwrap_or("Votes")), esc(&cap(s(x, "chain"))), per_day(num(&x["lastingUsdPerDay"])), amount(&num(&x["saero"]).to_string()))).collect();
+    let here: Vec<Value> = votes.iter().filter(|x| x["movable"] == true).map(|x| json!({ "gauge": x["gauge"], "pair": x["pair"].as_str().unwrap_or("Pool"), "pct": x["pct"], "lastingUsdPerDay": x["lastingUsdPerDay"] })).collect();
+    let split = json!({ "pct": here.iter().map(|x| num(&x["pct"])).sum::<f64>(), "lastingUsdPerDay": p["lastingUsdPerDayOnBase"], "pools": here });
     let left = num(&p["canMoveInSeconds"]);
     h.push_str(r#"<div class="avs"><b>Where your votes are</b>"#);
     if p["expired"] == true {
@@ -207,13 +207,13 @@ fn mine_card(v: &Value) -> String {
     }
     if left > 0.0 || p["expired"] == true {
         for x in split["pools"].as_array().into_iter().flatten() {
-            h.push_str(&format!(r#"<div class="avr"><div><b>{}</b><span>Base</span></div><div class="e">{}</div><span>{}%</span><i></i></div>"#, esc(s(x, "pair")), per_day(num(&x["usdPerDay"])), sig(num(&x["pct"]))));
+            h.push_str(&format!(r#"<div class="avr"><div><b>{}</b><span>Base</span></div><div class="e">{}</div><span>{}%</span><i></i></div>"#, esc(s(x, "pair")), per_day(num(&x["lastingUsdPerDay"])), sig(num(&x["pct"]))));
         }
         h.push_str(&far);
     } else {
         h.push_str(&far);
         let idle = if num(&p["onBase"]) > 0.0 { r#"<button type="button" class="btn" data-q="do=idle">Remove all votes</button>"# } else { "" };
-        let best = if v["best"].is_object() { format!(r#"<button type="button" class="btn" data-q="do=best">Use best split, {}</button>"#, per_day(num(&v["best"]["usdPerDay"]))) } else { String::new() };
+        let best = if v["best"].is_object() { format!(r#"<button type="button" class="btn" data-q="do=best">Use best split, {}</button>"#, per_day(num(&v["best"]["lastingUsdPerDay"]))) } else { String::new() };
         h.push_str(&format!(r#"<div id="aved">{}</div><div class="avb"><button type="button" class="btn go" data-save>Save votes</button>{best}{idle}</div>"#, editor(&split)));
     }
     h.push_str("</div></div>");
@@ -365,7 +365,7 @@ pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
     }
     match api(&app, "aero_allocate", a).await {
         Ok(v) => super::swap_page::fragment(render(&v, page, |p| format!("/allocate?{}", query(&qm, p)))),
-        Err(e) if e.contains("No pools pass") => super::swap_page::fragment(panel(r#"<tr><td colspan="7" class="muted">No pools match. Try fewer filters.</td></tr>"#, 0, "")),
+        Err(e) if e.contains("No pools pass") => super::swap_page::fragment(panel(r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#, 0, "")),
         Err(e) => super::swap_page::fragment(note(&e, true)),
     }
 }
@@ -376,8 +376,8 @@ mod tests {
 
     #[test]
     fn draws_split_and_ranking() {
-        let r = json!({ "chain": "arbitrum", "pair": "WETH-USDC", "poolPaysUsdPerDay": 830.0, "kind": "CL100", "aprPct": 120.76, "yoursUsdPerDay": 10.76, "saeroAllocatedNow": 763001.0, "steady": false, "steadyRecord": { "held": 53, "of": 169 }, "allocateSaero": 10000.0, "sharePct": 100.0 });
-        let v = json!({ "amountSaero": 10000.0, "plan": { "usdPerDay": 10.76, "aprPct": 120.76, "split": [r.clone()] }, "ranked": [r], "dataAsOf": "2026-12-06T18:47:20Z" });
+        let r = json!({ "chain": "arbitrum", "pair": "WETH-USDC", "poolPaysUsdPerDay": 830.0, "kind": "CL100", "aprPct": 150.5, "lastingAprPct": 120.76, "yoursUsdPerDay": 13.4, "lastingUsdPerDay": 10.76, "saeroAllocatedNow": 763001.0, "steady": false, "steadyRecord": { "held": 53, "of": 169 }, "allocateSaero": 10000.0, "sharePct": 100.0 });
+        let v = json!({ "amountSaero": 10000.0, "plan": { "lastingUsdPerDay": 10.76, "lastingAprPct": 120.76, "split": [r.clone()] }, "ranked": [r], "dataAsOf": "2026-12-06T18:47:20Z" });
         let link = |p: usize| format!("/allocate?page={p}");
         let h = render(&v, 1, link);
         for want in ["Best split for 10,000 sAERO", "$10.76/day", "121%", "WETH-USDC", "Arbitrum", "Not steady", "53 of the last 169 hours", "<b>100%</b>", "allocate on Aero", "updated 6 Dec", "1 pool paying votes"] {
@@ -400,9 +400,9 @@ mod tests {
 
     #[test]
     fn a_wallet_with_votes_can_change_and_claim_them() {
-        let v = json!({ "selected": "40", "positions": [{ "tokenId": "40", "aeroStaked": 2000.0, "power": 900.0, "permanent": false, "lockEnds": "2028-10-26", "expired": false, "onBase": 2000.0, "canMoveInSeconds": 0, "usdPerDay": 0.38, "usdPerDayOnBase": 0.38,
-                "votes": [{ "chain": "base", "gauge": "0xab", "pair": "WETH-cbBTC", "saero": 2000.0, "pct": 100.0, "usdPerDay": 0.38, "movable": true }, { "chain": "ink", "gauge": "0xcd", "pair": "WETH-INK", "saero": 5.0, "pct": null, "usdPerDay": 0.1, "movable": false }] }],
-            "best": { "usdPerDay": 0.89 }, "rewards": { "usd": 10.27, "sellableUsd": 10.27, "tokens": [{ "chain": "base", "symbol": "ETH", "amount": 0.0036, "usd": 5.27 }, { "chain": "ink", "symbol": "INK", "amount": 3.0, "usd": 5.0 }], "messageCosts": [{ "chain": "ink", "usd": 0.002 }] } });
+        let v = json!({ "selected": "40", "positions": [{ "tokenId": "40", "aeroStaked": 2000.0, "power": 900.0, "permanent": false, "lockEnds": "2028-10-26", "expired": false, "onBase": 2000.0, "canMoveInSeconds": 0, "lastingUsdPerDay": 0.38, "lastingUsdPerDayOnBase": 0.38,
+                "votes": [{ "chain": "base", "gauge": "0xab", "pair": "WETH-cbBTC", "saero": 2000.0, "pct": 100.0, "lastingUsdPerDay": 0.38, "movable": true }, { "chain": "ink", "gauge": "0xcd", "pair": "WETH-INK", "saero": 5.0, "pct": null, "lastingUsdPerDay": 0.1, "movable": false }] }],
+            "best": { "lastingUsdPerDay": 0.89 }, "rewards": { "usd": 10.27, "sellableUsd": 10.27, "tokens": [{ "chain": "base", "symbol": "ETH", "amount": 0.0036, "usd": 5.27 }, { "chain": "ink", "symbol": "INK", "amount": 3.0, "usd": 5.0 }], "messageCosts": [{ "chain": "ink", "usd": 0.002 }] } });
         let h = mine_card(&v);
         for want in ["$10.27", "Claim all", "Claim as USDC", "0.0036 ETH, 3 INK on Ink", "costs about $0.01", "WETH-cbBTC", r#"value="100""#, "100% used", "Save votes", "Use best split, $0.89/day", "Remove all votes", "WETH-INK"] {
             assert!(h.contains(want), "missing {want}: {h}");

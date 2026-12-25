@@ -10,6 +10,7 @@ const STYLE: &str = r#"<style>
 .sn-row{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end}
 .sn-row label{display:flex;flex-direction:column;gap:4px;font-size:var(--t-foot);color:var(--mute);flex:1 1 140px}
 .sn-row input,.sn-row select{height:40px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:var(--t-sub)}
+.sn-row label{min-width:0}.sn-row .tbf,.sn-row .tbp{width:100%;max-width:none}@media (min-width:821px){.sn-row label:nth-of-type(1){flex:1 1 130px}.sn-row label:nth-of-type(2){flex:3 1 330px!important}.sn-row label:nth-of-type(3),.sn-row label:nth-of-type(4){flex:0 1 92px!important}}
 .sn-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:18px}
 .sn-kpi{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .sn-kpi .k{font-size:var(--t-cap);text-transform:none;letter-spacing:0;color:var(--mute)}

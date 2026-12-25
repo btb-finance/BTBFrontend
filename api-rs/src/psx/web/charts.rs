@@ -302,7 +302,7 @@ fn hero(value: &str, inner: &str) -> String {
 /// A coloured pill with an arrow, like the delta chips of the original cards.
 pub fn delta(v: f64, suffix: &str) -> String {
     let hex = if v >= 0.0 { "var(--color-up)" } else { "var(--color-down)" };
-    format!(r#"<span class="tnum inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12.5px] font-semibold text-ink" style="background:color-mix(in srgb, {hex} 18%, transparent)"><span class="text-[9px]" style="color:{hex}">{}</span>{}</span>"#, if v >= 0.0 { "\u{25b2}" } else { "\u{25bc}" }, esc(suffix))
+    format!(r#"<span class="tnum inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[12.5px] font-semibold text-ink" style="background:color-mix(in srgb, {hex} 18%, transparent)"><span class="text-[11px]" style="color:{hex}">{}</span>{}</span>"#, if v >= 0.0 { "\u{25b2}" } else { "\u{25bc}" }, esc(suffix))
 }
 
 fn pct_s(v: f64, digits: usize) -> String {

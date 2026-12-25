@@ -8,6 +8,7 @@
 //!   something changed, the changed chains are read again before answering.
 //! - Older than an hour: the last read answers at once and a new one runs in the background.
 //! - Wallets asked about in the last week are kept fresh in the background, hourly; others are not read at all.
+//! - Whatever the age of the read, the prices in the answer are the newest ones (reprice.rs).
 //! - fresh: true asks for a read sooner than hourly: that is the paid fast refresh.
 
 use serde_json::{json, Map, Value};
@@ -64,8 +65,11 @@ fn key(tool: &str, args: &Map<String, Value>) -> String {
 const RETRY_EVERY: Duration = Duration::from_secs(120);
 
 fn incomplete(v: &Value) -> bool {
-    let some = |x: &Value| x.as_array().is_some_and(|a| !a.is_empty());
-    some(&v["coverage"]["chainsFailed"]) || some(&v["notRead"]) || v["chainsRead"].as_array().is_some_and(|a| a.iter().any(|c| !c["partial"].is_null()))
+    // A token index that has been down for a while does not make every read run again every two minutes (extra.rs).
+    let soon = |x: &Value| x.as_str().is_none_or(|s| !crate::extra::index_down_long(s));
+    let some = |x: &Value| x.as_array().is_some_and(|a| a.iter().any(soon));
+    let failed = |c: &Value| c["notRead"].as_array().is_none_or(|a| a.iter().any(soon));
+    v["coverage"]["chainsFailed"].as_array().is_some_and(|a| a.iter().any(failed)) || some(&v["notRead"]) || v["chainsRead"].as_array().is_some_and(|a| a.iter().any(|c| !c["partial"].is_null() && soon(&c["partial"])))
 }
 
 fn keep_for(v: &Value) -> Duration {
@@ -76,7 +80,8 @@ fn mins(d: Duration) -> u64 {
     d.as_secs() / 60
 }
 
-fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, refreshing: bool, fresh_asked: bool, wallet: Option<&str>) -> Value {
+fn annotate(http: &reqwest::Client, mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, refreshing: bool, fresh_asked: bool, wallet: Option<&str>) -> Value {
+    let prices = crate::reprice::refresh(http, &mut v, e_at).report();
     let age = e_at.elapsed();
     let next = keep_for(&v).saturating_sub(age);
     let mut note = format!("Read {} minute(s) ago. Wallets are read in full once an hour for free", mins(age));
@@ -94,6 +99,9 @@ fn annotate(mut v: Value, e_at: Instant, utc: chrono::DateTime<chrono::Utc>, ref
     let check = wallet.and_then(|w| S.lock().unwrap().checked.get(w).map(|c| (c.at.elapsed().as_secs(), c.unread.clone())));
     if let Some(m) = v.as_object_mut() {
         m.insert("dataAge".into(), json!({ "asOf": utc.to_rfc3339(), "ageMinutes": mins(age), "nextFreeRefreshMinutes": if refreshing { 0 } else { mins(next).max(1) }, "note": note }));
+        if let Some(p) = prices {
+            m["dataAge"]["prices"] = p;
+        }
         if let Some((secs, unread)) = check {
             m["dataAge"]["changeCheck"] = json!({ "secondsAgo": secs, "notChecked": unread.iter().map(|c| crate::portfolio::chain_label(*c)).collect::<Vec<_>>() });
         }
@@ -231,10 +239,10 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
                     (saved(&s).filter(|x| x.1 > started), s.running.contains(&k))
                 };
                 if let Some((at, started, utc, v)) = new {
-                    return Ok(annotate(v, at, utc, crate::walletcheck::changed_since(w, started), fresh, Some(w)));
+                    return Ok(annotate(&app.http, v, at, utc, crate::walletcheck::changed_since(w, started), fresh, Some(w)));
                 }
                 if !running || Instant::now() >= until {
-                    return Ok(annotate(v, at, utc, true, fresh, Some(w)));
+                    return Ok(annotate(&app.http, v, at, utc, true, fresh, Some(w)));
                 }
                 let _ = tokio::time::timeout(until.saturating_duration_since(Instant::now()).min(Duration::from_secs(1)), notified).await;
             }
@@ -243,7 +251,7 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
         if old {
             start(app.clone(), tool.to_string(), clean, k.clone());
         }
-        return Ok(annotate(v, at, utc, old, fresh, w.as_deref()));
+        return Ok(annotate(&app.http, v, at, utc, old, fresh, w.as_deref()));
     }
     // Never read: start the full read and wait a little for it.
     start(app.clone(), tool.to_string(), clean.clone(), k.clone());
@@ -268,7 +276,7 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
             (s.done.get(&k).map(|e| (e.value.clone(), e.at, e.utc)), s.running.contains(&k))
         };
         if let Some((v, at, utc)) = ready {
-            return Ok(annotate(v, at, utc, false, false, None));
+            return Ok(annotate(&app.http, v, at, utc, false, false, None));
         }
         if !running {
             break; // it failed: run it here to return its error
@@ -278,9 +286,10 @@ pub async fn get(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Res
             // Still reading positions: answer with balances if they are in.
             let quick = {
                 let s = S.lock().unwrap();
-                quick_key.as_ref().and_then(|q| s.done.get(q)).map(|e| e.value.clone())
+                quick_key.as_ref().and_then(|q| s.done.get(q)).map(|e| (e.value.clone(), e.at))
             };
-            if let Some(mut v) = quick {
+            if let Some((mut v, at)) = quick {
+                crate::reprice::refresh(&app.http, &mut v, at);
                 v["loading"] = json!(format!("This wallet is being read in full for the first time (all chains and protocols). These are its token balances; ask again in about 30 seconds for {tool} with positions, lending and fees."));
                 return Ok(v);
             }
@@ -342,7 +351,7 @@ pub fn peek(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Peek {
         if old {
             start(app.clone(), tool.to_string(), clean, k);
         }
-        return Peek::Ready(annotate(v, at, utc, old, false, w.as_deref()));
+        return Peek::Ready(annotate(&app.http, v, at, utc, old, false, w.as_deref()));
     }
     start(app.clone(), tool.to_string(), clean.clone(), k);
     let wallet = clean.get("wallet").and_then(|w| w.as_str()).unwrap_or("").to_string();
@@ -351,9 +360,12 @@ pub fn peek(app: &crate::App, tool: &str, args: &Map<String, Value>) -> Peek {
         qa.insert("wallet".into(), json!(wallet));
         qa.insert("_mainChains".into(), json!(true));
         let qk = key("wallet_tokens", &qa);
-        let quick = S.lock().unwrap().done.get(&qk).map(|e| e.value.clone());
+        let quick = S.lock().unwrap().done.get(&qk).map(|e| (e.value.clone(), e.at));
         match quick {
-            Some(v) => return Peek::Partial(v),
+            Some((mut v, at)) => {
+                crate::reprice::refresh(&app.http, &mut v, at);
+                return Peek::Partial(v);
+            }
             None => start(app.clone(), "wallet_tokens".into(), qa, qk),
         }
     }
@@ -397,7 +409,7 @@ pub fn forget(older: Duration) {
 
 /// For /health: the stored wallet answers (full JSON trees), and the wallets kept warm.
 pub fn mem_stats() -> Vec<(&'static str, Value)> {
-    let (checks, kept) = (crate::walletcheck::mem_stats(), crate::tokens::mem_stats());
+    let (checks, kept, px) = (crate::walletcheck::mem_stats(), crate::tokens::mem_stats(), crate::reprice::mem_stats());
     let s = S.lock().unwrap();
     let done: usize = s.done.iter().map(|(k, e)| k.capacity() + std::mem::size_of::<Entry>() + crate::memreport::value_bytes(&e.value)).sum();
     let seen: usize = s.seen.iter().map(|(k, (t, a, _))| k.capacity() + t.capacity() + crate::memreport::map_bytes(a) + 64).sum();
@@ -406,6 +418,7 @@ pub fn mem_stats() -> Vec<(&'static str, Value)> {
         ("walletsKeptWarm", crate::memreport::line(s.seen.len(), seen)),
         ("walletChecks", crate::memreport::line(checks.0, checks.1)),
         ("walletChainTokens", crate::memreport::line(kept.0, kept.1)),
+        ("tokenPrices", crate::memreport::line(px.0, px.1)),
     ]
 }
 
@@ -418,11 +431,17 @@ mod incomplete_tests {
         for v in [
             json!({ "coverage": { "chainsFailed": [{ "chainId": 1 }] } }),
             json!({ "notRead": ["Base Uniswap V4"] }),
+            json!({ "coverage": { "chainsFailed": [{ "chainId": 1, "notRead": ["Aave V3", "unlisted pairs and vaults: token index down for a while"] }] } }),
+            json!({ "chainsRead": [{ "chain": "base", "partial": "not read: tokens on no list: token index did not answer" }] }),
             json!({ "chainsRead": [{ "chainId": 1 }, { "chainId": 137, "partial": "chain timed out" }] }),
         ] {
             assert_eq!(keep_for(&v), RETRY_EVERY, "{v}");
         }
         for v in [
+            // Only the token index, down for a while: kept for the hour. With another gap next to it, read again soon.
+            json!({ "coverage": { "chainsFailed": [{ "chainId": 1, "notRead": ["unlisted pairs and vaults: token index down for a while"] }] } }),
+            json!({ "notRead": ["Ethereum wallet tokens (not read: tokens on no list: token index down for a while)"] }),
+            json!({ "chainsRead": [{ "chain": "base", "partial": "not read: tokens on no list: token index down for a while" }] }),
             json!({ "coverage": { "chainsFailed": [], "chainsNotCovered": [{ "chainId": 1135 }] } }),
             json!({ "notRead": [], "skippedChains": ["Arc"] }),
             json!({ "chainsRead": [{ "chainId": 1, "skipped": "never used" }] }),

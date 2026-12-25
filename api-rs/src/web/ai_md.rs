@@ -306,7 +306,7 @@ async fn top_pools_md(app: &App, base: &str, limit: usize) -> String {
         let chain = s(&p, "chain");
         let dex = s(&p, "dex");
         let key = s(&p, "key");
-        let apr = p["aprPct"].as_f64().map(|x| format!("{x:.1}%")).unwrap_or_else(|| "n/a".into());
+        let apr = shown_apr(&p).0;
         let tvl = usd_v(&p["tvlUsd"]);
         let fees = usd_v(&p["fees24hUsd"]);
         let risk = s(&p, "risk");
@@ -418,7 +418,7 @@ pub async fn report_page(State(app): State<App>, h: HeaderMap) -> Response {
 
     let mut top_rows = String::new();
     for p in top_res.as_ref().ok().and_then(|v| v["pools"].as_array()).into_iter().flatten().take(10) {
-        let apr = p["aprPct"].as_f64().map(|x| format!("{x:.1}%")).unwrap_or_else(|| "n/a".into());
+        let apr = shown_apr(p).0;
         top_rows.push_str(&format!(
             r#"<tr><td><a href="{}"><b>{}</b></a></td><td>{}</td><td>{}</td><td class="n">{apr}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
             pool_href(s(p, "key")), esc(s(p, "pair")), esc(s(p, "chain")), esc(s(p, "dex")), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), risk_badge(s(p, "risk"))
@@ -427,7 +427,7 @@ pub async fn report_page(State(app): State<App>, h: HeaderMap) -> Response {
 
     let mut rwa_rows = String::new();
     for p in rwa_res.as_ref().ok().and_then(|v| v["pools"].as_array()).into_iter().flatten().take(6) {
-        let apr = p["aprPct"].as_f64().map(|x| format!("{x:.1}%")).unwrap_or_else(|| "n/a".into());
+        let apr = shown_apr(p).0;
         rwa_rows.push_str(&format!(
             r#"<tr><td><a href="{}"><b>{}</b></a></td><td>{}</td><td class="n">{apr}</td><td class="n">{}</td><td class="n">{}</td></tr>"#,
             pool_href(s(p, "key")), esc(s(p, "pair")), esc(s(&p["rwa"], "symbol")), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"])

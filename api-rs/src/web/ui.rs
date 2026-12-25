@@ -123,7 +123,7 @@ table[data-sort] th{cursor:pointer;user-select:none;-webkit-user-select:none}tab
 @media (hover:hover){.bars:has(div:hover) div:not(:hover),.pf-seg:has(span:hover) span:not(:hover){opacity:.4}.bars div,.pf-seg span{transition:opacity .12s}}
 /* One measure across a list: a bar and its number on every row. */
 .bars{margin:16px 0;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px}.bars h2{margin:0 0 10px;font-size:var(--t-head)}.bars div{display:grid;grid-template-columns:minmax(84px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 0;font-size:var(--t-sub)}.bars div>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars i{height:14px;min-width:3px;background:var(--blue);border-radius:0 4px 4px 0}.bars b{min-width:58px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.bars div:hover i{filter:brightness(1.12)}
-@media (max-width:640px){.bars{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0;padding:12px var(--pad)}.bars div{grid-template-columns:minmax(0,108px) minmax(0,1fr) auto;gap:10px}}
+@media (max-width:640px){.bars{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0;padding:12px var(--pad)}.bars div{grid-template-columns:minmax(0,142px) minmax(0,1fr) auto;gap:10px}}
 /* The page's name in the top bar, where the page has no heading of its own. */
 header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (min-width:641px) and (max-width:1240px){header .hsp-lbl,header .hsearch-pill kbd{display:none}}body:has(main h1:not(.sr)) .hd{display:none}
@@ -136,6 +136,27 @@ header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{
 .tabbar .sheet.sheet a{display:flex;flex-direction:row;justify-content:flex-start;gap:14px;min-height:52px;padding:7px 10px;text-align:left}.tabbar .sheet.sheet a[hidden]{display:none}
 .tabbar .sheet.sheet a span{min-width:0;display:block}.tabbar .sheet.sheet a b{display:block;font-size:var(--t-body);font-weight:600;color:var(--text)}.tabbar .sheet.sheet a i{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
 @media (min-width:641px) and (max-width:1000px){.tabbar .sh{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.tabbar .sh h2{grid-column:1/-1}}
+/* Everything fits: nothing leaves the screen, no word is cut, whatever the width. */
+fieldset{min-width:0}
+main>:is(h1:not(.sr),.fhead,.shead,.ihead,#av,a.noembed,a.muted){margin-top:16px}main>:is(a.noembed,a.muted){display:inline-block}main>a.muted+h1:not(.sr){margin-top:4px}
+#av{margin-bottom:12px}
+.ph h2{min-width:0;overflow-wrap:break-word}
+.copybox{position:relative}.copybox pre.code{padding-top:40px;padding-right:16px}
+.tr-top .row,.tr-bar .row{display:flex;gap:8px}
+@media (max-width:640px){.ph h2{white-space:normal}.dt-tbl td:nth-child(2){grid-column:1/-1}.cmd-keys,.cmd-foot{display:none!important}}
+@media (max-width:430px){body:not(:has(main h1:not(.sr))) header:has(.hd b) #themebtn{display:none!important}}
+@media (max-width:350px){body:not(:has(main h1:not(.sr))) header:has(.hd b) .wal{padding-left:10px;padding-right:10px}body:not(:has(main h1:not(.sr))) .hd b{font-size:var(--t-sub);letter-spacing:var(--tight)}}
+@media (min-width:821px) and (max-width:1240px){main table.sttbl :is(th,td){white-space:normal;padding-left:5px;padding-right:5px}main table.sttbl td .btn{margin:2px 0}}
+.addgrid .acard{grid-template-columns:minmax(0,1fr)}.addgrid .acard .big{min-width:0}
+.alchips .als b{white-space:normal!important}
+.bears{overflow-x:clip}
+.dsec th{overflow-wrap:normal!important}.dsec td .mono{overflow-wrap:break-word}
+@media (min-width:1041px){.dt-tbl td:nth-child(2){white-space:normal;overflow-wrap:anywhere}}
+@media (min-width:1001px) and (max-width:1160px){main th,main .fscroll td,main .pc .sub2{white-space:normal}main .fscroll :is(th,td){padding-left:5px;padding-right:5px}}
+@media (max-width:820px){.seo .tbl td{overflow-wrap:anywhere}.seo .tbl .mono,.seo .tbl code{white-space:normal;overflow-wrap:anywhere}}
+@media (max-width:640px){.scroll>table:not(.stack):not(.dt-tbl) :is(th,td){padding-left:6px;padding-right:6px}.scroll:has(>table:not(.stack)){overflow-x:auto}}
+@media (max-width:350px){.rng .lbl b{font-size:var(--t-foot)}table.stack td.mono{font-size:var(--t-foot)}body:not(:has(main h1:not(.sr))) header{padding-left:8px!important;padding-right:8px!important}body:not(:has(main h1:not(.sr))) .hd b{font-size:var(--t-foot);letter-spacing:-.03em}.ho-r .m i,.cmd-list .hl i,.cmd-l .cmd-d,.pop-l .n span{white-space:normal!important}}
+@media (min-width:1001px) and (max-width:1160px){.dsec .scroll td{overflow-wrap:anywhere}.dsec .scroll :is(th,td){padding-left:4px;padding-right:4px}}
 /* Words that explain themselves (`nav::WORDS`). */
 @media (hover:hover){[data-word]{cursor:help}[data-word]:hover{color:var(--text)}}
 .wtip{position:fixed;z-index:120;width:max-content;max-width:min(280px,calc(100vw - 24px));padding:11px 14px;border-radius:14px;background:var(--card2);border:1px solid var(--line2);box-shadow:var(--lift);font-size:var(--t-sub);line-height:1.4;color:var(--text)}.wtip[hidden]{display:none}.wtip b{display:block;margin-bottom:2px}

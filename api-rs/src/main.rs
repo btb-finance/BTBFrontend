@@ -9,6 +9,8 @@
 
 mod activity;
 mod aero;
+mod aerostaked;
+mod pairwhere;
 mod alerts;
 mod lastrun;
 mod mcpmodern;
@@ -43,6 +45,10 @@ mod portfolio;
 mod btb;
 mod arcvaults;
 mod bundle;
+mod onecall;
+mod held;
+mod toktest;
+mod universe;
 mod outcome;
 mod send;
 mod btbpairs;
@@ -52,12 +58,17 @@ mod prices;
 mod psx;
 mod worldprice;
 mod assets;
+mod lphistory;
+mod poolmap;
 mod poolsync;
+mod realapr;
 mod positions;
 mod tokens;
 mod launchpads;
 mod pumpmeta;
 mod lend;
+mod loans;
+mod crashtest;
 mod jup;
 mod lite;
 mod merkl;
@@ -87,8 +98,10 @@ mod sim;
 mod stats;
 mod bigjson;
 mod v4owners;
+mod vaults;
 mod walletcache;
 mod walletcheck;
+mod reprice;
 mod retention;
 mod pairprice;
 mod x402;
@@ -150,6 +163,7 @@ fn snapshot_pure(tool: &str) -> bool {
             | "chain_summary"
             | "dex_summary"
             | "best_pools_for"
+            | "where_to_lp"
             | "pool_details"
             | "compare_pools"
             | "lp_range_sim"
@@ -292,7 +306,8 @@ fn main() {
     // At least 4 workers even on a 1 vCore host: with a single worker, one heavy background job (pool build, gzip,
     // compression) blocked every request and the health check, and Docker restarted the container as unhealthy.
     let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(4);
-    tokio::runtime::Builder::new_multi_thread().worker_threads(workers).enable_all().build().expect("runtime").block_on(run());
+    // 8 MB of stack instead of 2: only what is used takes memory, and an overflow ends the whole server.
+    tokio::runtime::Builder::new_multi_thread().worker_threads(workers).thread_stack_size(8 << 20).enable_all().build().expect("runtime").block_on(run());
 }
 
 async fn run() {
@@ -347,7 +362,9 @@ async fn run() {
     stats::init(&app.index.db).await;
     signlink::init(&app.index.db).await;
     arcvaults::start(app.http.clone());
+    universe::start(app.http.clone());
     v4owners::start(app.http.clone());
+    vaults::start(app.http.clone(), app.index.clone());
     tokens::warm(app.http.clone());
     retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
@@ -368,6 +385,7 @@ async fn run() {
     }
     assets::start(http.clone());
     funding::start(http.clone(), app.index.clone());
+    aerostaked::start(http.clone());
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
@@ -381,6 +399,25 @@ async fn run() {
         indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
         // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
         indexers::every("poolsync", Duration::from_hours(3), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
+        // What fixed ranges of the biggest pools earned over 30 days (src/realapr.rs), a few pools at a time.
+        {
+            let h = http.clone();
+            tokio::spawn(async move {
+                loop {
+                    // The saved list after a restart: the first new one takes a while.
+                    let wait = match poolsync::rows().map(|(_, r)| r).or_else(|| persist::load::<Vec<Value>>("pools")) {
+                        Some(rows) if !rows.is_empty() => {
+                            lastrun::job("real APRs", "start");
+                            realapr::refresh(&h, &rows).await;
+                            lastrun::job("real APRs", "done");
+                            realapr::EVERY
+                        }
+                        _ => Duration::from_mins(5),
+                    };
+                    tokio::time::sleep(wait).await;
+                }
+            });
+        }
         // Measured ±5% range APRs (src/rangeyield.rs), daily, on the pipeline's pools once they exist.
         {
             let h = http.clone();
@@ -642,6 +679,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
             m.insert(k.into(), v);
         }
         m.insert("tokenLogos".into(), logos::mem_stats());
+        m.insert("vaults".into(), vaults::mem_stats());
         m.insert("psxAnswerCache".into(), edgecache::mem_stats());
         m.insert("psxBulkAnswers".into(), psx::api_market::bulk_mem_stats());
         m.insert("psxPageInputs".into(), psx::web::mem_stats());
@@ -652,7 +690,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -1100,6 +1138,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/pools", "top_pools", &[]);
     let r = route_tool!(r, "/api/v1/pools/search", "search_pools", &[("q", "query")]);
     let r = route_tool!(r, "/api/v1/pools/best", "best_pools_for", &[]);
+    let r = route_tool!(r, "/api/v1/pools/where", "where_to_lp", &[]);
     let r = route_tool!(r, "/api/v1/pools/compare", "compare_pools", &[]);
     let r = route_tool!(r, "/api/v1/safe/{chain}/{address}", "safe_audit", &[]);
     let r = route_tool!(r, "/api/v1/wallet/approvals/{chain}/{wallet}", "wallet_approvals", &[]);
@@ -1128,6 +1167,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/chains", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/chains/{chain}", "chain_summary", &[]);
     let r = route_tool!(r, "/api/v1/yield", "compare_yield", &[]);
+    let r = route_tool!(r, "/api/v1/vaults", "find_vaults", &[]);
     let r = route_tool!(r, "/api/v1/protocols", "list_protocols", &[]);
     let r = route_tool!(r, "/api/v1/protocols/{protocol}", "get_protocol", &[]);
     let r = route_tool!(r, "/api/v1/tokens/{chain}/{token}/quick-check", "quick_token_check", &[]);
@@ -1162,16 +1202,19 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/wallets/{address}/pnl", "wallet_pnl", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/activity", "wallet_activity", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/loan-health", "loan_health", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/crash-test", "crash_test", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/auto-manage", "auto_manage_status", &[]);
     let r = route_tool!(r, "/api/v1/auto-manage/setup", "auto_manage_setup", &[]);
     let r = route_tool!(r, "/api/v1/borrow", "borrow_options", &[]);
     let r = route_tool!(r, "/api/v1/pools/range-sim", "lp_range_sim", &[]);
     let r = route_tool!(r, "/api/v1/simulate", "lp_range_sim", &[]);
+    let r = route_tool!(r, "/api/v1/pools/lp-history", "lp_history", &[]);
     let r = route_tool!(r, "/api/v1/merkl", "merkl_incentives", &[]);
     let r = route_tool!(r, "/api/v1/pendle", "pendle_markets", &[]);
     let r = route_tool!(r, "/api/v1/smart-lps", "smart_lps", &[]);
     let r = route_tool!(r, "/api/v1/aero/allocate", "aero_allocate", &[]);
     let r = route_tool!(r, "/api/v1/aero/positions/{wallet}", "aero_positions", &[("wallet", "wallet")]);
+    let r = route_tool!(r, "/api/v1/aero/staked-yield", "staked_yield", &[]);
     let r = route_tool!(r, "/api/v1/btb/rewards", "btb_rewards", &[]);
     let r = route_tool!(r, "/api/v1/contracts/{chain}/{address}/abi", "get_abi", &[]);
     let r = route_tool!(r, "/api/v1/contracts/read", "read_contract", &[]);

@@ -264,7 +264,7 @@ pub async fn pools(State(app): State<App>) -> Response {
     let a = args(&[("sortBy", json!("fees")), ("limit", json!(10)), ("minTvlUsd", json!(1_000_000)), ("maxRisk", json!("B"))]);
     match api(&app, "top_pools", a).await {
         Ok(r) => {
-            let rows: String = r["pools"].as_array().into_iter().flatten().map(|p| row(None, s(p, "pair"), s(p, "chain"), "", &format!("{:.0}%", num(&p["aprPct"])))).collect();
+            let rows: String = r["pools"].as_array().into_iter().flatten().map(|p| row(None, s(p, "pair"), s(p, "chain"), "", &format!("{:.0}%", num(if shown_real(p).is_object() { &shown_real(p)["aprPct"] } else { &p["aprPct"] })))).collect();
             super::swap_page::fragment(format!(r#"{rows}<p class="note">Yearly rate at today's fees. It changes.</p>"#))
         }
         Err(_) => StatusCode::BAD_GATEWAY.into_response(),

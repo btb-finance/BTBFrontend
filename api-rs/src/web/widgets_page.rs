@@ -33,7 +33,7 @@ pub async fn widgets() -> Response {
 .wgx ol,.wgx ul{{margin:4px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:8px;color:var(--soft);font-size:var(--t-head);line-height:1.55}}
 .wgx code{{font:600 var(--t-sub) var(--font);background:var(--card2);border:1px solid var(--line);border-radius:8px;padding:2px 6px;color:var(--text);overflow-wrap:anywhere}}
 .wgx h2{{margin:0;font-size:var(--t-title3);font-weight:600}}
-.wgl{{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}}
+.wgl{{list-style:none;margin:0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}}
 .wgc{{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:6px}}
 .wgh{{display:flex;justify-content:space-between;align-items:center;gap:8px}}.wgh b{{font-size:var(--t-head)}}
 .wgh button,.wgx button{{height:32px;padding:0 12px;border-radius:10px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}}

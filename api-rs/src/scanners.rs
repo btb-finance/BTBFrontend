@@ -394,19 +394,23 @@ pub async fn liquidations_upcoming(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
     let gas_map = gas_by_chain(ctx.http).await;
 
     let mut items: Vec<Value> = Vec::new();
-    // If a specific wallet is provided, check its live Aave loan health directly via lend::loan_health.
+    let mut not_read = Value::Null;
+    // If a specific wallet is provided, check its live loans on the main chains directly via lend::loan_health.
     if let Some(w) = wallet {
         let mut la = Map::new();
         la.insert("wallet".into(), json!(w));
         if let Ok(lh) = crate::lend::loan_health(&la, ctx).await {
+            not_read = lh["notRead"].clone();
             for pos in lh["positions"].as_array().into_iter().flatten() {
-                let hf = pos["healthFactor"].as_f64().unwrap_or(99.0);
+                // Nothing borrowed there: nothing to liquidate.
+                let Some(hf) = pos["healthFactor"].as_f64() else { continue };
                 let cid = pos["chainId"].as_i64().unwrap_or(1);
                 items.push(json!({
                     "kind": "wallet_loan",
                     "chain": pos["chain"],
                     "chainId": cid,
-                    "protocol": "Aave V3",
+                    "protocol": pos["protocol"],
+                    "market": pos["market"],
                     "healthFactor": r2(hf),
                     "collateralUsd": pos["collateralUsd"],
                     "debtUsd": pos["debtUsd"],
@@ -450,7 +454,8 @@ pub async fn liquidations_upcoming(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "scanner": "liquidations_upcoming",
         "count": items.len(),
         "opportunities": items,
-        "note": "Pass wallet to inspect specific Aave V3 positions approaching liquidation alongside stressed lending markets.",
+        "notRead": not_read,
+        "note": "Pass wallet to inspect its own loans (Aave V3, SparkLend, Morpho, Compound V3) approaching liquidation alongside stressed lending markets.",
     }))
 }
 

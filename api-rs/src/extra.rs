@@ -163,9 +163,64 @@ async fn yb_markets(http: &reqwest::Client) -> Vec<(String, String, String)> {
 // ---- unlisted tokens ----
 
 /// The wallet's ERC-20s on one chain with raw balances: Blockscout PRO where it covers the chain, else Alchemy.
+/// What is said of a gap that only comes from the token index: it did not answer now, or has not for a while.
+const NO_ANSWER: &str = "token index did not answer";
+const DOWN: &str = "token index down for a while";
+/// An index failing this long is asked again with the hourly read, not every two minutes.
+const LONG: Duration = Duration::from_mins(10);
+
+/// Since when the index fails, by chain (empty wallet) and by wallet, and when it last did. At most 20,000.
+static FAILING: LazyLock<Mutex<HashMap<(i64, String), (Instant, Instant)>>> = LazyLock::new(Default::default);
+
+/// Notes that the index of a chain that has one did not answer, and returns the words for it.
+pub fn index_failed(chain: i64, wallet: &str) -> &'static str {
+    let mut m = FAILING.lock().unwrap();
+    if m.len() > 20_000 {
+        m.retain(|_, (_, last)| last.elapsed() < Duration::from_hours(2));
+    }
+    let now = Instant::now();
+    let long = [String::new(), wallet.to_lowercase()].map(|w| {
+        let e = m.entry((chain, w)).or_insert((now, now));
+        if e.1.elapsed() > Duration::from_hours(2) {
+            e.0 = now;
+        }
+        e.1 = now;
+        e.0.elapsed() >= LONG
+    });
+    if long.contains(&true) { DOWN } else { NO_ANSWER }
+}
+
+fn index_answered(chain: i64, wallet: &str) {
+    let mut m = FAILING.lock().unwrap();
+    m.remove(&(chain, String::new()));
+    m.remove(&(chain, wallet.to_lowercase()));
+}
+
+/// Every reason in this text is the token index. `mark` is what the reasons must say.
+fn only(text: &str, mark: &[&str]) -> bool {
+    // "Ethereum wallet tokens (a, b)" in the overview, "not read: a, b" elsewhere.
+    let inner = text.split_once('(').and_then(|x| x.1.strip_suffix(')')).unwrap_or(text);
+    !inner.is_empty() && inner.split(", ").all(|p| mark.iter().any(|m| p.contains(m)))
+}
+
+/// Whether a gap is only that the index has been down for long.
+pub fn index_down_long(text: &str) -> bool {
+    only(text, &[DOWN])
+}
+
+/// Whether a gap is only the index, however long.
+pub fn index_gap(text: &str) -> bool {
+    only(text, &[DOWN, NO_ANSWER])
+}
+
+/// Whether the chain has an index of every token a wallet holds.
+pub fn has_index(chain: i64) -> bool {
+    INDEXED.contains(&chain)
+}
+
 /// The list of tokens held could not be read, so pairs and vaults no registry entry names may be missing.
-fn missed(chain: i64) -> Vec<(String, f64, u32)> {
-    crate::missed::note(chain, "unlisted pairs and vaults");
+fn missed(chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
+    crate::missed::note(chain, &format!("unlisted pairs and vaults: {}", index_failed(chain, wallet)));
     vec![]
 }
 
@@ -174,7 +229,7 @@ fn missed(chain: i64) -> Vec<(String, f64, u32)> {
 async fn token_list(http: &reqwest::Client, chain: i64, wallet: &str) -> Vec<(String, f64, u32)> {
     match indexed_tokens(http, chain, wallet).await {
         Some(l) => l,
-        None if INDEXED.contains(&chain) => missed(chain),
+        None if has_index(chain) => missed(chain, wallet),
         None => vec![],
     }
 }
@@ -184,6 +239,14 @@ const INDEXED: &[i64] = &[1, 10, 56, 130, 8453, 42161, 4663, 57073, 5042];
 
 /// The same list, or None when the chain has no index or none answered.
 pub async fn indexed_tokens(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
+    let l = ask_index(http, chain, wallet).await;
+    if l.is_some() {
+        index_answered(chain, wallet);
+    }
+    l
+}
+
+async fn ask_index(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<(String, f64, u32)>> {
     const BLOCKSCOUT: &[i64] = &[1, 10, 42161, 4663, 5042, 57073];
     // Arc: the only unlisted tokens that matter here are vaults (no known pair factory is there), and we know them all.
     if chain == crate::arcvaults::ARC && let Some(l) = crate::arcvaults::held(http, wallet).await {
@@ -462,6 +525,22 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
 #[cfg(test)]
 mod token_list_tests {
     use super::*;
+
+    #[test]
+    fn a_failing_index_is_told_from_other_gaps() {
+        const C: i64 = -7;
+        assert_eq!(index_failed(C, "0xAA"), NO_ANSWER);
+        // Ten minutes of failing, and one answer, set by hand.
+        let ago = |m: u64| Instant::now().checked_sub(Duration::from_mins(m)).unwrap();
+        FAILING.lock().unwrap().insert((C, String::new()), (ago(11), ago(1)));
+        assert_eq!(index_failed(C, "0xbb"), DOWN);
+        index_answered(C, "0xbb");
+        assert_eq!(index_failed(C, "0xbb"), NO_ANSWER);
+        assert!(index_down_long(&format!("Ethereum wallet tokens (not read: tokens on no list: {DOWN})")));
+        assert!(!index_down_long(&format!("Base protocols (Aave V3, unlisted pairs and vaults: {DOWN})")));
+        assert!(!index_down_long("chain timed out") && !index_down_long(&format!("x: {NO_ANSWER}")) && index_gap(&format!("x: {NO_ANSWER}")) && !index_gap(""));
+        assert!(has_index(8453) && !has_index(137));
+    }
     use axum::{routing::post, Json, Router};
 
     async fn serve(pages: usize, broken: Option<usize>) -> String {

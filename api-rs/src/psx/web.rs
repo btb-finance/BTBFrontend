@@ -1095,13 +1095,13 @@ async fn widgets_page() -> Response {
 <li><b>Ask for a widget</b> in the Claude app on your phone. Copy a prompt below, or describe your own.</li>
 <li><b>Add it to your Home Screen.</b> On Android pick a size in the chat and tap Add to home screen. On iPhone, edit the Home Screen, add a widget and choose Claude.</li></ol></section>
 <section><div class="lx-head"><h2 class="lx-h2">Prompts to start from</h2><span class="lx-label">Change the symbols to yours</span></div><ul class="lx-cards lx-wgrid">{cards}</ul></section>
-<section class="lx-card"><h2 class="lx-h2">How refresh works</h2><ul class="lx-facts">
+<section class="lx-card"><h2 class="lx-h2">How refresh works</h2><ul class="lx-notes">
 <li><b>Every 15 to 60 minutes.</b> Your phone decides when. Android refreshes less while the phone is idle, and only when you tap with Battery Saver on.</li>
 <li><b>Open Claude once a week.</b> If the app is not opened for about a week, widgets pause until you do.</li>
 <li><b>Data straight from PSX Lens.</b> The prompts ask the widget to show our numbers directly, so a refresh does not spend a Claude answer. A widget that asks Claude to summarise counts toward your plan, up to 30 times a day per widget.</li>
 <li><b>Beta.</b> For Claude Pro, Max and Ultra, on iPhone and iPad with iOS 26.4 or later and Android 12 or later. Android widgets can scroll and take typing; iPhone widgets show and tap.</li>
 <li><b>Prices are delayed</b> and labelled so. PSX Lens explains the market; it is not investment advice.</li></ul></section>
-<section class="lx-card"><h2 class="lx-h2">For builders</h2><p class="lx-label" style="margin:4px 0 10px">Small JSON, no key, open to any website or widget. The same data the connector serves.</p><ul class="lx-facts lx-mono">
+<section class="lx-card"><h2 class="lx-h2">For builders</h2><p class="lx-label" style="margin:4px 0 10px">Small JSON, no key, open to any website or widget. The same data the connector serves.</p><ul class="lx-notes lx-mono">
 <li><a href="https://api.psxlens.com/v1/widget/market">/v1/widget/market</a> indices, mood, rose and fell, top movers</li>
 <li><a href="https://api.psxlens.com/v1/widget/watchlist?symbols=MEBL,UBL,OGDC">/v1/widget/watchlist?symbols=MEBL,UBL,OGDC</a> up to 12 shares</li>
 <li><a href="https://api.psxlens.com/v1/widget/dividends">/v1/widget/dividends</a> payouts still open, by last day to buy</li>

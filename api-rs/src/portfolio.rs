@@ -176,6 +176,26 @@ async fn calls(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) ->
     if reqs.is_empty() {
         return Ok(vec![]);
     }
+    // A few requests that run a small program each (onecall.rs); only what it leaves open is asked in batches.
+    let asks: Vec<(String, Vec<u8>)> = reqs.iter().map(|(to, d)| (to.clone(), crate::launchpads::unhex(d))).collect();
+    let said = crate::onecall::many(http, chain, &asks, None, 400, 3_000_000, Duration::from_secs(8)).await;
+    use crate::onecall::Said;
+    let open: Vec<usize> = (0..reqs.len()).filter(|&i| said[i] == Said::Open).collect();
+    if open.len() == reqs.len() {
+        return calls_usual(http, chain, reqs).await;
+    }
+    let mut out: Vec<Option<String>> = said.into_iter().map(|s| match s { Said::Yes(d) if !d.is_empty() => Some(format!("0x{}", d.iter().map(|x| format!("{x:02x}")).collect::<String>())), _ => None }).collect();
+    if !open.is_empty() {
+        let rest: Vec<(String, String)> = open.iter().map(|&i| reqs[i].clone()).collect();
+        for (i, a) in open.into_iter().zip(calls_usual(http, chain, &rest).await?) {
+            out[i] = a;
+        }
+    }
+    Ok(out)
+}
+
+/// The usual way of `calls`.
+async fn calls_usual(http: &reqwest::Client, chain: i64, reqs: &[(String, String)]) -> Result<Vec<Option<String>>, String> {
     let chunk_results = join_all(reqs.chunks(40).enumerate().map(|(ci, chunk)| async move {
         let body: Vec<Value> = chunk
             .iter()
@@ -259,22 +279,25 @@ struct Holding {
     underlying: Option<(String, String, u32, String)>, // (raw assets, asset address, asset decimals, asset symbol)
 }
 
+/// Raw balance of each token as decimal text, None where nothing is held. One program returns the held ones (held.rs); what
+/// it leaves open is asked with `calls`.
+async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: Vec<String>) -> Result<Vec<Option<String>>, String> {
+    let ask = [(wallet.to_lowercase(), tokens)];
+    let got = crate::held::read(http, chain, &ask, None, Duration::from_secs(5)).await.and_then(|mut l| l.pop()).map(|r| r.got).unwrap_or_else(|| vec![None; ask[0].1.len()]);
+    let open: Vec<usize> = (0..got.len()).filter(|&i| got[i].is_none()).collect();
+    let mut out: Vec<Option<String>> = got.into_iter().map(|b| b.filter(|b| *b > 0).map(|b| b.to_string())).collect();
+    let data = format!("0x70a08231{}", pad_addr(wallet));
+    let reqs: Vec<(String, String)> = open.iter().map(|&i| (ask[0].1[i].clone(), data.clone())).collect();
+    for (i, b) in open.into_iter().zip(calls(http, chain, &reqs).await?) {
+        // An answer of another length is not an ERC-20 balance.
+        out[i] = b.filter(|b| b.trim_prefix("0x").len() == 64).and_then(|b| word(&b, 0).map(word_dec)).filter(|d| d != "0");
+    }
+    Ok(out)
+}
+
 async fn scan_chain(http: &reqwest::Client, chain: i64, wallet: &str, cands: Vec<Candidate>) -> Result<Vec<Holding>, String> {
-    let bal_data = format!("0x70a08231{}", pad_addr(wallet));
-    let reqs: Vec<(String, String)> = cands.iter().map(|c| (c.address.clone(), bal_data.clone())).collect();
-    let bals = calls(http, chain, &reqs).await?;
-    let held: Vec<(Candidate, String)> = cands
-        .into_iter()
-        .zip(bals)
-        .filter_map(|(c, b)| {
-            let b = b?;
-            if b.trim_prefix("0x").len() != 64 {
-                return None; // not an ERC-20 balance answer
-            }
-            let d = word_dec(word(&b, 0)?);
-            (d != "0").then_some((c, d))
-        })
-        .collect();
+    let raws = balances(http, chain, wallet, cands.iter().map(|c| c.address.clone()).collect()).await?;
+    let held: Vec<(Candidate, String)> = cands.into_iter().zip(raws).filter_map(|(c, b)| Some((c, b?))).collect();
     if held.is_empty() {
         return Ok(vec![]);
     }
@@ -823,7 +846,8 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         }
     }
     // What a wallet holds is only remembered from a whole read: the next reads look at nothing else for a day.
-    let missed: HashSet<i64> = crate::missed::so_far().into_iter().map(|m| m.0).collect();
+    // A token index that failed has no part in that memory, which only has registry tokens.
+    let missed: HashSet<i64> = crate::missed::so_far().into_iter().filter(|m| !crate::extra::index_gap(&m.1)).map(|m| m.0).collect();
     updates.retain(|(c, _)| !missed.contains(c));
     save_memory(ctx, &wallet, updates).await;
     holdings.retain(|h| !extra.counted.contains(&(h.c.chain, h.c.address.clone())));
@@ -1156,6 +1180,55 @@ mod missed_reads {
         assert!(calls(&http, 10, &[("0x00000000000000000000000000000000000000aa".into(), "0x".into())]).await.is_err());
         let (_, m) = missed_in(crate::positions::mc(&http, 8453, &[("0x00000000000000000000000000000000000000aa".into(), vec![1, 2, 3, 4])])).await;
         assert_eq!(m, vec![(8453, "on-chain reads".to_string())]);
+    }
+
+    /// Registry tokens of real wallets, both ways: who holds what, and what the contracts say of themselves.
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn new_and_usual_reads_agree_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(&http).await;
+        let mut by: BTreeMap<i64, Vec<String>> = BTreeMap::new();
+        for p in crate::registry::protocols() {
+            for c in p["contracts"].as_array().into_iter().flatten() {
+                if let (Some(id), Some(a)) = (c["chainId"].as_i64(), c["address"].as_str()) && a.len() == 42 && matches!(c["role"].as_str(), Some("token" | "vault" | "staking")) {
+                    by.entry(id).or_default().push(a.to_lowercase());
+                }
+            }
+        }
+        let mut bad = 0;
+        for c in [1, 8453, 42161, 10, 56, 137, 999, 43114] {
+            let l = by.remove(&c).unwrap_or_default();
+            let (mut held, mut same, mut new_ms, mut old_ms) = (0, 0, 0, 0);
+            for w in [W, "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", "0x28c6c06298d514db089934071355e5743bf21d60"] {
+                let t = Instant::now();
+                let Ok(new) = balances(&http, c, w, l.clone()).await else { println!("{c}: new gave nothing"); continue };
+                new_ms += t.elapsed().as_millis();
+                let data = format!("0x70a08231{}", pad_addr(w));
+                let t = Instant::now();
+                let (old, m) = missed_in(calls_usual(&http, c, &l.iter().map(|a| (a.clone(), data.clone())).collect::<Vec<_>>())).await;
+                old_ms += t.elapsed().as_millis();
+                let Some(old) = old.ok().filter(|_| m.is_empty()) else { println!("{c}: the usual way gave nothing whole"); continue };
+                for (a, (n, o)) in l.iter().zip(new.iter().zip(old)) {
+                    let o = o.filter(|b| b.len() == 66).map(|b| hex_u128(&b)).unwrap_or(0);
+                    held += n.is_some() as usize;
+                    // Balances that earn interest move between the two reads.
+                    if n.is_some() == (o > 0) { same += 1 } else { bad += 1; println!("{c} {a}: {n:?} and {o}") }
+                }
+            }
+            let q: Vec<(String, String)> = l.iter().take(150).flat_map(|a| ["0x313ce567", "0x95d89b41", "0x38d52e0f"].map(|d| (a.clone(), d.to_string()))).collect();
+            let t = Instant::now();
+            let new = calls(&http, c, &q).await.unwrap_or_default();
+            let n_ms = t.elapsed().as_millis();
+            let t = Instant::now();
+            let (old, m) = missed_in(calls_usual(&http, c, &q)).await;
+            let o_ms = t.elapsed().as_millis();
+            let old = old.unwrap_or_default();
+            let diff = if m.is_empty() && old.len() == new.len() { new.iter().zip(&old).filter(|(a, b)| a != b).count() } else { println!("{c}: usual way not whole {m:?}"); 0 };
+            bad += diff;
+            println!("{c}: {} tokens x 3 wallets, held {held}, equal {same}, new {} ms, usual {} ms | {} questions about the tokens: different {diff}, new {n_ms} ms, usual {o_ms} ms", l.len(), new_ms / 3, old_ms / 3, q.len());
+        }
+        assert_eq!(bad, 0);
     }
 
     #[tokio::test]

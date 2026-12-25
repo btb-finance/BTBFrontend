@@ -71,8 +71,10 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "pool", action: "details", legacy: "pool_details", summary: "Full details, APR breakdown and risk grade for one pool", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
     ActionSpec { group: "pool", action: "price", legacy: "pool_price", summary: "Live on-chain spot price of a specific pool", read_only: true, market_data: true, example: r#"{"chain":"base","pool":"0x..."}"# },
     ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372","base:0x..."]}"# },
-    ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Best pools for a given token or token pair", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
+    ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Highest APR pools that can take an amount", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
+    ActionSpec { group: "pool", action: "where", legacy: "where_to_lp", summary: "Two tokens in, every pool that pairs them on every chain out, with an honest pick", read_only: true, market_data: true, example: r#"{"tokens":"ETH,USDC","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "range_sim", legacy: "lp_range_sim", summary: "Simulate concentrated LP range widths, IL and fee APR", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372","amountUsd":1000}"# },
+    ActionSpec { group: "pool", action: "lp_history", legacy: "lp_history", summary: "What an amount in a price range really earned over the last days, against holding", read_only: true, market_data: true, example: r#"{"pool":"base:0xd0b53d9277642d899df5c87a3966a349a798f224","amountUsd":1000,"days":7}"# },
     ActionSpec { group: "pool", action: "plan", legacy: "lp_plan", summary: "Plan a deposit into a liquidity pool with token amounts", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
     ActionSpec { group: "pool", action: "estimate_earnings", legacy: "estimate_lp_earnings", summary: "Estimate daily, monthly and yearly LP earnings", read_only: true, market_data: true, example: r#"{"pool":"...","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "dex_summary", legacy: "dex_summary", summary: "Aggregate TVL, volume and pool counts by DEX", read_only: true, market_data: true, example: r#"{}"# },
@@ -80,14 +82,17 @@ pub const ACTIONS: &[ActionSpec] = &[
 
     // ---- yield ----
     ActionSpec { group: "yield", action: "compare", legacy: "compare_yield", summary: "Compare lending, vault, staking and RWA yields for a token", read_only: true, market_data: true, example: r#"{"token":"USDC","chain":"base"}"# },
+    ActionSpec { group: "yield", action: "vaults", legacy: "find_vaults", summary: "Find standard ERC-4626 vaults of any project by coin, size, real APY and instant withdrawal", read_only: true, market_data: true, example: r#"{"chain":"base","token":"USDC","instantOnly":true}"# },
     ActionSpec { group: "yield", action: "staking", legacy: "staking_rates", summary: "Liquid staking yields across ETH, SOL and HYPE", read_only: true, market_data: true, example: r#"{}"# },
+    ActionSpec { group: "yield", action: "aero_staked", legacy: "staked_yield", summary: "What LP positions staked in Aero gauges really earned over the last 30 days, per price range", read_only: true, market_data: true, example: r#"{"pool":"base:0x4a7af46bc8abc00048c6c7920a1488daf568366c","amountUsd":1000}"# },
     ActionSpec { group: "yield", action: "pendle", legacy: "pendle_markets", summary: "Pendle PT/YT fixed yield markets and implied APYs", read_only: true, market_data: true, example: r#"{"chain":"ethereum"}"# },
     ActionSpec { group: "yield", action: "merkl", legacy: "merkl_incentives", summary: "Active Merkl reward campaigns and extra APR", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
 
     // ---- lend ----
     ActionSpec { group: "lend", action: "rates", legacy: "lending_rates", summary: "Supply and borrow rates across Aave, Morpho, Compound and more", read_only: true, market_data: true, example: r#"{"token":"USDC"}"# },
     ActionSpec { group: "lend", action: "borrow_options", legacy: "borrow_options", summary: "Compare borrow rates and LTVs for a collateral/debt pair", read_only: true, market_data: true, example: r#"{"chain":"base","collateral":"WETH","borrow":"USDC"}"# },
-    ActionSpec { group: "lend", action: "loan_health", legacy: "loan_health", summary: "Check Aave V3 health factor and liquidation buffer for a wallet", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
+    ActionSpec { group: "lend", action: "loan_health", legacy: "loan_health", summary: "Check a wallet's loans: Aave V3 health factor and liquidation buffer, plus its Spark, Morpho and Compound loans", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
+    ActionSpec { group: "lend", action: "crash_test", legacy: "crash_test", summary: "What happens to a wallet's loans when a coin falls: health after each drop and the drop that liquidates", read_only: true, market_data: false, example: r#"{"wallet":"0x...","coin":"ETH","drops":[10,20,30,50]}"# },
     ActionSpec { group: "lend", action: "liquidations_upcoming", legacy: "liquidations_upcoming", summary: "Stressed lending markets and optional wallet liquidation risk", read_only: true, market_data: true, example: r#"{}"# },
 
     // ---- wallet ----

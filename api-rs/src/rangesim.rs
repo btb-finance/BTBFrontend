@@ -124,7 +124,7 @@ pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
             })
         })
         .collect();
-    json!({
+    let mut out = json!({
         "pool": crate::pools::pool_key(p), "pair": p.pair, "chain": p.chain, "amountUsd": amount, "days": days,
         "dailyVolatilityPct": num((vol * 10000.0).round() / 100.0), "volatilitySource": vol_src, "aprAnchor": anchor_src,
         "ranges": rows,
@@ -133,7 +133,19 @@ pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
             "netVsHoldUsd = fees minus impermanent loss at a typical price move for the period. Big moves cost far more: see lossAtMoves.",
             "Estimates from recent data, not promises. Not financial advice.",
         ],
-    })
+    });
+    // Beside the estimate: what fixed ranges really did.
+    for (k, v) in [("measured", &p.measured), ("stakedMeasured", &p.staked_measured)] {
+        if let Some(v) = v {
+            out[k] = v.clone();
+        }
+    }
+    if p.measured.is_some()
+        && let Some(n) = out["notes"].as_array_mut()
+    {
+        n.push(json!("measured: what ranges opened that many days ago and never moved really earned, from the pool's own fee counters (aprPct from fees, netPct the whole result against holding). lp_history does the same for any width and amount."));
+    }
+    out
 }
 
 /// APR of a ±20% range left alone for a year (no resets): the honest figure for money nobody manages.

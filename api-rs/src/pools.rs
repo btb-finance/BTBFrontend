@@ -44,6 +44,11 @@ pub struct Pool {
     /// Set (possibly to a non-finite value) when the snapshot has a ±5 % range APR.
     pub apr_range: Option<f64>,
     pub range_yield: Option<RangeYield>,
+    /// What fixed ranges really earned over up to 30 days (src/realapr.rs): a list of {range, lowPct, highPct, aprPct,
+    /// netPct, inRangePct, days, measured}. `staked_measured`: the same for positions staked in the
+    /// pool's gauge (src/aerostaked.rs), the list under `ranges`; a figure that is not certain is null there.
+    pub measured: Option<Value>,
+    pub staked_measured: Option<Value>,
     pub volume_24h_usd: Option<f64>,
     pub fees_24h_usd: Option<f64>,
     pub stablecoin: Option<bool>,
@@ -187,7 +192,8 @@ pub fn pool_key(p: &Pool) -> String {
 
 // ---- numbers ----
 
-/// The APR a liquidity provider sees first: the measured ±5 % range APR when there is one, else base plus rewards.
+/// aprPct: the measured ±5 % range APR, its range opened anew every day, when there is one, else base plus rewards. What
+/// a range nobody touches earned is `real_apr`, a field of its own, so that aprPct keeps its meaning for apps using it.
 pub fn headline_apr(p: &Pool) -> f64 {
     if let Some(r) = p.apr_range.filter(|r| r.is_finite()) {
         return r;
@@ -196,6 +202,19 @@ pub fn headline_apr(p: &Pool) -> f64 {
         return a;
     }
     p.apy_base.unwrap_or(0.0) + p.apy_reward.unwrap_or(0.0)
+}
+
+/// What the fixed range that stands for the pool really earned, opened once and left alone (src/realapr.rs).
+fn real_apr(p: &Pool) -> Option<Value> {
+    crate::realapr::headline(p.measured.as_ref()?, p.stable())
+}
+/// The same range staked in the pool's gauge (src/aerostaked.rs): rewards in place of fees.
+fn real_staked_apr(p: &Pool) -> Option<Value> {
+    crate::realapr::headline(&p.staked_measured.as_ref()?["ranges"], p.stable())
+}
+/// The better of the two as a yearly rate, for ranking: a pool without one comes after all that have one.
+pub fn real_apr_pct(p: &Pool) -> f64 {
+    [real_apr(p), real_staked_apr(p)].into_iter().flatten().filter_map(|r| r["aprPct"].as_f64()).fold(f64::NEG_INFINITY, f64::max)
 }
 
 pub fn fee_pct(p: &Pool) -> Option<f64> {
@@ -544,6 +563,8 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     } else {
         "base + reward APR"
     };
+    // Whether the headline was measured on the pool or worked out from volume; baseAprPct is always the volume one.
+    let measured = p.apr_range.is_some() && p.range_yield.is_some();
     let ry = p.range_yield.as_ref();
     let mut m = Map::new();
     m.insert("key".into(), json!(pool_key(p)));
@@ -561,8 +582,13 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     m.insert("dex".into(), json!(dex));
     m.insert("feePct".into(), opt_num(fee_pct(p)));
     m.insert("tvlUsd".into(), num(js_round(p.tvl())));
+    m.insert("realApr".into(), json!(real_apr(p)));
+    if let Some(s) = real_staked_apr(p) {
+        m.insert("realStakedApr".into(), s);
+    }
     m.insert("aprPct".into(), num(round2(headline_apr(p))));
     m.insert("aprKind".into(), json!(apr_kind));
+    m.insert("aprSource".into(), json!(if measured { "measured" } else { "estimated from volume" }));
     m.insert("baseAprPct".into(), opt_num(p.apy_base.map(round2)));
     m.insert("rewardAprPct".into(), opt_num(p.apy_reward.map(round2)));
     m.insert("volume24hUsd".into(), opt_num(p.volume_24h_usd.map(js_round)));
@@ -572,6 +598,11 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     m.insert("inRangePct".into(), opt_num(ry.and_then(|r| r.in_range_pct)));
     m.insert("vsHoldPct".into(), opt_num(ry.and_then(|r| r.net_pct).map(round2)));
     m.insert("measuredDays".into(), opt_num(ry.and_then(|r| r.days)));
+    for (k, v) in [("measured", &p.measured), ("stakedMeasured", &p.staked_measured)] {
+        if let Some(v) = v {
+            m.insert(k.into(), v.clone());
+        }
+    }
     m.insert("risk".into(), json!(risk.grade.to_string()));
     m.insert("riskScore".into(), json!(risk.score));
     m.insert("canAddOnBtb".into(), json!(addable(p)));
@@ -635,5 +666,32 @@ mod tests {
         for volume in [Some(36_000_000.0), Some(9_000.0), None] {
             assert!(!quiet(&pool(73_000_000.0, volume)));
         }
+    }
+
+    #[test]
+    fn the_headline_says_where_it_comes_from() {
+        let mut p = pool(1e6, Some(1e6));
+        p.apy_base = Some(40.0);
+        let row = |p: &Pool| {
+            let b = brief(p, &pool_risk(p));
+            (b["aprPct"].as_f64(), b["aprSource"].as_str().unwrap().to_string(), b["aprConfidence"].as_str().unwrap().to_string(), b["baseAprPct"].as_f64())
+        };
+        assert_eq!(row(&p), (Some(40.0), "estimated from volume".into(), "medium".into(), Some(40.0)));
+        assert!(brief(&p, &pool_risk(&p))["realApr"].is_null() && real_apr_pct(&p) < 0.0);
+        // What a range left alone earned is told beside aprPct, which stays as it was.
+        p.measured = Some(json!([{ "range": "±5%", "highPct": 5.0, "aprPct": 21.5, "netPct": -1.5, "inRangePct": 30.0, "days": 30.0 }]));
+        assert_eq!(row(&p), (Some(40.0), "estimated from volume".into(), "medium".into(), Some(40.0)));
+        assert_eq!(brief(&p, &pool_risk(&p))["realApr"], json!({ "aprPct": 21.5, "range": "±5%", "inRangePct": 30.0, "vsHoldPct": -1.5, "days": 30.0 }));
+        assert_eq!(real_apr_pct(&p), 21.5);
+        // Staked: ranked by the better one, and a figure that is not certain counts for nothing.
+        p.staked_measured = Some(json!({ "ranges": [{ "range": "±5%", "highPct": 5.0, "aprPct": 48.0, "netPct": 1.0, "inRangePct": 30.0, "days": 30.0 }] }));
+        assert_eq!((real_apr_pct(&p), brief(&p, &pool_risk(&p))["realStakedApr"]["aprPct"].as_f64()), (48.0, Some(48.0)));
+        p.staked_measured = Some(json!({ "ranges": [{ "range": "±5%", "highPct": 5.0, "aprPct": null, "days": 30.0, "why": "x" }] }));
+        assert_eq!((real_apr_pct(&p), &brief(&p, &pool_risk(&p))["realStakedApr"]), (21.5, &Value::Null));
+        p.staked_measured = None;
+        assert!(brief(&p, &pool_risk(&p))["measured"].is_array() && brief(&p, &pool_risk(&p))["stakedMeasured"].is_null());
+        // The daily measured range stays first where there is one.
+        (p.apr_range, p.range_yield) = (Some(70.0), Some(RangeYield { days: Some(7.0), ..Default::default() }));
+        assert_eq!(row(&p), (Some(70.0), "measured".into(), "low".into(), Some(40.0)));
     }
 }

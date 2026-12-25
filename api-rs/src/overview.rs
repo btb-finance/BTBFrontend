@@ -12,7 +12,7 @@ const STABLES: &[&str] = &["USDC", "USDT", "USDG", "DAI", "USDS", "USDE", "PYUSD
 const HF_WARN: f64 = 1.5;
 const HF_DANGER: f64 = 1.15;
 
-fn is_stable(s: &str) -> bool {
+pub(crate) fn is_stable(s: &str) -> bool {
     STABLES.contains(&s.to_uppercase().as_str())
 }
 /// Whether auto-management is switched on for a position (wallet_positions reports it as an object, or null).
@@ -22,10 +22,19 @@ fn auto_on(p: &Value) -> bool {
 fn f(v: &Value) -> f64 {
     v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0)
 }
+/// A token balance as a person reads it: "48.537246995308665046" is "48.54". The exact one stays in `amount`.
+fn readable(balance: &str) -> String {
+    match balance.parse::<f64>() {
+        Ok(x) if x >= 1.0 => format!("{x:.2}").trim_end_matches('0').trim_end_matches('.').to_string(),
+        Ok(x) if x > 0.0 => format!("{x:.6}").trim_end_matches('0').trim_end_matches('.').to_string(),
+        _ => balance.to_string(),
+    }
+}
+
 fn r2(x: f64) -> Value {
     crate::pools::num((x * 100.0).round() / 100.0)
 }
-fn money(x: f64) -> String {
+pub(crate) fn money(x: f64) -> String {
     if x.abs() >= 1000.0 {
         let s = format!("{:.0}", x.abs());
         let mut out = String::new();
@@ -174,6 +183,68 @@ fn attention(danger: usize, warnings: usize, not_read: &[String]) -> String {
     out
 }
 
+/// The warning of a pool position that earns nothing at the price it has now.
+pub(crate) fn lp_warning(p: &Value) -> Option<Value> {
+    let usd = f(&p["valueUsd"]);
+    let text = |k: &str| p[k].as_str().unwrap_or("");
+    let mut w = json!({ "severity": "info", "type": "", "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "tokenId": p["tokenId"], "valueUsd": p["valueUsd"] });
+    if usd < 1.0 {
+        return None;
+    } else if p["inRange"] == false {
+        let auto = auto_on(p);
+        w["type"] = json!("lp_out_of_range");
+        w["message"] = json!(format!("{} on {} ({}) is out of range: {} earning no fees.{}", text("pair"), text("dex"), text("chain"), money(usd), if auto { " Auto-management will move it." } else { " Move the range, or turn on auto-management (auto_manage_setup)." }));
+        w["autoManaged"] = json!(auto);
+    } else if p["price"]["marketInRange"] == false {
+        w["type"] = json!("lp_off_market");
+        w["message"] = json!(format!("{} on {} ({}), {}: {}", text("pair"), text("dex"), text("chain"), money(usd), p["price"]["note"].as_str().unwrap_or("")));
+    } else {
+        return None;
+    }
+    w["manageLink"] = Value::Null;
+    Some(w)
+}
+
+/// What the wallet's tokens gained or lost in 24 hours, in dollars, and the one that moved most (in %).
+pub(crate) fn moved_today(tokens: &[Value]) -> (f64, Value) {
+    let mut total = 0.0;
+    let mut most: Option<(f64, &Value)> = None;
+    for t in tokens {
+        let (usd, Some(c)) = (f(&t["usd"]), t["change24hPct"].as_f64()) else { continue };
+        if c > -100.0 {
+            // From its worth a day ago: a token that doubled to $200 gained $100.
+            total += usd - usd / (1.0 + c / 100.0);
+        }
+        if usd >= 1.0 && most.is_none_or(|(best, _)| c.abs() > best.abs()) {
+            most = Some((c, t));
+        }
+    }
+    (total, most.map(|(c, t)| json!({ "symbol": t["symbol"], "chain": t["chain"], "usd": t["usd"], "change24hPct": c })).unwrap_or(Value::Null))
+}
+
+/// The one line about an overview, from the numbers in it, so that it can never say something else.
+pub(crate) fn headline(o: &Value) -> String {
+    let b = &o["breakdown"];
+    let (net, wallet) = (money(f(&o["netWorthUsd"])), money(f(&b["walletUsd"])));
+    let sum = |list: &Value, kind: Option<&str>, k: &str| list.as_array().into_iter().flatten().filter(|x| kind.is_none_or(|t| x["type"] == t)).map(|x| f(&x[k])).sum::<f64>();
+    if o["chain"] == "Solana" {
+        let fees = sum(&o["opportunities"], Some("pump_creator_fees"), "usd");
+        return format!("Net worth {net} on Solana ({} in protocols, {wallet} in the wallet). {}", money(f(&b["defiUsd"])), if fees >= 0.5 { format!("{} of Pump creator fees to claim.", money(fees)) } else { attention(0, o["warnings"].as_array().map_or(0, Vec::len), &[]).trim_end().to_string() });
+    }
+    let (debt, fees, rewards) = (f(&b["debtUsd"]), f(&b["uncollectedFeesUsd"]), f(&b["stakingRewardsUsd"]));
+    let warnings = o["warnings"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let not_read: Vec<String> = o["notRead"].as_array().into_iter().flatten().filter_map(|x| x.as_str().map(String::from)).collect();
+    let extra = sum(&o["opportunities"], None, "extraPerYearUsd");
+    format!(
+        "Net worth {net} ({} in protocols, {} in pools, {wallet} in the wallet{}). {}{}{}",
+        money(f(&b["protocolsUsd"]) - debt), money(f(&b["liquidityPoolsUsd"])),
+        if debt > 0.0 { format!(", after {} borrowed", money(debt)) } else { String::new() },
+        if fees + rewards >= 1.0 { format!("{} to collect ({} in LP fees, {} in staking rewards). ", money(fees + rewards), money(fees), money(rewards)) } else { String::new() },
+        attention(warnings.iter().filter(|w| w["severity"] == "danger").count(), warnings.len(), &not_read),
+        if extra >= 1.0 { format!("Moving idle or low-earning stablecoins could add about {} a year.", money(extra)) } else { String::new() },
+    )
+}
+
 pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?.trim().to_string();
     if crate::solana::is_address(&wallet) {
@@ -249,7 +320,6 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let lp_usd: f64 = lps.iter().map(|p| f(&p["valueUsd"])).sum();
     let fees: f64 = lps.iter().map(|p| f(&p["uncollectedFeesUsd"])).sum();
     let rewards: f64 = lps.iter().map(|p| f(&p["staked"]["earnedUsd"])).sum();
-    let manage = positions["manageLink"].clone();
 
     // ---- warnings ----
     let mut warnings = Vec::new();
@@ -265,26 +335,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             }));
         }
     }
-    for p in &lps {
-        if p["inRange"].as_bool() == Some(false) && f(&p["valueUsd"]) >= 1.0 {
-            let auto = auto_on(p);
-            warnings.push(json!({
-                "severity": "info",
-                "type": "lp_out_of_range",
-                "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "tokenId": p["tokenId"], "valueUsd": p["valueUsd"],
-                "message": format!("{} on {} ({}) is out of range: {} earning no fees.{}", p["pair"].as_str().unwrap_or(""), p["dex"].as_str().unwrap_or(""), p["chain"].as_str().unwrap_or(""), money(f(&p["valueUsd"])), if auto { " Auto-management will move it." } else { " Move the range, or turn on auto-management (auto_manage_setup)." }),
-                "autoManaged": auto, "manageLink": manage,
-            }));
-        } else if p["price"]["marketInRange"] == false && f(&p["valueUsd"]) >= 1.0 {
-            warnings.push(json!({
-                "severity": "info",
-                "type": "lp_off_market",
-                "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "tokenId": p["tokenId"], "valueUsd": p["valueUsd"],
-                "message": format!("{} on {} ({}), {}: {}", p["pair"].as_str().unwrap_or(""), p["dex"].as_str().unwrap_or(""), p["chain"].as_str().unwrap_or(""), money(f(&p["valueUsd"])), p["price"]["note"].as_str().unwrap_or("")),
-                "manageLink": manage,
-            }));
-        }
-    }
+    warnings.extend(lps.iter().filter_map(lp_warning));
 
     // ---- opportunities ----
     let mut opportunities = Vec::new();
@@ -303,7 +354,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         opportunities.push(json!({
             "type": "idle_stablecoin",
             "chain": t["chain"], "chainId": chain, "token": sym, "amount": t["balance"], "usd": r2(usd),
-            "message": format!("{} {} on {} earns nothing. {} ({}) pays {:.2}%: about {} a year.", t["balance"].as_str().unwrap_or(""), sym, t["chain"].as_str().unwrap_or(""), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate, money(usd * rate / 100.0)),
+            "message": format!("{} {} on {} earns nothing. {} ({}) pays {:.2}%: about {} a year.", readable(t["balance"].as_str().unwrap_or("")), sym, t["chain"].as_str().unwrap_or(""), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate, money(usd * rate / 100.0)),
             "extraPerYearUsd": r2(usd * rate / 100.0),
             "to": market_brief(best),
             "act": [{ "tool": tool, "arguments": args }],
@@ -349,25 +400,12 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let gross_assets = (wallet_usd + defi_usd).max(0.0);
     let share = |part: f64| if gross_assets > 0.0 { r2(part / gross_assets * 100.0) } else { json!(0.0) };
 
-    let danger = warnings.iter().filter(|w| w["severity"] == "danger").count();
-    let extra: f64 = opportunities.iter().map(|o| f(&o["extraPerYearUsd"])).sum();
-    let headline = format!(
-        "Net worth {} ({} in protocols, {} in pools, {} in the wallet{}). {}{}{}",
-        money(net), money(protocols_usd - debt), money(lp_usd), money(wallet_usd),
-        if debt > 0.0 { format!(", after {} borrowed", money(debt)) } else { String::new() },
-        if fees + rewards >= 1.0 { format!("{} to collect ({} in LP fees, {} in staking rewards). ", money(fees + rewards), money(fees), money(rewards)) } else { String::new() },
-        attention(danger, warnings.len(), &not_read),
-        if extra >= 1.0 { format!("Moving idle or low-earning stablecoins could add about {} a year.", money(extra)) } else { String::new() },
-    );
-
     let mut raw_tokens: Vec<Value> = tokens["tokens"].as_array().cloned().unwrap_or_default().into_iter()
         .filter(|t| !counted.contains(&(t["chainId"].as_i64().unwrap_or(0), t["address"].as_str().unwrap_or("").to_lowercase())))
         .collect();
     raw_tokens.sort_by(|x, y| f(&y["usd"]).total_cmp(&f(&x["usd"])));
     let changes_24h = fetch_change_24h(ctx.http, &raw_tokens).await;
 
-    let mut total_change_24h_usd = 0.0f64;
-    let mut moved_most: Option<(f64, Value)> = None;
     let top_tokens: Vec<Value> = raw_tokens
         .into_iter()
         .take(80)
@@ -375,23 +413,11 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             let cid = t["chainId"].as_i64().unwrap_or(0);
             let addr = t["address"].as_str().unwrap_or("").to_lowercase();
             let sym = t["symbol"].as_str().unwrap_or("");
-            let usd_val = f(&t["usd"]);
             let chg = if is_stable(sym) {
                 Some(0.0)
             } else {
                 changes_24h.get(&(cid, addr)).copied()
             };
-            if let Some(c) = chg {
-                total_change_24h_usd += usd_val * (c / 100.0);
-                if usd_val >= 1.0 && moved_most.as_ref().is_none_or(|(best, _)| c.abs() > best.abs()) {
-                    moved_most = Some((c, json!({
-                        "symbol": t["symbol"],
-                        "chain": t["chain"],
-                        "usd": t["usd"],
-                        "change24hPct": c,
-                    })));
-                }
-            }
             json!({
                 "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"],
                 "address": t["address"], "decimals": t["decimals"], "amount": t["balance"],
@@ -399,6 +425,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             })
         })
         .collect();
+    let (total_change_24h_usd, moved_most) = moved_today(&top_tokens);
 
     // Blended APY across earning protocol positions and LP positions.
     let mut weighted_apy = 0.0f64;
@@ -447,14 +474,14 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     let blended_apy = if earning_usd > 0.0 { weighted_apy / earning_usd } else { 0.0 };
     let change_24h_pct = if net > 0.0 { total_change_24h_usd / net * 100.0 } else { 0.0 };
 
-    Ok(json!({
+    let mut out = json!({
         "wallet": wallet,
-        "headline": headline,
+        "headline": "",
         "netWorthUsd": r2(net),
         "change24hUsd": r2(total_change_24h_usd),
         "change24hPct": r2(change_24h_pct),
         "blendedApyPct": r2(blended_apy),
-        "movedMostToday": moved_most.map(|(_, v)| v).unwrap_or(Value::Null),
+        "movedMostToday": moved_most,
         "breakdown": {
             "protocolsUsd": r2(protocols_usd),
             "debtUsd": r2(debt),
@@ -471,14 +498,25 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         "opportunities": opportunities,
         "holdings": {
             "protocols": enriched_protocols,
-            "liquidityPools": lps.iter().map(|p| json!({ "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "valueUsd": p["valueUsd"], "inRange": p["inRange"], "uncollectedFeesUsd": p["uncollectedFeesUsd"], "autoManaged": auto_on(p), "heldBy": p["heldBy"], "tokenId": p["tokenId"], "feePct": p["feePct"], "apyPct": position_apy(p), "price": p["price"], "amounts": p["amounts"], "uncollectedFees": p["uncollectedFees"], "staked": p["staked"] })).collect::<Vec<_>>(),
+            "liquidityPools": lps.iter().map(|p| {
+                let mut row = json!({ "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "valueUsd": p["valueUsd"], "inRange": p["inRange"], "uncollectedFeesUsd": p["uncollectedFeesUsd"], "autoManaged": auto_on(p), "heldBy": p["heldBy"], "tokenId": p["tokenId"], "feePct": p["feePct"], "apyPct": position_apy(p), "price": p["price"], "amounts": p["amounts"], "uncollectedFees": p["uncollectedFees"], "staked": p["staked"] });
+                // What moves its value with the live price (reprice.rs), where the read names it.
+                for k in ["chainId", "pool", "token0", "token1"] {
+                    if !p[k].is_null() {
+                        row[k] = p[k].clone();
+                    }
+                }
+                row
+            }).collect::<Vec<_>>(),
             "walletTokens": top_tokens,
         },
         "swappable": tokens["tokens"].as_array().map(|a| a.iter().take(120).map(|t| json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "decimals": t["decimals"], "balance": t["balance"], "priceUsd": t["priceUsd"], "usd": t["usd"] })).collect::<Vec<_>>()).unwrap_or_default(),
         "sources": sources,
         "notRead": not_read,
         "howToAct": "Each opportunity's act list is the build calls to make, in order; each returns a signLink for the person. Nothing here signs or sends. Not financial advice.",
-    }))
+    });
+    out["headline"] = json!(headline(&out));
+    Ok(out)
 }
 
 pub fn definitions(read: &Value) -> Vec<Value> {
@@ -536,15 +574,10 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
             }
         }
     }
-    let headline = format!(
-        "Net worth {} on Solana ({} in protocols, {} in the wallet). {}",
-        money(net), money(protocols), money(wallet_usd),
-        if f(&fees["usd"]) >= 0.5 { format!("{} of Pump creator fees to claim.", money(f(&fees["usd"]))) } else { "Nothing needs attention.".into() }
-    );
     let gross = (protocols + wallet_usd).max(0.0);
     let share = |part: f64| if gross > 0.0 { r2(part / gross * 100.0) } else { json!(0.0) };
-    Ok(json!({
-        "wallet": wallet, "chain": "Solana", "headline": headline, "netWorthUsd": r2(net),
+    let mut out = json!({
+        "wallet": wallet, "chain": "Solana", "headline": "", "netWorthUsd": r2(net),
         "change24hUsd": 0.0, "change24hPct": 0.0, "blendedApyPct": 0.0, "movedMostToday": Value::Null,
         // As on EVM: pool positions are counted on their own line only, and `defiUsd` is both together.
         "breakdown": { "protocolsUsd": r2((protocols - lp_usd).max(0.0)), "debtUsd": 0, "liquidityPoolsUsd": r2(lp_usd), "defiUsd": r2(protocols), "walletUsd": r2(wallet_usd), "walletSharePct": share(wallet_usd), "defiSharePct": share(protocols), "borrowedSharePct": 0.0 },
@@ -556,7 +589,9 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
         },
         "sources": { "solana": "ok" },
         "howToAct": "On Solana BTB builds swaps (build_swap), Orca and Raydium deposits (build_add_liquidity), Pump launches and fee claims. Not financial advice.",
-    }))
+    });
+    out["headline"] = json!(headline(&out));
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -574,6 +609,13 @@ mod tests {
         assert_eq!(t, ["polygon wallet tokens (chain timed out)"]);
         assert_eq!(l, ["Ethereum Uniswap V4"]);
         assert!(gaps(&json!({}), &json!({ "chainsRead": [{ "chain": "base" }] }), &json!({ "notRead": [] })).iter().all(|g| g.is_empty()));
+    }
+
+    #[test]
+    fn a_day_change_counts_from_yesterdays_worth() {
+        let (usd, most) = moved_today(&[json!({ "symbol": "A", "usd": 200.0, "change24hPct": 100.0 }), json!({ "symbol": "B", "usd": 50.0, "change24hPct": -50.0 }), json!({ "symbol": "C", "usd": 9.0, "change24hPct": null })]);
+        assert_eq!((usd, most["symbol"].as_str()), (50.0, Some("A")));
+        assert!(moved_today(&[]).1.is_null());
     }
 
     #[test]

@@ -3,7 +3,9 @@
 //! Giga, Ramses, UP and Alandale, including positions staked in gauges and farms. Pair, amounts, USD value, range,
 //! live uncollected fees and staking rewards. Where Blockscout indexes the chain (BLOCKSCOUT_API_KEY: Ethereum,
 //! Robinhood Chain, Arc; ALCHEMY_KEY for Base and BNB Chain) the wallet's position NFTs are listed first and only those are decoded, which also replaces
-//! the Uniswap V4 log scan; elsewhere each DEX is asked directly. Reads go through the RPC pool as Multicall3 batches;
+//! the Uniswap V4 log scan; elsewhere each DEX is asked directly. Before any of that one program in the node (oneread.rs) reads a wallet's
+//! V3 style and Aero staked positions whole, and one in the V4 position manager's place (v4owners.rs) finds its V4 ids;
+//! all else here is what they leave open. Reads go through the RPC pool as Multicall3 batches;
 //! chains where the wallet never sent anything and holds no position are skipped; Aero and UP gauge lists are remembered so a later read only checks new pools.
 //! Port of src/lib/mcp/positions.ts and the readers it calls.
 
@@ -18,9 +20,12 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub mod manage;
+pub(crate) mod oneread;
 
 const ZERO: &str = "0x0000000000000000000000000000000000000000";
 pub(crate) const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
+/// Most position NFTs read of one wallet on one manager, open or closed; what is left out is named in notRead.
+const MOST: usize = 2_000;
 const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901];
 
 fn chain_name(id: i64) -> &'static str {
@@ -184,8 +189,16 @@ fn uw(x: u128) -> [u8; 32] {
 /// Many reads on one chain: Multicall3 aggregate3 in batches of 300, each answer the raw return bytes (None when
 /// that call failed). Goes through the RPC pool.
 pub(crate) async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)]) -> Vec<Option<Vec<u8>>> {
+    #[cfg(test)]
+    if let Ok(b) = USUAL_AT.try_with(|b| *b) {
+        return mc_usual(http, chain, calls, b).await;
+    }
     mc_at(http, chain, calls, None).await
 }
+
+// Tests that compare read the usual way inside this, at one block.
+#[cfg(test)]
+tokio::task_local! { pub(crate) static USUAL_AT: Option<u64>; }
 
 /// mc for balanceOf calls: they are small, so 500 go in one request and long token lists take a few requests, not dozens.
 /// A refused batch is still split.
@@ -202,7 +215,33 @@ pub(crate) async fn mc_at(http: &reqwest::Client, chain: i64, calls: &[(String, 
 /// XDC has no Multicall3: each call is its own request there.
 const NO_MULTICALL: &[i64] = &[50];
 
+/// One small program first (onecall.rs); what it leaves open is asked through Multicall3 as before.
 async fn mc_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>, size: usize, patience: Duration) -> Vec<Option<Vec<u8>>> {
+    use crate::onecall::Said;
+    // balanceOf needs little; anything else gets what a quoter needs.
+    let (part, cap) = if size >= 500 { (1000, 300_000) } else { (size, 5_000_000) };
+    let said = crate::onecall::many(http, chain, calls, block, part, cap, patience.min(Duration::from_secs(8))).await;
+    let open: Vec<usize> = (0..calls.len()).filter(|&i| said[i] == Said::Open).collect();
+    let mut out: Vec<Option<Vec<u8>>> = said.into_iter().map(|s| match s { Said::Yes(d) if !d.is_empty() => Some(d), _ => None }).collect();
+    if open.len() == calls.len() {
+        return mc_usual_sized(http, chain, calls, block, size, patience).await;
+    }
+    if !open.is_empty() {
+        let rest: Vec<(String, Vec<u8>)> = open.iter().map(|&i| calls[i].clone()).collect();
+        for (i, a) in open.into_iter().zip(mc_usual_sized(http, chain, &rest, block, size, patience).await) {
+            out[i] = a;
+        }
+    }
+    out
+}
+
+/// Only the usual way, to compare with.
+#[cfg(test)]
+pub(crate) async fn mc_usual(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
+    mc_usual_sized(http, chain, calls, block, 300, Duration::from_secs(20)).await
+}
+
+async fn mc_usual_sized(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>, size: usize, patience: Duration) -> Vec<Option<Vec<u8>>> {
     let tag = block.map(|b| format!("0x{b:x}")).unwrap_or_else(|| "latest".into());
     let tag = &tag;
     let (out, silent) = in_batches(calls.len(), if NO_MULTICALL.contains(&chain) { 1 } else { size }, |r| async move {
@@ -431,11 +470,17 @@ fn decode_position(d: &Dex, owner: &str, id: u128, b: &[u8]) -> Option<Pos> {
 /// Positions the owner holds in its wallet on one position manager (balanceOf + tokenOfOwnerByIndex).
 async fn owned_ids(http: &reqwest::Client, chain: i64, npm: &str, owner: &str) -> Vec<u128> {
     let n = mc(http, chain, &[(npm.to_string(), call_data("balanceOf(address)", &[aw(owner)]))]).await;
-    let n = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(0).min(200);
+    let held = n[0].as_ref().map(|b| u(b, 0) as usize).unwrap_or(0);
+    let n = held.min(MOST);
     if n == 0 {
         return vec![];
     }
-    let calls: Vec<(String, Vec<u8>)> = (0..n).map(|i| (npm.to_string(), call_data("tokenOfOwnerByIndex(address,uint256)", &[aw(owner), uw(i as u128)]))).collect();
+    if held > n {
+        let label = DEXES.iter().find(|d| d.chain == chain && d.npm.eq_ignore_ascii_case(npm)).map_or(npm, |d| d.label);
+        crate::missed::note(chain, &format!("{} of the {held} {label} positions", held - n));
+    }
+    // The newest are at the end.
+    let calls: Vec<(String, Vec<u8>)> = (held - n..held).map(|i| (npm.to_string(), call_data("tokenOfOwnerByIndex(address,uint256)", &[aw(owner), uw(i as u128)]))).collect();
     mc(http, chain, &calls).await.into_iter().flatten().map(|b| u(&b, 0)).collect()
 }
 
@@ -538,29 +583,39 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
     for (j, &i) in live.iter().enumerate() {
         let (Some(lo), Some(hi)) = (&ticks[j * 2], &ticks[j * 2 + 1]) else { continue };
         let p = &ps[i];
-        let s = &state[p.pool.as_ref().unwrap()];
-        let (o0, o1) = match p.layout {
-            Layout::Algebra => (4, 5),
-            Layout::Slip => (3, 4),
-            _ => (2, 3),
-        };
-        let inside = |global: &[u8], below: &[u8], above: &[u8]| -> [u8; 32] {
-            let b = if p.tick >= p.tick_lower { below.to_vec() } else { sub256_bytes(global, below).to_vec() };
-            let a = if p.tick < p.tick_upper { above.to_vec() } else { sub256_bytes(global, above).to_vec() };
-            sub256_bytes(&sub256_bytes(global, &b), &a)
-        };
-        let in0 = inside(&s.3, w(lo, o0), w(hi, o0));
-        let in1 = inside(&s.4, w(lo, o1), w(hi, o1));
-        let l = p.liquidity as f64;
-        let two128 = 2f64.powi(128);
-        let d0 = sub256(&in0, &p.fgi0) * l / two128;
-        let d1 = sub256(&in1, &p.fgi1) * l / two128;
-        // A wrapped subtraction from a bad read shows up as an absurd number: keep tokensOwed then.
-        if d0 < two128 && d1 < two128 {
-            let p = &mut ps[i];
-            p.fees0 = p.owed0 + d0;
-            p.fees1 = p.owed1 + d1;
-        }
+        let (o0, o1) = outside(p.layout);
+        let (s, p) = (&state[p.pool.as_ref().unwrap()], &mut ps[i]);
+        grow(p, [&s.3, &s.4], [w(lo, o0), w(lo, o1)], [w(hi, o0), w(hi, o1)]);
+    }
+}
+
+/// Where ticks() keeps the fee growth outside, for token0 and token1.
+fn outside(l: Layout) -> (usize, usize) {
+    match l {
+        Layout::Algebra => (4, 5),
+        Layout::Slip => (3, 4),
+        _ => (2, 3),
+    }
+}
+
+/// Adds to what the position is owed the fees earned since it was last touched: from the pool's fee growth and the
+/// growth outside its two ticks, for token0 and token1.
+fn grow(p: &mut Pos, global: [&[u8]; 2], lo: [&[u8]; 2], hi: [&[u8]; 2]) {
+    let inside = |global: &[u8], below: &[u8], above: &[u8]| -> [u8; 32] {
+        let b = if p.tick >= p.tick_lower { below.to_vec() } else { sub256_bytes(global, below).to_vec() };
+        let a = if p.tick < p.tick_upper { above.to_vec() } else { sub256_bytes(global, above).to_vec() };
+        sub256_bytes(&sub256_bytes(global, &b), &a)
+    };
+    let in0 = inside(global[0], lo[0], hi[0]);
+    let in1 = inside(global[1], lo[1], hi[1]);
+    let l = p.liquidity as f64;
+    let two128 = 2f64.powi(128);
+    let d0 = sub256(&in0, &p.fgi0) * l / two128;
+    let d1 = sub256(&in1, &p.fgi1) * l / two128;
+    // A wrapped subtraction from a bad read shows up as an absurd number: keep tokensOwed then.
+    if d0 < two128 && d1 < two128 {
+        p.fees0 = p.owed0 + d0;
+        p.fees1 = p.owed1 + d1;
     }
 }
 
@@ -662,12 +717,29 @@ async fn gauges(http: &reqwest::Client, chain: i64, source: &str, aero: bool) ->
     list
 }
 
-/// Positions an owner has staked: UP gauges (voter), Aero gauges (factory pools) and Giga's MasterChef farm.
-async fn staked(http: &reqwest::Client, chain: i64, owner: &str) -> Vec<Pos> {
+/// Positions the owners have staked. Aero's gauges are walked by one program where a node runs it, the rest is read
+/// for each owner as in `staked`.
+async fn all_staked(http: &reqwest::Client, chain: i64, owners: &[String]) -> Vec<Pos> {
+    let one = async {
+        match DEXES.iter().find(|d| d.chain == chain && d.protocol == "aero-cl") {
+            Some(d) => oneread::staked(http, d, owners, None).await,
+            None => None,
+        }
+    };
+    let (one, rest) = futures::join!(one, join_all(owners.iter().map(|o| staked(http, chain, o, false))));
+    let aero = match one {
+        Some(ps) => ps,
+        None => join_all(owners.iter().map(|o| staked(http, chain, o, true))).await.concat(),
+    };
+    rest.into_iter().flatten().chain(aero).collect()
+}
+
+/// Positions an owner has staked: in Aero's gauges (factory pools), or else UP gauges (voter) and Giga's MasterChef farm.
+async fn staked(http: &reqwest::Client, chain: i64, owner: &str, aero: bool) -> Vec<Pos> {
     let mut out = Vec::new();
     let venues: Vec<(&Dex, Option<&str>, bool, &str)> = DEXES
         .iter()
-        .filter(|d| d.chain == chain)
+        .filter(|d| d.chain == chain && (d.protocol == "aero-cl") == aero)
         .filter_map(|d| match d.protocol {
             "up-v3" => Some((d, Some(UP_VOTER), false, "UP")),
             "aero-cl" => Some((d, None, true, "AERO")),
@@ -914,14 +986,15 @@ async fn given_positions(http: &reqwest::Client, chain: i64, wallet: &str) -> bo
 }
 
 async fn v4_positions(http: &reqwest::Client, v: &V4, owner: &str, known: Option<Vec<u128>>) -> Result<Vec<Pos>, String> {
-    let ids = match known {
+    let mut ids = match known {
         Some(ids) => ids,
         None => v4_log_ids(http, v, owner).await?,
     };
+    ids.sort_unstable();
     if ids.is_empty() {
         return Ok(vec![]);
     }
-    let ids: Vec<u128> = ids.into_iter().rev().take(300).collect();
+    let ids: Vec<u128> = ids.into_iter().rev().take(MOST).collect();
     let own = mc(http, v.chain, &ids.iter().map(|id| (v.posm.to_string(), call_data("ownerOf(uint256)", &[uw(*id)]))).collect::<Vec<_>>()).await;
     let ids: Vec<u128> = ids.iter().zip(own).filter(|(_, o)| o.as_ref().is_some_and(|b| addr(b, 0).eq_ignore_ascii_case(owner))).map(|(i, _)| *i).collect();
     if ids.is_empty() {
@@ -1083,7 +1156,7 @@ async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<
 }
 
 pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    crate::missed::collect(read_wallet(a, ctx)).await
+    crate::missed::collect(read_wallet(a, ctx.http, ctx.convex)).await
 }
 
 struct Rows {
@@ -1177,7 +1250,7 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
             let job = jobs.iter().find(|j| j["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && j["tokenId"].as_str() == Some(&p.id.to_string()));
             let k = kr.and_then(|rows| rows.iter().find(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(p.chain) && r["tokenId"].as_str() == Some(&p.id.to_string())));
             json!({
-                "chain": chain_name(p.chain), "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
+                "chain": chain_name(p.chain), "chainId": p.chain, "pool": p.pool, "token0": p.token0, "token1": p.token1, "dex": p.dex, "pair": format!("{}-{}", m0.0, m1.0),
                 "feePct": p.fee_ppm.map(|x| x as f64 / 10_000.0), "tokenId": p.id.to_string(), "positionManager": p.npm,
                 "heldBy": if p.owner == wallet { "wallet" } else { "BTB smart wallet" }, "owner": p.owner,
                 "inRange": if unknown { Value::Null } else { json!(p.liquidity > 0 && p.tick >= p.tick_lower && p.tick < p.tick_upper) },
@@ -1209,8 +1282,7 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
     Rows { rows, value, fees, unpriced, rewards_usd }
 }
 
-async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let http = ctx.http;
+async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client, convex: &str) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "address")?.or(opt_str(a, "wallet")?).unwrap_or_default().trim().to_lowercase();
     if !crate::launchpads::is_addr(&wallet) {
         return Err(bad("address must be a 0x wallet address"));
@@ -1221,7 +1293,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     };
     let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.is_none_or(|o| o == *c)).collect();
     let (jobs, kr, used) = futures::join!(
-        convex_jobs(http, ctx.convex, &wallet),
+        convex_jobs(http, convex, &wallet),
         krystal(http, &wallet),
         join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || match crate::tokens::used(http, *c, &w).await.0 {
             Some(true) => true,
@@ -1254,54 +1326,98 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             let mut found: Vec<Pos> = Vec::new();
             let mut missed: Vec<String> = Vec::new();
             // V3-style managers and staking for every owner, and Uniswap V4 for the wallet, all at the same time.
-            // NFT index first: which position NFTs each owner holds, in one call, so only those are decoded.
-            let indexed: HashMap<String, Option<Vec<(String, u128)>>> = join_all(owners.iter().map(|o| async move { (o.clone(), alchemy_nfts(http, c, o).await) })).await.into_iter().collect();
+            // The NFT index (which position NFTs an owner holds, in one call) is only asked when the chain did not say.
+            let index: Vec<tokio::sync::OnceCell<Option<Vec<(String, u128)>>>> = owners.iter().map(|_| Default::default()).collect();
+            let (index, owned_by) = (&index, &owners);
+            let indexed = |i: usize| index[i].get_or_init(move || alchemy_nfts(http, c, &owned_by[i]));
             let v3_and_staked = async {
-                let (reads, st) = futures::join!(
-                    join_all(owners.iter().flat_map(|o| DEXES.iter().filter(move |d| d.chain == c).map(move |d| (d, o.clone()))).map(|(d, o)| {
-                        let idx = indexed.get(&o).cloned().flatten();
+                let held = async {
+                    let dexes: Vec<&Dex> = DEXES.iter().filter(|d| d.chain == c).collect();
+                    let (mut out, open) = match oneread::held(http, c, &dexes, &owners, None).await {
+                        Some(h) => (h.found, h.open),
+                        None => (vec![], (0..owners.len()).flat_map(|o| (0..dexes.len()).map(move |d| (d, o))).collect()),
+                    };
+                    let reads = join_all(open.into_iter().map(|(d, o)| {
+                        let (d, owner, indexed) = (dexes[d], &owners[o], &indexed);
                         async move {
-                            let ids = match idx {
+                            let ids = match indexed(o).await {
                                 Some(list) => list.iter().filter(|(k, _)| k.eq_ignore_ascii_case(d.npm)).map(|(_, id)| *id).collect(),
-                                None => owned_ids(http, c, d.npm, &o).await,
+                                None => owned_ids(http, c, d.npm, owner).await,
                             };
-                            read_positions(http, d, &o, &ids).await
+                            read_positions(http, d, owner, &ids).await
                         }
-                    })),
-                    join_all(owners.iter().map(|o| staked(http, c, o)))
-                );
-                reads.into_iter().chain(st).flatten().collect::<Vec<Pos>>()
+                    }))
+                    .await;
+                    out.extend(reads.into_iter().flatten());
+                    out
+                };
+                let (mut held, st) = futures::join!(held, all_staked(http, c, &owners));
+                held.extend(st);
+                held
             };
             // Uniswap V4: the wallet only (BTB smart wallets cannot hold V4).
             let v4 = async {
                 let Some(v) = V4S.iter().find(|v| v.chain == c).filter(|_| used_here) else { return Ok(vec![]) };
-                // The manager's own count first: none held settles it without any index.
-                let held = v4_count(http, v, &wallet).await;
+                // The manager's own storage first: how many the wallet holds, and the newest of them. None held settles
+                // it without any index.
+                let look = crate::v4owners::newest(http, c, v.posm, &wallet, None).await;
+                let held = match &look {
+                    Some(l) => Some(l.held),
+                    None => v4_count(http, v, &wallet).await,
+                };
                 if held == Some(0) {
                     return Ok(vec![]);
                 }
-                let own = match held { Some(n) => crate::v4owners::ids(http, c, &wallet, n).await, None => None };
-                let from_index: Option<Vec<u128>> = indexed.get(&wallet).cloned().flatten().map(|l| l.iter().filter(|(k, _)| k.eq_ignore_ascii_case(v.posm)).map(|(_, id)| *id).collect());
-                let known: Option<Vec<u128>> = if own.is_some() {
-                    own
-                } else if from_index.is_some() {
-                    from_index
-                } else if KRYSTAL_CHAINS.contains(&c) {
-                    kr.as_ref().map(|rows| rows.iter().filter(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(c) && r["tokenAddress"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(v.posm))).filter_map(|r| r["tokenId"].as_str().and_then(|s| s.parse().ok())).collect())
-                } else {
-                    None
+                let deeper = async |patience: u64| match &look {
+                    Some(l) => crate::v4owners::deeper(http, c, v.posm, &wallet, l, None, Duration::from_secs(patience)).await,
+                    None => None,
                 };
-                // BNB Chain's public nodes never finish the full log scan: without Krystal ids, skip it.
-                if known.is_none() && c == 56 {
-                    return Err(());
-                }
-                match tokio::time::timeout(Duration::from_secs(25), v4_positions(http, v, &wallet, known)).await {
-                    Ok(Ok(ps)) => Ok(ps),
-                    _ => {
-                        let ids = blockscout_v4(http, v, &wallet).await.ok_or(())?;
-                        tokio::time::timeout(Duration::from_secs(12), v4_positions(http, v, &wallet, Some(ids))).await.map_err(|_| ())?.map_err(|_| ())
+                // Where some node answers a wallet's whole transfer history at once, that is asked before a long search.
+                let by_logs = matches!(c, 4663 | 130);
+                let mut known: Option<Vec<u128>> = look.as_ref().filter(|l| l.whole()).map(|l| l.ids.clone());
+                // The most any source found, for when none finds them all.
+                let mut some: Vec<u128> = look.as_ref().map(|l| l.ids.clone()).unwrap_or_default();
+                if known.is_none() && let Some(n) = held {
+                    match crate::v4owners::ids(http, c, &wallet).await {
+                        Some(l) if l.len() as u128 >= n => known = Some(l),
+                        Some(l) => {
+                            some.extend(l);
+                            some.sort_unstable();
+                            some.dedup();
+                        }
+                        None => {}
                     }
                 }
+                if known.is_none() {
+                    // The wallet is the first owner whenever it is read here.
+                    let from_index: Option<Vec<u128>> = indexed(0).await.as_ref().map(|l| l.iter().filter(|(k, _)| k.eq_ignore_ascii_case(v.posm)).map(|(_, id)| *id).collect());
+                    let whole = from_index.as_ref().zip(held).is_some_and(|(l, n)| l.len() as u128 >= n);
+                    known = if !whole && !by_logs { deeper(6).await } else { None }.or(from_index);
+                }
+                if known.is_none() && KRYSTAL_CHAINS.contains(&c) {
+                    known = kr.as_ref().map(|rows| rows.iter().filter(|r| r["chainId"].as_f64().map(|x| x as i64) == Some(c) && r["tokenAddress"].as_str().is_some_and(|t| t.eq_ignore_ascii_case(v.posm))).filter_map(|r| r["tokenId"].as_str().and_then(|s| s.parse().ok())).collect());
+                }
+                // BNB Chain's public nodes never finish the full log scan: without Krystal ids, skip it.
+                if known.is_none() && c == 56 {
+                    if some.is_empty() {
+                        return Err(());
+                    }
+                    known = Some(std::mem::take(&mut some));
+                }
+                let ps = match tokio::time::timeout(Duration::from_secs(25), v4_positions(http, v, &wallet, known)).await {
+                    Ok(Ok(ps)) => ps,
+                    _ => {
+                        let ids = match if by_logs { deeper(8).await } else { None } {
+                            Some(ids) => ids,
+                            None => blockscout_v4(http, v, &wallet).await.or((!some.is_empty()).then_some(some)).ok_or(())?,
+                        };
+                        tokio::time::timeout(Duration::from_secs(12), v4_positions(http, v, &wallet, Some(ids))).await.map_err(|_| ())?.map_err(|_| ())?
+                    }
+                };
+                if let Some(n) = held.filter(|n| *n > ps.len() as u128) {
+                    crate::missed::note(c, &format!("{} of the {n} Uniswap V4 positions", n - ps.len() as u128));
+                }
+                Ok(ps)
             };
             let (a, b) = futures::join!(v3_and_staked, v4);
             found.extend(a);
@@ -1313,7 +1429,13 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             let mut seen = HashSet::new();
             found.retain(|p| seen.insert(format!("{}:{}", p.npm, p.id)) && (p.liquidity > 0 || p.owed0 > 0.0 || p.owed1 > 0.0 || p.staked.is_some()));
             let (mut v4, mut rest): (Vec<Pos>, Vec<Pos>) = found.into_iter().partition(|p| p.protocol == "uniswap-v4");
-            enrich(http, c, &mut rest).await;
+            // Those one program read whole have their pool already.
+            let (mut done, mut open): (Vec<Pos>, Vec<Pos>) = rest.into_iter().partition(|p| p.pool.is_some());
+            if !open.is_empty() {
+                enrich(http, c, &mut open).await;
+                done.append(&mut open);
+            }
+            rest = done;
             rest.append(&mut v4);
             (c, rest, missed, used_here)
         }
@@ -1397,6 +1519,27 @@ mod tests {
 }
 
 #[cfg(test)]
+mod whole_wallet {
+    /// The whole tool for WALLETS (address:chain, comma between), one line for each position. Run it once more with
+    /// ONE_CALL=off to compare: cargo test whole_wallet_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn whole_wallet_live() {
+        let http = &reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(http).await;
+        for w in std::env::var("WALLETS").unwrap_or_default().split(',').filter(|w| !w.is_empty()) {
+            let (address, chain) = w.split_once(':').unwrap();
+            let t = std::time::Instant::now();
+            let v = crate::missed::collect(super::read_wallet(serde_json::json!({ "address": address, "chain": chain }).as_object().unwrap(), http, "")).await.map_err(|e| e.0).unwrap();
+            println!("# {w}: {} positions in {} ms, not read {}", v["totals"]["positions"], t.elapsed().as_millis(), v["notRead"]);
+            for p in v["positions"].as_array().unwrap() {
+                println!("{w} {} {} {} {} {} {} staked {}", p["positionManager"], p["tokenId"], p["pair"], p["feePct"], p["price"]["rangeLow"], p["price"]["rangeHigh"], p["staked"]["contract"]);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod v4_debug {
     #[tokio::test]
     #[ignore]
@@ -1404,9 +1547,22 @@ mod v4_debug {
         let http = reqwest::Client::new();
         crate::rpcpool::rank(&http).await;
         let v = super::V4S.iter().find(|v| v.chain == 4663).unwrap();
-        let t = std::time::Instant::now();
-        let r = super::v4_log_ids(&http, v, "0xa6a1f137d07be21a0bf4d15b11d295a09df04d22").await;
-        println!("{:?} in {:?}", r.as_ref().map(|x| x.len()), t.elapsed());
+        let owner = "0x742a479378f683ed3e52cea5769a2bf7bcfe9de5";
+        for _ in 0..4 {
+            let t = std::time::Instant::now();
+            let r = super::v4_log_ids(&http, v, owner).await;
+            println!("logs {:?} in {:?}", r.as_ref().map(|x| x.len()), t.elapsed());
+            let Ok(ids) = r else { continue };
+            let t = std::time::Instant::now();
+            let ps = super::v4_positions(&http, v, owner, Some(ids)).await.unwrap();
+            println!("read {} in {:?}", ps.len(), t.elapsed());
+            let t = std::time::Instant::now();
+            let toks: Vec<String> = ps.iter().flat_map(|p| [p.token0.clone(), p.token1.clone()]).collect();
+            println!("{} tokens in {:?}", super::token_meta(&http, 4663, &toks).await.len(), t.elapsed());
+            let t = std::time::Instant::now();
+            println!("{} rows in {:?}", super::rows(&http, owner, &ps, &[], None).await.rows.len(), t.elapsed());
+        }
+        let r: Result<(), String> = Ok(());
         if let Err(e) = r { println!("error: {e}"); }
     }
 }

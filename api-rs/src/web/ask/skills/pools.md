@@ -1,8 +1,10 @@
 about: find, rank and compare liquidity pools
 when: pool, pools, liquidity, lp, apr, tvl, fee tier, compare pools, best pool, uniswap, aerodrome, aero, pancake, curve, orca, raydium, meteora, dex
-use: pool.top pool.search pool.best_for pool.details pool.compare pool.price pool.dex_summary
+use: pool.where pool.top pool.search pool.best_for pool.details pool.compare pool.price pool.dex_summary
 ---
-1. One token or pair named: pool search. No token named, or filters such as a chain, a risk grade or stable only: pool top. An amount to invest: pool best_for.
+1. Two tokens and no chain ("I have ETH and USDC, where should I put it?"): pool where, once. It has every chain. Say its answer.words, then best, biggest and mostFees with bestRealAprPct, tvlUsd and fees24hUsd. If best is null, say there is no honest pick yet.
+CALL pool {"action":"where","args":{"tokens":"ETH,USDC","amountUsd":1000}}
+   Otherwise, one token or pair named: pool search. No token named, or filters such as a chain, a risk grade or stable only: pool top. An amount to invest: pool best_for.
 2. To compare, take the "key" of two to five pools from that result and call pool compare once.
 CALL pool {"action":"search","args":{"query":"WETH USDC","chain":"base","limit":5}}
 CALL pool {"action":"top","args":{"chain":"base","maxRisk":"A","query":"USDC","minTvlUsd":1000000,"sortBy":"tvl","limit":5}}

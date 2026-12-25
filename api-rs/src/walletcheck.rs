@@ -272,7 +272,28 @@ fn parse(asks: &[Ask], v: &Value) -> Vec<Option<Reading>> {
         .collect()
 }
 
+/// All wallets in one small program that returns only what they hold (held.rs). A token it could not settle is left out of
+/// the reading, so it is not compared. None when a wallet has no answer: then the usual way is asked.
+async fn short(http: &reqwest::Client, chain: i64, asks: &[Ask]) -> Option<Vec<Option<Reading>>> {
+    let q: Vec<(String, Vec<String>)> = asks.iter().map(|a| (a.wallet.clone(), a.tokens.clone())).collect();
+    // The whole check has 2.8 seconds, so the usual way keeps its share of them.
+    let l = tokio::time::timeout(Duration::from_millis(1_400), crate::held::read(http, chain, &q, None, Duration::from_millis(1_400))).await.ok()??;
+    l.into_iter()
+        .zip(asks)
+        .map(|(r, a)| {
+            let whole = r.time > 0 && r.got.iter().filter(|b| b.is_none()).count() * 10 <= r.got.len();
+            Some(Some(Reading { time: r.time, gas: r.gas.filter(|_| whole)?, tokens: a.tokens.iter().cloned().zip(r.got).filter_map(|(t, b)| Some((t, b?))).collect() }))
+        })
+        .collect()
+}
+
 async fn send(http: &reqwest::Client, chain: i64, asks: Vec<Ask>) {
+    if let Some(l) = short(http, chain, &asks).await {
+        for (a, r) in asks.into_iter().zip(l) {
+            let _ = a.tx.send(r);
+        }
+        return;
+    }
     let post = |b: Value| async move { crate::rpcpool::post(http, chain, &b, Duration::from_secs(3)).await };
     let answers = match post(body(&asks)).await {
         Ok(v) => parse(&asks, &v),

@@ -55,6 +55,38 @@ fn money_cell(v: &Value) -> String {
     dollars(num(v))
 }
 
+/// A part of the page that changes with prices, under a name. The page asks for `live_parts` every few seconds and puts
+/// each text where its name is, so nothing else on it moves.
+pub(super) fn live(key: &str, html: &str) -> String {
+    format!(r#"<span data-l="{}">{html}</span><!--l-->"#, esc(key))
+}
+
+/// The width of a bar that changes with prices.
+fn live_width(key: &str, pct: f64) -> String {
+    format!(r#"data-w="{}" style="width:{pct:.1}%"#, esc(key))
+}
+
+/// Every named part of a page, taken from the page itself so both always say the same.
+pub(super) fn live_parts(html: &str) -> Value {
+    let (mut texts, mut widths) = (Map::new(), Map::new());
+    for part in html.split(r#"<span data-l=""#).skip(1) {
+        if let Some((key, rest)) = part.split_once(r#"">"#) && let Some((text, _)) = rest.split_once("</span><!--l-->") {
+            texts.insert(key.into(), json!(text));
+        }
+    }
+    for part in html.split(r#"data-w=""#).skip(1) {
+        if let Some((key, rest)) = part.split_once(r#"" style="width:"#) && let Some((w, _)) = rest.split_once(['"', ';']) {
+            widths.insert(key.into(), json!(w));
+        }
+    }
+    json!({ "l": texts, "w": widths })
+}
+
+/// A short name for a coin or position in the keys above.
+pub(super) fn live_key(kind: &str, chain: &str, address: &str) -> String {
+    format!("{kind}{chain}.{}", address.trim_start_matches("0x").chars().take(12).collect::<String>().to_lowercase())
+}
+
 /// The first build call of a suggestion, as a link that turns it into a sign link.
 fn do_link(wallet: &str, act: &Value) -> Option<String> {
     let step = act.as_array()?.first()?;
@@ -92,14 +124,15 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
         ),
         _ => String::new(),
     };
+    let k = |part: &str| format!("{}{part}", live_key("p", s(p, "chain"), if sol { s(p, "tokenId").to_string() } else { format!("{}{}", s(p, "dex"), s(p, "tokenId")) }.as_str().replace(' ', "").as_str()));
     let mut h = format!(
         r#"<div class="lp{}"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>{button}"#,
-        if button.is_empty() { "" } else { " has" }, esc(s(p, "pair")), money_cell(&p["valueUsd"]), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain"))
+        if button.is_empty() { "" } else { " has" }, esc(s(p, "pair")), live(&k("v"), &money_cell(&p["valueUsd"])), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain")), state = live(&k("s"), state)
     );
     // Price range, with the current price marked on it.
     let pr = &p["price"];
     if pr["range"].as_str() == Some("full range") {
-        h.push_str(&format!(r#"<div class="rng"><div class="lbl"><span>Full range</span><span>now <b>{}</b></span></div></div>"#, sig(num(&pr["current"]))));
+        h.push_str(&format!(r#"<div class="rng"><div class="lbl"><span>Full range</span><span>now <b>{}</b></span></div></div>"#, live(&k("r"), &sig(num(&pr["current"])))));
     } else if let (Some(lo), Some(hi), Some(cur)) = (pr["rangeLow"].as_f64(), pr["rangeHigh"].as_f64(), pr["current"].as_f64()) {
         if hi > lo {
             // A pool stopped at the edge of its range shows the market price: that is the one that has to come back.
@@ -107,26 +140,28 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
             let at = ((cur - lo) / (hi - lo) * 100.0).clamp(0.0, 100.0);
             let out = cur < lo || cur > hi;
             let pct = |k: &str| pr[k].as_f64().map(|x| format!("{}%", sig((x.abs() * 10.0).round() / 10.0)));
+            // A range open to the top has an end no price can reach: a sign says it, 20 digits do not fit.
+            let top = |x: f64| if x >= 1e12 { "\u{221e}".to_string() } else { sig(x) };
             let hint = match (pr["toEnterPct"].as_f64(), pct("toEnterPct"), pct("toLowPct"), pct("toHighPct")) {
                 (Some(x), Some(by), ..) => format!("Back in range if the price {} {by}", if x < 0.0 { "falls" } else { "rises" }),
                 (None, _, Some(down), Some(up)) => format!("Leaves the range {down} down or {up} up"),
                 _ => String::new(),
             };
-            h.push_str(&format!(
+            h.push_str(&live(&k("r"), &format!(
                 r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>Low<b>{}</b></span><span>{now}<b>{}</b></span><span>High<b>{}</b></span></div><div class="hint"><span>{hint}</span><span>{}</span></div></div>"#,
-                if out { " out" } else { "" }, sig(lo), sig(cur), sig(hi), esc(s(pr, "unit"))
-            ));
+                if out { " out" } else { "" }, sig(lo), sig(cur), top(hi), esc(s(pr, "unit"))
+            )));
         }
     }
     // Token 1 and token 2 in the position, and the fees waiting for each.
-    let amounts: Vec<String> = p["amounts"].as_object().map(|m| m.iter().map(|(sym, a)| format!("<span><b>{}</b> {}</span>", sig(num(a)), esc(sym))).collect()).unwrap_or_default();
+    let amounts: Vec<String> = p["amounts"].as_object().map(|m| m.iter().enumerate().map(|(i, (sym, a))| format!("<span><b>{}</b> {}</span>", live(&k(&format!("a{i}")), &sig(num(a))), esc(sym))).collect()).unwrap_or_default();
     if !amounts.is_empty() {
         h.push_str(&format!(r#"<div class="tk{}">{}</div>"#, if amounts.len() == 2 && h.contains("class=\"track\"") { " two" } else { "" }, amounts.concat()));
     }
     // Fees in the same order as the amounts, as bare numbers: the token names are already on the line above.
     let fee_nums: Vec<String> = p["amounts"].as_object().map(|m| m.keys().map(|sym| sig(num(&p["uncollectedFees"][sym.as_str()]))).collect()).unwrap_or_default();
     if num(&p["uncollectedFeesUsd"]) >= 0.01 || fee_nums.iter().any(|n| n != "0") {
-        h.push_str(&format!(r#"<div class="tk m"><span>Fees</span><span>{}</span><span>{}</span></div>"#, fee_nums.join(" · "), dollars(num(&p["uncollectedFeesUsd"]))));
+        h.push_str(&format!(r#"<div class="tk m"><span>Fees</span><span>{}</span><span>{}</span></div>"#, fee_nums.join(" · "), live(&k("f"), &dollars(num(&p["uncollectedFeesUsd"])))));
     }
     if p["staked"].is_object() && num(&p["staked"]["earned"]) > 0.0 {
         h.push_str(&format!(r#"<div class="tk m"><span>Staked · earned {} {}{}</span></div>"#, sig(num(&p["staked"]["earned"])), esc(s(&p["staked"], "reward")), p["staked"]["earnedUsd"].as_f64().map(|u| format!(" ({})", dollars(u))).unwrap_or_default()));
@@ -158,7 +193,7 @@ fn proto_rows(g: &Value, demo: bool) -> String {
     let mine: Vec<(String, &Value)> = all.iter().filter(|p| !demo && worth(p) >= 0.01).filter_map(|p| Some((withdraw_href(s(g, "protocol"), p)?, p))).collect();
     if mine.is_empty() {
         let n = count(&g["positions"]);
-        return if num(&g["usd"]) >= 1.0 { prow(s(g, "protocol"), s(g, "category"), &money_cell(&g["usd"]), &format!("{n} position{}", if n == 1 { "" } else { "s" })) } else { String::new() };
+        return if num(&g["usd"]) >= 1.0 { prow(s(g, "protocol"), s(g, "category"), &live(&live_key("g", "", &s(g, "protocol").replace(' ', "")), &money_cell(&g["usd"])), &format!("{n} position{}", if n == 1 { "" } else { "s" })) } else { String::new() };
     }
     let mut h: String = mine
         .iter()
@@ -168,13 +203,13 @@ fn proto_rows(g: &Value, demo: bool) -> String {
             let held = format!("{} {}", u["amount"].as_f64().map(sig).unwrap_or_else(|| s(u, "amount").to_string()), s(u, "symbol"));
             format!(
                 r#"<div class="prow has"><div class="a">{}</div><div class="v">{}</div><div class="b">{} · {}</div><div class="c">{}</div><div class="act"><a class="btn go" href="{}">Withdraw</a></div></div>"#,
-                esc(name), dollars(worth(p)), esc(s(g, "protocol")), esc(s(p, "chain")), esc(&held), esc(href)
+                esc(name), live(&live_key("d", &p["chainId"].to_string(), s(p, "address")), &dollars(worth(p))), esc(s(g, "protocol")), esc(s(p, "chain")), esc(&held), esc(href)
             )
         })
         .collect();
     let rest = num(&g["usd"]) - mine.iter().map(|(_, p)| worth(p)).sum::<f64>();
     if rest >= 1.0 {
-        h.push_str(&prow(s(g, "protocol"), "Other positions", &dollars(rest), ""));
+        h.push_str(&prow(s(g, "protocol"), "Other positions", &live(&live_key("o", "", &s(g, "protocol").replace(' ', "")), &dollars(rest)), ""));
     }
     h
 }
@@ -297,7 +332,14 @@ function hydrateExtras(){
   }
 }
 hydrateExtras();
-window.__pfPoll=poll;if(el.dataset.state==='ready')return;
+window.__pfPoll=poll;var asked=0;
+/* A new coin or position (or one gone) needs the whole page again, but never while the person is typing or filtering. */
+function busy(){var a=document.activeElement,q=document.getElementById('pf-hq');return (a&&el.contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||(q&&q.value)||String(getSelection())}
+function newest(d){if(el.dataset.state!=='ready')return;var row=/^[tpd].*v$/,l=d.l||{},have={},other=d.state!=='ready';el.querySelectorAll('[data-l]').forEach(function(x){have[x.dataset.l]=1;if(row.test(x.dataset.l)&&!(x.dataset.l in l))other=true});for(var k in l)if(row.test(k)&&!have[k])other=true;
+ if(other){if(!busy()&&Date.now()-asked>60000){asked=Date.now();poll()}return}
+ window.btbPut(el,d)}
+window.btbLive(el,function(){return '/portfolio/'+w+'/data?live=1'},newest);
+if(el.dataset.state==='ready')return;
 function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;hydrateExtras();if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
 setTimeout(poll,300);
 })();"#;
@@ -373,10 +415,17 @@ fn combined_view(app: &App, h: &HeaderMap) -> (&'static str, String) {
     }
 }
 
-/// `/portfolio/{wallet}/data`: the same body as an HTML fragment, for the page to poll while it is still filling in.
-pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>) -> Response {
+/// `/portfolio/{wallet}/data`: the same body as an HTML fragment, for the page to poll while it is still filling in. With
+/// `live=1` only the parts that change with prices (`live_parts`), and the chain is not asked about the wallet.
+pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>, Query(qm): Q) -> Response {
     if !is_wallet(&wallet) && wallet != "all" {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    if !q(&qm, "live").is_empty() {
+        let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
+        let mut parts = live_parts(&inner);
+        parts["state"] = json!(state);
+        return (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], parts.to_string()).into_response();
     }
     let look = if wallet == "all" { cookie_wallet(&h).unwrap_or_default() } else { wallet.clone() };
     crate::walletcache::look_first(&app, &look).await;
@@ -543,7 +592,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pf-htbl th{font-size:var(--t-cap);color:var(--mute);font-weight:400;padding:9px 14px;border-bottom:1px solid var(--line);background:transparent;text-transform:none;letter-spacing:0}
 .pf-htbl td{padding:11px 14px;border-bottom:1px dashed var(--line)}
 .pf-htbl tr:last-child td{border-bottom:0}
-.pf-barmini{display:inline-flex;align-items:center;gap:8px;min-width:96px}
+.pf-barmini{white-space:nowrap;display:inline-flex;align-items:center;gap:8px;min-width:96px}
 .pf-barmini i{display:block;width:54px;height:6px;border-radius:3px;background:var(--card2);overflow:hidden;position:relative}
 .pf-barmini b{display:block;height:100%;background:var(--soft);border-radius:3px}
 .pf-ico{position:relative;width:30px;height:30px;border-radius:50%;background:var(--card2);border:1px solid var(--line2);display:inline-grid;place-items:center;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-cap);font-weight:600;color:var(--text);flex:none}
@@ -584,14 +633,14 @@ pub(super) const STYLE: &str = r#"<style>
 .prow .b{color:var(--mute);font-size:var(--t-foot);min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:var(--t-foot);color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
 .lp.has,.prow.has{grid-template-columns:minmax(0,1fr) auto auto}.has>.act{grid-column:3;grid-row:1/3;align-self:center}.has>.act .btn{height:36px;min-height:36px}
 .lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
-.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
+.lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{white-space:nowrap;color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
 .lp .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.lp .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.lp .c{text-align:right;font-size:var(--t-foot);color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
 .rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--blue) var(--at,50%),var(--green) var(--at,50%))}
 .rng.out .fill{background:var(--amber)}
 /* The first token is green (held above the price), the second blue (below it), as on the Add page. */
 .tk.two span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.tk.two span+span::before{background:var(--blue)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}.rng .lbl b{display:block;font-size:var(--t-sub)}.rng .lbl:has(+.hint) span{flex:1}.rng .lbl:has(+.hint) span:nth-child(2){text-align:center}.rng .lbl:has(+.hint) span:nth-child(3){text-align:right}.rng .hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-top:6px;font-size:var(--t-foot);color:var(--mute)}.rng.out .hint span:first-child{color:var(--amber)}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}.rng .lbl b{display:block;font-size:var(--t-sub)}.rng .lbl{flex-wrap:wrap}.rng .lbl b{white-space:nowrap}.rng .lbl:has(+.hint) span{flex:1}.rng .lbl:has(+.hint) span:nth-child(2){text-align:center}.rng .lbl:has(+.hint) span:nth-child(3){text-align:right}.rng .hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-top:6px;font-size:var(--t-foot);color:var(--mute)}.rng.out .hint span:first-child{color:var(--amber)}
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
 .pfbadge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
 .pfbadge.bad{background:var(--red-soft);color:var(--red)}.pfbadge.warn{background:var(--amber-soft);color:var(--amber)}.pfbadge.ok{background:var(--card2);color:var(--soft)}
@@ -698,7 +747,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     if debt_usd > 0.0 {
         cells.push(("Debt", dollars(debt_usd)));
     }
-    let strip_html: String = cells.iter().map(|(k, v)| format!(r#"<div class="pf-mcell"><div class="mk">{k}</div><div class="mv">{v}</div></div>"#)).collect();
+    let strip_html: String = cells.iter().map(|(k, v)| format!(r#"<div class="pf-mcell"><div class="mk">{k}</div><div class="mv">{}</div></div>"#, live(&format!("c{k}"), v))).collect();
 
     let moved_html = if o["movedMostToday"].is_object() {
         let m = &o["movedMostToday"];
@@ -712,10 +761,11 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             .map(|t| token_ico(t["chainId"].as_i64().unwrap_or(0), s(t, "chain"), s(t, "address"), sym_m, true))
             .unwrap_or_else(|| chain_ico(ch_m, true));
         format!(
-            r#"<div style="border-top:1px dashed var(--line);padding-top:12px"><div class="pf-lbl">Moved most today</div><div class="pf-crow">{ico_m}<b>{}</b><span style="color:{mc};font-weight:600;font-variant-numeric:tabular-nums">{:+.2}%</span><span class="muted" style="font-variant-numeric:tabular-nums">{}</span></div></div>"#,
-            esc(sym_m),
-            mp,
-            dollars(num(&m["usd"])),
+            r#"<div style="border-top:1px dashed var(--line);padding-top:12px"><div class="pf-lbl">Moved most today</div><div class="pf-crow">{}<b>{}</b>{}<span class="muted" style="font-variant-numeric:tabular-nums">{}</span></div></div>"#,
+            live("moveico", &ico_m),
+            live("movesym", &esc(sym_m)),
+            live("movepct", &format!(r#"<i style="color:{mc};font-style:normal;font-weight:600;font-variant-numeric:tabular-nums">{mp:+.2}%</i>"#)),
+            live("moveusd", &dollars(num(&m["usd"]))),
         )
     } else {
         String::new()
@@ -726,16 +776,16 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
 <div class="pf-in pf-nwgrid">
   <div class="pf-nwleft">
     <div class="pf-big">{}</div>
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><span class="pf-delta {delta_cls}">{delta_arrow} {:+.2}%</span><span class="muted" style="font-size:var(--t-sub);font-variant-numeric:tabular-nums">{} past 24h</span></div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">{}<span class="muted" style="font-size:var(--t-sub);font-variant-numeric:tabular-nums">{} past 24h</span></div>
     <div class="pf-mgrid">{strip_html}</div>
   </div>
   <div class="pf-nwright">
     <div>
       <div class="pf-lbl">Composition</div>
-      <div class="pf-seg"><span class="seg-wal" style="width:{w_pct:.1}%"></span><span class="seg-defi" style="width:{d_pct:.1}%"></span>{}</div>
+      <div class="pf-seg"><span class="seg-wal" {}"></span><span class="seg-defi" {}"></span>{}</div>
       <div class="pf-crows">
-        <div class="pf-crow"><span class="sq wal"></span><span>In wallets</span><b>{}</b><span class="muted">{w_pct:.0}%</span></div>
-        <div class="pf-crow"><span class="sq defi"></span><span>In DeFi</span><b>{}</b><span class="muted">{d_pct:.0}%</span></div>
+        <div class="pf-crow"><span class="sq wal"></span><span>In wallets</span><b>{}</b><span class="muted">{}</span></div>
+        <div class="pf-crow"><span class="sq defi"></span><span>In DeFi</span><b>{}</b><span class="muted">{}</span></div>
         {}
       </div>
     </div>
@@ -743,12 +793,16 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
   </div>
 </div>
 <div class="pf-trayfoot"><span>Live on-chain prices &middot; BTB</span><span>Wallets + DeFi &minus; debt</span></div></div>"#,
-        hero_dollars(net_worth),
-        chg_pct,
-        dollars(chg_usd),
-        if debt_usd > 0.0 { format!(r#"<span class="hatch-red" style="width:{b_pct:.1}%"></span>"#) } else { String::new() },
-        dollars(wal_usd),
-        dollars(defi_usd),
+        live("net", &hero_dollars(net_worth)),
+        live("day", &format!(r#"<i class="pf-delta {delta_cls}" style="font-style:normal">{delta_arrow} {chg_pct:+.2}%</i>"#)),
+        live("dayusd", &dollars(chg_usd)),
+        live_width("wal", w_pct),
+        live_width("defi", d_pct),
+        if debt_usd > 0.0 { format!(r#"<span class="hatch-red" {}"></span>"#, live_width("debt", b_pct)) } else { String::new() },
+        live("wal", &dollars(wal_usd)),
+        live("walp", &format!("{w_pct:.0}%")),
+        live("defi", &dollars(defi_usd)),
+        live("defip", &format!("{d_pct:.0}%")),
         if debt_usd > 0.0 { format!(r#"<div class="pf-crow"><span class="sq red"></span><span>Borrowed</span><b style="color:var(--red)">-{}</b><span class="muted">{b_pct:.0}%</span></div>"#, dollars(debt_usd)) } else { String::new() },
     ));
 
@@ -784,9 +838,9 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     }
     // The card above already splits wallet from DeFi: this one shows only when it adds the tokens.
     if slices.len() > 2 {
-        let bar_segs: String = slices.iter().map(|(nm, u, col)| format!(r#"<span title="{}" style="width:{:.1}%;background:{col}"></span>"#, esc(&format!("{nm}: {}", dollars(*u))), (u / alloc_total * 100.0).max(1.5))).collect();
-        let legend: String = slices.iter().map(|(nm, u, col)| {
-            format!(r#"<div class="pf-aslice"><div class="nm"><span class="sq" style="background:{col}"></span>{}</div><div class="nums"><b>{:.1}%</b><span>{}</span></div></div>"#, esc(nm), u / alloc_total * 100.0, dollars(*u))
+        let bar_segs: String = slices.iter().enumerate().map(|(i, (_, u, col))| format!(r#"<span {};background:{col}"></span>"#, live_width(&format!("a{i}"), (u / alloc_total * 100.0).max(1.5)))).collect();
+        let legend: String = slices.iter().enumerate().map(|(i, (nm, u, col))| {
+            format!(r#"<div class="pf-aslice"><div class="nm"><span class="sq" style="background:{col}"></span>{}</div><div class="nums"><b>{}</b><span>{}</span></div></div>"#, live(&format!("an{i}"), &esc(nm)), live(&format!("ap{i}"), &format!("{:.1}%", u / alloc_total * 100.0)), live(&format!("av{i}"), &dollars(*u)))
         }).collect();
         body.push_str(&format!(
             r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Allocation</h2></div><div class="pf-in"><div style="padding:14px 16px"><div class="pf-seg" style="height:12px;margin:0">{bar_segs}</div></div><div class="pf-alloc">{legend}</div></div></div>"#,
@@ -814,16 +868,21 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             let cid = t["chainId"].as_i64().unwrap_or(0);
             let addr = s(t, "address");
             let ico = token_ico(cid, ch, addr, sym, false);
+            let k = |part: &str| format!("{}{part}", live_key("t", &cid.to_string(), addr));
             hrows.push_str(&format!(
-                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{}</div></div></div></td><td class="n">{px}</td><td class="n">{chg_cell}</td><td class="n">{} {}</td><td class="n"><span class="pf-barmini"><i><b style="width:{share:.0}%"></b></i><span class="muted">{share:.0}%</span></span></td><td class="n"><b>{}</b></td></tr>"#,
+                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{}</div></div></div></td><td class="n">{}</td><td class="n">{}</td><td class="n">{} {}</td><td class="n"><span class="pf-barmini"><i><b {}"></b></i><span class="muted">{}</span></span></td><td class="n"><b>{}</b></td></tr>"#,
                 esc(&sym.to_lowercase()),
                 esc(&ch.to_lowercase()),
                 esc(&ch.to_lowercase()),
                 esc(sym),
                 esc(ch),
+                live(&k("p"), &px),
+                live(&k("c"), &chg_cell),
                 esc(&amount(s(t, "amount"))),
                 esc(sym),
-                dollars(usd_v),
+                live_width(&k("s"), share),
+                live(&k("s"), &format!("{share:.0}%")),
+                live(&k("v"), &dollars(usd_v)),
             ));
         }
         body.push_str(&format!(
@@ -869,7 +928,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     body.push_str(&format!(
         r#"<div class="pf-tray" id="lps"><div class="pf-trayhead"><h2>Liquidity positions <span class="sub">{} open &middot; {} at work</span></h2><a class="btn orange" href="/pools">Add liquidity</a></div><div class="pf-in">{defi_rows}{}"#,
         lps.len(),
-        dollars(defi_usd),
+        live("work", &dollars(defi_usd)),
         if lps.is_empty() {
             r#"<div class="pad muted">No liquidity positions</div>"#.to_string()
         } else {
@@ -906,8 +965,14 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     };
     body.push_str(&format!(r#"<div class="pf-2col">{card_approvals}{card_gas}</div>"#));
 
-    let age = o["dataAge"]["ageMinutes"].as_u64().map(|m| if m == 0 { "just now".to_string() } else { format!("{m} min ago") }).unwrap_or_default();
-    body.push_str(&format!(r#"<div class="pad muted" style="font-size:var(--t-foot)">{}<a href="/try?tool=wallet&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("Updated {age} · ") }, esc(&urlenc(&json!({ "action": "overview", "wallet": wallet }).to_string()))));
+    let age = o["dataAge"]["ageMinutes"].as_u64().map(|m| {
+        let read = if m == 0 { "Balances read just now".to_string() } else { format!("Balances read {m} min ago") };
+        match o["dataAge"]["prices"]["poolPriceSeconds"].as_u64() {
+            Some(sec) => format!("{read}, pool prices {}", if sec < 60 { format!("{sec} seconds ago") } else { format!("{} min ago", sec / 60) }),
+            None => read,
+        }
+    }).unwrap_or_default();
+    body.push_str(&format!(r#"<div class="pad muted" style="font-size:var(--t-foot)">{}<a href="/try?tool=wallet&amp;args={}">JSON</a></div>"#, if age.is_empty() { String::new() } else { format!("{} · ", live("age", &age)) }, esc(&urlenc(&json!({ "action": "overview", "wallet": wallet }).to_string()))));
     body
 }
 
@@ -969,6 +1034,19 @@ pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_small_answer_names_every_changing_part_of_the_page() {
+        let o = sample_overview();
+        let h = render_overview("0x8a5a0000000000000000000000000000b723", &o, true);
+        let v = live_parts(&h);
+        let (texts, widths) = (v["l"].as_object().unwrap(), v["w"].as_object().unwrap());
+        assert!(texts["net"].as_str().unwrap().contains("$97") && texts["wal"] == "$1.54" && widths["wal"].as_str().unwrap().ends_with('%'), "{v}");
+        // Each name once on the page, with nothing named inside another part, and each found again.
+        assert_eq!((h.matches("data-l=\"").count(), h.matches("data-w=\"").count()), (texts.len(), widths.len()), "{v}");
+        assert!(texts.values().chain(widths.values()).all(|t| !t.as_str().unwrap().contains("data-")));
+        assert!(v.to_string().len() * 4 < h.len());
+    }
+
     #[test]
     fn deposits_get_a_withdraw_button() {
         let a = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";

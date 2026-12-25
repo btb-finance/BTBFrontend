@@ -92,6 +92,11 @@ fn order(chain: i64) -> Vec<&'static str> {
     out
 }
 
+/// The chain's nodes, best first.
+pub(crate) fn nodes(chain: i64) -> Vec<&'static str> {
+    order(chain)
+}
+
 fn rest(chain: i64, url: &str) {
     pool().strained.lock().unwrap().insert(chain, Instant::now());
     if let Some(nodes) = pool().chains.lock().unwrap().get_mut(&chain) && let Some(n) = nodes.iter_mut().find(|n| n.url == url) {
@@ -299,6 +304,56 @@ async fn send(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duratio
         return try_one(http, chain, u2, body, attempt_to).await;
     }
     Err(last)
+}
+
+/// Nodes that did not run a program sent with a call (onecall.rs), and when: they get only plain calls for a while.
+static NO_PROGRAM: std::sync::LazyLock<Mutex<HashMap<&'static str, Instant>>> = std::sync::LazyLock::new(Default::default);
+
+/// An eth_call that brings its own code. Not every node allows that, and one that refuses is a good node for all other
+/// calls, so it is not put to rest. Out of gas and reverts come back as an answer with `error`; Err means nobody ran it.
+pub async fn post_program(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
+    let latest = body["params"][1] == "latest";
+    let nodes: Vec<&'static str> = {
+        let no = NO_PROGRAM.lock().unwrap();
+        order(chain).into_iter().filter(|u| no.get(u).is_none_or(|t| t.elapsed() > Duration::from_mins(30))).take(4).collect()
+    };
+    let one = |url: &'static str| async move {
+        let r = http.post(url).json(body).timeout(timeout.min(Duration::from_secs(10))).send().await.map_err(|e| {
+            rest(chain, url);
+            format!("{url}: {}", e.without_url())
+        })?;
+        let code = r.status().as_u16();
+        if code == 429 || code >= 500 {
+            rest(chain, url);
+            return Err(format!("{url} answered {code}"));
+        }
+        let v = r.json::<Value>().await.unwrap_or(Value::Null);
+        let refused = if v["error"].is_null() { v["result"].as_str().is_none_or(|h| h.len() <= 2).then(|| "empty answer".to_string()) } else { is_rpc_node_error(&v) };
+        let Some(why) = refused else { return Ok(v) };
+        let l = why.to_lowercase();
+        if l.contains("limit") || l.contains("too many") && l.contains("request") {
+            rest(chain, url);
+        } else if latest {
+            NO_PROGRAM.lock().unwrap().insert(url, Instant::now());
+        }
+        Err(format!("{url}: {why}"))
+    };
+    // The next node starts when the one before failed or is slow; the first answer wins.
+    let mut why = String::from("no node runs programs");
+    let mut left = nodes.into_iter();
+    let mut running = futures::stream::FuturesUnordered::new();
+    running.extend(left.next().map(&one));
+    loop {
+        use futures::StreamExt;
+        tokio::select! {
+            r = running.next() => match r {
+                Some(Ok(v)) => return Ok(v),
+                Some(Err(e)) => { why = e; running.extend(left.next().map(&one)); }
+                None => return Err(why),
+            },
+            _ = tokio::time::sleep(Duration::from_millis(900)), if left.len() > 0 && running.len() < 2 => running.extend(left.next().map(&one)),
+        }
+    }
 }
 
 /// Re-ranks every chain's nodes: eth_blockNumber on each, timing the answer and comparing heights. Run at startup

@@ -397,7 +397,7 @@ async fn hype_growth(http: &reqwest::Client) -> Read {
 
 // ---- Compound V3, from its contracts (addresses: compound-finance/comet deployments) ----
 
-const COMETS: &[(i64, &str)] = &[
+pub(crate) const COMETS: &[(i64, &str)] = &[
     (1, "0xc3d688B66703497DAA19211EEdff47f25384cdc3"), (1, "0x5D409e56D886231aDAf00c8775665AD0f9897b56"), (1, "0x3Afdc9BCA9213A35503b077a6072F3D0d5AB0840"),
     (1, "0xe85Dc543813B8c2CFEaAc371517b925a166a9293"), (1, "0xA17581A9E3356d9A858b789D68B4d866e593aE94"), (1, "0x3D0bb1ccaB520A66e607822fC55BC921738fAFE3"),
     (8453, "0xb125E6687d4313864e53df431d5425969c15Eb2F"), (8453, "0x9c4ec768c28520B50860ea7a15bd7213a9fF58bf"), (8453, "0x46e6b214b524310239732D51387075E0e70970bf"),

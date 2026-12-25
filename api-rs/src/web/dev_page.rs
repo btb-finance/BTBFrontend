@@ -389,7 +389,7 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 .top a{{color:#7cc4ff;text-decoration:none}}.top a:hover{{text-decoration:underline}}
 .top h1{{margin:0 0 .3em;font-size:1.3rem;letter-spacing:-.01em}}
 .top p{{margin:.2em 0;color:#a9bcd4;font-size:.92rem}}
-.top code{{background:#182233;padding:.12em .45em;border-radius:5px;font-size:.85em;font-family:ui-monospace,Menlo,monospace}}
+.top code{{overflow-wrap:anywhere;background:#182233;padding:.12em .45em;border-radius:5px;font-size:.85em;font-family:ui-monospace,Menlo,monospace}}
 .nav{{margin-top:.7em;font-size:.9rem}}
 </style></head>
 <body>
@@ -461,6 +461,7 @@ p.lead{color:#3b4a5e;margin:.2em 0 .7em}
 pre{background:#0b0f16;color:#e6ecf5;padding:14px 16px;border-radius:8px;overflow-x:auto;font:13px/1.55 ui-monospace,Menlo,monospace}
 code{font-family:ui-monospace,Menlo,monospace}
 p code{background:#eef2f7;padding:.1em .4em;border-radius:4px;font-size:.88em}
+.top code{background:#182233;color:#e6ecf5;overflow-wrap:anywhere}
 </style></head>
 <body>
 <div class="top">

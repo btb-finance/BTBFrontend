@@ -39,6 +39,17 @@ pub fn by_address(chain_id: i64, addr: &str) -> Option<(String, String)> {
     .cloned()
 }
 
+/// Addresses on a chain that the registry calls a vault or a token that earns: seeds for the vault list (vaults.rs), which
+/// asks each one whether it really has the shape of a standard vault.
+pub fn vault_like(chain_id: i64) -> Vec<String> {
+    protocols()
+        .iter()
+        .flat_map(|p| p["contracts"].as_array().into_iter().flatten())
+        .filter(|c| c["chainId"].as_i64() == Some(chain_id) && (c["role"] == "token" || ["vault", "4626"].iter().any(|w| s(c, "name").to_lowercase().contains(w))))
+        .filter_map(|c| c["address"].as_str().map(str::to_lowercase))
+        .collect()
+}
+
 /// Exact slug or name; else the closest name that one starts with the other ("aave" finds Aave V3).
 fn find(q: &str) -> Option<&'static Value> {
     let n = norm(q);

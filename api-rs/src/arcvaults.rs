@@ -100,6 +100,12 @@ pub async fn held(http: &reqwest::Client, wallet: &str) -> Option<Vec<(String, f
         }
         ix.seen.vaults.iter().cloned().collect()
     };
+    // Only the shares held come back; an address the program could not settle sends all of them the usual way.
+    let ask = [(wallet.to_lowercase(), vaults)];
+    if let Some(r) = crate::held::read(http, ARC, &ask, None, Duration::from_secs(4)).await.and_then(|mut l| l.pop()) && r.got.iter().all(Option::is_some) {
+        return Some(ask[0].1.iter().zip(r.got).filter_map(|(v, b)| b.filter(|b| *b > 0).map(|b| (v.clone(), b as f64, 18))).collect());
+    }
+    let [(_, vaults)] = ask;
     let of = crate::launchpads::unhex(&calldata("balanceOf(address)", &[T::Addr(wallet.into())]));
     let (raw, missed) = crate::missed::trial(crate::positions::mc_balances(http, ARC, &vaults.iter().map(|v| (v.clone(), of.clone())).collect::<Vec<_>>())).await;
     if !missed.is_empty() {

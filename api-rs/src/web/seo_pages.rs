@@ -19,6 +19,7 @@ pub(super) const STYLE: &str = r#"<style>
 .seo th,.seo td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 .seo th{font-size:var(--t-foot);text-transform:none;letter-spacing:0;color:var(--mute);background:var(--card2)}
 .seo tr:last-child td{border-bottom:0}
+.seo .tbl :is(th,td){white-space:normal;overflow-wrap:break-word}@media (min-width:821px){.seo .tbl :is(th,td):first-child{min-width:8.5em}}
 .seo td.hi,.seo th.hi{background:color-mix(in srgb,var(--blue) 7%,transparent);font-weight:600;color:var(--text)}
 .seo pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-family:var(--mono);font-size:var(--t-foot);color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
 .seo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0 24px}

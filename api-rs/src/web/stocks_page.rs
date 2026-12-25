@@ -14,6 +14,7 @@ const STYLE: &str = r#"<style>
 .ststat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:clamp(12px,1.4vw,18px);min-width:0}
 .ststat .k{font-size:var(--t-foot);color:var(--mute);text-transform:none;letter-spacing:0}
 .ststat .v{font-size:var(--t-title);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;margin:4px 0;font-variant-numeric:tabular-nums}
+@media (max-width:640px){.ststat .v{font-size:var(--t-title2)}}
 .ststat .sub{font-size:var(--t-foot);color:var(--mute)}
 .stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0}
 .stbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}

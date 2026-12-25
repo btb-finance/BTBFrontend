@@ -4,7 +4,8 @@
 //!   nodes, ranked and replaced by this server). Uniswap V3 style pools (Uniswap, Sushi, PancakeSwap V3, Aerodrome
 //!   Slipstream...) give `slot0()`, V2 style pools (Uniswap V2, Aerodrome basic...) give `getReserves()`, Uniswap V4
 //!   pools give `StateView.getSlot0(id)`. Each pool's kind is found by asking once.
-//! - How often: every chain is read every 10 seconds, all its pools in a few Multicall3 batches through the RPC pool.
+//! - How often: every chain is read every 10 seconds, all its pools in one or a few small programs that give 48 bytes
+//!   back for each (poolmap.rs); what they leave open is asked call by call as before.
 //!   Reading state (not swap events) gives a price for quiet pools too.
 //! - Dollars: the main USD stablecoins of the chain (by symbol, and only the address holding the most liquidity, so a
 //!   fake "USDC" never anchors) are $1. Then every other token takes its price from its deepest pool against an
@@ -28,6 +29,8 @@ const MIN_TRACK_TVL: f64 = 10_000.0;
 const MIN_PRICE_TVL: f64 = 50_000.0;
 /// A stablecoin address anchors at $1 only with this much TVL across its pools.
 const MIN_ANCHOR_TVL: f64 = 1_000_000.0;
+/// No coin with a real market costs more than this (whole bitcoins cost about a tenth of it).
+const MOST_USD: f64 = 1_000_000.0;
 /// Plain dollar stablecoins (not yield-bearing ones such as sUSDe, whose price is above $1).
 const ANCHORS: &[&str] = &["USDC", "USDT", "USDT0", "USD₮0", "DAI", "USDS", "USDC.E", "USDBC", "USDG", "PYUSD", "FDUSD", "USD1", "RLUSD", "USDB"];
 
@@ -43,7 +46,7 @@ enum Kind {
 }
 
 /// What one Multicall answer is for.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Ask {
     Slot0,
     Reserves,
@@ -77,6 +80,8 @@ pub struct PoolPx {
     /// Liquidity at the current price (concentrated pools): a pool whose positions are all out of range keeps a
     /// stale price nobody trades against, so it never prices a token.
     pub active: bool,
+    /// The price as a tick (concentrated pools).
+    pub tick: Option<i32>,
     pub at: Instant,
 }
 
@@ -103,6 +108,8 @@ struct Store {
     kinds: HashMap<(i64, String), Kind>,
     decimals: HashMap<(i64, String), u32>,
     rounds: HashMap<i64, (Instant, usize, usize)>,
+    /// The last price each token had from a pool with liquidity. As many entries as `tokens`.
+    last_live: HashMap<(i64, String), (f64, Instant)>,
 }
 
 static STORE: LazyLock<RwLock<Store>> = LazyLock::new(Default::default);
@@ -189,12 +196,123 @@ pub fn start(http: reqwest::Client, snap: Shared) {
     });
 }
 
+/// What the chain said about one pool. Everything is None when it was asked and did not answer that.
+#[derive(Clone, Default, Debug, PartialEq)]
+struct Read {
+    /// The square root price as stored (times 2^96).
+    slot0: Option<f64>,
+    tick: Option<i32>,
+    reserves: Option<(f64, f64)>,
+    stable: bool,
+    liquidity: Option<f64>,
+}
+
+/// The usual questions per pool by its kind; a pool of unknown kind is asked everything once.
+fn questions(pools: &[Tracked], kinds: &[Kind], state_view: Option<&str>, skip: &[Option<Read>]) -> (Vec<(String, Vec<u8>)>, Vec<(usize, Ask)>) {
+    let sel = |s: &str| unhex(&selector(s));
+    let (sel_slot0, sel_res, sel_stable, sel_liq) = (sel("slot0()"), sel("getReserves()"), sel("stable()"), sel("liquidity()"));
+    let mut calls: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut slots: Vec<(usize, Ask)> = Vec::new();
+    for (i, (p, k)) in pools.iter().zip(kinds).enumerate() {
+        if skip[i].is_some() {
+            continue;
+        }
+        let mut ask = |to: &str, data: &Vec<u8>, what: Ask| {
+            calls.push((to.to_string(), data.clone()));
+            slots.push((i, what));
+        };
+        match k {
+            Kind::V3 => {
+                ask(&p.pool, &sel_slot0, Ask::Slot0);
+                ask(&p.pool, &sel_liq, Ask::Liquidity);
+            }
+            Kind::V2 | Kind::V2Stable => ask(&p.pool, &sel_res, Ask::Reserves),
+            Kind::V4 => {
+                if let Some(sv) = state_view {
+                    let mut d = sel("getSlot0(bytes32)");
+                    d.extend(unhex(&p.pool));
+                    ask(sv, &d, Ask::Slot0);
+                    let mut d = sel("getLiquidity(bytes32)");
+                    d.extend(unhex(&p.pool));
+                    ask(sv, &d, Ask::Liquidity);
+                }
+            }
+            Kind::Unknown => {
+                ask(&p.pool, &sel_slot0, Ask::Slot0);
+                ask(&p.pool, &sel_liq, Ask::Liquidity);
+                ask(&p.pool, &sel_res, Ask::Reserves);
+                ask(&p.pool, &sel_stable, Ask::Stable);
+            }
+            Kind::Dead => {}
+        }
+    }
+    (calls, slots)
+}
+
+/// Puts the usual answers with their pools.
+fn sort_in(slots: &[(usize, Ask)], res: Vec<Option<Vec<u8>>>, out: &mut [Option<Read>]) {
+    for ((i, what), r) in slots.iter().zip(res) {
+        let Some(b) = r else { continue };
+        let g = out[*i].get_or_insert_default();
+        match what {
+            Ask::Slot0 if b.len() >= 32 * 4 => {
+                g.slot0 = word_f64(&b, 0).filter(|x| *x > 0.0);
+                g.tick = Some(i32::from_be_bytes([b[61], b[62], b[63], 0]) >> 8);
+            }
+            Ask::Reserves if b.len() >= 64 => g.reserves = word_f64(&b, 0).zip(word_f64(&b, 1)).filter(|(a, b)| *a > 0.0 && *b > 0.0),
+            Ask::Stable => g.stable = b.len() == 32 && word_f64(&b, 0) == Some(1.0),
+            Ask::Liquidity => g.liquidity = word_f64(&b, 0),
+            _ => {}
+        }
+    }
+}
+
+/// Pools of a known kind through one program; the ones it leaves open stay None.
+async fn read_compact(http: &reqwest::Client, chain: i64, pools: &[Tracked], kinds: &[Kind], state_view: Option<&str>, block: Option<u64>) -> Vec<Option<Read>> {
+    use crate::poolmap::{Ask as Pool, State};
+    let mut out: Vec<Option<Read>> = vec![None; pools.len()];
+    let mut which = Vec::new();
+    let mut asks = Vec::new();
+    for (i, (p, k)) in pools.iter().zip(kinds).enumerate() {
+        let id = unhex(&p.pool);
+        let ask = match k {
+            Kind::V3 => id.try_into().ok().map(Pool::V3),
+            Kind::V2 | Kind::V2Stable => id.try_into().ok().map(Pool::V2),
+            Kind::V4 if state_view.is_some() => id.try_into().ok().map(Pool::V4),
+            _ => None,
+        };
+        if let Some(a) = ask {
+            which.push(i);
+            asks.push(a);
+        }
+    }
+    let float = |b: &[u8]| b.iter().fold(0.0, |acc, x| acc * 256.0 + *x as f64);
+    for (i, s) in which.into_iter().zip(crate::poolmap::states(http, chain, &asks, state_view, block).await) {
+        out[i] = s.map(|s| match s {
+            State::Tick { sqrt, tick, liquidity } => Read { slot0: Some(float(&sqrt)).filter(|x| *x > 0.0), tick: Some(tick), liquidity: Some(float(&liquidity.to_be_bytes())), ..Read::default() },
+            State::Reserves(a, b) => Read { reserves: Some((float(&a.to_be_bytes()), float(&b.to_be_bytes()))).filter(|(a, b)| *a > 0.0 && *b > 0.0), ..Read::default() },
+        });
+    }
+    out
+}
+
+/// Every pool: the compact way first, then the usual questions for the rest.
+async fn read_all(http: &reqwest::Client, chain: i64, pools: &[Tracked], kinds: &[Kind], state_view: Option<&str>, block: Option<u64>) -> Vec<Option<Read>> {
+    let mut out = read_compact(http, chain, pools, kinds, state_view, block).await;
+    let (calls, slots) = questions(pools, kinds, state_view, &out);
+    if !calls.is_empty() {
+        let res = crate::positions::mc_at(http, chain, &calls, block).await;
+        sort_in(&slots, res, &mut out);
+    }
+    out
+}
+
 /// One read of every pool on a chain, then the USD prices.
 async fn round(http: &reqwest::Client, chain: i64, pools: &[Tracked]) {
     if pools.is_empty() {
         return;
     }
-    let (sel_slot0, sel_res, sel_dec) = (unhex(&selector("slot0()")), unhex(&selector("getReserves()")), unhex(&selector("decimals()")));
+    let sel_dec = unhex(&selector("decimals()"));
     let state_view = crate::positions::v4_of(chain).map(|v| v.1.to_lowercase());
     // Decimals for tokens not seen yet (native ETH is 18).
     let need: Vec<String> = {
@@ -224,63 +342,20 @@ async fn round(http: &reqwest::Client, chain: i64, pools: &[Tracked]) {
         let st = STORE.read().unwrap();
         pools.iter().map(|p| if p.pool.len() == 66 { Kind::V4 } else { st.kinds.get(&(chain, p.pool.clone())).copied().unwrap_or(Kind::Unknown) }).collect()
     };
-    let (sel_stable, sel_liq) = (unhex(&selector("stable()")), unhex(&selector("liquidity()")));
-    let mut calls: Vec<(String, Vec<u8>)> = Vec::new();
-    let mut slots: Vec<(usize, Ask)> = Vec::new();
-    for (i, (p, k)) in pools.iter().zip(&kinds).enumerate() {
-        let mut ask = |to: &str, data: &Vec<u8>, what: Ask| {
-            calls.push((to.to_string(), data.clone()));
-            slots.push((i, what));
-        };
-        match k {
-            Kind::V3 => {
-                ask(&p.pool, &sel_slot0, Ask::Slot0);
-                ask(&p.pool, &sel_liq, Ask::Liquidity);
-            }
-            Kind::V2 | Kind::V2Stable => ask(&p.pool, &sel_res, Ask::Reserves),
-            Kind::V4 => {
-                if let Some(sv) = &state_view {
-                    let mut d = unhex(&selector("getSlot0(bytes32)"));
-                    d.extend(unhex(&p.pool));
-                    ask(sv, &d, Ask::Slot0);
-                    let mut d = unhex(&selector("getLiquidity(bytes32)"));
-                    d.extend(unhex(&p.pool));
-                    ask(sv, &d, Ask::Liquidity);
-                }
-            }
-            Kind::Unknown => {
-                ask(&p.pool, &sel_slot0, Ask::Slot0);
-                ask(&p.pool, &sel_liq, Ask::Liquidity);
-                ask(&p.pool, &sel_res, Ask::Reserves);
-                ask(&p.pool, &sel_stable, Ask::Stable);
-            }
-            Kind::Dead => {}
-        }
-    }
-    let res = crate::positions::mc(http, chain, &calls).await;
+    let reads = read_all(http, chain, pools, &kinds, state_view.as_deref(), None).await;
     let now = Instant::now();
     let mut answered = 0usize;
     let mut st = STORE.write().unwrap();
-    // Per pool: what each read gave.
-    let mut got: HashMap<usize, HashMap<u8, Vec<u8>>> = HashMap::new();
-    for ((i, what), r) in slots.iter().zip(res) {
-        if let Some(b) = r {
-            got.entry(*i).or_default().insert(*what as u8, b);
-        }
-    }
     let mut found: HashMap<usize, (Kind, f64, bool)> = HashMap::new();
     for (i, k) in kinds.iter().enumerate() {
-        let Some(g) = got.get(&i) else { continue };
+        let Some(g) = &reads[i] else { continue };
         let p = &pools[i];
         let native = |t: &str| t.starts_with("0x000000000000000000000000000000000000000");
         let d0 = if native(&p.t0) { Some(18) } else { st.decimals.get(&(chain, p.t0.clone())).copied() };
         let d1 = if native(&p.t1) { Some(18) } else { st.decimals.get(&(chain, p.t1.clone())).copied() };
         let (Some(d0), Some(d1)) = (d0, d1) else { continue };
         let scale = 10f64.powi(d0 as i32 - d1 as i32);
-        let slot0 = g.get(&(Ask::Slot0 as u8)).filter(|b| b.len() >= 32 * 4).and_then(|b| word_f64(b, 0)).filter(|x| *x > 0.0);
-        let reserves = g.get(&(Ask::Reserves as u8)).filter(|b| b.len() >= 64).and_then(|b| Some((word_f64(b, 0)?, word_f64(b, 1)?))).filter(|(a, b)| *a > 0.0 && *b > 0.0);
-        let stable = g.get(&(Ask::Stable as u8)).filter(|b| b.len() == 32).and_then(|b| word_f64(b, 0)) == Some(1.0);
-        let liq = g.get(&(Ask::Liquidity as u8)).and_then(|b| word_f64(b, 0));
+        let Read { slot0, reserves, stable, liquidity: liq, .. } = *g;
         let kind = match k {
             Kind::Unknown if slot0.is_some() => Kind::V3,
             Kind::Unknown if reserves.is_some() => if stable { Kind::V2Stable } else { Kind::V2 },
@@ -321,14 +396,14 @@ async fn round(http: &reqwest::Client, chain: i64, pools: &[Tracked]) {
                     st.kinds.insert(key.clone(), *k);
                 }
                 let changed = st.pools.get(&key).is_none_or(|old| ((old.price1_per0 - price) / price).abs() > 1e-4);
-                let px = PoolPx { pool: p.pool.clone(), pair: format!("{}-{}", p.s0, p.s1), dex: p.dex.clone(), token0: p.t0.clone(), token1: p.t1.clone(), symbol0: p.s0.clone(), symbol1: p.s1.clone(), price1_per0: *price, tvl: p.tvl, active: *active, at: now };
+                let px = PoolPx { pool: p.pool.clone(), pair: format!("{}-{}", p.s0, p.s1), dex: p.dex.clone(), token0: p.t0.clone(), token1: p.t1.clone(), symbol0: p.s0.clone(), symbol1: p.s1.clone(), price1_per0: *price, tvl: p.tvl, active: *active, tick: reads[i].as_ref().and_then(|r| r.tick), at: now };
                 if changed {
                     let _ = TICKS.send(Bytes::from(pool_json(chain, &px).to_string()));
                 }
                 st.pools.insert(key, px);
             }
             // A pool that answered neither read (a stable-swap or another design) is not asked again.
-            None if kinds[i] == Kind::Unknown && got.contains_key(&i) => {
+            None if kinds[i] == Kind::Unknown && reads[i].is_some() => {
                 st.kinds.insert(key, Kind::Dead);
             }
             None => {}
@@ -336,6 +411,21 @@ async fn round(http: &reqwest::Client, chain: i64, pools: &[Tracked]) {
     }
     usd(&mut st, chain, now);
     st.rounds.insert(chain, (now, pools.len(), answered));
+}
+
+/// The price this token had when a pool with liquidity last gave one: here within a day, or now on another chain
+/// under the same address.
+fn seen_live(st: &Store, chain: i64, token: &str) -> Option<f64> {
+    st.last_live.get(&(chain, token.to_string())).filter(|x| x.1.elapsed() < Duration::from_hours(24)).map(|x| x.0).or_else(|| {
+        st.last_live.iter().find(|((c, t), x)| *c != chain && t == token && x.1.elapsed() < Duration::from_mins(2)).map(|(_, x)| x.0)
+    })
+}
+
+/// Whether a last trade price from a pool without liquidity is too far off to show: more than any coin costs, a
+/// dollar coin (or one that grows from a dollar) nowhere near a dollar, or 100 times off the last live price.
+fn absurd(usd: f64, symbol: &str, live: Option<f64>) -> bool {
+    let far = |from: f64, times: f64| usd > from * times || usd < from / times;
+    !(1e-18..=MOST_USD).contains(&usd) || crate::pools::is_usd_stable(symbol) && far(1.0, 3.0) || live.is_some_and(|l| far(l, 100.0))
 }
 
 /// Dollar prices for a chain from its pool prices.
@@ -409,6 +499,14 @@ fn usd(st: &mut Store, chain: i64, now: Instant) {
     }
     for (t, (v, pool, tvl, anchor, sym)) in price {
         let (n, agree, live) = counts.get(&t).copied().unwrap_or((1, 1, true));
+        // The last price of an empty pool can be anything. One that makes no sense is no price at all.
+        if !live && absurd(v, &sym, seen_live(st, chain, &t)) {
+            st.tokens.remove(&(chain, t));
+            continue;
+        }
+        if live {
+            st.last_live.insert((chain, t.clone()), (v, now));
+        }
         st.tokens.insert((chain, t), TokenPx { symbol: sym, usd: v, pool, pool_tvl: tvl, anchor, pools: n, agree, live, at: now });
     }
 }
@@ -429,11 +527,15 @@ pub fn usd_of(keys: &[(i64, String)]) -> HashMap<(i64, String), f64> {
 }
 
 fn pool_json(chain: i64, p: &PoolPx) -> Value {
-    json!({
+    let mut v = json!({
         "chainId": chain, "chain": crate::portfolio::chain_label(chain), "pool": p.pool, "pair": p.pair, "dex": p.dex,
         "token0": { "address": p.token0, "symbol": p.symbol0 }, "token1": { "address": p.token1, "symbol": p.symbol1 },
         "price1Per0": p.price1_per0, "price0Per1": 1.0 / p.price1_per0, "tvlUsd": p.tvl.round(), "liquidityAtPrice": p.active, "secondsAgo": p.at.elapsed().as_secs(),
-    })
+    });
+    if let Some(t) = p.tick {
+        v["tick"] = json!(t);
+    }
+    v
 }
 
 fn token_json(chain: i64, addr: &str, t: &TokenPx) -> Value {
@@ -549,6 +651,89 @@ mod tests {
         let mut big = vec![0u8; 32];
         big[11] = 1;
         assert!(super::word_f64(&big, 0).unwrap() > 1e45);
+    }
+
+    /// sUSDS on Ethereum once showed 4.7e48 dollars: the last price of a pool nobody has liquidity in.
+    #[test]
+    fn an_empty_pool_gives_no_absurd_price() {
+        use super::*;
+        let now = Instant::now();
+        let px = |pool: &str, s0: &str, s1: &str, price: f64, active: bool| PoolPx { pool: pool.into(), pair: format!("{s0}-{s1}"), dex: String::new(), token0: s0.to_lowercase(), token1: s1.to_lowercase(), symbol0: s0.into(), symbol1: s1.into(), price1_per0: price, tvl: 2_000_000.0, active, tick: None, at: now };
+        let mut st = Store::default();
+        for p in [px("a", "sUSDS", "USDC", 4.7e48, false), px("b", "OLD", "USDC", 0.02, false), px("c", "WETH", "USDC", 1600.0, true), px("d", "ODD", "USDC", 5e9, false), px("e", "LIVE", "USDC", 3e7, true)] {
+            st.pools.insert((1, p.pool.clone()), p);
+        }
+        usd(&mut st, 1, now);
+        let got = |st: &Store, t: &str| st.tokens.get(&(1, t.to_string())).map(|t| (t.usd, t.live));
+        assert_eq!((got(&st, "susds"), got(&st, "odd")), (None, None));
+        // A last price that makes sense stays, marked as not live; a live one is never judged.
+        assert_eq!((got(&st, "old"), got(&st, "weth"), got(&st, "live")), (Some((0.02, false)), Some((1600.0, true)), Some((3e7, true))));
+        // WETH's liquidity goes and somebody pushes the empty pool: the last live price tells.
+        st.pools.insert((1, "c".into()), px("c", "WETH", "USDC", 200_000.0, false));
+        usd(&mut st, 1, now);
+        assert_eq!(got(&st, "weth"), None);
+        assert!(absurd(0.2, "USDe", None) && !absurd(1.24, "sUSDe", None) && !absurd(150_000.0, "WBTC", Some(100_000.0)) && absurd(f64::NAN, "X", None));
+    }
+
+    /// Price, tick, liquidity and reserves of real pools, both ways at one block: every one must be the same.
+    /// c test compact_same_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn compact_same_live() {
+        use super::*;
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(&http).await;
+        let mut wrong = 0;
+        for (chain, network, name) in [(1i64, "ethereum", "Ethereum"), (8453, "base", "Base"), (56, "bsc", "BNB Chain"), (42161, "arbitrum", "Arbitrum")] {
+            // POOLS_FILE: {"1": ["0x...", ...], ...}, for when the listing service has had enough of us.
+            let ids: Vec<String> = match std::env::var("POOLS_FILE") {
+                Ok(f) => serde_json::from_str::<HashMap<String, Vec<String>>>(&std::fs::read_to_string(f).unwrap()).unwrap().remove(&chain.to_string()).unwrap_or_default(),
+                Err(_) => crate::poolsync::discover_chain(&http, chain, network, name, 300).await.iter().filter_map(|r| r["id"].as_str().map(String::from)).collect(),
+            };
+            let pools: Vec<Tracked> = ids.iter().map(|i| i.to_lowercase()).map(|pool| Tracked { pool, t0: String::new(), t1: String::new(), s0: String::new(), s1: String::new(), dex: String::new(), tvl: 0.0 }).collect();
+            let view = crate::positions::v4_of(chain).map(|v| v.1.to_lowercase());
+            let none = vec![None; pools.len()];
+            let first: Vec<Kind> = pools.iter().map(|p| if p.pool.len() == 66 { Kind::V4 } else { Kind::Unknown }).collect();
+            let v = crate::rpcpool::post(&http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_blockNumber", "params": [] }), Duration::from_secs(8)).await.unwrap();
+            let block = Some(u64::from_str_radix(v["result"].as_str().unwrap().trim_start_matches("0x"), 16).unwrap() - 4);
+            let usual = |kinds: Vec<Kind>| {
+                let (http, pools, view, none) = (&http, &pools, view.as_deref(), &none);
+                async move {
+                    let (calls, slots) = questions(pools, &kinds, view, none);
+                    let mut out = none.clone();
+                    let t = Instant::now();
+                    sort_in(&slots, crate::positions::mc_usual(http, chain, &calls, block).await, &mut out);
+                    (out, t.elapsed().as_millis())
+                }
+            };
+            let (probe, _) = usual(first.clone()).await;
+            let kinds: Vec<Kind> = first.iter().zip(&probe).map(|(k, r)| match r {
+                _ if *k == Kind::V4 => Kind::V4,
+                Some(r) if r.slot0.is_some() => Kind::V3,
+                Some(r) if r.reserves.is_some() => Kind::V2,
+                _ => Kind::Dead,
+            }).collect();
+            let (old, old_ms) = usual(kinds.clone()).await;
+            let t = Instant::now();
+            let new = read_compact(&http, chain, &pools, &kinds, view.as_deref(), block).await;
+            let ms = t.elapsed().as_millis();
+            let asked = kinds.iter().filter(|k| **k != Kind::Dead).count();
+            let (mut same, mut open) = (0, 0);
+            for i in (0..pools.len()).filter(|i| kinds[*i] != Kind::Dead) {
+                match (&new[i], &old[i]) {
+                    (None, _) => open += 1,
+                    (n, o) if n == o => same += 1,
+                    (n, o) => {
+                        wrong += 1;
+                        println!("{chain} {} {:?}: new {n:?} usual {o:?}", pools[i].pool, kinds[i]);
+                    }
+                }
+            }
+            assert!(asked >= 50, "{chain}: only {asked} pools to compare");
+            let n = |k: Kind| kinds.iter().filter(|x| **x == k).count();
+            println!("{chain}: {same} of {asked} the same (V3 {}, V2 {}, V4 {}), left to the usual way {open}; new {ms} ms, usual {old_ms} ms", n(Kind::V3), n(Kind::V2), n(Kind::V4));
+        }
+        assert_eq!(wrong, 0);
     }
 }
 

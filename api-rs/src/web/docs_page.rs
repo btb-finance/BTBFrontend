@@ -264,7 +264,7 @@ const STYLE: &str = r#"<style>
 .fn{border:1px solid var(--line);border-radius:12px;padding:0 16px;margin:8px 0;background:var(--card)}.fn[hidden]{display:none}.fn summary{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:12px 0;cursor:pointer;list-style:none}.fn summary::-webkit-details-marker{display:none}.fn summary b{font-size:var(--t-sub)}.fn[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}
 .tk{font-size:var(--t-foot);font-weight:600;color:var(--mute);background:var(--card2);padding:2px 8px;border-radius:6px}
 .faq{border-bottom:1px solid var(--line);padding:0}.faq summary{padding:16px 0;cursor:pointer;font-weight:600;list-style:none}.faq summary::-webkit-details-marker{display:none}.faq p{margin:0 0 16px}
-@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0}.dtoc{display:none}.dtoc-m{display:block}.dsec h2{font-size:var(--t-title2)}.dsec td:first-child{white-space:normal}}
+@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0}.dtoc{display:none}.dtoc-m{display:block}.dsec h2{font-size:var(--t-title2)}.dsec td:first-child{white-space:normal}.dsec :is(th,td):first-child{overflow-wrap:break-word;min-width:5.5em}.dtoc-m .dnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}}
 </style>"#;
 
 const JS: &str = r##"(function(){var r=document.getElementById('docs');if(!r||r.dataset.init)return;r.dataset.init='1';

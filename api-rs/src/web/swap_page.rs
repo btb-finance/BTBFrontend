@@ -12,7 +12,7 @@ pub(super) const STYLE: &str = r#"<style>
 .fld .rw{display:flex;gap:12px;align-items:center}.fld input,.fld select{background:transparent!important;border:0!important;box-shadow:none!important;color:var(--text);padding:0!important;height:auto!important;min-height:0!important;outline:none;border-radius:0!important;width:100%}
 .fld input.big{font-size:var(--t-title2);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums}.fld input.tk{max-width:44%;text-align:right;font-size:var(--t-title3);font-weight:600;text-transform:none}.fld select{font-size:var(--t-title3);font-weight:600;font-family:inherit}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.chips a{padding:3px 12px;border:1px solid var(--line2);border-radius:999px;font-size:var(--t-foot);color:var(--soft)}.chips a.on{background:var(--card2);color:var(--text)}
-.fh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.fh label{margin:0!important}.fh a{color:var(--blue);font-weight:600;margin-left:8px}#sw-bal,#br-bal{color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums}#sw-getusd,#br-getusd{color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums}
+.fh{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.fh label{margin:0!important}#br-box .fh{justify-content:flex-start}#br-box .fh>span:last-child{margin-left:auto}.fh a{color:var(--blue);font-weight:600;margin-left:8px}#sw-bal,#br-bal{color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums}#sw-getusd,#br-getusd{color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums}
 .bcs{width:auto!important;max-width:65%;font-size:var(--t-sub)!important;font-weight:600!important;padding:4px 10px!important;border:1px solid var(--line2)!important;border-radius:999px!important;background:var(--card2)!important;color:var(--text)!important;cursor:pointer}
 .fld .big{font-size:var(--t-title);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;flex:1;min-width:0;overflow-wrap:anywhere}.fld .big.dim{color:var(--mute)}
 .tkb{flex:none;display:inline-flex;align-items:center;gap:8px;height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--card2);color:var(--text);font-weight:600;font-size:var(--t-head);cursor:pointer;font-family:inherit}.tkb:hover{border-color:var(--mute)}
@@ -75,7 +75,20 @@ if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
  post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');
  for(var k2=0;k2<150;k2++){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc){if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.');break}await sleep(2000)}}
-if(window.toast)window.toast('Confirmed on chain','ok');return true};"##;
+if(window.toast)window.toast('Confirmed on chain','ok');return true};
+/* Newest prices while a page is open and seen: one small answer every 12 seconds, none while the tab is hidden, and the end
+   when the page is left. A server that does not answer is asked half as often. */
+if(!window.btbLive)window.btbLive=function(el,url,use){var t=0,busy=false;
+function off(){clearTimeout(t);document.removeEventListener('visibilitychange',seen)}
+function next(ms){clearTimeout(t);if(!document.hidden)t=setTimeout(look,ms)}
+function look(){if(!document.contains(el)){off();return}if(document.hidden||busy)return;var u=url();if(!u){next(3000);return}busy=true;var wait=12000;
+ fetch(u,{credentials:'same-origin',cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return /json/.test(r.headers.get('content-type')||'')?r.json():r.text()}).then(function(d){if(document.contains(el))use(d,u)}).catch(function(){wait=24000}).then(function(){busy=false;next(wait)})}
+function seen(){if(!document.contains(el))off();else if(document.hidden)clearTimeout(t);else next(300)}
+document.addEventListener('visibilitychange',seen);next(1500)};
+/* Puts an answer's texts and bar widths where their names are; what did not change is not touched. */
+if(!window.btbPut)window.btbPut=function(el,d){var l=d.l||{},w=d.w||{};
+el.querySelectorAll('[data-l]').forEach(function(x){var v=l[x.dataset.l];if(v!=null&&x.__v!==v){if(x.innerHTML!==v)x.innerHTML=v;x.__v=v}});
+el.querySelectorAll('[data-w]').forEach(function(x){var v=w[x.dataset.w];if(v!=null)x.style.width=v})};"##;
 
 pub(super) fn tabs(active: &str) -> String {
     let t = |href: &str, label: &str, id: &str| format!(r#"<a href="{href}"{}>{label}</a>"#, if active == id { r#" class="on""# } else { "" });
@@ -84,7 +97,7 @@ pub(super) fn tabs(active: &str) -> String {
 
 fn chain_select(id: &str, name: &str, cur: &str, list: &[(String, String)]) -> String {
     let opts: String = list.iter().map(|(v, l)| format!(r#"<option value="{}"{}>{}</option>"#, esc(v), if v == cur { " selected" } else { "" }, esc(l))).collect();
-    format!(r#"<select id="{id}" class="bcs" name="{name}" aria-label="{name}">{opts}</select>"#)
+    format!(r#"<select id="{id}" class="bcs" name="{name}" aria-label="{}">{opts}</select>"#, if name == "fromChain" { "From chain" } else { "To chain" })
 }
 
 pub(super) fn valid_amount(a: &str) -> bool {
@@ -138,7 +151,7 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
 <button type="button" id="sw-go" class="btn go" style="height:50px" disabled>Enter an amount</button>
 <div id="sw-msg" class="swmsg" role="status" aria-live="polite"></div>
 </div>
-<div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Search a token or paste an address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
+<div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Token or address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
         tabs("swap"), esc(chain), esc(from), esc(to), esc(amount), if example { "1" } else { "" }
     );
     pg.extra_js = Some(SWAP_JS);
@@ -150,6 +163,8 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     // `otherThan=base&minUsd=0.05`: only tokens on other chains worth at least that much (the bring funds list).
     let other = q(&qm, "otherThan").to_lowercase();
     let min_usd: f64 = q(&qm, "minUsd").parse().unwrap_or(0.0);
+    // `live=1`: only what each coin is worth now, for a page that has the list; the chain is not asked about the wallet.
+    let live = !q(&qm, "live").is_empty();
     let json_resp = |state: &str, tokens: Vec<Value>| (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], json!({ "state": state, "tokens": tokens }).to_string()).into_response();
     let vm = q(&qm, "vm");
     let evm_w = if vm == "solana" { None } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
@@ -159,6 +174,9 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     }
     let pick = |v: &Value, bal: &str| -> Vec<Value> {
         let mut out: Vec<Value> = v.as_array().cloned().unwrap_or_default().iter().filter(|t| t["usd"].as_f64().unwrap_or(0.0) > 0.0 || t[bal].as_str().is_some()).filter(|t| other.is_empty() || (s(t, "chain").to_lowercase() != other && t["usd"].as_f64().unwrap_or(0.0) >= min_usd)).map(|t| {
+            if live {
+                return json!({ "chainId": t["chainId"], "address": t["address"], "usd": t["usd"] });
+            }
             let max = crate::builders::spend_max(s(t, "chain"), s(t, "address"), s(t, bal));
             json!({ "chain": t["chain"], "chainId": t["chainId"], "symbol": t["symbol"], "name": t["name"], "address": t["address"], "balance": t[bal], "parts": crate::builders::spend_parts(&max), "max": max, "usd": t["usd"] })
         }).collect();
@@ -170,7 +188,9 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     let mut state = "ready";
     for (w, sol) in [(evm_w, false), (sol_w, true)] {
         let Some(w) = w else { continue };
-        crate::walletcache::look_first(&app, &w).await;
+        if !live {
+            crate::walletcache::look_first(&app, &w).await;
+        }
         let (st, mut rows) = match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
             crate::walletcache::Peek::Ready(o) if sol && o["netWorthUsd"].is_number() => ("ready", pick(&o["holdings"]["walletTokens"], "amount")),
             crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => (if crate::walletcache::updating(&w) { "partial" } else { "ready" }, pick(&o["swappable"], "balance")),
@@ -374,13 +394,21 @@ function paint(){$('sw-amount').value=s.amount;$('sw-cl').textContent='on '+cap(
  var t=mine(),b=$('sw-bal');if(t){b.innerHTML=balH(t)}else b.textContent=seen&&cw()?'None found in this wallet':''}
 function setGo(label,off){$('sw-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('sw-go');g.textContent=label;g.disabled=!!off}
 function quote(){clearTimeout(timer);timer=setTimeout(run,300)}
+function put(h){var q=$('sw-q');q.innerHTML=h;var w=q.querySelector('.qwrap'),a=parseFloat(s.amount);
+  if(w&&w.dataset.ok){$('sw-get').textContent=w.dataset.getamt;$('sw-get').className='big';$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;$('sw-to').innerHTML=esc(s.toSym)+chev();
+   var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
+  else{$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}catch(e){}
  var a=parseFloat(s.amount),q=$('sw-q');if(!(a>0)){q.innerHTML='';$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);return}
  q.innerHTML='<div class="qcard"><div class="skel" style="height:150px;margin:8px 0"></div></div>';setGo('Getting quote...',true);ctl=new AbortController();
- fetch('/swap/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){q.innerHTML=h;var w=q.querySelector('.qwrap');
-  if(w&&w.dataset.ok){$('sw-get').textContent=w.dataset.getamt;$('sw-get').className='big';$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;$('sw-to').innerHTML=esc(s.toSym)+chev();
-   var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
-  else{$('sw-get').textContent='0';$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
+ fetch('/swap/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){put(h);qat=Date.now()}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
+/* While the page is open and used, the quote on it is made again; with the token list open, what each coin is worth is. */
+var qat=0,used=Date.now();['pointerdown','keydown','focus'].forEach(function(n){root.addEventListener(n,function(){used=Date.now()},true)});
+function liveUrl(){if(busy||Date.now()-used>600000)return '';if(!sheet.hidden)return seen?'/swap/tokens?live=1':'';var w=$('sw-q').querySelector('.qwrap');return w&&w.dataset.ok&&Date.now()-qat>9000?'/swap/quote?'+qs():''}
+function liveUse(d,u){if(typeof d==='string'){var q=$('sw-q'),n=document.createElement('div');n.innerHTML=d;if(busy||!sheet.hidden||u!=='/swap/quote?'+qs()||!q.querySelector('.qwrap')||!n.querySelector('.qwrap[data-ok]')||String(getSelection()))return;var o=[].map.call(q.querySelectorAll('details'),function(x){return x.open});put(d);[].forEach.call(q.querySelectorAll('details'),function(x,i){x.open=!!o[i]});qat=Date.now();return}
+ var by={};(d.tokens||[]).forEach(function(t){by[t.chainId+':'+t.address]=t.usd});tokens.forEach(function(t){var k=t.chainId+':'+t.address;if(k in by)t.usd=by[k]});if(sheet.hidden)return;
+ list.querySelectorAll('[data-k="m"]').forEach(function(b){var t=tokens[+b.dataset.i],i=b.querySelector('.tr i');if(t&&i)i.textContent=t.usd?money(t.usd):''});
+ var c=document.createElement('div');c.innerHTML=chips();var now=c.querySelectorAll('button i');$('sw-chips').querySelectorAll('button i').forEach(function(x,i){if(now[i])x.textContent=now[i].textContent})}
 function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';var et=eg&&mine();if(et&&parseFloat(et.max)>0&&parseFloat(et.max)<parseFloat(s.amount)){s.amount=String(et.max);quote()}paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
 var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;eg=false;quote();paint2()});
 function balH(t){return 'Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+(t.parts?' <a href="#" data-part="0">25%</a> <a href="#" data-part="1">50%</a>':'')+' <a href="#" id="sw-max">Max</a>'}
@@ -427,7 +455,7 @@ list.addEventListener('click',function(e){var tb=e.target.closest('button[data-t
  if(k==='m'){var t=tokens[+b.dataset.i];sym=t.symbol;v=isNative(t.address)?t.symbol:t.address;if(side==='from'&&!sameChain(t)){s.chain=String(t.chain).toLowerCase()==='solana'?'solana':String(t.chain);var d=defTo(sym,s.chain);s.to=d;s.toSym=d}}
  else{if(k==='s'){sym=b.dataset.s;v=sym}else{sym=b.dataset.sym;v=b.dataset.a||sym}if(side==='from'&&pkChain!=='all'&&pkChain.toLowerCase()!==String(s.chain).toLowerCase()&&!sameChainName(pkChain)){s.chain=pkChain;var d2=defTo(sym,pkChain);s.to=d2;s.toSym=d2}}
  if(side==='from'){if(eg&&v!==s.from){s.amount='';eg=false}s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
-paint();loadTokens();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
+paint();loadTokens();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true);window.btbLive(root,liveUrl,liveUse)})();"##;
 
 /// The part of a quote under the form: the rate on one line, the rest one tap away.
 fn swap_details(r: &Value) -> String {
@@ -500,7 +528,7 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
 <div id="br-q"></div>
 <button type="button" class="btn go" id="br-go" style="height:48px" disabled>Enter an amount</button>
 </div>
-<div class="pick" id="sw-sheet" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Search token name, symbol or 0x..." autocomplete="off" spellcheck="false"><button type="button" class="btn" id="sw-close">Close</button></div><div id="sw-list"></div></div></div>
+<div class="pick" id="sw-sheet" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Token or address" autocomplete="off" spellcheck="false"><button type="button" class="btn" id="sw-close">Close</button></div><div id="sw-list"></div></div></div>
 <script id="br-init" type="application/json">{init}</script>"#,
         tabs("bridge"),
         chain_select("br-fc", "fromChain", &from_id, &chain_opts),

@@ -35,7 +35,9 @@ mod pairs_page;
 mod lp_manage;
 mod sell_page;
 mod earn_page;
+mod aero_page;
 mod allocate_page;
+mod where_page;
 mod widgets_page;
 mod scan_page;
 mod smartlps_page;
@@ -160,6 +162,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/scan/data", get(scan_page::data))
         .route("/scan/find", get(scan_page::find))
         .route("/widgets", get(widgets_page::widgets))
+        .route("/where", get(where_page::page))
+        .route("/aero-staking", get(aero_page::page))
         .route("/allocate", get(allocate_page::allocate))
         .route("/allocate/data", get(allocate_page::data))
         .route("/allocate/mine", get(allocate_page::mine))
@@ -1193,7 +1197,7 @@ main{padding:0 var(--pad)}
 section.panel{margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);border-radius:0;border-left:0;border-right:0}
 .ph{padding:12px 12px!important}
 table.stack tr{padding:12px 12px!important}.pad{padding-left:12px;padding-right:12px}
-.ph{flex-wrap:wrap;gap:2px 12px;padding:16px 16px}.ph h2{white-space:nowrap}
+.ph{flex-wrap:wrap;gap:2px 12px;padding:16px 16px}
 }
 section.bar:has(>.sr),section.bar:has(h1.sr){padding-top:8px;padding-bottom:2px;margin-top:0}
 html.nav::before{content:"";position:fixed;top:0;left:0;height:2px;width:100%;background:var(--blue);transform-origin:left;animation:navp .9s ease-out forwards;z-index:99}@keyframes navp{from{transform:scaleX(.05)}to{transform:scaleX(.9)}}
@@ -1411,6 +1415,8 @@ fn nav_svg(id: &str) -> String {
         "tokenized-stocks" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>"#,
         "scanners" => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
         "intel" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>"#,
+        "where" => r#"<path d="M12 21s7-6.5 7-11.5a7 7 0 0 0-14 0C5 14.500 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>"#,
+        "aero-staking" => r#"<path d="M12 4v16M5 8h14M5 8l-3 6h6zM19 8l-3 6h6z"/>"#,
         "allocate" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#,
         "smart-lps" => r#"<path d="M12 2l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 14.8 7 17.4l1.1-5.6L4 7.9l5.6-.7z"/>"#,
         "developers" => r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#,
@@ -1480,6 +1486,8 @@ impl<'a> Page<'a> {
             "scan" => Some("/scan"),
             "swap" => Some("/swap"),
             "allocate" => Some("/allocate"),
+            "aero-staking" => Some("/aero-staking"),
+            "where" => Some("/where"),
             "docs" => Some("/docs"),
             "developers" => Some("/developers"),
             "tokenized-stocks" => Some("/tokenized-stocks"),
@@ -2055,7 +2063,7 @@ fn contact_link(label: &str) -> String {
     format!(r#"<a class="btn go" href="{}">{}</a>"#, esc(&href), esc(label))
 }
 fn code(id: &str, text: &str) -> String {
-    format!(r#"<div style="position:relative"><pre class="code" id="{id}">{}</pre><button data-copy="{id}" style="position:absolute;top:6px;right:6px;height:24px;font-size:var(--t-cap)">Copy</button></div>"#, esc(text))
+    format!(r#"<div class="copybox"><pre class="code" id="{id}">{}</pre><button data-copy="{id}" style="position:absolute;top:6px;right:6px;height:24px;font-size:var(--t-cap)">Copy</button></div>"#, esc(text))
 }
 
 /// What is covered right now, from the live data: pools and chains in the snapshot, protocols in the registry, RWA
@@ -3037,6 +3045,20 @@ fn pct(v: &Value) -> String {
         _ => "n/a".into(),
     }
 }
+/// The better of what a range left alone really earned: in fees, or staked in the pool's gauge. Null: neither is known.
+fn shown_real(p: &Value) -> &Value {
+    let (fees, staked) = (&p["realApr"], &p["realStakedApr"]);
+    if staked["aprPct"].as_f64().is_some_and(|s| fees["aprPct"].as_f64().is_none_or(|f| s > f)) { staked } else { fees }
+}
+/// The APR a person sees first for a pool, and what kind it is: what a range left alone really earned when that is
+/// measured, else aprPct, which either counts moving the range every day or comes from trading volume.
+fn shown_apr(p: &Value) -> (String, String) {
+    let r = shown_real(p);
+    if let Some(d) = r["days"].as_f64() {
+        return (pct(&r["aprPct"]), format!("real{}, {d:.0} days", if r == &p["realStakedApr"] { ", staked" } else { "" }));
+    }
+    (pct(&p["aprPct"]), if p["aprSource"] == "measured" { "if moved daily" } else { "estimate" }.into())
+}
 fn usd_v(v: &Value) -> String {
     v.as_f64().map(usd).unwrap_or_else(|| "n/a".into())
 }
@@ -3081,6 +3103,34 @@ fn mini(url: Option<&str>) -> String {
     }
 }
 
+/// The line under a pool's APR.
+fn apr_words(d: &Value, kind: &str) -> String {
+    let r = shown_real(d);
+    match (r["days"].as_f64(), r["inRangePct"].as_f64()) {
+        (Some(days), Some(inside)) => format!("{} of a {} range, {days:.0} days, never moved; in range {inside:.0}% of the time", if r == &d["realStakedApr"] { "staking rewards" } else { "fees" }, s(r, "range")),
+        _ => kind.to_string(),
+    }
+}
+
+/// What fixed ranges of this pool really earned, plain and staked, from `measured` and `stakedMeasured`.
+fn real_ranges(d: &Value) -> String {
+    let table = |list: &Value, title: &str, apr: &str, words: &str| -> String {
+        let Some(l) = list.as_array().filter(|l| !l.is_empty()) else { return String::new() };
+        let rows: String = l.iter().map(|r| {
+            let net = r["netPct"].as_f64();
+            format!(
+                r#"<tr><td><b>{}</b></td><td class="n up">{}</td><td class="n">{}</td><td class="n {}">{}</td></tr>"#,
+                esc(s(r, "range")), if r["aprPct"].is_null() { "not certain".into() } else { pct(&r["aprPct"]) }, pct(&r["inRangePct"]), if net.unwrap_or(0.0) >= 0.0 { "ok" } else { "warn" },
+                net.map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into())
+            )
+        }).collect();
+        let days = l.iter().filter_map(|r| r["days"].as_f64()).fold(0.0, f64::max);
+        format!(r#"<section class="panel"><div class="ph"><h2>{title}</h2><span class="muted" style="font-size:var(--t-foot)">last {days:.0} days</span></div><div class="scroll"><table><thead><tr><th>Range</th><th class="n">{apr}</th><th class="n">In range</th><th class="n">vs hold</th></tr></thead><tbody>{rows}</tbody></table></div><div class="pad muted" style="font-size:var(--t-foot)">{words}</div></section>"#)
+    };
+    table(&d["measured"], "What each range really earned", "Fee APR", "Opened once and never moved. Read from the pool's own fee counters, as a yearly rate. vs hold is the result of the whole time against just holding both tokens. The past does not promise the future.")
+        + &table(&d["stakedMeasured"]["ranges"], "What each range earned staked", "Reward APR", "The same ranges staked in the pool's gauge: AERO rewards in place of trading fees, at the price of each hour. Not certain: the rewards came in a jump, so the figure could be far off.")
+}
+
 fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
     pools.iter().map(|p| {
         let rwa = if show_rwa {
@@ -3089,13 +3139,14 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
         } else { String::new() };
         let href = pool_href(s(p, "key"));
         let acts = if p["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}#sim">Simulate</a>"#) } else { String::new() };
-        let conf = match s(p, "aprConfidence") { "low" => r#" <span class="muted" title="Few days measured">*</span>"#, _ => "" };
+        let (apr, kind) = shown_apr(p);
+        let hold = if shown_real(p).is_object() { &shown_real(p)["vsHoldPct"] } else { &p["vsHoldPct"] };
         format!(
-            r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{}{conf}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
+            r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{apr}<div class="muted sub2" style="font-size:var(--t-foot)">{kind}</div></td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
             pair_logos(p), pool_href(s(p, "key")), esc(s(p, "pair")), mini(p["chainLogo"].as_str()), esc(s(p, "chain")), mini(p["dexLogo"].as_str()), esc(&shown_dex(s(p, "dex"))),
             p["feePct"].as_f64().map(|f| format!(" · {}% fee", pct_plain(f))).unwrap_or_default(),
-            pct(&p["aprPct"]), usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
-            p["vsHoldPct"].as_f64().map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into()),
+            usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
+            hold.as_f64().map(|x| format!("{}{}%", if x > 0.0 { "+" } else { "" }, pct_plain(x))).unwrap_or_else(|| "n/a".into()),
             risk_badge(s(p, "risk")), acts
         )
     }).collect()
@@ -3121,7 +3172,7 @@ async fn search_live(State(app): State<App>, Query(qm): Q) -> Response {
             };
             all.sort_by_key(|p| rank(p));
             let pools: Vec<Value> = all.iter().take(8).map(|p| json!({
-                "pair": p["pair"], "chain": p["chain"], "dex": p["dex"], "tvl": usd_v(&p["tvlUsd"]), "apr": pct(&p["aprPct"]), "href": pool_href(s(p, "key")), "logos": p["tokenLogos"], "risk": p["risk"],
+                "pair": p["pair"], "chain": p["chain"], "dex": p["dex"], "tvl": usd_v(&p["tvlUsd"]), "apr": shown_apr(p).0, "href": pool_href(s(p, "key")), "logos": p["tokenLogos"], "risk": p["risk"],
             })).collect();
             reply(json!({ "pools": pools, "total": v["matches"] }))
         }
@@ -3145,7 +3196,9 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
         }
     }
     let min_tvl: f64 = min.parse().unwrap_or(100_000.0);
-    let mut a = args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE / 2)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
+    // "APR" on this page is the one it shows first.
+    let by = if sort == "apr" { "realApr" } else { &sort };
+    let mut a = args(&[("sortBy", json!(by)), ("limit", json!(PER_PAGE / 2)), ("offset", json!((page - 1) * PER_PAGE)), ("minTvlUsd", json!(min_tvl))]);
     for (k, v) in [("chain", &chain), ("dex", &dex), ("query", &query), ("maxRisk", &risk)] {
         if !v.is_empty() { a.insert(k.into(), json!(v)); }
     }
@@ -3205,7 +3258,7 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
                 body.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }));
             }
             if let Some(n) = v["note"].as_str() { body.push_str(&note(n, false)); }
-            body.push_str(r#"<p class="muted" style="font-size:var(--t-foot)">APR is the measured return of a ±5% range where available, else base plus rewards. * marks APRs from few days of data. "vs hold" is what a ±5% range made against just holding both tokens.</p>"#);
+            body.push_str(r#"<p class="muted" style="font-size:var(--t-foot)"><b>Real</b>: the fees a ±5% range earned (±1% for two stablecoins), opened once and never moved, as a yearly rate. <b>If moved daily</b>: the same range put back around the price every day, before what moving costs. <b>Estimate</b>: from trading volume and rewards. "vs hold" is what the range made against just holding both tokens.</p>"#);
         }
     }
     let pg_title: String = match (dex.is_empty(), chain.is_empty(), rwa, stable) {
@@ -3223,7 +3276,7 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
             (true, false) => format!("DeFi liquidity pools on {}", chain),
             (true, true) => "multi-chain DeFi liquidity pools".into(),
         };
-        format!("Compare live {scope} ranked by 24h fees, measured ±5% APR, TVL, and risk grade. Simulate LP ranges and add liquidity in one click on BTB.")
+        format!("Compare live {scope} ranked by 24h fees, real 30 day APR, TVL, and risk grade. Simulate LP ranges and add liquidity in one click on BTB.")
     };
     pg.title = &pg_title;
     pg.desc = Some(&pg_desc);
@@ -3285,7 +3338,8 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let pair = s(&d, "pair");
     let chain_s = s(&d, "chain");
     let dex_s = shown_dex(s(&d, "dex"));
-    let apr_s = pct(&d["aprPct"]);
+    let (apr_s, apr_kind) = shown_apr(&d);
+    let apr_s = apr_s.as_str();
     let tvl_s = usd_v(&d["tvlUsd"]);
     let fees_s = usd_v(&d["fees24hUsd"]);
     let risk_s = s(&d, "risk");
@@ -3300,12 +3354,12 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
 <div class="strip noembed"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">score {}</div></div></div>"#,
         esc(&heading), risk_badge(risk_s), esc(&dex_s), esc(&fee_s), esc(&short(s(&d, "poolAddressOrId"))),
         esc(&add), esc(&urlenc(&ask_q)), esc(&urlenc(&json!({ "pool": key }).to_string())),
-        apr_s, esc(s(&d, "aprKind")), tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
+        apr_s, esc(&apr_words(&d, &apr_kind)), tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
     );
     pg.title = &title;
     pg.desc = Some(&desc);
     let mut facts = vec![
-        ("Base APR (fees)", pct(&d["baseAprPct"])), ("Reward APR", pct(&d["rewardAprPct"])),
+        ("APR if moved daily", if d["aprSource"] == "measured" { pct(&d["aprPct"]) } else { "n/a".into() }), ("Base APR (volume)", pct(&d["baseAprPct"])), ("Reward APR", pct(&d["rewardAprPct"])),
         ("Days measured", d["measuredDays"].as_f64().map(|x| format!("{x}")).unwrap_or_else(|| "n/a".into())),
         ("Time in a ±5% range", pct(&d["inRangePct"])), ("Result against holding", pct(&d["vsHoldPct"])),
         ("APR confidence", s(&d, "aprConfidence").to_string()), ("Stable pair", if d["stablePair"] == true { "yes".into() } else { "no".into() }),
@@ -3321,6 +3375,7 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     body.push_str(&format!(r#"<div class="cols2 noembed"><div><div class="ph"><h2>Numbers</h2></div><div class="scroll"><table><tbody>{facts}</tbody></table></div>{}</div><div><div class="ph"><h2>Why this risk grade</h2></div><div class="pad"><ul style="margin:0;padding-left:16px;color:var(--soft)">{}</ul></div><div class="ph"><h2>Tokens</h2></div><div class="scroll"><table><tbody>{tokens}</tbody></table></div></div></div>"#,
         d["aprNote"].as_str().map(|n| format!(r#"<div class="pad">{}</div>"#, note(n, true))).unwrap_or_default(),
         if reasons.is_empty() { "<li>No deductions.</li>".into() } else { reasons }));
+    body.push_str(&real_ranges(&d));
     // Range simulation from lp_range_sim.
     if let Ok(sv) = &sim {
         let rows: String = sv["ranges"].as_array().into_iter().flatten().map(|r| format!(

@@ -106,10 +106,58 @@ pub async fn load(http: &reqwest::Client, convex_url: &str) -> anyhow::Result<Sn
     }
     let mut pools: Vec<Pool> = by_key.into_values().collect();
     merkl_overlay(http, &mut pools).await;
+    real_aprs(&mut pools, &crate::realapr::results());
     let mut chains: Vec<String> = pools.iter().map(|p| p.chain.clone()).collect();
     chains.sort();
     chains.dedup();
     Ok(Snapshot { pools, updated_at: index.updated_at, chains })
+}
+
+/// The newest measured ranges (realapr.rs) on every pool, whichever list the rows came from and however old it is.
+/// True when a pool got something it did not have.
+fn real_aprs(pools: &mut [Pool], real: &std::collections::HashMap<i64, std::collections::HashMap<String, serde_json::Value>>) -> bool {
+    let mut new = false;
+    for p in pools {
+        if p.project.contains("aero") {
+            let mut row = [serde_json::json!({ "key": pool_key(p) })];
+            crate::aerostaked::with_staked(&mut row);
+            if let Some(s) = row[0].get("stakedMeasured").filter(|s| p.staked_measured.as_ref() != Some(s)) {
+                new = true;
+                p.staked_measured = Some(s.clone());
+            }
+        }
+        let Some(m) = p.chain_id.and_then(|c| real.get(&(c as i64))) else { continue };
+        if let Some(r) = m.get(&p.id.to_lowercase()).filter(|r| p.measured.as_ref() != Some(r)) {
+            new = true;
+            p.measured = Some(r.clone());
+        }
+    }
+    new
+}
+
+/// Puts ranges measured since on the list being served: they come in all day, a new list only every few hours.
+async fn renew(state: &Shared) {
+    let Some(now) = state.read().await.clone() else { return };
+    let mut s = (*now).clone();
+    if real_aprs(&mut s.pools, &crate::realapr::results()) {
+        let mut w = state.write().await;
+        // Not over a list published in the meantime.
+        if w.as_ref().is_some_and(|x| Arc::ptr_eq(x, &now)) {
+            *w = Some(Arc::new(s));
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn real_aprs_reach_the_list() {
+    let row = serde_json::json!({ "id": "0xAB", "chain": "Base", "chainId": 8453, "pair": "A-B", "project": "uniswap-v3", "tvlUsd": 1e6 });
+    let mut s = build_snapshot(&[row], 0.0);
+    let real = |c: i64| std::collections::HashMap::from([(c, std::collections::HashMap::from([("0xab".to_string(), serde_json::json!([{ "aprPct": 5.0 }]))]))]);
+    assert!(!real_aprs(&mut s.pools, &real(1)));
+    assert!(s.pools.len() == 1 && s.pools[0].measured.is_none());
+    assert!(real_aprs(&mut s.pools, &real(8453)) && !real_aprs(&mut s.pools, &real(8453)));
+    assert_eq!(s.pools[0].measured.as_ref().unwrap()[0]["aprPct"], 5.0);
 }
 
 fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
@@ -138,6 +186,7 @@ fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
 pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {
     let mut snap = build_snapshot(rows, updated_ms);
     merkl_overlay(http, &mut snap.pools).await;
+    real_aprs(&mut snap.pools, &crate::realapr::results());
     snap
 }
 
@@ -146,6 +195,8 @@ pub async fn from_rows(http: &reqwest::Client, rows: &[serde_json::Value], updat
 pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, every: Duration) {
     tokio::spawn(async move {
         let mut served_at: i64 = 0;
+        // What was measured before a restart is loaded a moment after the list: looked at again soon.
+        let mut soon = 5;
         let disk = tokio::task::spawn_blocking(|| {
             let rows = crate::persist::load::<Vec<serde_json::Value>>("pools").filter(|r| !r.is_empty())?;
             let at = std::fs::metadata(std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir()).join("btb-pools.json.gz")).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as f64).unwrap_or(0.0);
@@ -153,6 +204,7 @@ pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, ever
             Some((snap, at))
         }).await.ok().flatten();
         if let Some((mut s, _)) = disk {
+            real_aprs(&mut s.pools, &crate::realapr::results());
             tracing::info!(pools = s.pools.len(), "snapshot published immediately from disk");
             *state.write().await = Some(Arc::new(s.clone()));
             served_at = 1;
@@ -170,12 +222,16 @@ pub fn keep_fresh(state: Shared, http: reqwest::Client, convex_url: String, ever
                     tracing::info!(pools = s.pools.len(), "snapshot from the Rust pool pipeline");
                     *state.write().await = Some(Arc::new(s));
                     served_at = b2;
+                } else {
+                    renew(&state).await;
                 }
                 tokio::time::sleep(every).await;
                 continue;
             }
             if served_at != 0 {
-                tokio::time::sleep(every).await;
+                renew(&state).await;
+                soon = if soon > 0 { soon - 1 } else { 0 };
+                tokio::time::sleep(if soon > 0 { Duration::from_secs(20) } else { every }).await;
                 continue;
             }
             let started = std::time::Instant::now();

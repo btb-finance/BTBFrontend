@@ -126,7 +126,7 @@
 .lx-range s{position:absolute;left:0;top:0;height:6px;border-radius:6px;background:var(--s-accent)}
 .lx-actions{position:fixed;left:0;right:0;bottom:calc(64px + env(safe-area-inset-bottom));z-index:35;display:flex;gap:8px;padding:10px 16px;background:color-mix(in srgb,var(--s-panel) 96%,transparent);backdrop-filter:blur(12px);border-top:1px solid var(--s-line)}
 .lx-actions a{flex:1}.lx-actions a.lx-btn{flex:2}
-@media (min-width:1024px){.lx-actions{position:static;padding:0;background:none;border:0;backdrop-filter:none}.lx-actions a,.lx-actions a.lx-btn{flex:0 0 auto}}
+@media (min-width:1024px){.lx-actions{align-items:center;position:static;padding:0;background:none;border:0;backdrop-filter:none}.lx-actions a,.lx-actions a.lx-btn{flex:0 0 auto}}
 .lx-main:has(.lx-actions){padding-bottom:160px}
 @media (min-width:1024px){.lx-main:has(.lx-actions){padding-bottom:0}}
 .lx-wide{display:none}
@@ -190,7 +190,7 @@ a.lx-pill{min-height:32px;padding:0 12px}
 
 /* Dashboard home (2026-12-15): fear and greed gauge, KSE-100, a chart per index, movers, industries. */
 .lx-dash{display:grid;gap:24px;padding-top:24px;grid-template-columns:minmax(0,1fr)}
-@media (min-width:1024px){.lx-dash{grid-template-columns:minmax(300px,1fr) minmax(0,2.3fr)}}
+@media (min-width:1024px){.lx-dash{grid-template-columns:minmax(min(300px,100%),1fr) minmax(0,2.3fr)}}
 .lx-mood{display:flex;flex-direction:column}
 .lx-gauge{position:relative;max-width:340px;width:100%;margin:8px auto 0}
 .lx-gauge svg{display:block;width:100%;height:auto}
@@ -355,13 +355,13 @@ a.lx-pill{min-height:32px;padding:0 12px}
 .lx-whero{display:flex;flex-direction:column;gap:10px}
 .lx-whero h1{margin:0;font-size:26px;font-weight:800;line-height:1.2;color:var(--s-ink)}
 .lx-whero>p{margin:0;font-size:15px;line-height:1.55;color:var(--s-ink2)}
-.lx-steps{margin:6px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:10px;font-size:14.5px;line-height:1.55;color:var(--s-ink2)}
-.lx-steps code,.lx-facts code{font:600 13px var(--font-mono),ui-monospace,monospace;background:var(--s-panel2);border:1px solid var(--s-line);border-radius:8px;padding:2px 6px;color:var(--s-ink);overflow-wrap:anywhere}
+.lx-steps{list-style:decimal;margin:6px 0 0;padding-left:20px;display:flex;flex-direction:column;gap:10px;font-size:14.5px;line-height:1.55;color:var(--s-ink2)}
+.lx-steps code,.lx-notes code{font:600 13px var(--font-mono),ui-monospace,monospace;background:var(--s-panel2);border:1px solid var(--s-line);border-radius:8px;padding:2px 6px;color:var(--s-ink);overflow-wrap:anywhere}
 .lx-steps .lx-pick{height:28px;margin-left:4px}
-.lx-wgrid{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
+.lx-wgrid{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(300px,100%),1fr))}
 .lx-wp{display:flex;flex-direction:column;gap:6px}
 .lx-wq{margin:4px 0 0;font-size:13px;line-height:1.5;color:var(--s-muted);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.lx-facts{margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.55;color:var(--s-ink2)}
+.lx-notes{list-style:disc;margin:8px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.55;color:var(--s-ink2)}
 .lx-mono a{font:600 13px var(--font-mono),ui-monospace,monospace;color:var(--s-accent);overflow-wrap:anywhere}
 @media (min-width:1024px){.lx-whero h1{font-size:32px}}
 /* Home: the widget card. */
@@ -371,3 +371,21 @@ a.lx-pill{min-height:32px;padding:0 12px}
 /* Home side row: four cards, 2 by 2 on laptops, one row on wide screens. */
 @media (min-width:1024px){.lx-dash3>.lx-side{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (min-width:1400px){.lx-dash3>.lx-side{grid-template-columns:repeat(4,minmax(0,1fr))}}
+
+/* Everything fits, whatever the width. */
+@media (max-width:359px){.lx-seg .lx-segbtn{padding:0 8px;font-size:12px}}
+@media (max-width:639px){.lx-brow{grid-template-columns:minmax(0,2fr) minmax(0,1fr) 56px}.lx-ind a{column-gap:8px}}
+.lx-vol th:last-child{width:14%}.lx-vol :is(th,td):last-child{padding-left:4px}
+@media (max-width:639px){.lx-vol th:first-child{width:32%}.lx-vol th:last-child{width:31%}}
+/* A tile says only what fits in it: the symbol, then its move. */
+.lx-tile{container-type:size}.lx-tile>div{display:none}
+@container (min-width:34px) and (min-height:18px){.lx-tile>.s4{display:block}}
+@container (min-width:50px) and (min-height:18px){.lx-tile>.s6{display:block}}
+@container (min-width:68px) and (min-height:18px){.lx-tile>.s9{display:block}}
+@container (min-width:50px) and (min-height:36px){.lx-tile>.m{display:block}}
+#psx-portfolio{display:flex;flex-direction:column;gap:20px}
+/* Names go on to a second line instead of ending in dots. */
+main .truncate:not(code):not(code *),.lx-row em,.lx-brow .n,.lx-lrow em{white-space:normal;overflow:visible;overflow-wrap:break-word}
+@media (max-width:639px){.overflow-x-auto>table{min-width:0!important}.overflow-x-auto>table :is(th,td){padding-left:6px;padding-right:6px;white-space:normal}.overflow-x-auto>table td.tnum{white-space:nowrap}}
+main .lx-ind a>span.truncate{white-space:nowrap;font-size:13px}
+@media (max-width:359px){main dd.truncate{font-size:17px}}

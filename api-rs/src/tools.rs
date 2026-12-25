@@ -32,6 +32,7 @@ pub fn legacy_definitions() -> Vec<Value> {
 fn build_definitions() -> Vec<Value> {
     let read = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true });
     let mut more = crate::registry::definitions(&read);
+    more.extend(crate::vaults::definitions(&read));
     more.extend(crate::lite::definitions(&read));
     more.extend(crate::security::definitions(&read));
     more.extend(crate::intel::definitions(&read));
@@ -63,6 +64,8 @@ fn build_definitions() -> Vec<Value> {
     more.push(crate::pendle::definition(&read));
     more.push(crate::aero::definition(&read));
     more.push(crate::aero::build_definition());
+    more.push(crate::aerostaked::definition(&read));
+    more.push(crate::pairwhere::definition(&read));
     more.extend(crate::prices::definitions(&read));
     more.extend(crate::worldprice::definitions(&read));
     more.extend(crate::assets::definitions(&read));
@@ -80,6 +83,7 @@ fn build_definitions() -> Vec<Value> {
             "amountUsd": { "type": "number", "description": "Default 1000." }, "days": { "type": "number", "description": "Default 30." },
             "rangesPct": { "type": "array", "items": { "type": "number" }, "description": "Half widths in %, e.g. [2, 5, 20]; 1000 for full range. Default [2, 5, 10, 20, 50, full]." }
         }, "required": ["pool"] }, "annotations": read.clone() }));
+    more.push(crate::lphistory::definition(&read));
     more.push(json!({
         "name": "build_pump_claim",
         "title": "Claim Pump creator fees (ready to sign)",
@@ -194,7 +198,7 @@ fn build_definitions() -> Vec<Value> {
                 "maxAprPct": { "type": "number", "minimum": 0, "description": "Maximum APR percentage, e.g. 500." },
                 "stableOnly": { "type": "boolean", "description": "Only pairs of two stablecoins." },
                 "canAddOnBtb": { "type": "boolean", "description": "Only pools where BTB can build LP deposits directly." },
-                "sortBy": { "type": "string", "enum": ["apr", "tvl", "volume", "fees"], "description": "Default apr." },
+                "sortBy": { "type": "string", "enum": ["apr", "realApr", "tvl", "volume", "fees"], "description": "Default apr (a ±5% range opened anew every day, before the cost of moving it). realApr: what a ±5% range opened once and left alone really earned in fees over up to 30 days, or staked in the pool's gauge where that was more, as a yearly rate; pools without one come last." },
                 "dex": { "type": "string", "description": "Only this DEX, e.g. \"aerodrome\", \"uniswap v3\", \"pancakeswap\"." },
                 "query": { "type": "string", "description": "Only pools matching these token symbols or a token address, e.g. \"ETH USDC\"." },
                 "token": { "type": "string", "description": "Alias for query: filter pools containing this token symbol or address, e.g. \"USDC\" or \"WETH\"." },
@@ -250,6 +254,7 @@ fn build_definitions() -> Vec<Value> {
                 "chain": { "type": "string", "description": CHAIN_DESC },
                 "maxRisk": { "type": "string", "enum": ["A", "B", "C", "D", "E"], "description": RISK_DESC },
                 "stableOnly": { "type": "boolean" },
+                "tokens": { "type": "string", "description": "Two tokens, like ETH,USDC: answers like where_to_lp, every pool that pairs them." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 20, "description": "Default 5." }
             }, "required": ["amountUsd"] },
             "annotations": read,
@@ -388,7 +393,7 @@ fn max_risk(a: &Map<String, Value>) -> Result<usize, ToolError> {
     }
 }
 
-fn iso(ms: f64) -> Value {
+pub(crate) fn iso(ms: f64) -> Value {
     chrono::DateTime::from_timestamp_millis(ms as i64)
         .map(|d| json!(d.format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()))
         .unwrap_or(Value::Null)
@@ -490,12 +495,19 @@ pub async fn call(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     if crate::registry_tools::is_meta(name) || crate::registry_tools::is_group(name) {
         return crate::registry_tools::dispatch_grouped(name, args, ctx).await;
     }
-    call_legacy(name, args, ctx).await
+    on_heap(|| call_legacy(name, args, ctx)).await
 }
 
 pub async fn call_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let r = run_legacy(name, args, ctx).await?;
+    let r = on_heap(|| run_legacy(name, args, ctx)).await?;
     Ok(if name.starts_with("build_") { crate::outcome::finish(name, r, ctx).await } else { r })
+}
+
+/// Makes a tool's future on the heap. Kept inline, the match in `run_legacy` had room on the thread's stack for every
+/// tool at once, and grew with each new one until a worker overflowed its stack and took the server down.
+#[inline(never)]
+fn on_heap<F: Future>(make: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
+    Box::pin(make())
 }
 
 async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -518,22 +530,25 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
     if opt_str(args, "chain")?.is_some_and(|c| crate::jup::is_solana(&c)) {
         let s = |k: &str| opt_str(args, k).ok().flatten().unwrap_or_default();
         match name {
-            "find_token" => return crate::jup::find_token(&s("query"), ctx.http).await,
-            "quote_swap" => return crate::jup::quote(args, ctx.http).await,
-            "build_swap" => return crate::jup::build_swap(args, ctx.http).await,
-            "quick_token_check" => return crate::jup::token_check(&s("token"), ctx.http).await,
-            "token_balance" => return crate::jup::balance(ctx.http, s("wallet").trim(), &s("token")).await,
-            "tx_status" => return crate::jup::tx_status(ctx.http, s("hash").trim()).await,
+            "find_token" => return Box::pin(crate::jup::find_token(&s("query"), ctx.http)).await,
+            "quote_swap" => return Box::pin(crate::jup::quote(args, ctx.http)).await,
+            "build_swap" => return Box::pin(crate::jup::build_swap(args, ctx.http)).await,
+            "quick_token_check" => return Box::pin(crate::jup::token_check(&s("token"), ctx.http)).await,
+            "token_balance" => return Box::pin(crate::jup::balance(ctx.http, s("wallet").trim(), &s("token"))).await,
+            "tx_status" => return Box::pin(crate::jup::tx_status(ctx.http, s("hash").trim())).await,
             _ => {}
         }
     }
     // Pure functions of the snapshot and the arguments: answered from memory until the snapshot changes.
-    if matches!(name, "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "best_pools_for") {
+    if matches!(name, "top_pools" | "search_pools" | "chain_summary" | "dex_summary" | "best_pools_for" | "where_to_lp") {
         return cached(name, args, snap, |a, s| match name {
             "top_pools" => top_pools(a, s),
             "search_pools" => search_pools(a, s),
             "chain_summary" => chain_summary(a, s),
             "dex_summary" => dex_summary(a, s),
+            "where_to_lp" => crate::pairwhere::where_to_lp(a, s),
+            // Two tokens named: the pools that pair them, not the best pools of all.
+            _ if a.contains_key("tokens") => crate::pairwhere::where_to_lp(a, s),
             _ => best_pools_for(a, s),
         });
     }
@@ -542,7 +557,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             let p = pool_arg(args, snap)?;
             Ok(details(p, ctx).await)
         }
-        "compare_pools" => compare_pools(args, ctx).await,
+        "compare_pools" => on_heap(|| compare_pools(args, ctx)).await,
         "best_pools_for" => best_pools_for(args, snap),
         "estimate_lp_earnings" => {
             let p = pool_arg(args, snap)?;
@@ -564,15 +579,17 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             };
             Ok(crate::rangesim::simulate(p, amount, days, &ranges))
         }
-        "token_safety" => token_safety(args, ctx).await,
-        "token_scan" => crate::scan::token_scan(args, ctx).await,
+        "lp_history" => on_heap(|| crate::lphistory::lp_history(args, ctx.http)).await,
+        "token_safety" => on_heap(|| token_safety(args, ctx)).await,
+        "token_scan" => on_heap(|| crate::scan::token_scan(args, ctx)).await,
         "lp_plan" => lp_plan(args, snap),
         "add_liquidity_link" => add_liquidity_link(args, snap),
-        "compare_yield" => crate::yields::compare(args, ctx).await,
+        "compare_yield" => on_heap(|| crate::yields::compare(args, ctx)).await,
+        "find_vaults" => on_heap(|| crate::vaults::find_vaults(args)).await,
         "list_protocols" => crate::registry::list(args),
         "get_protocol" => crate::registry::detail(args),
-        "quick_token_check" => crate::lite::quick_token_check(args, ctx.http).await,
-        "safe_audit" => crate::security::safe_audit(args, ctx.http).await,
+        "quick_token_check" => on_heap(|| crate::lite::quick_token_check(args, ctx.http)).await,
+        "safe_audit" => on_heap(|| crate::security::safe_audit(args, ctx.http)).await,
         // No chain given: check the main chains at once instead of refusing.
         "wallet_approvals" if opt_str(args, "chain")?.is_none() => {
             let chains = ["ethereum", "base", "arbitrum", "bnb", "optimism", "polygon"];
@@ -588,67 +605,69 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             Ok(json!({ "chains": runs.into_iter().map(|(c, r)| match r { Ok(v) => json!({ "chain": c, "result": v }), Err(e) => json!({ "chain": c, "error": e.0 }) }).collect::<Vec<_>>(),
                 "note": "No chain was given, so the main EVM chains were checked. Pass chain for one chain only." }))
         }
-        "wallet_approvals" => crate::security::wallet_approvals(args, ctx.http).await,
-        "perp_markets" => crate::intel::perp_markets(args, ctx.http).await,
-        "perp_positions" => crate::intel::perp_positions(args, ctx.http).await,
-        "perp_history" => crate::intel::perp_history(args, ctx.http).await,
-        "address_screen" => crate::screen::address_screen(args, ctx.http).await,
-        "token_holders" => crate::screen::token_holders(args, ctx).await,
-        "prediction_markets" => crate::intel::prediction_markets(args, ctx.http).await,
-        "protocol_tvl" => crate::intel::protocol_tvl(args, ctx.http).await,
-        "stablecoin_flows" => crate::intel::stablecoin_flows(args, ctx.http).await,
-        "defi_hacks" => crate::intel::defi_hacks(args, ctx.http).await,
-        "gas_prices" => crate::intel::gas_prices(args, ctx.http).await,
-        "resolve_name" => crate::intel::resolve_name(args, ctx.http).await,
-        "market_sentiment" => crate::intel::market_sentiment(ctx.http).await,
-        "bridge_status" => crate::lite::bridge_status(args, ctx.http).await,
-        "lending_rates" => crate::rates::lending(args, ctx.rates, ctx.http).await,
+        "wallet_approvals" => on_heap(|| crate::security::wallet_approvals(args, ctx.http)).await,
+        "perp_markets" => on_heap(|| crate::intel::perp_markets(args, ctx.http)).await,
+        "perp_positions" => on_heap(|| crate::intel::perp_positions(args, ctx.http)).await,
+        "perp_history" => on_heap(|| crate::intel::perp_history(args, ctx.http)).await,
+        "address_screen" => on_heap(|| crate::screen::address_screen(args, ctx.http)).await,
+        "token_holders" => on_heap(|| crate::screen::token_holders(args, ctx)).await,
+        "prediction_markets" => on_heap(|| crate::intel::prediction_markets(args, ctx.http)).await,
+        "protocol_tvl" => on_heap(|| crate::intel::protocol_tvl(args, ctx.http)).await,
+        "stablecoin_flows" => on_heap(|| crate::intel::stablecoin_flows(args, ctx.http)).await,
+        "defi_hacks" => on_heap(|| crate::intel::defi_hacks(args, ctx.http)).await,
+        "gas_prices" => on_heap(|| crate::intel::gas_prices(args, ctx.http)).await,
+        "resolve_name" => on_heap(|| crate::intel::resolve_name(args, ctx.http)).await,
+        "market_sentiment" => on_heap(|| crate::intel::market_sentiment(ctx.http)).await,
+        "bridge_status" => on_heap(|| crate::lite::bridge_status(args, ctx.http)).await,
+        "lending_rates" => on_heap(|| crate::rates::lending(args, ctx.rates, ctx.http)).await,
         "rwa_tokens" => crate::rwa::rwa_tokens(args),
         "funding_rates" => crate::funding::funding_rates(args),
         "funding_arb" => crate::funding::funding_arb(args),
-        "funding_basis_scan" => crate::scanners::funding_basis_scan(args, ctx).await,
-        "price_gap_scan" => crate::scanners::price_gap_scan(args, ctx).await,
-        "depeg_watch" => crate::scanners::depeg_watch(args, ctx).await,
-        "liquidations_upcoming" => crate::scanners::liquidations_upcoming(args, ctx).await,
-        "new_listings" => crate::scanners::new_listings(args, ctx).await,
-        "tokenized_stocks" => crate::stocktracker::tokenized_stocks(args, ctx).await,
-        "stock_tokens" => crate::stocktracker::stock_tokens(args, ctx).await,
-        "stock_markets" => crate::stocktracker::stock_markets(args, ctx).await,
-        "stock_venues" => crate::stocktracker::stock_venues(args, ctx).await,
-        "get_abi" => crate::contracts::get_abi(args, ctx.http).await,
-        "read_contract" => crate::contracts::read_contract(args, ctx.http).await,
-        "build_tx" => crate::contracts::build_tx(args, ctx.http).await,
-        "explain_tx" => crate::contracts::explain_tx(args, ctx.http).await,
-        "merkl_incentives" => crate::merkl::incentives(args, ctx.http).await,
-        "borrow_options" => crate::lend::borrow_options(args, ctx).await,
-        "pendle_markets" => crate::pendle::pendle_markets(args, ctx.http).await,
+        "funding_basis_scan" => on_heap(|| crate::scanners::funding_basis_scan(args, ctx)).await,
+        "price_gap_scan" => on_heap(|| crate::scanners::price_gap_scan(args, ctx)).await,
+        "depeg_watch" => on_heap(|| crate::scanners::depeg_watch(args, ctx)).await,
+        "liquidations_upcoming" => on_heap(|| crate::scanners::liquidations_upcoming(args, ctx)).await,
+        "new_listings" => on_heap(|| crate::scanners::new_listings(args, ctx)).await,
+        "tokenized_stocks" => on_heap(|| crate::stocktracker::tokenized_stocks(args, ctx)).await,
+        "stock_tokens" => on_heap(|| crate::stocktracker::stock_tokens(args, ctx)).await,
+        "stock_markets" => on_heap(|| crate::stocktracker::stock_markets(args, ctx)).await,
+        "stock_venues" => on_heap(|| crate::stocktracker::stock_venues(args, ctx)).await,
+        "get_abi" => on_heap(|| crate::contracts::get_abi(args, ctx.http)).await,
+        "read_contract" => on_heap(|| crate::contracts::read_contract(args, ctx.http)).await,
+        "build_tx" => on_heap(|| crate::contracts::build_tx(args, ctx.http)).await,
+        "explain_tx" => on_heap(|| crate::contracts::explain_tx(args, ctx.http)).await,
+        "merkl_incentives" => on_heap(|| crate::merkl::incentives(args, ctx.http)).await,
+        "borrow_options" => on_heap(|| crate::lend::borrow_options(args, ctx)).await,
+        "pendle_markets" => on_heap(|| crate::pendle::pendle_markets(args, ctx.http)).await,
         "aero_allocate" => crate::aero::aero_allocate(args, ctx.http).await.map(|mut v| { crate::aero::with_pools(&mut v, &ctx.snap.pools); v }),
         "token_price" => crate::prices::token_price(args),
-        "price" => crate::worldprice::price(args, ctx.http).await,
+        "price" => on_heap(|| crate::worldprice::price(args, ctx.http)).await,
         "price_list" => crate::worldprice::price_list(args),
         "token" => crate::assets::token(args),
         "pool_price" => match crate::soldex_key(args) {
             Some(id) => crate::soldex::pool_price(ctx.http, &id).await.map_err(ToolError),
             None => crate::prices::pool_price(args),
         },
-        "wallet_activity" => crate::activity::wallet_activity(args, ctx.http).await,
+        "wallet_activity" => on_heap(|| crate::activity::wallet_activity(args, ctx.http)).await,
         "btb_pairs" => Ok(crate::btbpairs::btb_pairs(ctx.http).await),
-        "build_btb_pair_seed" => crate::btbpairs::build_seed(args, ctx.http).await,
-        "aero_positions" => crate::aero::manage::positions(args, ctx.http).await,
-        "build_aero_claim" => crate::aero::manage::build_claim(args, ctx.http).await,
-        "build_aero_allocate" => crate::aero::build_allocate(args, ctx.http).await,
+        "build_btb_pair_seed" => on_heap(|| crate::btbpairs::build_seed(args, ctx.http)).await,
+        "staked_yield" => on_heap(|| crate::aerostaked::staked_yield(args, ctx.http, &ctx.snap.pools)).await,
+        "aero_positions" => on_heap(|| crate::aero::manage::positions(args, ctx.http)).await,
+        "build_aero_claim" => on_heap(|| crate::aero::manage::build_claim(args, ctx.http)).await,
+        "build_aero_allocate" => on_heap(|| crate::aero::build_allocate(args, ctx.http)).await,
         "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
-        "loan_health" => crate::lend::loan_health(args, ctx).await,
-        "build_borrow" => crate::lend::build_borrow(args, ctx).await,
-        "build_repay" => crate::lend::build_repay(args, ctx).await,
-        "build_merkl_claim" => crate::merkl::build_claim(args, ctx.http).await,
-        "staking_rates" => crate::rates::staking_rates(args, ctx.rates, ctx.http).await,
-        "tx_status" => crate::txstatus::tx_status(args, ctx.http, ctx.catalog).await,
-        "find_token" => crate::swap::find_token(args, ctx.http, ctx.tokens, ctx.snap).await,
-        "quote_swap" => crate::swap::quote_swap(args, ctx.http, ctx.tokens).await,
-        "sign_status" => crate::signlink::sign_status(args, ctx.http, ctx.catalog, ctx.signed).await,
-        "wallet_portfolio" => crate::portfolio::wallet_portfolio(args, ctx).await,
-        "wallet_overview" => crate::overview::wallet_overview(args, ctx).await,
+        "loan_health" => on_heap(|| crate::lend::loan_health(args, ctx)).await,
+        "crash_test" => on_heap(|| crate::crashtest::crash_test(args, ctx)).await,
+        "build_borrow" => on_heap(|| crate::lend::build_borrow(args, ctx)).await,
+        "build_repay" => on_heap(|| crate::lend::build_repay(args, ctx)).await,
+        "build_merkl_claim" => on_heap(|| crate::merkl::build_claim(args, ctx.http)).await,
+        "staking_rates" => on_heap(|| crate::rates::staking_rates(args, ctx.rates, ctx.http)).await,
+        "tx_status" => on_heap(|| crate::txstatus::tx_status(args, ctx.http, ctx.catalog)).await,
+        "find_token" => on_heap(|| crate::swap::find_token(args, ctx.http, ctx.tokens, ctx.snap)).await,
+        "quote_swap" => on_heap(|| crate::swap::quote_swap(args, ctx.http, ctx.tokens)).await,
+        "sign_status" => on_heap(|| crate::signlink::sign_status(args, ctx.http, ctx.catalog, ctx.signed)).await,
+        "wallet_portfolio" => on_heap(|| crate::portfolio::wallet_portfolio(args, ctx)).await,
+        "wallet_overview" => on_heap(|| crate::overview::wallet_overview(args, ctx)).await,
         "build_pump_claim" => {
             let w = opt_str(args, "wallet")?.ok_or_else(|| bad("wallet is required"))?;
             if !crate::solana::is_address(w.trim()) {
@@ -752,9 +771,9 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
                     let socials = crate::launchpads::Socials { twitter: meta.twitter.clone().unwrap_or_default(), telegram: meta.telegram.clone().unwrap_or_default(), website: meta.website.clone().unwrap_or_default() };
                     let (uri, image) = crate::pumpmeta::save(ctx.http, ctx.index.db.as_ref(), meta).await.map_err(ToolError)?;
                     match pad.as_str() {
-                        "clanker" => crate::launchpads::build_clanker_launch(ctx.http, base(uri, image, tax.unwrap_or(3.0))).await,
-                        "zora" => crate::launchpads::build_zora_launch(ctx.http, base(uri, image, 0.0)).await,
-                        _ => crate::launchpads::build_pons_launch(ctx.http, base(uri, image, tax.unwrap_or(0.0)), socials, dev).await,
+                        "clanker" => on_heap(|| crate::launchpads::build_clanker_launch(ctx.http, base(uri, image, tax.unwrap_or(3.0)))).await,
+                        "zora" => on_heap(|| crate::launchpads::build_zora_launch(ctx.http, base(uri, image, 0.0))).await,
+                        _ => on_heap(|| crate::launchpads::build_pons_launch(ctx.http, base(uri, image, tax.unwrap_or(0.0)), socials, dev)).await,
                     }
                     .map_err(ToolError)
                 }
@@ -764,7 +783,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         }
         "wallet_positions" => match args.get("address").or(args.get("wallet")).and_then(|v| v.as_str()).map(str::trim).filter(|w| crate::solana::is_address(w)) {
             Some(w) => crate::soldex::positions_tool(ctx.http, w).await.map_err(ToolError),
-            None => crate::positions::wallet_positions(args, ctx).await,
+            None => on_heap(|| crate::positions::wallet_positions(args, ctx)).await,
         },
         "wallet_tokens" | "token_balance" => {
             let w = opt_str(args, "wallet")?.unwrap_or_default().trim().to_string();
@@ -821,32 +840,32 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             }
             Ok(crate::launchpads::build_launch_claim(ctx.http, &w).await)
         }
-        "build_swap" => crate::builders::build_swap(args, ctx).await,
-        "build_send" => crate::send::build(args, ctx).await,
-        "build_bundle" => crate::bundle::build(args, ctx).await,
-        "build_sell_many" => crate::sellmany::build(args, ctx).await,
-        "sell_many_status" => crate::sellmany::status(args, ctx).await,
-        "build_add_liquidity" => crate::builders::build_add_liquidity(args, ctx).await,
-        "build_zap_liquidity" => crate::autotools::zap(args, ctx).await,
-        "position_details" => crate::positions::manage::details(args, ctx).await,
-        "build_manage_position" => crate::positions::manage::build(args, ctx).await,
-        "build_bridge_and_zap" => crate::autotools::bridge_and_zap(args, ctx).await,
-        "create_alert" | "list_alerts" | "delete_alert" => crate::alerts::dispatch(name, args, ctx).await,
-        "wallet_pnl" => crate::pnl::wallet_pnl(args, ctx).await,
-        "auto_manage_status" => crate::autotools::status(args, ctx).await,
+        "build_swap" => on_heap(|| crate::builders::build_swap(args, ctx)).await,
+        "build_send" => on_heap(|| crate::send::build(args, ctx)).await,
+        "build_bundle" => on_heap(|| crate::bundle::build(args, ctx)).await,
+        "build_sell_many" => on_heap(|| crate::sellmany::build(args, ctx)).await,
+        "sell_many_status" => on_heap(|| crate::sellmany::status(args, ctx)).await,
+        "build_add_liquidity" => on_heap(|| crate::builders::build_add_liquidity(args, ctx)).await,
+        "build_zap_liquidity" => on_heap(|| crate::autotools::zap(args, ctx)).await,
+        "position_details" => on_heap(|| crate::positions::manage::details(args, ctx)).await,
+        "build_manage_position" => on_heap(|| crate::positions::manage::build(args, ctx)).await,
+        "build_bridge_and_zap" => on_heap(|| crate::autotools::bridge_and_zap(args, ctx)).await,
+        "create_alert" | "list_alerts" | "delete_alert" => on_heap(|| crate::alerts::dispatch(name, args, ctx)).await,
+        "wallet_pnl" => on_heap(|| crate::pnl::wallet_pnl(args, ctx)).await,
+        "auto_manage_status" => on_heap(|| crate::autotools::status(args, ctx)).await,
         "auto_manage_setup" => crate::autotools::setup(args),
-        "smart_lps" => crate::autotools::smart_lps(args, ctx).await,
-        "build_lend" => crate::builders::build_lend(args, ctx).await,
-        "build_withdraw" => crate::builders::build_withdraw(args, ctx).await,
-        "build_vault_deposit" => crate::builders::build_vault_deposit(args, ctx).await,
-        "build_vault_withdraw" => crate::builders::build_vault_withdraw(args, ctx).await,
-        "build_bridge" => crate::builders::build_bridge(args, ctx).await,
+        "smart_lps" => on_heap(|| crate::autotools::smart_lps(args, ctx)).await,
+        "build_lend" => on_heap(|| crate::builders::build_lend(args, ctx)).await,
+        "build_withdraw" => on_heap(|| crate::builders::build_withdraw(args, ctx)).await,
+        "build_vault_deposit" => on_heap(|| crate::builders::build_vault_deposit(args, ctx)).await,
+        "build_vault_withdraw" => on_heap(|| crate::builders::build_vault_withdraw(args, ctx)).await,
+        "build_bridge" => on_heap(|| crate::builders::build_bridge(args, ctx)).await,
         _ => Err(ToolError(format!("Tool {name} not found"))),
     }
 }
 
 /// Pools with likely wash trading, impossible 24h fees (>25% of TVL in one day), or scam fee tiers (>=5%).
-fn is_poisoned_pool(p: &Pool, r: &Risk) -> bool {
+pub(crate) fn is_poisoned_pool(p: &Pool, r: &Risk) -> bool {
     let washed = r.reasons.iter().any(|x| x.contains("wash"));
     let fake_fees = p.tvl() > 0.0 && p.fees_24h_usd.unwrap_or(0.0) > p.tvl() * 0.25;
     let scam_fee_tier = crate::pools::fee_pct(p).is_some_and(|f| f >= 5.0);
@@ -870,10 +889,11 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let sort = opt_str(a, "sortBy")?.unwrap_or_else(|| "apr".into());
     let key: fn(&Pool) -> f64 = match sort.as_str() {
         "apr" => headline_apr,
+        "realApr" => crate::pools::real_apr_pct,
         "tvl" => |p| p.tvl(),
         "volume" => |p| p.volume_24h_usd.unwrap_or(0.0),
         "fees" => |p| p.fees_24h_usd.unwrap_or(0.0),
-        _ => return Err(bad("sortBy must be apr, tvl, volume or fees")),
+        _ => return Err(bad("sortBy must be apr, realApr, tvl, volume or fees")),
     };
     let n = limit(a, 50.0, 10)?;
     let offset = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
@@ -900,7 +920,7 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     // Ranking by volume, fees, or APR leaves out likely wash trading and spoofed-fee scam pools
     // (unless the user explicitly searched for a specific token via `query`).
     let before = rows.len();
-    if query.is_none() && matches!(sort.as_str(), "volume" | "fees" | "apr") {
+    if query.is_none() && matches!(sort.as_str(), "volume" | "fees" | "apr" | "realApr") {
         rows.retain(|(p, r)| !is_poisoned_pool(p, r));
     }
     let washed = before - rows.len();

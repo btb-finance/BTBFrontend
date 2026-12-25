@@ -126,9 +126,12 @@ pub async fn index_page(Path(raw): Path<String>) -> Response {
         since = d.at("history_start").as_str().map(|s| format!(" since {}", long_date(s))).unwrap_or_default(),
         range = if r1y.is_object() { format!(" 1-year range {} \u{2013} {}.", level(r1y.at("low").f()), level(r1y.at("high").f())) } else { String::new() }
     ));
-    b.push_str(r#"<dl class="grid grid-cols-2 gap-3 sm:grid-cols-4">"#);
+    b.push_str(r#"<dl class="grid gap-3" style="grid-template-columns:repeat(auto-fit,minmax(min(150px,45%),1fr))">"#);
     for (l, k) in [("1 week", "1w"), ("1 month", "1m"), ("3 months", "3m"), ("1 year", "1y")] {
         let v = d.at("returns").at(k).f();
+        if v.is_none() {
+            continue;
+        }
         b.push_str(&format!(r#"<div class="rounded-card bg-panel px-4 py-3"><dt class="text-[12.5px] text-muted">{l}</dt><dd class="tnum text-[19px] font-bold {}">{}</dd></div>"#, tone0(v), pct(v)));
     }
     b.push_str("</dl>");
@@ -174,6 +177,12 @@ pub async fn index_page(Path(raw): Path<String>) -> Response {
     serve(p).await
 }
 
+/// A sector's name; the exchange lists some shares under none.
+fn group(g: &Value) -> &str {
+    let n = g.at("name").st();
+    if n.is_empty() { "No sector given" } else { n }
+}
+
 /// `/market-summary`: the session's closing sheet, every traded share by sector.
 pub async fn market_summary() -> Response {
     let resp = fetch("/v1/market/summary", 60).await;
@@ -205,14 +214,14 @@ pub async fn market_summary() -> Response {
         }
         b.push_str(r#"</nav></details><nav aria-label="Sectors" class="hidden flex-wrap gap-2 sm:flex">"#);
         for g in sectors {
-            b.push_str(&format!(r##"<a href="#{}" class="lx-tap rounded-control bg-panel px-2.5 py-1 text-[12.5px] text-ink3 hover:bg-panel2">{} <span class="text-muted">{}</span></a>"##, esc(&anchor(g)), esc(g.at("name").st()), int(g.at("count"))));
+            b.push_str(&format!(r##"<a href="#{}" class="lx-tap rounded-control bg-panel px-2.5 py-1 text-[12.5px] text-ink3 hover:bg-panel2">{} <span class="text-muted">{}</span></a>"##, esc(&anchor(g)), esc(group(g)), int(g.at("count"))));
         }
         b.push_str("</nav>");
         for g in sectors {
             b.push_str(&format!(
-                r#"<section id="{}" class="scroll-mt-20 overflow-hidden rounded-card bg-panel"><h2 class="flex items-baseline justify-between gap-3 px-4 pb-2 pt-4 text-[15px] font-bold text-ink sm:px-5"><span class="min-w-0">{}</span><span class="shrink-0 text-[12.5px] font-normal text-muted">{} traded &middot; vol {}</span></h2><table class="tnum w-full table-fixed text-[13px]"><thead><tr class="border-t border-linesoft text-left text-[12px] text-muted"><th class="w-[38%] px-4 py-2 font-medium sm:w-[28%] sm:px-5">Share</th><th class="hidden py-2 text-right font-medium sm:table-cell">LDCP</th><th class="hidden py-2 text-right font-medium sm:table-cell">Open</th><th class="hidden py-2 text-right font-medium sm:table-cell">High</th><th class="hidden py-2 text-right font-medium sm:table-cell">Low</th><th class="py-2 text-right font-medium">Close</th><th class="py-2 text-right font-medium">Change</th><th class="px-4 py-2 text-right font-medium sm:px-5">Volume</th></tr></thead><tbody>"#,
+                r#"<section id="{}" class="scroll-mt-20 overflow-hidden rounded-card bg-panel"><h2 class="flex items-baseline justify-between gap-3 px-4 pb-2 pt-4 text-[15px] font-bold text-ink sm:px-5"><span class="min-w-0">{}</span><span class="shrink-0 text-[12.5px] font-normal text-muted">{} traded &middot; vol {}</span></h2><table class="lx-vol tnum w-full table-fixed text-[13px]"><thead><tr class="border-t border-linesoft text-left text-[12px] text-muted"><th class="w-[38%] px-4 py-2 font-medium sm:w-[28%] sm:px-5">Share</th><th class="hidden py-2 text-right font-medium sm:table-cell">LDCP</th><th class="hidden py-2 text-right font-medium sm:table-cell">Open</th><th class="hidden py-2 text-right font-medium sm:table-cell">High</th><th class="hidden py-2 text-right font-medium sm:table-cell">Low</th><th class="py-2 text-right font-medium">Close</th><th class="py-2 text-right font-medium">Change</th><th class="px-4 py-2 text-right font-medium sm:px-5">Volume</th></tr></thead><tbody>"#,
                 esc(&anchor(g)),
-                esc(g.at("name").st()),
+                esc(group(g)),
                 int(g.at("count")),
                 vol(g.at("volume"))
             ));
@@ -320,7 +329,7 @@ fn market_wrap_article(w: &Value) -> String {
         for x in w.at("sectors").rows() {
             let c = x.at("median_change_pct").f();
             s.push_str(&format!(
-                r#"<li class="flex items-center justify-between gap-3 border-t border-linesoft px-4 py-2 text-[13px] sm:px-5"><span class="min-w-0 truncate text-ink">{} <span class="text-muted">({})</span></span><span class="tnum shrink-0 {}">{}</span></li>"#,
+                r#"<li class="flex min-w-0 items-center justify-between gap-3 border-t border-linesoft px-4 py-2 text-[13px] sm:px-5"><span class="min-w-0 truncate text-ink">{} <span class="text-muted">({})</span></span><span class="tnum shrink-0 {}">{}</span></li>"#,
                 esc(x.at("name").st()),
                 x.at("count").f().map(|v| format!("{v:.0}")).unwrap_or_default(),
                 tone0(c),

@@ -303,14 +303,42 @@ pub async fn used(http: &reqwest::Client, chain: i64, wallet: &str) -> (Option<b
     }
 }
 
-/// balanceOf(wallet) for many tokens in one Multicall3 aggregate3 call (failures read as zero).
-/// Balances of a wallet, and whether every token was read. mc reads around the tokens that burn a batch's gas.
-async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> (Vec<u128>, bool) {
+/// Listed tokens whose balanceOf used up its gas or failed in every way, and when: they count as not held for an hour, so
+/// each wallet does not pay two more requests to learn it again. At most 5,000, under 1 MB.
+static BROKEN: LazyLock<Mutex<HashMap<(i64, String), Instant>>> = LazyLock::new(Default::default);
+
+struct Balances {
+    amounts: Vec<u128>,
+    whole: bool,
+    /// The gas coin, when the one call that reads everything answered.
+    coin: Option<u128>,
+}
+
+/// Balances of a wallet, whether every token was read, and the gas coin. First one program that returns only what is held
+/// (held.rs), then a request with one word per token, then Multicall3.
+async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok]) -> Balances {
+    balances_at(http, chain, wallet, tokens, None).await
+}
+
+async fn balances_at(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[Tok], block: Option<u64>) -> Balances {
     let mut out = vec![0u128; tokens.len()];
-    let short = !crate::rpcpool::is_after() && !NO_SHORT.lock().unwrap().get(&chain).is_some_and(|t| t.elapsed() < Duration::from_mins(10));
+    let ask = [(wallet.to_lowercase(), tokens.iter().map(|t| t.address.clone()).collect::<Vec<_>>())];
+    let (mut all, mut coin): (Vec<usize>, _) = ((0..tokens.len()).collect(), None);
+    if let Some(r) = crate::held::read(http, chain, &ask, block, Duration::from_secs(5)).await.and_then(|mut l| l.pop()) {
+        coin = r.gas;
+        let broken = BROKEN.lock().unwrap();
+        all.retain(|&i| match r.got[i] {
+            Some(b) => {
+                out[i] = b;
+                false
+            }
+            None => broken.get(&(chain, tokens[i].address.clone())).is_none_or(|t| t.elapsed() > Duration::from_hours(1)),
+        });
+    }
+    let few = all.len() < tokens.len() && all.len() <= 40;
+    let short = !few && block.is_none() && !crate::rpcpool::is_after() && !NO_SHORT.lock().unwrap().get(&chain).is_some_and(|t| t.elapsed() < Duration::from_mins(10));
     let mut left: Vec<usize> = Vec::new();
     if short {
-        let all: Vec<usize> = (0..tokens.len()).collect();
         let parts = futures::future::join_all(all.chunks(500).map(|c| async move { (c, short_balances(http, chain, wallet, &c.iter().map(|&i| tokens[i].address.as_str()).collect::<Vec<_>>()).await) })).await;
         // A node that allows little work per call is asked again in smaller parts.
         let parts = futures::future::join_all(parts.into_iter().map(|(c, r)| async move {
@@ -329,19 +357,34 @@ async fn balances(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &[To
             }
         }
     } else {
-        left.extend(0..tokens.len());
+        left = all;
     }
     if left.is_empty() {
-        return (out, true);
+        return Balances { amounts: out, whole: true, coin };
     }
     // What the short way did not answer is asked through Multicall3, which reads around the tokens that burn a batch's gas.
     let call = unhex(&calldata("balanceOf(address)", &[T::Addr(wallet.into())]));
     let calls: Vec<(String, Vec<u8>)> = left.iter().map(|&i| (tokens[i].address.clone(), call.clone())).collect();
-    let (got, missed) = crate::missed::trial(crate::positions::mc_balances(http, chain, &calls)).await;
+    let (got, missed) = crate::missed::trial(async {
+        match block {
+            None => crate::positions::mc_balances(http, chain, &calls).await,
+            block => crate::positions::mc_at(http, chain, &calls, block).await,
+        }
+    })
+    .await;
+    if few && missed.is_empty() {
+        let mut m = BROKEN.lock().unwrap();
+        if m.len() > 5_000 {
+            m.clear();
+        }
+        left.iter().zip(&got).filter(|(_, b)| b.is_none()).for_each(|(&i, _)| {
+            m.insert((chain, tokens[i].address.clone()), Instant::now());
+        });
+    }
     for (i, b) in left.into_iter().zip(got) {
         out[i] = b.filter(|b| b.len() >= 32).map(|b| word(&b, 0)).unwrap_or(0);
     }
-    (out, missed.is_empty())
+    Balances { amounts: out, whole: missed.is_empty(), coin }
 }
 
 /// Chains whose nodes do not run code sent with a call and when that was seen.
@@ -415,7 +458,7 @@ pub fn wrapped_native(chain: i64) -> Option<&'static str> {
     })
 }
 
-fn wrapped_for_price(chain: i64, addr: &str) -> String {
+pub(crate) fn wrapped_for_price(chain: i64, addr: &str) -> String {
     if addr != "0x0000000000000000000000000000000000000000" {
         return addr.to_string();
     }
@@ -466,8 +509,8 @@ async fn read_chain(http: &reqwest::Client, chain: i64, wallet: &str, search: Op
         return v;
     }
     let v = read_chain_now(http, chain, wallet, None).await;
-    // A half read chain is not kept: it is read again next time.
-    if v["partial"].is_null() && (!v["skipped"].is_null() || v["listed"].as_u64().unwrap_or(0) > 0) {
+    // A half read chain is not kept: it is read again next time. Unless only the token index is missing, and has been for long.
+    if (v["partial"].is_null() || v["partial"].as_str().is_some_and(crate::extra::index_down_long)) && (!v["skipped"].is_null() || v["listed"].as_u64().unwrap_or(0) > 0) {
         let mut m = KEPT.lock().unwrap();
         if m.len() > 20_000 {
             m.retain(|_, (at, _)| started - *at < 2 * KEEP_MS);
@@ -500,9 +543,10 @@ async fn read_chain_now(http: &reqwest::Client, chain: i64, wallet: &str, search
     .await
 }
 
-/// The tokens a wallet holds that are not on the chain's list: those with a market price, and how many have none. None when
+/// The tokens a wallet holds that are not on the chain's list: those with a market price, how many have none, and the first
+/// of those by address. None when
 /// the chain has no index of holdings, or it did not answer in time.
-async fn unlisted(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], all: Option<Vec<(String, f64, u32)>>, search: Option<&str>) -> Option<(Vec<(Tok, u128)>, usize)> {
+async fn unlisted(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], all: Option<Vec<(String, f64, u32)>>, search: Option<&str>) -> Option<(Vec<(Tok, u128)>, usize, Vec<String>)> {
     Some(priced_new(http, chain, wallet, list, all?, search).await)
 }
 
@@ -516,43 +560,96 @@ fn to_read(listed: Vec<Tok>, held: Option<&[(String, f64, u32)]>) -> Vec<Tok> {
 }
 
 /// Of the tokens an index names: those off the list with a price and a balance, and how many more have no price.
-async fn priced_new(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], all: Vec<(String, f64, u32)>, search: Option<&str>) -> (Vec<(Tok, u128)>, usize) {
+async fn priced_new(http: &reqwest::Client, chain: i64, wallet: &str, list: &[Tok], all: Vec<(String, f64, u32)>, search: Option<&str>) -> (Vec<(Tok, u128)>, usize, Vec<String>) {
     let known: std::collections::HashSet<&str> = list.iter().map(|t| t.address.as_str()).collect();
     let new: Vec<String> = all.into_iter().map(|t| t.0).filter(|a| !known.contains(a.as_str())).collect();
     // Spam wallets hold thousands: the first few hundred are priced, the rest only counted.
     let ask: Vec<(i64, String)> = new.iter().take(400).map(|a| (chain, a.clone())).collect();
     if ask.is_empty() {
-        return (vec![], 0);
+        return (vec![], 0, vec![]);
     }
     let (px, _) = crate::missed::trial(crate::portfolio::prices(http, &ask)).await;
-    let priced: Vec<String> = ask.into_iter().map(|k| k.1).filter(|a| px.contains_key(&(chain, a.clone()))).collect();
+    let (priced, without): (Vec<String>, Vec<String>) = ask.into_iter().map(|k| k.1).partition(|a| px.contains_key(&(chain, a.clone())));
     let (meta, _) = crate::missed::trial(crate::extra::metas(http, chain, &priced)).await;
     let toks: Vec<Tok> = priced.iter().filter_map(|a| {
         let (symbol, decimals) = meta.get(a).cloned()?;
         Some(Tok { address: a.clone(), name: symbol.clone(), symbol, decimals, price: px.get(&(chain, a.clone())).copied() })
     }).filter(|t| search.is_none_or(|q| matches(t, q))).collect();
-    let (raw, _) = balances(http, chain, wallet, &toks).await;
-    (toks.into_iter().zip(raw).filter(|t| t.1 > 0).collect(), new.len() - priced.len())
+    let raw = balances(http, chain, wallet, &toks).await.amounts;
+    (toks.into_iter().zip(raw).filter(|t| t.1 > 0).collect(), new.len() - priced.len(), without)
+}
+
+/// Most tokens looked at for a pool price, all in one call.
+const SALES: usize = 100;
+
+/// For held tokens no price source values: what their deepest pool asks, and what a pretended sale of the whole balance
+/// there brings (toktest.rs). Added to the rows of `tokens` as `poolSale`, which no total counts. Of the tokens on no list
+/// (`nameless`) those that would bring a dollar or more are returned.
+async fn pool_sales(http: &reqwest::Client, chain: i64, wallet: &str, tokens: &mut [Value], nameless: Vec<String>) -> Vec<Value> {
+    const COIN: &str = "0x0000000000000000000000000000000000000000";
+    let mut ask: Vec<String> = tokens.iter().filter(|t| t["usd"].is_null()).filter_map(|t| t["address"].as_str()).filter(|a| *a != COIN).map(str::to_lowercase).collect();
+    ask.extend(nameless);
+    ask.truncate(SALES);
+    if ask.is_empty() {
+        return vec![];
+    }
+    let Ok(Some((_, found))) = tokio::time::timeout(Duration::from_secs(3), crate::toktest::sales(http, chain, wallet, &ask, None)).await else { return vec![] };
+    let mut out = Vec::new();
+    for s in found {
+        let usd = s.sale_usd.map(|u| (u * 100.0).round() / 100.0);
+        let sale = json!({
+            "poolPriceUsd": s.pool_price, "saleUsd": usd, "takenPct": s.taken_pct, "pool": s.pool, "exchange": s.exchange,
+            "note": if usd.is_some() { "saleUsd: what a pretended sale of the whole balance in this one pool brings now, before gas. Not part of any total." } else { "A pretended sale in this one pool failed. Not part of any total." },
+        });
+        if let Some(t) = tokens.iter_mut().find(|t| t["address"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(&s.token))) {
+            t["poolSale"] = sale;
+        } else if usd.is_some_and(|u| u >= 1.0) {
+            out.push(json!({ "chain": chain_name(chain), "chainId": chain, "address": s.token, "symbol": s.symbol, "balance": s.balance, "poolSale": sale }));
+        }
+    }
+    out.sort_by(|a, b| b["poolSale"]["saleUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["poolSale"]["saleUsd"].as_f64().unwrap_or(0.0)));
+    out
 }
 
 async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Option<&str>) -> Value {
     // Also where the wallet never sent anything: tokens can be received there without it.
-    let (was_used, native) = used(http, chain, wallet).await;
     let list = token_list(http, chain).await;
     let mut held = Vec::new();
     // The gas coin, even where LI.FI does not list the chain.
     let native_tok = list.iter().find(|t| t.address == "0x0000000000000000000000000000000000000000").cloned().or_else(|| {
         crate::txstatus::native_symbol(chain).map(|sym| Tok { address: "0x0000000000000000000000000000000000000000".into(), symbol: sym.into(), name: sym.into(), decimals: 18, price: None })
     });
+    let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
+    let mut index = tokio::time::timeout(Duration::from_secs(5), crate::extra::indexed_tokens(http, chain, wallet)).await.ok().flatten();
+    // On Arc the index is our own list of vaults, which names no other token.
+    let erc = to_read(erc, index.as_deref().filter(|_| chain != crate::arcvaults::ARC));
+    // An index that exists and gave nothing is a gap, or those tokens would look as if they had left the wallet. Our own
+    // list of tokens fills part of it; a chain that never had an index is told apart, and is not a gap.
+    let token_index = if index.is_some() {
+        None
+    } else if crate::extra::has_index(chain) {
+        crate::missed::note(chain, &format!("tokens on no list: {}", crate::extra::index_failed(chain, wallet)));
+        let known: std::collections::HashSet<&str> = list.iter().map(|t| t.address.as_str()).collect();
+        let own = tokio::time::timeout(Duration::from_secs(7), crate::universe::held(http, chain, wallet, &known)).await.ok().flatten();
+        Some(match own {
+            Some((l, n)) => {
+                index = Some(l);
+                format!("did not answer; {n} more tokens found in exchange pools were checked instead, which is not all of them")
+            }
+            None => "did not answer; tokens on no list may be missing".to_string(),
+        })
+    } else {
+        Some("none for this chain; only listed tokens were checked".to_string())
+    };
+    let (Balances { amounts, whole: all_read, coin }, other) = futures::join!(balances(http, chain, wallet, &erc), unlisted(http, chain, wallet, &list, index, search));
+    let (was_used, native) = match coin {
+        Some(c) => (Some(true), c),
+        None => used(http, chain, wallet).await,
+    };
     if native > 0 && let Some(t) = native_tok.filter(|t| search.is_none_or(|q| matches(t, q))) {
         held.push((t, native));
     }
-    let erc: Vec<Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000" && search.is_none_or(|q| matches(t, q))).cloned().collect();
-    let index = tokio::time::timeout(Duration::from_secs(5), crate::extra::indexed_tokens(http, chain, wallet)).await.ok().flatten();
-    // On Arc the index is our own list of vaults, which names no other token.
-    let erc = to_read(erc, index.as_deref().filter(|_| chain != crate::arcvaults::ARC));
-    let ((amounts, all_read), other) = futures::join!(balances(http, chain, wallet, &erc), unlisted(http, chain, wallet, &list, index, search));
-    let (other, unpriced) = other.map_or((vec![], None), |(l, n)| (l, Some(n)));
+    let (other, unpriced, nameless) = other.map_or((vec![], None, vec![]), |(l, n, a)| (l, Some(n), a));
     held.extend(other);
     held.extend(erc.iter().cloned().zip(amounts).filter(|(_, x)| *x > 0));
     let partial = was_used.is_none() || !all_read;
@@ -584,12 +681,20 @@ async fn read_held(http: &reqwest::Client, chain: i64, wallet: &str, search: Opt
             }
         }
     }
+    let sellable = if search.is_none() { pool_sales(http, chain, wallet, &mut tokens, nameless).await } else { vec![] };
     let mut r = json!({ "chainId": chain, "chain": chain_name(chain), "tokens": tokens, "listed": erc.len() });
+    if !sellable.is_empty() {
+        r["sellableWithoutPrice"] = json!(sellable);
+    }
     // Tokens on no list and without a price are counted, not named: most are spam.
     match unpriced {
         Some(0) => {}
         Some(n) => r["unpricedTokens"] = json!(n),
         None => r["unlistedTokens"] = json!("not checked"),
+    }
+    if let Some(t) = token_index {
+        r["unlistedTokens"] = json!("not checked");
+        r["tokenIndex"] = json!(t);
     }
     if partial {
         r["partial"] = json!("some tokens did not answer; read again or pass chain");
@@ -619,7 +724,8 @@ pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<
         let read = async {
             let began = Instant::now();
             let v = read_chain(http, c, wallet, search).await;
-            if v["partial"].is_null() {
+            // The index had its tries already; reading every balance again would not bring it back.
+            if v["partial"].as_str().is_none_or(crate::extra::index_gap) {
                 return v;
             }
             let left = cap.saturating_sub(began.elapsed()).saturating_sub(Duration::from_millis(200));
@@ -652,13 +758,19 @@ pub async fn wallet_tokens_on(http: &reqwest::Client, wallet: &str, chains: Vec<
     let total: f64 = tokens.iter().filter_map(|t| t["usd"].as_f64()).sum();
     let omitted = &tokens[tokens.len().min(LISTED)..];
     let no_price: usize = per.iter().filter_map(|c| c["unpricedTokens"].as_u64()).sum::<u64>() as usize;
+    let sellable: Vec<&Value> = per.iter().flat_map(|c| c["sellableWithoutPrice"].as_array().into_iter().flatten()).take(LISTED).collect();
     let omitted_usd: f64 = omitted.iter().filter_map(|t| t["usd"].as_f64()).fold(0.0, |a, b| a + b);
-    json!({
+    let mut out = json!({
         "wallet": wallet, "totalUsd": (total * 100.0).round() / 100.0 + 0.0, "tokens": tokens.iter().take(LISTED).collect::<Vec<_>>(),
         "tokensOmitted": { "count": omitted.len() + no_price, "usd": (omitted_usd * 100.0).round() / 100.0, "withoutPrice": no_price, "note": (no_price > 0).then_some("withoutPrice: tokens on no known list and with no market price, often spam. Read one with token_balance and its address.") },
-        "chainsRead": per.iter().map(|c| { let mut m = json!({ "chainId": c["chainId"], "chain": c["chain"] }); for k in ["skipped", "partial", "unlistedTokens"] { if !c[k].is_null() { m[k] = c[k].clone(); } } m }).collect::<Vec<_>>(),
+        "chainsRead": per.iter().map(|c| { let mut m = json!({ "chainId": c["chainId"], "chain": c["chain"] }); for k in ["skipped", "partial", "unlistedTokens", "tokenIndex"] { if !c[k].is_null() { m[k] = c[k].clone(); } } m }).collect::<Vec<_>>(),
         "chainsNotCovered": crate::portfolio::NO_NODE.iter().map(|c| json!({ "chainId": c, "chain": crate::portfolio::chain_label(*c) })).collect::<Vec<_>>(),
-    })
+    });
+    // Tokens on no list and without a price that still sold in a pretended sale; totalUsd leaves them out.
+    if !sellable.is_empty() {
+        out["sellableWithoutPrice"] = json!(sellable);
+    }
+    out
 }
 
 /// One token's balance on one chain: "native" (or the gas coin's symbol), a symbol, or a contract address.
@@ -722,6 +834,121 @@ mod tests {
         }
     }
 
+    /// Real users (senders in a recent block) on nine chains at one fixed block: `balances` against Multicall3 alone.
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn balances_match_the_usual_way_live() {
+        use futures::StreamExt;
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(&http).await;
+        let one = |chain: i64| {
+            let http = http.clone();
+            async move {
+                let list = super::token_list(&http, chain).await;
+                let toks: Vec<super::Tok> = list.iter().filter(|t| t.address != "0x0000000000000000000000000000000000000000").take(1400).cloned().collect();
+                let head = super::rpc(&http, chain, "eth_blockNumber", serde_json::json!([])).await.unwrap();
+                let at = super::hex_u128(&head) as u64 - 4;
+                let b = super::rpc(&http, chain, "eth_getBlockByNumber", serde_json::json!([format!("0x{at:x}"), true])).await.unwrap_or_default();
+                let mut ws: Vec<String> = b["transactions"].as_array().into_iter().flatten().filter_map(|t| t["from"].as_str().map(String::from)).collect();
+                ws.sort();
+                ws.dedup();
+                ws.truncate(4);
+                ws.push("0xd8da6bf26964af9d7eed9e03e53415d37aa96045".into());
+                let (mut same, mut bad, mut held, mut coin, mut new_ms, mut old_ms, mut skipped) = (0, 0, 0, 0, 0, 0, 0);
+                for w in &ws {
+                    let t = std::time::Instant::now();
+                    let new = super::balances_at(&http, chain, w, &toks, Some(at)).await;
+                    new_ms += t.elapsed().as_millis();
+                    let of = super::unhex(&super::calldata("balanceOf(address)", &[super::T::Addr(w.clone())]));
+                    let mut calls: Vec<_> = toks.iter().map(|t| (t.address.clone(), of.clone())).collect();
+                    calls.push(("0xca11bde05977b3631167028862be2a173976ca11".into(), super::unhex(&super::calldata("getEthBalance(address)", &[super::T::Addr(w.clone())]))));
+                    let t = std::time::Instant::now();
+                    let (old, missed) = crate::missed::trial(crate::positions::mc_usual(&http, chain, &calls, Some(at))).await;
+                    old_ms += t.elapsed().as_millis();
+                    if !missed.is_empty() || !new.whole {
+                        skipped += 1;
+                        continue;
+                    }
+                    let old: Vec<u128> = old.iter().map(|b| b.as_ref().filter(|b| b.len() >= 32).map_or(0, |b| super::word(b, 0))).collect();
+                    coin += (new.coin == old.last().copied()) as usize;
+                    for ((x, o), t) in new.amounts.iter().zip(&old).zip(&toks) {
+                        held += (*o > 0) as usize;
+                        if x == o { same += 1 } else { bad += 1; println!("{chain} {w} {}: {x} and {o}", t.address) }
+                    }
+                }
+                (chain, bad, format!("{} wallets x {} tokens: equal {same}, different {bad}, held {held}, gas coin equal {coin}, not compared {skipped}; per wallet new {} ms, usual {} ms", ws.len(), toks.len(), new_ms / ws.len() as u128, old_ms / ws.len() as u128))
+            }
+        };
+        let all: Vec<_> = futures::stream::iter([1, 8453, 42161, 10, 56, 137, 43114, 130, 5000].map(one)).buffered(3).collect().await;
+        all.iter().for_each(|x| println!("{}: {}", x.0, x.2));
+        assert!(all.iter().all(|x| x.1 == 0));
+    }
+
+    /// One wallet, 1,400 tokens: how long the program and the short request take, five rounds each in turn.
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn balance_speed_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(&http).await;
+        for chain in [1, 8453, 42161, 10, 56, 137] {
+            let list = super::token_list(&http, chain).await;
+            let l: Vec<String> = list.iter().map(|t| t.address.clone()).filter(|t| t != "0x0000000000000000000000000000000000000000").take(1400).collect();
+            let (mut new, mut old) = (vec![], vec![]);
+            for i in 0..5 {
+                let ask = [(format!("0x{:040x}", 0xd8da6bf26964af9d7eed9e03e53415d3u128 + i), l.clone())];
+                let t = std::time::Instant::now();
+                let r = crate::held::read(&http, chain, &ask, None, std::time::Duration::from_secs(8)).await;
+                new.push((t.elapsed().as_millis(), r.map_or(9999, |r| r[0].got.iter().filter(|b| b.is_none()).count())));
+                let t = std::time::Instant::now();
+                let r = futures::future::join_all(l.chunks(500).map(|c| { let http = http.clone(); let w = ask[0].0.clone(); async move { super::short_balances(&http, chain, &w, &c.iter().map(String::as_str).collect::<Vec<_>>()).await } })).await;
+                old.push((t.elapsed().as_millis(), r.iter().filter(|x| x.is_err()).count()));
+            }
+            new.sort();
+            old.sort();
+            println!("{chain}: program (ms, left open) {new:?} | short request (ms, parts failed) {old:?}");
+        }
+    }
+
+    /// The pool prices and pretended sales of a wallet, in a whole read of one chain.
+    #[tokio::test]
+    #[ignore = "asks public nodes"]
+    async fn pool_sales_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        for c in [1, 8453] {
+            let w = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045";
+            let list = super::token_list(&http, c).await;
+            // Read as if they were on no list and had no price.
+            let l: Vec<String> = list.iter().map(|t| t.address.clone()).take(100).collect();
+            let mut rows = vec![serde_json::json!({ "address": l[5], "usd": null })];
+            let t = std::time::Instant::now();
+            let out = super::pool_sales(&http, c, w, &mut rows, l).await;
+            println!("{c}: {} ms, {} would bring a dollar or more; first {}", t.elapsed().as_millis(), out.len(), out.first().cloned().unwrap_or_default());
+            let t = std::time::Instant::now();
+            let v = super::wallet_tokens_on(&http, w, vec![c], None, 0.0).await;
+            println!("   whole read {} ms: total ${}, {} tokens, poolSale on {}, {}", t.elapsed().as_millis(), v["totalUsd"], v["tokens"].as_array().unwrap().len(), v["tokens"].as_array().unwrap().iter().filter(|t| !t["poolSale"].is_null()).count(), v["chainsRead"]);
+        }
+    }
+
+    /// Nodes answer nothing here; what matters is what is said of the index, on a chain that has one and one that does not.
+    #[tokio::test]
+    async fn a_failed_index_is_a_gap_and_no_index_is_not() {
+        let http = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap()).build().unwrap();
+        for (c, gap) in [(8453, true), (137, false)] {
+            let (v, missed) = crate::missed::trial(super::read_held(&http, c, "0x00000000000000000000000000000000000000aa", None)).await;
+            assert_eq!(missed.iter().any(|m| m.1.starts_with("tokens on no list: token index")), gap, "{c} {missed:?}");
+            assert_eq!(v["unlistedTokens"], "not checked");
+            assert_eq!(v["tokenIndex"].as_str().unwrap().starts_with("none for this chain"), !gap, "{v}");
+        }
+        // The note becomes the chain's `partial` when nothing else is missing.
+        let v = crate::missed::collect(async {
+            crate::missed::note(8453, "tokens on no list: token index did not answer");
+            let m: Vec<String> = crate::missed::so_far().into_iter().map(|m| m.1).collect();
+            format!("not read: {}", m.join(", "))
+        })
+        .await;
+        assert!(crate::extra::index_gap(&v));
+    }
+
     #[test]
     fn a_short_request_carries_only_addresses() {
         let t = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2";
@@ -753,7 +980,7 @@ mod tests {
         let list = super::token_list(&http, 8453).await;
         assert!(!list.iter().any(|t| t.address == KIBBLE), "it is listed now: take another token");
         let all = vec![(KIBBLE.to_string(), 1.0, 18), ("0x4200000000000000000000000000000000000006".into(), 1.0, 18), ("0x00000000000000000000000000000000000000aa".into(), 1.0, 18)];
-        let (l, n) = super::priced_new(&http, 8453, &pool, &list, all, None).await;
+        let (l, n, _) = super::priced_new(&http, 8453, &pool, &list, all, None).await;
         println!("{:?} and {n} without a price", l.iter().map(|x| (&x.0.symbol, x.0.price, x.1)).collect::<Vec<_>>());
         assert!(l.len() == 1 && l[0].0.symbol == "KIBBLE" && l[0].0.price.is_some() && l[0].1 > 0 && n == 1);
     }

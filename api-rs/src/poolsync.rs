@@ -521,7 +521,7 @@ async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
 /// One Solana pool row in the same shape as the EVM rows. `fees` is the DEX's own 24h fee figure when it has one
 /// (dynamic fees included); otherwise volume times the fee tier. Add-liquidity is EVM only for now.
 #[allow(clippy::too_many_arguments)]
-fn native_symbol(chain: i64) -> &'static str {
+pub(crate) fn native_symbol(chain: i64) -> &'static str {
     match chain { 56 => "BNB", 137 => "POL", 43114 => "AVAX", 999 => "HYPE", 143 => "MON", 196 => "OKB", 5000 => "MNT", 5042 => "USDC", _ => "ETH" }
 }
 
@@ -1024,6 +1024,7 @@ fn prev_for_fields(_convex: &[Value]) -> Vec<Value> {
 fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
     let (yields, shares) = crate::rangeyield::results();
     let solana = crate::rangeyield::sol::results();
+    let real = crate::realapr::results();
     for p in pools.iter_mut() {
         // Solana pools: keyed by their exact (case sensitive) address, no LP cut.
         if p["chain"] == "Solana" {
@@ -1042,6 +1043,13 @@ fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
             continue;
         }
         let (Some(c), Some(id)) = (chain_of(p), p["id"].as_str().map(str::to_lowercase)) else { continue };
+        // Fixed ranges over 30 days (src/realapr.rs).
+        match real.get(&c).and_then(|m| m.get(&id)) {
+            Some(m) => p["measured"] = m.clone(),
+            None => {
+                if let Some(o) = p.as_object_mut() { o.remove("measured"); }
+            }
+        }
         match yields.get(&c).and_then(|m| m.get(&id)) {
             Some(y) => {
                 p["aprRange"] = json!(y[0]);
@@ -1055,15 +1063,23 @@ fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
             }
         }
         let Some(share) = shares.get(&c).and_then(|m| m.get(&id)).copied() else { continue };
-        if !p["lpCutPct"].is_null() || !(0.0..=1.0).contains(&share) { continue; }
-        p["lpCutPct"] = json!(((1.0 - share) * 1000.0).round() / 10.0);
-        if share == 1.0 { continue; }
-        let fee_only = !(f(p, "apyReward") > 0.0);
-        p["apyBase"] = json!(f(p, "apyBase") * share);
-        if fee_only { p["apy"] = json!(f(p, "apy") * share); }
-        if let Some(x) = p["fees24hUsd"].as_f64() { p["fees24hUsd"] = json!(x * share); }
-        if p["rangeYield"].is_null() && let Some(a) = p["aprRange"].as_f64() { p["aprRange"] = json!(a * share); }
+        if p["lpCutPct"].is_null() { keep_lp_share(p, share); }
     }
+}
+
+/// Fee figures made from volume times the fee tier, lowered to the part LPs keep. The protocol's part (the fee switch
+/// on Uniswap V3 and Pancake, the fee on unstaked liquidity on Slipstream) never reaches them. On Uniswap V4 the fee
+/// tier is already the LPs' own fee and the protocol's comes on top, so the share there is 1.
+fn keep_lp_share(p: &mut Value, share: f64) {
+    if !(0.0..=1.0).contains(&share) { return; }
+    p["lpCutPct"] = json!(((1.0 - share) * 1000.0).round() / 10.0);
+    if share == 1.0 { return; }
+    let base = f(p, "apyBase");
+    p["apyBase"] = json!(base * share);
+    // With rewards the total is fees plus rewards: only the fee part shrinks.
+    p["apy"] = json!(if f(p, "apyReward") > 0.0 { f(p, "apy") - base * (1.0 - share) } else { f(p, "apy") * share });
+    if let Some(x) = p["fees24hUsd"].as_f64() { p["fees24hUsd"] = json!(x * share); }
+    if p["rangeYield"].is_null() && let Some(a) = p["aprRange"].as_f64() { p["aprRange"] = json!(a * share); }
 }
 
 // ---- stage 6: DEX and chain logos, token logos, Merkl rewards ----
@@ -1414,6 +1430,8 @@ async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value
     pools.retain(|p| (0.0..MAX_TVL).contains(&f(p, "tvlUsd")));
     let mut pools = drop_unbacked(http, pools).await;
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
+    // Pools listed since the last daily measurement have no known LP share yet: read it now.
+    notes.insert("lpSharesRead".into(), json!(crate::rangeyield::fill_shares(http, &pools).await));
     apply_range_yields(&mut pools, &prev_for_fields(convex_now));
     apply_dex_logos(http, &mut pools).await;
     apply_token_logos(http, &mut pools, convex_now).await;
@@ -1461,6 +1479,21 @@ fn stamp(rows: &mut [Value], now: i64) {
     }
 }
 
+/// Fee figures of a row from fresh TVL and volume. These start as whole fees, so the protocol's part comes off again:
+/// by the pool's share as last read, else by the one the row carried.
+fn fees_from_volume(p: &mut Value, tvl: f64, volume: f64, share: Option<f64>) {
+    let Some(fee) = p["feeTier"].as_f64().filter(|f| *f > 0.0) else { return };
+    let share = share.or(p["lpCutPct"].as_f64().map(|c| 1.0 - c / 100.0));
+    let fees = volume * fee / 1_000_000.0;
+    let base = fees * 365.0 / tvl * 100.0;
+    let reward = p["apyReward"].as_f64().unwrap_or(0.0);
+    p["fees24hUsd"] = json!(fees);
+    p["apyBase"] = json!(base);
+    p["apy"] = json!(base + reward);
+    if let Some(o) = p.as_object_mut() { o.remove("lpCutPct"); }
+    if let Some(s) = share { keep_lp_share(p, s); }
+}
+
 /// Carried pools (ones this round's sources did not list) get their TVL, volume and fee APR read again from
 /// GeckoTerminal, 30 pools a call. A pool that cannot be read keeps its last numbers and its old `statsAt`, and is
 /// dropped once no source has confirmed it for STALE_AFTER_SECS; a refreshed pool under DEAD_TVL is dropped.
@@ -1498,6 +1531,7 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
         }
     }
     let deadline = std::time::Instant::now() + Duration::from_mins(15);
+    let (_, shares) = crate::rangeyield::results();
     let (mut refreshed, mut dead) = (0usize, HashSet::new());
     let num = |x: &Value| x.as_str().and_then(|s| s.parse::<f64>().ok()).or(x.as_f64());
     {
@@ -1530,14 +1564,7 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
                 }
                 p["tvlUsd"] = json!(tvl);
                 p["volume24hUsd"] = json!(vol);
-                if let Some(fee) = p["feeTier"].as_f64().filter(|f| *f > 0.0) {
-                    let fees = vol * fee / 1_000_000.0;
-                    let base = fees * 365.0 / tvl * 100.0;
-                    let reward = p["apyReward"].as_f64().unwrap_or(0.0);
-                    p["fees24hUsd"] = json!(fees);
-                    p["apyBase"] = json!(base);
-                    p["apy"] = json!(base + reward);
-                }
+                fees_from_volume(p, tvl, vol, chain_of(p).and_then(|c| shares.get(&c)?.get(&id).copied()));
                 if let Some(o) = p.as_object_mut() {
                     o.insert("statsAt".into(), json!(now));
                     o.remove("missingSince");
@@ -1636,6 +1663,31 @@ pub fn rows() -> Option<(i64, Vec<Value>)> {
 /// Timestamp of the latest in-memory Rust pool build without cloning rows.
 pub fn built_at() -> Option<i64> {
     shadow().lock().unwrap().as_ref().map(|(a, _, _)| *a)
+}
+
+#[cfg(test)]
+mod fee_share_test {
+    use serde_json::json;
+
+    /// WETH-USDC 1% on Base, 2026-12-25: Uniswap keeps a sixth (fee switch 6/6). The list said $457 a day, the pool's
+    /// own counters gave its LPs $382. Reading the row again after the first cut brought the whole fees back.
+    #[test]
+    fn a_row_read_again_keeps_the_protocols_part_off() {
+        let near = |v: &serde_json::Value, x: f64| assert!((v.as_f64().unwrap() - x).abs() < x * 0.002, "{v} {x}");
+        let mut p = json!({ "feeTier": 10_000.0, "apyReward": 0, "lpCutPct": 16.7 });
+        for share in [Some(5.0 / 6.0), None] {
+            super::fees_from_volume(&mut p, 100_000.0, 45_700.0, share);
+            near(&p["fees24hUsd"], 380.8);
+            near(&p["apyBase"], 380.8 * 365.0 / 1000.0);
+            assert_eq!((&p["apy"], &p["lpCutPct"]), (&p["apyBase"], &json!(16.7)));
+        }
+        // Rewards stay whole. Uniswap V4 names the LPs' own fee, so nothing comes off; nor does it for an unread pool.
+        let mut p = json!({ "feeTier": 10_000.0, "apyReward": 50.0 });
+        super::fees_from_volume(&mut p, 100_000.0, 45_700.0, Some(0.75));
+        near(&p["apy"], 457.0 * 0.365 * 0.75 + 50.0);
+        super::fees_from_volume(&mut p, 100_000.0, 45_700.0, Some(1.0));
+        near(&p["fees24hUsd"], 457.0);
+    }
 }
 
 #[cfg(test)]
