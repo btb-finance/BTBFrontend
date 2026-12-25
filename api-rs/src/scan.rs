@@ -649,13 +649,17 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
             }
         }
     }
-    let market_cap_usd = as_base.and_then(|p| num_val(&p["marketCap"])).or_else(|| jup_opt.as_ref().and_then(|j| num_val(&j["marketCapUsd"])));
-    let fdv_usd = as_base.and_then(|p| num_val(&p["fdv"])).or(market_cap_usd);
     let liquidity_usd: f64 = if !pairs.is_empty() {
         pairs.iter().map(|p| p["liquidity"]["usd"].as_f64().unwrap_or(0.0)).sum()
     } else {
         jup_opt.as_ref().and_then(|j| j["liquidityUsd"].as_f64()).unwrap_or(0.0)
     };
+    // Half of the pools' money is this token, so a market cap below that is a wrong supply (DexScreener said $20,136 for a
+    // ZEC with $8.9M in pools): the next source is asked, and with none left it stays unknown.
+    let real = |x: &f64| *x >= liquidity_usd * 0.4;
+    let jup_cap = jup_opt.as_ref().and_then(|j| num_val(&j["marketCapUsd"])).filter(real);
+    let market_cap_usd = as_base.and_then(|p| num_val(&p["marketCap"])).filter(real).or(jup_cap);
+    let fdv_usd = as_base.and_then(|p| num_val(&p["fdv"])).filter(real).or(market_cap_usd);
     let volume_24h_usd: f64 = pairs.iter().map(|p| p["volume"]["h24"].as_f64().unwrap_or(0.0)).sum();
     let ch = |w: &str| as_base.and_then(|p| p["priceChange"][w].as_f64());
     let change = json!({ "h1": ch("h1"), "h6": ch("h6"), "h24": ch("h24") });
@@ -1054,7 +1058,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         ("depth", "Liquidity", Some(p_depth), 0.25, format!("{} across {} pool{}.", fmt_usd(liquidity_usd), pairs.len(), if pairs.len() == 1 { "" } else { "s" })),
         ("concentration", "Spread", p_spread, 0.20, top10_share.map(|t| format!("Top 10 wallets hold {}%, pools left out.", (t * 100.0).round())).unwrap_or_else(|| "Holder list not available on this chain.".into())),
         ("holders", "Holders", p_holders, 0.10, holders_count.map(|h| format!("{} wallets hold it.", fmt_int(h))).unwrap_or_else(|| "Holder count not available on this chain.".into())),
-        ("flow", "Flow", Some(p_flow), 0.20, if flow_total == 0 { "No swaps in the last 24 hours.".into() } else { format!("{buys24} buys and {sells24} sells in 24 hours.") }),
+        ("flow", "Flow", Some(p_flow), 0.20, if flow_total == 0 { "No swaps in the last 24 hours.".into() } else { format!("{} buys and {} sells in 24 hours.", crate::web::thousands(buys24 as u64), crate::web::thousands(sells24 as u64)) }),
     ];
 
     let mut wsum = 0.0;

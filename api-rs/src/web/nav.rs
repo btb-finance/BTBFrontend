@@ -7,7 +7,7 @@ pub struct Item(pub &'static str, pub &'static str, pub &'static str, pub &'stat
 pub const GROUPS: [(&str, &[Item]); 4] = [
     ("Your money", &[
         Item("/pools", "Pools", "pools", "Earn trading fees, each pool with a risk grade"),
-        Item("/where", "Where to put it", "where", "Two tokens, compared on every chain"),
+        Item("/where", "Compare pools", "where", "Two tokens, every pool, side by side"),
         Item("/portfolio", "Portfolio", "portfolio", "What you own, and what needs attention"),
         Item("/swap", "Swap", "swap", "Trade tokens or move them between chains"),
         Item("/earn", "Earn", "earn", "Earn interest on tokens you hold"),
@@ -53,6 +53,7 @@ pub const WORDS: &[(&str, &str)] = &[
     ("apr", "What a year would pay at today's pace, without adding earnings back in. It changes every day."),
     ("if moved daily", "What the range earned when put back around the price every day, before the cost of moving it."),
     ("fee apr", "What a year of trading fees would pay at today's pace. It changes every day."),
+    ("staked", "What you earn a year if you stake the position: AERO rewards in place of the trading fees."),
     ("total apr", "Trading fees and extra rewards together, as a yearly rate at today's pace."),
     ("median apr", "The middle pool: half pay more than this, half pay less."),
     ("tvl-weighted apr", "The average rate, where bigger pools count for more."),

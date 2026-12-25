@@ -78,7 +78,7 @@ pub async fn page(State(app): State<App>) -> Response {
 
     let mut body = String::from(STYLE);
     body.push_str(
-        r##"<div class="ihead"><div><h1>Market intelligence</h1><p class="sub">Live crypto sentiment, multi-chain gas costs, stablecoin capital flows, prediction markets, and security incidents.</p></div><nav class="iseg" aria-label="Intel sections"><a href="#gas">Gas</a><a href="#stables">Stablecoins</a><a href="#predictions">Predictions</a><a href="#hacks">Hacks</a></nav></div>"##,
+        r##"<h1 class="sr">Market mood</h1><div class="ihead"><nav class="iseg" aria-label="Intel sections"><a href="#gas">Gas</a><a href="#stables">Stablecoins</a><a href="#predictions">Predictions</a><a href="#hacks">Hacks</a></nav></div>"##,
     );
 
     body.push_str(&format!(

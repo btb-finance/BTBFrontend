@@ -82,8 +82,6 @@ main .pf-apsub .badge{position:static}
 /* A phone uses its whole width: every card runs edge to edge, and a card inside a card loses its own frame. */
 @media (max-width:640px){
 main :is(.ho-card,.ho-n,.hm-term,.ovl,.bcard.flat,.ftray,.stray,.itray,.pf-tray,.opp,.sample,.stbox,.dt-card,.tr-panel,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.cta,.ac-gcard,.wgx,.wgc,.sn-box,.sn-tbl,.tbl,.rows,.swapbox,.acard,.cols2>div:has(>.ph)){margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);width:auto;max-width:none;border-left:0;border-right:0;border-radius:0}
-main :is(.ftray,.stray,.itray,.pf-tray){padding-left:0;padding-right:0;padding-bottom:0}
-main :is(.ftray,.stray,.itray,.pf-tray)>:is(.fcard,.scard,.icard,.fkpi,.skpi,.ikpi,.frisk,.pf-in){margin-left:0;margin-right:0;border-left:0;border-right:0;border-bottom:0;border-radius:0}
 main :is(.ho-card,.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.ac-gcard,.sn-box,.opp){padding-left:0;padding-right:0}
 main :is(.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.ac-gcard,.sn-box,.opp,.stbox){padding-left:var(--pad);padding-right:var(--pad)}
 main .acard{padding:14px var(--pad)}main .addgrid,main .addgrid .col{gap:10px}main .acard .fld{margin-left:0;margin-right:0}
@@ -136,6 +134,10 @@ header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{
 .tabbar .sheet.sheet a{display:flex;flex-direction:row;justify-content:flex-start;gap:14px;min-height:52px;padding:7px 10px;text-align:left}.tabbar .sheet.sheet a[hidden]{display:none}
 .tabbar .sheet.sheet a span{min-width:0;display:block}.tabbar .sheet.sheet a b{display:block;font-size:var(--t-body);font-weight:600;color:var(--text)}.tabbar .sheet.sheet a i{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
 @media (min-width:641px) and (max-width:1000px){.tabbar .sh{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.tabbar .sh h2{grid-column:1/-1}}
+/* One box, never a box in a box: the tray is the card, what is in it has no frame of its own. */
+main :is(.ftray,.stray,.itray,.pf-tray){padding:0;background:var(--card)}
+main .ac-perk{border:0;background:none;padding-left:0;padding-right:0}
+main :is(.ftray,.stray,.itray)>:is(.fcard,.scard,.icard,.fkpi,.skpi,.ikpi,.frisk){border:0;background:none;border-radius:inherit}
 /* Everything fits: nothing leaves the screen, no word is cut, whatever the width. */
 fieldset{min-width:0}
 main>:is(h1:not(.sr),.fhead,.shead,.ihead,#av,a.noembed,a.muted){margin-top:16px}main>:is(a.noembed,a.muted){display:inline-block}main>a.muted+h1:not(.sr){margin-top:4px}

@@ -34,7 +34,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     let mut pg = Page::new("Aero: stake or not?", "aero-staking", None);
     pg.desc = Some("What Aero LP positions really earned over the last 30 days: staked for AERO, or not staked for trading fees, side by side for every measured pool.");
     pg.tools.push("staked_yield");
-    let mut body = String::from(r#"<h1>Aero: stake or not?</h1><p class="sub">Staked positions get AERO, the others keep the trading fees. This is what each one really earned over the last 30 days.</p>"#);
+    let mut body = String::from(r#"<h1 class="sr">Aero staking</h1>"#);
     if !pool.is_empty() {
         body.push_str(&one(&app, &pool, &get("range"), &get("amount")).await);
         return ok(pg.render(&body), "no-store");

@@ -69,7 +69,7 @@ pub async fn page(State(app): State<App>) -> Response {
 
     let mut body = String::from(STYLE);
     body.push_str(
-        r##"<div class="shead"><div><h1>Live DeFi scanners</h1><p class="sub">Real-time opportunity and risk monitors across 50+ chains: depeg watch, cross-chain price gaps, lending stress, and new pool listings.</p></div><nav class="sseg" aria-label="Scanner sections"><a href="#depeg">Depeg watch</a><a href="#gaps">Price gaps</a><a href="#liquidations">Liquidations</a><a href="#listings">New listings</a></nav></div>"##,
+        r##"<h1 class="sr">Live signals</h1><div class="shead"><nav class="sseg" aria-label="Scanner sections"><a href="#depeg">Depeg watch</a><a href="#gaps">Price gaps</a><a href="#liquidations">Liquidations</a><a href="#listings">New listings</a></nav></div>"##,
     );
 
     body.push_str(&format!(

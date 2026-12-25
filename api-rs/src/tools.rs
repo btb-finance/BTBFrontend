@@ -239,9 +239,11 @@ fn build_definitions() -> Vec<Value> {
         json!({
             "name": "compare_pools",
             "title": "Compare pools",
-            "description": "Compare 2 to 6 pools side by side (APR, TVL, fees, risk with reasons, stable or not) and say which leads on each measure.",
+            "description": "Compare 2 to 6 pools side by side for your own amount and range: what it really earned in each over 30 days (in fees, and staked), the result against just holding, time in range, APR, TVL, fees, risk with reasons, and an honest winner.",
             "inputSchema": { "type": "object", "properties": {
-                "pools": { "type": "array", "items": { "type": "string" }, "minItems": 2, "maxItems": 6, "description": "Pool keys, e.g. [\"base:0x…\", \"ethereum:0x…\"]." }
+                "pools": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": 6, "description": "Pool keys, e.g. [\"base:0x…\", \"ethereum:0x…\"]." },
+                "amountUsd": { "type": "number", "exclusiveMinimum": 0, "description": "What you would put in each. Default 1000." },
+                "range": { "type": "string", "description": "Half width in %, like \"5\", \"10\" or \"30\", or \"full\". Default 5 (1 for two dollars). answer.rangeChoices lists the measured ones." }
             }, "required": ["pools"] },
             "annotations": read,
         }),
@@ -1190,15 +1192,17 @@ async fn compare_pools(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         Some(Value::Array(v)) if v.iter().all(Value::is_string) => v.iter().map(|x| x.as_str().unwrap_or("").to_string()).collect(),
         _ => return Err(bad("pools must be a list of pool keys")),
     };
-    if !(2..=6).contains(&keys.len()) {
-        return Err(bad("pools must list 2 to 6 pool keys"));
+    if !(1..=6).contains(&keys.len()) {
+        return Err(bad("pools must list 1 to 6 pool keys"));
     }
     let found: Vec<Option<&Pool>> = keys.iter().map(|k| find_pool(&ctx.snap.pools, None, k)).collect();
     let missing: Vec<&str> = keys.iter().zip(&found).filter(|(_, f)| f.is_none()).map(|(k, _)| k.as_str()).collect();
     if !missing.is_empty() {
         return Err(ToolError(format!("Not found: {}. Use keys from search_pools or top_pools.", missing.join(", "))));
     }
-    let rows: Vec<Value> = futures::future::join_all(found.iter().map(|p| details(p.expect("found"), ctx))).await;
+    let mut rows: Vec<Value> = futures::future::join_all(found.iter().map(|p| details(p.expect("found"), ctx))).await;
+    let picked: Vec<&Pool> = found.iter().flatten().copied().collect();
+    let yours = crate::pairwhere::compare_for(a, &picked, &mut rows)?;
     let f = |r: &Value, k: &str| r[k].as_f64().unwrap_or(0.0);
     let best = |score: &dyn Fn(&Value) -> f64| {
         let mut b = &rows[0];
@@ -1216,7 +1220,7 @@ async fn compare_pools(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         "mostFees24h": best(&|r| f(r, "fees24hUsd")),
         "bestAprPerRisk": best(&|r| f(r, "aprPct") * (f(r, "riskScore") / 100.0)),
     });
-    Ok(json!({ "pools": rows, "leaders": leaders }))
+    Ok(json!({ "answer": yours, "pools": rows, "leaders": leaders }))
 }
 
 /// What `amount_usd` in this pool might earn over `days`, from its APR and, separately, from its last day of fees.

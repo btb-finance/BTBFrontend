@@ -155,6 +155,92 @@ pub fn where_to_lp(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, Too
     }))
 }
 
+// ---- pools the person chose, with their amount and range ----
+
+/// "5", "±5%", "full": the name a measured range carries.
+fn range_name(v: &str) -> Result<String, ToolError> {
+    let t = v.trim().trim_start_matches('±').trim_end_matches('%').trim().to_lowercase();
+    if t.starts_with("full") {
+        return Ok("full range".into());
+    }
+    t.parse::<f64>().ok().filter(|x| *x > 0.0 && *x <= 1000.0).map(|x| format!("±{x}%")).ok_or_else(|| bad("range must be a width like 5 or 10, or full"))
+}
+
+fn width(name: &str) -> f64 {
+    name.trim_start_matches('±').trim_end_matches('%').parse().unwrap_or(f64::INFINITY)
+}
+
+/// What the amount really earned in this range of this pool, left alone: in fees, and staked where the pool has a gauge.
+fn earned_with(p: &Pool, range: &str, amount: f64) -> Value {
+    let find = |l: &Value| l.as_array().and_then(|l| l.iter().find(|r| r["range"] == range && r["aprPct"].as_f64().is_some() && r["days"].as_f64().is_some_and(|d| d >= 7.0)).cloned());
+    let way = |r: Option<Value>| -> Value {
+        let Some(r) = r else { return Value::Null };
+        let (apr, days) = (r["aprPct"].as_f64().unwrap_or(0.0), r["days"].as_f64().unwrap_or(0.0));
+        json!({ "aprPct": r["aprPct"], "earnedUsd": num(round2(amount * apr / 100.0 * days / 365.0)), "vsHoldUsd": r["netPct"].as_f64().map(|n| num(round2(amount * n / 100.0))), "inRangePct": r["inRangePct"], "days": r["days"] })
+    };
+    let fees = way(p.measured.as_ref().and_then(find));
+    let staked = way(p.staked_measured.as_ref().and_then(|s| find(&s["ranges"])));
+    let apr = |v: &Value| v["aprPct"].as_f64();
+    let better = match (apr(&fees), apr(&staked)) {
+        (None, None) => Value::Null,
+        (f, Some(s)) if f.is_none_or(|f| s > f) => json!("staked"),
+        _ => json!("fees"),
+    };
+    let average = p.fees_24h_usd.filter(|_| p.tvl() > 0.0).map(|f| f / p.tvl() * 36_500.0);
+    let warn = if amount > p.tvl() / 50.0 {
+        json!("Your amount is big for this pool, so you would earn less than this.")
+    } else if better == "fees" && average.is_some_and(|x| apr(&fees).unwrap_or(0.0) > BURST * x) {
+        json!("Most of this was earned in a short burst, so do not count on it.")
+    } else {
+        Value::Null
+    };
+    json!({ "fees": fees, "staked": staked, "canStake": p.staked_measured.is_some(), "better": better, "warning": warn })
+}
+
+/// The part of `compare_pools` that answers for the person's own amount and range: put on each row, and the verdict.
+pub fn compare_for(a: &Map<String, Value>, pools: &[&Pool], rows: &mut [Value]) -> Result<Value, ToolError> {
+    let amount = opt_num(a, "amountUsd")?.unwrap_or(1000.0);
+    if !(amount > 0.0 && amount < 1e12) {
+        return Err(bad("amountUsd must be above zero"));
+    }
+    let mut choices: Vec<String> = Vec::new();
+    for p in pools {
+        for l in [p.measured.as_ref(), p.staked_measured.as_ref().map(|s| &s["ranges"])].into_iter().flatten() {
+            choices.extend(l.as_array().into_iter().flatten().filter_map(|r| r["range"].as_str().map(str::to_string)));
+        }
+    }
+    choices.sort_by(|x, y| width(x).total_cmp(&width(y)));
+    choices.dedup();
+    let range = match a.get("range") {
+        Some(Value::Number(n)) => range_name(&n.to_string())?,
+        Some(Value::String(t)) if !t.trim().is_empty() => range_name(t)?,
+        _ => if pools.iter().all(|p| p.stable()) { "±1%".into() } else { "±5%".into() },
+    };
+    for (p, r) in pools.iter().zip(rows.iter_mut()) {
+        r["yours"] = earned_with(p, &range, amount);
+    }
+    let way = |r: &Value| r["yours"][r["yours"]["better"].as_str().unwrap_or("fees")].clone();
+    let net = |r: &Value| way(r)["vsHoldUsd"].as_f64();
+    let fair: Vec<&Value> = rows.iter().filter(|r| r["yours"]["warning"].is_null() && net(r).is_some()).collect();
+    let best = fair.iter().max_by(|x, y| net(x).unwrap().total_cmp(&net(y).unwrap()));
+    let words = match best {
+        None if rows.iter().any(|r| net(r).is_some()) => "No fair winner here: read the note on each pool.".to_string(),
+        None if rows.len() == 1 => "We have not measured this pool for this range yet.".to_string(),
+        None => "We have not measured these pools for this range yet, so there is no honest winner.".to_string(),
+        Some(b) => {
+            let (w, n) = (way(b), net(b).unwrap());
+            let name = format!("{} on {} ({})", b["pair"].as_str().unwrap_or("?"), b["dex"].as_str().unwrap_or("?"), b["chain"].as_str().unwrap_or("?"));
+            let got = format!("${:.2} {} in {:.0} days", w["earnedUsd"].as_f64().unwrap_or(0.0), if b["yours"]["better"] == "staked" { "in rewards" } else { "in fees" }, w["days"].as_f64().unwrap_or(0.0));
+            let end = if n >= 0.0 { format!("After price moves that is ${n:.2} more than just holding the tokens.") } else { format!("But price moves cost more than that: you would have ${:.2} less than by just holding.", -n) };
+            let lead = if fair.len() < 2 { format!("{name} earned {got}.") } else if n >= 0.0 { format!("{name} did best: {got}.") } else { format!("None of these beat just holding. {name} came closest: {got}.") };
+            let left = rows.len() - fair.len();
+            format!("{lead} {end}{}", if left > 0 { format!(" {left} of {} could not be judged fairly.", rows.len()) } else { String::new() })
+        }
+    };
+    Ok(json!({ "amountUsd": num(amount), "range": range, "rangeChoices": choices, "best": best.filter(|_| fair.len() > 1).map(|b| b["key"].clone()), "words": words,
+        "note": "yours is what the amount really earned in this range over up to 30 days, opened once and never moved. staked: gauge rewards in place of fees, never both. vsHoldUsd is the whole result against just holding the two tokens. Null: not measured. Gas is not counted. The past does not promise the future. Not financial advice." }))
+}
+
 pub fn definition(read: &Value) -> Value {
     json!({ "name": "where_to_lp", "title": "Where to put two tokens",
         "description": "I have ETH and USDC, where should I provide liquidity? Every pool that pairs two tokens, on every chain and DEX, in one answer: liquidity, fees of the last day, what a range really earned (fees or staking), risk grade, what an amount would make in a year, totals per chain, and an honest pick: the best earner among solid pools, the biggest and the busiest. Wrapped and bridged forms count as the same coin (ETH and WETH); similar pairs with another dollar or bitcoin are listed apart.",
@@ -203,6 +289,30 @@ mod tests {
         // More money than the small pools can take.
         assert_eq!(ask(json!({ "tokens": "ETH,USDC", "amountUsd": 1_500_000 }), l()).unwrap()["answer"]["best"]["chain"], "Ethereum");
         assert!(ask(json!({ "tokens": "ETH" }), l()).is_err() && ask(json!({ "tokens": "ETH,NOPE" }), l()).is_err());
+    }
+
+    #[test]
+    fn compares_what_the_person_chose() {
+        let mut aero = pool("0x1", "Base", "WETH-USDC", 5e7, 9e4, Some(40.0));
+        aero.staked_measured = Some(json!({ "ranges": [{ "range": "±5%", "aprPct": 60, "netPct": 3.0, "inRangePct": 40.0, "days": 30.0 }] }));
+        let l = [aero, pool("0x2", "Ethereum", "USDC-WETH", 9e7, 5e4, Some(30.0)), pool("0x3", "Base", "WETH-USDC", 2e4, 1e3, Some(500.0))];
+        let run = |a: Value| {
+            let ps: Vec<&Pool> = l.iter().collect();
+            let mut rows: Vec<Value> = l.iter().map(|p| json!({ "key": p.id, "pair": p.pair, "dex": "D", "chain": p.chain })).collect();
+            compare_for(a.as_object().unwrap(), &ps, &mut rows).map(|v| (v, rows)).map_err(|e| e.0)
+        };
+        let (v, rows) = run(json!({ "amountUsd": 1000 })).unwrap();
+        assert_eq!((&v["range"], &v["best"], &rows[0]["yours"]["better"]), (&json!("±5%"), &json!("0x1"), &json!("staked")));
+        assert_eq!((&rows[0]["yours"]["staked"]["earnedUsd"], &rows[0]["yours"]["fees"]["earnedUsd"], &rows[0]["yours"]["staked"]["vsHoldUsd"]), (&json!(49.32), &json!(32.88), &json!(30)));
+        // Small pool, big amount: shown, never the winner.
+        assert!(rows[2]["yours"]["warning"].is_string() && v["words"].as_str().unwrap().contains("1 of 3 could not"));
+        // Measured, but the amount is too big for all of them.
+        assert!(run(json!({ "amountUsd": 1e10 })).unwrap().0["words"].as_str().unwrap().starts_with("No fair winner"));
+        // A range nobody measured has no winner and no made up number.
+        let (v, rows) = run(json!({ "range": "full" })).unwrap();
+        assert!(v["best"].is_null() && rows[0]["yours"]["fees"].is_null() && v["words"].as_str().unwrap().contains("no honest winner"));
+        assert_eq!(run(json!({ "range": "±5%" })).unwrap().0["range"], run(json!({ "range": 5 })).unwrap().0["range"]);
+        assert!(run(json!({ "range": "wide" })).is_err());
     }
 
     #[test]

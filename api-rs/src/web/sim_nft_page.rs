@@ -75,7 +75,6 @@ pub async fn simulate_page() -> Response {
     let body = format!(
         r#"{STYLE}<div class="sn">
 <h1>LP Range Simulator</h1>
-<p class="sub">Compare concentrated LP range widths (±2% to full range) with real pool fees, time in range and impermanent loss.</p>
 <div class="sn-box">
 <div class="sn-row">
 <label>Chain<select id="sim-chain"><option value="base">Base</option><option value="ethereum">Ethereum</option><option value="arbitrum">Arbitrum</option><option value="bnb">BNB Chain</option><option value="robinhood">Robinhood Chain</option><option value="optimism">Optimism</option><option value="polygon">Polygon</option></select></label>

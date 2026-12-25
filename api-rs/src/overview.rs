@@ -183,6 +183,19 @@ fn attention(danger: usize, warnings: usize, not_read: &[String]) -> String {
     out
 }
 
+/// A network's name as people write it: some reads carry the short lower case one.
+pub fn chain_name(c: &str) -> String {
+    match c.to_lowercase().as_str() {
+        "bsc" | "bnb" | "bnb chain" => "BNB Chain".into(),
+        "robinhood" | "robinhood chain" => "Robinhood Chain".into(),
+        "hyperevm" => "HyperEVM".into(),
+        "xlayer" | "x-layer" => "X Layer".into(),
+        "morph-l2" => "Morph".into(),
+        "the-open-network" => "TON".into(),
+        _ => c.chars().take(1).flat_map(char::to_uppercase).chain(c.chars().skip(1)).collect(),
+    }
+}
+
 /// The warning of a pool position that earns nothing at the price it has now.
 pub(crate) fn lp_warning(p: &Value) -> Option<Value> {
     let usd = f(&p["valueUsd"]);
@@ -354,7 +367,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         opportunities.push(json!({
             "type": "idle_stablecoin",
             "chain": t["chain"], "chainId": chain, "token": sym, "amount": t["balance"], "usd": r2(usd),
-            "message": format!("{} {} on {} earns nothing. {} ({}) pays {:.2}%: about {} a year.", readable(t["balance"].as_str().unwrap_or("")), sym, t["chain"].as_str().unwrap_or(""), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate, money(usd * rate / 100.0)),
+            "message": format!("{} {} on {} earns nothing. {} ({}) pays {:.2}%: about {} a year.", readable(t["balance"].as_str().unwrap_or("")), sym, chain_name(t["chain"].as_str().unwrap_or("")), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate, money(usd * rate / 100.0)),
             "extraPerYearUsd": r2(usd * rate / 100.0),
             "to": market_brief(best),
             "act": [{ "tool": tool, "arguments": args }],
@@ -387,7 +400,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         opportunities.push(json!({
             "type": "better_vault",
             "chain": p["chain"], "chainId": chain, "token": sym, "usd": r2(usd),
-            "message": format!("{} in {} {} on {} earns {:.2}%. {} ({}) pays {:.2}% on the same token: about {} more a year.", money(usd), protocol, p["symbol"].as_str().unwrap_or(""), p["chain"].as_str().unwrap_or(""), now.unwrap_or(0.0), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), apy(best), money(usd * gain / 100.0)),
+            "message": format!("{} in {} {} on {} earns {:.2}%. {} ({}) pays {:.2}% on the same token: about {} more a year.", money(usd), protocol, p["symbol"].as_str().unwrap_or(""), chain_name(p["chain"].as_str().unwrap_or("")), now.unwrap_or(0.0), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), apy(best), money(usd * gain / 100.0)),
             "extraPerYearUsd": r2(usd * gain / 100.0),
             "from": current.map(market_brief), "to": market_brief(best),
             "act": [{ "tool": "build_vault_withdraw", "arguments": { "chain": chain.to_string(), "vault": addr, "wallet": wallet, "amount": "max" } }, deposit],

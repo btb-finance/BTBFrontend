@@ -34,7 +34,7 @@ const STYLE: &str = r#"<style>
 .schits b{display:block;font-weight:600;font-size:var(--t-sub)}.schits span{display:block;color:var(--mute);font-size:var(--t-foot);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.schits .r{text-align:right}.schits .r b{font-weight:400;font-variant-numeric:tabular-nums}
 .scform{margin:8px 0}.scform .tb-q{flex-basis:420px}
 .schero{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px 20px;margin:12px 0}
-.scgrade{display:flex;align-items:center;gap:14px;background:var(--card2);border:1px solid var(--line2);border-radius:14px;padding:12px 16px;flex-shrink:0}
+.scgrade{display:flex;align-items:center;gap:14px;flex-shrink:0}
 .scletter{width:54px;height:54px;border-radius:14px;background:var(--text);color:var(--bg);display:grid;place-items:center;font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight)}
 .scchips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .scchip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;font-size:var(--t-foot);font-weight:600;background:var(--card2);border:1px solid var(--line);color:var(--soft);text-decoration:none}
@@ -59,10 +59,13 @@ const STYLE: &str = r#"<style>
 .scrow{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line);font-size:var(--t-sub)}
 .scrow:first-of-type{border-top:0}.scrow{flex-wrap:wrap}.scrow a.scmono{white-space:nowrap}
 @media(max-width:640px){.sckpis[style*="repeat(4"]{grid-template-columns:repeat(2,minmax(0,1fr))!important}.sctile>div:has(>.v){flex-wrap:wrap}}.sctile>div>.v{overflow-wrap:normal;white-space:nowrap}
-.scsig{display:flex;align-items:center;gap:10px;padding:9px 11px;border-radius:10px;margin-bottom:6px;font-size:var(--t-sub);background:var(--card2)}
+.scsig{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:var(--t-sub)}.scsub+.scsig{border-top:0}.scup::first-letter,.scsig>span:last-child::first-letter,.scnote::first-letter{text-transform:uppercase}
 .scdot{width:8px;height:8px;border-radius:4px;flex-shrink:0}
 .scdot.ok{background:var(--green)}.scdot.warn{background:var(--amber)}.scdot.bad{background:var(--red)}
 .scmono{font-family:var(--mono)}
+.scpanel .sctile{border:0;background:none;border-radius:0;padding:4px 0}.scgrid2>:only-child{grid-column:1/-1}
+.scbars{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:0 32px}
+.schead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}.scpools td.acts .btn+.btn{margin-left:6px}
 .scsvg{width:100%;height:auto;display:block;overflow:visible}
 </style>"#;
 
@@ -157,7 +160,7 @@ fn render_price_svg(history: &[Value], volumes: &[Value], price_usd: f64, lo_pct
         .filter_map(|p| Some((p.get(0)?.as_i64()?, p.get(1)?.as_f64()?)))
         .collect();
     if pts.len() < 3 || !(price_usd > 0.0) {
-        return r#"<div class="muted" style="padding:24px 0;text-align:center">No multi-day price history available for this pool yet.</div>"#.into();
+        return String::new();
     }
     let vol_map: HashMap<i64, f64> = volumes
         .iter()
@@ -302,7 +305,8 @@ fn render_flow_svg(flow: &Value) -> String {
 }
 
 /// Pure renderer for the full `token_scan` JSON result (unit-tested).
-pub fn render_scan(d: &Value, refresh_href: &str) -> String {
+/// `pools`: the DEX pools of the scan, only for a token BTB tracks no pool of (else the BTB list with Add LP says it better).
+pub fn render_scan(d: &Value, refresh_href: &str, pools: bool) -> String {
     let mut h = String::from(STYLE);
     let sym = s(d, "symbol");
     let name = s(d, "name");
@@ -314,13 +318,9 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     let capped = d["grade"]["capped"].as_str();
     let (stance_txt, stance_cls) = stance_label(d["lp"]["stance"].as_str().unwrap_or("careful"));
     let headline = d["headline"]["text"].as_str().unwrap_or("");
-    let sig_count = d["signals"].as_array().map(|a| a.len()).unwrap_or(0);
 
     // ── Hero ──
     let mut chips = format!(r#"<span class="scchip">{}</span><span class="scchip scmono">{}</span>"#, esc(chain), esc(&short_addr(token)));
-    if let Some(p) = d["priceUsd"].as_f64() {
-        chips.push_str(&format!(r#"<span class="scchip scmono">{}</span>"#, esc(&fmt_price(p))));
-    }
     if let Some(c) = d["meta"]["createdAt"].as_i64() {
         chips.push_str(&format!(r#"<span class="scchip">{}</span>"#, esc(&age_label(c))));
     }
@@ -345,12 +345,9 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     <div class="scchips">{chips}</div>
     <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px">
       <span class="scchip {stance_cls}">{stance_txt}</span>
-      <span style="font-size:var(--t-sub);font-weight:600">{headline}</span>
+      <span class="scup" style="display:inline-block;font-size:var(--t-sub);font-weight:600">{headline}</span>
     </div>
-    <div class="muted" style="font-size:var(--t-foot);margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
-      <span>{sig_count} signal{s_pl}</span>
-      <a href="{refresh_href}" style="color:var(--green);font-weight:600;text-decoration:none">↻ Refresh live data</a>
-    </div>
+    <div class="schead"><a class="btn" href="/swap?chain={slug}&amp;to={to}">Swap {sym}</a><a href="{refresh_href}" style="font-size:var(--t-foot)">Refresh</a></div>
   </div>
   <div class="scgrade">
     <div class="scletter">{letter}</div>
@@ -364,7 +361,8 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
         sym = esc(sym),
         name = esc(name),
         headline = esc(headline),
-        s_pl = if sig_count == 1 { "" } else { "s" },
+        slug = esc(s(d, "chainSlug")),
+        to = urlenc(token),
         refresh_href = esc(refresh_href),
         letter = esc(letter),
     ));
@@ -373,7 +371,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     let price_s = d["priceUsd"].as_f64().map(fmt_price).unwrap_or_else(|| "n/a".into());
     let ch24 = d["change"]["h24"].as_f64().map(|c| fmt_delta(c, "%", false)).unwrap_or_default();
     let mcap_s = d["marketCapUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
-    let fdv_s = d["fdvUsd"].as_f64().map(|f| format!("FDV {}", usd(f))).unwrap_or_else(|| "Live".into());
+    let fdv_s = d["fdvUsd"].as_f64().map(|f| format!("FDV {}", usd(f))).unwrap_or_else(|| "Supply not known".into());
     let liq_s = usd(d["liquidityUsd"].as_f64().unwrap_or(0.0));
     let pool_n = d["poolCount"].as_u64().unwrap_or(0);
     let vol_s = usd(d["volume24hUsd"].as_f64().unwrap_or(0.0));
@@ -389,10 +387,12 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
   <div class="sctile"><div class="k">Price</div><div class="v">{price_s}</div><div class="sub">{ch24} 24h</div></div>
   <div class="sctile"><div class="k">Market cap</div><div class="v">{mcap_s}</div><div class="sub">{fdv_s}</div></div>
   <div class="sctile"><div class="k">Liquidity</div><div class="v">{liq_s}</div><div class="sub">{pool_n} pool{p_pl}</div></div>
-  <div class="sctile"><div class="k">Volume, 24h</div><div class="v">{vol_s}</div><div class="sub">{b24} buys · {s24} sells</div></div>
+  <div class="sctile"><div class="k">Volume, 24h</div><div class="v">{vol_s}</div><div class="sub">{} buys · {} sells</div></div>
   <div class="sctile"><div class="k">Holders</div><div class="v">{holders_s}</div><div class="sub">Top 10: {top10_s}</div></div>
   <div class="sctile ok"><div class="k">Suggested LP range</div><div class="v">{lo_pct:.0}% to +{hi_pct:.0}%</div><div class="sub">{stance_txt}</div></div>
 </div>"#,
+        thousands(b24),
+        thousands(s24),
         p_pl = if pool_n == 1 { "" } else { "s" },
     ));
 
@@ -477,12 +477,13 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             .map(|m| format!(r#"<span title="Fleet median {m:.0}" style="position:absolute;left:{m:.0}%;top:0;bottom:0;width:2px;background:var(--text);opacity:0.6"></span>"#))
             .unwrap_or_default();
         pillars_html.push_str(&format!(
-            r#"<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:var(--t-sub)"><b>{} <span class="muted" style="font-weight:400">{w}%</span></b><span class="scmono" style="font-weight:600">{sc_s}</span></div><div class="scbar"><i style="width:{bar_w:.0}%;background:{col}"></i>{med_mark}</div><div class="muted" style="font-size:var(--t-cap);margin-top:3px">{}</div></div>"#,
+            r#"<div style="margin-bottom:12px"><div style="display:flex;justify-content:space-between;font-size:var(--t-sub)"><b>{} <span class="muted" style="font-weight:400">{w}%</span></b><span class="scmono" style="font-weight:600">{sc_s}</span></div><div class="scbar"><i style="width:{bar_w:.0}%;background:{col}"></i>{med_mark}</div><div class="muted scnote" style="font-size:var(--t-cap);margin-top:3px">{}</div></div>"#,
             esc(lbl), esc(note_s)
         ));
     }
+    let chart = if price_svg.is_empty() { String::new() } else { format!(r#"<section class="scpanel"><h2>Price &amp; LP range (up to 60D)</h2>{price_svg}</section>"#) };
     h.push_str(&format!(
-        r#"<div class="scgrid2"><section class="scpanel"><h2>Price &amp; LP range (up to 60D)</h2>{price_svg}</section><section class="scpanel"><h2>BTB Grade breakdown</h2><div class="scsub">5 weighted pillars (white tick = fleet median)</div>{pillars_html}</section></div>"#
+        r#"<div class="scgrid2">{chart}<section class="scpanel"><h2>Why this grade</h2><div class="scsub">Five checks. The small mark is the middle of all scanned tokens.</div><div class="scbars">{pillars_html}</div></section></div>"#
     ));
 
     // ── Today by Hour / DEX Netflow + Supply Concentration ──
@@ -505,7 +506,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             c = if net_cls == "ok" { "green" } else { "red" }
         )
     } else {
-        r#"<section class="scpanel"><h2>DEX netflow by UTC hour</h2><div class="scsub">Recent swaps on deepest pool</div><div class="muted" style="padding:20px 0">No recent swap feed available for this pool.</div></section>"#.into()
+        String::new()
     };
 
     let conc_panel = if let Some(c) = d["concentration"].as_object() {
@@ -531,9 +532,11 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             parts[0].1 * 100.0
         )
     } else {
-        format!(r#"<section class="scpanel"><h2>Supply concentration</h2><div class="scsub">Burn addresses excluded</div><div class="muted" style="padding:20px 0">Top 10 share: {top10_s}. Full rank breakdown is available on Blockscout-indexed chains.</div></section>"#)
+        String::new()
     };
-    h.push_str(&format!(r#"<div class="scgrid2">{flow_panel}{conc_panel}</div>"#));
+    if !flow_panel.is_empty() || !conc_panel.is_empty() {
+        h.push_str(&format!(r#"<div class="scgrid2">{flow_panel}{conc_panel}</div>"#));
+    }
 
     // ── Holder Cohorts (Shrimp / Lobster / Dolphin / Whale) + USD Tiers ──
     if let Some(coh) = d["cohorts"].as_object() {
@@ -654,7 +657,9 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             usd(net.abs()), usd(inf), usd(outf), w_pl = if wc == 1 { "" } else { "s" }
         ));
     }
-    if let Some(sm) = d["smartMoney"].as_object() {
+    // Nothing bought and nothing sold says nothing, so the box stays away.
+    let traded = |sm: &&serde_json::Map<String, Value>| ["buyUsd", "sellUsd"].iter().any(|k| sm.get(*k).and_then(|v| v.as_f64()).unwrap_or(0.0) > 0.0);
+    if let Some(sm) = d["smartMoney"].as_object().filter(traded) {
         let tracked = sm.get("trackedWallets").and_then(|v| v.as_u64()).unwrap_or(0);
         let active = sm.get("activeWallets").and_then(|v| v.as_u64()).unwrap_or(0);
         let net = sm.get("netUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
@@ -744,16 +749,10 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     if saf["checked"].as_bool() == Some(true) {
         let src = saf["source"].as_str().unwrap_or("Security check");
         let hp = saf["honeypot"].as_bool().unwrap_or(false);
-        let bt = saf["buyTaxPct"].as_f64().map(|x| format!("{x:.1}%")).unwrap_or_else(|| "n/a".into());
-        let st = saf["sellTaxPct"].as_f64().map(|x| format!("{x:.1}%")).unwrap_or_else(|| "n/a".into());
-        sec_html.push_str(&format!(
-            r#"<div class="scsub">From {src}</div><div class="sckpis" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 10px">
-  <div class="sctile {hp_cls}"><div class="k">Can be sold</div><div class="v">{hp_v}</div></div>
-  <div class="sctile"><div class="k">Buy / Sell tax</div><div class="v">{bt} / {st}</div></div>
-</div>"#,
-            hp_cls = if hp { "bad" } else { "ok" },
-            hp_v = if hp { "No (Honeypot)" } else { "Yes" },
-        ));
+        sec_html.push_str(&format!(r#"<div class="scsub">From {src}</div><div class="scrow"><span class="muted">Can be sold</span><b style="color:var(--{})">{}</b></div>"#, if hp { "red" } else { "green" }, if hp { "No (honeypot)" } else { "Yes" }));
+        if let (Some(b), Some(x)) = (saf["buyTaxPct"].as_f64(), saf["sellTaxPct"].as_f64()) {
+            sec_html.push_str(&format!(r#"<div class="scrow"><span class="muted">Buy and sell tax</span><b>{b:.1}% and {x:.1}%</b></div>"#));
+        }
         if let Some(det) = saf["details"].as_object() {
             let yn = |k: &str| det.get(k).and_then(|v| v.as_bool()).map(|b| if b { "Yes" } else { "No" }).unwrap_or("n/a");
             let pct_s = |k: &str| det.get(k).and_then(|v| v.as_f64()).map(|x| format!("{:.1}%", x * 100.0)).unwrap_or_else(|| "n/a".into());
@@ -792,7 +791,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
             usd(vs.abs())
         ));
     }
-    if let Some(sh) = d["scanHistory"].as_array().filter(|a| !a.is_empty()) {
+    if let Some(sh) = d["scanHistory"].as_array().filter(|a| a.len() > 1) {
         let mut rows = String::new();
         for pt in sh.iter().rev().take(6) {
             let dt = pt["at"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format("%d %b %H:%M UTC").to_string()).unwrap_or_default();
@@ -810,7 +809,7 @@ pub fn render_scan(d: &Value, refresh_href: &str) -> String {
     }
 
     // ── DexScreener Pools Table from Scan ──
-    if let Some(pools) = d["lp"]["pools"].as_array().filter(|a| !a.is_empty()) {
+    if let Some(pools) = d["lp"]["pools"].as_array().filter(|a| pools && !a.is_empty()) {
         let mut rows = String::new();
         for p in pools.iter().take(8) {
             let quote = p["quote"].as_str().unwrap_or("?");
@@ -989,25 +988,14 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
 
     let opts: Vec<(String, String)> = CHAINS.iter().map(|(v, l)| (v.to_string(), l.to_string())).collect();
     let net = ui::Pick { name: "chain", title: "Network", cur: chain, none: "", opts: &opts, logos: &[] }.setting();
-    let mut quick_actions = String::new();
     let mut pools_html = String::new();
     if !token.is_empty() {
         let label = if !matched_sym.is_empty() { matched_sym.clone() } else { short_tok.clone() };
-        let ask_q = format!("Analyze token {token} on {chain}: grade, holders, flow, safety, and best pools");
-        let wallet_btn = if is_wallet(token) {
-            format!(r#"<a class="btn" href="/portfolio/{}">Open as wallet</a>"#, urlenc(token))
-        } else {
-            String::new()
-        };
-        quick_actions = format!(
-            r#"<div class="ais left" style="margin:0 0 12px"><a class="btn go" href="/swap?chain={chain}&amp;to={}">Swap {}</a><a class="btn" href="/pools?q={}">All pools</a><a class="btn" href="/ask?q={}">Ask BTB</a>{wallet_btn}</div>"#,
-            urlenc(token), esc(&label), urlenc(token), urlenc(&ask_q)
-        );
         if !top_pools.is_empty() {
             let rows: String = top_pools
                 .iter()
                 .map(|(pair, ch, dex, href, apr, tvl, can_add)| {
-                    let act = if *can_add { format!(r#"<a class="btn go" href="{href}/add">Add LP</a>"#) } else { format!(r#"<a class="btn" href="{href}">View</a>"#) };
+                    let act = if *can_add { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}#sim">Simulate</a>"#) } else { format!(r#"<a class="btn" href="{href}">View</a>"#) };
                     format!(
                         r#"<tr><td><a href="{href}"><b>{}</b></a><div class="muted" style="font-size:var(--t-foot)">{} · {}</div></td><td class="n up">{}%</td><td class="n">{}</td><td class="acts">{act}</td></tr>"#,
                         esc(pair), esc(ch), esc(dex), pct_plain(*apr), usd(*tvl)
@@ -1015,7 +1003,7 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
                 })
                 .collect();
             pools_html = format!(
-                r#"<section class="panel" style="margin-top:16px"><div class="ph"><h2>BTB tracked pools for {}</h2><a class="btn" href="/pools?q={}">See all</a></div><div class="scroll"><table><thead><tr><th>Pool</th><th class="n">APR</th><th class="n">TVL</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#,
+                r#"<section class="panel scpools" style="margin-top:16px"><div class="ph"><h2>Pools with {}</h2><a class="btn" href="/pools?q={}">See all</a></div><div class="scroll"><table><thead><tr><th>Pool</th><th class="n">APR</th><th class="n">TVL</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#,
                 esc(&label), urlenc(token)
             );
         }
@@ -1026,15 +1014,15 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     } else if !token.is_empty() {
         format!("Scan {short_tok}")
     } else {
-        "Token analytics & safety scanner".to_string()
+        "Token check".to_string()
     };
-    let data_url = format!("/scan/data?chain={chain}&token={}{}", urlenc(token), if refresh { "&refresh=1" } else { "" });
+    let data_url = format!("/scan/data?chain={chain}&token={}{}", urlenc(token), format!("{}{}", if refresh { "&refresh=1" } else { "" }, if top_pools.is_empty() { "&pools=1" } else { "" }));
     let result = if token.is_empty() { String::new() } else { super::swap_page::pending(&data_url) };
     app.tokens.warm(&app.http);
     let first = if token.is_empty() { popular(&app).await } else { String::new() };
     let back = if token.is_empty() { "" } else { r#"<a class="muted" href="/scan">&larr; Token check</a>"# };
     let body = format!(
-        r#"{STYLE}{back}<h1 style="margin:4px 0 12px;font-size:var(--t-title2)">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp go" type="submit">Scan token</button></div></form><div class="schits" id="schits">{first}</div>{quick_actions}{result}{pools_html}"#,
+        r#"{STYLE}{back}<h1 class="sr">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp go" type="submit">Scan token</button></div></form><div class="schits" id="schits">{first}</div>{result}{pools_html}"#,
         esc(&heading), ui::search("token", "", token, "Token name, symbol or address")
     );
     ok(pg.render(&body), "public, max-age=30")
@@ -1050,8 +1038,9 @@ pub async fn data(State(app): State<App>, Query(qm): Q) -> Response {
     }
     let refresh_href = format!("/scan?chain={chain}&token={}&refresh=1", urlenc(&token));
     match api(&app, "token_scan", args(&[("chain", json!(chain)), ("token", json!(token)), ("refresh", json!(refresh))])).await {
-        Ok(v) => super::swap_page::fragment(render_scan(&v, &refresh_href)),
-        Err(e) => super::swap_page::fragment(note(&e, true)),
+        Ok(v) => super::swap_page::fragment(render_scan(&v, &refresh_href, q(&qm, "pools") == "1")),
+        // Not a token: the address may be a wallet.
+        Err(e) => super::swap_page::fragment(format!("{}{}", note(&e, true), if is_wallet(&token) { format!(r#"<a class="btn" href="/portfolio/{}">Open as wallet</a>"#, urlenc(&token)) } else { String::new() })),
     }
 }
 
@@ -1090,10 +1079,10 @@ mod tests {
             "history": [[1765000000, 0.25], [1765086400, 0.27], [1765172800, 0.2835]],
             "volumeHistory": [[1765000000, 500000.0], [1765086400, 800000.0], [1765172800, 1200000.0]],
             "lp": { "stance": "careful", "lowerPct": -20.0, "upperPct": 20.0, "pools": [{ "quote": "WETH", "dex": "uniswap", "version": "v3", "feePct": 0.3, "liquidityUsd": 1500000.0, "volume24hUsd": 900000.0, "feeApr": 0.65, "url": "https://dexscreener.com/base/0x1" }], "backtest": { "days": 30, "daysIn": 24, "fees": 142.0, "total": 1120.0, "hold": 1050.0, "vsHold": 70.0 } },
-            "scanHistory": [{ "at": 1766016000000, "score": 68.0, "holders": 1453 }],
+            "scanHistory": [{ "at": 1765929600000, "score": 66.0, "holders": 1440 }, { "at": 1766016000000, "score": 68.0, "holders": 1453 }],
             "meta": { "createdAt": 1760000000000, "websites": ["https://example.com"], "socials": [{ "type": "twitter", "url": "https://x.com/example" }] }
         }"#).unwrap();
-        let h = render_scan(&sample, "/scan?chain=base&token=POD&refresh=1");
+        let h = render_scan(&sample, "/scan?chain=base&token=POD&refresh=1", true);
         for want in [
             "POD", "Dolphin", "BTB Grade", "68", "Against 287 scanned tokens", "34th",
             "DEX netflow by UTC hour", "Supply concentration", "44.4%", "Holder cohorts",
@@ -1102,6 +1091,7 @@ mod tests {
         ] {
             assert!(h.contains(want), "missing {want}");
         }
+        assert!(!render_scan(&sample, "/scan", false).contains("DEX pools for"), "BTB's own pools replace the DEX list");
         assert_eq!(chain_of(&[("chain".to_string(), "bsc".to_string())].into_iter().collect()), "bnb");
     }
 }

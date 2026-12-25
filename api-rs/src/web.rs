@@ -494,7 +494,7 @@ fn asset(ct: &'static str, b: &'static [u8]) -> Response {
 }
 
 /// What /style.css and /site.js serve: the shared sizes first, the pages' own rules, then the shared controls.
-static STYLE_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [ui::SIZES, CSS, ui::CSS].concat());
+static STYLE_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [ui::SIZES, CSS, where_page::CSS, ui::CSS].concat());
 static SCRIPT_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [SITE_JS, "\n", &nav::words_js(), "\n", ui::JS].concat());
 
 const CSS: &str = r#"
@@ -1156,7 +1156,7 @@ header nav a:not(:first-child)::before,header nav .nrail::before{content:"";posi
 .dtabs a::before,.chips2 button::before,.slc a::before,td.acts .btn::before{content:"";position:absolute;inset:-4px}
 .sheetbox a::before,nav.tabbar a::before,nav.tabbar button::before{content:"";position:absolute;inset:-2px}
 .tabbar .sheet a{position:relative}.tabbar .sheet a::before{content:"";position:absolute;inset:-4px}
-.sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:var(--t-cap);font-weight:600;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
+.apr2{white-space:nowrap}.apr2 .muted{font-size:var(--t-foot);font-weight:400}.sub2{display:flex;align-items:center;gap:4px;flex-wrap:wrap}.sub2 .sep{margin:0 2px}.mi{width:14px;height:14px;border-radius:50%;object-fit:cover;vertical-align:middle}.pc{display:flex;align-items:center;gap:12px;min-width:0}.pl{display:inline-flex;flex:none}.tli{position:relative;width:28px;height:28px;border-radius:50%;background:var(--card2);border:2px solid var(--card);overflow:hidden;display:inline-flex;align-items:center;justify-content:center}.tli+.tli{margin-left:-10px}.tli em{font-style:normal;font-size:var(--t-cap);font-weight:600;color:var(--mute)}.tli img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 @media (min-width:821px){
 td.acts{white-space:nowrap}td.acts .btn{height:30px;padding:0 11px;font-size:var(--t-foot);border-radius:9px;margin-right:6px}td.acts .btn:last-child{margin-right:0}}
 @media (min-width:821px) and (max-width:1360px){th.hide,td.hide{display:none}th,td{padding:9px 8px;font-size:var(--t-sub)}td.acts .btn{height:28px;padding:0 9px;font-size:var(--t-foot);margin-right:5px}.pc{gap:8px}.tli{width:24px;height:24px}.tli+.tli{margin-left:-8px}}
@@ -1187,6 +1187,7 @@ table.pools td.acts,table.stack td.acts{display:flex;gap:12px;grid-column:1/-1;m
 table.pools td:first-child{grid-column:1/3;font-size:var(--t-head)}
 table.pools td[data-label=Risk]{grid-column:3;grid-row:1;justify-self:end;align-self:start}
 table.pools td[data-label=Asset]{grid-column:1/-1}
+table.pools td.stk:empty{display:none}table.pools tr:has(td.stk:not(:empty)){grid-template-columns:repeat(4,auto);justify-content:space-between}table.pools tr:has(td.stk:not(:empty)) td:first-child{grid-column:1/4}table.pools tr:has(td.stk:not(:empty)) td[data-label=Risk]{grid-column:4}
 table.pools td[data-label="Volume 24h"],table.pools td[data-label="vs hold"]{display:none}
 table.pools td.up{color:var(--green);font-size:var(--t-head);font-weight:600}
 table.pools td[data-label=Risk]::before{display:none}
@@ -1401,7 +1402,7 @@ struct Page<'a> {
 fn nav_svg(id: &str) -> String {
     let d = match id {
         "portfolio" => r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/><circle cx="16" cy="14" r="1"/>"#,
-        "pools" => r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#,
+        "pools" => r#"<path d="M19 5a2 2 0 0 0-2 2v11"/><path d="M9 5a2 2 0 0 0-2 2v11"/><path d="M7 9h10"/><path d="M7 13h10"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.500 0 2.500-2 5-2 2.600 0 2.400 2 5 2 2.500 0 2.500-2 5-2 1.300 0 1.900.5 2.500 1"/>"#,
         "swap" => r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#,
         "bears" => r#"<circle cx="6" cy="6.500" r="2.500"/><circle cx="18" cy="6.500" r="2.500"/><rect x="4.500" y="6.500" width="15" height="14" rx="6"/><path d="M9.500 12.500h.01M14.500 12.500h.01M11 16h2"/>"#,
         "mine" => r#"<path d="M14 10 4 20"/><path d="M7 4c6-1 11 2 13 9"/><path d="M7 4l3 3"/><path d="m20 13-3-3"/>"#,
@@ -1410,15 +1411,15 @@ fn nav_svg(id: &str) -> String {
         "dexes" => r#"<path d="M4 20V11"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/>"#,
         "rwa" => r#"<path d="M3 21h18"/><path d="M5 21V10"/><path d="M9.5 21V10"/><path d="M14.5 21V10"/><path d="M19 21V10"/><path d="M2 10 12 4l10 6z"/>"#,
         "data" => r#"<ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>"#,
-        "scan" => r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#,
-        "funding" => r#"<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>"#,
+        "scan" => r#"<path d="M20 13c0 5-3.500 7.500-8 9-4.500-1.500-8-4-8-9V6c3 0 5.500-1.200 8-3.500C14.500 4.800 17 6 20 6z"/><path d="m9 12 2 2 4-4"/>"#,
+        "funding" => r#"<path d="M19 5 5 19"/><circle cx="6.500" cy="6.500" r="2.500"/><circle cx="17.500" cy="17.500" r="2.500"/>"#,
         "tokenized-stocks" => r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 14l3-3 3 2 4-5"/>"#,
         "scanners" => r#"<path d="M3 12h4l3-7 4 14 3-7h4"/>"#,
-        "intel" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>"#,
-        "where" => r#"<path d="M12 21s7-6.5 7-11.5a7 7 0 0 0-14 0C5 14.500 12 21 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>"#,
-        "aero-staking" => r#"<path d="M12 4v16M5 8h14M5 8l-3 6h6zM19 8l-3 6h6z"/>"#,
-        "allocate" => r#"<circle cx="12" cy="12" r="9"/><path d="M12 3v9l6 3"/>"#,
-        "smart-lps" => r#"<path d="M12 2l2.4 5.2 5.6.7-4.1 3.9 1.1 5.6L12 14.8 7 17.4l1.1-5.6L4 7.9l5.6-.7z"/>"#,
+        "intel" => r#"<path d="m12 14 4-4"/><path d="M3.300 19a10 10 0 1 1 17.400 0"/>"#,
+        "where" => r#"<path d="M12 4v16M8 20h8M5 7h14M5 7l-3 7h6zM19 7l-3 7h6z"/>"#,
+        "aero-staking" => r#"<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>"#,
+        "allocate" => r#"<path d="m9 12 2 2 4-4"/><path d="M5 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v12H5z"/><path d="M22 19H2"/>"#,
+        "smart-lps" => r#"<path d="M18 3H6v6a6 6 0 0 0 12 0z"/><path d="M6 9H4.500a2.500 2.500 0 0 1 0-5H6"/><path d="M18 9h1.500a2.500 2.500 0 0 0 0-5H18"/><path d="M12 15v6"/><path d="M7 21h10"/>"#,
         "developers" => r#"<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>"#,
         "try" => r#"<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>"#,
         "pricing" => r#"<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>"#,
@@ -2148,7 +2149,7 @@ async fn home(app: App, h: HeaderMap) -> Response {
 }
 
 /// 2807 -> "2,807".
-fn thousands(n: u64) -> String {
+pub(crate) fn thousands(n: u64) -> String {
     let d = n.to_string();
     let mut out = String::new();
     for (i, c) in d.chars().enumerate() {
@@ -3055,9 +3056,37 @@ fn shown_real(p: &Value) -> &Value {
 fn shown_apr(p: &Value) -> (String, String) {
     let r = shown_real(p);
     if let Some(d) = r["days"].as_f64() {
-        return (pct(&r["aprPct"]), format!("real{}, {d:.0} days", if r == &p["realStakedApr"] { ", staked" } else { "" }));
+        return (pct(&r["aprPct"]), format!("last {d:.0} days"));
     }
-    (pct(&p["aprPct"]), if p["aprSource"] == "measured" { "if moved daily" } else { "estimate" }.into())
+    (pct(&p["aprPct"]), "estimate".into())
+}
+/// Both ways to hold a pool that can be staked: staked, then not staked. None: this pool has no staking.
+fn both_aprs(p: &Value) -> Option<[(&'static str, String); 2]> {
+    let (fees, staked) = (&p["realApr"]["aprPct"], &p["realStakedApr"]["aprPct"]);
+    if staked.is_null() && !p["stakedMeasured"].is_object() {
+        return None;
+    }
+    let show = |v: &Value| if v.is_null() { "not certain".to_string() } else { pct(v) };
+    // Not measured in fees yet: the estimate, and said so.
+    let plain = if fees.is_null() { format!("{} estimate", pct(&p["aprPct"])) } else { pct(fees) };
+    Some([("Staked", show(staked)), ("Not staked", plain)])
+}
+/// The APR column of a list: what the pool's trading fees earn. A pool with staking has its other rate in `staked_cell`.
+fn apr_cell(p: &Value) -> String {
+    let (v, measured) = match both_aprs(p) {
+        Some(_) if p["realApr"]["aprPct"].is_null() => (pct(&p["aprPct"]), false),
+        Some(_) => (pct(&p["realApr"]["aprPct"]), true),
+        None => (shown_apr(p).0, shown_real(p).is_object()),
+    };
+    format!("{v}{}", if measured { "" } else { r#"<div class="muted" style="font-size:var(--t-foot);font-weight:400">estimate</div>"# })
+}
+/// The Staked column: empty for a pool without staking, such as one on Uniswap.
+fn staked_cell(p: &Value) -> String {
+    match both_aprs(p) {
+        Some([(_, v), _]) if v == "not certain" => format!(r#"<span class="muted" style="font-size:var(--t-foot);font-weight:400">{v}</span>"#),
+        Some([(_, v), _]) => v,
+        None => String::new(),
+    }
 }
 fn usd_v(v: &Value) -> String {
     v.as_f64().map(usd).unwrap_or_else(|| "n/a".into())
@@ -3103,13 +3132,10 @@ fn mini(url: Option<&str>) -> String {
     }
 }
 
-/// The line under a pool's APR.
+/// The line under a pool's one APR.
 fn apr_words(d: &Value, kind: &str) -> String {
     let r = shown_real(d);
-    match (r["days"].as_f64(), r["inRangePct"].as_f64()) {
-        (Some(days), Some(inside)) => format!("{} of a {} range, {days:.0} days, never moved; in range {inside:.0}% of the time", if r == &d["realStakedApr"] { "staking rewards" } else { "fees" }, s(r, "range")),
-        _ => kind.to_string(),
-    }
+    if r.is_object() { format!("{} range, {kind}", s(r, "range")) } else { kind.to_string() }
 }
 
 /// What fixed ranges of this pool really earned, plain and staked, from `measured` and `stakedMeasured`.
@@ -3131,6 +3157,22 @@ fn real_ranges(d: &Value) -> String {
         + &table(&d["stakedMeasured"]["ranges"], "What each range earned staked", "Reward APR", "The same ranges staked in the pool's gauge: AERO rewards in place of trading fees, at the price of each hour. Not certain: the rewards came in a jump, so the figure could be far off.")
 }
 
+#[cfg(test)]
+mod apr_tests {
+    use super::*;
+    #[test]
+    fn a_pool_with_staking_shows_both() {
+        let mut p = json!({ "aprPct": 90.0, "aprSource": "measured", "realApr": { "aprPct": 47.0, "range": "±5%", "days": 30.0 } });
+        assert_eq!((staked_cell(&p).as_str(), apr_cell(&p).as_str()), ("", "47.0%"), "no staking, like Uniswap: the column stays empty");
+        p["realStakedApr"] = json!({ "aprPct": 55.3, "range": "±5%", "days": 30.0 });
+        assert_eq!((staked_cell(&p).as_str(), apr_cell(&p).as_str()), ("55.3%", "47.0%"));
+        // A gauge whose rate is not certain, and fees not measured yet.
+        let p = json!({ "aprPct": 90.0, "realApr": null, "stakedMeasured": { "ranges": [] } });
+        assert!(staked_cell(&p).contains("not certain") && apr_cell(&p).starts_with("90.0%") && apr_cell(&p).contains("estimate"));
+        assert!(apr_cell(&json!({ "aprPct": 90.0 })).contains("estimate"));
+    }
+}
+
 fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
     pools.iter().map(|p| {
         let rwa = if show_rwa {
@@ -3139,10 +3181,10 @@ fn pool_rows(pools: &[Value], show_rwa: bool) -> String {
         } else { String::new() };
         let href = pool_href(s(p, "key"));
         let acts = if p["canAddOnBtb"] == true { format!(r#"<a class="btn go" href="{href}/add">Add LP</a><a class="btn" href="{href}#sim">Simulate</a>"#) } else { String::new() };
-        let (apr, kind) = shown_apr(p);
+        let (staked, apr) = (staked_cell(p), apr_cell(p));
         let hold = if shown_real(p).is_object() { &shown_real(p)["vsHoldPct"] } else { &p["vsHoldPct"] };
         format!(
-            r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up">{apr}<div class="muted sub2" style="font-size:var(--t-foot)">{kind}</div></td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
+            r#"<tr><td><div class="pc">{}<div><a href="{}"><b>{}</b></a><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {} {}{}</div></div></div></td>{rwa}<td class="n up stk">{staked}</td><td class="n up">{apr}</td><td class="n">{}</td><td class="n">{}</td><td class="n vol">{}</td><td class="n hide">{}</td><td class="n">{}</td><td class="acts">{}</td></tr>"#,
             pair_logos(p), pool_href(s(p, "key")), esc(s(p, "pair")), mini(p["chainLogo"].as_str()), esc(s(p, "chain")), mini(p["dexLogo"].as_str()), esc(&shown_dex(s(p, "dex"))),
             p["feePct"].as_f64().map(|f| format!(" · {}% fee", pct_plain(f))).unwrap_or_default(),
             usd_v(&p["tvlUsd"]), usd_v(&p["fees24hUsd"]), usd_v(&p["volume24hUsd"]),
@@ -3172,7 +3214,7 @@ async fn search_live(State(app): State<App>, Query(qm): Q) -> Response {
             };
             all.sort_by_key(|p| rank(p));
             let pools: Vec<Value> = all.iter().take(8).map(|p| json!({
-                "pair": p["pair"], "chain": p["chain"], "dex": p["dex"], "tvl": usd_v(&p["tvlUsd"]), "apr": shown_apr(p).0, "href": pool_href(s(p, "key")), "logos": p["tokenLogos"], "risk": p["risk"],
+                "pair": p["pair"], "chain": p["chain"], "dex": p["dex"], "tvl": usd_v(&p["tvlUsd"]), "apr": shown_apr(p).0, "href": pool_href(s(p, "key")), "key": p["key"], "fee": p["feePct"].as_f64().map(|f| format!("{}%", pct_plain(f))), "logos": p["tokenLogos"], "risk": p["risk"],
             })).collect();
             reply(json!({ "pools": pools, "total": v["matches"] }))
         }
@@ -3246,10 +3288,10 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
             }
             let from = (page - 1) * PER_PAGE;
             body.push_str(&format!(
-                r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:var(--t-foot)">{} to {} · updated {}</span></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th>{}<th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#,
+                r#"<section class="panel"><div class="ph"><h2>{} pools</h2><span class="muted" style="font-size:var(--t-foot)">{} to {} · updated {}</span></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th>{}<th class="n">Staked</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#,
                 thousands(total as u64), if total == 0 { 0 } else { from + 1 }, from + pools.len(), esc(&nice_time(s(&v, "updatedAt"))),
                 if rwa { "<th>Asset</th>" } else { "" },
-                if pools.is_empty() { r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#.to_string() } else { pool_rows(&pools, rwa) }
+                if pools.is_empty() { r#"<tr><td colspan="10" class="muted">No pools match. Try fewer filters.</td></tr>"#.to_string() } else { pool_rows(&pools, rwa) }
             ));
             let base = [("q", query.clone()), ("chain", chain.clone()), ("dex", dex.clone()), ("sort", sort.clone()), ("risk", risk.clone()), ("min", min.clone()), ("stable", if stable { "1".into() } else { String::new() }), ("rwa", if rwa { "1".into() } else { String::new() })];
             let link = |p: usize, label: &str| { let mut m = base.to_vec(); m.push(("page", p.to_string())); format!(r#"<a class="btn" href="/pools?{}">{label}</a>"#, qs(&m)) };
@@ -3258,7 +3300,7 @@ async fn pools_page(State(app): State<App>, Query(qm): Q) -> Response {
                 body.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }));
             }
             if let Some(n) = v["note"].as_str() { body.push_str(&note(n, false)); }
-            body.push_str(r#"<p class="muted" style="font-size:var(--t-foot)"><b>Real</b>: the fees a ±5% range earned (±1% for two stablecoins), opened once and never moved, as a yearly rate. <b>If moved daily</b>: the same range put back around the price every day, before what moving costs. <b>Estimate</b>: from trading volume and rewards. "vs hold" is what the range made against just holding both tokens.</p>"#);
+            body.push_str(r#"<p class="muted" style="font-size:var(--t-foot)">Both rates are what a ±5% range really earned over the last 30 days (±1% for two stablecoins), opened once and never moved, as a yearly rate. <b>APR</b> is from trading fees. <b>Staked</b> is from AERO rewards, for pools that can be staked. You get one or the other, never both. <b>Estimate</b>: not measured this way yet, so it can be far off. "vs hold" is what the range made against just holding both tokens.</p>"#);
         }
     }
     let pg_title: String = match (dex.is_empty(), chain.is_empty(), rwa, stable) {
@@ -3339,6 +3381,10 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let chain_s = s(&d, "chain");
     let dex_s = shown_dex(s(&d, "dex"));
     let (apr_s, apr_kind) = shown_apr(&d);
+    let apr_box: String = match both_aprs(&d) {
+        Some(l) => l.iter().map(|(k, v)| format!(r#"<div><div class="k">APR, {}</div><div class="v up">{v}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div>"#, k.to_lowercase(), if *k == "Staked" { "AERO rewards" } else { "trading fees" })).collect(),
+        None => format!(r#"<div><div class="k">APR</div><div class="v up">{apr_s}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div>"#, esc(&apr_words(&d, &apr_kind))),
+    };
     let apr_s = apr_s.as_str();
     let tvl_s = usd_v(&d["tvlUsd"]);
     let fees_s = usd_v(&d["fees24hUsd"]);
@@ -3351,10 +3397,10 @@ async fn pool_page(State(app): State<App>, Path((chain, id)): Path<(String, Stri
     let add = if link.as_ref().ok().map(|l| l["canAddOnBtb"] == true).unwrap_or(false) { format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id)) } else { link.as_ref().ok().and_then(|l| l["link"].as_str().map(String::from)).unwrap_or_else(|| s(&d, "link").to_string()) };
     let mut body = format!(
         r#"<section class="bar"><a class="muted noembed" href="/pools">&larr; All pools</a><h1>{} {}</h1><span class="muted">{} · {} · pool <span class="mono">{}</span></span><div class="ais left" style="margin-top:8px"><a class="btn go" href="{}">Add liquidity</a><a class="btn noembed" href="/ask?q={}">Ask AI about this pool</a><a class="btn noembed" href="/try?tool=pool_details&amp;args={}">API JSON</a></div></section>
-<div class="strip noembed"><div><div class="k">APR</div><div class="v up">{}</div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">score {}</div></div></div>"#,
+<div class="strip noembed">{}<div><div class="k">TVL</div><div class="v">{}</div></div><div><div class="k">Fees, 24h</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">on {} volume</div></div><div><div class="k">Risk grade</div><div class="v">{}</div><div class="muted" style="font-size:var(--t-foot)">score {}</div></div></div>"#,
         esc(&heading), risk_badge(risk_s), esc(&dex_s), esc(&fee_s), esc(&short(s(&d, "poolAddressOrId"))),
         esc(&add), esc(&urlenc(&ask_q)), esc(&urlenc(&json!({ "pool": key }).to_string())),
-        apr_s, esc(&apr_words(&d, &apr_kind)), tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
+        apr_box, tvl_s, fees_s, usd_v(&d["volume24hUsd"]), esc(risk_s), d["riskScore"]
     );
     pg.title = &title;
     pg.desc = Some(&desc);
@@ -3514,7 +3560,7 @@ async fn rwa_page(State(app): State<App>, Query(qm): Q) -> Response {
     if let Ok(p) = pools {
         let list = p["pools"].as_array().cloned().unwrap_or_default();
         if !list.is_empty() {
-            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:var(--t-foot)">All {} RWA pools</a></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th><th>Asset</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
+            body.push_str(&format!(r#"<section class="panel"><div class="ph"><h2>Biggest RWA pools</h2><a href="/pools?rwa=1" style="font-size:var(--t-foot)">All {} RWA pools</a></div><div class="scroll"><table class="pools"><thead><tr><th>Pool</th><th>Asset</th><th class="n">Staked</th><th class="n">APR</th><th class="n">TVL</th><th class="n">Fees 24h</th><th class="n vol">Volume 24h</th><th class="n hide">vs hold</th><th class="n">Risk</th><th></th></tr></thead><tbody>{}</tbody></table></div></section>"#, p["total"], pool_rows(&list, true)));
         }
     }
     let html = pg.render(&body);

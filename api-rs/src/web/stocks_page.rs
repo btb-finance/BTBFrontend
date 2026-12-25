@@ -101,8 +101,7 @@ pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
     let mut body = nav("venues");
     let kinds: String = [("", "All"), ("dex", "DEX"), ("cex", "CEX")].iter().map(|(k, l)| format!(r#"<a class="{}" href="/tokenized-stocks/venues{}">{l}</a>"#, if kind == *k { "on" } else { "" }, if k.is_empty() { String::new() } else { format!("?kind={k}") })).collect();
     body.push_str(&format!(
-        r#"<section class="bar"><div><h1>Tokenized stocks venues</h1><p class="muted">Measured spot DEX and CEX activity for tokenized stocks and ETFs. {}</p></div><div class="picks">{kinds}</div></section>"#,
-        esc(cov)
+        r#"<h1 class="sr">Stocks: venues</h1><div class="picks" style="margin:12px 0">{kinds}</div>"#
     ));
 
     body.push_str(&format!(
@@ -174,12 +173,7 @@ pub async fn networks(State(app): State<App>) -> Response {
     let h = &data["headline"];
     let cov = s(&data, "coverage");
     let mut body = nav("networks");
-    body.push_str(&format!(
-        r#"<section class="bar"><div><h1>Tokenized stocks networks</h1><p class="muted">{} of {} tracked chains with measured trading. {}</p></div></section>"#,
-        h["chainsReporting"].as_u64().unwrap_or(0),
-        h["chainsTracked"].as_u64().unwrap_or(0),
-        esc(cov),
-    ));
+    body.push_str(r#"<h1 class="sr">Stocks: networks</h1>"#);
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
@@ -232,12 +226,7 @@ pub async fn issuers(State(app): State<App>) -> Response {
     let h = &data["headline"];
     let cov = s(&data, "coverage");
     let mut body = nav("issuers");
-    body.push_str(&format!(
-        r#"<section class="bar"><div><h1>Tokenized stocks issuers</h1><p class="muted">{} of {} tracked issuers with measured trading. {}</p></div></section>"#,
-        h["issuersReporting"].as_u64().unwrap_or(0),
-        h["issuersTracked"].as_u64().unwrap_or(0),
-        esc(cov),
-    ));
+    body.push_str(r#"<h1 class="sr">Stocks: issuers</h1>"#);
 
     body.push_str(&format!(
         r#"<div class="ststrip">{}{}{}{}</div>"#,
@@ -253,9 +242,11 @@ pub async fn issuers(State(app): State<App>) -> Response {
     for i in data["issuers"].as_array().into_iter().flatten() {
         let flag = s(i, "verificationFlag");
         let cls = if flag == "verified" { "ok" } else { "warn" };
-        let chains: Vec<&str> = i["chains"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
+        let mut chains: Vec<String> = i["chains"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(crate::overview::chain_name).collect();
+        chains.sort();
+        chains.dedup();
         body.push_str(&format!(
-            r#"<tr><td><b>{}</b></td><td>{}</td><td><span class="stpill {cls}">{}</span></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td>{}</td></tr>"#,
+            r#"<tr><td><b>{}</b></td><td style="white-space:normal">{}</td><td><span class="stpill {cls}">{}</span></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td style="white-space:normal">{}</td></tr>"#,
             esc(s(i, "issuer")),
             esc(s(i, "legalEntity")),
             esc(flag),
@@ -285,10 +276,7 @@ pub async fn perpetuals(State(app): State<App>) -> Response {
     let cov = format!("{rep} of {trk} perp venues reporting");
 
     let mut body = nav("perpetuals");
-    body.push_str(&format!(
-        r#"<section class="bar"><div><h1>Stock, ETF and index perpetuals</h1><p class="muted">Kept strictly separate from tokenized spot totals. {}</p></div><div><a class="btn go" href="/funding">Funding arb view</a></div></section>"#,
-        esc(&cov)
-    ));
+    body.push_str(r#"<h1 class="sr">Stocks: perpetuals</h1>"#);
 
     body.push_str(&format!(r#"<div class="stnote">{}</div>"#, esc(s(p, "note"))));
 

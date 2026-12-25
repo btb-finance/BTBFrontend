@@ -137,11 +137,10 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
     let (from, to) = (named("from", "tokenIn"), named("to", "tokenOut"));
     let from = if from.is_empty() { if on_sol { "SOL" } else { "USDC" } } else { &from };
     let to = if to.is_empty() { if on_sol { "USDC" } else { "ETH" } } else { &to };
-    // Opened without any choice: start with a common amount, so the page shows a live quote instead of an empty form.
-    let example = ["from", "to", "tokenIn", "tokenOut", "amount"].iter().all(|k| q(&qm, k).is_empty());
-    let amount = if !example { q(&qm, "amount") } else if on_sol { "1" } else { "100" };
+    // The page opens empty: a price is asked only for an amount the person typed.
+    let amount = q(&qm, "amount");
     let body = format!(
-        r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}" data-eg="{}">
+        r#"{STYLE}<section class="bar"><h1 class="sr">Swap</h1></section>{}<div id="sw" data-chain="{}" data-from="{}" data-to="{}" data-amount="{}">
 <select id="sw-chain" aria-label="Select network" hidden></select>
 <div class="swapbox">
 <div class="fld"><div class="fh"><label for="sw-amount">You pay <span id="sw-cl" class="cl"></span></label><span id="sw-bal"></span></div><div class="rw"><input id="sw-amount" class="big" inputmode="decimal" placeholder="0" autocomplete="off" aria-label="Amount to pay"><button type="button" id="sw-from" class="tkb" aria-label="Select token to pay"></button></div></div>
@@ -152,7 +151,7 @@ pub async fn swap_page(h: HeaderMap, Query(qm): Q) -> Response {
 <div id="sw-msg" class="swmsg" role="status" aria-live="polite"></div>
 </div>
 <div id="sw-sheet" class="pick" hidden><div class="pk"><div class="pkh"><input id="sw-search" aria-label="Search tokens" placeholder="Token or address" autocomplete="off" spellcheck="false"><button type="button" id="sw-close" class="btn">Close</button></div><div id="sw-chips"></div><div id="sw-list"></div></div></div></div>"#,
-        tabs("swap"), esc(chain), esc(from), esc(to), esc(amount), if example { "1" } else { "" }
+        tabs("swap"), esc(chain), esc(from), esc(to), esc(amount)
     );
     pg.extra_js = Some(SWAP_JS);
     ok(pg.render(&body), "no-store")
@@ -377,7 +376,7 @@ var short=function(v){return /^0x[0-9a-fA-F]{40}$/.test(v)?v.slice(0,6)+'...'+v.
 var isNative=function(a){return !a||a==='native'||a==='SOL'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
 var onSol=function(){return String(s.chain).toLowerCase()==='solana'};var defTo=function(sym,ch){return String(ch).toLowerCase()==='solana'?(sym==='USDC'?'SOL':'USDC'):(sym==='USDC'?'ETH':'USDC')};
 var s={chain:root.dataset.chain,from:root.dataset.from,to:root.dataset.to,amount:root.dataset.amount||''};s.fromSym=short(s.from);s.toSym=short(s.to);
-var eg=!!root.dataset.eg,tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
+var tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
 var cw=function(){var ck=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};var w=ck('btb_wallet');if(onSol()){var sw=ck('btb_sol');return sw||(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?w:'')}return /^0x/i.test(w)?w:''};
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var sameChain=function(t){var c=String(s.chain).toLowerCase();return String(t.chainId)===c||String(t.chain).toLowerCase()===c||String(t.chain).toLowerCase().replace(/ chain$/,'')===c};
@@ -409,13 +408,13 @@ function liveUse(d,u){if(typeof d==='string'){var q=$('sw-q'),n=document.createE
  var by={};(d.tokens||[]).forEach(function(t){by[t.chainId+':'+t.address]=t.usd});tokens.forEach(function(t){var k=t.chainId+':'+t.address;if(k in by)t.usd=by[k]});if(sheet.hidden)return;
  list.querySelectorAll('[data-k="m"]').forEach(function(b){var t=tokens[+b.dataset.i],i=b.querySelector('.tr i');if(t&&i)i.textContent=t.usd?money(t.usd):''});
  var c=document.createElement('div');c.innerHTML=chips();var now=c.querySelectorAll('button i');$('sw-chips').querySelectorAll('button i').forEach(function(x,i){if(now[i])x.textContent=now[i].textContent})}
-function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';var et=eg&&mine();if(et&&parseFloat(et.max)>0&&parseFloat(et.max)<parseFloat(s.amount)){s.amount=String(et.max);quote()}paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
-var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;eg=false;quote();paint2()});
+function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
+var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;quote();paint2()});
 function balH(t){return 'Balance '+esc(fmt(t.balance))+' '+esc(t.symbol)+(t.parts?' <a href="#" data-part="0">25%</a> <a href="#" data-part="1">50%</a>':'')+' <a href="#" id="sw-max">Max</a>'}
 function paint2(){var t=mine();if(t)$('sw-bal').innerHTML=balH(t)}
-document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max,#sw-bal [data-part]');if(m){e.preventDefault();var t=mine(),k=m.dataset.part;if(t){eg=false;s.amount=String(k!=null&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance);paint();quote()}}});
+document.addEventListener('click',function(e){var m=e.target.closest&&e.target.closest('#sw-max,#sw-bal [data-part]');if(m){e.preventDefault();var t=mine(),k=m.dataset.part;if(t){s.amount=String(k!=null&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance);paint();quote()}}});
 $('sw-chain').addEventListener('change',function(e){s.chain=e.target.value;paint();quote()});
-$('sw-flip').addEventListener('click',function(){var a=[s.from,s.fromSym],w=$('sw-q').querySelector('.qwrap');if(eg)s.amount=w&&w.dataset.ok?w.dataset.getamt.replace(/,/g,''):'';s.from=s.to;s.fromSym=s.toSym;s.to=a[0];s.toSym=a[1];paint();quote()});
+$('sw-flip').addEventListener('click',function(){var a=[s.from,s.fromSym];s.from=s.to;s.fromSym=s.toSym;s.to=a[0];s.toSym=a[1];paint();quote()});
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})},busy=false;
 function say(t,c){var m=$('sw-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})}
@@ -454,7 +453,7 @@ $('sw-chips').addEventListener('click',function(e){var b=e.target.closest('butto
 list.addEventListener('click',function(e){var tb=e.target.closest('button[data-tab]');if(tb){pkTab=tb.dataset.tab;list.scrollTop=0;render(search.value.trim());return}var b=e.target.closest('.trow');if(!b)return;var k=b.dataset.k,v,sym;if(k==='more'){more[b.dataset.sec]=true;render(search.value.trim());return}
  if(k==='m'){var t=tokens[+b.dataset.i];sym=t.symbol;v=isNative(t.address)?t.symbol:t.address;if(side==='from'&&!sameChain(t)){s.chain=String(t.chain).toLowerCase()==='solana'?'solana':String(t.chain);var d=defTo(sym,s.chain);s.to=d;s.toSym=d}}
  else{if(k==='s'){sym=b.dataset.s;v=sym}else{sym=b.dataset.sym;v=b.dataset.a||sym}if(side==='from'&&pkChain!=='all'&&pkChain.toLowerCase()!==String(s.chain).toLowerCase()&&!sameChainName(pkChain)){s.chain=pkChain;var d2=defTo(sym,pkChain);s.to=d2;s.toSym=d2}}
- if(side==='from'){if(eg&&v!==s.from){s.amount='';eg=false}s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
+ if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
 paint();loadTokens();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true);window.btbLive(root,liveUrl,liveUse)})();"##;
 
 /// The part of a quote under the form: the rate on one line, the rest one tap away.

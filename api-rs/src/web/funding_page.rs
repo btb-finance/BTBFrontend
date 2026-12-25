@@ -21,7 +21,6 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     let arb = api_uncounted(&app, "funding_arb", arb_args).await.unwrap_or_else(|_| json!({}));
     let rates = api_uncounted(&app, "funding_rates", rate_args).await.unwrap_or_else(|_| json!({}));
 
-    let coverage = s(&arb, "coverage");
     let opps = arb["opportunities"].as_array().cloned().unwrap_or_default();
     let rate_rows = rates["rates"].as_array().cloned().unwrap_or_default();
     let risks = arb["risks"].as_array().cloned().unwrap_or_default();
@@ -75,12 +74,11 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
 .ftbl tbody tr:hover{background:var(--well)}
 .ftbl td.num,.ftbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums;white-space:nowrap}
 .fsym{display:inline-flex;align-items:center;gap:8px;font-weight:600;font-size:var(--t-sub)}
-.fbadge{display:inline-flex;align-items:center;padding:2px 7px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--well);color:var(--soft);border:1px solid var(--line);white-space:nowrap}
-.fbadge.spot{background:color-mix(in srgb,var(--blue) 10%,transparent);color:var(--blue);border-color:color-mix(in srgb,var(--blue) 24%,transparent)}
+.fbadge{font-size:var(--t-foot);color:var(--soft);white-space:nowrap}
 .fleg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
 .fleg a{color:var(--text);font-weight:400;text-transform:capitalize}.fleg a:hover{color:var(--blue)}
 .fleg span{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}
-.fapr{display:inline-block;padding:3px 8px;border-radius:7px;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;background:rgba(16,185,129,.12);color:var(--green)}
+.fapr{font-variant-numeric:tabular-nums;font-size:var(--t-sub);font-weight:600;color:var(--green)}
 .fneg{color:var(--red)}
 .fpos{color:var(--green)}
 .fmob{display:none}
@@ -106,8 +104,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
 
     let mode_on = |m: &str| if (m.is_empty() && mode.is_empty()) || mode == m { " class=\"on\"" } else { "" };
     body.push_str(&format!(
-        r#"<div class="fhead"><div><h1>Funding rate arbitrage</h1><p class="sub">Normalized 8h funding rates and simple APR (no compounding). {}</p></div><nav class="fseg" aria-label="Arbitrage mode"><a href="/funding"{}>All</a><a href="/funding?mode=perp_vs_perp"{}>Perp vs Perp</a><a href="/funding?mode=spot_vs_perp"{}>Spot vs Perp</a></nav></div>"#,
-        esc(if coverage.is_empty() { "Collector warming up" } else { coverage }),
+        r#"<h1 class="sr">Funding</h1><div class="fhead"><nav class="fseg" aria-label="Arbitrage mode"><a href="/funding"{}>All</a><a href="/funding?mode=perp_vs_perp"{}>Perp vs Perp</a><a href="/funding?mode=spot_vs_perp"{}>Spot vs Perp</a></nav></div>"#,
         mode_on(""),
         mode_on("perp_vs_perp"),
         mode_on("spot_vs_perp"),
