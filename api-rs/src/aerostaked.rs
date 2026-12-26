@@ -145,6 +145,17 @@ struct Seen {
 
 static STATE: LazyLock<Mutex<HashMap<i64, Arc<Seen>>>> = LazyLock::new(Default::default);
 
+/// For /health: the hours kept per pool, and the dollar prices beside them.
+pub fn mem_stats() -> serde_json::Value {
+    let g = STATE.lock().unwrap();
+    let floats = |l: &Vec<f32>| l.capacity() * 4 + 24;
+    let bytes: usize = g.values().map(|s| {
+        s.c.pools.values().map(|k| 500 + k.v.iter().map(floats).sum::<usize>() + k.exact.capacity() * std::mem::size_of::<Exact>()).sum::<usize>()
+            + s.usd.values().map(|l| 90 + floats(l)).sum::<usize>() + floats(&s.aero) + (s.c.blocks.capacity() + s.c.times.capacity()) * 8
+    }).sum();
+    crate::memreport::line(g.values().map(|s| s.c.pools.len()).sum(), bytes)
+}
+
 fn seen(chain: i64) -> Option<Arc<Seen>> {
     STATE.lock().unwrap().get(&chain).cloned()
 }

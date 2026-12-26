@@ -1,5 +1,5 @@
-//! The Discover pool pipeline: builds the pool list the API serves, on a schedule. Convex is read once only to seed a
-//! first start.
+//! The Discover pool pipeline: builds the pool list the API serves, on a schedule. A brand new
+//! server gets a quick first list (`first_list`) while the first full one is built.
 //!
 //! Stage 1: the busiest range pools of every chain (TOP_POOLS), then the deeper per-chain discovery, Solana's DEXes, the
 //! stock tokens' pools, Aero and Metric. At least $50k TVL, the 0.5% daily turnover rule, concentrated liquidity only,
@@ -9,7 +9,7 @@ use crate::pools::Pool;
 use regex::Regex;
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::Duration;
 
 const MIN_TVL: f64 = 50_000.0;
@@ -672,12 +672,22 @@ async fn gecko(http: &reqwest::Client, path: &str) -> Option<Value> {
 
 /// One page (20) of a DEX's top pools by 24h volume, shaped like DexPoolRow (name kept for Aero symbols).
 async fn gecko_dex_pools(http: &reqwest::Client, network: &str, dex_id: &str, page: u32) -> Vec<(Raw, String)> {
-    gecko_pools(http, &format!("networks/{network}/dexes/{dex_id}/pools?page={page}&sort=h24_volume_usd_desc"), dex_id).await
+    gecko_dex_page(http, network, dex_id, page).await.map(|x| x.0).unwrap_or_default()
+}
+
+/// One page of a DEX's pools and whether more follow. None: the page could not be read, which is not an empty page.
+async fn gecko_dex_page(http: &reqwest::Client, network: &str, dex_id: &str, page: u32) -> Option<(Vec<(Raw, String)>, bool)> {
+    let v = gecko(http, &format!("networks/{network}/dexes/{dex_id}/pools?page={page}&sort=h24_volume_usd_desc")).await?;
+    let n = v["data"].as_array()?.len();
+    Some((raw_pools(&v, dex_id), n >= 20))
 }
 
 /// A GeckoTerminal pool listing as rows, with each pool's shown name.
 async fn gecko_pools(http: &reqwest::Client, path: &str, dex_id: &str) -> Vec<(Raw, String)> {
-    let Some(v) = gecko(http, path).await else { return vec![] };
+    gecko(http, path).await.map(|v| raw_pools(&v, dex_id)).unwrap_or_default()
+}
+
+fn raw_pools(v: &Value, dex_id: &str) -> Vec<(Raw, String)> {
     static FEE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\d.]+)%\s*$").unwrap());
     let fee_re = &*FEE;
     v["data"].as_array().into_iter().flatten().filter_map(|row| {
@@ -763,7 +773,8 @@ pub async fn chain_extras(http: &reqwest::Client, chain_id: i64, network: &str, 
 }
 
 /// src/lib/aeroPools.ts: Aero's pools on every chain it runs on, from GeckoTerminal, with spacing and fee read on chain.
-pub async fn aero_pools(http: &reqwest::Client) -> Vec<Value> {
+/// Also returns the chains whose lists were read to the end.
+pub async fn aero_pools(http: &reqwest::Client) -> (Vec<Value>, HashSet<i64>) {
     const NETS: &[(i64, &str, &str, &[&str])] = &[
         (8453, "Base", "base", &["aero-slipstream-base", "aero-volatile-base"]),
         (10, "Optimism", "optimism", &["aero-slipstream-optimism"]),
@@ -772,19 +783,20 @@ pub async fn aero_pools(http: &reqwest::Client) -> Vec<Value> {
         (57073, "Ink", "ink", &["aero-slipstream-ink"]),
         (4663, "Robinhood Chain", "robinhood", &["aero-slipstream-robinhood"]),
     ];
-    let mut out = Vec::new();
+    let (mut out, mut whole) = (Vec::new(), HashSet::new());
     for (chain_id, chain, g, dex_ids) in NETS {
         let mut rows = Vec::new();
+        let mut all = true;
         for d in *dex_ids {
             for page in 1..=5 {
-                let batch = gecko_dex_pools(http, g, d, page).await;
-                let n = batch.len();
+                let Some((batch, more)) = gecko_dex_page(http, g, d, page).await else { all = false; break };
                 rows.extend(batch);
-                if n < 20 { break; }
+                if !more { break; }
             }
         }
         let listed: Vec<(Raw, String)> = rows.into_iter().filter(|(r, _)| r.tvl >= 10_000.0 && r.fee_pct.is_some()).collect();
         if listed.is_empty() { continue; }
+        if all { whole.insert(*chain_id); }
         let calls: Vec<(String, Vec<u8>)> = listed.iter().flat_map(|(r, _)| [(r.id.clone(), sel("tickSpacing()")), (r.id.clone(), sel("fee()"))]).collect();
         let reads = if crate::swap::rpc_url(*chain_id).is_some() { crate::positions::mc(http, *chain_id, &calls).await } else { vec![None; calls.len()] };
         static PCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*[\d.]+%\s*$").unwrap());
@@ -807,8 +819,20 @@ pub async fn aero_pools(http: &reqwest::Client) -> Vec<Value> {
             out.push(o);
         }
     }
-    out
+    (out, whole)
 }
+
+/// Puts the fresh Aero rows in. An earlier Aero row only goes when its chain was read to the end: a list that broke off
+/// (the source limits how often it is asked) says nothing about the pools after that point.
+fn replace_aero(pools: &mut Vec<Value>, aero: Vec<Value>, whole: &HashSet<i64>) {
+    let fresh: HashSet<(i64, String)> = aero.iter().filter_map(|p| Some((p["chainId"].as_i64()?, p["id"].as_str()?.to_lowercase()))).collect();
+    pools.retain(|p| {
+        let same = chain_of(p).zip(p["id"].as_str()).is_some_and(|(c, id)| fresh.contains(&(c, id.to_lowercase())));
+        !same && (p["project"] != "aero" || !p["chainId"].as_i64().is_some_and(|c| whole.contains(&c)))
+    });
+    pools.extend(aero);
+}
+
 
 /// src/lib/metricPools.ts: Metric's oracle-priced pools on Ethereum, BNB Chain and Robinhood Chain.
 pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
@@ -846,35 +870,35 @@ pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> 
     }).collect())
 }
 
-// ---- carry-forward and the seed from Convex ----
+// ---- carry-forward ----
 
-fn previous() -> &'static Mutex<Vec<Value>> {
-    static P: OnceLock<Mutex<Vec<Value>>> = OnceLock::new();
-    P.get_or_init(|| Mutex::new(Vec::new()))
+/// The first list of a brand new server, before the first full build (which takes minutes): what the DEXes and the
+/// per-chain lists answer at once, with the same checks. Only snapshot.rs reads it; the measuring jobs wait for the build.
+static FIRST: Mutex<Option<(i64, Arc<Vec<Value>>)>> = Mutex::new(None);
+
+/// The first list, until a full one is built.
+pub fn first() -> Option<(i64, Arc<Vec<Value>>)> {
+    FIRST.lock().unwrap().clone()
 }
 
-/// The full rows of the current Convex snapshot, read once to seed carry-forward (Convex keeps concentrated, Aero and
-/// Metric pools from earlier runs; starting empty would drop them at the switch).
-async fn convex_rows(http: &reqwest::Client, convex: &str) -> Vec<Value> {
-    let Ok(r) = http.post(format!("{convex}/api/query")).json(&json!({ "path": "discover:index", "args": {}, "format": "json" })).timeout(Duration::from_secs(20)).send().await else { return vec![] };
-    let Ok(v) = r.json::<Value>().await else { return vec![] };
-    let mut out = Vec::new();
-    for c in v["value"]["chains"].as_array().into_iter().flatten() {
-        let Some(url) = c["url"].as_str() else { continue };
-        let Ok(b) = http.get(url).timeout(Duration::from_secs(20)).send().await else { continue };
-        let Ok(bytes) = b.bytes().await else { continue };
-        let text = if bytes.starts_with(&[0x1f, 0x8b]) {
-            let mut s = String::new();
-            let _ = std::io::Read::read_to_string(&mut flate2::read::GzDecoder::new(&bytes[..]), &mut s);
-            s
-        } else {
-            String::from_utf8_lossy(&bytes).to_string()
-        };
-        if let Ok(j) = serde_json::from_str::<Value>(&text) {
-            out.extend(j["pools"].as_array().cloned().unwrap_or_default());
-        }
+async fn first_list(http: &reqwest::Client) {
+    let t0 = std::time::Instant::now();
+    let mut notes = Map::new();
+    let chains = futures::future::join_all(DISCOVERY_CHAINS.iter().map(|(id, network, chain)| discover_chain(http, *id, network, chain, 400)));
+    let (solana, robin, aero, metric, found) = futures::join!(solana_pools(http, &mut notes), robinhood_pools(http), aero_pools(http), metric_pools(http), chains);
+    let mut pools: Vec<Value> = robin.unwrap_or_default();
+    pools.extend(found.into_iter().flatten().chain(solana));
+    pools.retain(is_concentrated);
+    pools.extend(aero.0.into_iter().chain(metric.unwrap_or_default()));
+    let mut seen = HashSet::new();
+    let mut pools: Vec<Value> = pools.into_iter().rev().filter(|p| (0.0..MAX_TVL).contains(&f(p, "tvlUsd")) && seen.insert((p["chain"].as_str().unwrap_or("").to_string(), p["id"].as_str().unwrap_or("").to_lowercase()))).collect();
+    stamp(&mut pools, chrono::Utc::now().timestamp());
+    let mut pools = drop_unbacked(http, pools).await;
+    pools.sort_by(|a, b| f(b, "volume24hUsd").total_cmp(&f(a, "volume24hUsd")));
+    tracing::info!(pools = pools.len(), seconds = t0.elapsed().as_secs(), "first pool list of a new server");
+    if !pools.is_empty() {
+        *FIRST.lock().unwrap() = Some((chrono::Utc::now().timestamp(), Arc::new(pools)));
     }
-    out
 }
 
 // ---- stage 5: unbacked TVL check (src/lib/tvlCheck.ts) and measured range yields ----
@@ -890,19 +914,41 @@ fn wrapped_native(chain: i64) -> &'static str {
 }
 
 /// DefiLlama coin prices for `chain:address` keys, 80 per call.
-async fn llama_coins(http: &reqwest::Client, keys: &[String]) -> HashMap<String, (f64, u32, f64)> {
+async fn llama_coins(http: &reqwest::Client, keys: &[String]) -> (HashMap<String, (f64, u32, f64)>, HashSet<String>) {
     let pages = futures::future::join_all(keys.chunks(80).map(|b| {
         let url = format!("https://coins.llama.fi/prices/current/{}", b.join(","));
-        async move { http.get(url).timeout(Duration::from_secs(20)).send().await.ok()?.json::<Value>().await.ok() }
+        async move {
+            for wait in [0, 3] {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                let Ok(r) = http.get(&url).timeout(Duration::from_secs(20)).send().await else { continue };
+                if let Ok(v) = r.json::<Value>().await && v["coins"].is_object() {
+                    return Ok(v);
+                }
+            }
+            Err(b)
+        }
     }))
     .await;
-    let mut out = HashMap::new();
-    for v in pages.into_iter().flatten() {
-        for (k, c) in v["coins"].as_object().into_iter().flatten() {
-            out.insert(k.to_lowercase(), (c["price"].as_f64().unwrap_or(0.0), c["decimals"].as_u64().unwrap_or(18) as u32, c["confidence"].as_f64().unwrap_or(0.0)));
+    let (mut out, mut unread) = (HashMap::new(), HashSet::new());
+    for v in pages {
+        match v {
+            Ok(v) => for (k, c) in v["coins"].as_object().into_iter().flatten() {
+                out.insert(k.to_lowercase(), (c["price"].as_f64().unwrap_or(0.0), c["decimals"].as_u64().unwrap_or(18) as u32, c["confidence"].as_f64().unwrap_or(0.0)));
+            },
+            Err(b) => unread.extend(b.iter().map(|k| k.to_lowercase())),
         }
     }
-    out
+    (out, unread)
+}
+
+/// The pools of the last list that passed the backing check, with their size then.
+fn passed_before() -> HashMap<String, f64> {
+    rows_or_saved().iter().flat_map(|l| l.iter()).filter(|p| p["tvlChecked"] == true).filter_map(|p| Some((p["id"].as_str()?.to_lowercase(), f(p, "tvlUsd")))).collect()
+}
+
+/// Whether a pool that cannot be checked now stays: only one that passed before and did not jump in size since.
+fn trusted(p: &Value, passed: &HashMap<String, f64>) -> bool {
+    p["id"].as_str().and_then(|id| passed.get(&id.to_lowercase())).is_some_and(|was| f(p, "tvlUsd") <= 5.0 * was)
 }
 
 pub(crate) fn u256_f(b: &[u8], i: usize) -> f64 {
@@ -923,13 +969,20 @@ pub async fn drop_unbacked(http: &reqwest::Client, pools: Vec<Value>) -> Vec<Val
         return pools;
     }
     let keys: Vec<String> = due.iter().flat_map(|i| { let p = &pools[*i]; let s = slug(p).unwrap(); toks(p).into_iter().map(move |t| format!("{s}:{t}")) }).collect::<HashSet<_>>().into_iter().collect();
-    let prices = llama_coins(http, &keys).await;
+    let (prices, unread) = llama_coins(http, &keys).await;
+    let passed = passed_before();
     let priced = |p: &Value, t: &str| prices.get(&format!("{}:{t}", slug(p).unwrap())).copied().filter(|c| c.0 > 0.0 && c.2 >= 0.8);
     let mut drop: HashSet<usize> = HashSet::new();
     let mut one_sided: HashMap<i64, Vec<(usize, String, (f64, u32, f64))>> = HashMap::new();
+    let mut unsure: HashSet<usize> = HashSet::new();
     for &i in &due {
         let p = &pools[i];
         let t = toks(p);
+        // No answer about a price is not the same as no price: an outage must not empty the list.
+        if t.iter().any(|t| unread.contains(&format!("{}:{t}", slug(p).unwrap()))) {
+            if trusted(p, &passed) { unsure.insert(i); } else { drop.insert(i); }
+            continue;
+        }
         match (priced(p, &t[0]), priced(p, &t[1])) {
             (Some(_), Some(_)) => {}
             (None, None) => { drop.insert(i); }
@@ -992,6 +1045,7 @@ pub async fn drop_unbacked(http: &reqwest::Client, pools: Vec<Value>) -> Vec<Val
                 }
             }
             match raw {
+                None if trusted(p, &passed) => { unsure.insert(*i); }
                 None => { if tvl > 5_000_000.0 { drop.insert(*i); } }
                 Some(r) => {
                     let backed = r / 10f64.powi(coin.1 as i32) * coin.0;
@@ -1000,7 +1054,8 @@ pub async fn drop_unbacked(http: &reqwest::Client, pools: Vec<Value>) -> Vec<Val
             }
         }
     }
-    let due: HashSet<usize> = due.into_iter().collect();
+    // What could not be checked is looked at again next time.
+    let due: HashSet<usize> = due.into_iter().filter(|i| !unsure.contains(i)).collect();
     pools.into_iter().enumerate().filter(|(i, _)| !drop.contains(i)).map(|(i, mut p)| { if due.contains(&i) { p["tvlChecked"] = json!(true); } p }).collect()
 }
 
@@ -1014,14 +1069,9 @@ const V4S_TVL: &[(i64, &str, &str)] = &[
     (8453, "0x7C5f5A4bBd8fD63184577525326123B519429bDc", "0xA3c0c9b65baD0b08107Aa264b0f3dB444b867A71"),
 ];
 
-/// Unused placeholder kept so call sites read the same: fields come from the Rust measurement now.
-fn prev_for_fields(_convex: &[Value]) -> Vec<Value> {
-    vec![]
-}
-
 /// Measured ±5% range APRs and each pool's LP fee share (rangeyield.rs), as convex/discoverStore.ts applyRangeYields
 /// puts them on rows: aprRange and rangeYield, and gross fee figures lowered to the share LPs keep.
-fn apply_range_yields(pools: &mut [Value], _unused: &[Value]) {
+fn apply_range_yields(pools: &mut [Value]) {
     let (yields, shares) = crate::rangeyield::results();
     let solana = crate::rangeyield::sol::results();
     let real = crate::realapr::results();
@@ -1151,24 +1201,14 @@ fn chain_of(p: &Value) -> Option<i64> {
     p["chainId"].as_i64().or_else(|| p["chainId"].as_f64().map(|x| x as i64)).or_else(|| DISCOVERY_CHAINS.iter().find(|c| Some(c.2) == p["chain"].as_str()).map(|c| c.0))
 }
 
-/// Both token logos on every row: from the cache (seeded from the Convex rows), the rest from GeckoTerminal, 30 per
+/// Both token logos on every row: from the cache, the rest from GeckoTerminal, 30 per
 /// call, inside a 7 minute budget.
-async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value], convex: &[Value]) {
+async fn apply_token_logos(http: &reqwest::Client, pools: &mut [Value]) {
     let now = chrono::Utc::now().timestamp();
     {
         let mut c = logo_cache().lock().unwrap();
         if c.is_empty() && let Some(saved) = crate::persist::load::<HashMap<String, (Option<String>, i64)>>("logos") {
             *c = saved;
-        }
-        if c.is_empty() {
-            for p in convex {
-                let (Some(cid), Some(ts), Some(ls)) = (chain_of(p), p["underlyingTokens"].as_array(), p["tokenLogos"].as_array()) else { continue };
-                for (t, l) in ts.iter().zip(ls) {
-                    if let (Some(t), Some(l)) = (t.as_str(), l.as_str()) {
-                        c.insert(format!("{cid}:{}", t.to_lowercase()), (Some(l.to_string()), now));
-                    }
-                }
-            }
         }
     }
     let mut missing: HashMap<&'static str, Vec<(i64, String)>> = HashMap::new();
@@ -1297,8 +1337,13 @@ fn is_concentrated(p: &Value) -> bool {
 
 /// Builds the pool list from the stages ported so far, in the order convex/discoverRefresh.ts runs them: the base
 /// list (top pools per chain, Robinhood, per-chain discovery), carried-forward pools, then extra DEXes per chain, Aero, Metric.
-pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) {
+pub async fn build(http: &reqwest::Client) -> (Vec<Value>, Value) {
     let mut notes = Map::new();
+    // The last list built here, kept on disk. Without one nothing is served yet, so a quick first list comes before.
+    let prev = rows_or_saved().unwrap_or_default();
+    if prev.is_empty() && first().is_none() {
+        first_list(http).await;
+    }
     let (top, robin) = futures::join!(top_pools(http, &mut notes), robinhood_pools(http));
     let mut pools: Vec<Value> = Vec::new();
     match robin {
@@ -1343,21 +1388,11 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
     notes.insert("stockPools".into(), json!(stock_n));
     pools.retain(is_concentrated);
 
-    // Carry forward concentrated, Aero and Metric pools the base list no longer ranks: from the last list built here
-    // (kept on disk), or once, when there is none yet, from the Convex snapshot.
-    let prev = {
-        let p = previous().lock().unwrap().clone();
-        if p.is_empty() { crate::persist::load::<Vec<Value>>("pools").filter(|v| !v.is_empty()) } else { Some(p) }
-    };
-    let convex_now = if prev.is_none() { convex_rows(http, convex).await } else { vec![] };
-    notes.insert("convexRows".into(), json!(convex_now.len()));
-    if !convex_now.is_empty() {
-        crate::rangeyield::seed_from_rows(&convex_now);
-    }
-    let prev = prev.unwrap_or_else(|| convex_now.clone());
+    // Carry forward concentrated, Aero and Metric pools the base list no longer ranks.
     let base: HashSet<String> = pools.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
     // Rows of the old DefiLlama stage (no pool address) go: the same pools come under their address now.
-    let carried: Vec<Value> = prev.into_iter().filter(|p| p["source"] != "defillama" && (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).collect();
+    let carried: Vec<Value> = prev.iter().filter(|p| p["source"] != "defillama" && (is_concentrated(p) || p["project"] == "aero" || p["project"] == "metric") && !base.contains(&p["id"].as_str().unwrap_or("").to_lowercase())).cloned().collect();
+    drop(prev);
     notes.insert("carried".into(), json!(carried.len()));
     let now = chrono::Utc::now().timestamp();
     stamp(&mut pools, now);
@@ -1368,19 +1403,12 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
         pools.retain(|p| p["chain"] != "Solana" || is_b58(p["id"].as_str().unwrap_or("")));
     }
 
-    // Aero: replaces the previous Aero rows on every chain that answered.
-    let mut aero = aero_pools(http).await;
+    // Aero: replaces the previous Aero rows on every chain read to the end.
+    let (mut aero, whole) = aero_pools(http).await;
     stamp(&mut aero, now);
     notes.insert("aero".into(), json!(aero.len()));
     if !aero.is_empty() {
-        let answered: HashSet<i64> = aero.iter().filter_map(|p| p["chainId"].as_i64()).collect();
-        // Aero rows replace earlier Aero rows on chains that answered, and any row for the same pool from another pass.
-        let fresh: HashSet<(i64, String)> = aero.iter().filter_map(|p| Some((p["chainId"].as_i64()?, p["id"].as_str()?.to_lowercase()))).collect();
-        pools.retain(|p| {
-            let same = chain_of(p).zip(p["id"].as_str()).is_some_and(|(c, id)| fresh.contains(&(c, id.to_lowercase())));
-            !same && (p["project"] != "aero" || !p["chainId"].as_i64().is_some_and(|c| answered.contains(&c)))
-        });
-        pools.extend(aero);
+        replace_aero(&mut pools, aero, &whole);
     }
     // Metric: replaces all Metric rows.
     match metric_pools(http).await {
@@ -1394,7 +1422,7 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
         Ok(_) => { notes.insert("metric".into(), json!(0)); }
         Err(e) => { notes.insert("metric".into(), json!(format!("failed: {e}"))); }
     }
-    let mut pools = finalize(http, pools, &convex_now, &mut notes).await;
+    let mut pools = finalize(http, pools, &mut notes).await;
     // Extra DEXes per chain: slow (GeckoTerminal, one call every 2.5 s) and they rarely change, so once a day. In
     // between, the pools they found are carried and refreshed like any other. The list built so far is served first.
     let last = crate::persist::load::<i64>("extras_at").unwrap_or(0);
@@ -1410,7 +1438,7 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
             pools.extend(extras);
         }
         crate::persist::save("extras_at", &now);
-        pools = finalize(http, pools, &convex_now, &mut notes).await;
+        pools = finalize(http, pools, &mut notes).await;
     } else {
         notes.insert("extras".into(), json!(format!("skipped: they run once a day, next in {} h", (EXTRAS_EVERY_SECS - (now - last)) / 3600)));
     }
@@ -1418,7 +1446,7 @@ pub async fn build(http: &reqwest::Client, convex: &str) -> (Vec<Value>, Value) 
 }
 
 /// The last steps of a build: one row per pool, unbacked pools dropped, range yields, logos, Merkl, sorted, and saved.
-async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value], notes: &mut Map<String, Value>) -> Vec<Value> {
+async fn finalize(http: &reqwest::Client, pools: Vec<Value>, notes: &mut Map<String, Value>) -> Vec<Value> {
     // One row per pool: a later pass is fresher, so the last row for a (chain, id) wins.
     let mut seen = HashSet::new();
     let n0 = pools.len();
@@ -1432,26 +1460,12 @@ async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value
     notes.insert("droppedUnbacked".into(), json!(before - pools.len()));
     // Pools listed since the last daily measurement have no known LP share yet: read it now.
     notes.insert("lpSharesRead".into(), json!(crate::rangeyield::fill_shares(http, &pools).await));
-    apply_range_yields(&mut pools, &prev_for_fields(convex_now));
+    apply_range_yields(&mut pools);
     apply_dex_logos(http, &mut pools).await;
-    apply_token_logos(http, &mut pools, convex_now).await;
+    apply_token_logos(http, &mut pools).await;
     let merkl = apply_merkl(http, &mut pools).await;
     notes.insert("merkl".into(), json!(merkl));
-    // Field parity on pools both lists hold: how many carry each enrichment, Rust vs Convex.
-    let live_by: HashMap<String, &Value> = convex_now.iter().filter_map(|p| p["id"].as_str().map(|i| (i.to_lowercase(), p))).collect();
-    let mut parity = Map::new();
-    for field in ["tokenLogos", "dexLogo", "chainLogo", "merkl", "rangeYield", "lpCutPct", "tvlChecked", "feeTier", "volume24hUsd"] {
-        let (mut r, mut l) = (0, 0);
-        for p in &pools {
-            let Some(c) = p["id"].as_str().and_then(|i| live_by.get(&i.to_lowercase())) else { continue };
-            if !p[field].is_null() { r += 1; }
-            if !c[field].is_null() { l += 1; }
-        }
-        parity.insert(field.into(), json!(format!("{r} rust / {l} convex")));
-    }
-    notes.insert("fieldsOnSharedPools".into(), Value::Object(parity));
     pools.sort_by(|a, b| f(b, "volume24hUsd").total_cmp(&f(a, "volume24hUsd")).then(f(b, "tvlUsd").total_cmp(&f(a, "tvlUsd"))));
-    *previous().lock().unwrap() = pools.clone();
     crate::persist::save("pools", &pools);
     let logos: HashMap<String, (Option<String>, i64)> = logo_cache().lock().unwrap().clone();
     crate::persist::save("logos", &logos);
@@ -1460,7 +1474,7 @@ async fn finalize(http: &reqwest::Client, pools: Vec<Value>, convex_now: &[Value
 
 /// Serve a build before it is finished (the slow daily steps come after).
 fn publish(pools: &[Value], notes: &Map<String, Value>) {
-    *shadow().lock().unwrap() = Some((chrono::Utc::now().timestamp(), pools.to_vec(), Value::Object(notes.clone())));
+    *shadow().lock().unwrap() = Some((chrono::Utc::now().timestamp(), Arc::new(pools.to_vec()), Value::Object(notes.clone())));
 }
 
 const EXTRAS_EVERY_SECS: i64 = 24 * 3600;
@@ -1607,18 +1621,19 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
 
 // ---- shadow ----
 
-fn shadow() -> &'static Mutex<Option<(i64, Vec<Value>, Value)>> {
-    static S: OnceLock<Mutex<Option<(i64, Vec<Value>, Value)>>> = OnceLock::new();
+fn shadow() -> &'static Mutex<Option<(i64, Arc<Vec<Value>>, Value)>> {
+    static S: OnceLock<Mutex<Option<(i64, Arc<Vec<Value>>, Value)>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(None))
 }
 
-pub async fn refresh(http: &reqwest::Client, convex: &str) -> anyhow::Result<usize> {
-    let (pools, notes) = build(http, convex).await;
+pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
+    let (mut pools, notes) = build(http).await;
+    pools.iter_mut().for_each(crate::bigjson::trim);
     let n = pools.len();
     if n == 0 {
         anyhow::bail!("no pools built: {notes}");
     }
-    *shadow().lock().unwrap() = Some((chrono::Utc::now().timestamp(), pools, notes));
+    *shadow().lock().unwrap() = Some((chrono::Utc::now().timestamp(), Arc::new(pools), notes));
     Ok(n)
 }
 
@@ -1643,7 +1658,7 @@ pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
     for p in &mine_pools { by_chain.entry(p.chain.clone()).or_default().1 += 1; }
     let differ: Vec<Value> = both.iter().filter(|(m, l)| !close(m.apy, l.apy, 0.10)).take(8).map(|(m, l)| json!({ "id": m.id, "pair": m.pair, "chain": m.chain, "apyRust": m.apy, "apyLive": l.apy, "tvlRust": m.tvl_usd, "tvlLive": l.tvl_usd })).collect();
     json!({
-        "stage": "7 of 7: built and measured in Rust (range yields included) and served; Convex is read once only to seed a first start",
+        "stage": "7 of 7: built and measured in Rust (range yields included) and served",
         "builtAt": at, "sources": notes,
         "rustPools": mine.len(), "livePools": live.len(), "inBoth": both.len(),
         "rustOnly": mine_pools.iter().filter(|p| !live_by_id.contains_key(&p.id.to_lowercase())).count(),
@@ -1655,9 +1670,24 @@ pub fn compare(live: &[Pool], live_sources: &HashMap<String, String>) -> Value {
     })
 }
 
-/// The built rows, as served.
-pub fn rows() -> Option<(i64, Vec<Value>)> {
+/// The built rows, as served: one list for everybody (a copy is over 20 MB).
+pub fn rows() -> Option<(i64, Arc<Vec<Value>>)> {
     shadow().lock().unwrap().as_ref().map(|(a, r, _)| (*a, r.clone()))
+}
+
+/// The built rows, else the list saved on disk. The jobs that want it at the start share one copy, which goes with the last of them.
+pub fn rows_or_saved() -> Option<Arc<Vec<Value>>> {
+    static SAVED: Mutex<std::sync::Weak<Vec<Value>>> = Mutex::new(std::sync::Weak::new());
+    if let Some((_, r)) = rows() {
+        return Some(r);
+    }
+    let mut g = SAVED.lock().unwrap();
+    if let Some(r) = g.upgrade() {
+        return Some(r);
+    }
+    let r = Arc::new(crate::persist::load::<Vec<Value>>("pools")?);
+    *g = Arc::downgrade(&r);
+    Some(r)
 }
 
 /// Timestamp of the latest in-memory Rust pool build without cloning rows.
@@ -1735,8 +1765,7 @@ fn packed() -> Option<std::sync::Arc<Packed>> {
         return Some(std::sync::Arc::clone(p));
     }
     let (built, rows) = rows().or_else(|| {
-        let r = crate::persist::load::<Vec<Value>>("pools")?;
-        Some((-1, r))
+        Some((-1, rows_or_saved()?))
     })?;
     let pools: Vec<Value> = rows.iter().map(slim).collect();
     let mut by_chain: indexmap::IndexMap<String, Vec<Value>> = indexmap::IndexMap::new();
@@ -1830,6 +1859,30 @@ mod solana_test {
 #[cfg(test)]
 mod top_test {
     use super::*;
+
+    /// A list that broke off keeps the pools it did not get to; one read to the end replaces them.
+    #[test]
+    fn a_broken_off_list_removes_nothing() {
+        let row = |id: &str, chain: i64, tvl: f64| json!({ "id": id, "project": "aero", "chainId": chain, "chain": if chain == 1 { "Ethereum" } else { "Base" }, "tvlUsd": tvl });
+        let mut pools = vec![row("0xaa", 8453, 1.0), row("0xbb", 8453, 1.0), row("0xcc", 1, 1.0)];
+        replace_aero(&mut pools, vec![row("0xAA", 8453, 2.0), row("0xdd", 1, 2.0)], &HashSet::from([1]));
+        let mut got: Vec<(String, f64)> = pools.iter().map(|p| (p["id"].as_str().unwrap().to_lowercase(), f(p, "tvlUsd"))).collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(got, [("0xaa".to_string(), 2.0), ("0xbb".to_string(), 1.0), ("0xdd".to_string(), 2.0)]);
+    }
+
+    /// An outage of the price source keeps the pools that passed before, and lets in no new one unchecked.
+    #[tokio::test]
+    async fn an_outage_does_not_empty_the_list() {
+        let passed = HashMap::from([("0xaa".to_string(), 1e6)]);
+        assert!(trusted(&json!({ "id": "0xAA", "tvlUsd": 2e6 }), &passed));
+        assert!(!trusted(&json!({ "id": "0xAA", "tvlUsd": 9e6 }), &passed), "jumped in size");
+        assert!(!trusted(&json!({ "id": "0xbb", "tvlUsd": 1e6 }), &passed), "never checked");
+        // Nothing answers at this address: every key is unread, none is "without a price".
+        let nobody = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:9").unwrap()).build().unwrap();
+        let (prices, unread) = llama_coins(&nobody, &["base:0xAA".to_string()]).await;
+        assert!(prices.is_empty() && unread.contains("base:0xaa"));
+    }
 
     #[test]
     fn dex_ids_become_projects() {

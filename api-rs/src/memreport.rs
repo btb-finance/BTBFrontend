@@ -47,6 +47,15 @@ pub fn live_mb() -> u64 {
     (LIVE.load(Relaxed) / 1_048_576) as u64
 }
 
+static STEPS: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
+
+/// Notes the heap in use when a step of the start is done (/health `memory.start`), to see which step holds what.
+pub fn step(name: &'static str) {
+    if let Ok(mut g) = STEPS.lock() && g.len() < 64 {
+        g.push((name, live_mb()));
+    }
+}
+
 /// Heap bytes a serde_json Value holds beyond its own 32-byte slot (an estimate: allocator overhead left out).
 pub fn value_bytes(v: &Value) -> usize {
     const SLOT: usize = std::mem::size_of::<Value>();
@@ -89,6 +98,7 @@ pub fn cached(build: impl FnOnce() -> Map<String, Value>) -> Value {
         "at": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
         "countedMb": (total * 10.0).round() / 10.0,
         "caches": Value::Object(sorted.into_iter().collect()),
+        "start": STEPS.lock().map(|g| g.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>()).unwrap_or_default(),
         "tookMs": started.elapsed().as_millis() as u64,
         "note": "Estimated heap per cache, largest first. The process total is lastRun.thisRun.rssMb; the gap is the binary, buffers, allocator overhead and anything not listed.",
     });

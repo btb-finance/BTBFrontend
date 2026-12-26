@@ -21,18 +21,18 @@ pub const AGENT: &str = "0x29396951d460921ab7e24df167468d3410013916";
 pub const REGISTRY: &str = "0xf14d03c30ae072e1e7c531ce8e8a2ed6a7417eb5";
 /// BTBAgentBatch, the code the agent's address runs (EIP-7702).
 pub const AGENT_BATCH: &str = "0xc1962efec30e3bd876dc3bb81f1bd42fcd746cec";
-const AERODROME_ADAPTER: &str = "0x9275baf6e1ea3033ad132956e4347d4d25e96bb6";
-const UNISWAP_ADAPTER: &str = "0x3801b52d9011901a7faef1fdb34c9e2ebdeca715";
-const ALGEBRA_ADAPTER: &str = "0x5116f68d95b6d8584a47cdaa66a5ec2441b9e458";
+pub const AERODROME_ADAPTER: &str = "0x9275baf6e1ea3033ad132956e4347d4d25e96bb6";
+pub const UNISWAP_ADAPTER: &str = "0x3801b52d9011901a7faef1fdb34c9e2ebdeca715";
+pub const ALGEBRA_ADAPTER: &str = "0x5116f68d95b6d8584a47cdaa66a5ec2441b9e458";
 pub const SWAP_ADAPTER: &str = "0x5a72e43960f4da336a6459391cdeed680d4084c8";
-const FARM_ADAPTER: &str = "0x0993a62835e7c1534c2f3525828ec9f3e60781ab";
-const AERO_GAUGE_ADAPTER: &str = "0x8e5a57b34b6fc7ebed179930d2202912f8b39399";
+pub const FARM_ADAPTER: &str = "0x0993a62835e7c1534c2f3525828ec9f3e60781ab";
+pub const AERO_GAUGE_ADAPTER: &str = "0x8e5a57b34b6fc7ebed179930d2202912f8b39399";
 pub const KYBER_ROUTER: &str = "0x6131b5fae19ea4f9d964eac0408e4408b66337b5";
 pub const AERO_PM: &str = "0x4857db576ee0e45f10525ec59527bfd10beec60b";
-const GIGA_PM: &str = "0xa79f5775b0b49e51202c48ddf03f380faa96f641";
+pub const GIGA_PM: &str = "0xa79f5775b0b49e51202c48ddf03f380faa96f641";
 pub const ALANDALE_REWARDER: &str = "0x8a76f49e091f21c896122b4879541930322b799d";
 pub const LUTE: &str = "0xd1e861cc5eee7ea88649206b74504d78ccd7aeea";
-const GIGA: &str = "0x5baaec1b70864f01dbdb747358ff59f2e2ccf7d5";
+pub const GIGA: &str = "0x5baaec1b70864f01dbdb747358ff59f2e2ccf7d5";
 pub const ZERO: &str = "0x0000000000000000000000000000000000000000";
 
 pub struct Chain {
@@ -46,7 +46,7 @@ pub struct Chain {
     pub slippage_bps: u32,
     pub action_usd: f64,
     /// What gauges pay here (Aero's own gauges and Giga's farm apart).
-    reward: (&'static str, &'static str),
+    pub reward: (&'static str, &'static str),
 }
 
 pub const CHAINS: [Chain; 2] = [

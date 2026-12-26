@@ -6,13 +6,13 @@ body:has(#ask){padding-bottom:0!important}
 .abody{min-height:0;overflow-y:auto;display:flex;flex-direction:column;scrollbar-width:none}.abody::-webkit-scrollbar{display:none}
 .ask .top{min-width:0;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 2px 12px}.ask .top b{font-size:var(--t-title3);font-weight:600;letter-spacing:var(--tight)}
 .msgs{display:flex;flex-direction:column;gap:12px;padding:4px 0 16px}
-.m{max-width:88%;padding:12px 16px;border-radius:16px;line-height:1.5;font-size:var(--t-head);overflow-wrap:anywhere}.m.u{align-self:flex-end;background:var(--text);color:var(--bg)}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
-.m ul{margin:8px 0 0;padding-left:16px}.m .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.m .btns a{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:12px;background:var(--text);color:var(--bg);font-weight:600;font-size:var(--t-sub)}.m .btns a.alt{background:var(--card2);color:var(--text);border:1px solid var(--line2)}
+.m{max-width:88%;padding:12px 16px;border-radius:var(--r);line-height:1.5;font-size:var(--t-head);overflow-wrap:anywhere}.m.u{align-self:flex-end;background:var(--text);color:var(--bg)}.m.a{align-self:flex-start;background:var(--card);border:1px solid var(--line)}
+.m ul{margin:8px 0 0;padding-left:16px}.m .btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.m .btns a{display:inline-flex;align-items:center;height:38px;padding:0 16px;border-radius:var(--r-in);background:var(--text);color:var(--bg);font-weight:600;font-size:var(--t-sub)}.m .btns a.alt{background:var(--fill);color:var(--text);border:0}
 .chips3{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.chips3 span{font-size:var(--t-foot);color:var(--mute);background:var(--card2);padding:3px 8px;border-radius:999px}
 .working{align-self:flex-start;color:var(--mute);font-size:var(--t-sub)}.working i{font-style:normal;display:inline-block;animation:pfp 1.2s ease-in-out infinite}
 .inp{display:block;padding:8px 0 0;background:var(--bg)}
 @media (min-width:1001px){.inp{bottom:0}}
-.ask .top{flex-wrap:nowrap}.ask .top .exit{display:none;align-items:center;gap:4px;height:32px;min-height:32px;padding:0 10px 0 8px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:var(--t-foot);font-weight:600;cursor:pointer;flex:none}@media (max-width:1000px){.ask .top .exit{display:inline-flex}}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%;margin-left:auto}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--card2);border:1px solid var(--line2);color:var(--text);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}
+.ask .top{flex-wrap:nowrap}.ask .top .exit{display:none;align-items:center;gap:4px;height:32px;min-height:32px;padding:0 10px 0 8px;border-radius:999px;background:var(--fill);border:0;color:var(--text);font:inherit;font-size:var(--t-foot);font-weight:600;cursor:pointer;flex:none}@media (max-width:1000px){.ask .top .exit{display:inline-flex}}.ask .top .acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end;min-width:0;max-width:100%;margin-left:auto}.ask .top .acts select{min-width:0;max-width:100%;flex:1 1 110px}.ask .top .acts button{height:36px;padding:0 16px;border-radius:999px;background:var(--fill);border:0;color:var(--text);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}
 .note3{color:var(--mute);font-size:var(--t-foot);text-align:center;padding:0 0 8px}
 .m .by{margin-top:12px;color:var(--mute);font-size:var(--t-foot)}
 /* Space by turn: everything that belongs to one message sits close to it (8px), the room goes between turns (40px). */
@@ -30,12 +30,12 @@ body:has(#ask){padding-bottom:0!important}
 .m.a ul,.m.a ol{margin:4px 0 12px;padding-left:22px}.m.a li{margin:4px 0;padding-left:2px}
 .m.a ol li::marker{color:var(--mute);font-variant-numeric:tabular-nums}.m.a ul li::marker{color:var(--mute)}
 .m.a hr{border:0;border-top:1px solid var(--line);margin:16px 0}
-.m.a blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid var(--line2);background:var(--card2);border-radius:0 10px 10px 0;color:var(--mute)}
+.m.a blockquote{margin:10px 0;padding:8px 14px;border-left:3px solid var(--line2);background:var(--card2);border-radius:0 var(--r-in) var(--r-in) 0;color:var(--mute)}
 .m.a blockquote p{margin:0}
-.m.a code{font:500 .88em var(--mono);background:var(--card2);border:1px solid var(--line);border-radius:6px;padding:1px 5px}
+.m.a code{font:500 .88em var(--mono);background:var(--card2);border:1px solid var(--line);border-radius:var(--r-xs);padding:1px 5px}
 .m.a a:not(.btns a){color:inherit;text-decoration:underline;text-decoration-color:var(--line2);text-underline-offset:3px}
 .m.a i{font-style:italic;color:var(--mute)}
-.mtbl{margin:8px 0 14px;overflow-x:auto;border:1px solid var(--line);border-radius:12px;-webkit-overflow-scrolling:touch}
+.mtbl{margin:8px 0 14px;overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-in);-webkit-overflow-scrolling:touch}
 .mtbl table{width:100%;border-collapse:collapse;font-size:var(--t-sub);font-variant-numeric:tabular-nums}
 .mtbl th{position:sticky;top:0;background:var(--card2);color:var(--mute);font-size:var(--t-foot);font-weight:600;text-transform:none;letter-spacing:0;text-align:left;padding:9px 12px;white-space:nowrap}
 .mtbl td{padding:9px 12px;border-top:1px solid var(--line);white-space:nowrap}
@@ -52,4 +52,6 @@ body:has(#ask){padding-bottom:0!important}
 .m.a .rtl{text-align:right}.m.a .rtl :is(ul,ol){padding-left:0;padding-right:22px}
 .m.a .rtl .mtbl th{text-align:right}.m.a .rtl .mtbl .r{text-align:left}
 .m.a .rtl :is(p,li,h3,h4,h5,td,th,blockquote){font-family:"Noto Nastaliq Urdu","Noto Naskh Arabic",system-ui,sans-serif;line-height:1.95}
-.m.a .rtl blockquote{border-left:0;border-right:3px solid var(--line2);border-radius:10px 0 0 10px}
+.m.a .rtl blockquote{border-left:0;border-right:3px solid var(--line2);border-radius:var(--r-in) 0 0 var(--r-in)}
+/* Nothing to share before the first question. */
+.ask.home #ask-share-btn,.ask.home [data-a=share]{display:none!important}

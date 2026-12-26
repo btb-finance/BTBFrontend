@@ -1,4 +1,4 @@
-//! Daily backup of what cannot be rebuilt (accounts, top-ups, usage, rewards, saved chats, alerts, PSX Lens accounts), so a
+//! Daily backup of what cannot be rebuilt (accounts, top-ups, usage, rewards, messages, position labels, saved chats, alerts, PSX Lens accounts), so a
 //! node failure on the single-instance app does not lose it. Market data, wallet lookups and caller records are left out.
 //!
 //! - Sender (the API): once a day (a restart does not send another), exports those tables, compresses and
@@ -67,6 +67,7 @@ const GROUPS: &[&[&str]] = &[
     &["ask_chats", "ask_msgs", "ask_shares"],
     &["al_jobs", "al_txs", "al_outbox", "al_meta"],
     &["bal_accounts", "bal_log", "bal_meta"],
+    &["inbox_msgs", "inbox_seen", "pos_labels", "pos_moved", "inbox_meta"],
 ];
 /// Tables whose id counts up by itself: it has to go on after the restored rows.
 const COUNTED: &[&str] = &["rw_log", "rw_batches", "rw_payouts", "ask_msgs", "al_txs", "al_outbox"];
@@ -333,6 +334,7 @@ mod tests {
         crate::web::ask::store::init(&Some(db.clone())).await;
         crate::autolp::init(&Some(db.clone())).await;
         crate::btbbal::init(&Some(db.clone())).await;
+        crate::inbox::init(&Some(db.clone())).await;
         assert!(tables_empty(&db).await.unwrap());
         for q in [
             "INSERT INTO rw_users (wallet, joined_at, points) VALUES ('0xa', 1, 12.5)",
@@ -344,6 +346,10 @@ mod tests {
             "INSERT INTO al_txs (job_id, chain, kind, nonce, tx_hash, raw_tx, meta, state, created_at, last_sent_at) VALUES ('j', 8453, 'rebalance', 1, '0xh', '0x', '{}', 'sent', 1, 1)",
             "INSERT INTO bal_accounts (address, btb, free_used, updated_at) VALUES ('0xa', 12.25, 3, 1)",
             "INSERT INTO bal_log (ref, address, kind, btb, created_at) VALUES ('pay:1:0x', '0xa', 'payment', 12.25, 1)",
+            "INSERT INTO inbox_msgs VALUES ('tx:0xh', '0xa', 'auto', 'Rebalanced', 'A / B', 'Moved. 3,333 BTB used.', 5)",
+            "INSERT INTO inbox_seen VALUES ('0xa', 5)",
+            "INSERT INTO pos_labels VALUES ('0xa', 8453, '0xc', '7', '76.84 when invested', 5)",
+            "INSERT INTO inbox_meta VALUES ('copied', '{\"at\": 1}')",
             "INSERT INTO ask_msgs (chat_id, role, content, steps, created) VALUES ('c1', 'user', 'hi', '[1]', 1)",
         ] {
             sqlx::query(q).execute(&db).await.unwrap();
@@ -352,7 +358,7 @@ mod tests {
         for t in tables() {
             sqlx::query(sqlx::AssertSqlSafe(format!("TRUNCATE {t} RESTART IDENTITY"))).execute(&db).await.unwrap();
         }
-        assert_eq!(import_tables(&db, &saved).await.unwrap(), 10);
+        assert_eq!(import_tables(&db, &saved).await.unwrap(), 14);
         assert_eq!(export_tables(&db).await.unwrap(), saved);
         assert!(!tables_empty(&db).await.unwrap());
         let id: i64 = sqlx::query_scalar("INSERT INTO rw_payouts (epoch, wallet, amount_raw, state, created_at) VALUES (2, '0xa', '1', 'queued', 1) RETURNING id").fetch_one(&db).await.unwrap();

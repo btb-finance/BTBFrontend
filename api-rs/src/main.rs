@@ -1,7 +1,7 @@
 //! BTB Finance API for agents, in Rust, built to run long-lived on Flux with its data warm in memory.
 //!
-//! Every tool and REST path is answered here. Convex is still read for a few stored items (auto-rebalance jobs, smart LPs,
-//! token scans), and rewards until they are moved.
+//! Every tool and REST path is answered here. Convex is still read for the daily Smart LPs list, and gets a copy of
+//! the managed positions for the old site (src/autolp.rs, OLD_SITE_COPY).
 //!
 //!   POST /api/mcp (or /mcp)  MCP (Streamable HTTP, JSON responses)
 //!   GET  /api/v1/...         REST
@@ -19,7 +19,9 @@ mod mcpdata;
 mod watchdog;
 mod autotools;
 mod autolp;
+mod autostart;
 mod btbbal;
+mod inbox;
 mod builders;
 mod logos;
 mod pnl;
@@ -343,7 +345,8 @@ async fn run() {
         .build()
         .expect("http client");
     rpcpool::start(http.clone());
-    let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex: convex.clone(), index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
+    let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex, index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
+    memreport::step("index");
     prices::start(http.clone(), app.snap.clone());
     // The page cache opens in the background with a time limit: pages are served without it until it is ready, so it can
     // never hold back the port.
@@ -353,6 +356,7 @@ async fn run() {
         }
     });
     psx::init(&app).await;
+    memreport::step("psx");
     // Old minute windows are dropped every few minutes so the table stays small.
     {
         let limits = app.limits.clone();
@@ -364,30 +368,40 @@ async fn run() {
             }
         });
     }
-    snapshot::keep_fresh(app.snap.clone(), http.clone(), convex, Duration::from_mins(5));
+    snapshot::keep_fresh(app.snap.clone(), http.clone(), Duration::from_mins(5));
     walletcache::keep_warm(app.clone());
+    memreport::step("wallets");
     accounts::init(&app.index.db).await;
     stats::init(&app.index.db).await;
     signlink::init(&app.index.db).await;
+    memreport::step("accounts, stats, links");
     arcvaults::start(app.http.clone());
     universe::start(app.http.clone());
     v4owners::start(app.http.clone());
     vaults::start(app.http.clone(), app.index.clone());
     tokens::warm(app.http.clone());
+    memreport::step("lists");
     retention::init(&app.index.db).await;
+    rangeyield::smart::init(&app.index.db).await;
+    rangeyield::smart::start(http.clone(), app.snap.clone(), app.convex.clone());
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
     btbbal::init(&app.index.db).await;
+    inbox::init(&app.index.db).await;
+    inbox::start(http.clone(), app.convex.clone());
     autolp::init(&app.index.db).await;
     autolp::start(http.clone(), app.convex.clone());
     btbpairs::start(http.clone());
+    memreport::step("rewards, auto");
     web::ai_md::spawn_indexnow_ping(app.http.clone());
     // Pre-warm the LI.FI chain list in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
     tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });
+    tokio::spawn(web::watch_domain(app.http.clone()));
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
+    memreport::step("ask, backup, rwa");
     {
         let h = http.clone();
         tokio::spawn(async move { let _ = rwa::refresh_coinbase(&h).await; });
@@ -395,6 +409,7 @@ async fn run() {
     assets::start(http.clone());
     funding::start(http.clone(), app.index.clone());
     aerostaked::start(http.clone());
+    memreport::step("assets, funding, aero");
     // BTB's own yield index: every lending market, vault and staking token, refreshed in the background.
     {
         let (i, h) = (app.index.clone(), http.clone());
@@ -404,17 +419,17 @@ async fn run() {
         let (i, h) = (app.index.clone(), http.clone());
         indexers::every("rates", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::rates(&i, &h).await } });
         // The Discover pool pipeline (src/poolsync.rs): built hourly.
-        let (h, cv) = (http.clone(), app.convex.clone());
+        let h = http.clone();
         indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
         // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
-        indexers::every("poolsync", Duration::from_hours(3), move || { let (h, cv) = (h.clone(), cv.clone()); async move { poolsync::refresh(&h, &cv).await } });
+        indexers::every("poolsync", Duration::from_hours(3), move || { let h = h.clone(); async move { poolsync::refresh(&h).await } });
         // What fixed ranges of the biggest pools earned over 30 days (src/realapr.rs), a few pools at a time.
         {
             let h = http.clone();
             tokio::spawn(async move {
                 loop {
                     // The saved list after a restart: the first new one takes a while.
-                    let wait = match poolsync::rows().map(|(_, r)| r).or_else(|| persist::load::<Vec<Value>>("pools")) {
+                    let wait = match poolsync::rows_or_saved() {
                         Some(rows) if !rows.is_empty() => {
                             lastrun::job("real APRs", "start");
                             realapr::refresh(&h, &rows).await;
@@ -432,7 +447,7 @@ async fn run() {
             let h = http.clone();
             tokio::spawn(async move {
                 loop {
-                    let rows = poolsync::rows().map(|(_, r)| r).or_else(|| persist::load::<Vec<Value>>("pools"));
+                    let rows = poolsync::rows_or_saved();
                     match rows {
                         Some(rows) if !rows.is_empty() => {
                             lastrun::job("range yields", "start");
@@ -443,6 +458,8 @@ async fn run() {
                             if let Some((m, c, o)) = rangeyield::sol::refresh(&h, &rows).await {
                                 tracing::info!(measured = m, closed = c, opened = o, "range yields done on Solana");
                             }
+                            // Not held through the day: a new list comes every three hours.
+                            drop(rows);
                             tokio::time::sleep(Duration::from_hours(24)).await;
                         }
                         _ => tokio::time::sleep(Duration::from_mins(2)).await,
@@ -460,6 +477,7 @@ async fn run() {
     let router = web::routes(rest_routes(Router::new()))
         .route("/livez", get(|| async { "ok" }))
         .route("/health", get(health))
+        .route("/api/v1/site", get(|| async { web::SITE_MARK }))
         .route("/api/v1/pools/shadow", get(pools_shadow))
         .route("/api/v1/discover/index", get(|h: HeaderMap| async move {
             match poolsync::discover_index(&base_url(&h)) {
@@ -485,6 +503,7 @@ async fn run() {
         .route("/api/v1/auth/verify", axum::routing::post(accounts::http_verify))
         .route("/api/v1/auth/google", get(accounts::http_google_start))
         .route("/api/v1/auth/google/callback", get(accounts::http_google_callback))
+        .route(accounts::GOOGLE_BACK, get(accounts::http_google_callback))
         .route("/api/v1/auth/logout", axum::routing::post(accounts::http_logout))
         .route("/api/v1/account", get(accounts::http_account))
         .route("/api/v1/account/key", axum::routing::post(accounts::http_new_key))
@@ -502,7 +521,12 @@ async fn run() {
         .route("/api/v1/admin/rewards/award", post(rewards_award))
         .route("/api/v1/admin/auto-manage/import", post(auto_import))
         .route("/api/v1/admin/auto-manage/command", post(auto_command))
+        .route("/api/v1/auto-manage/start", post(auto_start))
         .route("/api/v1/auto-manage/{id}", post(auto_change))
+        .route("/api/v1/inbox", get(inbox::http_list))
+        .route("/api/v1/inbox/read", post(inbox::http_read))
+        .route("/api/v1/positions/labels", get(inbox::http_labels).post(inbox::http_set_label))
+        .route("/api/v1/auto-manage/{id}/left", post(auto_left))
         .route("/api/v1/admin/balances/import", post(balances_import))
         .route("/api/v1/btb-balance/topup", post(balance_topup))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
@@ -625,17 +649,25 @@ async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
 }
 
 /// Every Rust tool call goes through here (MCP, REST, the web app): wallet reads come from the hourly cache.
-pub(crate) async fn run_tool(app: &App, name: &str, args: &Map<String, Value>) -> Result<Value, tools::ToolError> {
-    if walletcache::TOOLS.contains(&name) {
-        return walletcache::get(app, name, args).await;
-    }
-    run_tool_now(app, name, args).await
+pub(crate) fn run_tool<'a>(app: &'a App, name: &'a str, args: &'a Map<String, Value>) -> ToolRun<'a> {
+    Box::pin(async move {
+        if walletcache::TOOLS.contains(&name) {
+            return walletcache::get(app, name, args).await;
+        }
+        run_tool_now(app, name, args).await
+    })
 }
 
+/// A running tool with its type closed off. Every tool lives inside this one future; left open, each page and route
+/// that calls a tool carried all of them, and a small change to a page took the compiler minutes.
+pub(crate) type ToolRun<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Value, tools::ToolError>> + Send + 'a>>;
+
 /// A tool call without the wallet cache.
-pub(crate) async fn run_tool_now(app: &App, name: &str, args: &Map<String, Value>) -> Result<Value, tools::ToolError> {
-    let snap = snapshot_now(app).await.ok_or_else(|| tools::ToolError("The pool snapshot is still loading. Retry in a few seconds.".into()))?;
-    tools::call(name, args, &tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed }).await
+pub(crate) fn run_tool_now<'a>(app: &'a App, name: &'a str, args: &'a Map<String, Value>) -> ToolRun<'a> {
+    Box::pin(async move {
+        let snap = snapshot_now(app).await.ok_or_else(|| tools::ToolError("The pool snapshot is still loading. Retry in a few seconds.".into()))?;
+        tools::call(name, args, &tools::Ctx { snap: &snap, http: &app.http, convex: &app.convex, index: &app.index, rates: &app.rates, catalog: &app.catalog, tokens: &app.tokens, signed: &app.signed }).await
+    })
 }
 
 /// Compared the Rust pool pipeline with the Convex list while it moved. The served list is the Rust one now, so this
@@ -691,17 +723,27 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
         }
         m.insert("tokenLogos".into(), logos::mem_stats());
         m.insert("vaults".into(), vaults::mem_stats());
+        if let Some((_, rows)) = poolsync::rows() {
+            m.insert("poolRows".into(), line(rows.len(), rows.iter().map(memreport::value_bytes).sum()));
+        }
+        m.insert("ownRates".into(), ownrates::mem_stats());
+        m.insert("siteSearch".into(), agentsearch::mem_stats());
+        m.insert("psxAnswerParts".into(), psx::api_stocks::mem_stats());
+        m.insert("v4Owners".into(), v4owners::mem_stats());
+        m.insert("aeroStaking".into(), aerostaked::mem_stats());
         m.insert("psxAnswerCache".into(), edgecache::mem_stats());
         m.insert("psxBulkAnswers".into(), psx::api_market::bulk_mem_stats());
         m.insert("psxPageInputs".into(), psx::web::mem_stats());
         m.insert("contractAbis".into(), contracts::mem_stats());
+        let (n, bytes) = rangeyield::smart::mem_stats();
+        m.insert("smartLps".into(), line(n, bytes));
         m
     })
 }
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "balances": btbbal::health().await, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "balances": btbbal::health().await, "inbox": inbox::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -1237,6 +1279,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/add-liquidity", "build_add_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/zap-liquidity", "build_zap_liquidity", &[]);
     let r = route_tool!(r, "/api/v1/build/manage-position", "build_manage_position", &[]);
+    let r = route_tool!(r, "/api/v1/build/auto-manage", "build_auto_manage", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/position", "position_details", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/build/lend", "build_lend", &[]);
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
@@ -1976,6 +2019,29 @@ async fn auto_change(h: HeaderMap, axum::extract::Path(id): axum::extract::Path<
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
     }
+}
+
+fn auto_answer(r: Result<Value, autostart::Refused>) -> Response {
+    match r {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => json_response(if e.sign_in { StatusCode::UNAUTHORIZED } else if e.retry { StatusCode::CONFLICT } else { StatusCode::BAD_REQUEST }, &json!({ "error": { "code": if e.sign_in { "unauthorized" } else if e.retry { "not_yet" } else { "invalid_arguments" }, "message": e.why } })),
+    }
+}
+
+/// POST /api/v1/auto-manage/start: starts looking after a position that is in the owner's BTB smart wallet (src/autostart.rs).
+async fn auto_start(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response {
+    if let Err(wait) = take_limited(&app, &format!("autostart:{}", client_ip(&h)), REPORTS_PER_MINUTE) {
+        return rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Too many tries. Retry in {wait}s."));
+    }
+    auto_answer(autostart::register(&app.http, accounts::session_wallet(&h), &serde_json::from_slice(&body).unwrap_or(Value::Null)).await)
+}
+
+/// POST /api/v1/auto-manage/{id}/left: the position is back in its owner's wallet, so its job ends.
+async fn auto_left(State(app): State<App>, h: HeaderMap, axum::extract::Path(id): axum::extract::Path<String>) -> Response {
+    if let Err(wait) = take_limited(&app, &format!("autostart:{}", client_ip(&h)), REPORTS_PER_MINUTE) {
+        return rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Too many tries. Retry in {wait}s."));
+    }
+    auto_answer(autostart::left(&app.http, &id).await)
 }
 
 /// GET /api/v1/tokens/popular?chain=base&limit=20: liquidity-ranked popular tokens on a chain with unified logos.

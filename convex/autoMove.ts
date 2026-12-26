@@ -57,6 +57,24 @@ export const balances = query({
   },
 });
 
+/** What the owners still have here besides that: the labels on their positions and 90 days of messages. Rust reads it once. */
+export const leftovers = query({
+  args: { secret: v.string() },
+  handler: async (ctx, { secret }) => {
+    check(secret);
+    const since = Date.now() - 90 * 86_400_000;
+    const [tags, events] = await Promise.all([
+      ctx.db.query("positionTags").collect(),
+      // The newest 8,000: an answer holds no longer list (there were 2,850 on 2026-12-26).
+      ctx.db.query("alertEvents").withIndex("by_created", (q) => q.gte("createdAt", since)).order("desc").take(8_000),
+    ]);
+    return {
+      tags: tags.map((t) => ({ address: t.address, key: t.key, tag: t.tag, updatedAt: t.updatedAt })),
+      events: events.map((e) => ({ id: e._id, address: e.address, kind: e.kind, label: e.label, message: e.message, createdAt: e.createdAt, readAt: e.readAt })),
+    };
+  },
+});
+
 /** The copy of a balance that changed in Rust, for the panel on btb.finance. */
 export const mirrorBalance = mutation({
   args: { secret: v.string(), address: v.string(), balance: v.float64(), used: v.float64() },

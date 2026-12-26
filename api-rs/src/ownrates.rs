@@ -1114,6 +1114,14 @@ fn build(merkl: &[crate::merkl::Opp]) -> Built {
     (Arc::new(rows), Arc::new(markets))
 }
 
+/// For /health: what each source said last, and the lists made of it.
+pub fn mem_stats() -> Value {
+    let of = |l: &[Value]| l.iter().map(crate::memreport::value_bytes).sum::<usize>();
+    let (n, kept) = KEPT.lock().unwrap().values().fold((0, 0), |a, k| (a.0 + k.out.rows.len() + k.out.markets.len(), a.1 + of(&k.out.rows) + of(&k.out.markets)));
+    let built = BUILT.lock().unwrap().clone().map_or(0, |b| of(&b.0) + of(&b.1));
+    crate::memreport::line(n, kept + built)
+}
+
 async fn timed<'a>(name: &'static str, f: futures::future::BoxFuture<'a, Read>) -> (&'static str, Read, u64) {
     let t = std::time::Instant::now();
     let r = tokio::time::timeout(Duration::from_mins(2), f).await.unwrap_or_else(|_| Err(anyhow::anyhow!("took over 2 minutes")));

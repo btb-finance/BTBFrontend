@@ -25,7 +25,8 @@ pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Re
     pg.noindex = true;
     pg.tools.push("position_details");
     pg.tools.push("build_manage_position");
-    pg.extra_js = Some(JS);
+    static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    pg.extra_js = Some(J.get_or_init(|| format!("{}{}{JS}", super::auto_page::SIGN_JS, super::auto_page::NAMES_JS)));
     if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) || !chain.chars().all(|c| c.is_ascii_alphanumeric()) {
         return bad(pg.render(&note("That position link is not valid.", true)));
     }
@@ -38,61 +39,84 @@ pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Re
     ok(pg.render(&body), "no-store")
 }
 
-/// One button; its click sends `query` to `/lp/build`.
-fn button(label: &str, sub: &str, query: &str, cls: &str) -> String {
-    format!(r#"<button type="button" class="btn {cls}" data-q="{}"><b>{}</b>{}</button>"#, esc(query), esc(label), if sub.is_empty() { String::new() } else { format!("<i>{}</i>", esc(sub)) })
+/// One line of a group: what it is and what it is worth, and a small button that sends `query` to `/lp/build`.
+fn line(title: &str, sub: &str, label: &str, spoken: &str, query: &str) -> String {
+    format!(r#"<div class="lxr"><span><b>{}</b><small>{}</small></span><button type="button" class="btn" aria-label="{}" data-q="{}">{label}</button></div>"#, esc(title), esc(sub), esc(spoken), esc(query))
 }
 
-/// The buttons for the actions the tool says this position takes now.
+/// One line that opens something else.
+fn link(href: &str, title: &str, sub: &str) -> String {
+    format!(r#"<a class="lxr" href="{href}"><b>{title}</b><i>{sub}</i><svg width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m1 1 6 6-6 6"/></svg></a>"#)
+}
+
+fn group(rows: &str) -> String {
+    if rows.is_empty() { String::new() } else { format!(r#"<div class="pf-tray lxg">{rows}</div>"#) }
+}
+
+/// The actions the tool says this position takes now, in three groups: what it earned, taking money out, and what else there is.
 fn actions(p: &Value) -> String {
     let has = |a: &str| p["actions"].as_array().is_some_and(|l| l.iter().any(|x| x == a));
     let chain = p["chainId"].as_i64().unwrap_or(0);
     let qs = |action: &str, pct: u32| format!("chain={chain}&id={}&pm={}&action={action}&pct={pct}", urlenc(s(p, "tokenId")), urlenc(s(p, "positionManager")));
     let (value, fees) = (num(&p["valueUsd"]), num(&p["uncollectedFeesUsd"]));
     let staked = &p["staked"];
-    let mut out = String::new();
-    if let (Some(coin), true) = (p["payout"]["native"].as_str(), has("collect") || has("remove") || has("close")) {
-        out.push_str(&format!(r#"<div class="lpas"><span>Receive</span><div class="seg2" role="group" aria-label="Receive as"><button type="button" data-as="native">{0}</button><button type="button" data-as="wrapped">W{0}</button></div></div>"#, esc(coin)));
-    }
-    let mut row = String::new();
+    let receive = match p["payout"]["native"].as_str() {
+        Some(coin) if has("collect") || has("remove") || has("close") => format!(r#"<div class="lxr"><b>Receive</b><div class="seg2" role="group" aria-label="Receive as"><button type="button" data-as="native">{0}</button><button type="button" data-as="wrapped">W{0}</button></div></div>"#, esc(coin)),
+        _ => String::new(),
+    };
+    let mut earned = String::new();
     if has("claim") {
-        row.push_str(&button(&format!("Claim {}", s(staked, "reward")), &staked["earnedUsd"].as_f64().map_or_else(|| sig(num(&staked["earned"])), dollars), &qs("claim", 0), if num(&staked["earned"]) > 0.0 { "go" } else { "" }));
+        let coin = s(staked, "reward");
+        earned.push_str(&line(&format!("{coin} rewards"), &staked["earnedUsd"].as_f64().map_or_else(|| sig(num(&staked["earned"])), dollars), "Claim", &format!("Claim {coin}"), &qs("claim", 0)));
     }
     if has("collect") {
-        row.push_str(&button("Collect fees", &dollars(fees), &qs("collect", 0), "go"));
+        earned.push_str(&line("Fees", &dollars(fees), "Collect", "Collect fees", &qs("collect", 0)));
     }
     if has("stake") {
-        row.push_str(&button("Stake", &format!("Earn {}", s(&p["stakeable"], "reward")), &qs("stake", 0), if has("collect") { "" } else { "go" }));
+        earned.push_str(&line("Staking", &format!("Earn {}", s(&p["stakeable"], "reward")), "Stake", "Stake", &qs("stake", 0)));
     }
     if has("unstake") {
-        row.push_str(&button("Unstake", "Keeps the position", &qs("unstake", 0), ""));
+        earned.push_str(&line("Staked", "The position stays open", "Unstake", "Unstake", &qs("unstake", 0)));
     }
-    if !row.is_empty() {
-        out.push_str(&format!(r#"<div class="lpact2">{row}</div>"#));
-    }
+    let mut out = String::new();
     if let Some(e) = staked["earlyExit"].as_object() {
         let min = e.get("minutesLeft").and_then(Value::as_i64).unwrap_or(0);
         out.push_str(&format!(r#"<div class="lpwarn">Staked recently. Leaving or claiming in the next {} cuts up to {}% of the rewards.</div>"#, if min > 90 { format!("{} hours", (min + 30) / 60) } else { format!("{min} minutes") }, sig(e.get("rewardCutPct").map_or(0.0, num))));
     }
     if has("remove") {
-        let chips: String = REMOVE_CHIPS.iter().map(|c| button(&format!("{c}%"), &dollars(value * *c as f64 / 100.0), &qs("remove", *c), "")).chain([button("All", &dollars(value), &qs("close", 100), "")]).collect();
-        out.push_str(&format!(r#"<div class="lph">Remove liquidity</div><div class="lpchips">{chips}</div>"#));
-        if staked.is_object() || s(p, "heldBy") != "wallet" {
-            out.push_str(r#"<div class="muted lpn">Unstaking is included. After taking out a part, the rest goes back where it was.</div>"#);
+        out.push_str(&group(&earned));
+        // The share is picked first and one button does it, so a slip of the finger never takes everything out.
+        let share = |label: &str, q: String, usd: f64, all: bool| format!(r#"<button type="button" data-rq="{}" data-l="Remove {}{}">{label}</button>"#, esc(&q), if all { "all " } else { "" }, dollars(usd));
+        let shares: String = REMOVE_CHIPS.iter().map(|c| share(&format!("{c}%"), qs("remove", *c), value * f64::from(*c) / 100.0, false)).chain([share("All", qs("close", 100), value, true)]).collect();
+        let kept = if staked.is_object() || s(p, "heldBy") != "wallet" { r#"<p class="lxn">Unstaked for you. What you leave in goes back where it was.</p>"# } else { "" };
+        out.push_str(&group(&format!(r#"<div class="lxh">Remove liquidity</div><div class="lxp"><div class="seg2 wide" role="group" aria-label="How much to remove">{shares}</div></div>{receive}<div class="lxp"><button type="button" class="btn go" id="lprm" data-q=""></button>{kept}</div>"#)));
+    } else {
+        if has("close") {
+            earned.push_str(&line("Close position", "Nothing left in it", "Close", "Close position", &qs("close", 100)));
         }
-    } else if has("close") {
-        out.push_str(&button("Close position", "Nothing left in it", &qs("close", 100), ""));
+        out.push_str(&group(&format!("{earned}{receive}")));
     }
+    let mut more = String::new();
+    let place = esc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase()).to_string();
     if let Some(pool) = p["pool"].as_str() {
-        out.push_str(&format!(r#"<a class="btn" href="/pools/{}/{}/add"><b>Add liquidity</b><i>Same pool</i></a>"#, esc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase()), esc(pool)));
+        more.push_str(&link(&format!("/pools/{place}/{}/add", esc(pool)), "Add liquidity", ""));
+    }
+    // Moving the range by itself: in the same panel, with what it costs or its settings.
+    let on = p["autoManaged"].is_object();
+    if on || has("remove") && crate::autolp::plan::adapter_for(chain, s(p, "positionManager")).is_some() {
+        more.push_str(&link(&format!("/portfolio/auto/start?chain={place}&id={}&pm={}", esc(&urlenc(s(p, "tokenId"))), esc(&urlenc(s(p, "positionManager")))), "Auto rebalance", if on { "On" } else { "Off" }));
     }
     if has("withdraw") {
-        out.push_str(&button("Take out of auto management", "Back to your wallet", &qs("withdraw", 0), "ghost"));
+        more.push_str(&line("Take out of auto management", "Back to your wallet", "Take out", "Take out of auto management", &qs("withdraw", 0)));
     }
+    out.push_str(&group(&more));
     format!(r#"<div class="lpacts">{out}</div>"#)
 }
 
-const STYLE: &str = r#"<style>.lpas{display:flex;justify-content:space-between;align-items:center;font-weight:600}.seg2{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--card2)}.seg2 button{height:36px!important;min-width:68px;padding:0 14px!important;border:0!important;border-radius:999px!important;background:none!important;color:var(--mute);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}.seg2 button.on{background:var(--card)!important;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.25)}.lpdone{display:grid;gap:4px;justify-items:center;padding:48px 16px;text-align:center}.lpdone b{font-size:var(--t-title3)}.lpdone span{color:var(--mute)}.lpacts{display:grid;gap:10px;margin:14px 0}.lpacts .btn{display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:52px;width:100%;text-align:left}.lpacts .btn i{font-style:normal;color:var(--mute);font-weight:400;font-size:var(--t-foot)}.lpacts .btn.go i{color:inherit;opacity:.8}.lpact2{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.lpchips{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.lpchips .btn{flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px 4px;min-height:60px}.lph{font-weight:600;margin-top:8px}.lpn{font-size:var(--t-foot);margin-top:-2px}.lpwarn{font-size:var(--t-foot);padding:10px 12px;border-radius:10px;background:rgba(245,184,65,.12);color:var(--text)}.lpacts .btn.ghost{background:transparent}.lpacts .btn:disabled{opacity:.5}.lpacts .btn{border-radius:14px;min-width:0;overflow:hidden}.lpacts .btn b{flex:none}.lpacts .btn i{min-width:0;overflow:hidden;text-overflow:ellipsis}#lpm .rng{max-width:none}@media (max-width:600px){.lpact2 .btn{flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:60px}}#lpm.old .v,#lpm.old .tk{opacity:.7}</style>"#;
+/// The owner's own name for the position; shown once the server says names can be kept.
+const NAME: &str = r#"<form class="lpnm" hidden><input name="label" maxlength="24" autocomplete="off" placeholder="Name this position" aria-label="Your name for this position"><button type="submit" class="btn">Save</button></form>"#;
+
+const STYLE: &str = r#"<style>.lpnm{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:14px}.lpnm[hidden]{display:none}.lpnm input{min-width:0;height:44px;box-sizing:border-box}.lpnm .btn{height:44px}.seg2{display:inline-flex;gap:2px;padding:3px;border-radius:999px;background:var(--fill)}.seg2 button{height:36px!important;min-width:68px;padding:0 14px!important;border:0!important;border-radius:999px!important;background:none!important;color:var(--mute);font:inherit;font-size:var(--t-sub);font-weight:600;cursor:pointer}.seg2 button.on{background:var(--seg)!important;color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.25)}.lpdone{display:grid;gap:4px;justify-items:center;padding:48px 16px;text-align:center}.lpdone b{font-size:var(--t-title3)}.lpdone span{color:var(--mute)}.lpacts .pf-tray{margin:14px 0 0}.lxr{display:flex;align-items:center;gap:12px;min-height:56px;padding:8px 16px;box-sizing:border-box;border-bottom:1px solid var(--line);color:var(--text)}.lxr:last-child{border-bottom:0}.lxr>span,.lxr>b{flex:1;min-width:0}.lxr b{font-weight:400;font-size:var(--t-body)}.lxr small{display:block;color:var(--mute);font-size:var(--t-foot);margin-top:1px}.lxr i{font-style:normal;color:var(--mute);font-size:var(--t-sub)}.lxr svg{color:var(--mute);flex:none}a.lxr:hover{background:var(--card2)}.lxr .btn{flex:none;height:34px;min-height:34px;padding:0 16px;font-size:var(--t-sub)}.lxh{padding:14px 16px 0;font-weight:600;font-size:var(--t-body)}.lxp{padding:12px 16px}.lxp .btn{width:100%;height:var(--ctl-l);min-height:var(--ctl-l);font-size:var(--t-body)}.lxp+.lxr{border-top:1px solid var(--line)}.lxn{margin:10px 0 0;text-align:center;color:var(--mute);font-size:var(--t-foot)}.seg2.wide{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}.seg2.wide button{min-width:0;padding:0!important}#lprm{background:var(--text);color:var(--bg);border:0;font-weight:600}.lpwarn{font-size:var(--t-foot);margin-top:14px;padding:10px 12px;border-radius:var(--r-in);background:var(--amber-soft);color:var(--text)}.lpacts .btn:disabled{opacity:.5}#lpm.old .v,#lpm.old .tk{opacity:.7}</style>"#;
 
 /// `/lp/view`: the position card with its buttons, as a fragment, read live.
 pub async fn view(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
@@ -107,7 +131,7 @@ pub async fn view(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
         Err(e) => Err(e),
     };
     match r {
-        Ok(p) => super::swap_page::fragment(format!(r#"<div class="rows">{}</div>{}"#, super::portfolio_page::lp_card(&p, false), actions(&p))),
+        Ok(p) => super::swap_page::fragment(format!(r#"<div class="rows">{}</div>{}{NAME}"#, super::portfolio_page::lp_card(&p, false), actions(&p))),
         Err(e) => super::swap_page::fragment(format!(r#"<div data-err>{}</div><a class="btn" href="/portfolio">Portfolio</a>"#, note(&e, true))),
     }
 }
@@ -137,9 +161,15 @@ const JS: &str = r##"(function(){var r=document.getElementById('lpm');if(!r||r.d
 var $=function(i){return document.getElementById(i)},busy=false,U=r.dataset.u,K='btb-lp:'+document.cookie.replace(/.*btb_wallet=(\w+).*/,'$1')+':'+U,pre={};
 function say(t,c){var m=$('lpm-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 var as='native';try{as=localStorage.getItem('btb-as')==='wrapped'?'wrapped':'native'}catch(e){}
-function seg(){var l=r.querySelectorAll('[data-as]');for(var i=0;i<l.length;i++){var o=l[i].dataset.as===as;l[i].classList.toggle('on',o);l[i].setAttribute('aria-pressed',o)}}
+function seg(){var l=r.querySelectorAll('[data-as]');for(var i=0;i<l.length;i++){var o=l[i].dataset.as===as;l[i].classList.toggle('on',o);l[i].setAttribute('aria-pressed',o)}pick()}
+/* The share picked for removing: it names the one button and what it sends. */
+var rm=1;function pick(){var m=$('lprm');if(!m||busy)return;var l=r.querySelectorAll('[data-rq]');for(var i=0;i<l.length;i++){var o=i===rm;l[i].classList.toggle('on',o);l[i].setAttribute('aria-pressed',o);if(o){m.dataset.q=l[i].dataset.rq;m.textContent=l[i].dataset.l}}}
+r.addEventListener('click',function(e){var b=e.target.closest('[data-rq]');if(!b||busy)return;rm=[].indexOf.call(r.querySelectorAll('[data-rq]'),b);pick()});
 r.addEventListener('click',function(e){var b=e.target.closest('[data-as]');if(!b||busy)return;as=b.dataset.as;try{localStorage.setItem('btb-as',as)}catch(_){}seg()});
-function put(h){if(r._h!==h){r._h=h;r.innerHTML=h;seg()}}
+function put(h){if(r._h!==h){r._h=h;r.innerHTML=h;seg()}names()}
+function names(fresh){return window.btbNames(r,fresh).then(function(s){var f=r.querySelector('.lpnm'),n=r.querySelector('.nm');if(!f||!n)return;f.hidden=!(s===200||s===401);if(document.activeElement!==f.label)f.label.value=n.dataset.v||''})}
+r.addEventListener('submit',async function(e){e.preventDefault();if(busy)return;busy=true;var f=e.target,b=f.querySelector('button'),k=r.querySelector('[data-nm]').dataset.nm.split(':'),save=function(){return fetch('/api/v1/positions/labels',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({chainId:+k[0],tokenId:k[1],positionManager:k[2],label:f.label.value.trim()})})};
+ b.disabled=true;say('');try{var x=await save();if(x.status===401){await window.btbSignIn(say);x=await save()}if(!x.ok)throw new Error('Could not save the name. Try again.');f.label.blur();await names(true);say('Saved.','ok')}catch(err){say(err&&err.code===4001?'Cancelled in your wallet.':((err&&err.message)||'Stopped'),'err')}finally{busy=false;b.disabled=false}});
 function fill(){return fetch('/lp/view?'+U,{credentials:'same-origin',cache:'no-store'}).then(function(x){if(!x.ok)throw 0;return x.text()}).then(function(h){if(busy)return;r.classList.remove('old');pre={};put(h);try{if(h.indexOf('data-err')<0)sessionStorage.setItem(K,h);else sessionStorage.removeItem(K)}catch(e){}}).catch(function(){if(!r._h)r.innerHTML='<div class="pad muted">Could not load this position. Check your connection and reload.</div>'})}
 try{var c=sessionStorage.getItem(K);if(c){put(c);r.classList.add('old')}}catch(e){}
 fill();
@@ -167,7 +197,7 @@ mod tests {
         let base = json!({ "tokenId": "42", "chainId": 8453, "chain": "Base", "positionManager": "0xab", "pool": "0xcd", "heldBy": "wallet", "valueUsd": 200.0, "uncollectedFeesUsd": 1.5, "staked": null });
         let with = |x: Value| { let mut b = base.clone(); b.as_object_mut().unwrap().extend(x.as_object().unwrap().clone()); actions(&b) };
         let h = with(json!({ "actions": ["collect", "stake", "remove", "close"], "stakeable": { "reward": "AERO" } }));
-        for want in ["Collect fees", "$1.50", "Earn AERO", "$50.00", "action=remove&amp;pct=75", "action=close", "/pools/base/0xcd/add"] {
+        for want in ["Collect fees", "Remove all $200.00", "$1.50", "Earn AERO", "$50.00", "action=remove&amp;pct=75", "action=close", "/pools/base/0xcd/add"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert!(!h.contains("Unstake") && !h.contains("auto management") && !h.contains("data-as"));
@@ -175,6 +205,11 @@ mod tests {
         assert!(h.contains(">ETH</button>") && h.contains(">WETH</button>"));
         let h = with(json!({ "heldBy": "BTB smart wallet", "actions": ["claim", "unstake", "remove", "close", "withdraw"], "staked": { "reward": "AERO", "earned": 2.5, "earlyExit": { "minutesLeft": 30, "rewardCutPct": 100.0 } } }));
         assert!(h.contains("Claim AERO") && h.contains("Unstake") && h.contains("30 minutes") && h.contains("Take out of auto management") && !h.contains("Collect fees"));
+        // A DEX it works with, and one that is looked after already.
+        let h = with(json!({ "actions": ["remove", "close"], "positionManager": crate::autolp::plan::AERO_PM }));
+        assert!(h.contains("/portfolio/auto/start?chain=base&id=42"));
+        let h = with(json!({ "actions": ["remove", "close"], "autoManaged": { "active": true } }));
+        assert!(h.contains("<i>On</i>"));
         let h = with(json!({ "actions": ["close"] }));
         assert!(h.contains("Close position") && !h.contains("Remove liquidity"));
     }

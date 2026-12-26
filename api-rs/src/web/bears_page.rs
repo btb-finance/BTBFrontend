@@ -6,13 +6,16 @@ use std::sync::OnceLock;
 
 const STYLE: &str = r#"<style>
 
-.bg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:68px}.bc{position:relative;background:var(--card);border:1px solid var(--line);border-radius:28px;padding:clamp(22px,3vw,36px);display:flex;flex-direction:column}.bc h2{font-size:var(--t-title2);letter-spacing:-.02em;font-weight:600;margin:0}.bc>p{margin:6px 0 0;color:var(--soft);line-height:1.5}
-.crew{position:absolute;left:clamp(18px,3vw,32px);right:18px;bottom:100%;height:72px;display:flex;align-items:flex-end;overflow:hidden;margin-bottom:-1px}.crew .cub{--w:64px;flex:none;margin-right:-4px;margin-bottom:-4px;animation:pop .4s cubic-bezier(.34,1.56,.64,1) backwards;cursor:pointer}.crew small{color:var(--mute);margin:0 0 10px 12px;font-size:var(--t-sub)}.crew .off{opacity:.45}
-.stp{display:flex;align-items:center;gap:14px;margin:24px 0 0}.stp button{width:48px;height:48px;border-radius:50%;border:1px solid var(--line2);background:var(--card);color:var(--text);font-size:24px;line-height:1;cursor:pointer}.stp button:active{transform:scale(.94)}#bcount{font:inherit;font-size:52px!important;letter-spacing:-.03em;font-weight:600;width:2.2em;height:64px!important;padding:0!important;text-align:center;font-variant-numeric:tabular-nums;color:var(--text);background:transparent!important;border:0!important;border-bottom:2px solid var(--line2)!important;border-radius:0!important;box-shadow:none!important}#bcount:focus{outline:0;border-bottom-color:var(--blue)!important}@media (max-width:420px){.stp{gap:8px}#bcount{font-size:40px!important}}.stp span{margin-left:auto;text-align:right;color:var(--mute);font-size:var(--t-sub)}.stp span em{display:block;font-style:normal;font-weight:600;font-size:var(--t-title3);color:var(--text)}
-.bc .btn{height:50px;font-size:var(--t-head)}.bc>.btn{margin-top:24px;width:100%}.bl{display:flex;align-items:center;gap:10px;padding:14px 0;border-top:1px solid var(--line);flex-wrap:wrap}.bl:first-of-type{margin-top:16px}.bl div{flex:1;min-width:110px}.bl div b{display:block;font-size:var(--t-title3);font-weight:600;font-variant-numeric:tabular-nums}.bl div span{color:var(--mute);font-size:var(--t-sub)}.bl .btn{height:44px;padding:0 18px}
-.bst{list-style:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:20px 0 0;padding:0}.bst li{border-top:4px solid var(--line2);border-radius:2px;padding-top:8px;font-size:var(--t-sub);color:var(--mute)}.bst li.ok{border-color:var(--green)}.bst li[aria-current]{border-color:var(--blue);color:var(--text);font-weight:600}.bst small{display:block;font-weight:400;font-size:var(--t-foot);color:var(--mute)}.brs{margin:0 0 14px;color:var(--soft);font-size:var(--t-sub);line-height:1.5}.brs b{color:var(--text);font-weight:600}
-.bc>.bw1{margin:auto 0 0;padding-top:16px;border-top:1px solid var(--line);font-size:var(--t-sub)}.bw1 b{font-weight:600;color:var(--text)}.bc>.bj{margin:18px 0 0;min-height:1.5em;font-size:var(--t-sub)}.bj b{color:var(--text);font-weight:600}.bj+.btn{margin-top:14px!important}.bf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin:32px 0 0;text-align:center}.bf b{display:block;font-size:var(--t-title);letter-spacing:-.03em;font-weight:600;font-variant-numeric:tabular-nums}.bf span{color:var(--soft);line-height:1.45;display:block;margin:4px auto 0;max-width:240px}.bn{color:var(--mute);font-size:var(--t-sub);line-height:1.6;max-width:680px;margin:16px 0 0}.ql .un{display:contents}
-@media (max-width:760px){.bg{grid-template-columns:minmax(0,1fr);gap:96px}.bf{gap:8px;margin-top:24px}.bl .btn{flex:1}.bl div{min-width:100%}}
+.bg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;margin-top:84px}.bc{position:relative;display:flex;flex-direction:column;padding:26px;border-radius:var(--r);background:var(--card)}.bc h2{margin:0;font-size:var(--t-title2);font-weight:600;letter-spacing:-.02em}.bc>p{margin:6px 0 0;color:var(--soft);line-height:1.5}
+.crew{position:absolute;left:22px;right:18px;bottom:100%;height:72px;display:flex;align-items:flex-end;overflow:hidden;margin-bottom:-1px}.crew .cub{--w:clamp(48px,13.6vw,64px);flex:none;margin-right:-4px;margin-bottom:-4px;cursor:pointer}.crew small{color:var(--mute);margin:0 0 10px 12px;font-size:var(--t-sub);white-space:nowrap}.crew .off{opacity:.45}
+/* The number on the left, one capsule with minus and plus on the right. */
+.stp{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:14px 0 6px}.stp label{display:flex;align-items:baseline;gap:8px;min-width:0;color:var(--mute);font-size:var(--t-title3);font-weight:600}#bcount{field-sizing:content;width:.62em;min-width:.62em!important;max-width:2.4em;height:62px!important;padding:0!important;font:inherit;font-size:56px!important;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums;color:var(--text);background:none!important;border:0!important;border-radius:0!important;box-shadow:none!important;outline:0}
+.stpc{display:flex;flex:none;border-radius:999px;background:var(--fill);overflow:hidden}.stpc button{position:relative;width:54px;height:44px;padding:0;border:0;border-radius:0;background:none;color:var(--text);display:grid;place-items:center;cursor:pointer}.stpc button:active{background:var(--fill2)}.stpc button+button::before{content:"";position:absolute;left:0;top:11px;bottom:11px;border-left:1px solid var(--sep)}.stpc svg{width:20px;height:20px}.stpc button:disabled{opacity:.35}
+.bln{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:50px;border-top:.5px solid var(--sep);font-size:var(--t-body)}.bln b{font-weight:600;font-variant-numeric:tabular-nums}.bln small{margin-left:6px;color:var(--mute);font-size:var(--t-foot);font-weight:400}.bln:has(>:empty){display:none}
+.bc .btn{height:var(--ctl-l);font-size:var(--t-head)}.bc>.btn{margin-top:18px;width:100%}.bl{display:flex;align-items:center;gap:8px;min-height:64px;padding:10px 0;box-sizing:border-box;border-top:.5px solid var(--sep);flex-wrap:wrap}h2+#bmine{margin-top:14px}#bmine>.bl:first-child{border-top:0}.bl div{flex:1;min-width:120px}.bl div b{display:block;font-size:var(--t-title3);font-weight:600;font-variant-numeric:tabular-nums}.bl div span{color:var(--mute);font-size:var(--t-foot)}.bl .btn{height:var(--ctl);padding:0 18px;font-size:var(--t-sub)}
+.bst{list-style:none;margin:12px 0 0;padding:0}.bst li{display:flex;align-items:center;gap:12px;min-height:50px;border-top:.5px solid var(--sep);font-size:var(--t-body);color:var(--mute)}.bst li:first-child{border-top:0}.bst li::before{content:"";flex:none;width:22px;height:22px;box-sizing:border-box;border:1.5px solid var(--line2);border-radius:50%}.bst li.ok{color:var(--text)}.bst li.ok::before{border:0;background:var(--green) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 22' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6.5 11.4 3 3 6-6.6'/%3E%3C/svg%3E") center/100%}.bst li[aria-current]{color:var(--text);font-weight:600}.bst li[aria-current]::before{border-color:var(--blue)}.bst small{margin-left:auto;font-weight:400;font-size:var(--t-foot);color:var(--mute)}.brs{margin:12px 0 0;color:var(--mute);font-size:var(--t-foot);line-height:1.5}.brs b{color:var(--text);font-weight:600}
+.bc>.bw1{margin:auto 0 0;padding-top:14px;color:var(--mute);font-size:var(--t-foot)}.bc>.bj{margin:6px 0 0;color:var(--mute);font-size:var(--t-foot)}.bf{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:20px 0 0;padding:20px 0;border-radius:var(--r);background:var(--card);text-align:center}.bf div+div{border-left:.5px solid var(--sep)}.bf b{display:block;font-size:var(--t-title2);letter-spacing:-.02em;font-weight:600;font-variant-numeric:tabular-nums}.bf span{display:block;margin-top:2px;color:var(--mute);font-size:var(--t-foot)}.bn{color:var(--mute);font-size:var(--t-sub);line-height:1.6;max-width:680px;margin:16px 0 0}.ql .un{display:contents}
+@media (max-width:760px){.bg{grid-template-columns:minmax(0,1fr);gap:92px}.bc{padding:20px 18px}.bl:has(.btn+.btn) div{min-width:100%}.bl .btn+.btn,.bl .btn:has(+.btn){flex:1}}
 @media (prefers-reduced-motion:reduce){.crew .cub{animation:none}}
 </style>"#;
 
@@ -39,7 +42,8 @@ fn group(n: u64) -> String {
 }
 
 fn crew(n: u64, note: &str) -> String {
-    let show = n.min(6);
+    // Six stand side by side on a phone; with "and more" beside them, five.
+    let show = if n > 6 { 5 } else { n };
     let cubs: String = (0..show).map(|i| format!(r#"<b class="cub" style="--n:{};animation-delay:{}ms"></b>"#, (i * 3 + 1) % 8, i * 60)).collect();
     let more = if n > show { format!("and {} more", group(n - show)) } else { note.to_string() };
     format!(r#"{cubs}{}"#, if more.is_empty() { String::new() } else { format!("<small>{}</small>", esc(&more)) })
@@ -68,10 +72,10 @@ fn earn(e: &Value) -> Option<String> {
     ))
 }
 
-/// What the chosen number of bears earns a day at this week's real rate per bear. The rate stays the same for any number.
+/// What the chosen number of bears earns a day once staked, at this week's real rate per bear. The rate stays the same for any number.
 fn daily(e: &Value, count: u64) -> Option<String> {
     let usd = e["last7dPerDay"]["usdPerBear"].as_f64()? * count as f64;
-    Some(format!("{} about <b>{}</b> a day at this week's pace.", if count == 1 { "Staked, it earns" } else { "Staked, they earn" }, cents(usd)))
+    Some(format!("<b>about {} a day</b>", cents(usd)))
 }
 
 /// The way to a staked bear, with what is really done already. Gone once a bear is staked.
@@ -98,12 +102,12 @@ fn mine(st: &Value) -> String {
     let row = |value: String, name: &str, buttons: String| format!(r#"<div class="bl"><div><b>{value}</b><span>{name}</span></div>{buttons}</div>"#);
     let claimable = some(&st["claimableBtbb"]);
     let mut out = path(true, held, staked);
-    out.push_str(&row(group(held), "resting in your wallet", pair("bear_stake", held, "Stake", true)));
+    if held > 0 { out.push_str(&row(group(held), "resting in your wallet", pair("bear_stake", held, "Stake", true))); }
     if let Some(usd) = st["earnings"]["last7dPerDay"]["usdPerBear"].as_f64().filter(|x| held > 0 && *x > 0.0) {
         out.push_str(&format!(r#"<p class="brs">Resting bears earn nothing. Staked: about <b>{}</b> a day.</p>"#, cents(usd * held as f64)));
     }
-    out.push_str(&row(group(staked), "staked, earning", pair("bear_unstake", staked, "Unstake", false)));
-    out.push_str(&row(format!("{} BTBB", whole(&st["claimableBtbb"])), "ready to claim", if claimable { btn("bear_claim", 0, "Claim", held == 0) } else { String::new() }));
+    if staked > 0 { out.push_str(&row(group(staked), "staked, earning", pair("bear_unstake", staked, "Unstake", false))); }
+    if staked > 0 || claimable { out.push_str(&row(format!("{} BTBB", whole(&st["claimableBtbb"])), "ready to claim", if claimable { btn("bear_claim", 0, "Claim", held == 0) } else { String::new() })); }
     if some(&st["btbbInWallet"]) {
         out.push_str(&row(format!("{} BTBB", whole(&st["btbbInWallet"])), "in your wallet, worth 1 BTB each", btn("btbb_unwrap", 0, "Change to BTB", false)));
     }
@@ -124,9 +128,9 @@ pub async fn page(h: HeaderMap) -> Response {
     };
     let body = format!(
         r#"{STYLE}<style>{}</style><div id="bears"><h1 class="sr">Bears</h1>
-<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><div class="stp"><button type="button" data-d="-1" aria-label="One less">&minus;</button><input id="bcount" inputmode="numeric" autocomplete="off" maxlength="3" value="1" aria-label="How many bears, up to 200"><button type="button" data-d="1" aria-label="One more">+</button><span><em id="bcost">...</em>plus the network fee</span></div><p class="bj" id="bnote" hidden>Over 100 bears takes two confirmations in your wallet.</p><p class="bj" id="bdaily"></p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><p class="brs" style="margin:12px 0 0">You pay with ETH on Ethereum. <a href="/swap?chain=ethereum&amp;to=ETH" style="color:var(--blue)">Get ETH</a></p><div class="swmsg" data-msg role="status"></div></div>
+<section class="bg"><div class="bc"><div class="crew" id="bnew" aria-hidden="true">{}</div><h2>Mint</h2><div class="stp"><label><input id="bcount" inputmode="numeric" autocomplete="off" maxlength="3" value="1" aria-label="How many bears, up to 200"><span id="bword">bear</span></label><div class="stpc"><button type="button" data-d="-1" id="bless" aria-label="One less" disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 10h11"/></svg></button><button type="button" data-d="1" aria-label="One more"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4.5 10h11M10 4.5v11"/></svg></button></div></div><div class="bln"><span>Price</span><b><span id="bcost">...</span><small>and the network fee</small></b></div><div class="bln"><span>Staked, it earns</span><span id="bdaily"></span></div><p class="bj" id="bnote" hidden>Over 100 bears takes two confirmations in your wallet.</p><button type="button" class="btn go" id="bmint" data-a="bear_mint" data-n="1">Mint 1 bear</button><p class="brs" style="text-align:center">You pay with ETH on Ethereum. <a href="/swap?chain=ethereum&amp;to=ETH" style="color:var(--blue)">Get ETH</a></p><div class="swmsg" data-msg role="status"></div></div>
 <div class="bc"><div class="crew" id="bcrew" aria-hidden="true">{}</div><h2>Your bears</h2>{yours}<p class="bw1">Unstaking can give you a different bear. Keep a favorite in your wallet.</p><div class="swmsg" data-msg role="status"></div></div></section>
-<section class="bf"><div><b id="bapr">...</b><span>APR, last 24 hours</span></div><div><b id="bstaked">...</b><span>bears staked</span></div><div><b id="bleft">...</b><span>bears left</span></div></section>
+<section class="bf"><div><b id="bapr">...</b><span>APR, 24 hours</span></div><div><b id="bstaked">...</b><span>bears staked</span></div><div><b id="bleft">...</b><span>bears left</span></div></section>
 <details class="more"><summary>Show more</summary><div class="ql"><div id="bearn" class="un"></div><div><span><b>Paid to staked bears</b><small>Since the start</small></span><span class="r"><b id="bpaid">...</b><small>BTBB</small></span></div></div><p class="bn">Each BTBB transfer pays 1% to staked bears. APR compares what a bear earned with the mint price today, at the BTB price of now. It changes every day, and more staked bears means less for each. Nothing is promised. No lock: unstake any time. 1 BTBB is 1 BTB.</p></details></div>"#,
         home_page::CUB,
         crew(1, ""),
@@ -195,7 +199,7 @@ var put=function(i,h){var e=$(i);if(e&&h!=null&&e._h!==h){e._h=h;e.innerHTML=h}}
 function load(){var my=++seq;return fetch('/nft/data?n='+n,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.json().then(function(j){if(!x.ok)throw new Error(j.error);return j})}).then(function(d){if(my!==seq||busy)return;put('bcost',d.cost);put('bpaid',d.paid);put('bdaily',d.daily||'');put('bapr',d.apr);if(d.earn)put('bearn',d.earn);else if(tries++<15)setTimeout(load,6000);else if(!$('bapr')._h)$('bapr').textContent='Not known';put('bstaked',d.staked);put('bleft',d.left);put('bmine',d.mine);put('bcrew',d.crew);put('bnew',d['new'])}).catch(function(e){if(my!==seq)return;put('bcost','Try again');['bapr','bpaid','bstaked','bleft'].forEach(function(i){if(!$(i)._h)$(i).textContent='Not known'});if($('bmine')&&!$('bmine')._h)$('bmine').innerHTML='<p>'+(e&&e.message?String(e.message).replace(/[<&]/g,''):'Could not read your bears.')+'</p>'})}
 load();
 /* A number typed or stepped: 1 to 200. While the box is empty nothing can be minted. */
-function set(v,typed){n=Math.min(200,Math.max(0,v||0));if(!typed)n=Math.max(1,n);if(!typed||v>200)$('bcount').value=n||'';var m=$('bmint');m.dataset.n=n;m.disabled=!n;m.textContent=n?'Mint '+n+(n===1?' bear':' bears'):'Enter a number';$('bnote').hidden=n<=100;clearTimeout(wait);if(n){put('bcost','...');wait=setTimeout(load,220)}}
+function set(v,typed){n=Math.min(200,Math.max(0,v||0));if(!typed)n=Math.max(1,n);if(!typed||v>200)$('bcount').value=n||'';var m=$('bmint');m.dataset.n=n;m.disabled=!n;m.textContent=n?'Mint '+n+(n===1?' bear':' bears'):'Enter a number';$('bnote').hidden=n<=100;$('bword').textContent=n===1?'bear':'bears';$('bless').disabled=n<2;clearTimeout(wait);if(n){put('bcost','...');wait=setTimeout(load,220)}}
 $('bcount').addEventListener('input',function(){if(busy)return;var v=this.value.replace(/\D/g,'');if(v!==this.value)this.value=v;set(parseInt(v,10),true)});
 $('bcount').addEventListener('focus',function(){this.select()});$('bcount').addEventListener('blur',function(){if(!busy&&!n)set(1)});
 r.addEventListener('click',async function(e){var c=e.target.closest('.cub');if(c){c.classList.remove('hop');void c.offsetWidth;c.classList.add('hop');return}
@@ -203,7 +207,7 @@ r.addEventListener('click',async function(e){var c=e.target.closest('.cub');if(c
  var b=e.target.closest('button[data-a]');if(!b||busy)return;
  if(!/(?:^|; )btb_wallet=0x/.test(document.cookie)){$('walletbtn').click();return}
  busy=true;var orig=b.innerHTML,done=false,msg=b.closest('.bc').querySelector('[data-msg]');
- var say=function(t,k){msg.textContent=t||'';msg.className='swmsg'+(k?' '+k:'')},lock=function(d){r.querySelectorAll('button,#bcount').forEach(function(x){x.disabled=d})},go=function(t){b.textContent=t;lock(true)};
+ var say=function(t,k){msg.textContent=t||'';msg.className='swmsg'+(k?' '+k:'')},lock=function(d){r.querySelectorAll('button,#bcount').forEach(function(x){x.disabled=d||x.id==='bless'&&n<2})},go=function(t){b.textContent=t;lock(true)};
  try{say('');go('Preparing...');var x=await fetch('/nft/build?action='+b.dataset.a+'&n='+b.dataset.n,{credentials:'same-origin',cache:'no-store'}),P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
   if(P.fallback){location.href=P.fallback;return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
@@ -230,11 +234,11 @@ mod tests {
         let rest = mine(&json!({ "bearsInWallet": 2, "bearsStaked": 0, "earnings": { "last7dPerDay": { "usdPerBear": 0.04 } } }));
         assert!(rest.contains("Staked: about <b>$0.080</b> a day"), "{rest}");
         let week = json!({ "last7dPerDay": { "usdPerBear": 0.04 } });
-        assert_eq!(daily(&week, 1).unwrap(), "Staked, it earns about <b>$0.040</b> a day at this week's pace.");
-        assert_eq!(daily(&week, 5).unwrap(), "Staked, they earn about <b>$0.20</b> a day at this week's pace.");
+        assert_eq!(daily(&week, 1).unwrap(), "<b>about $0.040 a day</b>");
+        assert_eq!(daily(&week, 5).unwrap(), "<b>about $0.20 a day</b>");
         assert!(daily(&Value::Null, 1).is_none() && earn(&Value::Null).is_none());
         assert_eq!([cents(0.0053), cents(0.3), cents(0.0002), cents(12.0)], ["$0.005", "$0.30", "under $0.001", "$12.00"]);
         assert_eq!([have(0, 0), have(1, 0), have(1, 3)], [None, Some("1 resting".into()), Some("3 staked, 1 resting".into())]);
-        assert!(crew(9, "").contains("and 3 more") && group(99_989) == "99,989" && group(100) == "100");
+        assert!(crew(9, "").contains("and 4 more") && group(99_989) == "99,989" && group(100) == "100");
     }
 }

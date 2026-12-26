@@ -105,6 +105,20 @@ fn call_price(micro: u64) -> String {
     format!("${}{}", t, if t.rsplit('.').next().map_or(0, str::len) < 2 { "0" } else { "" })
 }
 
+/// "build_add_liquidity" to "Add liquidity": what a call does, for people.
+fn plain_name(t: &str) -> String {
+    let words: Vec<String> = t.strip_prefix("build_").filter(|x| *x != "tx").unwrap_or(if t == "build_tx" { "any_transaction" } else { t }).split('_').map(|w| match w {
+        "btb" | "lp" | "abi" | "eth" | "sol" | "rwa" | "apr" | "nft" | "usd" => w.to_uppercase(),
+        "tx" => "transaction".into(),
+        "sim" => "test".into(),
+        "aero" | "pendle" | "merkl" | "morpho" | "aave" | "solana" | "hyperliquid" => { let mut c = w.chars(); c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default() }
+        _ => w.to_string(),
+    }).collect();
+    let line = words.join(" ");
+    let mut c = line.chars();
+    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+}
+
 /// Every call grouped by what it costs, from the prices the server charges, so the page is never out of step with them.
 fn bands() -> std::collections::BTreeMap<u64, Vec<String>> {
     let mut out: std::collections::BTreeMap<u64, Vec<String>> = Default::default();
@@ -138,13 +152,15 @@ pub async fn pricing(h: HeaderMap) -> Response {
         50_000 => "A whole wallet, where to borrow",
         _ => "Other calls",
     };
-    let rows: String = bands.keys().map(|p| format!(r#"<div><span>{}</span><span class="r"><b>{}</b></span></div>"#, what(*p), call_price(*p))).collect();
-    let all: String = bands.iter().map(|(p, l)| format!(r#"<h2>{}</h2><p class="qt">{}</p>"#, call_price(*p), l.iter().map(|t| format!(r#"<a href="/docs#tool-{t}">{t}</a>"#)).collect::<Vec<_>>().join(" "))).collect();
+    // One row for each price; it opens to the calls that cost it, in plain words.
+    let rows: String = bands.iter().map(|(p, l)| {
+        let calls: String = l.iter().map(|t| format!(r#"<a href="/docs#tool-{t}"><span><b>{}</b><small>{}</small></span></a>"#, esc(&plain_name(t)), esc(crate::registry_tools::find_by_legacy(t).map_or("", |a| a.summary)))).collect();
+        format!(r#"<details><summary><span>{}<small>{}</small></span><b>{}</b></summary><div class="ql">{calls}</div></details>"#, what(*p), ui::count(l.len(), "call"), call_price(*p))
+    }).collect();
     let body = format!(
         r#"<h1 class="sr">API pricing</h1><section class="pr-grid">{}{}{}</section>
-<h2 class="qh" id="rates">One call, above the free limit</h2><div class="ql">{rows}</div>
-<h2 class="qh" id="start">Pay without an account</h2><p class="qp">Send the call. Above the free limit the answer is code 402 with the price. Sign that amount in USDC on Base, Polygon, Arbitrum or Solana, and send the call again. You need no gas. This is the x402 standard.</p>{}
-<details class="more"><summary>Show every call by price</summary>{all}<p class="qp">As JSON: <a href="/api/v1/pricing">/api/v1/pricing</a></p></details>"#,
+<h2 class="qh" id="rates">One call, above the free limit</h2><div class="folds">{rows}</div><p class="qp">The same list as JSON: <a href="/api/v1/pricing">/api/v1/pricing</a></p>
+<h2 class="qh" id="start">Pay without an account</h2><p class="qp">Send the call. Above the free limit the answer is code 402 with the price. Sign that amount in USDC on Base, Polygon, Arbitrum or Solana, and send the call again. You need no gas. This is the x402 standard.</p>{}"#,
         plan("Free", "$0", "", &[format!("{} calls a minute, no signup", limits["anonymousPerMinute"]), format!("{} a minute with a free key", limits["withFreeKeyPerMinute"]), "Every call, every chain".into()], r#"<a class="btn go" href="/account">Get a free key</a>"#.into()),
         plan("Pay as you go", &call_price(low), &format!("to {} a call", call_price(high)), &["No limit per minute".into(), "Pay in USDC, no monthly fee".into(), "A failed call costs nothing".into()], r#"<a class="btn" href="/account">Top up</a>"#.into()),
         plan("Enterprise", "Custom", "", &["Wallets refreshed every 5 minutes".into(), "Messages to your server when a balance, loan or range changes".into(), "Your own server and limits".into()], contact_link("Contact us").replace("btn go", "btn")),
@@ -160,6 +176,7 @@ mod tests {
     #[test]
     fn prices_come_from_the_server() {
         assert_eq!([0, 2_000, 10_000, 50_000, 100_000].map(call_price), ["Free", "$0.002", "$0.01", "$0.05", "$0.10"]);
+        assert_eq!(["build_add_liquidity", "build_tx", "lp_range_sim", "build_btb"].map(plain_name), ["Add liquidity", "Any transaction", "LP range test", "BTB"]);
         let b = bands();
         assert!(b[&0].iter().any(|t| t == "build_swap") && b[&2_000].contains(&"price".to_string()) && b[&50_000].contains(&"wallet_overview".to_string()));
     }

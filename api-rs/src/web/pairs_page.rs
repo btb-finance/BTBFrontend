@@ -5,10 +5,10 @@ use super::*;
 
 const STYLE: &str = r#"<style>
 .ptiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:16px 0}
-.ptile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-width:0}.ptile .k{color:var(--mute);font-size:var(--t-foot);text-transform:none;letter-spacing:0}.ptile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title3);font-weight:600;margin-top:4px}.ptile .s{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
-.ptable{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:var(--t-sub)}.ptable th,.ptable td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.ptable th{color:var(--mute);font-weight:400;font-size:var(--t-foot)}.ptable th:first-child,.ptable td:first-child{text-align:left}.ptable td.m{font-family:var(--mono)}.pwrap{overflow-x:auto}
+.ptile{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;min-width:0}.ptile .k{color:var(--mute);font-size:var(--t-foot);text-transform:none;letter-spacing:0}.ptile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title3);font-weight:600;margin-top:4px}.ptile .s{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
+.ptable{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);overflow:hidden;font-size:var(--t-sub)}.ptable th,.ptable td{padding:10px 12px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}.ptable th{color:var(--mute);font-weight:400;font-size:var(--t-foot)}.ptable th:first-child,.ptable td:first-child{text-align:left}.ptable td.m{font-family:var(--mono)}.pwrap{overflow-x:auto}
 @media (max-width:760px){.ptiles{grid-template-columns:repeat(2,minmax(0,1fr))}.ptable .opt{display:none}}
-@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:10px;animation:pfp 1.2s ease-in-out infinite}
+@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:var(--r-in);animation:pfp 1.2s ease-in-out infinite}
 </style>"#;
 
 fn n(v: &Value) -> f64 {

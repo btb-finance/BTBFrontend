@@ -294,6 +294,13 @@ pub async fn fetch(path: &str, ttl: u64) -> Option<Arc<Value>> {
     got
 }
 
+/// Drops the answers too old to be served again (called on a timer).
+pub fn drop_expired() {
+    if let Ok(mut c) = cache().lock() {
+        c.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(60));
+    }
+}
+
 /// Unwrap `{data: {...}}` when `data` is the whole body, else the value itself.
 pub fn body(v: &Arc<Value>) -> &Value {
     let d = v.at("data");

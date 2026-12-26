@@ -153,19 +153,19 @@ pub async fn docs(h: HeaderMap) -> Response {
     let mut open = false;
     for o in &all {
         if o.group != last {
-            if open { nav.push_str("</div>"); }
-            nav.push_str(&format!(r#"<div class="dgroup"><div class="dg">{}</div>"#, esc(o.group)));
+            if open { nav.push_str("</div></div>"); }
+            nav.push_str(&format!(r#"<div class="dgroup"><div class="dg">{}</div><div class="dl">"#, esc(o.group)));
             last = o.group;
             open = true;
         }
         nav.push_str(&format!(r##"<a href="#{}">{}</a>"##, o.id, esc(&o.title)));
     }
-    if open { nav.push_str("</div>"); }
+    if open { nav.push_str("</div></div>"); }
     let sections: String = all.iter().map(|o| format!(r#"<section class="dsec" id="{}"><h2>{}</h2>{}</section>"#, o.id, esc(&o.title), o.body)).collect();
     let body = format!(
         r##"{STYLE}<div class="docs" id="docs"><aside class="dtoc"><label for="dq" class="vh">Search the docs</label><input id="dq" class="dq" type="search" placeholder="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections">{nav}</nav></aside>
-<details class="dtoc-m"><summary>Sections</summary><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections mobile">{nav}</nav></details>
-<article class="dbody"><h1 class="sr">BTB Documentation</h1>{sections}<p id="dnone" class="muted" hidden>Nothing in the docs matches that.</p></article></div>"##
+<div class="dtoc-m"><input class="dq" type="search" placeholder="Search the docs" aria-label="Search the docs" autocomplete="off"><nav class="dnav" aria-label="Docs sections mobile">{nav}</nav><p class="muted dnone" hidden>Nothing in the docs matches that.</p></div>
+<article class="dbody"><h1 class="sr">BTB Documentation</h1><a class="dback" href="/docs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 5-7 7 7 7"/></svg>All topics</a>{sections}<p class="muted dnone" hidden>Nothing in the docs matches that.</p></article></div>"##
     );
     if let Ok(mut g) = BODY_CACHE.write() {
         if g.len() > 64 {
@@ -179,19 +179,25 @@ pub async fn docs(h: HeaderMap) -> Response {
 const STYLE: &str = r#"<style>
 .docs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:12px 0 24px}
 .dtoc{position:sticky;top:68px;max-height:calc(100vh - 84px);overflow:auto;padding-bottom:12px}
-.dtoc input,.dtoc-m input{width:100%;height:38px;border-radius:10px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
+.dtoc input,.dtoc-m input{width:100%;height:38px;border-radius:var(--r-in);background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
 .dgroup{margin-top:12px}.dg{font-size:var(--t-foot);font-weight:600;color:var(--mute);padding:0 10px 4px}
-.dnav a{display:block;padding:7px 10px;border-radius:8px;color:var(--soft);font-size:var(--t-sub);line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
-.dtoc-m{display:none;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0 12px;margin:0 0 12px}.dtoc-m summary{display:flex;justify-content:space-between;align-items:center;height:44px;cursor:pointer;list-style:none;font-weight:600}.dtoc-m summary::-webkit-details-marker{display:none}.dtoc-m[open] summary{border-bottom:1px solid var(--line);margin-bottom:8px}.dtoc-m .dnav{max-height:50vh;overflow:auto;padding-bottom:8px}
+.dnav a{display:block;padding:7px 10px;border-radius:var(--r-in);color:var(--soft);font-size:var(--t-sub);line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
+.dtoc-m,.dback{display:none}
 .dbody{min-width:0}
-.dsec{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid var(--line);scroll-margin-top:72px}.dsec[hidden]{display:none}
-.dsec h2{font-size:var(--t-title2);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:24px 0 4px}
-.dsec p,.dsec li{line-height:1.65;font-size:var(--t-head)}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
+.dsec{max-width:760px;padding:0 0 30px;margin:0 0 30px;border-bottom:.5px solid var(--sep);scroll-margin-top:72px}.dsec[hidden]{display:none}
+.dsec h2{font-size:var(--t-title);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:24px 0 4px}
+.dsec p,.dsec li{line-height:1.55;font-size:var(--t-body);color:var(--soft)}.dsec :is(p,li) b{color:var(--text);font-weight:600}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
 .dsec table{width:100%;margin:12px 0;table-layout:auto}.dsec td,.dsec th{vertical-align:top;white-space:normal;overflow-wrap:anywhere}.dsec td:first-child{white-space:nowrap}.dsec .scroll table{margin:0}
-.tq{width:100%;height:42px;border-radius:12px;background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin:8px 0 12px}
-.dnav{display:block}.fg[hidden]{display:none}.fg{border-top:1px solid var(--line);scroll-margin-top:72px}.fg>summary{min-height:44px;display:flex;align-items:center;font-weight:600;cursor:pointer}.fg>.fn{margin-left:16px}.dsec h3{scroll-margin-top:72px}.fn{border-top:1px solid var(--line);scroll-margin-top:72px}.fn[hidden]{display:none}.fn summary{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:baseline;padding:12px 0;cursor:pointer;list-style:none}.fn summary::-webkit-details-marker{display:none}.fn summary b{font-size:var(--t-sub);overflow-wrap:anywhere}
-.faq{border-bottom:1px solid var(--line);padding:0}.faq summary{padding:16px 0;cursor:pointer;font-weight:600;list-style:none}.faq summary::-webkit-details-marker{display:none}.faq p{margin:0 0 16px}
-@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0}.dtoc{display:none}.dtoc-m{display:block}.dsec h2{font-size:var(--t-title2)}.dsec td:first-child{white-space:normal}.dsec :is(th,td):first-child{overflow-wrap:break-word;min-width:5.5em}.dtoc-m .dnav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 12px}}
+.dtoc.dtoc input,.dtoc-m input,.tq{width:100%;height:var(--ctl);box-sizing:border-box;margin:0 0 10px;padding:0 16px;border:0;border-radius:999px;background:var(--fill);color:var(--text);font:inherit}.tq{margin:8px 0 14px}
+.dnav{display:block}:is(.fg,.fn)[hidden]{display:none}:is(.fg,.fn,.dsec h3){scroll-margin-top:72px}
+/* Calls and questions are rows of one card; a row opens under itself. */
+:is(.fg,.faq){background:var(--card);padding:0 18px;border:0}:is(.fg,.faq)+:is(.fg,.faq){box-shadow:inset 0 .5px 0 var(--sep)}:is(.fg,.faq):first-of-type{border-radius:var(--r) var(--r) 0 0}:is(.fg,.faq):last-of-type{border-radius:0 0 var(--r) var(--r)}.faq:first-of-type{margin-top:14px}
+:is(.fg,.faq,.fn)>summary{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0;box-sizing:border-box;list-style:none;cursor:pointer;font-weight:600;line-height:1.35}:is(.fg,.faq,.fn)>summary::-webkit-details-marker{display:none}:is(.fg,.faq,.fn)>summary::after{content:"";flex:none;margin-left:auto;width:8px;height:8px;border:solid var(--mute);border-width:2px 2px 0 0;transform:rotate(45deg);opacity:.7}:is(.fg,.faq,.fn)[open]>summary::after{transform:rotate(135deg)}.faq p{margin:0 0 16px!important}
+main .docs :is(.fg,.faq,.fn)>summary{display:flex!important;color:var(--text);padding-left:0}main .docs .fn>summary .muted{font-family:var(--font);font-weight:400}main .docs .fn{padding:0;border-bottom:0}main .docs .fn .scroll{margin:0 0 8px}main .docs .fn>p{font-size:var(--t-foot)}main .docs :is(.fg,.faq,.fn)>summary::before{content:none}.fn{border-top:.5px solid var(--sep)}.fn>summary{flex-wrap:nowrap;font-weight:400}.fn>summary b{flex:0 1 auto;font-size:var(--t-sub);overflow-wrap:anywhere}.fn>summary .muted{flex:1;min-width:0;font-size:var(--t-foot)}
+@media (max-width:1000px){.docs{grid-template-columns:minmax(0,1fr);gap:0;padding-top:4px}.dtoc{display:none}.dtoc-m{display:block}.dsec td:first-child{white-space:normal}.dsec :is(th,td):first-child{overflow-wrap:break-word;min-width:5.5em}
+.dtoc-m .dg{margin:0 0 7px;padding:0 18px;font-weight:400}.dtoc-m .dgroup{margin-top:22px}.dtoc-m .dl{border-radius:var(--r);background:var(--card);overflow:hidden}.dtoc-m .dnav a{display:flex;align-items:center;min-height:50px;padding:6px 18px;box-sizing:border-box;border-radius:0;background:none;color:var(--text);font-size:var(--t-body);font-weight:400}.dtoc-m .dnav a[hidden]{display:none}.dtoc-m .dnav a+a{box-shadow:inset 0 .5px 0 var(--sep)}.dtoc-m .dnav a::after{content:"";flex:none;margin-left:auto;width:8px;height:8px;border:solid var(--mute);border-width:2px 2px 0 0;transform:rotate(45deg);opacity:.7}
+.dsec{border:0;margin:0}.dback{display:inline-flex;align-items:center;gap:2px;height:44px;margin:0 0 6px -6px;color:var(--blue);font-size:var(--t-body)}.dback svg{width:22px;height:22px}.fn>summary{flex-wrap:wrap;gap:2px 12px;position:relative;padding-right:22px}.fn>summary .muted{flex:1 1 100%}.fn>summary::after{position:absolute;right:2px;top:22px}}
+@media (max-width:1000px) and (scripting:enabled){.docs:not(.one) .dbody,.docs.one .dtoc-m,.docs.one .dsec:not(.now){display:none}}
 </style>"#;
 
 const JS: &str = r##"(function(){var r=document.getElementById('docs');if(!r||r.dataset.init)return;r.dataset.init='1';
@@ -199,7 +205,7 @@ var qs=r.parentNode.querySelectorAll('.dq'),secs=[].slice.call(r.querySelectorAl
 function filter(v){v=v.toLowerCase().trim();var any=false;secs.forEach(function(s){var hit=!v||s.textContent.toLowerCase().indexOf(v)>=0;s.hidden=!hit;if(hit)any=true});
  r.parentNode.querySelectorAll('.dnav a').forEach(function(a){var s=document.getElementById(a.getAttribute('href').slice(1));a.hidden=!!(s&&s.hidden)});
  r.parentNode.querySelectorAll('.dgroup').forEach(function(g){var vis=[].some.call(g.querySelectorAll('a'),function(a){return !a.hidden});g.hidden=!vis});
- document.getElementById('dnone').hidden=any}
+ r.querySelectorAll('.dnone').forEach(function(d){d.hidden=any})}
 [].forEach.call(qs,function(q){q.addEventListener('input',function(){[].forEach.call(qs,function(o){if(o!==q)o.value=q.value});filter(q.value)})});
 var tq=document.getElementById('tq');if(tq)tq.addEventListener('input',function(){var v=tq.value.toLowerCase().trim();document.querySelectorAll('.fg').forEach(function(g){var n=0;g.querySelectorAll('details.fn').forEach(function(d){d.hidden=!!v&&d.textContent.toLowerCase().indexOf(v)<0;if(!d.hidden)n++});g.hidden=!n;g.open=!!v&&n>0})});
 // The current section is marked in the index as you read.
@@ -210,6 +216,9 @@ function openTool(){var h=location.hash.slice(1);if(h.indexOf('tool-')===0){var 
 addEventListener('hashchange',openTool);openTool();
 // Set up steps moved to the API page.
 if(/^#(connect|claude|chatgpt|claude-code|gemini|grok|vscode|any|rest)$/.test(location.hash))location.replace('/developers'+location.hash);
-// Picking a section from the phone index closes it.
-r.parentNode.querySelectorAll('.dtoc-m .dnav a').forEach(function(a){a.addEventListener('click',function(){var d=document.querySelector('.dtoc-m');if(d)d.open=false})});
+// A phone shows the list of topics, then one topic at a time.
+var small=matchMedia('(max-width:1000px)');
+function show(){var e=null;try{e=location.hash.length>1&&document.getElementById(location.hash.slice(1))}catch(_){}var s=e&&e.closest&&e.closest('.dsec');secs.forEach(function(x){x.classList.toggle('now',x===s)});r.classList.toggle('one',!!s);if(small.matches){if(!s||e===s)scrollTo(0,0);else e.scrollIntoView()}}
+addEventListener('hashchange',show);show();
+r.querySelector('.dback').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();history.pushState({},'','/docs');show()});
 })();"##;

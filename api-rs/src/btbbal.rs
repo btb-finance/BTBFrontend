@@ -133,6 +133,50 @@ pub async fn credit(db: &PgPool, reference: &str, address: &str, btb: f64, kind:
 
 // ---- top ups ----
 
+/// One transfer to the BTB Safe that pays for BTB.
+#[derive(Debug)]
+pub struct Payment {
+    pub to: String,
+    pub data: String,
+    pub value: u128,
+    pub symbol: &'static str,
+    pub amount: String,
+    pub usd: f64,
+    /// About what it credits; the price when it is mined counts.
+    pub btb: f64,
+}
+
+/// The transfer for `amount` of an accepted token (its symbol or address).
+pub fn payment(chain: i64, token: &str, amount: &str) -> Result<Payment, String> {
+    let eth = crate::prices::usd_of(&[(1, WETH.into())]).into_values().next().filter(|p| *p > 0.0);
+    payment_at(chain, token, amount, eth)
+}
+
+fn payment_at(chain: i64, token: &str, amount: &str, eth_usd: Option<f64>) -> Result<Payment, String> {
+    let c = ACCEPTED.iter().find(|c| c.0 == chain).ok_or("Payments are accepted on Base, Robinhood Chain and Ethereum.")?;
+    let (token, amount) = (token.trim(), amount.trim().replace(',', ""));
+    let coin = token.eq_ignore_ascii_case("ETH");
+    let t = c.2.iter().find(|t| t.0.eq_ignore_ascii_case(token) || t.1.eq_ignore_ascii_case(token));
+    let (symbol, decimals) = match t { Some(t) => (t.0, t.2), None if coin => ("ETH", 18), None => return Err(format!("On {} you can pay with {}.", c.1, std::iter::once("ETH").chain(c.2.iter().map(|t| t.0)).collect::<Vec<_>>().join(", "))) };
+    let raw = Some(&amount).filter(|a| crate::builders::is_decimal(a)).and_then(|a| crate::builders::parse_units(a, decimals as u32).ok()).filter(|r| *r > 0).ok_or("Enter an amount.")?;
+    let n = raw as f64 / 10f64.powi(decimals);
+    let usd = match symbol { "ETH" => n * eth_usd.ok_or("Could not price ETH right now. Try again in a minute.")?, "BTB" => n * BTB_USD, _ => n };
+    if usd < MIN_USD {
+        return Err(format!("Pay at least ${MIN_USD}."));
+    }
+    let btb = if symbol == "BTB" { n.floor() } else { (usd / BTB_USD).floor() };
+    let (to, data, value) = match t {
+        Some(t) => (t.1.to_string(), crate::launchpads::calldata("transfer(address,uint256)", &[crate::launchpads::T::Addr(SAFE.into()), crate::launchpads::T::U(raw)]), 0),
+        None => (SAFE.to_string(), "0x".to_string(), raw),
+    };
+    Ok(Payment { to, data, value, symbol, amount, usd, btb })
+}
+
+/// What can be paid where, for a form.
+pub fn accepted() -> Value {
+    json!({ "to": SAFE, "minUsd": MIN_USD, "btbUsd": BTB_USD, "chains": ACCEPTED.iter().map(|c| json!({ "chainId": c.0, "chain": c.1, "tokens": std::iter::once("ETH").chain(c.2.iter().map(|t| t.0)).collect::<Vec<_>>() })).collect::<Vec<_>>() })
+}
+
 fn hex_u(v: &Value) -> Option<u128> {
     let h = v.as_str()?.trim_start_matches("0x").trim_start_matches('0');
     if h.is_empty() { Some(0) } else { u128::from_str_radix(h, 16).ok() }
@@ -191,7 +235,7 @@ fn read_payment(chain: &Accepted, tx: &Value, receipt: &Value, eth_usd: Option<f
 
 /// Credits a payment to the BTB Safe to the wallet that sent it: once per transaction, within a day.
 pub async fn topup(http: &reqwest::Client, chain: i64, hash: &str) -> Result<Value, String> {
-    let db = live().ok_or("Top up on btb.finance (Portfolio) for now.")?;
+    let db = live().ok_or("The BTB balance is not reachable right now. Try again in a few minutes; the payment is not lost.")?;
     let c = ACCEPTED.iter().find(|c| c.0 == chain).ok_or("Payments are accepted on Base, Robinhood Chain and Ethereum.")?;
     let hash = hash.trim().to_lowercase();
     if !(hash.len() == 66 && hash.starts_with("0x") && hash[2..].bytes().all(|b| b.is_ascii_hexdigit())) {
@@ -314,6 +358,18 @@ pub(crate) mod tests {
 
     fn pad(a: &str) -> String {
         format!("0x{:0>64}", a.trim_start_matches("0x"))
+    }
+
+    #[test]
+    fn a_payment_goes_to_the_safe() {
+        let p = payment_at(8453, "usdc", "5", None).unwrap();
+        assert!(p.data.starts_with("0xa9059cbb") && p.data.contains(SAFE.trim_start_matches("0x").to_lowercase().as_str()) && p.data.ends_with("4c4b40"));
+        assert_eq!((p.value, p.symbol, p.btb), (0, "USDC", (5.0 / BTB_USD).floor()));
+        let p = payment_at(1, "ETH", "0.01", Some(3000.0)).unwrap();
+        assert_eq!((p.to.as_str(), p.data.as_str(), p.value), (SAFE, "0x", 10_000_000_000_000_000));
+        for (chain, token, amount) in [(8453, "USDC", "0.5"), (8453, "USDC", "abc"), (8453, "USDC", "-5"), (8453, "DAI", "5"), (10, "ETH", "1"), (8453, "ETH", "1")] {
+            assert!(payment_at(chain, token, amount, None).is_err(), "{chain} {token} {amount}");
+        }
     }
 
     #[test]

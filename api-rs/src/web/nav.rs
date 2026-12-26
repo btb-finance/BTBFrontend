@@ -33,6 +33,7 @@ pub const SUBS: &[Sub] = &[
     Sub("/simulate", "Simulator", "simulate", "pools", "simulate backtest range"),
     Sub("/swap/bridge", "Bridge", "bridge", "swap", "chain move transfer cross"),
     Sub("/sell", "Sell many tokens", "sell", "swap", "dust batch"),
+    Sub("/portfolio/auto", "Auto rebalance", "auto", "portfolio", "auto manage range move compound top up btb balance"),
     Sub("/earn/pendle", "Pendle fixed rates", "pendle", "earn", "pt fixed rate lock maturity"),
     Sub("/earn/staking", "Staking", "staking", "earn", "stake eth sol lst liquid"),
     Sub("/loop", "Loops", "loop", "earn", "leverage borrow short wsteth loop"),

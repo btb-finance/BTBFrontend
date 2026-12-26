@@ -13,7 +13,7 @@
 //!   waits three days shows on /health. A transaction and what it pays are stored together before it is sent. When only
 //!   a person can tell whether shares were paid, payouts stop (`hold`) until one has looked.
 //! - Until the Convex data is imported (`/api/v1/admin/rewards/import`) this module is off: check-in answers "soon"
-//!   and `btb_rewards` keeps reading Convex.
+//!   and `btb_rewards` shows the pot only.
 
 use alloy_primitives::{hex, keccak256, U256};
 use serde_json::{json, Value};
@@ -156,7 +156,12 @@ pub async fn award(wallet: &str, xp: f64, reason: &str, full_share: Option<&str>
     award_in(db, &wallet.to_lowercase(), xp, reason, full_share, false).await
 }
 
-fn award_in<'a>(db: &'a PgPool, wallet: &'a str, xp: f64, reason: &'a str, full_share: Option<&'a str>, from_referral: bool) -> futures::future::BoxFuture<'a, Result<(), String>> {
+async fn award_in(db: &PgPool, wallet: &str, xp: f64, reason: &str, full_share: Option<&str>, from_referral: bool) -> Result<(), String> {
+    award_on(&mut *db.acquire().await.map_err(|e| e.to_string())?, wallet, xp, reason, full_share, from_referral).await
+}
+
+/// The same on one connection, so it can be part of a bigger step.
+fn award_on<'a>(c: &'a mut sqlx::PgConnection, wallet: &'a str, xp: f64, reason: &'a str, full_share: Option<&'a str>, from_referral: bool) -> futures::future::BoxFuture<'a, Result<(), String>> {
     Box::pin(async move {
         if !(xp > 0.0) {
             return Ok(());
@@ -165,9 +170,9 @@ fn award_in<'a>(db: &'a PgPool, wallet: &'a str, xp: f64, reason: &'a str, full_
         let epoch = epoch_at(now) as i32;
         let e = |e: sqlx::Error| e.to_string();
         sqlx::query("INSERT INTO rw_users (wallet, joined_at, points) VALUES ($1, $2, $3) ON CONFLICT (wallet) DO UPDATE SET points = rw_users.points + EXCLUDED.points")
-            .bind(wallet).bind(now).bind(xp).execute(db).await.map_err(e)?;
+            .bind(wallet).bind(now).bind(xp).execute(&mut *c).await.map_err(e)?;
         if from_referral {
-            sqlx::query("UPDATE rw_users SET referral_xp = referral_xp + $2 WHERE wallet = $1").bind(wallet).bind(xp).execute(db).await.map_err(e)?;
+            sqlx::query("UPDATE rw_users SET referral_xp = referral_xp + $2 WHERE wallet = $1").bind(wallet).bind(xp).execute(&mut *c).await.map_err(e)?;
         }
         let full = if from_referral { None } else { full_share };
         sqlx::query(
@@ -175,12 +180,12 @@ fn award_in<'a>(db: &'a PgPool, wallet: &'a str, xp: f64, reason: &'a str, full_
              ON CONFLICT (epoch, wallet) DO UPDATE SET points = rw_points.points + EXCLUDED.points,
                full_share = coalesce(rw_points.full_share, EXCLUDED.full_share), updated_at = EXCLUDED.updated_at",
         )
-        .bind(epoch).bind(wallet).bind(xp).bind(full).bind(now).execute(db).await.map_err(e)?;
-        sqlx::query("INSERT INTO rw_log (wallet, at, xp, reason) VALUES ($1, $2, $3, $4)").bind(wallet).bind(now).bind(xp).bind(reason).execute(db).await.map_err(e)?;
+        .bind(epoch).bind(wallet).bind(xp).bind(full).bind(now).execute(&mut *c).await.map_err(e)?;
+        sqlx::query("INSERT INTO rw_log (wallet, at, xp, reason) VALUES ($1, $2, $3, $4)").bind(wallet).bind(now).bind(xp).bind(reason).execute(&mut *c).await.map_err(e)?;
         if !from_referral {
-            let inviter: Option<String> = sqlx::query_scalar("SELECT referred_by FROM rw_users WHERE wallet = $1").bind(wallet).fetch_optional(db).await.map_err(e)?.flatten();
+            let inviter: Option<String> = sqlx::query_scalar("SELECT referred_by FROM rw_users WHERE wallet = $1").bind(wallet).fetch_optional(&mut *c).await.map_err(e)?.flatten();
             if let Some(inv) = inviter.filter(|i| i != wallet) {
-                award_in(db, &inv, xp * REFERRAL_SHARE, "A friend you invited earned XP", None, true).await?;
+                award_on(c, &inv, xp * REFERRAL_SHARE, "A friend you invited earned XP", None, true).await?;
             }
         }
         Ok(())
@@ -1182,14 +1187,27 @@ pub async fn forwarded_award(v: &Value) -> Result<Value, String> {
     if !(w.len() == 42 && w.starts_with("0x")) || !(xp > 0.0 && xp <= 100_000.0) {
         return Err("bad award".into());
     }
-    // Once per key, so a retried forward does not pay twice.
-    if let (Some(key), Some(db)) = (v["key"].as_str(), db())
-        && !once(db, &w, 0, &format!("fwd:{key}"), xp).await
-    {
-        return Ok(json!({ "ok": true, "duplicate": true }));
+    let (reason, full) = (v["reason"].as_str().unwrap_or("XP"), v["fullShare"].as_str());
+    let Some(key) = v["key"].as_str() else {
+        award(&w, xp, reason, full).await?;
+        return Ok(json!({ "ok": true }));
+    };
+    let mut tx = db().ok_or("no database")?.begin().await.map_err(|e| e.to_string())?;
+    let new = award_once(&mut tx, &w, key, xp, reason, full).await?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(if new { json!({ "ok": true }) } else { json!({ "ok": true, "duplicate": true }) })
+}
+
+/// An award that counts once per `key`, inside the caller's step: a repeated one adds nothing (false), and one that
+/// failed half way leaves nothing behind.
+pub(crate) async fn award_once(c: &mut sqlx::PgConnection, wallet: &str, key: &str, xp: f64, reason: &str, full_share: Option<&str>) -> Result<bool, String> {
+    let w = wallet.to_lowercase();
+    let new = sqlx::query("INSERT INTO rw_awards (wallet, day, key, xp, created_at) VALUES ($1, 0, $2, $3, $4) ON CONFLICT DO NOTHING")
+        .bind(&w).bind(format!("fwd:{key}")).bind(xp).bind(now_ms()).execute(&mut *c).await.map_err(|e| e.to_string())?.rows_affected() == 1;
+    if new {
+        award_on(c, &w, xp, reason, full_share, false).await?;
     }
-    award(&w, xp, v["reason"].as_str().unwrap_or("XP"), v["fullShare"].as_str()).await?;
-    Ok(json!({ "ok": true }))
+    Ok(new)
 }
 
 async fn convex_page(http: &reqwest::Client, convex: &str, secret: &str, table: &str, cursor: Option<String>) -> Result<(Vec<Value>, Option<String>), String> {

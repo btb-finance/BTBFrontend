@@ -19,27 +19,27 @@ const CHAINS: [(&str, &str); 9] = [
 
 const STYLE: &str = r#"<style>
 .scform{margin:8px 0 16px}.scform .tb-q{flex-basis:420px}
-#schits h2{margin:20px 0 10px;font-size:var(--t-head)}.schits{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-.schits a{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:56px;padding:8px 16px;color:var(--text)}@media (hover:hover){.schits a:hover{background:var(--card2)}}
+#schits h2{margin:20px 0 10px;font-size:var(--t-head)}
+.schits a{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;min-height:60px;padding:8px 0;border-bottom:1px solid var(--line);color:var(--text)}.schits a:last-child{border:0}@media (hover:hover){.schits a:hover b{color:var(--blue)}}
 .sclg{position:relative;flex:none;width:36px;height:36px;border-radius:50%;background:var(--card2);display:grid;place-items:center;font-style:normal;font-size:var(--t-foot);color:var(--mute);overflow:hidden}.sclg img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:var(--card2)}
 .schits b{display:block;font-weight:600;font-size:var(--t-sub);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.schits span{display:block;color:var(--mute);font-size:var(--t-foot);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.schits .r{text-align:right}.schits .r b{font-weight:400;font-variant-numeric:tabular-nums}
 main section.scp{padding:20px 24px;margin:12px 0}.scp h2,.scp h3{margin:0 0 12px;font-size:var(--t-head)}
 .scwho{display:flex;align-items:center;gap:12px;min-width:0}.scwho h2{margin:0;font-size:var(--t-title3)}.scwho h2 span{font-weight:400;color:var(--mute);font-size:var(--t-sub);letter-spacing:0}
 .scmeta{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 14px;margin-top:2px;color:var(--mute);font-size:var(--t-foot)}.scmeta a{color:var(--soft)}.scmeta button{line-height:inherit;font-weight:400;height:auto;min-height:0;padding:0;border:0;background:none;color:var(--soft);font-size:inherit}
 .scans{display:flex;align-items:center;gap:18px;margin:26px 0 20px}.scans p{margin:0;font-size:var(--t-large);font-weight:600;letter-spacing:var(--tight);line-height:1.1;text-wrap:balance}.scans small{display:block;margin-top:8px;font-size:var(--t-sub);font-weight:400;letter-spacing:0;line-height:1.4;color:var(--soft)}
-.scgr{flex:none;width:64px;height:64px;border-radius:18px;display:grid;place-items:center;font-size:var(--t-title);font-weight:600;background:var(--card2);color:var(--mute)}
+.scgr{flex:none;width:64px;height:64px;border-radius:var(--r);display:grid;place-items:center;font-size:var(--t-title);font-weight:600;background:var(--card2);color:var(--mute)}
 .scgr.good{background:color-mix(in srgb,var(--green) 14%,var(--card));color:var(--green)}.scgr.careful{background:color-mix(in srgb,var(--amber) 14%,var(--card));color:var(--amber)}.scgr.bad{background:color-mix(in srgb,var(--red) 14%,var(--card));color:var(--red)}
 .scpts{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px 28px}.scpts li{display:flex;align-items:baseline;gap:10px;font-size:var(--t-body);color:var(--soft)}.scpts li::before{content:"";flex:none;width:8px;height:8px;border-radius:50%;background:var(--green);transform:translateY(-1px)}
 .scpts :not(.good)+.good{grid-column-start:1}.scpts .care{color:var(--text)}.scpts .care::before{background:var(--amber)}.scpts .serious{color:var(--text);font-weight:600}.scpts .serious::before{background:var(--red)}.scpts em{font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
 .scact{display:flex;gap:8px;margin-top:22px}
 .scnum{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:18px 20px;margin:0}.scnum dt{color:var(--mute);font-size:var(--t-foot)}.scnum dd{margin:4px 0 0;font-size:var(--t-title3);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.scnum small{display:block;margin-top:2px;font-size:var(--t-foot);font-weight:400;color:var(--mute)}.scnum .no{font-size:var(--t-sub);font-weight:400;color:var(--mute)}
-@media (max-width:1240px){.scnum{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:640px){.schits{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0}.schits a{padding:8px var(--pad)}.scnum{grid-template-columns:repeat(2,minmax(0,1fr))}main section.scp{padding:20px var(--pad);margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1)}.scgr{width:56px;height:56px;border-radius:16px}.scans{gap:14px;margin:22px 0 18px}.scans p{font-size:var(--t-title)}.scact .btn{flex:1;height:44px}}
+@media (max-width:1240px){.scnum{grid-template-columns:repeat(3,minmax(0,1fr))}}@media (max-width:640px){.scnum{grid-template-columns:repeat(2,minmax(0,1fr))}main section.scp{padding:20px 18px}.scgr{width:56px;height:56px;border-radius:var(--r)}.scans{gap:14px;margin:22px 0 18px}.scans p{font-size:var(--t-title)}.scact .btn{flex:1;height:44px}}
 .sch{position:relative;height:200px;margin-right:92px}.sch svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.sch path{vector-effect:non-scaling-stroke}.sch span{position:absolute;left:100%;padding-left:8px;transform:translateY(-50%);font-size:var(--t-cap);color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}.sch .rg{color:var(--blue)}
 .scx{display:flex;justify-content:space-between;margin:8px 92px 0 0;font-size:var(--t-cap);color:var(--mute)}.scrg{margin:14px 0 0;color:var(--soft);font-size:var(--t-sub)}main p.scrg.alone{margin:18px 0 0}
 .scmore{margin:16px 0}.scmore>summary{list-style:none;display:flex;justify-content:center;width:100%;height:var(--ctl)}.scmore>summary::-webkit-details-marker{display:none}.scmore[open]>summary{font-size:0}.scmore[open]>summary::after{content:"Show less";font-size:var(--t-sub)}
 .scg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}main .scg section.scp{margin-top:0;margin-bottom:0}.scg>:last-child:nth-child(odd){grid-column:1/-1}@media (max-width:900px){.scg{grid-template-columns:minmax(0,1fr)}}
 .scr{display:flex;align-items:center;gap:12px;min-height:36px;font-size:var(--t-sub)}.scr>:first-child{flex:1;min-width:0}.scr b{font-variant-numeric:tabular-nums}.scr .muted{font-size:var(--t-foot)}.scr i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px}
-.scst{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin:4px 0 10px}
+.scst{display:flex;height:12px;border-radius:var(--r-xs);overflow:hidden;gap:2px;margin:4px 0 10px}
 .scft{margin:14px 0 0;color:var(--mute);font-size:var(--t-foot)}
 </style>"#;
 
@@ -314,7 +314,7 @@ fn other_pools(d: &Value) -> String {
 }
 
 /// Results while the person types; Enter or the button still checks what was typed.
-const LIVE_JS: &str = r#"(function(){var i=document.querySelector('.scform input[name=token]'),o=document.getElementById('schits');if(!i||!o||i._l)return;i._l=1;var t=0,c=null,first=o.innerHTML;
+const LIVE_JS: &str = r#"(function(){var i=document.querySelector('.scform input[name=token]'),o=document.getElementById('schits');if(!i||!o||i._l)return;i._l=1;i.form.addEventListener('submit',function(e){if(!i.value.trim()||!window.__drOpen)return;e.preventDefault();window.__drOpen(new URL('/scan?'+new URLSearchParams(new FormData(i.form)),location.href))});var t=0,c=null,first=o.innerHTML;
 function get(q,left){fetch('/scan/find?q='+encodeURIComponent(q),{signal:c.signal}).then(function(r){var m=r.headers.get('x-more');return r.text().then(function(h){if(i.value.trim()!==q)return;o.innerHTML=h;if(m&&left)t=setTimeout(function(){get(q,left-1)},700)})}).catch(function(){})}
 i.addEventListener('input',function(){clearTimeout(t);var q=i.value.trim();if(c)c.abort();if(!q){o.innerHTML=first;return}t=setTimeout(function(){c=new AbortController();get(q,2)},100)});
 if(!i.value&&matchMedia('(hover:hover)').matches)i.focus()})();"#;
@@ -432,8 +432,8 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
         format!(r#"<div id="scres" data-u="{}" aria-live="polite"><section class="panel scp"><p class="muted" style="margin:0 0 14px">Checking {}...</p><div class="skel" style="height:150px"></div></section></div><div id="scwait">{pools}</div>"#, esc(&url), esc(if sym.is_empty() { &short_tok } else { &sym }))
     };
     let body = format!(
-        r#"{STYLE}<h1 class="sr">{}</h1><form class="tb scform" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp{}" type="submit">Check</button></div></form><div id="schits">{first}</div>{result}"#,
-        esc(&heading), ui::search("token", "", token, "Token name or address"), if token.is_empty() { " go" } else { "" }
+        r#"{STYLE}<h1 class="sr">{}</h1>{}<form class="tb scform noembed" method="get" action="/scan"><div class="tb-l">{}{net}</div><div class="tb-r"><button class="tbp{}" type="submit">Check</button></div></form><div id="schits">{first}</div>{result}"#,
+        esc(&heading), if token.is_empty() { "" } else { r#"<a class="muted noembed" href="/scan">&larr; Token check</a>"# }, ui::search("token", "", token, "Token name or address"), if token.is_empty() { " go" } else { "" }
     );
     ok(pg.render(&body), "public, max-age=30")
 }

@@ -18,7 +18,7 @@ a{color:inherit;text-decoration:none}
 .hero small{color:var(--m);font-size:13px}.hero .big{font-size:clamp(30px,19vw,44px);font-weight:600;letter-spacing:-.03em;line-height:1.05}.hero .big.l{font-size:clamp(26px,15.5vw,36px)}
 .pill{font-size:13px;font-weight:600;border-radius:99px;padding:3px 10px;margin-top:5px;background:#1c1c1e}.g{color:var(--g)}.o{color:var(--o)}.r{color:#ff6961}.m{color:var(--m)}
 .top{display:flex;align-items:center;gap:4px;min-height:30px;margin-bottom:4px;color:var(--b);font-size:15px;font-weight:600}
-.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:50px;padding:8px 12px;margin-bottom:5px;background:var(--c);border-radius:14px}a.row:active{background:#2c2c2e}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:50px;padding:8px 12px;margin-bottom:5px;background:var(--c);border-radius:var(--r)}a.row:active{background:#2c2c2e}
 .row>*{min-width:0}.row b{display:block;font-weight:600;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row small{display:block;color:var(--m);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row small.g{color:var(--g)}.row small.o{color:var(--o)}
 .row>:first-child{flex:1}.row>:last-child{flex:none;text-align:right;font-weight:600}
 .two{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 8px;align-content:center}.two>:first-child{display:contents}.two b{grid-column:1/-1}.two small{align-self:center}
@@ -26,12 +26,12 @@ a{color:inherit;text-decoration:none}
 .dial{position:relative;width:min(62vw,150px);margin:0 auto}.dial svg{display:block;width:100%}.dial div{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px}.dial b{font-size:22px;font-weight:600;letter-spacing:-.02em}.dial small{font-size:12px;font-weight:600}
 h1{font-size:17px;text-align:center;line-height:1.2}.sub{color:var(--m);font-size:12px;text-align:center;margin-bottom:4px}
 .kv{display:flex;justify-content:space-between;gap:8px;padding:7px 6px;border-top:1px solid #2c2c2e;font-size:14px}.kv span{color:var(--m)}
-form{display:grid;gap:6px;margin-top:8px}input{width:100%;height:42px;border:0;border-radius:12px;background:var(--c);color:#fff;font:inherit;font-size:16px;text-align:center;outline-offset:-2px}
+form{display:grid;gap:6px;margin-top:8px}input{width:100%;height:42px;border:0;border-radius:var(--r-in);background:var(--c);color:#fff;font:inherit;font-size:16px;text-align:center;outline-offset:-2px}
 .btn{display:block;width:100%;min-height:42px;border:0;border-radius:99px;background:var(--b);color:#000;font-family:inherit;font-size:15px;font-weight:600;line-height:1.2;text-align:center;padding:11px 12px}.btn.q{background:var(--c);color:#fff;margin-top:6px}.btn:disabled{opacity:.6}
 @keyframes p{50%{opacity:.35}}.wait{animation:p 1.4s infinite}
 @media (max-width:170px){.dial b{font-size:18px}.dial small{font-size:10px}.dial{width:66vw}.row{padding:8px 10px;gap:5px}.row b,.row>:last-child{font-size:14px;letter-spacing:-.02em}}
 /* Round: as wide as it is high. Rows stay inside the circle, titles sit in the middle, room to scroll the ends past the curve. */
-@media (min-aspect-ratio:19/20) and (max-aspect-ratio:20/19){:root{--x:9vw}.v{padding-top:5vw;padding-bottom:26vw}#home{padding-top:0}.top{justify-content:center}.hero{min-height:100vh;min-height:100dvh;padding-bottom:0}.row{border-radius:22px;padding:8px 13px;gap:5px}.row b,.row>:last-child{font-size:14px;letter-spacing:-.02em}}
+@media (min-aspect-ratio:19/20) and (max-aspect-ratio:20/19){:root{--x:9vw}.v{padding-top:5vw;padding-bottom:26vw}#home{padding-top:0}.top{justify-content:center}.hero{min-height:100vh;min-height:100dvh;padding-bottom:0}.row{border-radius:var(--r);padding:8px 13px;gap:5px}.row b,.row>:last-child{font-size:14px;letter-spacing:-.02em}}
 </style>"#;
 
 /// Fills the page in while the wallet is still being read, and again when the watch is raised after a minute or more.

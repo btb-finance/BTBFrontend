@@ -17,7 +17,6 @@ const RETRY_MS: i64 = 5 * 60_000;
 
 pub(super) struct Engine {
     pub http: reqwest::Client,
-    pub base: String,
     pub db: &'static PgPool,
     pub agent: Signer,
 }
@@ -500,7 +499,7 @@ impl Engine {
             outbox(&mut tx, &j.id, &reference, json!({ "charge": { "kind": "check", "cost": plan::CHECK_BTB }, "broke": broke })).await?;
         }
         tx.commit().await.map_err(se)?;
-        if charge && !deliver(&self.http, &self.base, self.db, &reference).await? {
+        if charge && !deliver(self.db, &reference).await? {
             return Ok(Next::Done);
         }
 
@@ -608,7 +607,7 @@ impl Engine {
     }
 
     async fn can_pay(&self, j: &Job) -> Result<bool, String> {
-        let (free, total) = balance(&self.http, &self.base, &j.address).await?;
+        let (free, total) = balance(&j.address).await?;
         Ok(free > 0 || total >= plan::action_btb(j.chain) as f64)
     }
 
@@ -956,7 +955,7 @@ mod tests {
         unsafe { std::env::set_var("AUTOLP_FAKE_KEY", "07".repeat(32)) };
         let mut agent = crate::rewards::signer_from("AUTOLP_FAKE_KEY").unwrap();
         agent.address = plan::AGENT.into();
-        let e = Engine { http: reqwest::Client::new(), base: String::new(), db, agent };
+        let e = Engine { http: reqwest::Client::new(), db, agent };
         let jobs: Vec<Job> = sqlx::query_as("SELECT * FROM al_jobs WHERE active AND token_id = ANY($1)").bind(rows.iter().filter_map(|r| r["tokenId"].as_str()).collect::<Vec<_>>()).fetch_all(db).await.unwrap();
         assert!(!jobs.is_empty());
         let mut bad = 0;
@@ -999,7 +998,13 @@ mod tests {
         let rows: Vec<Value> = std::fs::read_to_string(std::env::var("AUTOLP_JOBS").unwrap()).unwrap().lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
         super::super::load(db, &rows).await.unwrap();
         sqlx::query("UPDATE al_jobs SET next_check_at = 0, compound = (token_id = ANY($1))").bind(std::env::var("AUTOLP_COMPOUND").unwrap_or_default().split(',').map(String::from).collect::<Vec<_>>()).execute(db).await.unwrap();
-        let e = Engine { http: reqwest::Client::new(), base: std::env::var("AUTOLP_CONVEX").unwrap(), db, agent: crate::rewards::signer_from("AUTOLP_FAKE_KEY").unwrap() };
+        // The balances live here: every owner of these jobs gets enough BTB for the run.
+        crate::rewards::init(&Some(db.clone())).await;
+        crate::inbox::init(&Some(db.clone())).await;
+        crate::btbbal::init(&Some(db.clone())).await;
+        let owners: std::collections::HashSet<String> = rows.iter().filter_map(|r| r["address"].as_str().map(str::to_lowercase)).collect();
+        crate::btbbal::load(db, &json!({ "moved": true, "credits": owners.iter().map(|a| json!({ "address": a, "balance": 1e6 })).collect::<Vec<_>>(), "trials": [], "deposits": [], "payments": [], "charges": [] })).await.unwrap();
+        let e = Engine { http: reqwest::Client::new(), db, agent: crate::rewards::signer_from("AUTOLP_FAKE_KEY").unwrap() };
         println!("round: {:?}", e.round(8453).await);
         let before: std::collections::HashMap<String, String> = rows.iter().map(|r| (r["_id"].as_str().unwrap().into(), r["tokenId"].as_str().unwrap().into())).collect();
         for j in sqlx::query_as::<_, Job>("SELECT * FROM al_jobs WHERE chain = 8453 ORDER BY label").fetch_all(db).await.unwrap() {

@@ -1,5 +1,5 @@
 //! Auto-management tools (what a wallet has under BTB auto-management, what it costs, how to turn it on) and the one-token
-//! zap into a liquidity position. These were the last tools the old app answered; the stored data is read from Convex,
+//! zap into a liquidity position. What an owner signs to start or stop it is in src/autostart.rs. These were the last tools the old app answered; the stored data is read from Convex,
 //! which stays for now.
 
 use crate::signlink::with_sign_link;
@@ -13,7 +13,7 @@ const REBALANCE_USD: [(i64, &str, f64); 2] = [(8453, "Base", 0.1), (4663, "Robin
 /// The wallet's own tolerance on the swap rate: covers slippage and the price moving before signing.
 const RATE_MARGIN: f64 = 0.015;
 
-fn interval_label(min: u64) -> String {
+pub(crate) fn interval_label(min: u64) -> String {
     if min < 60 { format!("{min} min") } else if min < 1440 { format!("{} h", min / 60) } else { format!("{} day", min / 1440) }
 }
 
@@ -50,38 +50,36 @@ fn iso(ms: &Value) -> Value {
     }
 }
 
-/// `auto_manage_status`: the positions a wallet has under auto-management, from the same Convex query the old app used.
+/// Where an owner sees and changes it: this site.
+pub(crate) fn manage_link() -> String {
+    format!("{}/portfolio/auto", std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into()).trim_end_matches('/'))
+}
+/// `auto_manage_status`: the positions a wallet has under auto-management.
 pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let address = opt_str(a, "address")?.ok_or_else(|| bad("address is required"))?;
     if !is_addr(address.trim()) {
         return Err(bad("address must be a 0x wallet address."));
     }
     let address = address.trim().to_lowercase();
-    // Kept here since the move; before it, Convex answers with the same fields.
-    let (jobs, free, btb) = if let Some(jobs) = crate::autolp::jobs_of(&address).await {
-        let b = crate::autolp::balance_of(ctx.http, ctx.convex, &address).await;
-        (jobs, json!(b.map(|b| b.0)), json!(b.map(|b| b.1)))
-    } else {
-        let r: Value = ctx
-            .http
-            .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
-            .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": address }, "format": "json" }))
-            .timeout(std::time::Duration::from_secs(12))
-            .send()
-            .await
-            .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?
-            .json()
-            .await
-            .map_err(|e| ToolError(format!("Could not read auto-management data: {e}")))?;
-        if r["status"].as_str() != Some("success") {
-            return Err(ToolError("Auto-management data is not available right now.".into()));
-        }
-        let v = &r["value"];
-        (v["jobs"].as_array().cloned().unwrap_or_default(), v["freeActions"].clone(), v["balance"].clone())
-    };
+    // The jobs live in this server's database; one without it says so instead of guessing.
+    let kept = crate::autolp::jobs_of(&address).await;
+    let here = kept.is_some();
+    let jobs = kept.unwrap_or_default();
+    let have = if here { crate::autolp::balance_of(ctx.http, ctx.convex, &address).await } else { None };
+    let (free, btb) = (json!(have.map(|b| b.0)), json!(have.map(|b| b.1)));
+    // Asked for by the page: what the chain says now, and which positions could be started.
+    let flag = |k: &str| a.get(k).is_some_and(|v| v == true || v.as_str() == Some("true"));
+    let (now, wallets, can_start) = futures::join!(
+        async { if flag("live") { crate::autostart::in_range(ctx.http, &jobs).await } else { vec![] } },
+        async { if flag("live") { crate::autostart::wallets(ctx.http, &address, &jobs).await } else { vec![] } },
+        async { if flag("canStart") { crate::autostart::can_start(ctx, &address, &jobs).await } else { vec![] } },
+    );
     let positions: Vec<Value> = jobs
         .iter()
-        .map(|j| {
+        .enumerate()
+        .map(|(i, j)| {
+            let in_range = now.get(i).copied().flatten();
+            let (state, tone) = crate::autostart::state(j, in_range);
             let every = j["intervalMin"].as_u64().unwrap_or(60);
             let spent = j["spentBtb"].as_f64().map(|b| b * BTB_USD);
             let over = spent.zip(j["valueUsd"].as_f64()).filter(|(s, v)| s >= v).map(|(s, v)| format!("Managing this position has cost about ${s:.2}; it is worth about ${v:.2}. Consider pausing it, a wider range or closing it."));
@@ -92,11 +90,19 @@ pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
                 "lastCheckedAt": iso(&j["lastCheckedAt"]), "lastRebalancedAt": iso(&j["lastRebalancedAt"]), "nextCheckAt": iso(&j["nextCheckAt"]),
                 "checks": j["checks"], "rebalances": j["rebalances"], "compound": j["compound"], "compounds": j["compounds"], "spentBtb": j["spentBtb"], "rebalanceBtb": j["rebalanceBtb"],
                 "spentUsd": spent.map(|s| (s * 100.0).round() / 100.0), "valueUsd": j["valueUsd"].as_f64().map(|v| (v * 100.0).round() / 100.0), "costWarning": over,
+                "intervalMin": every, "state": state, "tone": tone, "inRangeNow": in_range, "smartWallet": j["wallet"],
             })
         })
         .collect();
-    let note = if jobs.is_empty() { "No auto-managed positions. See auto_manage_setup." } else { "Pause, stop or change the check interval on btb.finance (Portfolio) after signing in with the wallet." };
-    let mut out = json!({ "address": address, "btbBalance": btb, "freeActionsLeft": free, "positions": positions, "manageLink": "https://btb.finance/portfolio", "note": note });
+    let note = if !here { "Auto-managed positions are not available on this server right now." } else if jobs.is_empty() { "No auto-managed positions. See auto_manage_setup." } else { "Pause, stop or change it at manageLink after signing in with the wallet." };
+    let mut out = json!({ "address": address, "btbBalance": btb, "freeActionsLeft": free, "positions": positions, "manageLink": manage_link(), "note": note });
+    out["topUp"] = crate::btbbal::accepted();
+    if flag("live") {
+        out["smartWallets"] = json!(wallets);
+    }
+    if flag("canStart") {
+        out["canStart"] = json!(can_start);
+    }
     tidy(&mut out);
     Ok(out)
 }
@@ -107,7 +113,7 @@ pub fn setup(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let chains: Vec<Value> = REBALANCE_USD
         .iter()
         .filter(|(_, name, _)| want.as_ref().map(|w| name.to_lowercase().replace(' ', "") == *w || w.starts_with(&name.to_lowercase().replace(' ', "")[..4.min(name.len())])).unwrap_or(true))
-        .map(|(id, name, usd)| json!({ "chainId": id, "chain": name, "rebalanceUsd": usd, "rebalanceBtb": rebalance_btb(*usd), "compoundBtb": rebalance_btb(*usd) }))
+        .map(|(id, name, usd)| json!({ "chainId": id, "chain": name, "rebalanceUsd": usd, "rebalanceBtb": rebalance_btb(*usd), "compoundBtb": rebalance_btb(*usd), "compoundMinUsd": crate::autolp::plan::compound_min_usd(*id), "positionManagers": crate::autostart::managers(*id) }))
         .collect();
     let chains_v = if chains.is_empty() { json!(format!("Auto-management runs on Base and Robinhood Chain; not on {}.", opt_str(a, "chain")?.unwrap_or_default())) } else { json!(chains) };
     Ok(json!({
@@ -116,8 +122,9 @@ pub fn setup(a: &Map<String, Value>) -> Result<Value, ToolError> {
         "checks": { "btbPerCheck": 1, "intervals": INTERVALS.iter().map(|m| json!({ "every": interval_label(*m), "btbPerDay": daily_check_btb(*m) })).collect::<Vec<_>>() },
         "freeTrial": format!("The first {FREE_ACTIONS} rebalances and compounds per owner are free, and checks are free while any are left."),
         "btbUsd": BTB_USD,
-        "steps": ["Open the link and connect your wallet.", "Pick a position (or add one first with add_liquidity_link) and choose Auto-manage.", "Pick the check interval and whether to compound fees, then sign the wallet setup in your wallet.", "Check on it any time with auto_manage_status."],
-        "link": "https://btb.finance/portfolio",
+        "steps": ["Open the link and connect your wallet.", "Pick a position (or add one first with add_liquidity_link) and choose Start.", "Pick the check interval and whether to compound fees, then sign the wallet setup in your wallet.", "Check on it any time with auto_manage_status."],
+        "link": manage_link(),
+        "build": "build_auto_manage",
     }))
 }
 
@@ -336,7 +343,7 @@ pub async fn zap(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolErr
 }
 
 /// `smart_lps`: the LPs who stayed in range and beat just holding, across every pool the daily job tracks, best first.
-/// The ranking is stored in Convex (written by its daily job); pool names and the Add LP link come from the pool snapshot.
+/// The ranking is our own daily scan (rangeyield/smart.rs); pool names and the Add LP link come from the pool snapshot.
 pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(40).clamp(1, 100) as usize;
     let skip = a.get("offset").and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as usize;
@@ -348,7 +355,7 @@ pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let now_only = a.get("inRangeNow").and_then(|v| v.as_bool()).unwrap_or(false);
     let min_value = a.get("minValueUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let sort = opt_str(a, "sortBy")?.unwrap_or_default();
-    let r = smart_lps_read(ctx).await?;
+    let r = crate::rangeyield::smart::top().ok_or_else(|| ToolError("Smart LP data is not available right now.".into()))?;
     let mut rows: Vec<Value> = Vec::new();
     for lp in r["lps"].as_array().into_iter().flatten() {
         let cid = lp["chainId"].as_f64().unwrap_or(0.0) as i64;
@@ -367,38 +374,15 @@ pub async fn smart_lps(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         }));
     }
     let mut out = smart_lps_pick(rows, chain, dex.as_deref(), now_only, min_value, &sort, skip, limit);
-    out["updatedAt"] = iso(&r["updatedAt"]);
+    // Every chain is measured on its own: a list of one chain has that chain's date.
+    out["updatedAt"] = iso(chain.map_or(&r["updatedAt"], |c| &r["dates"][c.to_string()]));
+    for c in out["chains"].as_array_mut().into_iter().flatten() {
+        let id = c["name"].as_str().and_then(crate::lite::rpc_chain_id);
+        c["updatedAt"] = id.map_or(Value::Null, |id| iso(&r["dates"][id.to_string()]));
+    }
     out["note"] = json!("Smart LPs stayed in range and beat just holding the two tokens. halfWidthPct is a range around the price to copy: pass it as rangePct to build_add_liquidity.");
     tidy(&mut out);
     Ok(out)
-}
-
-/// The daily scan's list, kept 5 minutes.
-async fn smart_lps_read(ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    static KEPT: std::sync::Mutex<Option<(std::time::Instant, Value)>> = std::sync::Mutex::new(None);
-    if let Some((at, v)) = KEPT.lock().unwrap().as_ref()
-        && at.elapsed().as_secs() < 300
-    {
-        return Ok(v.clone());
-    }
-    let fail = |e: reqwest::Error| ToolError(format!("Could not read smart LPs: {e}"));
-    let r: Value = ctx
-        .http
-        .post(format!("{}/api/query", ctx.convex.trim_end_matches('/')))
-        .json(&json!({ "path": "smartLps:top", "args": { "limit": 200 }, "format": "json" }))
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(fail)?
-        .json()
-        .await
-        .map_err(fail)?;
-    if r["status"].as_str() != Some("success") {
-        return Err(ToolError("Smart LP data is not available right now.".into()));
-    }
-    let v = r["value"].clone();
-    *KEPT.lock().unwrap() = Some((std::time::Instant::now(), v.clone()));
-    Ok(v)
 }
 
 /// Filter, sort and page the rows; `chains` and `dexes` count the whole list, so a menu can offer every choice.
@@ -543,7 +527,9 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             "annotations": read.clone() }),
         json!({ "name": "auto_manage_status", "title": "Auto-managed positions",
             "description": "The LP positions a wallet has under BTB auto-management (automatic range resets and fee compounding): status, last in-range check, rebalances, costs and BTB balance. Read-only, public data.",
-            "inputSchema": { "type": "object", "properties": { "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The owner wallet address." } }, "required": ["address"] },
+            "inputSchema": { "type": "object", "properties": { "address": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The owner wallet address." },
+                "live": { "type": "boolean", "description": "Also read the chain now: whether each position is in range (inRangeNow) and the state of the owner's BTB smart wallets." },
+                "canStart": { "type": "boolean", "description": "Also list the wallet's positions that could be put under auto-management. Slower." } }, "required": ["address"] },
             "annotations": read.clone() }),
         json!({ "name": "auto_manage_setup", "title": "Turn on auto-management",
             "description": "How BTB auto-management works, what it costs on each chain, and the link where the user turns it on for a position with their own wallet.",

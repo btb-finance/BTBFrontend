@@ -2,7 +2,7 @@
 # BTB API (Rust): the public agent API, long-lived with its data warm in memory. Built for Flux.
 # Build from api-rs/:  docker build -t btb-api api-rs
 # Run:                 docker run -p 8080:8080 btb-api
-# Starts without any secrets. Optional env: PORT, CONVEX_URL, DATABASE_URL, BTB_DATA_DIR and the bundled BTB_ENV_1..n (src/main.rs).
+# Starts without any secrets. Optional env: PORT, CONVEX_URL, OLD_SITE_COPY (off ends the copy for the old site), DATABASE_URL, BTB_DATA_DIR and the bundled BTB_ENV_1..n (src/main.rs).
 
 FROM rust:1.100-slim-bookworm AS build
 WORKDIR /src

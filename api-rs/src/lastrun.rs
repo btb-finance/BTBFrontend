@@ -80,6 +80,8 @@ pub fn start() {
         for beat in 1u64.. {
             tokio::time::sleep(std::time::Duration::from_secs(30)).await;
             crate::psx::api_market::bulk_drop_expired();
+            crate::psx::api_stocks::drop_expired();
+            crate::psx::web::drop_expired();
             if beat % 20 == 0 {
                 give_back();
             }

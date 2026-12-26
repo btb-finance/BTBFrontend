@@ -5,6 +5,7 @@
 //! the same fields. At start every table loads into memory (all of PSX, ~500K price bars, is ~100 MB); writes go to
 //! memory and Postgres together. SQL names come only from TABLES (fixed), so the dynamic statements are safe.
 
+use super::bars::{Bar, Bars};
 use serde_json::Value;
 use sqlx::postgres::PgPool;
 use std::collections::{BTreeMap, HashMap};
@@ -39,19 +40,18 @@ pub fn key_of(table: &str, d: &Value) -> Option<String> {
     }
 }
 
-/// One table in memory, ordered by key (so "SYMBOL|date" keys read a symbol's history in date order).
-pub type Table = BTreeMap<String, Arc<Value>>;
+/// One table in memory, ordered by key (so "SYMBOL|date" keys read a symbol's history in date order). Beside each row,
+/// never inside it (so no answer shows it): when it was first written, in ms since epoch; for imported rows PSX Lens's own
+/// `_creationTime`. Lists that PSX Lens returned in insert order read it.
+type Table = BTreeMap<String, (Arc<Value>, f64)>;
 
 #[derive(Default)]
 pub struct Store {
-    pub tables: HashMap<&'static str, Table>,
-    /// daily_prices (535K+ bars) kept as numbers, not JSON: ~150 bytes a bar instead of ~1 KB. Turned back into the
+    tables: HashMap<&'static str, Table>,
+    /// daily_prices (535K+ bars) packed (bars.rs), not JSON: 48 bytes a bar instead of ~1 KB. Turned back into the
     /// same JSON document (same fields, same order) when read.
-    bars: BTreeMap<String, Bar>,
+    bars: Bars,
     sources: Vec<String>,
-    /// When each row was first written (ms since epoch; for imported rows, PSX Lens's own `_creationTime`). Kept beside
-    /// the rows, never inside them, so no answer shows it; lists that PSX Lens returned in insert order read it.
-    created: HashMap<&'static str, HashMap<String, f64>>,
 }
 
 const BARS: &str = "daily_prices";
@@ -92,23 +92,6 @@ fn same_bar(a: &Bar, b: &Bar) -> bool {
     eq(a.o, b.o) && eq(a.h, b.h) && eq(a.l, b.l) && eq(a.c, b.c) && eq(a.v, b.v) && eq(a.vt, b.vt) && eq(a.adj, b.adj)
 }
 
-/// One daily bar; NaN stands for null.
-#[derive(Clone)]
-struct Bar {
-    o: f64,
-    h: f64,
-    l: f64,
-    c: f64,
-    v: f64,
-    vt: f64,
-    adj: f64,
-    source: u16,
-    version: u32,
-    retrieved_at: Option<Box<str>>,
-    /// Any field a bar carries beyond the known ones (kept so nothing is lost).
-    extra: Option<Box<serde_json::Map<String, Value>>>,
-}
-
 const BAR_FIELDS: &[&str] = &["symbol", "trade_date", "open", "high", "low", "close", "volume", "value_traded", "adjusted_close", "source", "retrieved_at", "version"];
 
 fn nf(v: &Value) -> f64 {
@@ -134,11 +117,14 @@ impl Store {
                 (self.sources.len() - 1) as u16
             }
         };
-        let extra: serde_json::Map<String, Value> = d.as_object().map(|m| m.iter().filter(|(k, _)| !BAR_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        let mut extra: serde_json::Map<String, Value> = d.as_object().map(|m| m.iter().filter(|(k, _)| !BAR_FIELDS.contains(&k.as_str())).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+        // The one further field nearly every bar has.
+        let ldcp = if extra.len() == 1 { extra.shift_remove("ldcp") } else { None };
         Bar {
             o: nf(&d["open"]), h: nf(&d["high"]), l: nf(&d["low"]), c: nf(&d["close"]), v: nf(&d["volume"]), vt: nf(&d["value_traded"]), adj: nf(&d["adjusted_close"]),
             source, version: d["version"].as_f64().unwrap_or(1.0) as u32,
             retrieved_at: d["retrieved_at"].as_str().map(|s| s.into()),
+            ldcp,
             extra: (!extra.is_empty()).then(|| Box::new(extra)),
         }
     }
@@ -158,6 +144,9 @@ impl Store {
         m.insert("source".into(), Value::String(self.sources.get(b.source as usize).cloned().unwrap_or_else(|| "psx".into())));
         m.insert("retrieved_at".into(), b.retrieved_at.as_deref().map(|s| Value::String(s.into())).unwrap_or(Value::Null));
         m.insert("version".into(), Value::from(b.version));
+        if let Some(x) = &b.ldcp {
+            m.insert("ldcp".into(), x.clone());
+        }
         if let Some(x) = &b.extra {
             for (k, v) in x.iter() {
                 m.insert(k.clone(), v.clone());
@@ -216,21 +205,22 @@ pub async fn open(db: Option<PgPool>) {
     let _ = DB.set(db);
 }
 
+fn compact(mut v: Value) -> Arc<Value> {
+    crate::bigjson::trim(&mut v);
+    Arc::new(v)
+}
+
 fn load_rows(t: &'static str, rows: Vec<(String, Value, f64)>) {
     bump();
-    {
-        let mut st = STORE.write().unwrap();
-        if t == BARS {
-            for (k, v, _) in rows {
-                let b = st.to_bar(&v);
-                st.bars.insert(k, b);
-            }
-        } else {
-            for (k, v, ct) in rows {
-                st.created.entry(t).or_default().insert(k.clone(), ct);
-                st.tables.entry(t).or_default().insert(k, Arc::new(v));
-            }
-        }
+    if t != BARS {
+        let rows: Vec<_> = rows.into_iter().map(|(k, v, ct)| (k, (compact(v), ct))).collect();
+        STORE.write().unwrap().tables.entry(t).or_default().extend(rows);
+        return;
+    }
+    let mut st = STORE.write().unwrap();
+    for (k, v, _) in rows {
+        let b = st.to_bar(&v);
+        st.bars.insert(k, b);
     }
 }
 
@@ -253,26 +243,27 @@ pub async fn put(table: &str, docs: Vec<Value>) -> usize {
     if rows.is_empty() {
         return 0;
     }
+    // Copied before the lock, so readers do not wait for it.
+    let kept: Vec<Arc<Value>> = if t == BARS { vec![] } else { rows.iter().map(|r| compact(r.1.clone())).collect() };
     {
         let mut st = STORE.write().unwrap();
         let mut changed = false;
         if t == BARS {
             for (k, d, ct) in rows.iter_mut() {
                 let b = st.to_bar(d);
-                changed |= st.bars.get(k.as_str()).is_none_or(|old| !same_bar(old, &b));
+                changed |= st.bars.get(k.as_str()).is_none_or(|old| !same_bar(&old, &b));
                 st.bars.insert(k.clone(), b);
                 *ct = None;
             }
         } else {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0);
-            for (k, d, ct) in rows.iter_mut() {
-                let created = st.created.entry(t).or_default();
-                let first = ct.or_else(|| created.get(k.as_str()).copied()).unwrap_or(now);
-                created.insert(k.clone(), first);
+            let tb = st.tables.entry(t).or_default();
+            for ((k, d, ct), doc) in rows.iter_mut().zip(kept) {
+                let old = tb.get(k.as_str());
+                let first = ct.or_else(|| old.map(|o| o.1)).unwrap_or(now);
                 *ct = Some(first);
-                let tb = st.tables.entry(t).or_default();
-                changed |= tb.get(k.as_str()).is_none_or(|old| !same_content(old, d));
-                tb.insert(k.clone(), Arc::new(d.clone()));
+                changed |= old.is_none_or(|old| !same_content(&old.0, d));
+                tb.insert(k.clone(), (doc, first));
             }
         }
         if changed && !UNWATCHED.contains(&t) {
@@ -311,11 +302,6 @@ pub async fn delete(table: &str, keys: &[String]) {
                     tb.remove(k);
                 }
             }
-            if let Some(c) = st.created.get_mut(t) {
-                for k in keys {
-                    c.remove(k);
-                }
-            }
         }
     }
     if let Some(db) = DB.get() {
@@ -327,18 +313,18 @@ pub async fn delete(table: &str, keys: &[String]) {
 pub fn get(table: &str, key: &str) -> Option<Arc<Value>> {
     let st = STORE.read().unwrap();
     if table == BARS {
-        return st.bars.get(key).map(|b| Arc::new(st.bar_doc(key, b)));
+        return st.bars.get(key).map(|b| Arc::new(st.bar_doc(key, &b)));
     }
-    st.tables.get(table)?.get(key).cloned()
+    st.tables.get(table)?.get(key).map(|r| r.0.clone())
 }
 
 /// Every document of a table (cheap: shared pointers).
 pub fn all(table: &str) -> Vec<Arc<Value>> {
     let st = STORE.read().unwrap();
     if table == BARS {
-        return st.bars.iter().map(|(k, b)| Arc::new(st.bar_doc(k, b))).collect();
+        return st.bars.map("", |k, b| Arc::new(st.bar_doc(k, b)));
     }
-    st.tables.get(table).map(|t| t.values().cloned().collect()).unwrap_or_default()
+    st.tables.get(table).map(|t| t.values().map(|r| r.0.clone()).collect()).unwrap_or_default()
 }
 
 /// Every document of a table in first-write order (the order PSX Lens listed rows in), key order on ties.
@@ -354,11 +340,10 @@ pub fn prefix_ordered(table: &str, p: &str) -> Vec<Arc<Value>> {
 fn ordered(table: &str, p: &str) -> Vec<Arc<Value>> {
     let st = STORE.read().unwrap();
     let Some(tb) = st.tables.get(table) else { return Vec::new() };
-    let created = st.created.get(table);
     let mut rows: Vec<(f64, &String, &Arc<Value>)> = tb
         .range(p.to_string()..)
         .take_while(|(k, _)| k.starts_with(p))
-        .map(|(k, v)| (created.and_then(|c| c.get(k)).copied().unwrap_or(f64::MAX), k, v))
+        .map(|(k, (v, first))| (*first, k, v))
         .collect();
     rows.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(b.1)));
     rows.into_iter().map(|(_, _, v)| v.clone()).collect()
@@ -368,10 +353,10 @@ fn ordered(table: &str, p: &str) -> Vec<Arc<Value>> {
 pub fn prefix(table: &str, p: &str) -> Vec<Arc<Value>> {
     let st = STORE.read().unwrap();
     if table == BARS {
-        return st.bars.range(p.to_string()..).take_while(|(k, _)| k.starts_with(p)).map(|(k, b)| Arc::new(st.bar_doc(k, b))).collect();
+        return st.bars.map(p, |k, b| Arc::new(st.bar_doc(k, b)));
     }
     let Some(t) = st.tables.get(table) else { return vec![] };
-    t.range(p.to_string()..).take_while(|(k, _)| k.starts_with(p)).map(|(_, v)| v.clone()).collect()
+    t.range(p.to_string()..).take_while(|(k, _)| k.starts_with(p)).map(|(_, r)| r.0.clone()).collect()
 }
 
 pub fn count(table: &str) -> usize {
@@ -382,17 +367,24 @@ pub fn count(table: &str) -> usize {
     st.tables.get(table).map(|t| t.len()).unwrap_or(0)
 }
 
+/// The bars of one session as (symbol, close, volume), in symbol order. A missing close reads as 0.
+pub fn session(date: &str) -> Vec<(String, f64, Option<f64>)> {
+    STORE.read().unwrap().bars.on(date, |sym, b| (sym.to_string(), if b.c.is_nan() { 0.0 } else { b.c }, (!b.v.is_nan()).then_some(b.v)))
+}
+
+pub fn has_session(date: &str) -> bool {
+    STORE.read().unwrap().bars.any_on(date)
+}
+
 /// Every bar as (date, symbol, close, volume), straight from the compact bars: no JSON document is made, so reading all
 /// ~650K bars costs tens of MB, not the ~1 GB that turning each into a document took. A missing close reads as 0.
+#[cfg(test)]
 pub fn session_closes() -> Vec<(String, String, f64, Option<f64>)> {
     let st = STORE.read().unwrap();
-    st.bars
-        .iter()
-        .map(|(k, b)| {
-            let (sym, date) = k.split_once('|').unwrap_or((k.as_str(), ""));
-            (date.to_string(), sym.to_string(), if b.c.is_nan() { 0.0 } else { b.c }, (!b.v.is_nan()).then_some(b.v))
-        })
-        .collect()
+    st.bars.map("", |k, b| {
+        let (sym, date) = k.split_once('|').unwrap_or((k, ""));
+        (date.to_string(), sym.to_string(), if b.c.is_nan() { 0.0 } else { b.c }, (!b.v.is_nan()).then_some(b.v))
+    })
 }
 
 // ---- import from a PSX Lens D1 export (wrangler d1 export) ----
@@ -518,15 +510,10 @@ mod session_closes_test {
 /// For /health: the PSX tables in memory (price bars compact, the other tables as JSON).
 pub fn mem_stats() -> Vec<(&'static str, Value)> {
     let st = STORE.read().unwrap();
-    let bars: usize = st
-        .bars
-        .iter()
-        .map(|(k, b)| k.capacity() + std::mem::size_of::<Bar>() + 24 + b.retrieved_at.as_ref().map_or(0, |s| s.len()) + b.extra.as_ref().map_or(0, |x| crate::memreport::map_bytes(x)))
-        .sum();
+    let (bars, whole) = st.bars.bytes();
     let rows: usize = st.tables.values().map(|t| t.len()).sum();
-    let tables: usize = st.tables.values().flat_map(|t| t.iter()).map(|(k, v)| k.capacity() + 48 + crate::memreport::value_bytes(v)).sum::<usize>()
-        + st.created.values().map(|m| m.len() * 64).sum::<usize>();
-    vec![("psxPriceBars", crate::memreport::line(st.bars.len(), bars)), ("psxTables", crate::memreport::line(rows, tables))]
+    let tables: usize = st.tables.values().flat_map(|t| t.iter()).map(|(k, r)| k.capacity() + 56 + crate::memreport::value_bytes(&r.0)).sum::<usize>();
+    vec![("psxPriceBars", serde_json::json!({ "entries": st.bars.len(), "mb": crate::memreport::mb(bars), "notPacked": whole })), ("psxTables", crate::memreport::line(rows, tables))]
 }
 
 #[cfg(test)]

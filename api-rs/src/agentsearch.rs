@@ -35,6 +35,13 @@ struct Index {
 
 static INDEX: LazyLock<RwLock<Option<Arc<Index>>>> = LazyLock::new(Default::default);
 
+/// For /health.
+pub fn mem_stats() -> serde_json::Value {
+    let Some(ix) = INDEX.read().unwrap().clone() else { return crate::memreport::line(0, 0) };
+    let bytes = ix.parts.iter().map(|p| 150 + p.path.len() + p.title.len() + p.text.len() + p.words.capacity() * 48).sum::<usize>() + ix.seen.capacity() * 48;
+    crate::memreport::line(ix.parts.len(), bytes)
+}
+
 /// Lower case words without the ones every text has; "pools" and "pool" are the same word.
 fn words(s: &str) -> Vec<String> {
     const COMMON: &[&str] = &["the", "a", "an", "and", "or", "of", "to", "in", "is", "are", "for", "on", "it", "do", "does", "how", "what", "i", "my", "can", "with", "by", "be", "this", "that", "from", "at", "as", "you", "your", "me", "we"];
@@ -159,6 +166,8 @@ pub fn start(port: u16) {
             if good || INDEX.read().unwrap().is_none() {
                 *INDEX.write().unwrap() = Some(Arc::new(ix));
             }
+            // The pages are in the index now; kept until the next round they were 5 MB more.
+            drop(pages);
             tokio::time::sleep(Duration::from_secs(if good { 3600 } else { 120 })).await;
         }
     });

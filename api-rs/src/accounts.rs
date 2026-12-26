@@ -620,6 +620,10 @@ fn pct_enc(s: &str) -> String {
     out
 }
 
+/// Where Google sends the person back. This exact path is in the list of allowed addresses in Google Cloud, for
+/// btb.finance and mcp.btb.finance; Google refuses any other.
+pub const GOOGLE_BACK: &str = "/api/auth/google/callback";
+
 /// GET /api/v1/auth/google: start Google (Gmail) sign-in using the shared GOOGLE_CLIENT_ID.
 pub async fn http_google_start(h: HeaderMap) -> Response {
     let Some(cid) = std::env::var("GOOGLE_CLIENT_ID").ok().filter(|s| !s.trim().is_empty()) else {
@@ -629,7 +633,7 @@ pub async fn http_google_start(h: HeaderMap) -> Response {
     let _ = getrandom::fill(&mut buf);
     let state: String = buf.iter().map(|b| format!("{b:02x}")).collect();
     let base = crate::base_url(&h);
-    let redir = format!("{base}/api/v1/auth/google/callback");
+    let redir = format!("{base}{GOOGLE_BACK}");
     let url = format!(
         "https://accounts.google.com/o/oauth2/v2/auth?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&prompt=select_account",
         pct_enc(&cid), pct_enc(&redir), pct_enc("openid email profile"), state
@@ -643,7 +647,7 @@ pub async fn http_google_start(h: HeaderMap) -> Response {
     r
 }
 
-/// GET /api/v1/auth/google/callback: verify Google ID token and sign in with a BTB session cookie (no wallet needed).
+/// GET /api/auth/google/callback: verify Google ID token and sign in with a BTB session cookie (no wallet needed).
 pub async fn http_google_callback(State(app): State<crate::App>, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let base = crate::base_url(&h);
     let secure = base.starts_with("https://");
@@ -665,7 +669,7 @@ pub async fn http_google_callback(State(app): State<crate::App>, h: HeaderMap, Q
     if q.get("state").map(String::as_str) != Some(st) {
         return fail("state");
     }
-    let redir = format!("{base}/api/v1/auth/google/callback");
+    let redir = format!("{base}{GOOGLE_BACK}");
     let form = [("code", code.as_str()), ("client_id", cid.as_str()), ("client_secret", csec.as_str()), ("redirect_uri", redir.as_str()), ("grant_type", "authorization_code")];
     let Ok(resp) = app.http.post("https://oauth2.googleapis.com/token").form(&form).timeout(Duration::from_secs(20)).send().await else { return fail("google") };
     if !resp.status().is_success() {

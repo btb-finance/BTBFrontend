@@ -6,7 +6,7 @@ use super::*;
 const SORTS: [(&str, &str); 5] = [("best", "Best"), ("vsHold", "vs hold"), ("feeApr", "Fee APR"), ("value", "Size"), ("days", "Days")];
 /// Tiny positions made up the top: of 100 on 2026-12-25 the yearly rates above 5,000% were all on less than $2,000, while the
 /// middle rate was the same at every size.
-const MINS: [(&str, &str); 5] = [("2000", "$2K+"), ("0", "Any"), ("10000", "$10K+"), ("25000", "$25K+"), ("100000", "$100K+")];
+const MINS: [(&str, &str); 5] = [("0", "Any"), ("2000", "$2K+"), ("10000", "$10K+"), ("25000", "$25K+"), ("100000", "$100K+")];
 const PER_PAGE: usize = 50;
 
 fn signed(x: f64) -> String {
@@ -36,11 +36,18 @@ fn render(v: &Value, page: usize, link: impl Fn(usize) -> String) -> String {
         r#"<div class="pl-top"><span>{count} smart LPs</span><a href="/pools">All pools</a><a href="/dexes">DEXes</a></div><section class="panel plist nt"><div class="plh"><span></span><span class="stk k">Size</span><span class="apr k">vs hold</span><span class="extra k">Range</span><span class="tvl k">Fee APR</span></div>{rows}</section>"#
     );
     let pages = count.div_ceil(PER_PAGE);
-    if pages > 1 {
-        let b = |p: usize, l: &str| format!(r#"<a class="btn" href="{}">{l}</a>"#, esc(&link(p)));
-        h.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { b(page - 1, "Previous") } else { String::new() }, if page < pages { b(page + 1, "Next") } else { String::new() }));
+    if page < pages {
+        h.push_str(&ui::more(&link(page + 1)));
     }
     h
+}
+
+/// Networks whose figures are more than two days older than the newest ones, with their date.
+fn older(v: &Value) -> String {
+    let time = |v: &Value| v.as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+    let Some(newest) = time(&v["updatedAt"]) else { return String::new() };
+    let old: Vec<String> = v["chains"].as_array().into_iter().flatten().filter_map(|c| time(&c["updatedAt"]).filter(|t| (newest - *t).num_hours() > 48).map(|t| format!("{}: {}", esc(s(c, "name")), t.format("%-d %b")))).collect();
+    if old.is_empty() { String::new() } else { format!(" Older: {}.", old.join(", ")) }
 }
 
 /// The choices of a menu from the tool's own counts.
@@ -56,7 +63,7 @@ pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
     pg.tools.push("smart_lps");
     let (chain, dex, now) = (q(&qm, "chain"), q(&qm, "dex"), q(&qm, "now") == "1");
     let sort = SORTS.iter().map(|x| x.0).find(|x| *x == q(&qm, "sort")).unwrap_or("best");
-    let min = MINS.iter().map(|x| x.0).find(|x| *x == q(&qm, "min")).unwrap_or(MINS[0].0);
+    let min = MINS.iter().map(|x| x.0).find(|x| *x == q(&qm, "min")).unwrap_or(MINS[1].0);
     let page: usize = q(&qm, "page").parse().unwrap_or(1).clamp(1, 1000);
     let mut a = args(&[("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("sortBy", json!(sort)), ("minValueUsd", json!(min.parse::<f64>().unwrap_or(0.0))), ("inRangeNow", json!(now))]);
     for (k, v) in [("chain", chain), ("dex", dex)] {
@@ -76,7 +83,7 @@ pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
         action: "/smart-lps",
         filters: vec![pick("chain", "Network", chain, "", &chains, &logos), pick("dex", "DEX", dex, "", &dexes, &[])],
         toggles: vec![("now", "In range now", now)],
-        settings: vec![pick("min", "Size", min, MINS[0].0, &mins, &[]), pick("sort", "Sort", sort, "best", &sorts, &[])],
+        settings: vec![pick("min", "Size", min, MINS[1].0, &mins, &[]), pick("sort", "Sort", sort, "best", &sorts, &[])],
         ..Default::default()
     }
     .html();
@@ -86,8 +93,9 @@ pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
         Err(e) => note(e, true),
     };
     let body = format!(
-        r#"<section class="bar"><h1 class="sr">Smart LPs</h1>{bar}</section>{list}<p class="muted plf">They stayed in range and beat just holding. The past is no promise. Not financial advice.{}</p>"#,
-        v["updatedAt"].as_str().map(|t| format!(" Updated {}.", esc(&nice_time(t)))).unwrap_or_default()
+        r#"<section class="bar"><h1 class="sr">Smart LPs</h1>{bar}</section>{list}<p class="muted plf">They stayed in range and beat just holding. The past is no promise. Not financial advice.{}{}</p>"#,
+        v["updatedAt"].as_str().map(|t| format!(" Updated {}.", esc(&nice_time(t)))).unwrap_or_default(),
+        older(v)
     );
     ok(pg.render(&body), if r.is_ok() { "public, max-age=60" } else { "no-store" })
 }
@@ -103,11 +111,13 @@ mod tests {
             { "pool": "ethereum:0xdef", "pair": "WBTC-WETH", "dex": "Uniswap V3", "chain": "Ethereum", "netPct": -1.0, "feeAprPct": 8.0, "lowPct": -2.0, "highPct": 2.0, "days": 30, "nowInRange": false, "canAddOnBtb": false },
         ] });
         let h = render(&r, 1, |p| format!("/smart-lps?page={p}"));
-        for want in ["60 smart LPs", "WETH-USDC", "+3.2%", "-5% to +6%", "12 days", "/add?low=-5.04&amp;high=6", "Pancake", "Out of range", "Page 1 of 2", "page=2"] {
+        for want in ["60 smart LPs", "WETH-USDC", "+3.2%", "-5% to +6%", "12 days", "/add?low=-5.04&amp;high=6", "Pancake", "Out of range", "data-more", "Show more", "page=2"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert_eq!(h.matches("Copy range").count(), 1);
         assert!(render(&json!({ "lps": [] }), 1, |_| String::new()).contains("No LPs match"));
+        let dated = json!({ "updatedAt": "2026-12-26T03:52:00.000Z", "chains": [{ "name": "Base", "updatedAt": "2026-11-13T05:53:00.000Z" }, { "name": "Ethereum", "updatedAt": "2026-12-25T05:00:00.000Z" }] });
+        assert_eq!(older(&dated), " Older: Base: 13 Nov.");
         assert_eq!(menu(&json!([{ "name": "Base", "count": 3 }]), "All chains", |x| x.into())[1].1, "Base (3)");
     }
 }

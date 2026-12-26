@@ -600,9 +600,9 @@ impl Terms {
         match self.kind {
             Kind::Staked => {
                 // Aave's source for wstETH is "wstETH / stETH(ETH) / USD": Lido's rate times the ETH price.
-                let why = if c.eq_ignore_ascii_case("wstETH") && self.on == On::Aave { "Aave prices wstETH from Lido's own rate, so a dip in its market price does not liquidate you. ".to_string() } else { String::new() };
+                let why = if c.eq_ignore_ascii_case("wstETH") && self.on == On::Aave { "Aave uses Lido's own rate for wstETH, so a market dip does not liquidate you. ".to_string() } else { String::new() };
                 match self.rates.map(|r| (r[l.rounds - 1].borrow, r[l.rounds - 1].borrow_limit(self.start, l.s))) {
-                    Some((now, max)) if max > now => format!("{why}The real risk is the {d} borrow rate: it is {}% now, and above {}% you make less than by just holding {c}.", text_pct(now), text_pct(max)),
+                    Some((now, max)) if max > now => format!("{why}Watch the {d} borrow rate: {}% now. Above {}%, just holding {c} pays more.", text_pct(now), text_pct(max)),
                     Some((now, max)) => format!("{why}The real risk is the {d} borrow rate: at {}% it is already above the {}% this loop can bear.", text_pct(now), text_pct(max.max(0.0))),
                     None => format!("{why}The real risk is the {d} borrow rate, which can rise at any time."),
                 }
@@ -758,7 +758,7 @@ pub async fn loop_preview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     if l.close_rounds.is_none_or(|k| k > MOST_ROUNDS) { warnings.push("Closing this takes many steps, because little can be taken out at a time. Borrow less each round.".into()); }
     let owe = l.s.owed / v.d.price;
     if owe > v.can_owe * 0.05 { warnings.push(format!("This borrows {}% of the {} that is left, so the borrow rate goes up.", text_pct((owe / v.can_owe * 1000.0).round() / 10.0), d.sym)); }
-    if held.is_some_and(|h| h < amount) { warnings.push(format!("Your wallet holds {} {}, less than this loop needs.", text(held.unwrap_or(0.0)), c.sym)); }
+    if held.is_some_and(|h| h < amount) { warnings.push(if held == Some(0.0) { format!("You have no {} on this network yet.", c.sym) } else { format!("You have {} {}, less than this loop needs.", text(held.unwrap_or(0.0)), c.sym) }); }
     if wallet.is_some() {
         let after = (v.account.weighted + l.s.supplied * limits.lt) / (v.account.debt + l.s.owed);
         r["wallet"]["healthFactorAfter"] = r2(after);

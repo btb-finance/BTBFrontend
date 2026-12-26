@@ -16,21 +16,6 @@ pub(super) fn money(x: f64) -> String {
     format!("{}${}", if x < 0.0 { "-" } else { "+" }, if x.abs() >= 1000.0 { thousands(x.abs().round() as u64) } else { format!("{:.2}", x.abs()) })
 }
 
-/// One bar from the zero line, on the scale from `low` to `high`. `color`: "best", "neg" or none.
-pub(super) fn bar(n: Option<f64>, (low, high): (f64, f64), label: &str, color: &str, dim: bool, text: &str) -> String {
-    let all = (high - low).max(1e-9);
-    let zero = (0.0 - low) / all * 100.0;
-    let (from, wide) = n.map(|n| if n < 0.0 { ((n - low) / all * 100.0, -n / all * 100.0) } else { (zero, n / all * 100.0) }).unwrap_or((zero, 0.0));
-    format!(
-        r#"<div class="cb{}">{}<span class="ct">{}{}</span><b>{}</b></div>"#,
-        if dim { " dim" } else { "" },
-        if label.is_empty() { String::new() } else { format!("<span>{label}</span>") },
-        if n.is_some() { format!(r#"<i class="{color}" style="left:{from:.2}%;width:{wide:.2}%"></i>"#) } else { String::new() },
-        if low < 0.0 { format!(r#"<u style="left:{zero:.2}%"></u>"#) } else { String::new() },
-        if n.is_some() { text } else { r#"<span class="muted">Not measured</span>"# }
-    )
-}
-
 /// Its few own rules, read by `web.rs` with the rest of the style.
 pub const CSS: &str = ".cmpf{margin:16px 0 12px}.cmpf .tb-q{flex:0 0 112px;min-width:0;color:var(--text);font-weight:600}.cmpf .tb-q input{font-weight:600}
 main .cmp{padding:24px}.cmp>h2{font-size:var(--t-title);letter-spacing:var(--tight)}.cmp>p{margin:6px 0 0;font-size:var(--t-sub)}.cmp ol{list-style:none;margin:12px 0 0;padding:0}
@@ -56,9 +41,7 @@ mod tests {
     }
 
     #[test]
-    fn a_loss_is_left_of_the_zero_line() {
-        let h = bar(Some(-1.0), (-1.0, 3.0), "", "neg", false, &money(-1.0));
-        assert!(h.contains(r#"class="neg" style="left:0.00%;width:25.00%""#) && h.contains("-$1.00"), "{h}");
-        assert!(bar(None, (0.0, 1.0), "", "", false, "").contains("Not measured"));
+    fn a_loss_has_its_sign() {
+        assert_eq!([money(-1.0), money(79.4), money(1234.6)], ["-$1.00", "+$79.40", "+$1,235"]);
     }
 }

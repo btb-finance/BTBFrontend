@@ -50,25 +50,25 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
 .fhead{display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap;margin:4px 0 14px}
 .fhead h1{margin:0;font-size:var(--t-title);font-family:"Inter Tight",Inter,sans-serif;letter-spacing:var(--tight)}
 .fhead .sub{margin:4px 0 0;font-size:var(--t-sub);color:var(--mute)}
-.fseg{display:inline-flex;gap:3px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:10px}
-.fseg a{height:30px;padding:0 12px;border-radius:7px;display:inline-flex;align-items:center;font-size:var(--t-foot);font-weight:600;color:var(--soft);white-space:nowrap}
+.fseg{display:inline-flex;gap:3px;padding:3px;background:var(--well);border:1px solid var(--line);border-radius:var(--r-in)}
+.fseg a{height:30px;padding:0 12px;border-radius:var(--r-xs);display:inline-flex;align-items:center;font-size:var(--t-foot);font-weight:600;color:var(--soft);white-space:nowrap}
 .fseg a:hover{color:var(--text)}
 .fseg a.on{background:var(--card);color:var(--text);box-shadow:0 1px 2px rgba(0,0,0,.08);border:1px solid var(--line)}
-.ftray{background:var(--well);border:1px solid var(--line);border-radius:16px;padding:6px;margin:0 0 16px}
-.fkpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
-.fkpi>div{padding:14px 16px;border-right:1px dashed var(--line)}
+.ftray{background:var(--well);border:1px solid var(--line);border-radius:var(--r);padding:6px;margin:0 0 16px}
+.fkpi{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);overflow:hidden}
+.fkpi>div{padding:14px 16px;border-right:1px solid var(--line)}
 .fkpi>div:last-child{border-right:0}
 .fkpi .k{font-size:var(--t-cap);color:var(--mute);font-weight:400}
 .fkpi .v{font-size:var(--t-title2);font-weight:600;font-family:var(--font);margin-top:4px;font-variant-numeric:tabular-nums;letter-spacing:var(--tight)}
 .fkpi .v.up{color:var(--green)}
-.fcard{background:var(--card);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+.fcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);overflow:hidden}
 .fbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--line)}
 .fbar h2{margin:0;font-size:var(--t-head);font-weight:600}
 .fbar .fmeta{font-size:var(--t-foot);color:var(--mute)}
-.fq{height:32px!important;padding:0 11px!important;border-radius:8px!important;border:1px solid var(--line2)!important;background:var(--bg2)!important;color:var(--text)!important;font-size:var(--t-sub)!important;width:210px;max-width:100%}
+.fq{height:32px!important;padding:0 11px!important;border-radius:var(--r-in)!important;border:1px solid var(--line2)!important;background:var(--bg2)!important;color:var(--text)!important;font-size:var(--t-sub)!important;width:210px;max-width:100%}
 .fscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .ftbl{width:100%;border-collapse:collapse;font-size:var(--t-sub);min-width:680px}
-.ftbl th,.ftbl td{padding:11px 14px;border-bottom:1px dashed var(--line);text-align:left;vertical-align:middle}
+.ftbl th,.ftbl td{padding:11px 14px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 .ftbl th{color:var(--mute);font-weight:400;font-size:var(--t-cap);border-bottom:1px solid var(--line);white-space:nowrap}
 .ftbl tr:last-child td{border-bottom:0}
 .ftbl tbody tr:hover{background:var(--well)}
@@ -82,19 +82,19 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
 .fneg{color:var(--red)}
 .fpos{color:var(--green)}
 .fmob{display:none}
-.frisk{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:11px;padding:14px 16px}
+.frisk{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:var(--r-in);padding:14px 16px}
 .frisk b{font-size:var(--t-sub)}
 .frisk ul{margin:6px 0 0;padding-left:18px;color:var(--soft);font-size:var(--t-sub);line-height:1.55}
 @media (max-width:760px){
   .fkpi{grid-template-columns:repeat(2,minmax(0,1fr))}
   .fkpi>div:nth-child(2){border-right:0}
-  .fkpi>div:nth-child(1),.fkpi>div:nth-child(2){border-bottom:1px dashed var(--line)}
+  .fkpi>div:nth-child(1),.fkpi>div:nth-child(2){border-bottom:1px solid var(--line)}
   .fscroll{display:none}
   .fmob{display:block}
-  .fmcard{padding:12px 14px;border-bottom:1px dashed var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
+  .fmcard{padding:12px 14px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:start}
   .fmcard:last-child{border-bottom:0}
   .fmtop{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
-  .fmlegs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:2px;padding:8px 10px;background:var(--well);border-radius:8px;font-size:var(--t-foot)}
+  .fmlegs{grid-column:1/-1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:2px;padding:8px 10px;background:var(--well);border-radius:var(--r-in);font-size:var(--t-foot)}
   .fmlegs>div span.lbl{display:block;font-size:var(--t-cap2);color:var(--mute);margin-bottom:2px}
   .fmmeta{grid-column:1/-1;display:flex;justify-content:space-between;gap:8px;font-size:var(--t-cap);color:var(--mute);font-family:var(--font);font-variant-numeric:tabular-nums}
   .fq{width:100%}

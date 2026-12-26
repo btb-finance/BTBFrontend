@@ -111,17 +111,17 @@ fn result(v: &Value) -> String {
         return format!(r#"{nets}<h2 class="lph">Not possible{}</h2><p class="lpp">{}</p>"#, if open.is_empty() { " right now".into() } else { format!(" on {}", esc(s(v, "chainName"))) }, esc(s(v, "reason")));
     }
     let (staked, a, liq) = (s(v, "kind") == "staked", &v["args"], &v["liquidation"]);
-    let stat = |k: String, x: String, sub: String| format!(r#"<div><span>{k}</span><b>{x}</b><i>{sub}</i></div>"#);
+    let stat = |k: String, x: String, sub: String| format!(r#"<div><span>{k}<small>{sub}</small></span><b>{x}</b></div>"#);
     let coin = s(&v["ifUp10"], "coin");
     let usd_price = s(liq, "unit").starts_with("USD");
     let price = |x: &Value| if usd_price { usd(x.as_f64().unwrap_or(0.0)) } else { num(x) };
     let line = stat(
-        if usd_price { format!("Liquidated when {} is", esc(coin)) } else { format!("Liquidated when 1 {} is", esc(s(a, "collateral"))) },
+        if usd_price { format!("Liquidated if {} is", esc(coin)) } else { format!("Liquidated if 1 {} is", esc(s(a, "collateral"))) },
         if usd_price { price(&liq["price"]) } else { format!("{} {}", price(&liq["price"]), esc(s(a, "debt"))) },
         format!("{} {} today's {}", percent(&liq["distancePct"]), if liq["when"] == "rises" { "above" } else { "below" }, price(&liq["priceNow"])),
     );
     let moved = |k: &str, way: &str| stat(format!("{} {way} 10%", esc(coin)), signed(&v[k]["resultUsd"]), if v[k]["liquidated"] == true { "and it is liquidated".into() } else { "from the price alone".into() });
-    let stats = if staked { stat("First year, fees included".into(), signed(&v["year"]["firstYearAfterFeesUsd"]), format!("against just holding {}", esc(s(a, "collateral")))) + &line } else { moved("ifUp10", "up") + &moved("ifDown10", "down") + &line };
+    let stats = if staked { stat("First year, after fees".into(), signed(&v["year"]["firstYearAfterFeesUsd"]), format!("against just holding {}", esc(s(a, "collateral")))) + &line } else { moved("ifUp10", "up") + &moved("ifDown10", "down") + &line };
 
     let dot = |c: &str, t: &str| format!(r#"<li class="{c}">{}</li>"#, esc(t));
     let mut lines = String::new();
@@ -132,7 +132,7 @@ fn result(v: &Value) -> String {
     let rounds = a["rounds"].as_u64().unwrap_or(1);
     let close: String = v["wallet"]["loops"].as_array().into_iter().flatten().map(|l| close_button(v, l)).collect();
     format!(
-        r#"{nets}<h2 class="lph">{}</h2><p class="muted lpp">{} on {}</p><div class="lps">{stats}</div><ul class="lpl">{lines}</ul><div class="lpb">{}{close}{}</div>"#,
+        r#"{nets}<h2 class="lph">{}</h2><p class="muted lpp">{} on {}</p><div class="glist lps">{stats}</div><ul class="lpl">{lines}</ul><div class="lpb">{}{close}{}</div>"#,
         esc(s(v, "headline")), esc(s(v, "protocol")), esc(s(v, "chainName")), direct::button("Open loop", "btn go", &step(v, "loop_open", a)), more(v, staked, rounds)
     )
 }
@@ -162,22 +162,22 @@ fn more(v: &Value, staked: bool, rounds: u64) -> String {
         if x["possible"] == true { format!(r#"<tr><td>{name}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, percent(&x["liquidationDistancePct"]), cash(&x["feesUsd"]), signed(&x["firstYearAfterFeesUsd"])) }
         else { format!(r#"<tr><td>{name}</td><td class="n" colspan="3">Not possible with this amount</td></tr>"#) }
     }).collect();
-    format!(r#"<details class="lpd"><summary class="btn">Show more</summary>{h}<table class="lpt"><thead><tr><th>Instead</th><th class="n">Liquidated after</th><th class="n">Fees</th><th class="n">First year</th></tr></thead><tbody>{others}</tbody></table><p class="muted lpn">Rates change all the time. Not financial advice.</p></details>"#)
+    format!(r#"<details class="lpd"><summary>Show all numbers</summary><div class="glist">{h}</div><table class="lpt"><thead><tr><th>Instead</th><th class="n">Liquidated after</th><th class="n">Fees</th><th class="n">First year</th></tr></thead><tbody>{others}</tbody></table><p class="muted lpn">Rates change all the time. Not financial advice.</p></details>"#)
 }
 
 const CSS: &str = "
 .lpg{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:stretch}.lpw .panel{margin:0}.lpw .pad{padding:24px}
-.lpi{display:grid;gap:18px;align-content:start}.lpf{display:grid;gap:8px;min-width:0}.lpf>span:first-child{color:var(--mute);font-size:var(--t-foot)}.lpf .input{width:100%;height:var(--ctl);box-sizing:border-box}.lpw .lpf .picks{margin:0;flex-wrap:wrap;padding:0}
-.lpe{margin:0}.lph{font-size:var(--t-title);margin:0;line-height:1.15}.lpp{margin:8px 0 0}
-.lps{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:18px;margin:22px 0}.lps span,.lps i{display:block;font-style:normal;color:var(--mute);font-size:var(--t-foot)}.lps b{display:block;margin:4px 0;font-size:var(--t-title2);font-variant-numeric:tabular-nums}.lps b span{display:inline;font-size:inherit}
+.lpi{display:grid;gap:18px;align-content:start}.lpf{display:grid;gap:8px;min-width:0}.lpf>span:first-child{color:var(--mute);font-size:var(--t-foot)}.lpf .input{width:100%;height:var(--ctl);box-sizing:border-box}.lpw .lpf .picks{margin:0}
+.lpw .panel{border:0;border-radius:var(--r);background:var(--card)}.lpe{margin:0}.lph{font-size:var(--t-title2);letter-spacing:-.02em;margin:0;line-height:1.2;text-wrap:balance}.lpp{margin:4px 0 0;font-size:var(--t-sub)}
+.lpw .glist{background:var(--fill)}.lpw .glist>div{margin:0 16px;min-height:54px}.lps{margin:18px 0 14px}.lpw .glist b{text-align:right}.lpw .glist b span{font-size:inherit}
 .lpw :is(.lps,.lpr,.lpt) .ok{color:var(--green)}.lpw :is(.lps,.lpr,.lpt) .bad{color:var(--red)}
-.lpl{list-style:none;margin:0 0 20px;padding:0;display:grid;gap:10px;color:var(--soft)}.lpl li{position:relative;padding-left:18px;color:var(--soft)}.lpl li::before{content:'';position:absolute;left:0;top:.5em;width:8px;height:8px;border-radius:50%;background:var(--mute)}.lpl .warn::before{background:var(--amber)}.lpl .ok::before{background:var(--green)}
-.lpb{display:flex;flex-wrap:wrap;gap:8px}.lpd summary{list-style:none;cursor:pointer;display:inline-flex}.lpd summary::-webkit-details-marker{display:none}.lpd[open] summary{display:none}.lpd[open]{flex:1 1 100%;margin-top:12px}
-.lpr{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-top:1px solid var(--line);font-size:var(--t-sub)}.lpr>span{color:var(--mute)}.lpr b{text-align:right;font-variant-numeric:tabular-nums}
+.lpl{list-style:none;margin:0 0 20px;padding:0 2px;display:grid;gap:8px}.lpl li{position:relative;padding-left:16px;color:var(--mute);font-size:var(--t-foot);line-height:1.45}.lpl li::before{content:'';position:absolute;left:0;top:.5em;width:7px;height:7px;border-radius:50%;background:var(--line2)}.lpl .warn{color:var(--text)}.lpl .warn::before{background:var(--amber)}.lpl .ok::before{background:var(--green)}
+.lpb{display:flex;flex-wrap:wrap;gap:8px}.lpb .btn{height:var(--ctl-l);flex:1 1 220px;justify-content:center}.lpd{flex:1 1 100%}.lpd summary{display:flex;align-items:center;justify-content:center;height:44px;list-style:none;cursor:pointer;color:var(--blue);font-size:var(--t-body)}.lpd summary::-webkit-details-marker{display:none}.lpd[open] summary{display:none}.lpd[open]{margin-top:12px}
+.lpw .glist>.lpr{min-height:46px;font-size:var(--t-sub)}.lpr>span{color:var(--mute)}
 .lpt{width:100%;margin-top:14px;font-size:var(--t-sub)}.lpt :is(th,td){padding-left:0;padding-right:0;white-space:normal}.lpt .n{padding-left:10px}.lpt th{background:none}.lpn{margin:14px 0 0;font-size:var(--t-foot)}
 .lpm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:var(--t-sub);padding:6px 0}#lp-mine p{margin:0}
 @media (max-width:1000px){.lpg{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:640px){.lpw .pad{padding:18px var(--pad)}.lpw .panel{margin:0 calc(var(--pad)*-1)}.lps{grid-template-columns:repeat(2,minmax(0,1fr))}.lpb>*,.lpd summary{flex:1 1 100%;width:100%;justify-content:center;box-sizing:border-box}}
+@media (max-width:640px){.lpw .pad{padding:18px}.lpw .panel{margin:0}}
 ";
 
 /// Asks only for an amount the person typed; the pills and the network ask again.

@@ -34,7 +34,7 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     let body = format!(
         r#"<h1 class="sr">Portfolio</h1><div class="pfe"><button class="btn go" type="button" id="connect">Connect wallet</button><div class="pfe-or">or look up any address</div>
 <form method="get" action="/portfolio"><input name="wallet" aria-label="Wallet address" placeholder="0x... or a Solana address" value="{}" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" type="submit">Show</button></form>{}</div><p class="pfe-s"><a href="/portfolio/demo">See a sample</a></p>
-<style>.pfe{{max-width:440px;margin:clamp(24px,10vh,96px) auto 0;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:20px}}.pfe .btn{{height:48px}}.pfe>.btn{{width:100%}}.pfe-or{{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--mute);font-size:var(--t-sub)}}.pfe-or:before,.pfe-or:after{{content:"";flex:1;height:1px;background:var(--line)}}.pfe form{{display:flex;gap:8px}}.pfe input{{flex:1;min-width:0;height:48px}}.pfe form .btn{{flex:none;padding:0 18px}}.pfe .note{{margin:12px 0 0}}.pfe-s{{text-align:center;margin:16px 0;font-size:var(--t-sub)}}</style>
+<style>.pfe{{max-width:440px;margin:clamp(24px,10vh,96px) auto 0;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}}.pfe .btn{{height:var(--ctl-l);font-size:var(--t-head)}}.pfe>.btn{{width:100%}}.pfe-or{{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--mute);font-size:var(--t-sub)}}.pfe-or:before,.pfe-or:after{{content:"";flex:1;height:1px;background:var(--line)}}.pfe form{{display:flex;gap:8px}}.pfe input{{flex:1;min-width:0;height:48px}}.pfe form .btn{{flex:none;padding:0 18px}}.pfe .note{{margin:12px 0 0}}.pfe-s{{text-align:center;margin:16px 0;font-size:var(--t-sub)}}</style>
 "#,
         esc(typed),
         if bad_input { note("That does not look like a wallet address. EVM addresses start with 0x and have 42 characters.", true) } else { String::new() }
@@ -110,19 +110,21 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
     let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if sol && t.len() > 10 { format!(" · {}..{}", esc(&t[..4]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
-    // Manage sits on the position's own row and opens the side panel: collect, remove or close it there (also one a BTB
-    // smart wallet or a gauge holds).
+    // Both sit on the position's own row and open the side panel: Auto keeps it in range (or shows its settings), Manage
+    // collects, removes or closes it (also one a BTB smart wallet or a gauge holds).
     let button = match s(p, "tokenId") {
-        t if manage && !sol && !t.is_empty() => format!(
-            r#"<div class="act"><a class="btn go" href="/lp/{}/{}?pm={}">Manage</a></div>"#,
-            esc(&urlenc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase())), esc(&urlenc(t)), esc(&urlenc(s(p, "positionManager")))
-        ),
+        t if manage && !sol && !t.is_empty() => {
+            let (c, t, pm) = (esc(&urlenc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase())), esc(&urlenc(t)), esc(&urlenc(s(p, "positionManager"))));
+            let can = !auto.is_empty() || p["chainId"].as_i64().is_some_and(|id| crate::autolp::plan::adapter_for(id, s(p, "positionManager")).is_some());
+            let auto_btn = if can { format!(r#"<a class="btn" href="/portfolio/auto/start?chain={c}&id={t}&pm={pm}">{}</a>"#, if auto.is_empty() { "Auto" } else { "Auto on" }) } else { String::new() };
+            format!(r#"<div class="act">{auto_btn}<a class="btn go" href="/lp/{c}/{t}?pm={pm}">Manage</a></div>"#)
+        }
         _ => String::new(),
     };
     let k = |part: &str| format!("{}{part}", live_key("p", s(p, "chain"), if sol { s(p, "tokenId").to_string() } else { format!("{}{}", s(p, "dex"), s(p, "tokenId")) }.as_str().replace(' ', "").as_str()));
     let mut h = format!(
-        r#"<div class="lp{}"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b">{} · {}{id}</div><div class="c">{state}{auto}</div>{button}"#,
-        if button.is_empty() { "" } else { " has" }, esc(s(p, "pair")), live(&k("v"), &money_cell(&p["valueUsd"])), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain")), state = live(&k("s"), state)
+        r#"<div class="lp{}" data-nm="{}:{}:{}"><div class="a">{}{fee}</div><div class="v">{}</div><div class="b"><span class="nm"></span>{} · {}{id}</div><div class="c">{state}{auto}</div>{button}"#,
+        if button.is_empty() { "" } else { " has" }, p["chainId"], esc(s(p, "tokenId")), esc(&s(p, "positionManager").to_lowercase()), esc(s(p, "pair")), live(&k("v"), &money_cell(&p["valueUsd"])), esc(&shown_dex(s(p, "dex"))), esc(s(p, "chain")), state = live(&k("s"), state)
     );
     // Price range, with the current price marked on it.
     let pr = &p["price"];
@@ -140,12 +142,12 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
             let far = |k: &str| pr[k].as_f64().is_some_and(|x| x.abs() >= 10_000.0);
             let hint = match (pr["toEnterPct"].as_f64(), pct("toEnterPct"), pct("toLowPct"), pct("toHighPct")) {
                 (Some(x), Some(by), ..) => format!("Back in range if the price {} {by}", if x < 0.0 { "falls" } else { "rises" }),
-                (None, _, Some(down), Some(_)) if far("toHighPct") => format!("Leaves the range {down} down"),
-                (None, _, Some(down), Some(up)) => format!("Leaves the range {down} down or {up} up"),
+                (None, _, Some(down), Some(_)) if far("toHighPct") => format!("Leaves range at -{down}"),
+                (None, _, Some(down), Some(up)) => format!("Leaves range at -{down} or +{up}"),
                 _ => String::new(),
             };
             h.push_str(&live(&k("r"), &format!(
-                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span>Low<b>{}</b></span><span>{now}<b>{}</b></span><span>High<b>{}</b></span></div><div class="hint"><span>{hint}</span><span>{}</span></div></div>"#,
+                r#"<div class="rng{}"><div class="track"><div class="fill" style="left:0;right:0;--at:{at:.1}%"></div><i style="left:{at:.1}%"></i></div><div class="lbl"><span><em>Low</em><b>{}</b></span><span>{now}<b>{}</b></span><span><em>High</em><b>{}</b></span></div><div class="hint"><span>{hint}</span><span>{}</span></div></div>"#,
                 if out { " out" } else { "" }, top(lo), if cur >= 1e12 { ">1T".to_string() } else { sig(cur) }, top(hi), esc(s(pr, "unit"))
             )));
         }
@@ -304,7 +306,7 @@ function hydrateExtras(){
   }
 }
 hydrateExtras();
-window.__pfPoll=poll;var asked=0;
+window.__pfPoll=poll;var asked=0;window.btbNames(el);
 /* A new coin or position (or one gone) needs the whole page again, but never while the person is typing or filtering. */
 function busy(){var a=document.activeElement,q=document.getElementById('pf-hq');return (a&&el.contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||(q&&q.value)||String(getSelection())}
 function newest(d){if(el.dataset.state!=='ready')return;var row=/^[tpd].*v$/,l=d.l||{},have={},other=d.state!=='ready';el.querySelectorAll('[data-l]').forEach(function(x){have[x.dataset.l]=1;if(row.test(x.dataset.l)&&!(x.dataset.l in l))other=true});for(var k in l)if(row.test(k)&&!have[k])other=true;
@@ -312,11 +314,16 @@ function newest(d){if(el.dataset.state!=='ready')return;var row=/^[tpd].*v$/,l=d
  window.btbPut(el,d)}
 window.btbLive(el,function(){return '/portfolio/'+w+'/data?live=1'},newest);
 if(el.dataset.state==='ready')return;
-function poll(){fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){var st=r.headers.get('x-pf');return r.text().then(function(h){el.innerHTML=h;el.dataset.state=st;hydrateExtras();if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
+/* What is on the page stays until the whole new read is in: never placeholders over real numbers, never under the person's hands. */
+function poll(){if(!el.isConnected)return;fetch('/portfolio/'+w+'/data',{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;var st=r.headers.get('x-pf');return r.text().then(function(h){
+ var full=!el.querySelector('.pfload'),open=el.querySelector('details[open]');
+ if(full&&(st!=='ready'||busy()||open)){if(st!=='ready')window.__pfMark(el);setTimeout(poll,3000);return}
+ el.innerHTML=h;el.dataset.state=st;if(st==='ready')window.__pfKeep(el,h);hydrateExtras();window.btbNames(el);if(st!=='ready')setTimeout(poll,3000)})}).catch(function(){setTimeout(poll,5000)})}
 setTimeout(poll,300);
 })();"#;
-    pg.extra_js = Some(js);
-    ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
+    static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    pg.extra_js = Some(J.get_or_init(|| format!("{}{js}", super::auto_page::NAMES_JS)));
+    ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>{KEPT}"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
 }
 
 /// With an Ethereum and a Solana wallet both connected: tabs for All (the two together), Ethereum and Solana.
@@ -405,10 +412,21 @@ pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store"), ("x-pf", state)], inner).into_response()
 }
 
+/// The last complete view stays in this browser (not on our server), so a wallet seen before opens with its numbers at
+/// once while the new read runs. Kept for a week, for the last wallets only, and dropped on disconnect.
+const KEPT: &str = r#"<script>(function(){var el=document.getElementById('pf');if(!el)return;
+function key(){var w=el.dataset.w;if(w==='all')w+=(document.cookie.match(/btb_(wallet|sol)=[^;]+/g)||[]).sort().join();return 'btb-pf:'+w}
+function all(){return Object.keys(localStorage).filter(function(k){return k.indexOf('btb-pf:')===0})}
+window.__pfKeep=function(e,h){var k=key();try{all().filter(function(x){return x!==k}).slice(2).forEach(function(x){localStorage.removeItem(x)});localStorage.setItem(k,JSON.stringify({at:Date.now(),h:h}))}catch(_){try{all().forEach(function(x){localStorage.removeItem(x)})}catch(_){}}};
+window.__pfMark=function(e){if(!e.querySelector('.pfupd'))e.insertAdjacentHTML('afterbegin','<div class="pfupd" role="status"><i></i>Updating</div>')};
+if(el.dataset.state==='ready'){window.__pfKeep(el,el.innerHTML);return}
+if(el.querySelector('.pfload'))try{var s=JSON.parse(localStorage.getItem(key())||'null');if(s&&Date.now()-s.at<6048e5)el.innerHTML=s.h;else return}catch(_){return}
+window.__pfMark(el)})();</script>"#;
+
 /// Shown while the full read is running: the balances if they are in, placeholders for the rest.
 fn render_partial(_wallet: &str, t: &Value) -> String {
     let mut body = String::from(STYLE);
-    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:8px;animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:var(--t-sub);margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pfp 1s ease-in-out infinite}</style>"#);
+    body.push_str(r#"<style>@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:var(--r-in);animation:pfp 1.2s ease-in-out infinite}.pfload{color:var(--mute);font-size:var(--t-sub);margin:16px 2px 4px;display:flex;align-items:center;gap:8px}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pfp 1s ease-in-out infinite}</style>"#);
     body.push_str(r#"<h1 class="sr pf-h1">Portfolio</h1>"#);
     let toks = t["tokens"].as_array().cloned().unwrap_or_default();
     body.push_str(r#"<div class="strip"><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div><div><div class="skel" style="height:44px"></div></div></div>"#);
@@ -482,7 +500,7 @@ fn notifications_html(o: &Value, demo: bool) -> (usize, String) {
                 "lp_out_of_range" => (
                     format!("<b>{}</b> is out of range", esc(s(w, "pair"))),
                     format!("{} on {} · {} not earning fees", esc(&shown_dex(s(w, "dex"))), esc(s(w, "chain")), dollars(num(&w["valueUsd"]))),
-                    if demo { "/portfolio".to_string() } else { w["manageLink"].as_str().unwrap_or("/portfolio").to_string() },
+                    if demo { "/portfolio".to_string() } else if w["autoManaged"] == true { "/portfolio/auto".to_string() } else { w["manageLink"].as_str().unwrap_or("/portfolio").to_string() },
                 ),
                 "aave_health" => (
                     format!("<b>{} on {}</b> health factor {:.2}", esc(w["protocol"].as_str().unwrap_or("Aave")), esc(s(w, "chain")), num(&w["healthFactor"])),
@@ -513,14 +531,16 @@ pub async fn demo() -> Response {
     let mut pg = Page::new("Portfolio sample", "portfolio", None);
     pg.canonical = Some("/portfolio/demo");
     pg.tools.push("wallet_overview");
-    ok(pg.render(&render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true)), "public, max-age=300")
+    ok(pg.render(&format!(r#"<div id="pf">{}</div>"#, render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true))), "public, max-age=300")
 }
 
 pub(super) const STYLE: &str = r#"<style>
-body:has(.pf-h1) header .hd{visibility:hidden}@media (max-width:430px){body:has(h1.sr.pf-h1) header:has(.hd b) #themebtn{display:inline-grid!important}}
+#pf{position:relative}.pfupd{position:absolute;z-index:2;top:14px;right:16px;display:flex;align-items:center;gap:7px;color:var(--mute);font-size:var(--t-foot)}.pfupd i{width:7px;height:7px;border-radius:50%;background:var(--blue);animation:pfu 1s ease-in-out infinite}@keyframes pfu{0%,100%{opacity:.35}50%{opacity:1}}
+
+
 /* Every button on this page looks the same: quiet, dark words. */
-:is(.pf-tray,.opp) .btn:is(.orange,.go){background:var(--card2);color:var(--text);border:1px solid var(--line2);font-weight:400}
-.pf-tray{background:var(--card);border:1px solid var(--line);border-radius:16px;margin:14px 0}
+:is(.pf-tray,.opp) .btn:is(.orange,.go){background:var(--fill);color:var(--text);border:0}
+.pf-tray{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:14px 0}
 .pf-trayhead{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:52px;padding:8px 16px;box-sizing:border-box}
 .pf-trayhead h2{margin:0;font-size:var(--t-head);font-weight:600;display:flex;flex-wrap:wrap;align-items:center;gap:0 8px}
 .pf-trayhead .sub{font-size:var(--t-sub);color:var(--mute);font-weight:400}
@@ -528,7 +548,7 @@ body:has(.pf-h1) header .hd{visibility:hidden}@media (max-width:430px){body:has(
 .pf-in{border-top:1px solid var(--line)}
 .pf-big{font-family:var(--font);font-size:var(--t-hero);font-weight:600;letter-spacing:var(--tight);line-height:1.05;font-variant-numeric:tabular-nums}
 .pf-big .cents{color:inherit;font-weight:600;letter-spacing:var(--tight)}
-.pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;font-size:var(--t-sub);font-weight:600;font-variant-numeric:tabular-nums}
+.pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:var(--r-in);font-size:var(--t-sub);font-weight:600;font-variant-numeric:tabular-nums}
 .pf-delta.up{background:var(--green-soft);color:var(--green)}.pf-delta.dn{background:var(--red-soft);color:var(--red)}.pf-delta.flat{background:var(--card2);color:var(--mute)}
 main .pf-tray.pf-nw.pf-nw,.pf-tray>.pf-nw{padding:20px 16px}.pf-day{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-top:10px;font-size:var(--t-sub);font-variant-numeric:tabular-nums}.pf-mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,170px));gap:14px 12px;margin-top:22px}.pf-age{margin:20px 0;text-align:center;font-size:var(--t-foot)}
 main table.lean.pf-htbl :is(th,td):first-child{padding-left:16px}main table.lean.pf-htbl :is(th,td):last-child{padding-right:16px}main table.lean.pf-htbl tr:last-child td{border-bottom:0}main table.lean.pf-htbl .pf-ico img{margin:0;vertical-align:0}main table.lean.pf-htbl .pf-ico>img:not(.pf-chb){width:100%;height:100%}main table.lean.pf-htbl .pf-ico .pf-chb{width:14px;height:14px}
@@ -540,35 +560,48 @@ main table.lean.pf-htbl :is(th,td):first-child{padding-left:16px}main table.lean
 .pf-ico>img:not(.pf-chb){position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}
 .pf-ico .pf-chb{position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card);object-fit:cover}
 .pf-ico.sm{width:24px;height:24px;font-size:var(--t-cap2)}.pf-ico.sm .pf-chb{width:12px;height:12px}
-.pf-posrow{display:grid;grid-template-columns:minmax(150px,.9fr) minmax(180px,1.5fr) auto;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px dashed var(--line)}
+.pf-posrow{display:grid;grid-template-columns:minmax(150px,.9fr) minmax(180px,1.5fr) auto;gap:14px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--line)}
 .pf-posrow:last-child{border-bottom:0}
-.pf-apy{display:inline-block;padding:2px 8px;border-radius:6px;background:var(--green-soft);color:var(--green);font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;margin-top:4px}
-.pf-aprow{box-sizing:border-box;min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:1px dashed var(--line)}
+.pf-apy{display:inline-block;padding:2px 8px;border-radius:var(--r-xs);background:var(--green-soft);color:var(--green);font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);font-weight:600;margin-top:4px}
+.pf-aprow{box-sizing:border-box;min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;border-bottom:1px solid var(--line)}
 .pf-aprow:last-child{border-bottom:0}
 .pf-apleft{display:flex;align-items:center;gap:10px;min-width:0}.pf-apleft>div{min-width:0}
 .pf-aptit{font-size:var(--t-sub)}.pf-apsub{font-size:var(--t-foot);color:var(--mute);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .pf-apright{display:flex;align-items:center;gap:10px;flex:none}
-.pf-tray .rng.full span+span{display:none}.pf-tray .lp>span:has(>.rng){grid-column:1/-1;min-width:0}
+.pf-tray .rng.full span+span{display:none}.lp>span:has(>.rng){grid-column:1/-1;min-width:0}.lp>span>.rng{max-width:none}
 /* The rest of a long list opens with "Show all". */
 .pf-list.op:not(.open)>:nth-child(n+4),.pf-list.tks:not(.open):not(.filt)>:nth-child(n+9),.pf-list.po:not(.open)>:nth-child(n+6),.pf-list.ap:not(.open)>:nth-child(n+5){display:none}
-.pf-tray .opp{margin:0!important;border:0;border-bottom:1px dashed var(--line);border-radius:0;background:none;padding:10px 16px}.pf-tray .opp:last-child{border-bottom:0}.pf-tray .opp>div:last-child{display:flex;align-items:center;gap:16px}.pf-tray .opp .gain{margin:0;white-space:nowrap}.pf-tray .opp .btn{width:auto;flex:1 0 auto}
-button.pf-more{height:36px;min-height:36px;padding:0;background:none;border:0;color:var(--blue);font-size:var(--t-foot)}
+.pf-tray .opp{margin:0!important;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 16px}.pf-tray .opp:last-child{border-bottom:0}.pf-tray .opp>div:last-child{display:flex;align-items:center;gap:16px}.pf-tray .opp .gain{margin:0;white-space:nowrap}.pf-tray .opp .btn{width:auto;flex:1 0 auto}
+/* Titles stand on the page, their rows in one rounded card; lines are thin and start at the words. */
+#pf{--line:var(--sep)}#pf .pf-tray.pf-tray{margin:30px 0 0;padding:0;border:0;border-radius:0;background:none;overflow:visible}#pf .pf-in,#pf #pf-approvals,#pf .pf-tray>.pf-nw{border:0;border-radius:var(--r);background:var(--card);overflow:hidden}#pf .pf-trayhead{min-height:40px;margin-bottom:8px;padding:0 4px}#pf .pf-trayhead h2{font-size:var(--t-title3);letter-spacing:-.01em}#pf .pf-trayhead a.btn{height:auto;min-height:0;padding:6px 0;background:none;color:var(--blue);font-size:var(--t-body);font-weight:400}#pf .pf-trayfoot{margin:0;border:0;background:none}#pf #pf-approvals .pf-trayfoot{border-top:.5px solid var(--sep)}
+#pf .pf-tray.pf-nw.pf-nw{margin-top:0;padding:clamp(22px,4vh,40px) 0 0;text-align:center}#pf .pf-big{font-size:clamp(46px,8vw,72px)}#pf .pf-day{justify-content:center;gap:4px 8px;font-size:var(--t-body)}#pf .pf-delta{padding:0;background:none!important;font-size:inherit}
+#pf .pf-mgrid{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;margin-top:26px;padding:16px 0;border-radius:var(--r);background:var(--card)}#pf .pf-mcell+.pf-mcell{border-left:.5px solid var(--sep)}
+#pf .pf-htool{display:flex;flex-wrap:nowrap;gap:8px;margin:0 0 10px;padding:0;border:0}#pf .pf-htool .tb-l{flex:1;flex-wrap:nowrap;min-width:0}#pf .pf-htool .tb-q{flex:1 1 0;min-width:0}#pf .pf-htool .tb-l>:not(.tb-q){flex:none}
+.opr{display:flex;align-items:center;gap:14px;min-height:68px;padding:10px 18px;box-sizing:border-box;color:var(--text)}.opr+.opr{border-top:.5px solid var(--sep)}.opr>span{flex:1;min-width:0}.opr b{display:block;font-size:var(--t-body);font-weight:600}.opr small{display:block;margin-top:1px;color:var(--mute);font-size:var(--t-foot);line-height:1.4}.opr .r{flex:none;text-align:right}.opr .r b{color:var(--green);font-variant-numeric:tabular-nums}.opr::after{content:"";flex:none;width:8px;height:8px;border:solid var(--mute);border-width:2px 2px 0 0;transform:rotate(45deg);opacity:.7}div.opr::after{display:none}@media (hover:hover){a.opr:hover{background:var(--fill)}}
+@media (max-width:640px){#pf .pf-mgrid{display:block;margin-top:24px;padding:0 18px;text-align:left}#pf .pf-mcell{display:flex;align-items:center;justify-content:space-between;min-height:48px}#pf .pf-mcell+.pf-mcell{border-left:0;border-top:.5px solid var(--sep)}#pf .pf-mcell .mk{font-size:var(--t-body);color:var(--text)}#pf .pf-mcell .mv{margin:0;font-size:var(--t-body)}#pf .pf-htool .tbp{padding:0 13px}}
+button.pf-more{height:44px;min-height:44px;padding:0 12px;background:none;border:0;color:var(--blue);font-size:var(--t-body);font-weight:400}
 @media (min-width:1101px){.pf-aptit,.pf-apsub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pf-apsub{flex-wrap:nowrap}
-/* A position is one row on a computer: name, range, tokens, value, button. */
-.pf-tray .lp,.pf-tray .lp.has{grid-template-columns:minmax(0,1fr) minmax(0,1.7fr) minmax(0,1.1fr) 100px 92px;gap:3px 24px;align-items:center;padding:12px 16px}
-.pf-tray .lp>.a{grid-area:1/1}.pf-tray .lp>.b{grid-area:2/1}.pf-tray .lp>.rng,.pf-tray .lp>span:has(>.rng){grid-area:1/2/3/3;margin:0;max-width:none}.pf-tray .lp>.v{grid-area:1/4}.pf-tray .lp>.c{grid-area:2/4}.pf-tray .lp>.act{grid-area:1/5/3/6;justify-self:end}
-.pf-tray .lp .rng{margin:0;max-width:none}.pf-tray .lp>.tk{grid-column:3;margin:0}.pf-tray .lp>.tk.go{grid-column:1/-1}.pf-tray .rng .lbl b{display:inline;margin-left:5px;font-size:inherit}}
+}
+/* A position is one row on a computer, on the same three lines in every column: name, range, tokens, value, button. Nothing breaks onto a
+   line of its own; what has no room (the unit, the fees of each token) is left out here and stands in the Manage panel. */
+@media (min-width:1180px){.pf-tray .lp,.pf-tray .lp.has{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1.2fr) 112px 84px;grid-template-rows:22px 20px;grid-auto-rows:20px;gap:2px 20px;align-items:center;padding:14px 16px}
+.pf-tray .lp>:is(.a,.b,.c,.v){white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.pf-tray .lp>.a{grid-area:1/1}.pf-tray .lp>.b{grid-area:2/1}.pf-tray .lp>.v{grid-area:1/4}.pf-tray .lp>.c{grid-area:2/4}.pf-tray .lp>.act{grid-area:1/5/4/6;align-self:center;display:grid;gap:4px}.pf-tray .lp>.act .btn{height:30px;min-height:30px;padding:0 12px;font-size:var(--t-foot)}
+.pf-tray .lp>.rng:not(.full),.pf-tray .lp>span:has(>.rng:not(.full)){grid-area:1/2/4/3;align-self:start}.pf-tray .lp>.rng.full,.pf-tray .lp>span:has(>.rng.full){grid-area:1/2}
+.pf-tray .lp .rng{margin:0;max-width:none}.pf-tray .rng .track{margin:7px 0}.pf-tray .rng .lbl{margin:2px 0 0;line-height:20px;flex-wrap:nowrap}.pf-tray .rng.full .lbl{margin:0}.pf-tray .rng .lbl b{display:inline;margin-left:5px;font-size:inherit}.pf-tray .rng .lbl em{display:none}.pf-tray .rng .lbl em+b{margin:0}.pf-tray .rng .lbl span{white-space:nowrap}.pf-tray .rng .lbl:has(+.hint) span{flex:none}
+.pf-tray .rng .hint{margin:2px 0 0;height:20px;line-height:20px;overflow:hidden}
+.pf-tray .lp>.tk{grid-column:3;margin:0;height:20px;line-height:20px;overflow:hidden;gap:0 14px}.pf-tray .lp>.tk.m span:nth-child(3){order:1}.pf-tray .lp>.tk.m span:nth-child(2):not(:last-child){order:2}.pf-tray .lp>.tk.go{grid-column:1/-1;height:auto}}
 .pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:var(--t-head)}
-.alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:12px;padding:12px 16px;margin:8px 0}
+.alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:var(--r-in);padding:12px 16px;margin:8px 0}
 .alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--amber)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
 .alert .t,.opp .t{min-width:0}.alert .t b,.opp .t b{color:var(--text);font-weight:600}.alert .t div,.opp .t div{color:var(--mute);font-size:var(--t-sub);margin-top:2px}.opp .t p{margin:0;color:var(--soft);font-size:var(--t-sub);line-height:1.45}
 .alert .btn,.opp .btn{flex:none}.gain{color:var(--green);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-sub);margin-bottom:8px;text-align:right}
-.rows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
+.rows{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);overflow:hidden}
+.prow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.prow:last-child{border-bottom:0}
 .prow .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.prow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}
 .prow .b{color:var(--mute);font-size:var(--t-foot);min-width:0;overflow-wrap:anywhere}.prow .c{text-align:right;font-size:var(--t-foot);color:var(--mute);white-space:nowrap}.prow .c .ok{color:var(--green)}.prow .c .warn{color:var(--amber)}
 .lp.has,.prow.has{grid-template-columns:minmax(0,1fr) auto auto}.has>.act{grid-column:3;grid-row:1/3;align-self:center}.has>.act .btn{height:36px;min-height:36px}
-.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px dashed var(--line);align-items:baseline}.lp:last-child{border-bottom:0}
+.lp{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 16px;padding:14px 16px;border-bottom:1px solid var(--line);align-items:baseline}.lp:last-child{border-bottom:0}@media (max-width:1179px){.lp.has{grid-template-columns:minmax(0,1fr) auto}.lp.has>.act{order:9;grid-column:1/-1;grid-row:auto;align-self:auto;display:flex;gap:8px;margin-top:10px}.lp.has>.act .btn{flex:1;height:var(--ctl);min-height:var(--ctl)}}
 .lp .a{font-weight:600;color:var(--text);overflow-wrap:anywhere}.lp .fee{white-space:nowrap;color:var(--mute);font-weight:400;font-size:var(--t-foot);margin-left:8px}
 .lp .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.lp .b{color:var(--mute);font-size:var(--t-foot);overflow-wrap:anywhere}.lp .c{text-align:right;font-size:var(--t-foot);color:var(--mute)}.lp .c .ok{color:var(--green)}.lp .c .warn{color:var(--amber)}
 .rng{grid-column:1/-1;margin-top:8px;max-width:580px}.rng .track{position:relative;height:8px;border-radius:4px;background:var(--card2)}.rng .fill{position:absolute;top:0;bottom:0;border-radius:4px;background:linear-gradient(90deg,var(--blue) var(--at,50%),var(--green) var(--at,50%))}
@@ -576,12 +609,12 @@ button.pf-more{height:36px;min-height:36px;padding:0;background:none;border:0;co
 /* The first token is green (held above the price), the second blue (below it), as on the Add page. */
 .tk.two>span::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.tk.two>span+span::before{background:var(--blue)}
 .rng i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--text);transform:translateX(-50%)}.rng.out i{background:var(--amber)}
-.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl b{color:var(--text);font-weight:600}.rng .lbl b{display:block;font-size:var(--t-sub)}.rng .lbl{flex-wrap:wrap}.rng .lbl b{white-space:nowrap}.rng .lbl:has(+.hint) span{flex:1}.rng .lbl:has(+.hint) span:nth-child(2){text-align:center}.rng .lbl:has(+.hint) span:nth-child(3){text-align:right}.rng .hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-top:6px;font-size:var(--t-foot);color:var(--mute)}.rng.out .hint span:first-child{color:var(--amber)}
+.rng .lbl{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute);margin-top:7px;font-family:var(--font);font-variant-numeric:tabular-nums}.rng .lbl em{font-style:normal}.rng .lbl b{color:var(--text);font-weight:600}.rng .lbl b{display:block;font-size:var(--t-sub)}.rng .lbl{flex-wrap:wrap}.rng .lbl b{white-space:nowrap}.rng .lbl:has(+.hint) span{flex:1}.rng .lbl:has(+.hint) span:nth-child(2){text-align:center}.rng .lbl:has(+.hint) span:nth-child(3){text-align:right}.rng .hint{display:flex;flex-wrap:wrap;justify-content:space-between;gap:2px 12px;margin-top:6px;font-size:var(--t-foot);color:var(--mute)}.rng.out .hint span:first-child{color:var(--amber)}.rng .hint span:first-child:empty{display:none}
 .tk{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:3px 16px;font-size:var(--t-foot);color:var(--soft);margin-top:6px;font-family:var(--font);font-variant-numeric:tabular-nums}.tk b{color:var(--text);font-weight:400}.tk.m{color:var(--mute);font-size:var(--t-foot);margin-top:2px}
-.pfbadge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600}
+.pfbadge{display:inline-block;padding:2px 8px;border-radius:var(--r-xs);font-size:var(--t-cap);font-weight:600}
 .pfbadge.bad{background:var(--red-soft);color:var(--red)}.pfbadge.warn{background:var(--amber-soft);color:var(--amber)}.pfbadge.ok{background:var(--card2);color:var(--soft)}
 .hfbar{height:8px;border-radius:4px;background:var(--card2);overflow:hidden;margin:6px 0}.hfbar i{display:block;height:100%;border-radius:4px;background:var(--green)}.hfbar.warn i{background:var(--amber)}.hfbar.bad i{background:var(--red)}
-.sample{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin:10px 0;color:var(--soft);font-size:var(--t-sub);display:flex;justify-content:space-between;align-items:center}
+.sample{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);padding:10px 14px;margin:10px 0;color:var(--soft);font-size:var(--t-sub);display:flex;justify-content:space-between;align-items:center}
 @media (max-width:900px){.pf-posrow{grid-template-columns:1fr}}
 @media (max-width:640px){.pf-big{font-size:var(--t-large)}.alert,.opp{flex-direction:column;align-items:stretch;gap:12px}.alert .btn,.opp .btn{width:100%}.gain{text-align:left}}
 </style>"#;
@@ -679,7 +712,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     body.push_str(&format!(
         r#"<div class="pf-tray pf-nw"><div class="pf-big">{}</div><div class="pf-day">{}<span class="muted">{} today</span>{earns}</div><div class="pf-mgrid">{strip}</div></div>"#,
         live("net", &hero_dollars(net_worth)),
-        live("day", &format!(r#"<i class="pf-delta {delta_cls}" style="font-style:normal">{chg_pct:+.2}%</i>"#)),
+        live("day", &format!(r#"<i class="pf-delta {delta_cls}" style="font-style:normal">{}</i>"#, if chg_pct.abs() < 0.005 { "0.00%".to_string() } else { format!("{chg_pct:+.2}%") })),
         live("dayusd", &dollars(chg_usd)),
     ));
 
@@ -719,8 +752,8 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             ));
         }
         tokens.push_str(&format!(
-            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Tokens</h2>{}</div>
-<div class="pf-in">{tools}<table class="lean pf-htbl" data-sort><thead><tr><th>Token</th><th class="n xs">Price</th><th class="n xs">24h</th><th class="n xs">Balance</th><th class="n">Value</th></tr></thead><tbody class="pf-list tks" data-folded="1">{hrows}</tbody></table></div>{}</div>"#,
+            r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Tokens</h2>{}</div>{tools}
+<div class="pf-in"><table class="lean pf-htbl" data-sort><thead><tr><th>Token</th><th class="n xs">Price</th><th class="n xs">24h</th><th class="n xs">Balance</th><th class="n">Value</th></tr></thead><tbody class="pf-list tks" data-folded="1">{hrows}</tbody></table></div>{}</div>"#,
             if !demo && toks.iter().filter(|t| super::sell_page::sellable(t)).count() > 1 { r#"<a class="btn" href="/sell">Sell several</a>"# } else { "" },
             show_all(toks.len(), 8),
         ));
@@ -789,10 +822,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         body.push_str(r#"<div class="pf-tray" id="earnmore"><div class="pf-trayhead"><h2>Could earn more</h2></div><div class="pf-in pf-list op">"#);
         for p in opps.iter().take(8) {
             let go = if demo { Some("/portfolio".to_string()) } else { do_link(wallet, &p["act"]) };
-            let btn = go.map(|l| format!(r#"<a class="btn orange" href="{}">Do this</a>"#, esc(&l))).unwrap_or_default();
-            let more = if count(&p["act"]) > 1 { " Then a second step follows." } else { "" };
-            let gain = p["extraPerYearUsd"].as_f64().map(|x| format!(r#"<div class="gain">+{}/yr</div>"#, dollars(x))).unwrap_or_default();
-            body.push_str(&format!(r#"<div class="opp"><div class="t"><p>{}{more}</p></div><div>{gain}{btn}</div></div>"#, esc(s(p, "message"))));
+            body.push_str(&opportunity(p, go));
         }
         body.push_str(&format!("</div>{}</div>", show_all(opps.len().min(8), 3)));
     }
@@ -813,6 +843,28 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     body
 }
 
+/// Where a coin could earn more: the place and its rate, what is moved, and the gain. The whole line opens it.
+fn opportunity(p: &Value, go: Option<String>) -> String {
+    let to = &p["to"];
+    let (name, protocol) = (s(to, "name"), s(to, "protocol"));
+    let chain = crate::overview::chain_name(s(p, "chain"));
+    let words = if name.is_empty() {
+        format!("<b>{}</b>", esc(s(p, "message")))
+    } else {
+        let what = match p["amount"].as_str() {
+            Some(a) => format!("{} {}, earns nothing now", amount(a), s(p, "token")),
+            None => format!("{} in {}, {} now", dollars(num(&p["usd"])), s(&p["from"], "name"), pct(&p["from"]["apyPct"])),
+        };
+        let place = if protocol.is_empty() || name.contains(protocol) { chain } else { format!("{protocol} on {chain}") };
+        let steps = if count(&p["act"]) > 1 { ". Two steps" } else { "" };
+        format!("<b>{}</b><small>{}</small><small>{}{steps}</small>", esc(name), esc(&place), esc(&what))
+    };
+    let gain = p["extraPerYearUsd"].as_f64().map(|x| format!("<b>+{} a year</b>", dollars(x))).unwrap_or_default();
+    let rate = to["apyPct"].as_f64().map(|_| format!("<small>{}</small>", pct(&to["apyPct"]))).unwrap_or_default();
+    let inner = format!(r#"<span>{words}</span><span class="r">{gain}{rate}</span>"#);
+    match go { Some(l) => format!(r#"<a class="opr" href="{}">{inner}</a>"#, esc(&l)), None => format!(r#"<div class="opr">{inner}</div>"#) }
+}
+
 /// A made-up overview shaped like the real one, for the sample page and the tests.
 pub(super) fn sample_overview() -> Value {
     json!({
@@ -826,7 +878,7 @@ pub(super) fn sample_overview() -> Value {
             { "severity": "info", "type": "lp_out_of_range", "pair": "cbBTC-USDC", "dex": "Uniswap V3", "chain": "Base", "valueUsd": 3.2, "autoManaged": false, "manageLink": "/portfolio" }
         ],
         "opportunities": [
-            { "type": "idle_stablecoin", "message": "1.54 USDC on Base earns nothing. Spark Savings (Spark) pays 4.2%: about $0.06 a year.", "extraPerYearUsd": 0.06, "act": [{ "tool": "build_lend", "arguments": { "chain": "base", "token": "USDC", "amount": "max" } }] }
+            { "type": "idle_stablecoin", "message": "1.54 USDC on Base earns nothing. Spark Savings (Spark) pays 4.2%: about $0.06 a year.", "chain": "base", "token": "USDC", "amount": "1.54", "to": { "name": "Spark Savings", "protocol": "Spark", "apyPct": 4.2 }, "extraPerYearUsd": 0.06, "act": [{ "tool": "build_lend", "arguments": { "chain": "base", "token": "USDC", "amount": "max" } }] }
         ],
         "holdings": {
             "protocols": [ { "protocol": "Aerodrome", "category": "Dexes", "usd": 4.1, "positions": [1] }, { "protocol": "Aave V3", "category": "Lending", "usd": 1.67, "positions": [1, 2] } ],
@@ -871,6 +923,21 @@ pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query
 
 #[cfg(test)]
 mod tests {
+    /// Auto stands beside Manage only where auto rebalance works, and says when it is on.
+    #[test]
+    fn a_position_offers_auto_where_it_works() {
+        let mut p = json!({ "chain": "Base", "chainId": 8453, "tokenId": "7", "positionManager": crate::autolp::plan::AERO_PM, "pair": "A-B", "dex": "Aero", "valueUsd": 5.0 });
+        let h = lp_card(&p, true);
+        assert!(h.contains("/portfolio/auto/start?chain=base&id=7&pm=0x") && h.contains(">Auto<") && h.contains(">Manage<"), "{h}");
+        p["autoManaged"] = json!(true);
+        assert!(lp_card(&p, true).contains(">Auto on<"));
+        assert!(!lp_card(&p, false).contains("class=\"act\""));
+        p["autoManaged"] = json!(false);
+        p["positionManager"] = json!("0x1111111111111111111111111111111111111111");
+        let h = lp_card(&p, true);
+        assert!(!h.contains(">Auto<") && h.contains(">Manage<"));
+    }
+
     #[test]
     fn the_small_answer_names_every_changing_part_of_the_page() {
         let o = sample_overview();
@@ -915,7 +982,7 @@ mod tests {
     #[test]
     fn sample_page_renders_every_section() {
         let h = render_overview("0x8a5a0000000000000000000000000000b723", &sample_overview(), true);
-        for want in ["$5.77", "Could earn more", "+$0.06/yr", "To collect", "$1.96", "<h2>Pools</h2>", "<h2>Apps</h2>", "<h2>Tokens</h2>", "Sample data", "4821907", "Full range", "<span>Fees</span>", "Staked · earned 0.41 AERO ($0.31)", "Low<b>3,300</b>", "Now<b>3,125</b>", "High<b>3,650</b>", "Back in range if the price rises 5.6%", "Leaves the range 4.7% down or 5.3% up", "USDC per WETH"] {
+        for want in ["$5.77", "Could earn more", "+$0.06 a year", "1.54 USDC, earns nothing now", "To collect", "$1.96", "<h2>Pools</h2>", "<h2>Apps</h2>", "<h2>Tokens</h2>", "Sample data", "4821907", "Full range", "<span>Fees</span>", "Staked · earned 0.41 AERO ($0.31)", "<em>Low</em><b>3,300</b>", "Now<b>3,125</b>", "<em>High</em><b>3,650</b>", "Back in range if the price rises 5.6%", "Leaves range at -4.7% or +5.3%", "USDC per WETH"] {
             assert!(h.contains(want), "missing {want}");
         }
         assert!(!h.contains("auto_manage_setup"));

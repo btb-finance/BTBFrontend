@@ -171,15 +171,90 @@ async fn tags(http: &reqwest::Client, chain: i64, manager: &str, from: usize, to
 /// Base and BNB Chain have millions of positions, and few change hands: every three days is enough.
 const FULL_EVERY_MS: i64 = 72 * 3_600_000;
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+/// Changed in place: 11 million positions are read again and again, and a second copy to work on would be another 42 MB.
+#[derive(Default, Serialize, Deserialize)]
 struct Owners {
     /// The first four bytes of the owner of position i + 1; 0 when burned.
-    who: Vec<u32>,
+    who: Tags,
     /// When the last full read ended (ms); 0 while the first is still running.
     full: i64,
 }
 
-static OWNERS: LazyLock<RwLock<HashMap<i64, Arc<Owners>>>> = LazyLock::new(Default::default);
+/// A long list in blocks, so that growing it neither moves it nor leaves room for twice as much.
+#[derive(Default)]
+struct Tags(Vec<Vec<u32>>);
+const BLOCK: usize = 1 << 16;
+
+impl Tags {
+    fn len(&self) -> usize {
+        self.0.last().map_or(0, |l| (self.0.len() - 1) * BLOCK + l.len())
+    }
+
+    fn push(&mut self, t: u32) {
+        match self.0.last_mut() {
+            Some(l) if l.len() < BLOCK => l.push(t),
+            _ => {
+                let mut l = Vec::with_capacity(BLOCK);
+                l.push(t);
+                self.0.push(l);
+            }
+        }
+    }
+
+    /// Writes `l` from place `at` on (at most the end), over what is there and past it.
+    fn put(&mut self, at: usize, l: &[u32]) {
+        for (i, t) in (at..).zip(l) {
+            match self.0.get_mut(i / BLOCK).and_then(|b| b.get_mut(i % BLOCK)) {
+                Some(x) => *x = *t,
+                None => self.push(*t),
+            }
+        }
+    }
+
+    /// The numbers of the positions with this tag, smallest first.
+    fn matches(&self, tag: u32) -> impl Iterator<Item = u128> + '_ {
+        self.0.iter().enumerate().flat_map(move |(k, b)| b.iter().enumerate().filter(move |(_, t)| **t == tag).map(move |(i, _)| (k * BLOCK + i) as u128 + 1))
+    }
+}
+
+impl Serialize for Tags {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.0.iter().flatten())
+    }
+}
+
+impl<'de> Deserialize<'de> for Tags {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Tags;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of numbers")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut a: A) -> Result<Tags, A::Error> {
+                let mut l = Tags::default();
+                while let Some(t) = a.next_element()? {
+                    l.push(t);
+                }
+                Ok(l)
+            }
+        }
+        d.deserialize_seq(V)
+    }
+}
+
+static OWNERS: LazyLock<RwLock<HashMap<i64, Arc<RwLock<Owners>>>>> = LazyLock::new(Default::default);
+
+fn kept(chain: i64) -> Arc<RwLock<Owners>> {
+    OWNERS.write().unwrap().entry(chain).or_default().clone()
+}
+
+/// For /health.
+pub fn mem_stats() -> serde_json::Value {
+    let g = OWNERS.read().unwrap();
+    let l: Vec<(usize, usize)> = g.values().map(|o| o.read().unwrap()).map(|o| (o.who.len(), o.who.0.len() * BLOCK * 4)).collect();
+    crate::memreport::line(l.iter().map(|x| x.0).sum(), l.iter().map(|x| x.1).sum())
+}
 
 /// The four bytes kept of an address. Zero is left for burned positions.
 fn tag(address: &[u8]) -> u32 {
@@ -201,25 +276,26 @@ async fn owners_of(http: &reqwest::Client, chain: i64, manager: &str, ids: &[u12
     missed.is_empty().then(|| r.into_iter().map(|b| b.filter(|b| b.len() >= 32).map(|b| b[12..32].to_vec())).collect())
 }
 
-/// Reads the owners of the positions after `who`'s last, up to the newest.
-async fn extend(http: &reqwest::Client, chain: i64, manager: &str, who: &mut Vec<u32>, pause: Duration) -> Option<()> {
+/// Reads the owners of the positions after the first `at`, up to the newest, and hands them to `put` with their place.
+async fn extend(http: &reqwest::Client, chain: i64, manager: &str, at: &mut usize, pause: Duration, mut put: impl FnMut(usize, &[u32])) -> Option<()> {
     let Some(next) = next_id(http, chain, manager).await else {
         tracing::warn!(chain, "v4 owners: no answer for the newest number");
         return None;
     };
     let mut failed = 0;
     let mut usual = 0;
-    while who.len() + 1 < next {
+    while *at + 1 < next {
         // Straight from the manager's storage; when that does not work, a few steps the usual way before the next try.
         if usual > 0 {
             usual -= 1;
         } else {
-            match tags(http, chain, manager, who.len() + 1, next.min(who.len() + 1 + reach(chain)), None).await {
+            match tags(http, chain, manager, *at + 1, next.min(*at + 1 + reach(chain)), None).await {
                 Some(l) => {
-                    if who.len() / 100_000 < (who.len() + l.len()) / 100_000 {
-                        tracing::info!(chain, read = who.len() + l.len(), of = next, "v4 owners");
+                    if *at / 100_000 < (*at + l.len()) / 100_000 {
+                        tracing::info!(chain, read = *at + l.len(), of = next, "v4 owners");
                     }
-                    who.extend(l);
+                    put(*at, &l);
+                    *at += l.len();
                     tokio::time::sleep(pause).await;
                     continue;
                 }
@@ -229,13 +305,14 @@ async fn extend(http: &reqwest::Client, chain: i64, manager: &str, who: &mut Vec
                 }
             }
         }
-        let ids: Vec<u128> = (who.len() + 1..next.min(who.len() + 1 + STEP)).map(|i| i as u128).collect();
+        let ids: Vec<u128> = (*at + 1..next.min(*at + 1 + STEP)).map(|i| i as u128).collect();
         match owners_of(http, chain, manager, &ids).await {
             Some(l) => {
-                who.extend(l.iter().map(|o| o.as_ref().map_or(0, |a| tag(a))));
+                put(*at, &l.iter().map(|o| o.as_ref().map_or(0, |a| tag(a))).collect::<Vec<u32>>());
+                *at += l.len();
                 failed = 0;
-                if who.len() % 100_000 < STEP {
-                    tracing::info!(chain, read = who.len(), of = next, "v4 owners");
+                if *at % 100_000 < STEP {
+                    tracing::info!(chain, read = *at, of = next, "v4 owners");
                 }
             }
             None if failed < 5 => {
@@ -243,7 +320,7 @@ async fn extend(http: &reqwest::Client, chain: i64, manager: &str, who: &mut Vec
                 tokio::time::sleep(Duration::from_secs(5 * failed)).await;
             }
             None => {
-                tracing::warn!(chain, read = who.len(), of = next, "v4 owners: nodes did not answer, going on later");
+                tracing::warn!(chain, read = *at, of = next, "v4 owners: nodes did not answer, going on later");
                 return None;
             }
         }
@@ -252,32 +329,42 @@ async fn extend(http: &reqwest::Client, chain: i64, manager: &str, who: &mut Vec
     Some(())
 }
 
+static LOADING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn start(http: reqwest::Client) {
     for (chain, manager) in MANAGERS {
         let http = http.clone();
         tokio::spawn(async move {
             let name = format!("v4_owners_{chain}");
-            if let Some(o) = crate::persist::load::<Owners>(&name) {
-                OWNERS.write().unwrap().insert(chain, Arc::new(o));
-            }
-            loop {
-                let mut o = OWNERS.read().unwrap().get(&chain).map(|o| (**o).clone()).unwrap_or_default();
-                let (now, first) = (crate::walletcheck::now_ms(), o.full == 0);
-                let whole = now - o.full > FULL_EVERY_MS;
-                // A first read that broke off goes on where it stopped.
-                if whole && o.full > 0 {
-                    o.who.clear();
+            let list = kept(chain);
+            // One chain after the other, and off the threads that answer: the files hold up to 45 MB of text each.
+            {
+                let _one = LOADING.lock().await;
+                let n = name.clone();
+                if let Ok(Some(o)) = tokio::task::spawn_blocking(move || crate::persist::load_stream::<Owners>(&n)).await {
+                    *list.write().unwrap() = o;
                 }
-                let done = extend(&http, chain, manager, &mut o.who, Duration::from_millis(250)).await.is_some();
-                if done {
-                    if whole {
-                        o.full = now;
-                        crate::persist::save(&name, &o);
-                    }
-                    OWNERS.write().unwrap().insert(chain, Arc::new(o));
-                } else if first {
-                    crate::persist::save(&name, &o);
-                    OWNERS.write().unwrap().insert(chain, Arc::new(o));
+            }
+            // A full read that is under way: where it is, and when it began.
+            let mut again: Option<(usize, i64)> = None;
+            loop {
+                let (len, full) = { let o = list.read().unwrap(); (o.who.len(), o.full) };
+                let (now, first) = (crate::walletcheck::now_ms(), full == 0);
+                if !first && again.is_none() && now - full > FULL_EVERY_MS {
+                    again = Some((0, now));
+                }
+                // A read that broke off goes on where it stopped.
+                let mut at = again.map_or(len, |a| a.0);
+                let done = extend(&http, chain, manager, &mut at, Duration::from_millis(250), |at, l| list.write().unwrap().who.put(at, l)).await.is_some();
+                // Saving takes seconds and only reads the list: whoever asks for it meanwhile gets it, and nobody else writes it.
+                if done && (first || again.is_some()) {
+                    list.write().unwrap().full = again.map_or(now, |a| a.1);
+                    again = None;
+                    crate::persist::save(&name, &*list.read().unwrap());
+                } else if !done && first {
+                    crate::persist::save(&name, &*list.read().unwrap());
+                } else if let Some(a) = again.as_mut() {
+                    a.0 = at;
                 }
                 // Broken off: go on soon, not in ten minutes.
                 tokio::time::sleep(Duration::from_mins(if done { 10 } else { 1 })).await;
@@ -290,17 +377,16 @@ pub fn start(http: reqwest::Client) {
 /// last full read can be missing, so compare with the manager's count. None when this chain is not read here (yet).
 pub async fn ids(http: &reqwest::Client, chain: i64, wallet: &str) -> Option<Vec<u128>> {
     let (_, manager) = MANAGERS.iter().find(|m| m.0 == chain)?;
-    let known = OWNERS.read().unwrap().get(&chain).cloned().filter(|o| o.full > 0)?;
+    let known = OWNERS.read().unwrap().get(&chain).cloned().filter(|o| o.read().unwrap().full > 0)?;
     let me = crate::launchpads::unhex(wallet);
     let next = next_id(http, chain, manager).await?;
     // Positions opened since the last look are all asked for.
-    let maybe: Vec<u128> = matches(&known.who, tag(&me)).chain((known.who.len() + 1..next).map(|i| i as u128)).collect();
+    let maybe: Vec<u128> = {
+        let o = known.read().unwrap();
+        o.who.matches(tag(&me)).chain((o.who.len() + 1..next).map(|i| i as u128)).collect()
+    };
     let owners = owners_of(http, chain, manager, &maybe).await?;
     Some(maybe.into_iter().zip(owners).filter(|(_, o)| o.as_ref().is_some_and(|a| *a == me)).map(|(i, _)| i).collect())
-}
-
-fn matches(who: &[u32], tag: u32) -> impl Iterator<Item = u128> + '_ {
-    who.iter().enumerate().filter(move |(_, t)| **t == tag).map(|(i, _)| i as u128 + 1)
 }
 
 #[cfg(test)]
@@ -311,11 +397,39 @@ mod tests {
     fn numbers_start_at_one_and_burned_ones_match_nobody() {
         let a = crate::launchpads::unhex("0xa8bfefa4b36d7c25440878ffbe24e4ebab37776e");
         let low = crate::launchpads::unhex("0x00000000219ab540356cbb839cbe05303d7705fa");
-        let who = [tag(&a), 0, tag(&low), tag(&a)];
-        assert_eq!(matches(&who, tag(&a)).collect::<Vec<_>>(), [1, 4]);
+        let mut who = Tags::default();
+        who.put(0, &[tag(&a), 0, tag(&low), tag(&a)]);
+        assert_eq!(who.matches(tag(&a)).collect::<Vec<_>>(), [1, 4]);
         // An address that starts with zeros is not taken for a burned position.
-        assert_eq!(matches(&who, tag(&low)).collect::<Vec<_>>(), [3]);
+        assert_eq!(who.matches(tag(&low)).collect::<Vec<_>>(), [3]);
         assert_eq!(tag(&[0; 20]), 0);
+    }
+
+    /// The list in blocks against a plain one: grown in steps, written over from the start, and through its file text.
+    #[test]
+    fn blocks_hold_what_a_plain_list_holds() {
+        let (mut plain, mut l) = (Vec::<u32>::new(), Tags::default());
+        for step in [1usize, 65_534, 1, 1, 2_000, 131_072, 7] {
+            let new: Vec<u32> = (0..step).map(|i| ((plain.len() + i) % 1_000) as u32).collect();
+            l.put(plain.len(), &new);
+            plain.extend(&new);
+            assert_eq!(l.len(), plain.len());
+        }
+        // Read again from the start, and past the end.
+        for at in [0, 65_000, plain.len() - 3] {
+            let new = vec![5_000 + at as u32; 2_000];
+            l.put(at, &new);
+            plain.resize(plain.len().max(at + 2_000), 0);
+            plain[at..at + 2_000].copy_from_slice(&new);
+        }
+        let o = Owners { who: l, full: 7 };
+        let text = serde_json::to_string(&o).unwrap();
+        assert_eq!(text, serde_json::json!({ "who": plain, "full": 7 }).to_string());
+        let o: Owners = serde_json::from_reader(text.as_bytes()).unwrap();
+        assert_eq!((o.who.0.iter().flatten().copied().collect::<Vec<_>>() == plain, o.who.len(), o.full), (true, plain.len(), 7));
+        for t in [0, 7, 999, 5_000, 70_000] {
+            assert_eq!(o.who.matches(t).collect::<Vec<_>>(), plain.iter().enumerate().filter(|x| *x.1 == t).map(|x| x.0 as u128 + 1).collect::<Vec<_>>());
+        }
     }
 
     /// Against the chain: cargo test owner_batches -- --ignored --nocapture
@@ -408,10 +522,10 @@ mod tests {
         crate::rpcpool::rank(http).await;
         let chain: i64 = std::env::var("CHAIN").ok().and_then(|c| c.parse().ok()).unwrap_or(5042);
         let m = MANAGERS.iter().find(|m| m.0 == chain).unwrap().1;
-        let (mut who, t) = (Vec::new(), std::time::Instant::now());
+        let (mut who, mut at, t) = (Tags::default(), 0, std::time::Instant::now());
         let mut done = None;
         for _ in 0..5 {
-            done = extend(http, chain, m, &mut who, Duration::from_millis(250)).await;
+            done = extend(http, chain, m, &mut at, Duration::from_millis(250), |at, l| who.put(at, l)).await;
             println!("{chain}: {} owners after {:?}, whole {}", who.len(), t.elapsed(), done.is_some());
             if done.is_some() {
                 break;
@@ -419,7 +533,7 @@ mod tests {
         }
         assert!(done.is_some());
         let last = who.len();
-        OWNERS.write().unwrap().insert(chain, Arc::new(Owners { who, full: 1 }));
+        OWNERS.write().unwrap().insert(chain, Arc::new(RwLock::new(Owners { who, full: 1 })));
         let mut wallets = vec!["0x742a479378f683ed3e52cea5769a2bf7bcfe9de5".to_string()];
         for k in [10, last / 100, last / 20, last / 7, last / 4, last / 3, last / 2, last - 5] {
             if let Some(b) = ask(http, chain, m, "ownerOf(uint256)", &[T::U((last - k) as u128)], None).await.filter(|b| b.len() == 32) {

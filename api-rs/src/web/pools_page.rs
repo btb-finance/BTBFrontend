@@ -132,8 +132,8 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     let dex_logos: Vec<String> = std::iter::once(String::new()).chain(dex_rows.iter().map(|d| s(d, "logo").to_string())).collect();
     let kinds = own(&[("", "All pools"), ("aero", "Aero staking"), ("rwa", "Real assets"), ("stable", "Stablecoins")]);
     let risks = own(&[("", "Any risk"), ("A", "A only"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better")]);
-    let mins = own(&[("100000", "$100K+"), ("1000000", "$1M+"), ("10000000", "$10M+"), ("10000", "$10K+"), ("0", "Any")]);
-    let sorts = if aero { own(&AERO_SORTS) } else { own(&[("fees", "Fees, 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume, 24h")]) };
+    let mins = own(&[("0", "Any"), ("10000", "$10K+"), ("100000", "$100K+"), ("1000000", "$1M+"), ("10000000", "$10M+")]);
+    let sorts = if aero { own(&AERO_SORTS) } else { own(&[("fees", "Fees 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume 24h")]) };
     let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
     let pick = |name, title, cur, none, opts, logos| ui::Pick { name, title, cur, none, opts, logos };
     let mut filters = vec![pick("kind", "Kind", &kind, "", &kinds, &[]), pick("chain", "Network", &chain, "", &chain_opts, &chain_logos)];
@@ -164,10 +164,10 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
             if !aero && sort == "volume" { cols[3].0 = "Volume 24h"; }
             body.push_str(&list(&cols, if aero { aero_rows(&pools) } else { rows(&pools, sort == "volume") }));
             let base = [("q", query.clone()), ("kind", kind.clone()), ("chain", chain.clone()), ("dex", dex.clone()), ("sort", sort.clone()), ("risk", risk.clone()), ("min", min.clone())];
-            let link = |p: usize, label: &str| { let mut m = base.to_vec(); m.push(("page", p.to_string())); format!(r#"<a class="btn" href="/pools?{}">{label}</a>"#, esc(&qs(&m))) };
+            let link = |p: usize| { let mut m = base.to_vec(); m.push(("page", p.to_string())); format!("/pools?{}", qs(&m)) };
             let pages = total.div_ceil(PER_PAGE);
-            if pages > 1 {
-                body.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }));
+            if page < pages {
+                body.push_str(&ui::more(&link(page + 1)));
             }
             let waiting = v["notReadYet"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ");
             body.push_str(&format!(
@@ -246,31 +246,33 @@ fn dex_table(v: &Value, chain: &str) -> String {
             esc(&qs(&[("dex", s(d, "dex").to_string()), ("chain", chain.to_string())])), mini(d["logo"].as_str()), esc(&shown_dex(s(d, "dex"))), esc(&place), pct(&d["feeAprPct"]), usd_v(&d["tvlUsd"]), d["pools"]
         )
     }).collect();
-    format!(r#"<section class="panel"><div class="scroll"><table class="dxt" data-sort><thead><tr><th>DEX</th><th class="n">Fee APR</th><th class="n">TVL</th><th class="n">Pools</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#)
+    format!(r#"<section class="panel plist dxl"><div class="scroll"><table class="dxt" data-sort><thead><tr><th>DEX</th><th class="n">Fee APR</th><th class="n">TVL</th><th class="n">Pools</th></tr></thead><tbody>{rows}</tbody></table></div></section>"#)
 }
 
 /// The list's own rules, read by `web.rs` with the rest of the style: a line of columns on a computer, two lines on a phone.
 pub const CSS: &str = "
 .pl-top{display:flex;align-items:center;gap:16px;min-height:36px;margin-top:8px;font-size:var(--t-sub);color:var(--mute)}.pl-top span{flex:1;min-width:0}.pl-top a{display:inline-flex;align-items:center;min-height:36px;color:var(--soft)}.pl-top a:hover{color:var(--blue)}
+/* On a computer this line sits in the empty ends of the list's heading, not on a row of its own. */
+@media (min-width:761px){.pl-top .rs{display:none}.pl-top:has(+.plist:not(.nt) .plh){position:relative;z-index:1;margin:6px 0 -36px;pointer-events:none}.pl-top a{pointer-events:auto}}@media (min-width:1001px){.pl-top:has(+.plist:is(.nt,.dxl)){position:relative;z-index:1;margin:6px 0 -36px;justify-content:flex-start;pointer-events:none}.pl-top:has(+.plist:is(.nt,.dxl)) span{flex:none}main .dxt th{height:36px;padding-top:0;padding-bottom:0}main .dxt th:first-child{color:transparent}}
 .plf{margin:12px 0;font-size:var(--t-foot)}
-main section.plist{margin-top:0;overflow:visible}.plist ul{list-style:none;margin:0;padding:0}
-.plh,.plist li{display:grid;grid-template-columns:4px 42px minmax(268px,1.7fr) 64px repeat(3,minmax(72px,1fr)) 72px 176px;column-gap:8px;align-items:center;padding:0 16px 0 4px}
+main section.plist{margin:0;overflow:visible;background:none;border:0;border-radius:0}.plist ul{list-style:none;margin:0;padding:0}
+.plh,.plist li{display:grid;grid-template-columns:0 42px minmax(278px,1.9fr) 56px repeat(3,minmax(68px,1fr)) 64px 196px;column-gap:8px;align-items:center;padding:0}
 .plh{min-height:36px;border-bottom:1px solid var(--line)}.plh>span:first-child{grid-column:1/4}.plh .k{font-size:var(--t-foot)}.plh .k,.plist li :is(.stk,.apr,.tvl,.extra,.rsk){text-align:right;font-variant-numeric:tabular-nums}
-.plist li{position:relative;min-height:56px;border-bottom:1px solid var(--line)}.plist li:last-child{border:0}.plist li:hover{background:color-mix(in srgb,var(--card2) 50%,transparent)}
+.plist li{position:relative;min-height:60px;border-bottom:1px solid var(--line)}.plist li:last-child{border:0}.plist li:hover{background:color-mix(in srgb,var(--card2) 50%,transparent)}
 .plist li>*{grid-row:1/3}.plist :is(.l1,.l2){display:contents}.plist .pn{grid-column:3;grid-row:1;align-self:end;min-width:0;color:var(--text);overflow-wrap:anywhere}.plist .pn:hover{color:var(--blue)}
 .plist .at{grid-column:3;grid-row:2;align-self:start;display:flex;flex-wrap:wrap;align-items:center;gap:0 4px;min-width:0;font-size:var(--t-foot);color:var(--mute)}
 .plist li .stk{grid-column:4;grid-row:1/3}.plist li .apr{grid-column:5;grid-row:1/3;font-weight:600}.plist li .extra{grid-column:6;grid-row:1/3}.plist li .tvl{grid-column:7;grid-row:1/3}.plist li .rsk{grid-column:8;grid-row:1/3}
-.plist .acts{grid-column:9;display:flex;justify-content:flex-end;gap:6px}.plist .acts .btn{height:32px;padding:0 10px;font-size:var(--t-foot)}.plist .acts .btn:not(.go):hover{border-color:var(--mute)}
-.dxt .pc .mi{width:28px;height:28px;flex:none}.dxt .pc{color:var(--text)}.dxc{display:block;font-size:var(--t-foot)}
-.plist .pl{grid-column:2}.plist .at .warn{color:var(--amber)}.plist .dx{min-width:0;overflow:hidden;text-overflow:ellipsis}
-@media (max-width:1240px){.plh,.plist li{grid-template-columns:4px 42px minmax(0,1fr) 72px 76px 92px 48px 160px}.plh .extra,.plist li .extra{display:none}.plist li .tvl{grid-column:6}.plist li .rsk{grid-column:7}.plist .acts{grid-column:8}
+.plist .acts{grid-column:9;display:flex;justify-content:flex-end;gap:6px}
+@media (min-width:821px){main .dxt :is(th,td){background:none}main .dxt td{height:60px}main .dxt :is(th,td):first-child{padding-left:0}main .dxt :is(th,td):last-child{padding-right:0}}.dxt .pc .mi{width:28px;height:28px;flex:none}.dxt .pc{color:var(--text)}.dxc{display:block;font-size:var(--t-foot)}
+.plist .pl{grid-column:2}.plist .at .warn{color:var(--amber)}.plist .dx{min-width:0;overflow:hidden;text-overflow:ellipsis}@media (min-width:1001px){.plist .at{flex-wrap:nowrap;white-space:nowrap;overflow:hidden}.plist .at>*{flex:none}.plist .at>:is(.nte,.dx){flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}}@media (min-width:761px) and (max-width:1000px){.plist:not(.nt):not(.av) :is(.plh,li){grid-template-columns:0 42px minmax(0,1fr) 64px 70px 84px 40px 172px}main .plist .acts .btn{padding:0 10px}}
+@media (max-width:1200px){.plh,.plist li{grid-template-columns:0 42px minmax(0,1fr) 72px 76px 92px 48px 190px}.plh .extra,.plist li .extra{display:none}.plist li .tvl{grid-column:6}.plist li .rsk{grid-column:7}.plist .acts{grid-column:8}
 }
-@media (min-width:761px) and (max-width:1240px){.plist .nte,.plist .at .sep:has(+.nte),.plist .at .net+.sep,.plist.nt .tvl{display:none}.net{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.plist.av :is(.plh,li){grid-template-columns:4px 42px minmax(0,1fr) 64px 80px 92px 44px 160px}.plist.av .extra,.plist.av li .extra{display:block;grid-column:6}.plist.av .tvl{display:none}.plist.av li .rsk{grid-column:7}.plist.av .acts{grid-column:8}}
+@media (min-width:761px) and (max-width:1200px){.plist .nte,.plist .at .sep:has(+.nte),.plist .at .net+.sep,.plist.nt .tvl{display:none}.net{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.plist.av :is(.plh,li){grid-template-columns:4px 42px minmax(0,1fr) 64px 80px 92px 44px 160px}.plist.av .extra,.plist.av li .extra{display:block;grid-column:6}.plist.av .tvl{display:none}.plist.av li .rsk{grid-column:7}.plist.av .acts{grid-column:8}}
 @media (min-width:761px){.plist.nt :is(.plh,li){grid-template-columns:12px 42px minmax(0,2.6fr) minmax(76px,.8fr) minmax(84px,.9fr) minmax(128px,1.1fr) minmax(60px,.8fr) 108px}.plist.nt .extra,.plist.nt li .extra{display:block;grid-column:6;white-space:nowrap}.plist.nt li .tvl{grid-column:7}.plist.nt .acts{grid-column:8}}
 @media (max-width:360px){.plist li .l1 .stk{display:none}}
 /* Two lines a DEX, stronger than the stacked table of the other pages. */
 @media (max-width:820px){.dxt.dxt.dxt.dxt thead,.dxt.dxt.dxt.dxt td:nth-child(4){display:none}.dxt,.dxt tbody{display:block}.dxt.dxt.dxt.dxt tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:9px 12px!important;border-bottom:1px solid var(--line)}.dxt.dxt.dxt.dxt td{display:block;padding:0;border:0;width:auto}.dxt.dxt.dxt.dxt td:first-child>a{white-space:normal}.dxt.dxt.dxt.dxt td:nth-child(n)::before{content:none}.dxt.dxt.dxt.dxt td:first-child{grid-column:1;grid-row:1/3}.dxt.dxt.dxt.dxt td:nth-child(n+2){grid-column:2;text-align:right!important}.dxt.dxt.dxt.dxt td:nth-child(2){font-weight:600;font-size:var(--t-body)}.dxt.dxt.dxt.dxt td:nth-child(3){font-size:var(--t-foot);color:var(--mute)}}
-@media (max-width:760px){.plh{display:none}.pl-top{margin-top:4px;flex-wrap:wrap;gap:0 16px}.pl-top span{flex:1 0 auto}
+@media (max-width:760px){.plh{display:none}main section.plist{margin:0 calc(var(--pad)*-1)}.pl-top{margin-top:4px;flex-wrap:wrap;gap:0 16px}.pl-top span{flex:1 0 auto}
 .plist li{grid-template-columns:6px 44px minmax(0,1fr);grid-template-rows:auto auto;column-gap:6px;row-gap:1px;min-height:0;padding:10px 12px 10px 4px}.plist .pn::after{content:\"\";position:absolute;inset:0}
 .plist .l1,.plist .l2{grid-column:3;display:flex;align-items:baseline;gap:8px;min-width:0}.plist .l1{grid-row:1}.plist .l2{grid-row:2;align-items:center;font-size:var(--t-foot)}.plist .pn{flex:1}.plist .at{flex:1;flex-wrap:nowrap;white-space:nowrap;overflow:hidden}.plist.nt .acts,.plist .acts:empty,.plist .at .mi~.mi,.plist li .stk:has([data-word]){display:none}.plist .at{gap:0 4px;text-overflow:ellipsis}.net{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.pl-top .rs{display:inline-flex}body:has(.pl-top .rs) .tb-reset{display:none!important}
 .plist .acts{grid-column:2/-1;grid-row:3;position:relative;z-index:1;gap:8px;margin-top:8px}.plist .acts .btn{flex:1;height:44px;font-size:var(--t-sub);justify-content:center}.plist .l2>.at>*{flex:none}.plist .l2>.at>.dx{flex:0 1 auto}.plist .at .net+.sep{display:none}.plist .at .sep:has(+.nte),.plist .nte,.plist.av .tvl,.plist.nt :is(.stk,.tvl){display:none}.plist.nt li{grid-template-columns:6px 44px minmax(0,1fr)}.plist.av li .extra,.plist.nt li .extra{display:block;flex:none}.plist li .stk:not(:empty)::before{content:\"Staked \"}.plist li .stk{font-size:var(--t-foot);color:var(--mute);white-space:nowrap}.plist .grade{height:18px;min-width:20px;padding:0 5px;font-size:var(--t-cap)}

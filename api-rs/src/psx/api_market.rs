@@ -108,9 +108,24 @@ fn pkt_day(ts: &str) -> Option<String> {
 // Cached indexes over the two big tables (rebuilt when the row count changes or after a short while)
 // ---------------------------------------------------------------------------
 
-/// Each session's closes, kept as plain numbers (symbol, close, volume), not JSON documents.
+/// The closes of the sessions somebody asked for, as plain numbers. Every session at once took 45 MB and a third of a
+/// second to gather again; one takes a fifth of a millisecond.
+#[derive(Default)]
 struct BarsByDate {
-    by_date: HashMap<String, Vec<WrapBar>>,
+    by_date: Mutex<HashMap<String, Arc<Vec<WrapBar>>>>,
+    /// Whether a day has bars, for days only asked about.
+    known: Mutex<HashMap<String, bool>>,
+}
+
+impl BarsByDate {
+    fn on(&self, date: &str) -> Arc<Vec<WrapBar>> {
+        if let Some(b) = self.by_date.lock().unwrap().get(date) {
+            return b.clone();
+        }
+        let b: Arc<Vec<WrapBar>> = Arc::new(store::session(date).into_iter().map(|(symbol, close, volume)| WrapBar { symbol, close, volume }).collect());
+        self.by_date.lock().unwrap().insert(date.to_string(), b.clone());
+        b
+    }
 }
 
 /// The latest reading per index, and the last KSE-100 reading of each PKT day.
@@ -141,13 +156,7 @@ static BARS_SLOT: Slot<BarsByDate> = Mutex::new(None);
 static INDEX_SLOT: Slot<IndexView> = Mutex::new(None);
 
 fn bars_by_date() -> Arc<BarsByDate> {
-    cached(&BARS_SLOT, "daily_prices", Duration::from_secs(120), || {
-        let mut by_date: HashMap<String, Vec<WrapBar>> = HashMap::new();
-        for (date, symbol, close, volume) in store::session_closes() {
-            by_date.entry(date).or_default().push(WrapBar { symbol, close, volume });
-        }
-        BarsByDate { by_date }
-    })
+    cached(&BARS_SLOT, "daily_prices", Duration::from_secs(120), BarsByDate::default)
 }
 
 fn index_view() -> Arc<IndexView> {
@@ -521,7 +530,12 @@ pub fn market_summary() -> Res {
 // ---------------------------------------------------------------------------
 
 fn has_bars(idx: &BarsByDate, date: &str) -> bool {
-    idx.by_date.get(date).is_some_and(|v| !v.is_empty())
+    if let Some(&k) = idx.known.lock().unwrap().get(date) {
+        return k;
+    }
+    let has = store::has_session(date);
+    idx.known.lock().unwrap().insert(date.to_string(), has);
+    has
 }
 
 /// The latest trading day on or before `from` that has bars, looking back up to `days` calendar days.
@@ -538,14 +552,14 @@ fn session_on_or_before(idx: &BarsByDate, from: &str, days: usize) -> Option<Str
 
 fn wrap_for(date: &str) -> Res {
     let idx = bars_by_date();
-    let bars = match idx.by_date.get(date) {
-        Some(b) if !b.is_empty() => b,
-        _ => return Err(err(ApiErrorCode::DataNotFound, &format!("no bars on record for {date}"), Some(date))),
-    };
+    let bars = idx.on(date);
+    if bars.is_empty() {
+        return Err(err(ApiErrorCode::DataNotFound, &format!("no bars on record for {date}"), Some(date)));
+    }
     let Some(previous_date) = session_on_or_before(&idx, &previous_trading_day(date), 10) else {
         return Err(err(ApiErrorCode::DataNotFound, &format!("no session before {date} to compare with"), Some(date)));
     };
-    let previous_bars = &idx.by_date[&previous_date];
+    let prev = idx.on(&previous_date);
     let stat_of: HashMap<String, Arc<Value>> = store::all("screener_stats")
         .into_iter()
         .filter_map(|r| text(&r, "symbol").map(|s| (s.to_string(), r.clone())))
@@ -572,21 +586,18 @@ fn wrap_for(date: &str) -> Res {
     }
     let view = index_view();
     let kse = view.kse_by_day.get(date).and_then(|k| num(k, "value").map(|v| WrapIndex { value: v, change: num(k, "change") }));
-    let copy = |b: &WrapBar| WrapBar { symbol: b.symbol.clone(), close: b.close, volume: b.volume };
-    let bars: Vec<WrapBar> = bars.iter().map(copy).collect();
-    let prev: Vec<WrapBar> = previous_bars.iter().map(copy).collect();
     let mut wrap = explain::build_wrap(date, &previous_date, &bars, &prev, &meta, kse.as_ref());
     // The 20 sessions before this one, for "busier or quieter than usual".
     let mut recent: Vec<f64> = Vec::new();
     let mut d = previous_date.clone();
     let mut misses = 0;
     while recent.len() < 20 && misses < 10 {
-        match idx.by_date.get(&d).filter(|b| !b.is_empty()) {
-            Some(b) => {
-                recent.push(explain::session_value(&b.iter().map(copy).collect::<Vec<_>>(), &meta));
-                misses = 0;
-            }
-            None => misses += 1,
+        let b = idx.on(&d);
+        if b.is_empty() {
+            misses += 1;
+        } else {
+            recent.push(explain::session_value(&b, &meta));
+            misses = 0;
         }
         d = previous_trading_day(&d);
     }
@@ -1651,8 +1662,9 @@ fn bulk_keep(c: &mut HashMap<String, (Instant, bytes::Bytes)>, key: String, b: b
     c.insert(key, (Instant::now(), b));
 }
 
-/// Drops expired bulk answers (called on a timer, so they go even when nobody asks again).
+/// Drops expired bulk answers and sessions (called on a timer, so they go even when nobody asks again).
 pub fn bulk_drop_expired() {
+    BARS_SLOT.lock().unwrap().take_if(|(_, at, _)| at.elapsed() >= Duration::from_secs(120));
     BULK_BYTES_CACHE.lock().unwrap().retain(|_, (at, _)| at.elapsed() < BULK_TTL);
 }
 

@@ -10,23 +10,26 @@ use super::portfolio_page::{dollars, sig};
 const CHAINS: [(&str, &str); 8] = [("", "All chains"), ("base", "Base"), ("ethereum", "Ethereum"), ("optimism", "Optimism"), ("arbitrum", "Arbitrum"), ("ink", "Ink"), ("robinhood", "Robinhood"), ("arc", "Arc")];
 
 const SORTS: [(&str, &str); 4] = [("apr", "You earn"), ("now", "APR now"), ("pays", "Pool pays"), ("saero", "sAERO there")];
-const MINS: [(&str, &str); 4] = [("100000", "100K+ sAERO"), ("1000000", "1M+ sAERO"), ("10000", "10K+ sAERO"), ("0", "Any size")];
+const MINS: [(&str, &str); 4] = [("0", "Any size"), ("10000", "10K+ sAERO"), ("100000", "100K+ sAERO"), ("1000000", "1M+ sAERO")];
 const PER_PAGE: usize = 50;
 
 const STYLE: &str = r#"<style>
-.alamt{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--mute);font-size:var(--t-sub);font-weight:600;white-space:nowrap}.alamt:focus-within{border-color:var(--blue)}.alamt input{width:96px;border:0!important;outline:0;background:none!important;box-shadow:none!important;padding:0!important;height:100%;color:var(--text);font:inherit;text-align:right}
+.alamt{display:flex;align-items:center;gap:8px;height:var(--ctl);padding:0 14px;border:0;border-radius:999px;background:var(--fill);color:var(--mute);font-size:var(--t-sub);font-weight:600;white-space:nowrap}.alamt:focus-within{box-shadow:0 0 0 2px var(--blue)}.alamt input{width:96px;border:0!important;outline:0;background:none!important;box-shadow:none!important;padding:0!important;height:100%;color:var(--text);font:inherit;text-align:right}
 .alchips{display:flex;flex-wrap:wrap;gap:8px;padding:2px 0 8px}.alchips a{height:34px;padding:0 12px;display:flex;align-items:center;border-radius:99px;border:1px solid var(--line);color:var(--soft);font-weight:600;font-size:var(--t-sub)}.alchips a.on{background:var(--card2);color:var(--text);border-color:var(--blue)}
-.alsp{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;padding:12px 16px 16px}.alsp .pc{background:var(--card2);border-radius:12px;padding:12px}.alsp .pc>b{margin-left:auto;font-size:var(--t-head);font-variant-numeric:tabular-nums}
+.alsp{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;padding:12px 16px 16px}.alsp .pc{background:var(--card2);border-radius:var(--r-in);padding:12px}.alsp .pc>b{margin-left:auto;font-size:var(--t-head);font-variant-numeric:tabular-nums}
 #av-msg:empty{display:none}table.votes .warn{color:var(--amber)}body:not(:has(#aved)) table.votes :is(th,td):last-child{display:none}
 .avc.slim{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin:0 0 12px}.avc.slim p{margin:0;flex:1 1 260px;color:var(--mute);font-size:var(--t-sub)}
-.avc{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;margin:0 0 8px}.avc h2{margin:0;font-size:var(--t-title3)}.avc .top{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}
-.avt{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0}.avt .k{color:var(--mute);font-size:var(--t-foot)}.avt .v{font-size:var(--t-title3);font-weight:600;font-variant-numeric:tabular-nums;margin-top:2px}
-.avs{border-top:1px solid var(--line);padding-top:14px;margin-top:14px}.avs>b{font-weight:600}.avs p{margin:4px 0 10px;color:var(--mute);font-size:var(--t-sub)}
-.avb{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}.avb .btn{min-height:44px;border-radius:12px}
-.avr{display:grid;grid-template-columns:minmax(0,1fr) auto 84px 36px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}.avr b{display:block;font-weight:600}.avr span{color:var(--mute);font-size:var(--t-foot)}.avr .e{font-variant-numeric:tabular-nums;color:var(--soft);font-size:var(--t-sub)}
-.avr label{display:flex;align-items:center;gap:4px;height:40px;border:1px solid var(--line2);border-radius:10px;padding:0 10px;color:var(--mute)}.avr input{width:100%;min-width:0;border:0;outline:0;background:none;color:var(--text);text-align:right;font:inherit;padding:0;height:100%}.avr label:focus-within{border-color:var(--green)}
-.avr .btn{width:36px;height:36px;min-height:36px;padding:0;border-radius:50%;justify-content:center}.avsum{display:flex;justify-content:space-between;gap:12px;padding:12px 0;font-size:var(--t-sub)}.avsum .bad{color:var(--red)}
-@media (max-width:640px){.avc{margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);border-radius:0;border-left:0;border-right:0;padding:16px var(--pad)}.avt{grid-template-columns:repeat(2,minmax(0,1fr))}.avr{grid-template-columns:minmax(0,1fr) 84px 36px}.avr .e{display:none}.avb{grid-template-columns:1fr 1fr}.avb .go{grid-column:1/-1}}
+.avc.slim{border-radius:var(--r);background:var(--card)}#avc{max-width:720px;margin:0 auto 34px}#avc h2{margin:0;font-size:var(--t-title2)}#avc .avh{padding:18px 4px 14px;text-align:center}#avc .avh .k{color:var(--mute);font-size:var(--t-body)}#avc .avh .v{margin:4px 0;font-size:clamp(44px,8vw,64px);font-weight:600;letter-spacing:var(--tight);line-height:1.05;font-variant-numeric:tabular-nums}#avc .avh p{margin:0;color:var(--mute);font-size:var(--t-sub)}
+#avc h3{margin:28px 0 8px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute)}#avc .note1{margin:10px 0 0;padding:0 18px;color:var(--mute);font-size:var(--t-foot);line-height:1.45}
+.avb{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.avb .btn{height:var(--ctl);border-radius:999px}.avb .go{grid-column:1/-1;height:var(--ctl-l);font-size:var(--t-head)}
+#avc .glist .avr{display:flex;align-items:center;justify-content:flex-start;gap:12px;min-height:62px}.avr>.w{flex:1;min-width:0}.avr b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.avr small{margin-top:1px}.avr .e{flex:none;text-align:right;font-variant-numeric:tabular-nums}.avr :is(.pl,.pf-ico){flex:none}
+.avr label{display:flex;align-items:center;flex:none;gap:2px;width:76px;height:38px;padding:0 12px;box-sizing:border-box;border-radius:999px;background:var(--fill);color:var(--mute)}.avr input{width:100%;min-width:0;height:100%!important;padding:0!important;border:0!important;outline:0;background:none!important;box-shadow:none!important;color:var(--text);text-align:right;font:inherit;font-weight:600}.avr label:focus-within{box-shadow:0 0 0 2px var(--blue)}
+.avr .btn{flex:none;display:grid;place-items:center;width:28px;height:28px!important;min-height:0;margin-left:-2px;padding:0;border-radius:50%;background:var(--fill);color:var(--mute)}.avr .btn svg{width:12px;height:12px}.glist>.avsum{font-size:var(--t-sub)}.avsum .bad{color:var(--red)}
+.pf-ico{position:relative;display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--fill);font-size:var(--t-cap);font-weight:600}.pf-ico em{font-style:normal}.pf-ico>img:not(.pf-chb){position:absolute;inset:0;width:100%;height:100%;border-radius:50%;object-fit:cover}.pf-ico .pf-chb{position:absolute;right:-3px;bottom:-3px;width:14px;height:14px;border-radius:50%;border:1.5px solid var(--card);background:var(--card)}
+.avsh{display:none}#avbar{position:fixed;z-index:59;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;justify-content:space-between;gap:16px;width:min(420px,calc(100vw - 24px));box-sizing:border-box;padding:8px 8px 8px 20px;border-radius:999px;background:var(--mat);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);box-shadow:0 8px 30px rgba(0,0,0,.28);font-size:var(--t-sub);font-weight:600}#avbar[hidden]{display:none}#avbar small{display:block;color:var(--mute);font-size:var(--t-foot);font-weight:400}#avbar .btn{height:40px;padding:0 20px}@media (min-width:1001px){#avbar{left:calc(50% + 116px)}}@media (max-width:1000px){#avbar{bottom:calc(74px + env(safe-area-inset-bottom))}}
+html.avup{overflow:hidden}html.avup .shell{z-index:99}html.avup #avbar{display:none}html.avup #avbox::before{content:"";position:fixed;inset:0;z-index:-1;background:rgba(0,0,0,.45)}html.avup #avbox{position:fixed;inset:0;z-index:97;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;padding-top:60px;box-sizing:border-box}html.avup #avbox>*{width:100%;max-width:520px;box-sizing:border-box;margin:0;padding:0 16px;background:var(--sh)}html.avup #avbox .avsh{display:flex;align-items:center;justify-content:space-between;flex:none;height:60px;border-radius:var(--r) var(--r) 0 0;font-size:var(--t-head)}.avsh b{font-weight:600}.avsh button{display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:50%;background:var(--fill);color:var(--mute);cursor:pointer}.avsh svg{width:12px;height:12px}html.avup #aved.glist{width:calc(100% - 32px);max-width:488px;margin:0 16px;padding:0;overflow-y:auto;background:var(--cell);box-shadow:0 -20px 0 16px var(--sh),0 20px 0 16px var(--sh)}html.avup #avbox>:not(#aved){position:relative;z-index:1}html.avup #avbox .note1{padding:12px 20px 0}html.avup #avbox .avb{padding:14px 16px calc(20px + env(safe-area-inset-bottom))}@media (min-width:641px){html.avup #avbox{justify-content:center}html.avup #avbox .avb{border-radius:0 0 var(--r) var(--r)}}
+.vbase{display:none}body:has(#aved) .vbase{display:inline}table.votes [data-add].in{background:var(--blue-soft);color:var(--blue)}
+@media (max-width:640px){.avc.slim{padding:16px 18px}}
 @media (max-width:820px){table.votes td[data-label=Steady]{grid-column:3;grid-row:1;justify-self:end;align-self:start}table.votes td[data-label=Steady]::before,table.votes td.hide{display:none!important}}
 </style>"#;
 
@@ -70,7 +73,7 @@ fn row(r: &Value) -> String {
 }
 
 fn panel(rows: &str, count: usize, span: &str) -> String {
-    format!(r#"<section class="panel"><div class="ph"><h2>{} paying votes</h2><span class="muted" style="font-size:var(--t-foot)">{span}</span></div><div class="scroll"><table class="pools votes"><thead><tr><th>Pool</th><th class="n">APR that lasted</th><th class="n">APR now</th><th class="n">You earn</th><th class="n hide">Pool pays</th><th class="n hide">sAERO there</th><th>Steady</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, ui::count(count, "pool"))
+    format!(r#"<section class="panel"><div class="ph"><h2>{} paying votes</h2><span class="muted" style="font-size:var(--t-foot)">{span}<span class="vbase">. You can vote for pools on Base here</span></span></div><div class="scroll"><table class="pools votes"><thead><tr><th>Pool</th><th class="n">APR that lasted</th><th class="n">APR now</th><th class="n">You earn</th><th class="n hide">Pool pays</th><th class="n hide">sAERO there</th><th>Steady</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, ui::count(count, "pool"))
 }
 
 /// The page body for an `aero_allocate` answer: the best split, then every pool. `link` makes the address of a page.
@@ -85,13 +88,13 @@ fn render(v: &Value, page: usize, link: impl Fn(usize) -> String) -> String {
         ));
     }
     let ranked = v["ranked"].as_array().cloned().unwrap_or_default();
-    let (count, from) = (v["matches"].as_u64().unwrap_or(ranked.len() as u64) as usize, (page - 1) * PER_PAGE);
-    let when = v["dataAsOf"].as_str().map(|t| format!(" · updated {}", nice_time(t))).unwrap_or_default();
-    h.push_str(&panel(&ranked.iter().map(row).collect::<String>(), count, &format!("{} to {}{}", from + 1, from + ranked.len(), esc(&when))));
+    let count = v["matches"].as_u64().unwrap_or(ranked.len() as u64) as usize;
+    let when = v["dataAsOf"].as_str().map(|t| format!("Updated {}", nice_time(t))).unwrap_or_default();
+    h.push_str(&panel(&ranked.iter().map(row).collect::<String>(), count, &esc(&when)));
     let pages = count.div_ceil(PER_PAGE);
-    if pages > 1 {
-        let b = |p: usize, l: &str| format!(r#"<a class="btn" href="{}">{l}</a>"#, esc(&link(p)));
-        h.push_str(&format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { b(page - 1, "Previous") } else { String::new() }, if page < pages { b(page + 1, "Next") } else { String::new() }));
+    if page < pages {
+        let next = link(page + 1);
+        h.push_str(&ui::more_part(&next, &next.replacen("/allocate?", "/allocate/data?", 1)));
     }
     let example = if v["amountIsExample"] == true { "Shown for an example of 10,000 sAERO; type your own amount above. " } else { "" };
     h.push_str(&format!(r#"<p class="muted" style="font-size:var(--t-foot)">{example}"APR that lasted" is the lower of the last 4 days and the average of the last week, so a few good days do not win votes. "You earn" uses it and already counts your votes diluting the pool. Votes on Base are placed here; for other chains <a href="https://app.aero.xyz/markets/allocate" target="_blank" rel="noopener noreferrer">allocate on Aero</a>.</p>"#));
@@ -107,7 +110,7 @@ fn sort_of(qm: &HashMap<String, String>) -> &'static str {
 }
 
 fn min_of(qm: &HashMap<String, String>) -> &'static str {
-    MINS.iter().map(|c| c.0).find(|c| *c == q(qm, "min")).unwrap_or(MINS[0].0)
+    MINS.iter().map(|c| c.0).find(|c| *c == q(qm, "min")).unwrap_or(MINS[2].0)
 }
 
 fn page_of(qm: &HashMap<String, String>) -> usize {
@@ -137,8 +140,8 @@ fn editor(split: &Value) -> String {
         .flatten()
         .map(|p| {
             format!(
-                r#"<div class="avr"><div><b>{0}</b><span>Base</span></div><div class="e">{1}</div><label><input data-g="{2}" inputmode="decimal" value="{3}" aria-label="Share for {0}, percent">%</label><button type="button" class="btn" data-del aria-label="Remove {0}">&times;</button></div>"#,
-                esc(s(p, "pair")), per_day(num(&p["lastingUsdPerDay"])), esc(s(p, "gauge")), sig(num(&p["pct"]))
+                r#"<div class="avr">{4}<div class="w"><b>{0}</b><small>{1}</small></div><label><input data-g="{2}" inputmode="decimal" value="{3}" aria-label="Share for {0}, percent">%</label><button type="button" class="btn" data-del aria-label="Remove {0}"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m2 2 8 8M10 2l-8 8"/></svg></button></div>"#,
+                esc(s(p, "pair")), per_day(num(&p["lastingUsdPerDay"])), esc(s(p, "gauge")), sig(num(&p["pct"])), pair_logos(p)
             )
         })
         .collect();
@@ -150,7 +153,9 @@ fn editor(split: &Value) -> String {
     } else {
         format!("<span>{}% used{}</span><b>{}</b>", sig(pct), if pct < 99.999 { ", the rest earns nothing" } else { "" }, per_day(num(&split["lastingUsdPerDay"])))
     };
-    format!(r#"{rows}<div class="avsum">{sum}</div>"#)
+    let n = split["pools"].as_array().map_or(0, |l| l.len());
+    let bar = format!("{}<small>{}% used, {}</small>", ui::count(n, "pool"), sig(pct), per_day(num(&split["lastingUsdPerDay"])));
+    format!(r#"{rows}<div class="avsum" data-bar="{}">{sum}</div>"#, esc(&bar))
 }
 
 /// The wallet's card for an `aero_positions` answer.
@@ -168,55 +173,63 @@ fn mine_card(v: &Value) -> String {
         h.push_str(&format!(r#"<div class="alchips">{chips}</div>"#));
     }
     let lock = if p["permanent"] == true { "Locked for good".to_string() } else if p["expired"] == true { "Lock ended".into() } else { format!("Until {}", s(p, "lockEnds")) };
-    let tile = |k: &str, v: &str| format!(r#"<div><div class="k">{}</div><div class="v">{}</div></div>"#, esc(k), esc(v));
+    let tile = |k: &str, v: &str| format!("<div><span>{}</span><b>{}</b></div>", esc(k), esc(v));
     let rw = &v["rewards"];
     let owed = num(&rw["usd"]);
-    h.push_str(&format!(
-        r#"<div class="avc" id="avc" data-id="{}"><div class="top"><h2>Your votes</h2><span class="muted" style="font-size:var(--t-sub)">sAERO #{} · {} AERO · {}</span></div><div class="avt">{}{}{}{}</div>"#,
-        esc(sel), esc(sel), amount(&num(&p["aeroStaked"]).to_string()), esc(&lock),
-        tile("To claim", &dollars(owed)), tile("Earning", &per_day(num(&p["lastingUsdPerDay"]))), tile("Best split", &if v["best"].is_object() { per_day(num(&v["best"]["lastingUsdPerDay"])) } else { "None".into() }), tile("Voting power", &amount(&num(&p["power"]).to_string()))
-    ));
-    // Rewards.
     let toks = rw["tokens"].as_array().cloned().unwrap_or_default();
-    h.push_str(r#"<div class="avs"><b>Rewards</b>"#);
+    // What can be claimed stands alone on top, with its button; the coins follow, each with its logo.
+    h.push_str(&format!(
+        r#"<div class="avc" id="avc" data-id="{}"><h2 class="sr">Your votes</h2><div class="avh"><div class="k">To claim</div><div class="v">{}</div><p>sAERO #{} · {} AERO · {}</p></div>"#,
+        esc(sel), esc(&dollars(owed)), esc(sel), amount(&num(&p["aeroStaked"]).to_string()), esc(&lock)
+    ));
     if toks.is_empty() {
-        h.push_str(r#"<p>Nothing to claim yet. Fees and incentives add up here while your votes are on a pool.</p>"#);
+        h.push_str(r#"<p class="note1" style="text-align:center">Nothing to claim yet. Fees and incentives add up here while your votes are on a pool.</p>"#);
     } else {
-        let worth: Vec<String> = toks.iter().filter(|t| num(&t["usd"]) >= 0.01 || t["usd"].is_null()).take(6).map(|t| { let c = s(t, "chain"); format!("{} {}{}", sig(num(&t["amount"])), s(t, "symbol"), if c == "base" { String::new() } else { format!(" on {}", cap(c)) }) }).collect();
-        let far: f64 = rw["messageCosts"].as_array().into_iter().flatten().map(|c| num(&c["usd"])).sum();
-        let extra = if far > 0.0 { format!(". Rewards on other chains arrive there a few minutes later; sending them costs about {}", if far < 0.01 { "$0.01".into() } else { dollars(far) }) } else { String::new() };
-        h.push_str(&format!("<p>{}{}</p>", esc(&if worth.is_empty() { "Less than a cent so far".to_string() } else { worth.join(", ") }), esc(&extra)));
         let b = |label: &str, sell: &str, cls: &str| format!(r#"<button type="button" class="btn {cls}" data-q="do=claim&amp;sell={sell}">{label}</button>"#);
         let as_one = if num(&rw["sellableUsd"]) >= 0.1 { format!("{}{}", b("Claim as USDC", "USDC", ""), b("Claim as AERO", "AERO", "")) } else { String::new() };
         h.push_str(&format!(r#"<div class="avb">{}{as_one}</div>"#, b("Claim all", "", "go")));
+        let rows: String = toks.iter().filter(|t| num(&t["usd"]) >= 0.01 || t["usd"].is_null()).take(12).map(|t| {
+            let (c, sym) = (s(t, "chain"), s(t, "symbol"));
+            let worth = t["usd"].as_f64().map(dollars).unwrap_or_else(|| "Not known".into());
+            format!(r#"<div class="avr">{}<div class="w"><b>{}</b><small>{} on {}</small></div><b class="e">{worth}</b></div>"#, super::portfolio_page::token_ico(t["chainId"].as_i64().unwrap_or(0), c, s(t, "token"), sym, false), esc(sym), sig(num(&t["amount"])), esc(&cap(c)))
+        }).collect();
+        let far: f64 = rw["messageCosts"].as_array().into_iter().flatten().map(|c| num(&c["usd"])).sum();
+        h.push_str(&format!(r#"<h3>Rewards</h3>{}{}"#,
+            if rows.is_empty() { r#"<p class="note1">Less than a cent so far.</p>"#.to_string() } else { format!(r#"<div class="glist">{rows}</div>"#) },
+            if far > 0.0 { format!(r#"<p class="note1">Rewards on other chains arrive there a few minutes later. Sending them costs about {}.</p>"#, if far < 0.01 { "$0.01".into() } else { dollars(far) }) } else { String::new() }
+        ));
     }
-    h.push_str("</div>");
+    h.push_str(&format!(r#"<h3>What your votes earn</h3><div class="glist">{}{}{}</div>"#,
+        tile("Now", &per_day(num(&p["lastingUsdPerDay"]))), tile("With the best split", &if v["best"].is_object() { per_day(num(&v["best"]["lastingUsdPerDay"])) } else { "None".into() }), tile("Voting power", &amount(&num(&p["power"]).to_string()))
+    ));
     // Votes.
     let votes = p["votes"].as_array().cloned().unwrap_or_default();
-    let far: String = votes.iter().filter(|x| x["movable"] != true).map(|x| format!(r#"<div class="avr"><div><b>{}</b><span>{}</span></div><div class="e">{}</div><span>{} sAERO</span><i></i></div>"#, esc(x["pair"].as_str().unwrap_or("Votes")), esc(&cap(s(x, "chain"))), per_day(num(&x["lastingUsdPerDay"])), amount(&num(&x["saero"]).to_string()))).collect();
-    let here: Vec<Value> = votes.iter().filter(|x| x["movable"] == true).map(|x| json!({ "gauge": x["gauge"], "pair": x["pair"].as_str().unwrap_or("Pool"), "pct": x["pct"], "lastingUsdPerDay": x["lastingUsdPerDay"] })).collect();
+    let still = |x: &Value, share: String| format!(r#"<div class="avr">{}<div class="w"><b>{}</b><small>{}, {}</small></div><b class="e">{share}</b></div>"#, pair_logos(x), esc(x["pair"].as_str().unwrap_or("Votes")), esc(&cap(s(x, "chain"))), per_day(num(&x["lastingUsdPerDay"])));
+    let far: String = votes.iter().filter(|x| x["movable"] != true).map(|x| still(x, format!("{} sAERO", amount(&num(&x["saero"]).to_string())))).collect();
+    let here: Vec<Value> = votes.iter().filter(|x| x["movable"] == true).map(|x| json!({ "gauge": x["gauge"], "chain": x["chain"], "tokenLogos": x["tokenLogos"], "pair": x["pair"].as_str().unwrap_or("Pool"), "pct": x["pct"], "lastingUsdPerDay": x["lastingUsdPerDay"] })).collect();
     let split = json!({ "pct": here.iter().map(|x| num(&x["pct"])).sum::<f64>(), "lastingUsdPerDay": p["lastingUsdPerDayOnBase"], "pools": here });
     let left = num(&p["canMoveInSeconds"]);
-    h.push_str(r#"<div class="avs"><b>Where your votes are</b>"#);
-    if p["expired"] == true {
-        h.push_str(r#"<p>This lock has ended. Extend it on Aero before voting again.</p>"#);
+    h.push_str("<h3>Where your votes are</h3>");
+    let locked = left > 0.0 || p["expired"] == true;
+    let say = if p["expired"] == true {
+        "This lock has ended. Extend it on Aero before voting again.".to_string()
     } else if left > 0.0 {
-        h.push_str(&format!("<p>You can change votes in {}. Aero lets votes move about once every two days.</p>", wait(left)));
+        format!("You can change votes in {}. Aero lets votes move about once every two days.", wait(left))
     } else {
-        h.push_str("<p>Set a share for each pool, then save. After saving, votes stay put for about two days.</p>");
-    }
-    if left > 0.0 || p["expired"] == true {
-        for x in split["pools"].as_array().into_iter().flatten() {
-            h.push_str(&format!(r#"<div class="avr"><div><b>{}</b><span>Base</span></div><div class="e">{}</div><span>{}%</span><i></i></div>"#, esc(s(x, "pair")), per_day(num(&x["lastingUsdPerDay"])), sig(num(&x["pct"]))));
-        }
-        h.push_str(&far);
+        "Set a share for each pool, then save. After saving, votes stay put for about two days.".into()
+    };
+    let far_list = |far: &str| if far.is_empty() { String::new() } else { format!(r#"<div class="glist" style="margin-bottom:10px">{far}</div>"#) };
+    if locked {
+        let mine: String = split["pools"].as_array().into_iter().flatten().map(|x| still(x, format!("{}%", sig(num(&x["pct"]))))).collect();
+        h.push_str(&far_list(&format!("{mine}{far}")));
+        h.push_str(&format!(r#"<p class="note1">{say}</p>"#));
     } else {
-        h.push_str(&far);
+        h.push_str(&far_list(&far));
         let idle = if num(&p["onBase"]) > 0.0 { r#"<button type="button" class="btn" data-q="do=idle">Remove all votes</button>"# } else { "" };
-        let best = if v["best"].is_object() { format!(r#"<button type="button" class="btn" data-q="do=best">Use best split, {}</button>"#, per_day(num(&v["best"]["lastingUsdPerDay"]))) } else { String::new() };
-        h.push_str(&format!(r#"<div id="aved">{}</div><div class="avb"><button type="button" class="btn go" data-save>Save votes</button>{best}{idle}</div>"#, editor(&split)));
+        let best = if v["best"].is_object() { format!(r#"<button type="button" class="btn" data-q="do=best">Best split, {}</button>"#, per_day(num(&v["best"]["lastingUsdPerDay"]))) } else { String::new() };
+        h.push_str(&format!(r#"<div id="avbox"><div class="avsh"><b>Your split</b><button type="button" data-close aria-label="Close"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m2 2 8 8M10 2l-8 8"/></svg></button></div><div id="aved" class="glist">{}</div><p class="note1">{say}</p><div class="avb"><button type="button" class="btn go" data-save>Save votes</button>{best}{idle}</div></div><div id="avbar" hidden><span id="avbt" role="status"></span><button type="button" class="btn go" data-review>Review</button></div>"#, editor(&split)));
     }
-    h.push_str("</div></div>");
+    h.push_str("</div>");
     h
 }
 
@@ -253,8 +266,10 @@ pub async fn mine(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
 pub async fn edit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let Some((_, mut a)) = wallet_args(&h, &qm) else { return super::swap_page::fragment(note("Connect your wallet first.", true)) };
     let mut list = split_arg(q(&qm, "s"));
-    let add = q(&qm, "add").to_lowercase();
-    if is_evm(&add) && !list.iter().any(|x| s(x, "gauge").eq_ignore_ascii_case(&add)) {
+    let adds = q(&qm, "add").to_lowercase();
+    // Several pools at once when the person taps faster than the answer comes back.
+    for add in adds.split(',').filter(|x| is_evm(x)).take(30) {
+        if list.iter().any(|x| s(x, "gauge").eq_ignore_ascii_case(add)) { continue; }
         // A new pool takes what is free, or an even share when nothing is.
         let free = 100.0 - list.iter().map(|x| num(&x["pct"])).sum::<f64>();
         list.push(json!({ "gauge": add, "pct": free.max(0.0) }));
@@ -308,21 +323,28 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
 /// The wallet's card fills in, the split is drawn again by the server as it is edited, and every button builds, then signs.
 const VOTE_JS: &str = r##"(function(){var r=document.getElementById('av');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},busy=false,n=0,t=0,opt={credentials:'same-origin',cache:'no-store'};
-function say(x,c){var m=$('av-msg');m.textContent=x||'';m.className='swmsg'+(c?' '+c:'')}
-function fill(){return fetch('/allocate/mine?id='+encodeURIComponent(r.dataset.id),opt).then(function(x){return x.text()}).then(function(h){if(!busy)r.innerHTML=h}).catch(function(){r.innerHTML='<div class="avc muted">Could not read your votes. Check your connection and reload.</div>'})}
+function say(x,c){var m=$('av-msg');m.textContent=x||'';m.className='swmsg'+(c?' '+c:'');if(x&&window.toast&&document.documentElement.classList.contains('avup'))window.toast(x,c)}
+function fill(){return fetch('/allocate/mine?id='+encodeURIComponent(r.dataset.id),opt).then(function(x){return x.text()}).then(function(h){if(!busy){r.innerHTML=h;saved=null;paint()}}).catch(function(){r.innerHTML='<div class="avc muted">Could not read your votes. Check your connection and reload.</div>'})}
+function shut(){document.documentElement.classList.remove('avup')}
+/* Buttons in the list say which pools are in the split; the bar shows once the split differs from the saved one. */
+var saved=null,adds=[],live=null;function paint(){var on={};adds.forEach(function(g){on[g]=1});r.querySelectorAll('#aved input[data-g]').forEach(function(i){on[i.dataset.g.toLowerCase()]=1});document.querySelectorAll('table.votes [data-add]').forEach(function(b){var y=!!on[b.dataset.add.toLowerCase()];if(b.classList.contains('in')!==y){b.classList.toggle('in',y);b.textContent=y?'Added':'Vote here'}b.setAttribute('aria-pressed',y)});
+ var bar=$('avbar'),s=r.querySelector('.avsum');if(!bar||!s)return;if(saved===null)saved=split();bar.hidden=!adds.length&&split()===saved;var c=r.querySelectorAll('#aved input[data-g]').length+adds.length;$('avbt').innerHTML=adds.length?c+(c===1?' pool':' pools')+'<small>Working out the split...</small>':s.dataset.bar}
+new MutationObserver(function(){if(document.contains(r))paint();else shut()}).observe(document.getElementById('qf')||r,{childList:true,subtree:true});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')shut()});
 function id(){var c=$('avc');return c?c.dataset.id:''}
 function split(){return [].map.call(r.querySelectorAll('#aved input[data-g]'),function(i){return i.dataset.g+':'+(i.value.replace(',','.')||'0')}).join(',')}
-function edit(add){var k=++n,e=$('aved');if(!e)return;return fetch('/allocate/edit?id='+id()+'&s='+encodeURIComponent(split())+(add?'&add='+add:''),opt).then(function(x){if(!x.ok)throw 0;return x.text()}).then(function(h){if(k!==n||busy)return;var a=document.activeElement,g=a&&a.dataset?a.dataset.g:'',p=g&&a.selectionStart,v=g&&a.value;$('aved').innerHTML=h;if(g){var i=r.querySelector('input[data-g="'+g+'"]');if(i){i.value=v;i.focus();try{i.setSelectionRange(p,p)}catch(_){}}}}).catch(function(){say('Could not work out the new split. Try again.','err')})}
+function edit(){var k=++n,e=$('aved');if(!e)return;paint();return live=fetch('/allocate/edit?id='+id()+'&s='+encodeURIComponent(split())+(adds.length?'&add='+adds.join(','):''),opt).then(function(x){if(!x.ok)throw 0;return x.text()}).then(function(h){if(k!==n||busy)return;var a=document.activeElement,g=a&&a.dataset?a.dataset.g:'',p=g&&a.selectionStart,v=g&&a.value;adds=[];$('aved').innerHTML=h;paint();if(g){var i=r.querySelector('input[data-g="'+g+'"]');if(i){i.value=v;i.focus();try{i.setSelectionRange(p,p)}catch(_){}}}}).catch(function(){if(k!==n)return;adds=[];paint();say('Could not work out the new split. Try again.','err');if(window.toast)window.toast('Could not add it. Try again.','err')})}
 r.addEventListener('input',function(e){if(e.target.dataset.g){clearTimeout(t);n++;t=setTimeout(edit,400)}});
-document.addEventListener('click',function(e){var b=e.target.closest('[data-add]');if(!b||!document.contains(r)||!$('aved'))return;edit(b.dataset.add).then(function(){$('avc').scrollIntoView({behavior:'smooth',block:'start'})})});
-r.addEventListener('click',async function(e){var d=e.target.closest('[data-del]');if(d){d.closest('.avr').remove();edit();return}
- var b=e.target.closest('[data-q],[data-save]');if(!b||busy)return;busy=true;clearTimeout(t);var o=b.innerHTML,done=false;say('');
+document.addEventListener('click',function(e){var b=e.target.closest('[data-add]');if(!b||!document.contains(r)||!$('aved')||busy)return;var g=b.dataset.add.toLowerCase(),have=[].filter.call(r.querySelectorAll('#aved input[data-g]'),function(i){return i.dataset.g.toLowerCase()===g})[0],at=adds.indexOf(g);if(have)have.closest('.avr').remove();else if(at>=0)adds.splice(at,1);else adds.push(g);edit()});
+r.addEventListener('click',async function(e){if(e.target.closest('[data-review]')){document.documentElement.classList.add('avup');return}if(e.target.closest('[data-close]')||e.target.id==='avbox'){shut();return}
+ var d=e.target.closest('[data-del]');if(d){d.closest('.avr').remove();edit();return}
+ var b=e.target.closest('[data-q],[data-save]');if(!b||busy)return;/* A pool still being added is part of what is saved. */if(b.hasAttribute('data-save')&&adds.length){b.disabled=true;while(adds.length)await live;b.disabled=false;if(!document.contains(b)||busy)return}busy=true;clearTimeout(t);var o=b.innerHTML,done=false;say('');
  var lock=function(x){[].forEach.call(r.querySelectorAll('button,input'),function(i){i.disabled=x})},go=function(x){b.textContent=x;lock(true)};
  try{var u=(b.dataset.q||('do=vote&s='+encodeURIComponent(split())))+'&id='+id();go('Preparing...');var x=await fetch('/allocate/build?'+u,opt),P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
   if(P.fallback){location.href=P.fallback;return}if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:go,say:say});done=true;say('Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}
- finally{busy=false;b.innerHTML=o;lock(false);if(done){fill();setTimeout(fill,5000)}}});
+ finally{busy=false;b.innerHTML=o;lock(false);if(done){shut();fill();setTimeout(fill,5000)}}});
 fill()})();"##;
 static PAGE_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{}{VOTE_JS}", super::swap_page::FILL_JS));
 
@@ -336,7 +358,7 @@ pub async fn allocate(Query(qm): Q) -> Response {
     let logos: Vec<String> = CHAINS.iter().map(|c| if c.0.is_empty() { String::new() } else { crate::logos::chain_logo_path(c.0) }).collect();
     let bar = ui::Bar {
         action: "/allocate",
-        filters: vec![ui::Pick { name: "chain", title: "Chain", cur: chain_of(&qm), none: "", opts: &chains, logos: &logos }, ui::Pick { name: "min", title: "Pool size", cur: min_of(&qm), none: MINS[0].0, opts: &mins, logos: &[] }],
+        filters: vec![ui::Pick { name: "chain", title: "Chain", cur: chain_of(&qm), none: "", opts: &chains, logos: &logos }, ui::Pick { name: "min", title: "Pool size", cur: min_of(&qm), none: MINS[2].0, opts: &mins, logos: &[] }],
         toggles: vec![("steady", "Steady", q(&qm, "steady") == "1")],
         settings: vec![ui::Pick { name: "sort", title: "Sort", cur: sort_of(&qm), none: SORTS[0].0, opts: &sorts, logos: &[] }],
         extra: format!(r#"<label class="alamt"><input name="amount" inputmode="decimal" enterkeyhint="go" placeholder="Amount" aria-label="sAERO amount to rank for" value="{}" autocomplete="off">sAERO</label>"#, esc(q(&qm, "amount"))),
@@ -380,7 +402,7 @@ mod tests {
         let v = json!({ "amountSaero": 10000.0, "plan": { "lastingUsdPerDay": 10.76, "lastingAprPct": 120.76, "split": [r.clone()] }, "ranked": [r], "dataAsOf": "2026-12-06T18:47:20Z" });
         let link = |p: usize| format!("/allocate?page={p}");
         let h = render(&v, 1, link);
-        for want in ["Best split for 10,000 sAERO", "$10.76/day", "121%", "WETH-USDC", "Arbitrum", "Not steady", "53 of the last 169 hours", "<b>100%</b>", "allocate on Aero", "updated 6 Dec", "1 pool paying votes"] {
+        for want in ["Best split for 10,000 sAERO", "$10.76/day", "121%", "WETH-USDC", "Arbitrum", "Not steady", "53 of the last 169 hours", "<b>100%</b>", "allocate on Aero", "Updated 6 Dec", "1 pool paying votes"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert!(!h.contains("data-add") && !h.contains("example") && !h.contains("pager"));
@@ -390,7 +412,7 @@ mod tests {
         base["amountIsExample"] = json!(true);
         base["matches"] = json!(120);
         let h = render(&base, 2, link);
-        for want in ["Vote here", "example of 10,000", "/pools/base/0xabc", "Page 2 of 3", "page=1", "page=3"] {
+        for want in ["Vote here", "example of 10,000", "/pools/base/0xabc", "Show more", "/allocate/data?", "page=3"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert_eq!(amount_of(&[("amount".to_string(), "1,500.5".to_string())].into_iter().collect()), Some(1500.5));
@@ -404,7 +426,7 @@ mod tests {
                 "votes": [{ "chain": "base", "gauge": "0xab", "pair": "WETH-cbBTC", "saero": 2000.0, "pct": 100.0, "lastingUsdPerDay": 0.38, "movable": true }, { "chain": "ink", "gauge": "0xcd", "pair": "WETH-INK", "saero": 5.0, "pct": null, "lastingUsdPerDay": 0.1, "movable": false }] }],
             "best": { "lastingUsdPerDay": 0.89 }, "rewards": { "usd": 10.27, "sellableUsd": 10.27, "tokens": [{ "chain": "base", "symbol": "ETH", "amount": 0.0036, "usd": 5.27 }, { "chain": "ink", "symbol": "INK", "amount": 3.0, "usd": 5.0 }], "messageCosts": [{ "chain": "ink", "usd": 0.002 }] } });
         let h = mine_card(&v);
-        for want in ["$10.27", "Claim all", "Claim as USDC", "0.0036 ETH, 3 INK on Ink", "costs about $0.01", "WETH-cbBTC", r#"value="100""#, "100% used", "Save votes", "Use best split, $0.89/day", "Remove all votes", "WETH-INK"] {
+        for want in ["$10.27", "Claim all", "Claim as USDC", "<b>ETH</b><small>0.0036 on Base</small>", "<small>3 on Ink</small>", "costs about $0.01", "WETH-cbBTC", r#"value="100""#, "100% used", "Save votes", "Best split, $0.89/day", "Remove all votes", "WETH-INK"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         let mut busy = v.clone();

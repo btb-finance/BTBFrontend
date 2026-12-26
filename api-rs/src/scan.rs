@@ -1,7 +1,7 @@
 //! Full live Token Scan engine in Rust (`token_scan`):
 //! Fetches market, pool, 60-day OHLCV, recent swap flow, holder concentration & cohorts,
 //! contract security, and fleet/history comparisons from keyless public APIs + existing keys
-//! (DexScreener, GeckoTerminal, Blockscout, Ethplorer, GoPlus, Jupiter, Solana RPC, Convex fleet).
+//! (DexScreener, GeckoTerminal, Blockscout, Ethplorer, GoPlus, Jupiter, Solana RPC). Other tokens are compared with our own scans of the last 90 days.
 //!
 //! Nothing is fabricated: any source that does not cover a chain degrades cleanly to `null`/omitted.
 
@@ -124,7 +124,12 @@ struct CacheEntry {
 
 static SCAN_CACHE: LazyLock<RwLock<HashMap<String, CacheEntry>>> = LazyLock::new(Default::default);
 static SCAN_HISTORY: LazyLock<RwLock<HashMap<String, Vec<HistoryPoint>>>> = LazyLock::new(Default::default);
-static CONVEX_FLEET: LazyLock<RwLock<Option<(Instant, Value)>>> = LazyLock::new(Default::default);
+/// The complete scans of the last 24 hours, by "chainSlug:token", in the shape of the `grade` column (`grade_row`).
+static GRADES: LazyLock<RwLock<HashMap<String, Value>>> = LazyLock::new(Default::default);
+/// The newest complete scan of every token in the last 90 days, from Postgres, kept 5 minutes.
+static FLEET: LazyLock<RwLock<Option<(Instant, std::sync::Arc<HashMap<String, Value>>)>>> = LazyLock::new(Default::default);
+/// A scan speaks for its token this long.
+const GRADE_MS: i64 = 86_400_000;
 /// Self-built free Smart Money registry: keyed by "chainSlug:wallet" -> (wins, losses, realized_pnl_usd).
 static SMART_MONEY: LazyLock<RwLock<HashMap<String, (u64, u64, f64)>>> = LazyLock::new(Default::default);
 
@@ -244,29 +249,63 @@ async fn fetch_ethplorer_holders(http: &reqwest::Client, token: &str) -> Option<
     Some((bs_like_info, holders))
 }
 
-async fn fetch_convex_fleet(http: &reqwest::Client, convex: &str) -> Option<Value> {
-    if let Ok(g) = CONVEX_FLEET.read() {
-        if let Some((at, v)) = g.as_ref() {
-            if at.elapsed() < Duration::from_secs(300) {
-                return Some(v.clone());
+/// The newest complete scan of every token in the last 90 days. Days from before scans were marked complete count too.
+async fn stored_fleet(db: Option<&sqlx::PgPool>) -> std::sync::Arc<HashMap<String, Value>> {
+    if let Ok(g) = FLEET.read()
+        && let Some((at, v)) = g.as_ref()
+        && at.elapsed() < Duration::from_secs(300)
+    {
+        return v.clone();
+    }
+    let Some(pool) = db else { return Default::default() };
+    let since = chrono::Utc::now().timestamp() - 90 * 86_400;
+    let read = sqlx::query_as::<_, (String, Value)>(
+        "SELECT DISTINCT ON (chain, token) chain || ':' || token, coalesce(grade, jsonb_build_object('score', score, 'marketCap', market_cap_usd, 'liquidity', liquidity_usd, 'volume', volume_24h_usd, 'holders', holders, 'top10', top10_share))
+         FROM token_scan_daily WHERE updated_at > $1 AND (grade IS NULL OR grade->>'score' IS NOT NULL) ORDER BY chain, token, day DESC",
+    )
+    .bind(since)
+    .fetch_all(pool);
+    // The scan does not wait for its comparison.
+    match tokio::time::timeout(Duration::from_secs(3), read).await {
+        Ok(Ok(rows)) => {
+            let v = std::sync::Arc::new(rows.into_iter().collect::<HashMap<_, _>>());
+            if let Ok(mut g) = FLEET.write() {
+                *g = Some((Instant::now(), v.clone()));
             }
+            v
         }
+        _ => FLEET.read().ok().and_then(|g| g.as_ref().map(|x| x.1.clone())).unwrap_or_default(),
     }
-    let reply: Value = http
-        .post(format!("{convex}/api/query"))
-        .json(&json!({ "path": "tokenScan:fleet", "args": {}, "format": "json" }))
-        .timeout(Duration::from_secs(6))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let val = reply.get("value").filter(|v| v.is_object()).cloned()?;
-    if let Ok(mut g) = CONVEX_FLEET.write() {
-        *g = Some((Instant::now(), val.clone()));
-    }
-    Some(val)
+}
+
+fn grade_of_row(token: &str, g: &Value) -> Option<crate::pools::TokenGrade> {
+    let at = g["at"].as_f64().filter(|at| chrono::Utc::now().timestamp_millis() - (*at as i64) < GRADE_MS)?;
+    Some(crate::pools::TokenGrade {
+        token: token.to_string(),
+        symbol: g["symbol"].as_str().unwrap_or("").to_string(),
+        score: Some(g["score"].as_f64()?),
+        flags: g["flags"].as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
+        honeypot: g["honeypot"] == true,
+        scanned_at: at,
+        proxy: g["proxy"] == true,
+        lp_locked_pct: g["lpLockedPct"].as_f64(),
+    })
+}
+
+/// The token's complete scan of the last 24 hours that this server ran itself, without waiting for anything.
+pub fn grade_now(chain_id: i64, token: &str) -> Option<crate::pools::TokenGrade> {
+    let slug = CHAINS.iter().find(|c| c.id == chain_id)?.slug;
+    let token = token.to_lowercase();
+    grade_of_row(&token, GRADES.read().ok()?.get(&format!("{slug}:{token}"))?)
+}
+
+/// The same from Postgres, for scans from before a restart.
+pub async fn grade_stored(db: Option<&sqlx::PgPool>, chain_id: i64, token: &str) -> Option<crate::pools::TokenGrade> {
+    let slug = CHAINS.iter().find(|c| c.id == chain_id)?.slug;
+    let token = token.to_lowercase();
+    let read = sqlx::query_scalar::<_, Value>("SELECT grade FROM token_scan_daily WHERE chain = $1 AND token = $2 AND updated_at > $3 AND grade->>'score' IS NOT NULL ORDER BY day DESC LIMIT 1")
+        .bind(slug).bind(&token).bind((chrono::Utc::now().timestamp_millis() - GRADE_MS) / 1000).fetch_optional(db?);
+    grade_of_row(&token, &tokio::time::timeout(Duration::from_secs(2), read).await.ok()?.ok()??)
 }
 
 fn num_val(v: &Value) -> Option<f64> {
@@ -301,89 +340,30 @@ fn percentile_band(mut vals: Vec<f64>) -> Option<Value> {
     Some(json!({ "p25": at(0.25), "median": at(0.5), "p75": at(0.75) }))
 }
 
-/// Build fleet stats by combining Convex's fleet with locally cached Rust scans.
-fn build_fleet(convex_fleet: Option<&Value>) -> Value {
-    let mut scores: Vec<f64> = Vec::new();
-    let mut mcaps: Vec<f64> = Vec::new();
-    let mut liqs: Vec<f64> = Vec::new();
-    let mut vols: Vec<f64> = Vec::new();
-    let mut holders: Vec<f64> = Vec::new();
-    let mut top10s: Vec<f64> = Vec::new();
-    let mut pillar_vals: HashMap<String, Vec<f64>> = HashMap::new();
-
-    if let Some(cf) = convex_fleet {
-        let pull = |k: &str, out: &mut Vec<f64>| {
-            for x in cf[k].as_array().into_iter().flatten() {
-                if let Some(n) = x.as_f64() {
-                    out.push(n);
-                }
-            }
-        };
-        pull("score", &mut scores);
-        pull("marketCap", &mut mcaps);
-        pull("liquidity", &mut liqs);
-        pull("volume", &mut vols);
-        pull("holders", &mut holders);
-        pull("top10", &mut top10s);
-    }
-
+/// Every other token's numbers, to rank one against: the stored scans, with what this server scanned since on top.
+fn build_fleet(stored: &HashMap<String, Value>) -> Value {
+    let mut by: HashMap<String, Value> = stored.clone();
     if let Ok(hist) = SCAN_HISTORY.read() {
-        for rows in hist.values() {
-            if let Some(last) = rows.last() {
-                scores.push(last.score);
-                if let Some(m) = last.market_cap_usd {
-                    mcaps.push(m);
-                }
-                liqs.push(last.liquidity_usd);
-                vols.push(last.volume_24h_usd);
-                if let Some(h) = last.holders {
-                    holders.push(h as f64);
-                }
-                if let Some(t) = last.top10_share {
-                    top10s.push(t);
-                }
-                for (k, &v) in &last.pillars {
-                    pillar_vals.entry(k.clone()).or_default().push(v);
-                }
+        for (k, rows) in hist.iter() {
+            if let Some(l) = rows.last() {
+                by.insert(k.clone(), json!({ "score": l.score, "marketCap": l.market_cap_usd, "liquidity": l.liquidity_usd, "volume": l.volume_24h_usd, "holders": l.holders, "top10": l.top10_share, "pillars": l.pillars }));
             }
         }
     }
-
-    scores.sort_by(|a, b| a.total_cmp(b));
-    mcaps.sort_by(|a, b| a.total_cmp(b));
-    liqs.sort_by(|a, b| a.total_cmp(b));
-    vols.sort_by(|a, b| a.total_cmp(b));
-    holders.sort_by(|a, b| a.total_cmp(b));
-    top10s.sort_by(|a, b| a.total_cmp(b));
-
-    let mut pillars_out = Map::new();
-    if let Some(cp) = convex_fleet.and_then(|c| c["pillars"].as_object()) {
-        for (k, v) in cp {
-            pillars_out.insert(k.clone(), v.clone());
+    let mut sorted: HashMap<&str, Vec<f64>> = HashMap::new();
+    for k in ["score", "marketCap", "liquidity", "volume", "holders", "top10"] {
+        let mut v: Vec<f64> = by.values().filter_map(|t| t[k].as_f64()).collect();
+        v.sort_by(|a, b| a.total_cmp(b));
+        sorted.insert(k, v);
+    }
+    let mut pillars: HashMap<&String, Vec<f64>> = HashMap::new();
+    for (k, v) in by.values().filter_map(|t| t["pillars"].as_object()).flatten() {
+        if let Some(x) = v.as_f64() {
+            pillars.entry(k).or_default().push(x);
         }
     }
-    for (k, v) in pillar_vals {
-        if !pillars_out.contains_key(&k) {
-            if let Some(b) = percentile_band(v) {
-                pillars_out.insert(k, b);
-            }
-        }
-    }
-
-    let n = scores.len();
-    json!({
-        "n": n,
-        "scoreBand": convex_fleet.and_then(|c| c.get("scoreBand")).cloned().or_else(|| percentile_band(scores.clone())).unwrap_or(Value::Null),
-        "pillars": pillars_out,
-        "sorted": {
-            "score": scores,
-            "marketCap": mcaps,
-            "liquidity": liqs,
-            "volume": vols,
-            "holders": holders,
-            "top10": top10s,
-        }
-    })
+    let pillars: Map<String, Value> = pillars.into_iter().filter_map(|(k, v)| Some((k.clone(), percentile_band(v)?))).collect();
+    json!({ "n": sorted["score"].len(), "scoreBand": percentile_band(sorted["score"].clone()), "pillars": pillars, "sorted": sorted })
 }
 
 /// LP V3 math for range earnings & 30-day backtest (mirrors convex/tokenScanConfig.ts).
@@ -708,11 +688,11 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     let previous = SCAN_HISTORY.read().ok().and_then(|h| h.get(&cache_key).and_then(|v| v.last().cloned()));
     let history_rows: Vec<HistoryPoint> = SCAN_HISTORY.read().ok().and_then(|h| h.get(&cache_key).cloned()).unwrap_or_default();
 
-    // Stage 1: parallel primary fetches (DexScreener pairs, Blockscout/Ethplorer holders, GoPlus / Jupiter, Convex fleet).
+    // Stage 1: parallel primary fetches (DexScreener pairs, Blockscout/Ethplorer holders, GoPlus / Jupiter) and our own stored scans.
     let ds_url = format!("https://api.dexscreener.com/token-pairs/v1/{}/{}", spec.dex, token);
     let gp_url = format!("https://api.gopluslabs.io/api/v1/token_security/{}?contract_addresses={}", spec.id, token);
 
-    let (pairs_raw, bs_opt, gp_raw, jup_opt, convex_fleet) = futures::join!(
+    let (pairs_raw, bs_opt, gp_raw, jup_opt, fleet_rows) = futures::join!(
         get_json(ctx.http, &ds_url),
         async {
             if solana {
@@ -727,7 +707,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         },
         async { if solana { None } else { get_json(ctx.http, &gp_url).await } },
         async { if solana { crate::jup::token_check(&token, ctx.http).await.ok() } else { None } },
-        fetch_convex_fleet(ctx.http, ctx.convex),
+        stored_fleet(ctx.index.db.as_ref()),
     );
 
     let tl = token.to_lowercase();
@@ -1416,6 +1396,22 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         })
     });
 
+    // What a complete scan leaves for later: the token's safety grade and its place among the others. An incomplete one
+    // leaves an empty row, which says so.
+    let whole = pools_read && safety_checked;
+    let grade = if whole {
+        json!({ "at": now_ms, "symbol": symbol, "score": score, "flags": safety_flags, "honeypot": honeypot, "proxy": is_proxy, "lpLockedPct": safety_json["details"]["lpLockedPct"],
+            "marketCap": market_cap_usd.filter(|_| cap_ok != Some(false)), "liquidity": liquidity_usd, "volume": volume_24h_usd, "holders": holders_count, "top10": top10_share, "pillars": pillar_map })
+    } else {
+        json!({})
+    };
+    if whole && let Ok(mut g) = GRADES.write() {
+        if g.len() > 5_000 {
+            g.retain(|_, v| now_ms - v["at"].as_i64().unwrap_or(0) < GRADE_MS);
+        }
+        g.insert(cache_key.clone(), grade.clone());
+    }
+
     // Save history point & compute fleet ranks.
     let hp = HistoryPoint {
         at: now_ms,
@@ -1431,7 +1427,6 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     };
     let mut updated_history = history_rows;
     // A check with a source missing is no measure for the next one, nor for other tokens.
-    let whole = pools_read && safety_checked;
     if whole && updated_history.last().is_none_or(|last| now_ms - last.at >= 60_000) {
         updated_history.push(hp);
         if updated_history.len() > 30 {
@@ -1443,7 +1438,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         }
     }
 
-    let fleet = build_fleet(convex_fleet.as_ref());
+    let fleet = build_fleet(&fleet_rows);
     let fleet_n = fleet["n"].as_u64().unwrap_or(0);
     let arr_of = |k: &str| -> Vec<f64> { fleet["sorted"][k].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).collect() };
     let ranks = if fleet_n >= 5 {
@@ -1558,6 +1553,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         cohorts_out.as_ref(),
         concentration.as_ref(),
         &current_addrs,
+        &grade,
     )
     .await;
 
@@ -2075,6 +2071,7 @@ async fn save_and_load_daily_snapshots(
     cohorts: Option<&Value>,
     concentration: Option<&Value>,
     current_addrs: &[String],
+    grade: &Value,
 ) -> (Option<Value>, Vec<Value>) {
     let day = chrono::Utc::now().format("%Y-%m-%d").to_string();
     let now = chrono::Utc::now().timestamp();
@@ -2084,14 +2081,15 @@ async fn save_and_load_daily_snapshots(
     let addrs_json = json!(current_addrs);
     let _ = sqlx::query(
         r#"INSERT INTO token_scan_daily
-           (chain, token, day, score, holders, top10_share, price_usd, market_cap_usd, liquidity_usd, volume_24h_usd, cohorts, concentration, top_holder_addrs, updated_at)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           (chain, token, day, score, holders, top10_share, price_usd, market_cap_usd, liquidity_usd, volume_24h_usd, cohorts, concentration, top_holder_addrs, updated_at, grade)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
            ON CONFLICT (chain, token, day) DO UPDATE SET
              score = EXCLUDED.score, holders = EXCLUDED.holders, top10_share = EXCLUDED.top10_share,
              price_usd = EXCLUDED.price_usd, market_cap_usd = EXCLUDED.market_cap_usd,
              liquidity_usd = EXCLUDED.liquidity_usd, volume_24h_usd = EXCLUDED.volume_24h_usd,
              cohorts = EXCLUDED.cohorts, concentration = EXCLUDED.concentration,
-             top_holder_addrs = EXCLUDED.top_holder_addrs, updated_at = EXCLUDED.updated_at"#,
+             top_holder_addrs = EXCLUDED.top_holder_addrs, updated_at = EXCLUDED.updated_at,
+             grade = CASE WHEN EXCLUDED.grade->>'score' IS NULL AND token_scan_daily.grade->>'score' IS NOT NULL THEN token_scan_daily.grade ELSE EXCLUDED.grade END"#,
     )
     .bind(chain_slug)
     .bind(token_lc)
@@ -2107,6 +2105,7 @@ async fn save_and_load_daily_snapshots(
     .bind(concentration)
     .bind(&addrs_json)
     .bind(now)
+    .bind(grade)
     .execute(pool)
     .await;
 
@@ -2445,5 +2444,37 @@ mod answer_tests {
         assert_eq!(say(&sig("bad", "Only $900 of liquidity: one trade can move the price a lot"), json!({}))["level"], "bad");
         assert_eq!(say(&[], json!({ "flags": ["Has a hidden owner"] }))["level"], "careful");
         assert_eq!(say(&[], json!({ "flags": ["Owner can change balances"] }))["level"], "bad");
+    }
+
+    /// Real Postgres, an empty database: SCAN_TEST_DB=postgres://... cargo test a_scan_speaks -- --ignored
+    #[tokio::test]
+    #[ignore = "needs an empty Postgres"]
+    async fn a_scan_speaks_for_its_token_for_a_day() {
+        let url = std::env::var("SCAN_TEST_DB").unwrap();
+        unsafe { std::env::set_var("DATABASE_URL", &url) };
+        let db = crate::store::Index::open().await.db.unwrap();
+        let now = chrono::Utc::now().timestamp_millis();
+        let full = |at: i64, score: f64| json!({ "at": at, "symbol": "ABC", "score": score, "flags": ["Owner can mint more tokens"], "honeypot": false, "proxy": true, "lpLockedPct": 0.8, "liquidity": 5e4, "pillars": { "safety": score } });
+        let save = |chain: &'static str, token: &'static str, score: f64, grade: Value| { let db = db.clone(); async move {
+            save_and_load_daily_snapshots(Some(&db), chain, token, score, Some(100), None, None, None, 1e4, 1e3, None, None, &[], &grade).await
+        } };
+        let (a, b, c) = ("0x00000000000000000000000000000000000000aa", "0x00000000000000000000000000000000000000bb", "0x00000000000000000000000000000000000000cc");
+        assert!(grade_stored(Some(&db), 8453, a).await.is_none());
+        save("base", a, 71.0, full(now, 71.0)).await;
+        // A later scan that could not read everything does not replace the complete one.
+        save("base", a, 20.0, json!({})).await;
+        let g = grade_stored(Some(&db), 8453, &a.to_uppercase().replace("0X", "0x")).await.unwrap();
+        assert_eq!((g.score, g.flags.len(), g.honeypot, g.proxy, g.lp_locked_pct, g.symbol.as_str()), (Some(71.0), 1, false, true, Some(0.8), "ABC"));
+        assert!(grade_stored(Some(&db), 1, a).await.is_none() && grade_now(8453, a).is_none());
+        // Too old, never complete, no database: no grade.
+        save("base", b, 60.0, full(now - GRADE_MS - 1, 60.0)).await;
+        save("base", c, 90.0, json!({})).await;
+        assert!(grade_stored(Some(&db), 8453, b).await.is_none() && grade_stored(Some(&db), 8453, c).await.is_none() && grade_stored(None, 8453, a).await.is_none());
+        // The others to compare with: complete scans, and days from before scans were marked.
+        sqlx::query("INSERT INTO token_scan_daily (chain, token, day, score, liquidity_usd, volume_24h_usd, updated_at) VALUES ('base', '0xold', '2026-12-01', 40, 9, 9, $1), ('base', '0xgone', '2026-01-01', 1, 1, 1, 5)").bind(now / 1000).execute(&db).await.unwrap();
+        let f = build_fleet(&*stored_fleet(Some(&db)).await);
+        assert_eq!((&f["n"], &f["sorted"]["score"], &f["sorted"]["liquidity"]), (&json!(3), &json!([40.0, 60.0, 71.0]), &json!([9.0, 5e4, 5e4])));
+        assert_eq!(f["scoreBand"]["median"], 60.0);
+        assert_eq!(f["pillars"]["safety"]["p75"], 71.0);
     }
 }

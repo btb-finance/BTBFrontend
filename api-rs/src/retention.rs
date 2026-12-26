@@ -2,7 +2,8 @@
 //! refresh does not count as asking. API caller records go 30 days after their last call.
 //!
 //! The last-asked times live in `wallet_seen`, so the 30 days survive restarts. Not covered here: what a person does in
-//! their own BTB account (balance, alerts, points), which stays until they ask for it to be deleted.
+//! their own BTB account (balance, alerts, points, position labels), which stays until they ask for it to be deleted.
+//! The messages to an owner go after 90 days (src/inbox.rs).
 
 use sqlx::postgres::PgPool;
 use std::collections::HashMap;
@@ -69,6 +70,7 @@ async fn purge(db: &PgPool) -> Result<(), sqlx::Error> {
     clean_memory(&live, cut);
     let wallets = sqlx::query("DELETE FROM wallet_seen WHERE last_asked < $1").bind(cut).execute(db).await?.rows_affected();
     let callers = sqlx::query("DELETE FROM btb_api_callers WHERE last_seen < $1").bind(cut).execute(db).await?.rows_affected();
+    crate::inbox::purge().await;
     tracing::info!(wallets, chain_rows = gone, callers, "30 day cleanup done");
     Ok(())
 }

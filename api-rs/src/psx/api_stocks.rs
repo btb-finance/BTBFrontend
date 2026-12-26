@@ -170,6 +170,17 @@ fn sig() -> String {
         .join(",")
 }
 
+/// Drops the answers too old to be served again (called on a timer; none is kept longer than 30 seconds).
+pub fn drop_expired() {
+    MEMO.lock().unwrap().retain(|_, (at, _)| at.elapsed() < Duration::from_secs(30));
+}
+
+/// For /health.
+pub fn mem_stats() -> Value {
+    let m = MEMO.lock().unwrap();
+    crate::memreport::line(m.len(), m.iter().map(|(k, (_, v))| k.len() + crate::memreport::value_bytes(v)).sum())
+}
+
 fn memo(key: &str, ttl_secs: u64, f: impl FnOnce() -> R) -> R {
     let key = format!("{key}|{}", sig());
     if let Some((at, v)) = MEMO.lock().unwrap().get(&key)

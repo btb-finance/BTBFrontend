@@ -9,6 +9,7 @@
 //! Uniswap V3 and forks, Aerodrome/Velodrome Slipstream (told apart by the ticks() answer size) and Uniswap V4
 //! through StateView. State is kept on disk (persist.rs); results feed the pool pipeline (poolsync.rs).
 
+pub mod smart;
 pub mod sol;
 
 use crate::launchpads::selector;
@@ -87,25 +88,6 @@ pub fn results() -> (HashMap<i64, HashMap<String, YieldEntry>>, HashMap<i64, Has
     (g.iter().map(|(c, s)| (*c, s.yields.clone())).collect(), g.iter().map(|(c, s)| (*c, s.shares.clone())).collect())
 }
 
-/// Seeds the figures from rows that already carry them (the last Convex snapshot), for chains with none yet.
-pub fn seed_from_rows(rows: &[Value]) {
-    let mut g = STATE.lock().unwrap();
-    let now = chrono::Utc::now().timestamp_millis();
-    for p in rows {
-        let (Some(c), Some(id)) = (chain_of(p), p["id"].as_str()) else { continue };
-        let st = g.entry(c).or_default();
-        let id = id.to_lowercase();
-        if let (Some(apr), Some(ry)) = (p["aprRange"].as_f64(), p["rangeYield"].as_object())
-            && !st.yields.contains_key(&id)
-        {
-            st.yields.insert(id.clone(), [apr, ry.get("netPct").and_then(|v| v.as_f64()).unwrap_or(0.0), ry.get("days").and_then(|v| v.as_f64()).unwrap_or(0.0), ry.get("inRangePct").and_then(|v| v.as_f64()).unwrap_or(-1.0), if ry.get("scaled").and_then(|v| v.as_bool()) == Some(true) { 1.0 } else { 0.0 }, now as f64]);
-        }
-        if let Some(cut) = p["lpCutPct"].as_f64() {
-            st.shares.entry(id).or_insert(1.0 - cut / 100.0);
-        }
-    }
-}
-
 fn chain_of(p: &Value) -> Option<i64> {
     p["chainId"].as_i64().or_else(|| p["chainId"].as_f64().map(|x| x as i64))
 }
@@ -171,6 +153,9 @@ fn tick_of(ratio: f64) -> f64 {
 }
 
 async fn mc(http: &reqwest::Client, chain: i64, calls: &[(String, Vec<u8>)], block: Option<u64>) -> Vec<Option<Vec<u8>>> {
+    if let Some(b) = block && let Some(r) = smart::past(http, chain, calls, b).await {
+        return r;
+    }
     crate::positions::mc_at(http, chain, calls, block).await
 }
 

@@ -1138,28 +1138,17 @@ pub(crate) fn price_json(current: f64, range: Option<(f64, f64)>, market: Option
     v
 }
 
-async fn convex_jobs(http: &reqwest::Client, convex: &str, wallet: &str) -> Vec<Value> {
-    if let Some(jobs) = crate::autolp::jobs_of(wallet).await {
-        return jobs;
-    }
-    let r = http
-        .post(format!("{}/api/query", convex.trim_end_matches('/')))
-        .json(&json!({ "path": "autoRebalance:listForAddress", "args": { "address": wallet }, "format": "json" }))
-        .timeout(Duration::from_secs(6))
-        .send()
-        .await;
-    let jobs = match r {
-        Ok(r) => r.json::<Value>().await.ok().and_then(|v| v["value"]["jobs"].as_array().cloned()),
-        Err(_) => None,
-    };
-    if jobs.is_none() {
+/// The wallet's positions under auto management: their smart wallets are read too.
+async fn managed(wallet: &str) -> Vec<Value> {
+    let jobs = crate::autolp::jobs_of(wallet).await;
+    if jobs.is_none() && crate::autolp::unreadable() {
         crate::missed::note(0, "positions held in a BTB smart wallet");
     }
     jobs.unwrap_or_default()
 }
 
 pub async fn wallet_positions(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    crate::missed::collect(read_wallet(a, ctx.http, ctx.convex)).await
+    crate::missed::collect(read_wallet(a, ctx.http)).await
 }
 
 struct Rows {
@@ -1285,7 +1274,7 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
     Rows { rows, value, fees, unpriced, rewards_usd }
 }
 
-async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client, convex: &str) -> Result<Value, ToolError> {
+async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "address")?.or(opt_str(a, "wallet")?).unwrap_or_default().trim().to_lowercase();
     if !crate::launchpads::is_addr(&wallet) {
         return Err(bad("address must be a 0x wallet address"));
@@ -1296,7 +1285,7 @@ async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client, convex: &st
     };
     let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.is_none_or(|o| o == *c)).collect();
     let (jobs, kr, used) = futures::join!(
-        convex_jobs(http, convex, &wallet),
+        managed(&wallet),
         krystal(http, &wallet),
         join_all(chains.iter().map(|c| { let w = wallet.clone(); async move { (*c, only.is_some() || match crate::tokens::used(http, *c, &w).await.0 {
             Some(true) => true,
@@ -1533,7 +1522,7 @@ mod whole_wallet {
         for w in std::env::var("WALLETS").unwrap_or_default().split(',').filter(|w| !w.is_empty()) {
             let (address, chain) = w.split_once(':').unwrap();
             let t = std::time::Instant::now();
-            let v = crate::missed::collect(super::read_wallet(serde_json::json!({ "address": address, "chain": chain }).as_object().unwrap(), http, "")).await.map_err(|e| e.0).unwrap();
+            let v = crate::missed::collect(super::read_wallet(serde_json::json!({ "address": address, "chain": chain }).as_object().unwrap(), http)).await.map_err(|e| e.0).unwrap();
             println!("# {w}: {} positions in {} ms, not read {}", v["totals"]["positions"], t.elapsed().as_millis(), v["notRead"]);
             for p in v["positions"].as_array().unwrap() {
                 println!("{w} {} {} {} {} {} {} staked {}", p["positionManager"], p["tokenId"], p["pair"], p["feePct"], p["price"]["rangeLow"], p["price"]["rangeHigh"], p["staked"]["contract"]);

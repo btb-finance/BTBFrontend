@@ -2,6 +2,7 @@
 //! Ported from github.com/btb-finance/psxlens (convex/ on Cloudflare Workers + D1), which this replaces.
 
 pub mod parse;
+mod bars;
 pub mod store;
 pub mod calendar;
 pub mod mktsummary;
@@ -322,6 +323,12 @@ pub fn by_host(main: Router, web_site: Router, edge_site: Router) -> Router {
             use axum::response::IntoResponse;
             use tower::ServiceExt;
             let path = req.uri().path().to_string();
+            // One address for the site: www.btb.finance goes to btb.finance, the page and its question kept.
+            let named = req.headers().get("x-forwarded-host").or_else(|| req.headers().get("host")).and_then(|v| v.to_str().ok()).unwrap_or("");
+            if named.eq_ignore_ascii_case("www.btb.finance") && matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
+                let to = format!("https://btb.finance{}", req.uri().path_and_query().map_or("/", |x| x.as_str()));
+                return (axum::http::StatusCode::MOVED_PERMANENTLY, [(axum::http::header::LOCATION, to)]).into_response();
+            }
             if site_of(&req) == Site::Web && !path.starts_with("/v1/") && matches!(*req.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
                 let h = req.headers();
                 let host = h.get("x-forwarded-host").or_else(|| h.get("host")).and_then(|v| v.to_str().ok()).unwrap_or("").split(':').next().unwrap_or("").to_lowercase();

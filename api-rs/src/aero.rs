@@ -30,7 +30,13 @@ async fn scan(http: &reqwest::Client) -> Result<Value, ToolError> {
         return Ok(v.clone());
     }
     let url = std::env::var("AERO_RADAR_DATA_URL").unwrap_or_else(|_| DATA.into());
-    let v: Value = http.get(url).timeout(Duration::from_secs(20)).send().await.map_err(|e| ToolError(format!("Aero data unavailable: {e}")))?.json().await.map_err(|e| ToolError(format!("Aero data unavailable: {e}")))?;
+    let read = || async { http.get(&url).timeout(Duration::from_secs(10)).send().await?.json::<Value>().await };
+    // One more try: the first read after a start often finds the network busy.
+    let first = read().await;
+    let v = match first { Ok(v) => Ok(v), Err(_) => read().await }.map_err(|e| {
+        tracing::warn!("aero list: {e}");
+        ToolError("The Aero list does not answer now. Try again in a minute.".into())
+    })?;
     *CACHE.lock().unwrap() = Some((Instant::now(), v.clone()));
     Ok(v)
 }
@@ -194,7 +200,7 @@ async fn ranked(http: &reqwest::Client, data: &Value, q: &Ask) -> Result<Value, 
         .iter()
         .filter_map(|(gauge, pct)| {
             let g = data["gauges"].as_array()?.iter().find(|g| g["chain"] == "base" && g["gauge"].as_str().is_some_and(|x| x.eq_ignore_ascii_case(gauge)))?;
-            Some(json!({ "gauge": gauge, "pair": pair(g), "pct": pct, "usdPerDay": (earn(pays(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0, "lastingUsdPerDay": (earn(lasting(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0 }))
+            Some(json!({ "gauge": gauge, "pool": g["pool"], "chain": "base", "pair": pair(g), "pct": pct, "usdPerDay": (earn(pays(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0, "lastingUsdPerDay": (earn(lasting(g), weigh(g), amount * pct.max(0.0) / 100.0) * 100.0).round() / 100.0 }))
         })
         .collect();
     let yours_day: f64 = yours.iter().filter_map(|x| x["usdPerDay"].as_f64()).sum();
@@ -264,8 +270,10 @@ pub fn with_pools(v: &mut Value, pools: &[crate::pools::Pool]) {
             }
         }
     }
-    for path in ["/plan/split", "/ranked"] {
-        for r in v.pointer_mut(path).and_then(|x| x.as_array_mut()).into_iter().flatten() {
+    let positions = v["positions"].as_array().map_or(0, |l| l.len());
+    let votes = (0..positions).map(|i| format!("/positions/{i}/votes"));
+    for path in ["/plan/split", "/ranked", "/yourSplit/pools", "/best/split"].map(String::from).into_iter().chain(votes) {
+        for r in v.pointer_mut(&path).and_then(|x| x.as_array_mut()).into_iter().flatten() {
             let Some(p) = r["pool"].as_str().and_then(|x| known.get(&x.to_lowercase())) else {
                 let c = r["chain"].as_str().and_then(crate::lite::token_chain_id).unwrap_or(0);
                 let l: Vec<Value> = r["pair"].as_str().unwrap_or("").split('-').map(|x| by_symbol.get(&(c, x.to_lowercase())).map(|v| v.1.clone()).unwrap_or(Value::Null)).collect();

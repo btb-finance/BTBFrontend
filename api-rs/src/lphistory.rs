@@ -35,7 +35,7 @@ const PATIENCE: Duration = Duration::from_secs(25);
 const LOOK: usize = 128;
 
 /// Free nodes known to keep old state, beside the ones the pool of nodes has (tried before use like those).
-const KEEPERS: &[(i64, &str)] = &[
+pub(crate) const KEEPERS: &[(i64, &str)] = &[
     (1, "https://ethereum-public.nodies.app"),
     (1, "https://eth.backrun.io"),
     (1, "https://eth.drpc.org"),

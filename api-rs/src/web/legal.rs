@@ -4,7 +4,6 @@
 
 use super::*;
 
-const SITE: &str = "https://mcp.btb.finance";
 const LLMS: &str = include_str!("../../assets/llms.txt");
 
 const STYLE: &str = r#"<style>.lg{max-width:760px;margin:0 auto;padding:8px 2px 32px}.lg h1{font-size:var(--t-title);margin:8px 0 8px}.lg .eye{color:var(--blue);font-weight:600;font-size:var(--t-foot);text-transform:none;letter-spacing:0}.lg .lead{color:var(--soft);line-height:1.55}.lg h2{font-size:var(--t-title3);margin:24px 0 8px}.lg p,.lg li{color:var(--soft);line-height:1.6}.lg ul{padding-left:20px;margin:8px 0}.lg li{margin:8px 0}.lg strong{color:var(--text)}.lg a{color:var(--blue)}</style>"#;
@@ -287,7 +286,8 @@ Disallow: /btb-pairs/data\n";
          User-agent: Google-Extended\nAllow: /\n{disallow}\n\
          User-agent: Applebot-Extended\nAllow: /\n{disallow}\n\
          User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\n{disallow}\n\
-         Sitemap: {SITE}/sitemap.xml\n"
+         Sitemap: {}/sitemap.xml\n",
+        super::site()
     );
     text(body, "text/plain; charset=utf-8")
 }
@@ -425,7 +425,8 @@ pub(crate) fn paths() -> impl Iterator<Item = &'static str> {
 }
 
 fn sitemap_xml() -> String {
-    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(SITE)).map(|(p, f, pr)| format!("<url><loc>{SITE}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
+    let site = super::site();
+    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(site)).map(|(p, f, pr)| format!("<url><loc>{site}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
 }
 
@@ -436,6 +437,12 @@ pub async fn sitemap() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_move_to_btb_finance_after_the_switch() {
+        use super::super::home_at;
+        assert_eq!([home_at("/pools", false), home_at("/pools", true), home_at("/vs/krystal", true)], ["https://mcp.btb.finance/pools", "https://btb.finance/pools", "https://btb.finance/vs/krystal"]);
+    }
 
     #[test]
     fn pages_and_files() {

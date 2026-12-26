@@ -515,8 +515,8 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             "protocols": enriched_protocols,
             "liquidityPools": lps.iter().map(|p| {
                 let mut row = json!({ "chain": p["chain"], "dex": p["dex"], "pair": p["pair"], "valueUsd": p["valueUsd"], "inRange": p["inRange"], "uncollectedFeesUsd": p["uncollectedFeesUsd"], "autoManaged": auto_on(p), "heldBy": p["heldBy"], "tokenId": p["tokenId"], "feePct": p["feePct"], "apyPct": position_apy(p), "price": p["price"], "amounts": p["amounts"], "uncollectedFees": p["uncollectedFees"], "staked": p["staked"] });
-                // What moves its value with the live price (reprice.rs), where the read names it.
-                for k in ["chainId", "pool", "token0", "token1"] {
+                // What moves its value with the live price (reprice.rs) and the contract that holds it, where the read names them.
+                for k in ["chainId", "pool", "token0", "token1", "positionManager"] {
                     if !p[k].is_null() {
                         row[k] = p[k].clone();
                     }

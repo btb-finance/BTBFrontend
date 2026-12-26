@@ -20,10 +20,10 @@ const PER_PAGE: usize = 25;
 const STYLE: &str = r#"<style>table.earn .up{font-weight:600}table.earn .warn{color:var(--amber)!important}main table.lean.earn .tkn{display:flex;flex-wrap:nowrap;align-items:center;gap:12px;min-width:0}.earn .tkn b{overflow-wrap:anywhere}main table.earn td .btn{white-space:nowrap}</style>"#;
 
 /// The deposit panel: what goes in, what it earns.
-const PANEL_STYLE: &str = r#"<style>.edep{max-width:560px;margin:0 auto;display:grid;gap:16px}.ecard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:12px}.ecard .ehd{display:flex;justify-content:space-between;align-items:center;gap:12px}.ecard .ehd b{font-size:var(--t-head)}.ecard .ehd span{color:var(--mute);font-size:var(--t-foot)}
-.ein{border:1px solid var(--line2);border-radius:14px;padding:12px 16px;display:grid;gap:8px}.ein .l{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute)}.ein .l button{background:none;border:0;padding:0;height:auto!important;min-height:0;color:var(--blue);font:inherit;font-weight:600;cursor:pointer;margin-left:8px}.ein .w{display:flex;align-items:center;gap:12px}.ein .w input{flex:1;min-width:0;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;font-size:var(--t-title2);font-weight:600;color:var(--text)}.ein .w b{font-size:var(--t-head)}
-.epay{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}.epay button{height:40px;border-radius:12px;border:1.5px solid transparent;background:var(--card2);color:var(--text);font:inherit;font-weight:600;cursor:pointer}.epay button.on{border-color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
-.eearn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.eearn div{background:var(--card2);border-radius:12px;padding:8px 12px;display:grid;gap:2px}.eearn span{color:var(--mute);font-size:var(--t-cap)}.eearn b{font-size:var(--t-head);font-variant-numeric:tabular-nums}</style>"#;
+const PANEL_STYLE: &str = r#"<style>.edep{max-width:560px;margin:0 auto;display:grid;gap:16px}.ecard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;display:grid;gap:12px}.ecard .ehd{display:flex;justify-content:space-between;align-items:center;gap:12px}.ecard .ehd b{font-size:var(--t-head)}.ecard .ehd span{color:var(--mute);font-size:var(--t-foot)}
+.ein{border:1px solid var(--line2);border-radius:var(--r);padding:12px 16px;display:grid;gap:8px}.ein .l{display:flex;justify-content:space-between;gap:8px;font-size:var(--t-foot);color:var(--mute)}.ein .l button{background:none;border:0;padding:0;height:auto!important;min-height:0;color:var(--blue);font:inherit;font-weight:600;cursor:pointer;margin-left:8px}.ein .w{display:flex;align-items:center;gap:12px}.ein .w input{flex:1;min-width:0;background:transparent!important;border:0!important;box-shadow:none!important;padding:0!important;font-size:var(--t-title2);font-weight:600;color:var(--text)}.ein .w b{font-size:var(--t-head)}
+.epay{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:2px;padding:3px;border-radius:999px;background:var(--fill)}.epay button{height:calc(var(--ctl) - 6px);min-height:0;border-radius:999px;border:0;background:none;color:var(--text);font:inherit;font-weight:600;cursor:pointer}.epay button.on{background:var(--seg);color:var(--text);box-shadow:0 1px 3px rgba(0,0,0,.25)}
+.eearn{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.eearn div{background:var(--card2);border-radius:var(--r-in);padding:8px 12px;display:grid;gap:2px}.eearn span{color:var(--mute);font-size:var(--t-cap)}.eearn b{font-size:var(--t-head);font-variant-numeric:tabular-nums}</style>"#;
 
 fn cap_first(t: &str) -> String {
     let mut c = t.chars();
@@ -303,8 +303,8 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
     pg.tools.extend(["compare_yield", "staking_rates", "build_lend", "build_vault_deposit"]);
     let ask_q = if is_staking { "What are the safest crypto staking yields today?".to_string() } else { format!("What is the best place to earn {named} yield today?") };
     let pages = if is_staking { 1 } else { count.div_ceil(PER_PAGE) };
-    let link = |p: usize, label: &str| format!(r#"<a class="btn" href="/earn?{}">{label}</a>"#, esc(&super::qs(&[("token", token.into()), ("chain", w.chain.into()), ("kind", w.kind.into()), ("protocol", w.protocol.into()), ("sort", if w.sort == "tvl" { String::new() } else { w.sort.into() }), ("apps", w.apps.into()), ("page", p.to_string())])));
-    let pager = if pages > 1 { format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }) } else { String::new() };
+    let link = |p: usize| format!("/earn?{}", super::qs(&[("token", token.into()), ("chain", w.chain.into()), ("kind", w.kind.into()), ("protocol", w.protocol.into()), ("sort", if w.sort == "tvl" { String::new() } else { w.sort.into() }), ("apps", w.apps.into()), ("page", p.to_string())]));
+    let pager = if page < pages { ui::more(&link(page + 1)) } else { String::new() };
     let body = format!(
         r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar"><h1 class="sr">{}</h1>{}</section>{rows_html}{pager}<p class="lean-n">{summary_s} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>"#,
         faq_ld.to_string().replace('<', "\\u003c"),
@@ -383,7 +383,7 @@ pub async fn deposit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
         String::new()
     };
     let apy = num(&m["totalApyPct"]);
-    let earn: String = [100.0, 1_000.0, 10_000.0].iter().map(|x| format!("<div><span>{} a year</span><b>{}</b></div>", usd(*x), super::portfolio_page::dollars(x * apy / 100.0))).collect();
+    let earn: String = [(100.0, "$100"), (1_000.0, "$1,000"), (10_000.0, "$10,000")].iter().map(|(x, on)| format!("<div><span>On {on}</span><b>{}</b></div>", super::portfolio_page::dollars(x * apy / 100.0))).collect();
     let query = format!("kind={kind}&chain={}&token={}&protocol={}&vault={}", urlenc(chain), urlenc(token), urlenc(q(&qm, "protocol")), urlenc(q(&qm, "vault")));
     let bal = if wallet.is_some() { format!(r#"<span><i id="ed-bal" style="font-style:normal">Balance {}</i><button type="button" id="ed-max" data-max="{}">Max</button></span>"#, esc(&short_amount(&first.1)), esc(&first.2)) } else { String::new() };
     let body = format!(

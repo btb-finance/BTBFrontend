@@ -80,6 +80,7 @@ CREATE TABLE IF NOT EXISTS token_scan_daily (
   updated_at bigint NOT NULL,
   PRIMARY KEY (chain, token, day)
 );
+ALTER TABLE token_scan_daily ADD COLUMN IF NOT EXISTS grade jsonb;
 CREATE TABLE IF NOT EXISTS smart_money_wallets (
   chain text NOT NULL, wallet text NOT NULL,
   wins bigint NOT NULL DEFAULT 0, losses bigint NOT NULL DEFAULT 0,

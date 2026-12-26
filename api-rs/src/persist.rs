@@ -3,7 +3,7 @@
 
 use flate2::{read::GzDecoder, write::GzEncoder, Compression};
 use serde::{de::DeserializeOwned, Serialize};
-use std::io::{Read, Write};
+use std::io::Read;
 
 pub fn data_dir() -> std::path::PathBuf {
     std::env::var("BTB_DATA_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::env::temp_dir())
@@ -23,15 +23,17 @@ pub fn save<T: Serialize>(name: &str, v: &T) {
 }
 
 fn save_now<T: Serialize>(name: &str, v: &T) {
-    let Ok(text) = serde_json::to_vec(v) else { return };
-    let mut gz = GzEncoder::new(Vec::new(), Compression::default());
-    if gz.write_all(&text).is_err() {
-        return;
-    }
-    let Ok(bytes) = gz.finish() else { return };
     let p = path(name);
     let tmp = p.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
+    // Straight into the file: the text of the biggest lists is over 40 MB.
+    let write = || -> std::io::Result<()> {
+        let gz = GzEncoder::new(std::fs::File::create(&tmp)?, Compression::default());
+        let mut w = std::io::BufWriter::with_capacity(64 << 10, gz);
+        serde_json::to_writer(&mut w, v)?;
+        w.into_inner().map_err(|e| e.into_error())?.finish()?;
+        Ok(())
+    };
+    if write().is_ok() {
         let _ = std::fs::rename(tmp, p);
     }
 }
@@ -41,4 +43,10 @@ pub fn load<T: DeserializeOwned>(name: &str) -> Option<T> {
     let mut s = Vec::new();
     GzDecoder::new(bytes.as_slice()).read_to_end(&mut s).ok()?;
     serde_json::from_slice(&s).ok()
+}
+
+/// The same for the biggest files, read piece by piece: slower, but their text (over 40 MB) is never in memory.
+pub fn load_stream<T: DeserializeOwned>(name: &str) -> Option<T> {
+    let f = std::fs::File::open(path(name)).ok()?;
+    serde_json::from_reader(std::io::BufReader::with_capacity(64 << 10, GzDecoder::new(std::io::BufReader::new(f)))).ok()
 }

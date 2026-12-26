@@ -180,13 +180,19 @@ fn gaps(v: &Value, live: bool) -> String {
 
 fn hacks(v: &Value) -> String {
     let body: Vec<String> = rows(v, "hacks").iter().map(|k| {
-        let day = k["timestamp"].as_i64().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%-d %b %Y").to_string()).unwrap_or_default();
-        let how = if s(k, "technique").is_empty() { s(k, "classification") } else { s(k, "technique") };
+        let day = k["timestamp"].as_i64().and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.format("%-d %b").to_string()).unwrap_or_default();
+        let how = sentence(if s(k, "technique").is_empty() { s(k, "classification") } else { s(k, "technique") });
         let name = if s(k, "source").starts_with("http") { format!(r#"<a href="{}" target="_blank" rel="noopener nofollow"><b>{}</b></a>"#, esc(s(k, "source")), esc(s(k, "protocol"))) } else { format!("<b>{}</b>", esc(s(k, "protocol"))) };
-        format!(r#"<tr><td>{name}<small>{day}</small></td><td class="w">{}</td><td class="n">{}</td></tr>"#, esc(how), known(&k["amountUsd"]))
+        format!(r#"<tr><td>{name}<small>{}{day}</small></td><td class="w xs">{}</td><td class="n"><b>{}</b></td></tr>"#, if how.is_empty() { String::new() } else { format!(r#"<span class="us in">{}, </span>"#, esc(&how)) }, esc(&how), known(&k["amountUsd"]).replace("not known", "Not known"))
     }).collect();
     if body.is_empty() { return none("The list of hacks could not be read just now."); }
-    ui::lean(r#"<th>Protocol</th><th>How</th><th class="n">Lost</th>"#, &body, 12)
+    ui::lean(r#"<th>Protocol</th><th class="xs">How</th><th class="n">Lost</th>"#, &body, 12)
+}
+
+/// "Missing Input Validation" to "Missing input validation"; short names in capitals stay, and "Unknown" says nothing.
+fn sentence(x: &str) -> String {
+    if x.eq_ignore_ascii_case("unknown") { return String::new(); }
+    x.split_whitespace().enumerate().map(|(i, w)| if i > 0 && w.chars().skip(1).all(|c| !c.is_uppercase()) { w.to_lowercase() } else { w.to_string() }).collect::<Vec<_>>().join(" ")
 }
 
 /// "hyperliquid" to "Hyperliquid"; names with their own capitals stay.

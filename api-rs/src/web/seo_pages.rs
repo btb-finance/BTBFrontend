@@ -14,16 +14,16 @@ pub(super) const STYLE: &str = r#"<style>
 .seo .acts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:28px}
 .seo h2{font-size:var(--t-title3);font-weight:600;margin:30px 0 10px;letter-spacing:var(--tight)}
 .seo p{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 14px}
-.seo .tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:14px;margin:14px 0 24px}
+.seo .tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:14px 0 24px}
 .seo table{width:100%;border-collapse:collapse;font-size:var(--t-sub)}
 .seo th,.seo td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 .seo th{font-size:var(--t-foot);text-transform:none;letter-spacing:0;color:var(--mute);background:var(--card2)}
 .seo tr:last-child td{border-bottom:0}
 .seo .tbl :is(th,td){white-space:normal;overflow-wrap:break-word}@media (min-width:821px){.seo .tbl :is(th,td):first-child{min-width:8.5em}}
 .seo td.hi,.seo th.hi{background:color-mix(in srgb,var(--blue) 7%,transparent);font-weight:600;color:var(--text)}
-.seo pre{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-family:var(--mono);font-size:var(--t-foot);color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
+.seo pre{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);padding:14px 16px;font-family:var(--mono);font-size:var(--t-foot);color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
 .seo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0 24px}
-.seo .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.seo .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);padding:14px 16px}
 .seo .card b{display:block;font-size:var(--t-head);margin-bottom:4px;color:var(--text)}
 .seo .card span{font-size:var(--t-sub);color:var(--soft);line-height:1.45}
 .seo .links{display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}

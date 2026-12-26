@@ -1,6 +1,7 @@
 //! The Rewards page (`/mine`): what you can collect or do today. First what is yours on Friday and the daily check in,
 //! then your XP, your bears (`/nft`) and invites, and the past behind one button. Every number comes from the
-//! `btb_rewards` tool; the bears' line comes from `build_btb` through `/nft/data`.
+//! `btb_rewards` tool; the bears' line comes from `build_btb` through `/nft/data`. Under it the messages auto management
+//! wrote to the owner (src/inbox.rs), once they are signed in.
 
 use super::*;
 
@@ -44,14 +45,21 @@ pub async fn mine() -> Response {
     pg.tools.push("btb_rewards");
     pg.extra_js = Some(JS);
     let body = format!(
-        r#"<style>{}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div>"#,
+        r#"<style>{}{MINE_CSS}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div><div id="rwmsg"></div>"#,
         home_page::CUB
     );
     ok(pg.render(&body), "no-store")
 }
 
-/// Fills the page, then the line about the visitor's bears, which reads Ethereum and may take a moment.
+/// The answer stands alone in the middle, the way a wallet shows a balance; everything else is a quiet group under it.
+const MINE_CSS: &str = "#qf .ld:not(.owed){display:flex;flex-direction:column;gap:0;margin:0;padding:clamp(30px,6vh,60px) 0 34px;border:0;background:none;text-align:center}#qf .ld .k{font-size:var(--t-body);color:var(--mute)}#qf .ld .n{font-size:clamp(44px,8vw,76px);margin:8px 0}#qf .ld .n small{margin-left:.22em;font-size:.42em;font-weight:600;letter-spacing:-.01em;color:var(--mute)}#qf .ld:not(.owed) .do{width:100%;max-width:340px;margin-top:22px}#qf .ld .do .btn{border-radius:999px}#qf .ld.owed{border:0;border-radius:var(--r);margin:16px 0 0;padding:16px 18px;grid-template-columns:minmax(0,1fr) auto}#qf .ld.owed .do{min-width:0}#qf .ld.owed .btn{height:var(--ctl);padding:0 20px;font-size:var(--t-sub)}#qf,#rwmsg{max-width:720px;margin-left:auto;margin-right:auto}:is(#qf,#rwmsg) h2{margin:28px 0 8px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute);letter-spacing:0}#qf .ql+.ql{margin-top:14px}#qf .ql .cub{margin:0 -4px 0 -2px}";
+
+/// Fills the page, the messages, then the line about the visitor's bears, which reads Ethereum and may take a moment.
 const JS: &str = r#"(function(){var el=document.getElementById('qf');if(!el)return;var get=function(u){return fetch(u,{credentials:'same-origin',cache:'no-store'})};
+var ms=document.getElementById('rwmsg'),post=function(u,b){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){if(!r.ok)throw new Error('Could not sign in. Try again.');return r.json()})};
+var msgs=function(){return get('/mine/messages').then(function(r){return r.ok?r.text():''}).then(function(h){ms.innerHTML=h;var n=ms.querySelector('[data-new]');if(n)post('/api/v1/inbox/read',{upTo:+n.dataset.new}).catch(function(){})}).catch(function(){})};msgs();
+ms.onclick=function(e){var b=e.target.closest('[data-signin]');if(!b||b.disabled)return;var w=window.ethereum,was=b.textContent,say=function(t){b.disabled=false;b.textContent=was;window.toast&&window.toast(t,'err')};if(!w){say('No wallet found in this browser.');return}b.disabled=true;b.textContent='Sign in wallet';
+w.request({method:'eth_requestAccounts'}).then(function(a){a=a[0];if(a.toLowerCase()!==b.dataset.signin)throw new Error('Choose '+b.dataset.signin.slice(0,6)+'...'+b.dataset.signin.slice(-4)+' in your wallet first.');return get('/api/v1/auth/message?wallet='+a).then(function(r){return r.json()}).then(function(m){return w.request({method:'personal_sign',params:[m.message,a]})}).then(function(s){return post('/api/v1/auth/verify',{wallet:a,signature:s})})}).then(msgs).catch(function(x){say(x.code===4001?'Sign in cancelled.':(x.message||'Could not sign in. Try again.'))})};
 get(el.dataset.u).then(function(r){return r.text()}).then(function(h){el.innerHTML=h;if(!document.getElementById('rwbears')||!/(?:^|; )btb_wallet=0x/.test(document.cookie))return;return get('/nft/data').then(function(r){return r.ok?r.json():null}).then(function(d){var a=document.getElementById('rwbears');if(!a||!d||!d.have)return;a.querySelector('small').textContent=d.have;if(d.collect){a.querySelector('.r').innerHTML='<b></b><small>Ready to collect</small>';a.querySelector('.r b').textContent=d.collect}})}).catch(function(){if(el.querySelector('.skel'))el.innerHTML='<p>Could not read the rewards. Try again.</p>'})})();"#;
 
 static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
@@ -120,6 +128,30 @@ pub async fn mine_data(State(app): State<App>, h: HeaderMap) -> Response {
     }
 }
 
+/// `/mine/messages`: what auto management wrote to the connected wallet, as a fragment. Only its signed in owner reads
+/// them; a wallet that has some is asked to sign in, every other one sees nothing here.
+pub async fn mine_messages(h: HeaderMap) -> Response {
+    let Some(w) = cookie_wallet(&h).filter(|w| is_evm(w)).map(|w| w.to_lowercase()) else { return super::swap_page::fragment(String::new()) };
+    super::swap_page::fragment(if crate::accounts::session_wallet(&h).is_some_and(|s| s.eq_ignore_ascii_case(&w)) {
+        crate::inbox::messages_of(&w).await.map(|v| messages(&v)).unwrap_or_default()
+    } else if crate::inbox::has_messages(&w).await {
+        format!(r#"<h2>Messages</h2><div class="ql"><div><span><b>About your managed positions</b><small>Sign in to read them. It is free</small></span><span class="r"><button type="button" class="btn" data-signin="{w}">Sign in</button></span></div></div>"#)
+    } else {
+        String::new()
+    })
+}
+
+/// The newest five, the rest behind one button. `data-new` is the time up to which they are marked as read.
+fn messages(v: &Value) -> String {
+    let all: Vec<&Value> = v["messages"].as_array().into_iter().flatten().collect();
+    let Some(newest) = all.first() else { return String::new() };
+    let rows = |l: &[&Value]| l.iter().map(|m| row(&esc(m["title"].as_str().unwrap_or(s(m, "label"))), &esc(s(m, "message")), if m["read"] == true { "" } else { "New" }, &nice_day(s(m, "at")))).collect::<String>();
+    let (top, more) = all.split_at(all.len().min(5));
+    let mark = if v["unread"].as_i64() > Some(0) { format!(r#" data-new="{}""#, newest["atMs"]) } else { String::new() };
+    let more = if more.is_empty() { String::new() } else { format!(r#"<details class="more"><summary>Show more messages</summary><div class="ql">{}</div></details>"#, rows(more)) };
+    format!(r#"<h2>Messages</h2><div class="ql"{mark}>{}</div>{more}"#, rows(top))
+}
+
 /// One line of a quiet list: a name with a small line under it, a value with a small line under it.
 fn row(name: &str, under: &str, value: &str, sub: &str) -> String {
     let small = |t: &str| if t.is_empty() { String::new() } else { format!("<small>{t}</small>") };
@@ -156,7 +188,7 @@ fn render(r: &Value, has_wallet: bool) -> String {
         None if has_wallet => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), "<p>Could not read your XP. Try again.</p>".into()),
         None => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), super::swap_page::connect_button("Connect wallet")),
     };
-    h.push_str(&format!(r#"<section class="ld"><div><div class="k">{title}</div><div class="n">{amount}</div><p>{under}</p></div>{}</section>"#, if action.is_empty() { String::new() } else { format!(r#"<div class="do">{action}</div>"#) }));
+    h.push_str(&format!(r#"<section class="ld"><div><div class="k">{title}</div><div class="n">{}</div><p>{under}</p></div>{}</section>"#, amount.strip_suffix(" BTB").map_or(amount.clone(), |n| format!("{n}<small>BTB</small>")), if action.is_empty() { String::new() } else { format!(r#"<div class="do">{action}</div>"#) }));
 
     h.push_str(r#"<div class="ql">"#);
     if let Some(w) = w {
@@ -166,7 +198,7 @@ fn render(r: &Value, has_wallet: bool) -> String {
         h.push_str(&row("Swap or bridge", "Up to 20 a day", "100 XP", ""));
         h.push_str(&row("Check in daily", "With $1 in a pool. More each day", "Up to 50 XP", ""));
     }
-    h.push_str(r#"<a href="/nft" id="rwbears"><b class="cub" style="--n:1;--w:40px" aria-hidden="true"></b><span><b>Bears</b><small>Mint one, stake it, earn BTB</small></span><span class="r"></span></a>"#);
+    h.push_str(r#"</div><div class="ql"><a href="/nft" id="rwbears"><b class="cub" style="--n:1;--w:40px" aria-hidden="true"></b><span><b>Bears</b><small>Mint one, stake it, earn BTB</small></span><span class="r"></span></a>"#);
     if let Some(link) = w.and_then(|w| w["inviteLink"].as_str()) {
         let xp = num(&r["wallet"]["referralXp"]);
         h.push_str(&format!(r#"<div><span><b>Invite friends</b><small>Earn 10% of their XP{}</small><small class="mono" id="rwlink">{}</small></span><span class="r"><button type="button" class="btn" data-copy="rwlink">Copy link</button></span></div>"#, if xp > 0.0 { format!(", {} so far", big(xp)) } else { String::new() }, esc(link)));
@@ -213,6 +245,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn messages_are_short_and_safe() {
+        let m = |i: i64, read: bool, title: Value| json!({ "title": title, "label": "A / B", "message": format!("<b>{i}</b>"), "at": "2026-12-25T10:00:00Z", "atMs": i, "read": read });
+        let v = json!({ "unread": 1, "messages": (0..7).map(|i| m(100 - i, i > 0, if i == 0 { json!("Rebalanced") } else { Value::Null })).collect::<Vec<_>>() });
+        let h = messages(&v);
+        assert!(h.contains(r#"data-new="100""#) && h.contains("<b>Rebalanced</b>") && h.contains("<b>A / B</b>") && h.contains("25 Dec") && h.contains("&lt;b&gt;100"), "{h}");
+        assert_eq!((h.matches(">New<").count(), h.split("<details").next().unwrap().matches("25 Dec").count(), h.matches("25 Dec").count()), (1, 5, 7));
+        assert!(!messages(&json!({ "unread": 0, "messages": [m(1, true, Value::Null)] })).contains("data-new"));
+        assert_eq!(messages(&json!({ "messages": [] })), "");
+    }
+
+    #[test]
     fn numbers_and_page() {
         assert_eq!(big(1234567.8), "1,234,568");
         assert_eq!(countdown(53.2), "2d 5h");
@@ -223,7 +266,7 @@ mod tests {
         let r = json!({ "potBtb": "250000.5", "potUsd": 123.45, "hoursLeft": 30.0, "pastWeeks": [{ "weekEnded": "2026-11-25", "potBtb": "100000", "wallets": 24, "totalXp": 5000 }],
             "wallet": { "xpThisWeek": 800, "allXpThisWeek": 5000, "sharePct": 16, "estimatedBtb": 40000, "estimatedUsd": 19.2, "toClaimBtb": null, "claimable": [] } });
         let with = render(&r, true);
-        for want in ["in 1d 6h", "250,001 BTB", "$123.45", "Your XP this week", "16% of all XP", "40,000 BTB", "$19.20", "Past weeks", "25 Nov", "24 wallets", "5,000 XP", r#"href="/nft""#] {
+        for want in ["in 1d 6h", "250,001 BTB", "$123.45", "Your XP this week", "16% of all XP", "40,000<small>BTB</small>", "$19.20", "Past weeks", "25 Nov", "24 wallets", "5,000 XP", r#"href="/nft""#] {
             assert!(with.contains(want), "missing {want}: {with}");
         }
         // Without the check in facts there is no button; with them there is, once, until the day is done.

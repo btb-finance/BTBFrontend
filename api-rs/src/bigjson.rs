@@ -23,6 +23,28 @@ pub async fn fetch<T>(req: reqwest::RequestBuilder, field: Option<&str>, mut kee
     Ok(out)
 }
 
+/// Gives back the room a tree got while it grew: an object read field by field ends with space for up to twice its fields.
+/// Same content, same order.
+pub fn trim(v: &mut Value) {
+    match v {
+        Value::String(s) => s.shrink_to_fit(),
+        Value::Array(a) => {
+            a.iter_mut().for_each(trim);
+            a.shrink_to_fit();
+        }
+        Value::Object(m) => {
+            let old = std::mem::take(m);
+            *m = serde_json::Map::with_capacity(old.len());
+            for (mut k, mut x) in old {
+                k.shrink_to_fit();
+                trim(&mut x);
+                m.insert(k, x);
+            }
+        }
+        _ => {}
+    }
+}
+
 struct Rows<'a, F>(&'a mut F);
 
 impl<'de, F: FnMut(Value)> DeserializeSeed<'de> for Rows<'_, F> {
@@ -77,6 +99,15 @@ mod tests {
     fn all(body: &str, field: Option<&str>) -> Result<Vec<Value>, serde_json::Error> {
         let mut v = vec![];
         each(body.as_bytes(), field, |x| v.push(x)).map(|_| v)
+    }
+
+    #[test]
+    fn trimmed_trees_say_the_same() {
+        let text = r#"{"z":1,"a":[1.5,null,{"k":"v","b":true,"c":[],"d":{}}],"m":"text","n":-0.0,"e":1e300,"o":18446744073709551615}"#;
+        let mut v: Value = serde_json::from_str(text).unwrap();
+        let before = v.clone();
+        trim(&mut v);
+        assert_eq!((v.to_string(), &v), (before.to_string(), &before));
     }
 
     #[test]

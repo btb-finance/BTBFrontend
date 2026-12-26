@@ -45,6 +45,7 @@ fn build_definitions() -> Vec<Value> {
     {
         let w = json!({ "readOnlyHint": true, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true });
         more.extend(crate::autotools::definitions(&read, &w));
+        more.push(crate::autostart::definition(&w));
         more.extend(crate::sellmany::definitions(&read, &w));
         more.extend(crate::send::definitions(&w));
         more.extend(crate::bundle::definitions(&w));
@@ -351,7 +352,7 @@ pub fn has(name: &str) -> bool {
     crate::registry_tools::is_valid_tool_or_group(name)
 }
 
-/// What a tool call can reach: the warm snapshot, and Convex for token safety scans (a public read query).
+/// What a tool call can reach: the warm snapshot, the database, and Convex for the daily Smart LPs list.
 pub struct Ctx<'a> {
     pub snap: &'a Snapshot,
     pub http: &'a reqwest::Client,
@@ -660,10 +661,10 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "btb_pairs" => Ok(crate::btbpairs::btb_pairs(ctx.http).await),
         "build_btb_pair_seed" => on_heap(|| crate::btbpairs::build_seed(args, ctx.http)).await,
         "staked_yield" => on_heap(|| crate::aerostaked::staked_yield(args, ctx.http, &ctx.snap.pools)).await,
-        "aero_positions" => on_heap(|| crate::aero::manage::positions(args, ctx.http)).await,
+        "aero_positions" => on_heap(|| crate::aero::manage::positions(args, ctx.http)).await.map(|mut v| { crate::aero::with_pools(&mut v, &ctx.snap.pools); v }),
         "build_aero_claim" => on_heap(|| crate::aero::manage::build_claim(args, ctx.http)).await,
         "build_aero_allocate" => on_heap(|| crate::aero::build_allocate(args, ctx.http)).await,
-        "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
+        "btb_rewards" => Ok(crate::btb::rewards(ctx.http, opt_str(args, "wallet")?.as_deref()).await),
         "loan_health" => on_heap(|| crate::lend::loan_health(args, ctx)).await,
         "crash_test" => on_heap(|| crate::crashtest::crash_test(args, ctx)).await,
         "loop_preview" => on_heap(|| crate::loop_preview::loop_preview(args, ctx)).await,
@@ -860,6 +861,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "build_zap_liquidity" => on_heap(|| crate::autotools::zap(args, ctx)).await,
         "position_details" => on_heap(|| crate::positions::manage::details(args, ctx)).await,
         "build_manage_position" => on_heap(|| crate::positions::manage::build(args, ctx)).await,
+        "build_auto_manage" => on_heap(|| crate::autostart::build(args, ctx)).await,
         "build_bridge_and_zap" => on_heap(|| crate::autotools::bridge_and_zap(args, ctx)).await,
         "create_alert" | "list_alerts" | "delete_alert" => on_heap(|| crate::alerts::dispatch(name, args, ctx)).await,
         "wallet_pnl" => on_heap(|| crate::pnl::wallet_pnl(args, ctx)).await,
@@ -1092,12 +1094,13 @@ fn positive(a: &Map<String, Value>, k: &str) -> Result<Option<f64>, ToolError> {
     }
 }
 
-/// data.ts tokenGrade: the newest open scan from Convex (tokenScan:forToken), or None.
-/// token_grade, kept 10 minutes per token (also when there is no scan, the common case), so pool pages and repeat
-/// calls do not wait on Convex each time.
+/// The token's safety grade from our own scans (scan.rs) of the last 24 hours, or None. A scan this server ran is known at
+/// once; the look into Postgres is kept 10 minutes per token (also when there is no scan, the common case).
 pub async fn token_grade(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
-    // One shared fetch per token: callers arriving while it runs wait for the same answer instead of each asking
-    // Convex (a new popular pool otherwise sends one request per caller).
+    if let Some(g) = crate::scan::grade_now(chain_id?, token) {
+        return Some(g);
+    }
+    // One shared read per token: callers arriving while it runs wait for the same answer.
     type Cell = std::sync::Arc<tokio::sync::OnceCell<Option<TokenGrade>>>;
     static CACHE: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<(i64, String), (std::time::Instant, Cell)>>> = std::sync::LazyLock::new(Default::default);
     let key = (chain_id?, token.to_lowercase());
@@ -1110,47 +1113,12 @@ pub async fn token_grade(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> O
                     c.retain(|_, (at, _)| at.elapsed() < std::time::Duration::from_mins(10));
                 }
                 let cell = Cell::default();
-                c.insert(key, (std::time::Instant::now(), cell.clone()));
+                c.insert(key.clone(), (std::time::Instant::now(), cell.clone()));
                 cell
             }
         }
     };
-    cell.get_or_init(|| token_grade_uncached(ctx, chain_id, token)).await.clone()
-}
-
-async fn token_grade_uncached(ctx: &Ctx<'_>, chain_id: Option<i64>, token: &str) -> Option<TokenGrade> {
-    let chain_id = chain_id?;
-    if token.len() != 42 || !token.starts_with("0x") || !token[2..].chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let token = token.to_lowercase();
-    let reply: Value = ctx
-        .http
-        .post(format!("{}/api/query", ctx.convex))
-        .json(&json!({ "path": "tokenScan:forToken", "args": { "chainId": chain_id as f64, "token": token }, "format": "json" }))
-        .timeout(std::time::Duration::from_secs(8))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let row = reply.get("value")?;
-    if row.is_null() || row["fresh"] != json!(true) {
-        return None;
-    }
-    let data: Value = serde_json::from_str(row["data"].as_str()?).ok()?;
-    let safety = &data["safety"];
-    Some(TokenGrade {
-        token,
-        symbol: row["symbol"].as_str().unwrap_or("").to_string(),
-        score: data["grade"]["score"].as_f64().or_else(|| row["score"].as_f64()),
-        flags: safety["flags"].as_array().map(|f| f.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
-        honeypot: safety["honeypot"].as_bool().unwrap_or(false),
-        scanned_at: row["createdAt"].as_f64().unwrap_or(0.0),
-        proxy: safety["details"]["proxy"].as_bool().unwrap_or(false),
-        lp_locked_pct: safety["details"]["lpLockedPct"].as_f64(),
-    })
+    cell.get_or_init(|| crate::scan::grade_stored(ctx.index.db.as_ref(), key.0, &key.1)).await.clone()
 }
 
 async fn details(p: &Pool, ctx: &Ctx<'_>) -> Value {
@@ -1308,7 +1276,7 @@ async fn token_safety(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, To
             "token": g.token, "symbol": g.symbol, "score": jnum(g.score), "flags": g.flags, "honeypot": g.honeypot,
             "scannedAt": iso(g.scanned_at), "proxy": g.proxy, "lpLockedPct": jnum(g.lp_locked_pct), "link": link,
         }),
-        None => json!({ "scanned": false, "note": "No scan in the last 24 hours. Running one on btb.finance costs a little BTB; anyone can then read it free for 24 hours.", "link": link }),
+        None => json!({ "scanned": false, "note": "No scan in the last 24 hours. token_scan runs a full one.", "link": link }),
     })
 }
 
