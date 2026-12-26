@@ -999,8 +999,9 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
     let due = epoch_at(now_ms()) - 1;
     sqlx::query("INSERT INTO rw_epochs (epoch, state) VALUES ($1, 'open') ON CONFLICT DO NOTHING").bind(due as i32).execute(db).await.map_err(e)?;
     let state: String = sqlx::query_scalar("SELECT state FROM rw_epochs WHERE epoch = $1").bind(due as i32).fetch_one(db).await.map_err(e)?;
-    let owed: i64 = sqlx::query_scalar("SELECT count(*) FROM rw_payouts WHERE state IN ('queued', 'sent')").fetch_one(db).await.map_err(e)?;
-    if state == "open" && owed == 0 {
+    // Shares still waiting (for low gas, or for BTB) do not hold the week back: the split leaves them their BTB, and all
+    // of them go out together.
+    if state == "open" {
         let treasury = rpc(http, 1, "eth_call", json!([{ "to": OPOS, "data": format!("0x{}", sel("treasury()")) }, "latest"])).await?;
         let t = treasury.as_str().map(|x| format!("0x{}", &x[x.len().saturating_sub(40)..])).unwrap_or_default();
         if t.to_lowercase() != s.address {
@@ -1023,9 +1024,13 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
         split(http, db, s, due).await?;
     }
 
-    // 3. Shares waiting: one Disperse transaction for up to BATCH wallets, when gas is low.
-    let queued: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, wallet, amount_raw FROM rw_payouts WHERE state = 'queued' ORDER BY id LIMIT $1").bind(BATCH as i64).fetch_all(db).await.map_err(e)?;
+    // 3. Shares waiting: one Disperse transaction for everyone (up to BATCH wallets), when gas is low.
+    let queued: Vec<(i64, String, String)> = sqlx::query_as("SELECT id, wallet, amount_raw FROM rw_payouts WHERE state = 'queued' ORDER BY epoch DESC, id LIMIT $1").bind(BATCH as i64).fetch_all(db).await.map_err(e)?;
     if queued.is_empty() || !gas_ok {
+        return Ok(());
+    }
+    let queued = affordable(queued, balance_of(http, BTB, &s.address, "latest").await?);
+    if queued.is_empty() {
         return Ok(());
     }
     let list: Vec<(String, U256)> = queued.iter().map(|(_, w, a)| (w.clone(), a.parse::<U256>().unwrap_or_default())).collect();
@@ -1038,6 +1043,16 @@ async fn tick(http: &reqwest::Client, db: &PgPool, s: &Signer) -> Result<(), Str
     }
     let ids: Vec<i64> = queued.iter().map(|q| q.0).collect();
     send(http, db, s, "payout", DISPERSE, disperse_data(&list), list.len() as i32, total, Covers::Payouts(&ids)).await
+}
+
+/// The shares the wallet's BTB covers, newest week first: that BTB was split for them. One transaction that asks for more
+/// than there is would fail for everyone, so an older share waits for the next week's BTB instead.
+fn affordable(queued: Vec<(i64, String, String)>, balance: U256) -> Vec<(i64, String, String)> {
+    let mut left = balance;
+    queued.into_iter().filter(|(_, _, raw)| match raw.parse::<U256>() {
+        Ok(a) if !a.is_zero() && a <= left => { left -= a; true }
+        _ => false,
+    }).collect()
 }
 
 /// Stops the weekly worker until a person has looked; the reason shows on /health. To go on:
@@ -1056,11 +1071,13 @@ pub async fn restored(db: &PgPool) -> Result<(), String> {
     Ok(())
 }
 
-/// The split: the treasury's whole BTB balance, pro rata to the XP each wallet counts. Integer math, so the shares
+/// The split: the treasury's BTB balance less the shares still waiting, pro rata to the XP each wallet counts. Integer math, so the shares
 /// never add up to more than the pot; dust and shares under 1 BTB stay for next week.
 async fn split(http: &reqwest::Client, db: &PgPool, s: &Signer, epoch: i64) -> Result<(), String> {
     let e = |e: sqlx::Error| e.to_string();
-    let pot = balance_of(http, BTB, &s.address, "latest").await?;
+    let owed: Vec<String> = sqlx::query_scalar("SELECT amount_raw FROM rw_payouts WHERE state IN ('queued', 'sent')").fetch_all(db).await.map_err(e)?;
+    let owed = owed.iter().filter_map(|r| r.parse::<U256>().ok()).fold(U256::ZERO, |a, b| a + b);
+    let pot = balance_of(http, BTB, &s.address, "latest").await?.saturating_sub(owed);
     let earners: Vec<(String, f64, Option<String>)> = sqlx::query_as("SELECT wallet, points, full_share FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch as i32).fetch_all(db).await.map_err(e)?;
     let sigs: Vec<(String, String, String, String)> = sqlx::query_as("SELECT wallet, ip_hash, device_id, fp_hash FROM rw_signals WHERE epoch = $1").bind(epoch as i32).fetch_all(db).await.map_err(e)?;
     let sigs: Vec<Sig> = sigs.into_iter().map(|(wallet, ip_hash, device_id, fp_hash)| Sig { wallet, ip_hash, device_id, fp_hash }).collect();
@@ -1204,6 +1221,15 @@ pub(crate) async fn convex_all(http: &reqwest::Client, convex: &str, secret: &st
 pub async fn import(http: &reqwest::Client, convex: &str, secret: &str) -> Result<Value, String> {
     let db = db().ok_or("no database")?;
     let e = |e: sqlx::Error| e.to_string();
+    // A second import would bring shares back that were paid since the first. The lock stops two at the same time.
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    if live() || meta_get(db, "imported").await.is_some() {
+        return Err("The weekly rewards already live here.".into());
+    }
+    if crate::autolp::convex(http, convex, "query", "autoMove:state", json!({})).await?["rewardsMoved"] != true {
+        return Err("Set REWARDS_MOVED=1 in Convex first, so it stops paying these shares.".into());
+    }
     let payouts = convex_all(http, convex, secret, "rewardPayouts").await?;
     if payouts.iter().any(|p| matches!(p["state"].as_str(), Some("sending" | "submitted"))) {
         return Err("Convex is sending a payout right now. Set REWARDS_MOVED in Convex, wait a few minutes, and import again.".into());
@@ -1259,10 +1285,11 @@ pub async fn import(http: &reqwest::Client, convex: &str, secret: &str) -> Resul
             .bind(f(&r["pointsCounted"]).unwrap_or(0.0)).bind(r["awardedRaw"].as_str().unwrap_or("0")).bind(r["note"].as_str())
             .execute(&mut *tx).await.map_err(e)?;
     }
-    // Shares nobody claimed are now simply sent: claimable, queued and retryable ones join the queue.
+    // Shares nobody claimed are now simply sent: claimable and queued ones join the queue. A failed one stays out: its BTB
+    // went into the pot of a later week long ago.
     let mut owed = 0;
     for p in &payouts {
-        let state = match p["state"].as_str() { Some("claimable" | "queued" | "failed") => "queued", Some("confirmed") => "confirmed", _ => continue };
+        let state = match p["state"].as_str() { Some("claimable" | "queued") => "queued", Some("confirmed") => "confirmed", _ => continue };
         if state == "queued" {
             owed += 1;
         }
@@ -1276,9 +1303,9 @@ pub async fn import(http: &reqwest::Client, convex: &str, secret: &str) -> Resul
             .bind(st(&a["walletAddress"])).bind(f(&a["day"]).unwrap_or(0.0) as i64).bind(a["key"].as_str().unwrap_or("")).bind(f(&a["xp"]).unwrap_or(0.0)).bind(f(&a["createdAt"]).unwrap_or(0.0) as i64)
             .execute(&mut *tx).await.map_err(e)?;
     }
+    sqlx::query("INSERT INTO rw_meta (key, value) VALUES ('live', 'true'), ('imported', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        .bind(json!({ "at": now_ms(), "users": users.len() })).execute(&mut *tx).await.map_err(e)?;
     tx.commit().await.map_err(e)?;
-    meta_set(db, "live", json!(true)).await;
-    meta_set(db, "imported", json!({ "at": now_ms(), "users": users.len() })).await;
     LIVE.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(json!({ "ok": true, "users": users.len(), "weekXpRows": points.len(), "unpaidShares": owed, "weeks": epochs.len() }))
 }
@@ -1338,6 +1365,17 @@ mod tests {
         assert_eq!(rlp_bytes(&[]), vec![0x80]);
         assert_eq!(rlp_uint(U256::ZERO), vec![0x80]);
         assert_eq!(rlp_len(60, 0x80), vec![0xb8, 60]);
+    }
+
+    #[test]
+    fn one_batch_never_asks_for_more_than_there_is() {
+        let q = |id: i64, raw: &str| (id, format!("0x{id}"), raw.to_string());
+        let ids = |b: u64| affordable(vec![q(1, "60"), q(2, "40"), q(3, "25")], U256::from(b)).iter().map(|x| x.0).collect::<Vec<_>>();
+        // The wallet as it is at the move: this week's shares are covered to the unit, the old one is not.
+        assert_eq!(ids(100), [1, 2]);
+        assert_eq!(ids(125), [1, 2, 3]);
+        assert_eq!(ids(0), Vec::<i64>::new());
+        assert!(affordable(vec![q(1, "broken"), q(2, "0")], U256::from(9u64)).is_empty());
     }
 
     #[test]

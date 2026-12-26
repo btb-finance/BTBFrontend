@@ -66,6 +66,7 @@ const GROUPS: &[&[&str]] = &[
     &["psx_users", "psx_linked_accounts", "psx_oauth_clients", "psx_api_keys", "psx_portfolios", "psx_portfolio_transactions", "psx_watchlist"],
     &["ask_chats", "ask_msgs", "ask_shares"],
     &["al_jobs", "al_txs", "al_outbox", "al_meta"],
+    &["bal_accounts", "bal_log", "bal_meta"],
 ];
 /// Tables whose id counts up by itself: it has to go on after the restored rows.
 const COUNTED: &[&str] = &["rw_log", "rw_batches", "rw_payouts", "ask_msgs", "al_txs", "al_outbox"];
@@ -143,6 +144,7 @@ async fn restore(http: &reqwest::Client, db: &Option<sqlx::PgPool>) -> Result<bo
             crate::rewards::restored(db).await?;
         }
         crate::autolp::reload_live(db).await;
+        crate::btbbal::reload_live(db).await;
     }
     crate::alerts::import(&v["alerts"]);
     tracing::warn!(accounts, rows, "the database was empty: restored from the latest backup");
@@ -330,6 +332,7 @@ mod tests {
         crate::psx::accounts::init(&db).await;
         crate::web::ask::store::init(&Some(db.clone())).await;
         crate::autolp::init(&Some(db.clone())).await;
+        crate::btbbal::init(&Some(db.clone())).await;
         assert!(tables_empty(&db).await.unwrap());
         for q in [
             "INSERT INTO rw_users (wallet, joined_at, points) VALUES ('0xa', 1, 12.5)",
@@ -339,6 +342,8 @@ mod tests {
             "INSERT INTO ask_chats VALUES ('c1', 'w:0xa', 'It''s a chat', 1, 1)",
             "INSERT INTO al_jobs (id, address, wallet, chain, pm, token_id, label, interval_min, active, status, next_check_at, created_at, updated_at) VALUES ('j', '0xa', '0xb', 8453, '0xc', '7', 'A / B', 60, true, 'watching', 1, 1, 1)",
             "INSERT INTO al_txs (job_id, chain, kind, nonce, tx_hash, raw_tx, meta, state, created_at, last_sent_at) VALUES ('j', 8453, 'rebalance', 1, '0xh', '0x', '{}', 'sent', 1, 1)",
+            "INSERT INTO bal_accounts (address, btb, free_used, updated_at) VALUES ('0xa', 12.25, 3, 1)",
+            "INSERT INTO bal_log (ref, address, kind, btb, created_at) VALUES ('pay:1:0x', '0xa', 'payment', 12.25, 1)",
             "INSERT INTO ask_msgs (chat_id, role, content, steps, created) VALUES ('c1', 'user', 'hi', '[1]', 1)",
         ] {
             sqlx::query(q).execute(&db).await.unwrap();
@@ -347,7 +352,7 @@ mod tests {
         for t in tables() {
             sqlx::query(sqlx::AssertSqlSafe(format!("TRUNCATE {t} RESTART IDENTITY"))).execute(&db).await.unwrap();
         }
-        assert_eq!(import_tables(&db, &saved).await.unwrap(), 8);
+        assert_eq!(import_tables(&db, &saved).await.unwrap(), 10);
         assert_eq!(export_tables(&db).await.unwrap(), saved);
         assert!(!tables_empty(&db).await.unwrap());
         let id: i64 = sqlx::query_scalar("INSERT INTO rw_payouts (epoch, wallet, amount_raw, state, created_at) VALUES (2, '0xa', '1', 'queued', 1) RETURNING id").fetch_one(&db).await.unwrap();

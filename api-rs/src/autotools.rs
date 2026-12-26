@@ -6,9 +6,7 @@ use crate::signlink::with_sign_link;
 use crate::tools::{bad, opt_str, Ctx, ToolError};
 use serde_json::{json, Map, Value};
 
-/// BTB is priced at this many USD for auto-rebalance charges, for now (convex/autoRebalanceConfig.ts).
-const BTB_USD: f64 = 0.00003;
-const FREE_ACTIONS: u64 = 10;
+use crate::btbbal::{BTB_USD, FREE_ACTIONS};
 const INTERVALS: [u64; 6] = [5, 15, 30, 60, 240, 1440];
 /// What one rebalance costs in USD, per chain.
 const REBALANCE_USD: [(i64, &str, f64); 2] = [(8453, "Base", 0.1), (4663, "Robinhood Chain", 0.5)];

@@ -2,6 +2,9 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { moved } from "./rewardsExport";
 
+/** On once the balances live in the Rust API (api-rs/src/btbbal.rs): nothing is spent here, and the rows are a copy. */
+export const balanceMoved = () => !!process.env.BTB_BALANCE_MOVED;
+
 /**
  * The wallet's BTB balance inside the app. Fast range checks and agent
  * messages are paid from it. It is bookkeeping only: the BTB sits in the
@@ -44,6 +47,11 @@ export async function addCredit(ctx: MutationCtx, address: string, amount: numbe
   const credit = await creditRow(ctx, a);
   if (credit) await ctx.db.patch(credit._id, { balance: credit.balance + amount, updatedAt: now });
   else await ctx.db.insert("alertCredits", { address: a, balance: amount, fast: false, updatedAt: now });
+  // The balance that counts is in Rust; `ref` keeps a repeated delivery from counting twice.
+  if (balanceMoved()) {
+    await ctx.scheduler.runAfter(0, internal.autoMove.forward, { command: { kind: "credit", ref, address: a, btb: amount, source, at: now } });
+    return true;
+  }
   // Auto-rebalance jobs paused for want of BTB go again now rather than at their next scheduled check.
   await ctx.scheduler.runAfter(0, internal.autoRebalance.wakeShort, { address: a });
   return true;
@@ -69,6 +77,7 @@ export async function closeEpochIfDrained(ctx: MutationCtx, epochId: number) {
  * fast checks, a signed session for the agent.
  */
 export async function spendCredit(ctx: MutationCtx, address: string, amount: number): Promise<boolean> {
+  if (balanceMoved()) return false;
   const a = address.toLowerCase();
   const { total } = await availableFor(ctx, a);
   if (total < amount) return false;

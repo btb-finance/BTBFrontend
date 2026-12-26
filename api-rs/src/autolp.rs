@@ -4,8 +4,8 @@
 //!
 //! - Jobs, and every transaction the agent signs, live in Postgres. A transaction is stored before it is sent and what
 //!   it did is recorded in one step with its receipt, so a restart follows it instead of sending another.
-//! - The BTB balance is still Convex's: alerts, scans and the agent chat spend from the same one. A charge is stored here
-//!   first (al_outbox) and delivered to convex/autoMove.ts, where its `ref` makes a second delivery harmless.
+//! - The BTB balance is in src/btbbal.rs once it was imported; until then it is Convex's. A charge is stored here first
+//!   (al_outbox) and taken once by its `ref`. Messages for the inbox on btb.finance still go to convex/autoMove.ts.
 //! - Convex keeps a copy of every job, so the panel on btb.finance shows and changes the same jobs as before.
 //! - It runs only when the jobs were imported (which needs AUTO_LP_MOVED in Convex, so Convex has stopped),
 //!   REBALANCE_AGENT_KEY is the agent's key, and this server holds the database lock.
@@ -26,6 +26,9 @@ static LEADER: AtomicBool = AtomicBool::new(false);
 static LAST_ERROR: Mutex<Option<(i64, String)>> = Mutex::new(None);
 /// The Postgres lock held by the one server that runs the engine.
 const LOCK: i64 = 0x42_5442_4c50;
+
+/// XP the owner gets when the agent moves a position (convex/xpRules.ts).
+const REBALANCE_XP: f64 = 100.0;
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS al_jobs (id text PRIMARY KEY, address text NOT NULL, wallet text NOT NULL, chain bigint NOT NULL, pm text NOT NULL,
@@ -121,7 +124,7 @@ fn agent() -> Option<Signer> {
 
 // ---- Convex: the balance, and its copy of the jobs ----
 
-async fn convex(http: &reqwest::Client, base: &str, kind: &str, path: &str, mut args: Value) -> Result<Value, String> {
+pub(crate) async fn convex(http: &reqwest::Client, base: &str, kind: &str, path: &str, mut args: Value) -> Result<Value, String> {
     args["secret"] = json!(crate::keys::get("CONVEX_EXPORT_SECRET").ok_or("CONVEX_EXPORT_SECRET is not set")?);
     let r = http.post(format!("{}/api/{kind}", base.trim_end_matches('/'))).json(&json!({ "path": path, "args": args, "format": "json" })).timeout(Duration::from_secs(20)).send().await;
     // An error of the HTTP client is not shown with its request: that holds the secret only in the body, never the URL.
@@ -131,6 +134,9 @@ async fn convex(http: &reqwest::Client, base: &str, kind: &str, path: &str, mut 
 
 /// (free actions left, BTB the owner can spend).
 async fn balance(http: &reqwest::Client, base: &str, address: &str) -> Result<(i64, f64), String> {
+    if let Some(db) = crate::btbbal::live() {
+        return crate::btbbal::account(db, address).await;
+    }
     let v = convex(http, base, "query", "autoMove:account", json!({ "address": address })).await?;
     Ok((v["freeLeft"].as_f64().ok_or("no balance")? as i64, v["total"].as_f64().ok_or("no balance")?))
 }
@@ -146,22 +152,74 @@ async fn outbox(c: &mut sqlx::PgConnection, job: &str, reference: &str, body: Va
 async fn deliver(http: &reqwest::Client, base: &str, db: &PgPool, reference: &str) -> Result<bool, String> {
     let row: Option<(String, Value)> = sqlx::query_as("SELECT job_id, body FROM al_outbox WHERE ref = $1").bind(reference).fetch_optional(db).await.map_err(se)?;
     let Some((job, mut body)) = row else { return Ok(true) };
+    if body["charge"].is_object() && crate::btbbal::live().is_some() {
+        return charge_here(db, reference, &job, &body).await;
+    }
+    // XP goes straight to the weekly rewards once they live here.
+    if body["xp"] == true && crate::rewards::live() {
+        let j: Option<(String, String)> = sqlx::query_as("SELECT address, label FROM al_jobs WHERE id = $1").bind(&job).fetch_optional(db).await.map_err(se)?;
+        if let Some((address, label)) = j {
+            crate::rewards::forwarded_award(&json!({ "walletAddress": address, "xp": REBALANCE_XP, "reason": format!("Agent rebalanced {label}"), "fullShare": "rebalance", "key": reference })).await?;
+        }
+        body["xp"] = json!(false);
+    }
     body["ref"] = json!(reference);
     body["id"] = json!(job);
     let r = convex(http, base, "mutation", "autoMove:apply", body).await?;
     delivered(db, reference, &job, r["paid"].as_bool().unwrap_or(true), r["btb"].as_f64().unwrap_or(0.0)).await
 }
 
-/// What a delivery changes here, once: the item is removed in the same step.
+/// Takes a charge from the balance kept here, in one step with what it changes on the job. The message, the position's
+/// tag and XP that came with it go on as an item of their own.
+async fn charge_here(db: &PgPool, reference: &str, job: &str, body: &Value) -> Result<bool, String> {
+    let mut tx = db.begin().await.map_err(se)?;
+    let address: Option<String> = sqlx::query_scalar("SELECT address FROM al_jobs WHERE id = $1").bind(job).fetch_optional(&mut *tx).await.map_err(se)?;
+    let action = body["charge"]["kind"] == "action";
+    let Some(address) = address else { return Err(format!("a charge for an unknown job {job}")) };
+    let c = crate::btbbal::charge(&mut tx, reference, &address, action, body["charge"]["cost"].as_f64().ok_or("a charge without cost")?).await?;
+    settle(&mut tx, reference, job, c.paid, c.btb).await?;
+    let mut rest = json!({});
+    for k in ["carry", "xp"] {
+        if !body[k].is_null() {
+            rest[k] = body[k].clone();
+        }
+    }
+    if let Some(m) = body["event"]["message"].as_str() {
+        let cost = if !action {
+            String::new()
+        } else if c.btb > 0.0 {
+            format!("{} BTB used.", crate::btbbal::grouped(c.btb))
+        } else if c.paid {
+            format!("Free ({} free action{} left).", c.free_left, if c.free_left == 1 { "" } else { "s" })
+        } else {
+            "Your BTB balance ran out. Top up to resume.".into()
+        };
+        rest["event"] = json!({ "title": body["event"]["title"], "message": m.replace("{paid}", &cost) });
+    } else if !c.paid && body["broke"].is_object() {
+        rest["event"] = body["broke"].clone();
+    }
+    if rest.as_object().is_some_and(|m| !m.is_empty()) {
+        outbox(&mut tx, job, &format!("then:{reference}"), rest).await?;
+    }
+    tx.commit().await.map_err(se)?;
+    Ok(c.paid)
+}
+
 async fn delivered(db: &PgPool, reference: &str, job: &str, paid: bool, btb: f64) -> Result<bool, String> {
     let mut tx = db.begin().await.map_err(se)?;
+    settle(&mut tx, reference, job, paid, btb).await?;
+    tx.commit().await.map_err(se)?;
+    Ok(paid)
+}
+
+/// What a delivery changes here, once: the item is removed in the same step.
+async fn settle(tx: &mut sqlx::PgConnection, reference: &str, job: &str, paid: bool, btb: f64) -> Result<(), String> {
     if sqlx::query("DELETE FROM al_outbox WHERE ref = $1").bind(reference).execute(&mut *tx).await.map_err(se)?.rows_affected() == 1 {
         sqlx::query("UPDATE al_jobs SET spent_btb = spent_btb + $2, active = active AND $3, status = CASE WHEN active AND NOT $3 THEN 'paused' ELSE status END,
                      note = CASE WHEN active AND NOT $3 THEN 'Your BTB balance ran out. Top up to resume.' ELSE note END, dirty = true, updated_at = $4 WHERE id = $1")
             .bind(job).bind(btb).bind(paid).bind(now_ms()).execute(&mut *tx).await.map_err(se)?;
     }
-    tx.commit().await.map_err(se)?;
-    Ok(paid)
+    Ok(())
 }
 
 /// The job as Convex stores it; null clears a field there.
@@ -189,6 +247,14 @@ async fn sync(http: &reqwest::Client, base: &str, db: &PgPool) -> Result<(), Str
             // Changed again meanwhile: it stays marked and goes out with the next round.
             Ok(_) => { sqlx::query("UPDATE al_jobs SET dirty = false WHERE id = $1 AND updated_at = $2").bind(&j.id).bind(j.updated_at).execute(db).await.map_err(se)?; }
             Err(e) => failed = Some(e),
+        }
+    }
+    if let Some(db) = crate::btbbal::live() {
+        for (address, btb, used, at) in crate::btbbal::changed(db).await? {
+            match convex(http, base, "mutation", "autoMove:mirrorBalance", json!({ "address": address, "balance": btb, "used": used })).await {
+                Ok(_) => crate::btbbal::copied(db, &address, at).await?,
+                Err(e) => failed = Some(e),
+            }
         }
     }
     failed.map_or(Ok(()), |e| Err(format!("Convex: {e}")))
@@ -374,12 +440,31 @@ pub async fn command(v: &Value) -> Result<Value, String> {
         Some("sync") => {
             sqlx::query("UPDATE al_jobs SET next_check_at = $2, retry_next = true WHERE id = $1 AND active AND coalesce(last_checked_at, 0) < $2 - 60000 AND next_check_at > $2").bind(id).bind(now_ms()).execute(db).await.map_err(se)?;
         }
-        Some("wake") => {
-            sqlx::query("UPDATE al_jobs SET next_check_at = $2 WHERE address = $1 AND active AND status = 'short' AND next_check_at > $2").bind(v["address"].as_str().unwrap_or("").to_lowercase()).bind(now_ms()).execute(db).await.map_err(se)?;
+        Some("wake") => wake(v["address"].as_str().unwrap_or("")).await,
+        // A payment or grant the old site counted.
+        Some("credit") => {
+            let db = crate::btbbal::live().ok_or("balances not live yet")?;
+            crate::btbbal::credit(db, v["ref"].as_str().ok_or("no ref")?, v["address"].as_str().unwrap_or(""), v["btb"].as_f64().unwrap_or(0.0), v["source"].as_str().unwrap_or("tx"), Value::Null).await?;
         }
         _ => return Err("unknown command".into()),
     }
     Ok(json!({ "ok": true }))
+}
+
+/// A balance was topped up: positions that waited for BTB are checked now.
+pub async fn wake(address: &str) {
+    let Some(db) = live() else { return };
+    if let Err(e) = sqlx::query("UPDATE al_jobs SET next_check_at = $2 WHERE address = $1 AND active AND status = 'short' AND next_check_at > $2").bind(address.to_lowercase()).bind(now_ms()).execute(db).await {
+        report(se(e));
+    }
+}
+
+/// Copies the balances from Convex (src/btbbal.rs) and takes charges here from then on.
+pub async fn import_balances(http: &reqwest::Client, base: &str, db: &PgPool) -> Result<Value, String> {
+    if live().is_none() {
+        return Err("Auto management has to live here first.".into());
+    }
+    crate::btbbal::load(db, &convex(http, base, "query", "autoMove:balances", json!({})).await?).await
 }
 
 /// Adds a job from Convex's row. False when it is already here.
@@ -516,6 +601,41 @@ mod tests {
         drop(one);
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(hold_lock(&db, &mut two).await);
+    }
+
+    /// Real Postgres, an empty database: AUTOLP_TEST_DB=postgres://... cargo test a_charge_is_taken_here -- --ignored
+    #[tokio::test]
+    #[ignore = "needs an empty Postgres"]
+    async fn a_charge_is_taken_here_once() {
+        let db = PgPool::connect(&std::env::var("AUTOLP_TEST_DB").unwrap()).await.unwrap();
+        crate::btbbal::init(&Some(db.clone())).await;
+        init(&Some(db.clone())).await;
+        load(&db, &[row("a", "7")]).await.unwrap();
+        crate::btbbal::load(&db, &crate::btbbal::tests::export()).await.unwrap();
+        // No Convex at all: a charge does not need it.
+        let (http, base) = (reqwest::Client::new(), "http://127.0.0.1:9".to_string());
+        let act = json!({ "charge": { "kind": "action", "cost": 3333 }, "event": { "title": "Rebalanced", "message": "Moved. {paid}" }, "carry": { "from": "1", "to": "2" }, "xp": true });
+        let mut said = vec![];
+        for (r, paid) in [("tx:1", true), ("tx:2", true), ("tx:2", true), ("tx:3", false)] {
+            outbox(&mut db.acquire().await.unwrap(), "a", r, act.clone()).await.unwrap();
+            assert_eq!(deliver(&http, &base, &db, r).await.unwrap(), paid, "{r}");
+            let b: Value = sqlx::query_scalar("SELECT body FROM al_outbox WHERE ref = $1").bind(format!("then:{r}")).fetch_one(&db).await.unwrap();
+            assert!(b["charge"].is_null() && b["xp"] == true && b["carry"]["to"] == "2");
+            said.push(b["event"]["message"].as_str().unwrap().to_string());
+        }
+        assert_eq!(said, ["Moved. Free (0 free actions left).", "Moved. 3,333 BTB used.", "Moved. 3,333 BTB used.", "Moved. Your BTB balance ran out. Top up to resume."]);
+        let j: Job = sqlx::query_as("SELECT * FROM al_jobs WHERE id = 'a'").fetch_one(&db).await.unwrap();
+        assert_eq!((j.spent_btb, j.active, j.status.as_str()), (2.0 + 3333.0 * 2.0, false, "paused"));
+        assert_eq!(balance(&http, &base, &j.address).await.unwrap(), (0, 67.5));
+        // Convex away: the messages wait, nothing is lost.
+        assert!(sync(&http, &base, &db).await.is_err());
+        assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM al_outbox").fetch_one(&db).await.unwrap(), 3);
+        // What the old site credits arrives once.
+        let me = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        for _ in 0..2 {
+            command(&json!({ "kind": "credit", "ref": "pay:1:0x9", "address": me, "btb": 100.0, "source": "payment" })).await.unwrap();
+        }
+        assert_eq!(balance(&http, &base, me).await.unwrap(), (0, 167.5));
     }
 
     /// Against a Convex (or a stand-in that runs convex/autoMove.ts) at AUTOLP_CONVEX, with CONVEX_EXPORT_SECRET set.

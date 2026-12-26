@@ -4,7 +4,7 @@
 use crate::launchpads::{calldata, encode, keccak, unhex, T};
 use alloy_primitives::U256;
 
-pub const BTB_USD: f64 = 0.00003;
+pub use crate::btbbal::BTB_USD;
 pub const CHECK_BTB: i64 = 1;
 pub const INTERVALS: [i64; 6] = [5, 15, 30, 60, 240, 1440];
 /// Fees are put back once they are worth this many times the price of doing it.

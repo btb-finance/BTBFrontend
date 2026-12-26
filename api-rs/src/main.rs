@@ -19,6 +19,7 @@ mod mcpdata;
 mod watchdog;
 mod autotools;
 mod autolp;
+mod btbbal;
 mod builders;
 mod logos;
 mod pnl;
@@ -376,6 +377,7 @@ async fn run() {
     retention::init(&app.index.db).await;
     rewards::init(&app.index.db).await;
     rewards::start(http.clone());
+    btbbal::init(&app.index.db).await;
     autolp::init(&app.index.db).await;
     autolp::start(http.clone(), app.convex.clone());
     btbpairs::start(http.clone());
@@ -501,6 +503,8 @@ async fn run() {
         .route("/api/v1/admin/auto-manage/import", post(auto_import))
         .route("/api/v1/admin/auto-manage/command", post(auto_command))
         .route("/api/v1/auto-manage/{id}", post(auto_change))
+        .route("/api/v1/admin/balances/import", post(balances_import))
+        .route("/api/v1/btb-balance/topup", post(balance_topup))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
         .route("/api/v1/safe/propose", post(safe::http_propose))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
@@ -697,7 +701,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "lastRun": lastrun::report() })),
+        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "balances": btbbal::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }
@@ -1924,6 +1928,31 @@ async fn auto_import(State(app): State<App>, h: HeaderMap) -> Response {
     match autolp::import(&app.http, &app.convex, given.unwrap_or_default()).await {
         Ok(v) => json_response(StatusCode::OK, &v),
         Err(e) => rest_error(StatusCode::CONFLICT, "import_failed", &e),
+    }
+}
+
+/// POST, header x-btb-forward: copies the BTB balances from Convex and moves them here (src/btbbal.rs).
+async fn balances_import(State(app): State<App>, h: HeaderMap) -> Response {
+    if !rewards::secret_ok(h.get("x-btb-forward").and_then(|v| v.to_str().ok())) {
+        return rest_error(StatusCode::UNAUTHORIZED, "unauthorized", "Wrong or missing secret.");
+    }
+    let done = match &app.index.db {
+        Some(db) => autolp::import_balances(&app.http, &app.convex, db).await,
+        None => Err("no database".into()),
+    };
+    match done {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::CONFLICT, "import_failed", &e),
+    }
+}
+
+/// POST /api/v1/btb-balance/topup {chainId, tx}: credits a payment to the BTB Safe to the wallet that sent it. Needs no
+/// sign in: the money can only go to its sender.
+async fn balance_topup(State(app): State<App>, body: Bytes) -> Response {
+    let v: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+    match btbbal::topup(&app.http, v["chainId"].as_i64().unwrap_or(0), v["tx"].as_str().unwrap_or("")).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
+        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", &e),
     }
 }
 

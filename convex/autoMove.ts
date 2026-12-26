@@ -12,8 +12,8 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, mutation, query, type MutationCtx } from "./_generated/server";
 import { addEpochPoints } from "./rewards";
-import { apiUrl } from "./rewardsExport";
-import { availableFor, spendCredit } from "./credit";
+import { apiUrl, moved } from "./rewardsExport";
+import { availableFor, balanceMoved, creditRow, spendCredit } from "./credit";
 import { carryTags, freeLeft, payAction } from "./autoRebalance";
 import { REBALANCE_XP } from "./xpRules";
 
@@ -24,13 +24,13 @@ function check(secret: string) {
   if (want.length < 16 || secret !== want) throw new Error("forbidden");
 }
 
-/** For the import: whether Convex has stopped, and until when a transaction of its may still be on its way. */
+/** For the imports: whether Convex has stopped, and until when a transaction of its may still be on its way. */
 export const state = query({
   args: { secret: v.string() },
   handler: async (ctx, { secret }) => {
     check(secret);
     const locks = await ctx.db.query("rebalanceLocks").collect();
-    return { moved: autoMoved(), busyUntil: Math.max(0, ...locks.map((l) => l.until)) };
+    return { moved: autoMoved(), rewardsMoved: moved(), busyUntil: Math.max(0, ...locks.map((l) => l.until)) };
   },
 });
 
@@ -38,7 +38,37 @@ export const account = query({
   args: { secret: v.string(), address: v.string() },
   handler: async (ctx, { secret, address }) => {
     check(secret);
+    // Rust asks again after its import instead of acting on a balance that no longer counts.
+    if (balanceMoved()) throw new Error("the balances have moved");
     return { freeLeft: await freeLeft(ctx, address), total: (await availableFor(ctx, address)).total };
+  },
+});
+
+/** Everything the balance import in Rust needs, in one query so it is all from the same moment. */
+export const balances = query({
+  args: { secret: v.string() },
+  handler: async (ctx, { secret }) => {
+    check(secret);
+    const [credits, trials, deposits, payments, charges] = await Promise.all([
+      ctx.db.query("alertCredits").collect(), ctx.db.query("autoTrials").collect(), ctx.db.query("alertDeposits").collect(),
+      ctx.db.query("topUpPayments").collect(), ctx.db.query("autoCharges").collect(),
+    ]);
+    return { moved: balanceMoved(), credits, trials, deposits, payments, charges };
+  },
+});
+
+/** The copy of a balance that changed in Rust, for the panel on btb.finance. */
+export const mirrorBalance = mutation({
+  args: { secret: v.string(), address: v.string(), balance: v.float64(), used: v.float64() },
+  handler: async (ctx, { secret, address, balance, used }) => {
+    check(secret);
+    if (!balanceMoved()) throw new Error("the balances have not moved");
+    const row = await creditRow(ctx, address);
+    if (row) await ctx.db.patch(row._id, { balance, updatedAt: Date.now() });
+    else await ctx.db.insert("alertCredits", { address, balance, fast: false, updatedAt: Date.now() });
+    const trial = await ctx.db.query("autoTrials").withIndex("by_address", (q) => q.eq("address", address)).unique();
+    if (trial) await ctx.db.patch(trial._id, { used });
+    else if (used > 0) await ctx.db.insert("autoTrials", { address, used });
   },
 });
 
@@ -81,6 +111,8 @@ export const apply = mutation({
     check(a.secret);
     const done = await ctx.db.query("autoCharges").withIndex("by_ref", (q) => q.eq("ref", a.ref)).unique();
     if (done) return { paid: done.paid, btb: done.btb };
+    // Never "not paid" for a balance that moved: Rust keeps the charge and takes it itself after its import.
+    if (a.charge && balanceMoved()) throw new Error("the balances have moved");
     const row = await ctx.db.get(a.id);
     if (!row) return { paid: true, btb: 0 };
     let r = { paid: true, btb: 0 };
