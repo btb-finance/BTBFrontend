@@ -185,10 +185,42 @@ fn withdraw_href(protocol: &str, p: &Value) -> Option<String> {
     }
 }
 
+/// Staked AERO: each position with its votes, then what it can claim, with every coin named.
+fn aero_rows(g: &Value) -> Option<String> {
+    let all = g["positions"].as_array()?;
+    let mut h = String::new();
+    for p in all.iter().filter(|p| s(p, "kind") == "locked" && p["votes"].is_array()) {
+        let id = s(p, "tokenId");
+        let n = count(&p["votes"]);
+        let pays = if n == 0 { "No votes yet".to_string() } else { format!("{} a day", dollars(num(&p["lastingUsdPerDay"]))) };
+        h.push_str(&format!(
+            r#"<div class="prow has"><div class="a">{}</div><div class="v">{}</div><div class="b">{} AERO staked</div><div class="c">{}</div><div class="act"><a class="btn" href="/allocate?id={}">Vote</a></div></div>"#,
+            esc(s(p, "name")), live(&live_key("v", "", id), &dollars(num(&p["usd"]))), sig(num(&p["amount"])), esc(&pays), esc(id)
+        ));
+        let mut coins: Vec<&Value> = all.iter().filter(|r| s(r, "kind") == "rewards" && s(r, "tokenId") == id).collect();
+        if coins.is_empty() { continue; }
+        coins.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
+        let list: Vec<String> = coins.iter().map(|r| format!("{} {}", sig(num(&r["amount"])), s(r, "symbol"))).collect();
+        h.push_str(&format!(
+            r#"<div class="prow has"><div class="a">AERO rewards</div><div class="v">{}</div><div class="b">{}</div><div class="c">To claim</div><div class="act"><a class="btn go" href="/allocate/claim?id={}">Claim</a></div></div>"#,
+            live(&live_key("w", "", id), &dollars(coins.iter().map(|r| num(&r["usd"])).sum())), esc(&list.join(", ")), esc(id)
+        ));
+    }
+    let seen: f64 = all.iter().filter(|p| s(p, "kind") == "rewards" || s(p, "kind") == "locked" && p["votes"].is_array()).map(|p| num(&p["usd"])).sum();
+    let rest = num(&g["usd"]) - seen;
+    if !h.is_empty() && rest >= 1.0 {
+        h.push_str(&prow("Aero", "Other positions", &live(&live_key("o", "", "Aero"), &dollars(rest)), ""));
+    }
+    (!h.is_empty()).then_some(h)
+}
+
 /// The rows of one protocol: each position that can be withdrawn here with its own button, or one line for all of it.
 fn proto_rows(g: &Value, demo: bool) -> String {
     let all = g["positions"].as_array().cloned().unwrap_or_default();
     let worth = |p: &Value| p["usd"].as_f64().or_else(|| p["valueUsd"].as_f64()).unwrap_or(0.0);
+    if !demo && s(g, "slug") == "aero" && let Some(h) = aero_rows(g) {
+        return h;
+    }
     let mine: Vec<(String, &Value)> = all.iter().filter(|p| !demo && worth(p) >= 0.01).filter_map(|p| Some((withdraw_href(s(g, "protocol"), p)?, p))).collect();
     if mine.is_empty() {
         let n = count(&g["positions"]);
@@ -573,12 +605,12 @@ main table.lean.pf-htbl :is(th,td):first-child{padding-left:16px}main table.lean
 .pf-list.op:not(.open)>:nth-child(n+4),.pf-list.tks:not(.open):not(.filt)>:nth-child(n+9),.pf-list.po:not(.open)>:nth-child(n+6),.pf-list.ap:not(.open)>:nth-child(n+5){display:none}
 .pf-tray .opp{margin:0!important;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 16px}.pf-tray .opp:last-child{border-bottom:0}.pf-tray .opp>div:last-child{display:flex;align-items:center;gap:16px}.pf-tray .opp .gain{margin:0;white-space:nowrap}.pf-tray .opp .btn{width:auto;flex:1 0 auto}
 /* Titles stand on the page, their rows in one rounded card; lines are thin and start at the words. */
-#pf{--line:var(--sep)}#pf .pf-tray.pf-tray{margin:30px 0 0;padding:0;border:0;border-radius:0;background:none;overflow:visible}#pf .pf-in,#pf #pf-approvals,#pf .pf-tray>.pf-nw{border:0;border-radius:var(--r);background:var(--card);overflow:hidden}#pf .pf-trayhead{min-height:40px;margin-bottom:8px;padding:0 4px}#pf .pf-trayhead h2{font-size:var(--t-title3);letter-spacing:-.01em}#pf .pf-trayhead a.btn{height:auto;min-height:0;padding:6px 0;background:none;color:var(--blue);font-size:var(--t-body);font-weight:400}#pf .pf-trayfoot{margin:0;border:0;background:none}#pf #pf-approvals .pf-trayfoot{border-top:.5px solid var(--sep)}
-#pf .pf-tray.pf-nw.pf-nw{margin-top:0;padding:clamp(22px,4vh,40px) 0 0;text-align:center}#pf .pf-big{font-size:clamp(46px,8vw,72px)}#pf .pf-day{justify-content:center;gap:4px 8px;font-size:var(--t-body)}#pf .pf-delta{padding:0;background:none!important;font-size:inherit}
-#pf .pf-mgrid{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;margin-top:26px;padding:16px 0;border-radius:var(--r);background:var(--card)}#pf .pf-mcell+.pf-mcell{border-left:.5px solid var(--sep)}
+#pf{--line:var(--sep)}#pf .pf-tray.pf-tray{margin:14px 0 0;padding:0;border:0;border-radius:0;background:none;overflow:visible}#pf .pf-in,#pf #pf-approvals,#pf .pf-tray>.pf-nw{border:0;border-radius:var(--r);background:var(--card);overflow:hidden}#pf .pf-trayhead{min-height:36px;margin-bottom:4px;padding:0 4px}#pf .pf-trayhead h2{font-size:var(--t-title3);letter-spacing:-.01em}#pf .pf-trayhead a.btn{height:auto;min-height:0;padding:6px 0;background:none;color:var(--blue);font-size:var(--t-body);font-weight:400}#pf .pf-trayfoot{margin:0;border:0;background:none}#pf #pf-approvals .pf-trayfoot{border-top:.5px solid var(--sep)}
+#pf .pf-tray.pf-nw.pf-nw{margin-top:0;padding:clamp(6px,2vh,18px) 0 0;text-align:center}#pf .pf-big{font-size:clamp(42px,6vw,56px);line-height:1.1}#pf .pf-day{justify-content:center;gap:4px 8px;font-size:var(--t-body)}#pf .pf-delta{padding:0;background:none!important;font-size:inherit}
+#pf .pf-mgrid{display:grid;grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;margin-top:14px;padding:12px 0;border-radius:var(--r);background:var(--card)}#pf .pf-mcell+.pf-mcell{border-left:.5px solid var(--sep)}
 #pf .pf-htool{display:flex;flex-wrap:nowrap;gap:8px;margin:0 0 10px;padding:0;border:0}#pf .pf-htool .tb-l{flex:1;flex-wrap:nowrap;min-width:0}#pf .pf-htool .tb-q{flex:1 1 0;min-width:0}#pf .pf-htool .tb-l>:not(.tb-q){flex:none}
 .opr{display:flex;align-items:center;gap:14px;min-height:68px;padding:10px 18px;box-sizing:border-box;color:var(--text)}.opr+.opr{border-top:.5px solid var(--sep)}.opr>span{flex:1;min-width:0}.opr b{display:block;font-size:var(--t-body);font-weight:600}.opr small{display:block;margin-top:1px;color:var(--mute);font-size:var(--t-foot);line-height:1.4}.opr .r{flex:none;text-align:right}.opr .r b{color:var(--green);font-variant-numeric:tabular-nums}.opr::after{content:"";flex:none;width:8px;height:8px;border:solid var(--mute);border-width:2px 2px 0 0;transform:rotate(45deg);opacity:.7}div.opr::after{display:none}@media (hover:hover){a.opr:hover{background:var(--fill)}}
-@media (max-width:640px){#pf .pf-mgrid{display:block;margin-top:24px;padding:0 18px;text-align:left}#pf .pf-mcell{display:flex;align-items:center;justify-content:space-between;min-height:48px}#pf .pf-mcell+.pf-mcell{border-left:0;border-top:.5px solid var(--sep)}#pf .pf-mcell .mk{font-size:var(--t-body);color:var(--text)}#pf .pf-mcell .mv{margin:0;font-size:var(--t-body)}#pf .pf-htool .tbp{padding:0 13px}}
+@media (max-width:640px){#pf .pf-mgrid{grid-auto-flow:row;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:12px;padding:0}#pf .pf-mcell{padding:9px 16px}#pf .pf-mcell+.pf-mcell{border-left:0}#pf .pf-mcell:nth-child(even){border-left:.5px solid var(--sep)}#pf .pf-mcell:nth-child(n+3){border-top:.5px solid var(--sep)}#pf .pf-mcell .mv{margin:1px 0 0}#pf .pf-htool .tbp{padding:0 13px}}
 button.pf-more{height:44px;min-height:44px;padding:0 12px;background:none;border:0;color:var(--blue);font-size:var(--t-body);font-weight:400}
 @media (min-width:1101px){.pf-aptit,.pf-apsub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pf-apsub{flex-wrap:nowrap}
 }
@@ -963,6 +995,19 @@ mod tests {
         let other = json!({ "protocol": "SparkLend", "category": "Lending", "usd": 9.0, "positions": [{ "chainId": 1, "kind": "aToken", "valueUsd": 9.0, "underlying": { "symbol": "DAI", "address": a } }] });
         let h = proto_rows(&other, false);
         assert!(h.contains("1 position") && !h.contains("Withdraw"));
+    }
+
+    #[test]
+    fn staked_aero_shows_its_votes_and_what_to_claim() {
+        let g = json!({ "protocol": "Aero", "slug": "aero", "category": "Dexs", "usd": 9612.0, "positions": [
+            { "chainId": 8453, "kind": "locked", "name": "sAERO #7", "tokenId": "7", "amount": "23206.30", "usd": 9600.0, "lastingUsdPerDay": 5.16, "votes": [{ "pair": "USDC-NVDAc" }] },
+            { "chainId": 8453, "kind": "rewards", "tokenId": "7", "symbol": "ANTc", "amount": "0.0268", "usd": 2.0 },
+            { "chainId": 8453, "kind": "rewards", "tokenId": "7", "symbol": "USDC", "amount": "10", "usd": 10.0 }] });
+        let h = proto_rows(&g, false);
+        for want in ["sAERO #7", "23,206 AERO staked", "$5.16 a day", r#"href="/allocate?id=7">Vote"#, "$12.00", "10 USDC, 0.0268 ANTc", r#"href="/allocate/claim?id=7">Claim"#] {
+            assert!(h.contains(want), "missing {want}: {h}");
+        }
+        assert!(!h.contains("Other positions"));
     }
 
     #[test]

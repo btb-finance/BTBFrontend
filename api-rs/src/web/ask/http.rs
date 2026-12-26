@@ -24,11 +24,11 @@ pub async fn send(State(app): State<App>, h: HeaderMap, body: Bytes) -> Response
     if let Err(e) = allow(&crate::client_ip(&h)) {
         return json_reply(StatusCode::TOO_MANY_REQUESTS, json!({ "error": e }));
     }
-    // The wallet chip: off means the agent is not given the connected wallet at all.
-    let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).filter(|_| b["wallet"] != false);
     // Asked from psxlens.com: the same agent, introduced as the PSX Lens assistant with PSX Lens links.
     let psx = h.get("host").and_then(|v| v.to_str().ok()).is_some_and(|v| v.starts_with("psxlens.") || v.contains(".psxlens.") || v.starts_with("www.psxlens."));
-    let wanted = b["model"].as_str().unwrap_or("").to_string();
+    // A connected wallet is always known to the agent: people ask about their own positions first. PSX Lens has none.
+    let wallet = cookie_wallet(&h).filter(|w| is_evm(w) && !psx);
+    let wanted = b["model"].as_str().filter(|m| !m.is_empty()).unwrap_or(super::config::AUTO_FREE).to_string();
     let (owner_id, set_cookie) = store::owner(&h);
     let db = app.index.db.clone();
     let mut chat_id: Option<String> = None;

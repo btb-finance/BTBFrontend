@@ -63,8 +63,8 @@ mod tests {
 
     #[test]
     fn a_copied_sign_link_goes() {
-        let t = "You get 15 USDC.\n\n[Sign swap](https://mcp.btb.finance/sign/H4sI_x-1)\n[Pools](https://mcp.btb.finance/pools)";
-        assert_eq!(without_sign_links(t), "You get 15 USDC.\n\n\n[Pools](https://mcp.btb.finance/pools)");
+        let t = "You get 15 USDC.\n\n[Sign swap](https://btb.finance/sign/H4sI_x-1)\n[Pools](https://btb.finance/pools)";
+        assert_eq!(without_sign_links(t), "You get 15 USDC.\n\n\n[Pools](https://btb.finance/pools)");
     }
 
     #[test]
@@ -80,8 +80,8 @@ mod tests {
         assert_eq!(clean("I am a model made by a lab", false, None, &[]), "I am a model made by a lab");
         assert!(clean("", true, None, &[]).contains("took longer"));
         let chart = json!({ "title": "Fees, 24h by pool", "headline": "$2,343", "sub": "across the top 5 pools", "open": { "label": "Open pools", "href": "/pools" } });
-        assert!(clean("", false, None, &[chart]).contains("[Open pools](https://mcp.btb.finance/pools)"));
+        assert!(clean("", false, None, &[chart]).contains("[Open pools](https://btb.finance/pools)"));
         assert!(clean("done", false, Some("https://btb.finance/sign/x"), &[]).ends_with("[Sign now](https://btb.finance/sign/x)"));
-        assert_eq!(clean("see https://btb.finance/discover/base/p?id=0xa", false, None, &[]), "see https://mcp.btb.finance/pools/base/0xa");
+        assert_eq!(clean("see https://btb.finance/discover/base/p?id=0xa", false, None, &[]), "see https://btb.finance/pools/base/0xa");
     }
 }

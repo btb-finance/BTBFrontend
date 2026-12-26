@@ -306,9 +306,10 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
     let link = |p: usize| format!("/earn?{}", super::qs(&[("token", token.into()), ("chain", w.chain.into()), ("kind", w.kind.into()), ("protocol", w.protocol.into()), ("sort", if w.sort == "tvl" { String::new() } else { w.sort.into() }), ("apps", w.apps.into()), ("page", p.to_string())]));
     let pager = if page < pages { ui::more(&link(page + 1)) } else { String::new() };
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar"><h1 class="sr">{}</h1>{}</section>{rows_html}{pager}<p class="lean-n">{summary_s} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>"#,
+        r#"{STYLE}<script type="application/ld+json">{}</script><h1 class="sr">{}</h1><div class="lean-top">{}{}</div>{rows_html}{pager}<p class="lean-n">{summary_s} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>"#,
         faq_ld.to_string().replace('<', "\\u003c"),
         esc(&h1_s),
+        nav::pills(pg.nav),
         filters_bar(w),
         urlenc(&ask_q),
     );

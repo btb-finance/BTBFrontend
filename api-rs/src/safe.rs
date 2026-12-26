@@ -107,7 +107,7 @@ pub async fn queued(http: &reqwest::Client, chain: i64, safe: &str, nonce: u64) 
     v["results"].as_array().cloned().unwrap_or_default().iter().map(|t| json!({ "nonce": t["nonce"], "safeTxHash": t["safeTxHash"], "confirmations": t["confirmations"].as_array().map(|c| c.len()).unwrap_or(0), "required": t["confirmationsRequired"] })).collect()
 }
 
-fn checksum(a: &str) -> String {
+pub fn checksum(a: &str) -> String {
     a.parse::<Address>().map(|x| x.to_checksum(None)).unwrap_or_else(|_| a.to_string())
 }
 
@@ -154,6 +154,53 @@ pub async fn bundle(http: &reqwest::Client, chain: i64, steps: &[Value]) -> (Str
     (ms.to_string(), U256::ZERO, call, 1)
 }
 
+/// The EIP-712 domain of a Safe (1.3 and later).
+pub fn domain(chain: i64, safe: &str) -> B256 {
+    let mut d = keccak256("EIP712Domain(uint256 chainId,address verifyingContract)").to_vec();
+    d.extend_from_slice(&U256::from(chain as u64).to_be_bytes::<32>());
+    d.extend_from_slice(&[0u8; 12]);
+    d.extend_from_slice(&hex_bytes(safe));
+    keccak256(&d)
+}
+
+/// Where the owners of a Safe confirm a message.
+pub fn messages_link(chain: i64, safe: &str) -> Option<String> {
+    Some(format!("https://app.safe.global/transactions/messages?safe={}:{}", network(chain)?, checksum(safe)))
+}
+
+/// Puts an owner's signature on a message in the Safe's list, making the message when it is new.
+pub async fn send_message(http: &reqwest::Client, chain: i64, safe: &str, hash: &str, text: &str, signature: &str) -> Result<(), String> {
+    let base = service(chain).ok_or("the Safe service does not cover this chain")?;
+    let post = async |url: String, body: Value| {
+        let r = req(http, http.post(url)).json(&body).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
+        if r.status().is_success() { return Ok(()); }
+        Err(format!("{}: {}", r.status(), r.text().await.unwrap_or_default().chars().take(300).collect::<String>()))
+    };
+    let first: Result<(), String> = post(format!("{base}/safes/{}/messages/", checksum(safe)), json!({ "message": text, "signature": signature, "origin": "BTB Finance" })).await;
+    match first {
+        Ok(()) => Ok(()),
+        Err(e) => post(format!("{base}/messages/{hash}/signatures/"), json!({ "signature": signature })).await.map_err(|e2| format!("{e}; {e2}")),
+    }
+}
+
+/// The signatures owners gave a message so far. Nothing when the service does not answer.
+pub async fn message_signatures(http: &reqwest::Client, chain: i64, hash: &str) -> Vec<String> {
+    let Some(base) = service(chain) else { return vec![] };
+    let Ok(r) = req(http, http.get(format!("{base}/messages/{hash}/"))).timeout(Duration::from_secs(10)).send().await else { return vec![] };
+    let Ok(v) = r.json::<Value>().await else { return vec![] };
+    v["confirmations"].as_array().into_iter().flatten().filter_map(|c| c["signature"].as_str().map(str::to_string)).collect()
+}
+
+/// The Safes a wallet is an owner of, as (chain, address), on the chains of the Safe service.
+pub async fn owned(http: &reqwest::Client, owner: &str) -> Vec<(i64, String)> {
+    futures::future::join_all([8453, 1, 42161, 10, 137, 56, 43114, 59144, 130].map(|c| async move {
+        let Some(base) = service(c) else { return vec![] };
+        let Ok(r) = req(http, http.get(format!("{base}/owners/{}/safes/", checksum(owner)))).timeout(Duration::from_secs(10)).send().await else { return vec![] };
+        let Ok(v) = r.json::<Value>().await else { return vec![] };
+        v["safes"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(|s| (c, s.to_string()))).take(50).collect()
+    })).await.concat()
+}
+
 /// The EIP-712 hash of a Safe transaction (Safe 1.3 and later), with no refund fields.
 pub fn safe_tx_hash(chain: i64, safe: &str, to: &str, value: U256, data: &[u8], operation: u8, nonce: u64) -> B256 {
     let w = |b: &[u8]| {
@@ -162,12 +209,7 @@ pub fn safe_tx_hash(chain: i64, safe: &str, to: &str, value: U256, data: &[u8], 
         x
     };
     let addr = |a: &str| w(&hex_bytes(a));
-    let domain_type = keccak256("EIP712Domain(uint256 chainId,address verifyingContract)");
-    let mut d = Vec::new();
-    d.extend_from_slice(domain_type.as_slice());
-    d.extend_from_slice(&U256::from(chain as u64).to_be_bytes::<32>());
-    d.extend_from_slice(&addr(safe));
-    let domain = keccak256(&d);
+    let domain = domain(chain, safe);
     let tx_type = keccak256("SafeTx(address to,uint256 value,bytes data,uint8 operation,uint256 safeTxGas,uint256 baseGas,uint256 gasPrice,address gasToken,address refundReceiver,uint256 nonce)");
     let mut s = Vec::new();
     s.extend_from_slice(tx_type.as_slice());

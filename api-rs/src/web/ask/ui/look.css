@@ -1,0 +1,41 @@
+/* The Apple look, last so it decides: soft fills and no outlines, round 36px controls, one solid button, sheets on phones. */
+.ask .top{align-items:center;flex-wrap:nowrap;gap:8px;padding:8px 0}
+.ask .top :is(.exit,.acts button){place-items:center;width:36px;height:36px;min-height:36px;padding:0;border:0;border-radius:50%;background:none;color:var(--text);cursor:pointer}
+.ask .top .acts button{display:grid}.ask .top .acts button[hidden]{display:none}.ask .top button.exit{background:var(--fill)}@media (max-width:1000px){.ask .top button.exit{display:grid}}
+.ask .top .acts{flex-wrap:nowrap;gap:0;padding:0 2px;border-radius:999px;background:var(--fill)}.ask.shared .top .acts{padding:0;background:none}
+.ask .top svg{width:20px;height:20px}
+.m.u{max-width:82%;padding:10px 16px;border-radius:var(--r);background:var(--fill);color:var(--text)}
+.m.a{max-width:100%;padding:0;border:0;border-radius:0;background:none}
+.msgs .m .by{font-size:var(--t-cap)}.msgs{padding:4px 0 24px}
+.comp{border:0;border-radius:var(--r);padding:6px;gap:0;background:var(--card);box-shadow:none}html[data-theme=light] .comp{box-shadow:0 1px 6px rgba(0,0,0,.08)}
+.comp textarea{min-height:44px;padding:11px 12px 9px}
+.comp:not(.listening){display:flex;align-items:flex-end;gap:4px}.comp textarea{flex:1;min-width:0}.ctl{flex:none;height:44px;gap:4px}.ctl .sp{display:none}
+.cmic,.csend{width:36px;height:36px;min-height:36px}.cmic{color:var(--mute)}.cmic[hidden],.ring[hidden]{display:none}.csend.stop{border:0;background:var(--text);color:var(--bg)}.comp:not(:has(.stop)):has(textarea:placeholder-shown) .csend{background:var(--fill);color:var(--mute)}
+.ring b{display:none}
+.vbar{gap:10px;padding:0;background:none}.vmic,.vsend,.vx{width:40px;height:40px;min-height:40px}.vmic{background:var(--red);color:#fff}.vx{background:var(--fill)}.vmic svg{width:20px;height:20px}
+.note3{padding:8px 0 10px;font-size:var(--t-cap)}
+/* Under the box, as quiet text: the short note, and the model for who wants to choose. */
+.under{position:relative;display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:44px;padding:0 6px 4px 18px}.under .note3{padding:0;text-align:left;line-height:1.35}
+.mdl{display:inline-flex;align-items:center;gap:4px;flex:none;max-width:45%;height:36px;min-height:36px;padding:0 10px;border:0;border-radius:999px;background:none;color:var(--text);font:inherit;font-size:var(--t-foot);font-weight:400;cursor:pointer}.mdl span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mdl:hover{background:var(--fill)}.mdl .chev{flex:none;color:var(--mute);opacity:1}
+.mmenu{position:absolute;right:0;bottom:44px;z-index:25;width:min(310px,100%);max-height:min(360px,52vh);overflow-y:auto;display:flex;flex-direction:column;border-radius:var(--r);background:var(--mat,var(--card2));-webkit-backdrop-filter:blur(30px) saturate(180%);backdrop-filter:blur(30px) saturate(180%);box-shadow:0 14px 36px rgba(0,0,0,.28)}.mmenu[hidden]{display:none}
+.mmenu button{flex:none;display:flex;align-items:center;justify-content:flex-start;gap:10px;width:100%;height:auto!important;min-height:48px!important;padding:8px 14px;border:0;border-radius:0;background:none;color:var(--text);font:inherit;text-align:left;cursor:pointer}.mmenu button+button{border-top:.5px solid var(--sep,var(--line))}.mmenu button:hover{background:var(--fill)}
+.mmenu .mt{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}.mmenu .mt b,.mmenu .mt small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mmenu .mt b{font-size:var(--t-sub);font-weight:600}.mmenu .mt small{font-size:var(--t-cap);color:var(--mute)}
+.mmenu .mtag{flex:none;padding:2px 7px;border-radius:999px;background:var(--fill);color:var(--mute);font-size:var(--t-cap2);font-weight:600}.mmenu .mchk{flex:none;width:16px;text-align:center;color:var(--blue);font-size:var(--t-sub);font-weight:600}
+/* The first screen: what to ask, as one list on phones and four quiet cards on wide screens. */
+.hero h1{font-size:var(--t-title)}.hero p{font-size:var(--t-body)}
+.sug button{justify-content:flex-start;border:0;background:var(--card);border-radius:var(--r)}.sug button:hover{border:0}
+/* What it is doing: plain marks, no rings. */
+.tha{gap:10px}.tha li{gap:10px;font-size:var(--t-sub)}.ai,.tha li:is(.done,.failed) .ai{width:18px;height:18px;border:0}.tha li.running .ai{width:14px;height:14px;margin:2px;border:2px solid var(--line2);border-top-color:var(--blue)}.tha li.failed .al{color:var(--mute)}.tha .ad{margin-left:auto}
+.think .thv,.think summary b{font-weight:600}.think .tho{font-size:var(--t-sub);line-height:1.5}
+/* Cards inside an answer. */
+.mtbl,.cb2,.appr{border:0;background:var(--card)}.mtbl th{background:var(--card)}.m.a code{border:0;background:var(--fill)}.appr :is(.aicon,.aic){border:0;background:var(--fill)}.acancel{border:0;background:var(--fill)}
+.cht{background:var(--card)}
+/* Chats and sharing open as a sheet from the bottom on phones. */
+.hist .hp,.shp{border:0;background:var(--sh,var(--card))}.hist .hh{padding:16px;border:0}.hist .hh .btn{height:32px;min-height:32px;padding:0 14px}.hist .hl{padding:0 16px 12px}.hist .hrow{border-radius:0;border-top:.5px solid var(--sep,var(--line))}.hist .hrow:first-child{border-top:0}.hist .hrow button.o{padding:12px 0}.hist .hrow:hover{background:none}.hist .hf{border:0;padding:12px 16px calc(16px + env(safe-area-inset-bottom))}
+.aside{border:0}.aside .ash button{background:var(--fill);color:var(--text)}
+@media (max-width:640px){
+ .ask .top{padding:8px 0;gap:8px}.ask .top :is(.exit,.acts button){width:36px;height:36px;min-height:36px;padding:0}.ask .top .acts{gap:0}
+ .hero{padding:0}.sug{grid-template-columns:minmax(0,1fr);gap:0;margin-top:20px;border-radius:var(--r);background:var(--card);overflow:hidden}.sug button{align-items:center;gap:14px;min-height:60px;padding:10px 16px;border-radius:0;background:none;position:relative}.sug button svg{width:20px;height:20px;margin:0;color:var(--blue)}.sug button+button::before{content:"";position:absolute;top:0;left:50px;right:0;border-top:.5px solid var(--sep,var(--line))}.sug button b{font-size:var(--t-head)}.sug button small{font-size:var(--t-foot)}
+ .bw,.think.live .bw{width:40px;height:40px}.think.live .thb:has(li),.think.live .thb:has(.tho:not([hidden])){padding-left:0}
+ .hist .hp{width:100%;max-height:80dvh;margin:0;border-radius:var(--r) var(--r) 0 0}.shs{align-items:flex-end;padding:0}.shp{width:100%;border-radius:var(--r) var(--r) 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
+}

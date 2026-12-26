@@ -11,7 +11,7 @@ BTB Finance is a hosted remote MCP server. There is nothing to clone, build or i
   "mcpServers": {
     "btb-finance": {
       "type": "streamableHttp",
-      "url": "https://mcp.btb.finance/",
+      "url": "https://btb.finance/",
       "disabled": false,
       "autoApprove": []
     }
@@ -26,7 +26,7 @@ BTB Finance is a hosted remote MCP server. There is nothing to clone, build or i
   "mcpServers": {
     "btb-finance": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.btb.finance/"],
+      "args": ["-y", "mcp-remote", "https://btb.finance/"],
       "disabled": false,
       "autoApprove": []
     }
@@ -38,6 +38,6 @@ BTB Finance is a hosted remote MCP server. There is nothing to clone, build or i
 
 ## Notes
 
-- Optional: a free key from https://mcp.btb.finance/account raises the rate limit from 20 to 120 requests a minute. Send it as the `x-api-key` header.
+- Optional: a free key from https://btb.finance/account raises the rate limit from 20 to 120 requests a minute. Send it as the `x-api-key` header.
 - Tools that build transactions return a sign link for the user to open. The server never signs and never asks for private keys.
-- Docs: https://mcp.btb.finance/developers
+- Docs: https://btb.finance/developers

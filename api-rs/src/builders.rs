@@ -1892,7 +1892,12 @@ pub fn spend_max(chain: &str, token: &str, balance: &str) -> String {
         "ethereum" | "1" => 0.002,
         _ => 0.0003,
     };
-    let left = (b - keep).max(0.0);
+    keep_back(b, keep)
+}
+
+/// A coin balance less what must stay for costs.
+pub fn keep_back(balance: f64, keep: f64) -> String {
+    let left = (balance - keep).max(0.0);
     // Down to 9 decimals, as plain text.
     let s = format!("{:.9}", (left * 1e9).floor() / 1e9);
     let s = s.trim_end_matches('0').trim_end_matches('.').to_string();

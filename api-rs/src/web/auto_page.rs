@@ -252,7 +252,7 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
 }
 
 const STYLE: &str = r#"<style>
-.au-in{max-width:440px;margin:clamp(24px,10vh,96px) auto 0;text-align:center}.au-in b{font-size:var(--t-title2);font-weight:600}.au-in p{color:var(--mute);margin:8px 0 20px}.au-in .btn{width:100%;height:var(--ctl-l);font-size:var(--t-head)}
+.au-in{max-width:440px;margin:clamp(8px,3vh,28px) auto 0;text-align:center}.au-in b{font-size:var(--t-title2);font-weight:600}.au-in p{color:var(--mute);margin:8px 0 20px}.au-in .btn{width:100%;height:var(--ctl-l);font-size:var(--t-head)}
 #au [hidden]{display:none!important}#au>.rows:first-child{margin-top:12px}#au-pay>.btn.go{background:var(--text);color:var(--bg);border:0;font-weight:600}
 .au-h,.au-r{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 16px}.au-h>div{display:grid;gap:2px;min-width:0}.au-h b{font-size:var(--t-title);font-weight:600;font-variant-numeric:tabular-nums;line-height:1.15;overflow-wrap:anywhere}
 #au small{display:block;font-size:var(--t-foot);color:var(--mute);font-weight:400}.au-r+.au-r,.au-j+.au-j{border-top:1px solid var(--line)}.au-r>span:first-child{min-width:0;overflow-wrap:anywhere}.au-r b,.au-j b{font-weight:600}.au-r i{font-style:normal;font-weight:400;color:var(--soft)}.au-r .btn,.au-h .btn{flex:none}.au-r .n{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
@@ -268,9 +268,21 @@ const STYLE: &str = r#"<style>
 
 /// Signs the connected wallet in, for what only an owner may see or change.
 pub(super) const SIGN_JS: &str = r##"if(!window.btbSignIn)window.btbSignIn=async function(say){var e=window.ethereum,me=((document.cookie.match(/btb_wallet=(\w+)/)||[])[1]||'').toLowerCase();if(!e)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
-var a=(await e.request({method:'eth_requestAccounts'}))[0]||'';if(a.toLowerCase()!==me)throw new Error('Switch your wallet to '+me.slice(0,6)+'...'+me.slice(-4)+' and try again.');
-say('Sign in once with your wallet. It is free.');var m=await(await fetch('/api/v1/auth/message?wallet='+a)).json(),s=await e.request({method:'personal_sign',params:[m.message,a]});
-var x=await fetch('/api/v1/auth/verify',{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({wallet:a,signature:s})});if(!x.ok)throw new Error('Could not sign in. Try again.');say('')};
+var J=function(u,b){return fetch(u,b?{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{cache:'no-store'}).then(function(x){return x.json().catch(function(){return{}}).then(function(j){j.status=x.status;return j})})},bad=function(j){return new Error((typeof j.error==='string'&&j.error)||'Could not sign in. Try again.')};
+var a=((await e.request({method:'eth_requestAccounts'}))[0]||'').toLowerCase();
+if(a===me){say('Sign in once with your wallet. It is free.');var m=await J('/api/v1/auth/message?wallet='+a),s=await e.request({method:'personal_sign',params:[m.message,a]}),x=await J('/api/v1/auth/verify',{wallet:a,signature:s});if(!x.ok)throw bad(x);say('');return}
+/* The wallet of the site is a Safe and an owner of it is connected. The secret stays here; the signed text holds only its hash. */
+var K='btb-safe:'+me,p=null;try{p=JSON.parse(localStorage.getItem(K))}catch(_){}if(p&&Date.now()-p.issuedAt>828e5)p=null;
+var done=function(){try{localStorage.removeItem(K)}catch(_){}say('')},hex=function(b){return Array.from(new Uint8Array(b),function(n){return('0'+n.toString(16)).slice(-2)}).join('')};
+var r=null;if(p){say('Looking for the other signatures...');r=await J('/api/v1/auth/safe',p);if(r.ok){done();return}if(r.status===410)p=null;else if(!r.waiting)throw bad(r)}
+if(!p){say('Checking your Safe...');var secret=hex(crypto.getRandomValues(new Uint8Array(32))),code=hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(secret))),q=await J('/api/v1/auth/safe?wallet='+me+'&code='+code);
+ if(q.error)throw bad(q);if(!q.safe)throw new Error('Switch your wallet to '+me.slice(0,6)+'...'+me.slice(-4)+' and try again.');
+ if(!q.owners.some(function(o){return o.toLowerCase()===a}))throw new Error('Connect the wallet of an owner of this Safe and try again.');
+ var id='0x'+q.chainId.toString(16);if(String(await e.request({method:'eth_chainId'})).toLowerCase()!==id)try{await e.request({method:'wallet_switchEthereumChain',params:[{chainId:id}]})}catch(x2){if(x2.code===4001)throw x2;throw new Error('Change the network in your wallet to '+q.chainName+' and try again.')}
+ say('Sign in once as an owner of your Safe. It is free.');var sg=await e.request({method:'eth_signTypedData_v4',params:[a,JSON.stringify(q.typedData)]});
+ p={wallet:me,chainId:q.chainId,issuedAt:q.issuedAt,secret:secret};r=await J('/api/v1/auth/safe',Object.assign({signature:sg},p));if(r.ok){done();return}if(!r.waiting)throw bad(r);try{localStorage.setItem(K,JSON.stringify(p))}catch(_){}}
+for(var i=0;i<100;i++){say(r.signed+' of '+r.needed+' owners signed on '+r.chainName+'. The others confirm it in the Safe app, under Messages.','',r.link);await new Promise(function(f){setTimeout(f,6000)});var n=await J('/api/v1/auth/safe',p).catch(function(){return null});if(!n)continue;if(n.ok){done();return}if(n.waiting)r=n;else if(n.status<500&&n.status!==409)throw bad(n)}
+throw new Error('Still waiting for the other owners. Once they confirmed, press the button again. You do not sign twice.')};
 "##;
 
 /// The owner's own names for their positions, on every card under `el` that carries `data-nm`. Without the endpoint, or

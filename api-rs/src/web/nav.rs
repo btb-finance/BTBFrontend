@@ -47,7 +47,7 @@ pub const SUBS: &[Sub] = &[
     Sub("/try", "Try it", "try", "developers", "playground test call"),
     Sub("/data", "Data", "data", "developers", "datasets protocols coverage"),
     Sub("/pricing", "Pricing", "pricing", "developers", "price cost plans free x402 limits"),
-    Sub("/account", "Account", "account", "developers", "api key balance usage top up alerts"),
+    Sub("/account", "API keys", "account", "developers", "api key balance usage top up alerts"),
 ];
 
 /// Sections whose pages sit side by side: the one row of pills on top of each of them (address, name, id).
@@ -55,7 +55,7 @@ type View = (&'static str, &'static str, &'static str);
 const VIEWS: &[(&str, &[View])] = &[
     ("Earn", &[("/earn", "All", "earn"), ("/earn/pendle", "Pendle", "pendle"), ("/earn/staking", "Staking", "staking"), ("/loop", "Loops", "loop"), ("/allocate", "Aero votes", "allocate")]),
     ("Rewards", &[("/mine", "Weekly BTB", "mine"), ("/nft", "Bears", "bears")]),
-    ("API", &[("/developers", "Connect", "developers"), ("/docs", "Docs", "docs"), ("/try", "Try it", "try"), ("/data", "Data", "data"), ("/pricing", "Pricing", "pricing")]),
+    ("API", &[("/developers", "Connect", "developers"), ("/account", "Keys", "account"), ("/docs", "Docs", "docs"), ("/try", "Try it", "try"), ("/data", "Data", "data"), ("/pricing", "Pricing", "pricing")]),
 ];
 
 /// The pages with their own button in the phone's bottom bar, Portfolio in the center; More holds the rest.
@@ -160,7 +160,7 @@ mod tests {
         assert!(find("home").is_none() && name("home").is_none());
         assert_eq!([name("bears"), name("try"), name("allocate"), name("swap")], [Some("Rewards"), Some("API"), Some("Earn"), Some("Swap")]);
         assert_eq!(pills("docs").matches("class=\"on\"").count(), 1);
-        assert!(pills("pools").is_empty() && pills("account").is_empty());
+        assert!(pills("pools").is_empty() && pills("account").contains("aria-current=\"page\">Keys"));
     }
 
     /// Old names people know still lead somewhere in the search.

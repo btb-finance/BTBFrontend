@@ -112,8 +112,9 @@ const VEYB: &str = "0x8235c179e9e84688fbd8b12295efc26834dac211";
 const YB: &str = "0x01791f726b4103694969820be083196cc7c045ff";
 const YB_FACTORY: &str = "0x370a449febb9411c95bf897021377fe0b7d100c0";
 
-/// sAERO: each NFT the wallet holds and the AERO locked in it.
-async fn saero(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
+/// sAERO: each NFT the wallet holds and the AERO locked in it, with its votes and the coins it can claim when they
+/// could be read.
+async fn saero(http: &reqwest::Client, wallet: &str) -> Vec<(u128, f64, Option<(Value, Value)>)> {
     let n = crate::positions::mc(http, 8453, &[call(SAERO, "balanceOf(address)", &[addr_arg(wallet)])]).await;
     let count = n.first().cloned().flatten().and_then(|b| word_u128(&b, 0)).unwrap_or(0).min(25);
     if count == 0 {
@@ -124,8 +125,41 @@ async fn saero(http: &reqwest::Client, wallet: &str) -> Vec<(String, f64)> {
         .into_iter()
         .filter_map(|b| b.and_then(|b| word_u128(&b, 0)))
         .collect();
-    let amounts = crate::positions::mc(http, 8453, &ids.iter().map(|id| call(SAERO, "balanceOfNFT(uint256)", &[u_arg(*id)])).collect::<Vec<_>>()).await;
-    ids.iter().zip(amounts).filter_map(|(id, b)| Some((format!("sAERO #{id}"), word(&b?, 0)? / 1e18))).filter(|(_, a)| *a > 0.0).collect()
+    let calls: Vec<_> = ids.iter().map(|id| call(SAERO, "balanceOfNFT(uint256)", &[u_arg(*id)])).collect();
+    let votes = async { tokio::time::timeout(Duration::from_secs(20), crate::aero::manage::in_wallet(http, wallet)).await.ok().flatten() };
+    let (amounts, votes) = futures::join!(crate::positions::mc(http, 8453, &calls), votes);
+    if votes.is_none() {
+        crate::missed::note(8453, "sAERO votes and rewards");
+    }
+    let mut votes: HashMap<String, (Value, Value)> = votes.unwrap_or_default().into_iter().map(|x| (x.0["tokenId"].as_str().unwrap_or("").to_string(), x)).collect();
+    ids.iter().zip(amounts).filter_map(|(id, b)| {
+        let v = votes.remove(&id.to_string());
+        // The AERO staked is what the position is worth; its voting power is less when the lock is not for good.
+        let amount = match &v { Some((p, _)) => p["aeroStaked"].as_f64()?, None => word(b.as_ref()?, 0)? / 1e18 };
+        Some((*id, amount, v))
+    }).filter(|x| x.1 > 0.0).collect()
+}
+
+/// What a wallet's staked AERO adds to the portfolio: the position with its votes, and each coin waiting to be claimed.
+fn saero_rows(wallet: &str, id: u128, amount: f64, aero_usd: Option<f64>, votes: Option<&(Value, Value)>) -> Vec<Value> {
+    let name = format!("sAERO #{id}");
+    let mut pos = json!({ "chainId": 8453, "chain": "Base", "kind": "locked", "name": name, "symbol": "AERO", "amount": amount_text(amount), "usd": aero_usd.map(|p| r2(p * amount)), "tokenId": id.to_string() });
+    let Some((p, rewards)) = votes else { return vec![pos] };
+    for k in ["permanent", "lockEnds", "expired", "canMoveInSeconds", "usdPerDay", "lastingUsdPerDay"] {
+        pos[k] = p[k].clone();
+    }
+    pos["votes"] = p["votes"].as_array().into_iter().flatten().map(|v| json!({ "pair": v["pair"], "chain": v["chain"], "pool": v["pool"], "saero": v["saero"], "pct": v["pct"], "lastingUsdPerDay": v["lastingUsdPerDay"] })).collect();
+    pos["toClaimUsd"] = rewards["usd"].clone();
+    let mut out = vec![pos];
+    let claim = json!({ "tool": "build_aero_claim", "arguments": { "wallet": wallet, "tokenId": id.to_string() } });
+    out.extend(rewards["tokens"].as_array().into_iter().flatten().filter(|t| t["usd"].as_f64().is_some_and(|u| u >= 0.01)).map(|t| {
+        let chain = t["chainId"].as_i64().unwrap_or(8453);
+        json!({
+            "chainId": chain, "chain": crate::portfolio::chain_label(chain), "kind": "rewards", "name": format!("{} to claim", t["symbol"].as_str().unwrap_or("?")), "symbol": t["symbol"], "address": t["token"],
+            "amount": amount_text(t["amount"].as_f64().unwrap_or(0.0)), "usd": t["usd"], "from": name, "tokenId": id.to_string(), "claim": claim,
+        })
+    }));
+    out
 }
 
 /// veYB: YB locked in the voting escrow (locked(address) answers amount and unlock time).
@@ -458,9 +492,10 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
     }
     let px = crate::portfolio::prices(http, &keys).await;
 
-    for (name, amount) in &locks {
-        let usd = px.get(&(8453, AERO.to_string())).map(|p| p * amount);
-        add("Aero", "aero", "Dexs", json!({ "chainId": 8453, "chain": "Base", "kind": "locked", "name": name, "symbol": "AERO", "amount": amount_text(*amount), "usd": usd.map(r2) }));
+    for (id, amount, votes) in &locks {
+        for pos in saero_rows(&wallet, *id, *amount, px.get(&(8453, AERO.to_string())).copied(), votes.as_ref()) {
+            add("Aero", "aero", "Dexs", pos);
+        }
     }
     if !locks.is_empty() {
         counted.insert((8453, SAERO.to_string()));
@@ -525,6 +560,21 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
 #[cfg(test)]
 mod token_list_tests {
     use super::*;
+
+    #[test]
+    fn staked_aero_brings_its_votes_and_every_coin_to_claim() {
+        let votes = (
+            json!({ "tokenId": "40", "aeroStaked": 100.0, "permanent": true, "lastingUsdPerDay": 0.5, "votes": [{ "pair": "WETH-USDC", "chain": "base", "gauge": "0xab", "saero": 100.0 }] }),
+            json!({ "usd": 5.0, "tokens": [{ "chainId": 8453, "token": "0xaa", "symbol": "USDC", "amount": 5.0, "usd": 5.0 }, { "chainId": 57073, "token": "0xbb", "symbol": "DUST", "amount": 1.0, "usd": 0.001 }, { "chainId": 8453, "token": "0xcc", "symbol": "NOPX", "amount": 1.0, "usd": null }] }),
+        );
+        let r = saero_rows("0xw", 40, 100.0, Some(0.5), Some(&votes));
+        assert_eq!(r.len(), 2, "{r:?}");
+        assert!(r[0]["usd"] == 50.0 && r[0]["toClaimUsd"] == 5.0 && r[0]["votes"][0]["pair"] == "WETH-USDC" && r[0]["lastingUsdPerDay"] == 0.5);
+        assert!(r[1]["kind"] == "rewards" && r[1]["usd"] == 5.0 && r[1]["from"] == "sAERO #40" && r[1]["claim"]["arguments"]["tokenId"] == "40");
+        // Votes not read: the position is still there, without them.
+        let r = saero_rows("0xw", 40, 100.0, None, None);
+        assert!(r.len() == 1 && r[0]["usd"].is_null() && r[0]["votes"].is_null());
+    }
 
     #[test]
     fn a_failing_index_is_told_from_other_gaps() {

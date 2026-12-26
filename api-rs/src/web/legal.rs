@@ -268,6 +268,7 @@ Disallow: /swap/bridge/quote\n\
 Disallow: /earn/data\n\
 Disallow: /earn/build\n\
 Disallow: /mine/data\n\
+Disallow: /safe/list\n\
 Disallow: /mine/checkin\n\
 Disallow: /scan/data\n\
 Disallow: /allocate/data\n\
@@ -287,7 +288,7 @@ Disallow: /btb-pairs/data\n";
          User-agent: Applebot-Extended\nAllow: /\n{disallow}\n\
          User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\n{disallow}\n\
          Sitemap: {}/sitemap.xml\n",
-        super::site()
+        super::SITE
     );
     text(body, "text/plain; charset=utf-8")
 }
@@ -297,13 +298,13 @@ pub async fn llms_full() -> Response {
     let defs = crate::tools::definitions();
     let mut out = String::from(
         "# BTB Finance: Full API & MCP Reference (llms-full.txt)\n\n\
-         > Free multi-chain DeFi REST API & MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://mcp.btb.finance/account (no credit card or subscription).\n\n\
-         - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://mcp.btb.finance/\n\
-         - REST base: https://mcp.btb.finance/api/v1\n\
-         - OpenAPI 3.0.3 spec: https://mcp.btb.finance/openapi.json\n\
-         - Interactive Swagger Docs: https://mcp.btb.finance/developers/reference\n\
-         - Competitor comparison (DeBank / Moralis / Zerion / Alchemy): https://mcp.btb.finance/alternatives\n\
-         - MCP Server Card: https://mcp.btb.finance/.well-known/mcp/server-card.json\n\n\
+         > Free multi-chain DeFi REST API & MCP server (free alternative to DeBank Cloud API, Moralis, Zerion, and Alchemy). Permanent free tier: 20 req/min anonymous, 120 req/min with a free API key from https://btb.finance/account (no credit card or subscription).\n\n\
+         - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://btb.finance/\n\
+         - REST base: https://btb.finance/api/v1\n\
+         - OpenAPI 3.0.3 spec: https://btb.finance/openapi.json\n\
+         - Interactive Swagger Docs: https://btb.finance/developers/reference\n\
+         - Competitor comparison (DeBank / Moralis / Zerion / Alchemy): https://btb.finance/alternatives\n\
+         - MCP Server Card: https://btb.finance/.well-known/mcp/server-card.json\n\n\
          ## Key Highlights\n\
          - Multi-chain wallet portfolio, token balances, concentrated LP positions (Uniswap V3/V4, Aerodrome, PancakeSwap), unclaimed fees, and LP P&L across 40+ EVM chains and Solana.\n\
          - Wash-filtered liquidity pools, measured ±5% range APR, and impermanent loss simulation.\n\
@@ -317,7 +318,7 @@ pub async fn llms_full() -> Response {
         let name = d["name"].as_str().unwrap_or("");
         let title = d["title"].as_str().unwrap_or(name);
         let desc = d["description"].as_str().unwrap_or("");
-        out.push_str(&format!("### `{name}`: {title}\n- REST: `GET/POST https://mcp.btb.finance/api/v1/tools/{name}`\n- {desc}\n\n"));
+        out.push_str(&format!("### `{name}`: {title}\n- REST: `GET/POST https://btb.finance/api/v1/tools/{name}`\n- {desc}\n\n"));
     }
     text(out, "text/markdown; charset=utf-8")
 }
@@ -425,8 +426,8 @@ pub(crate) fn paths() -> impl Iterator<Item = &'static str> {
 }
 
 fn sitemap_xml() -> String {
-    let site = super::site();
-    let rows: String = SITEMAP.iter().filter(|(p, ..)| super::home_of(p).starts_with(site)).map(|(p, f, pr)| format!("<url><loc>{site}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
+    let site = super::SITE;
+    let rows: String = SITEMAP.iter().map(|(p, f, pr)| format!("<url><loc>{site}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
 }
 
@@ -439,12 +440,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pages_move_to_btb_finance_after_the_switch() {
-        use super::super::home_at;
-        assert_eq!([home_at("/pools", false), home_at("/pools", true), home_at("/vs/krystal", true)], ["https://mcp.btb.finance/pools", "https://btb.finance/pools", "https://btb.finance/vs/krystal"]);
-    }
-
-    #[test]
     fn pages_and_files() {
         for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "9. Using and reselling our data"), (&TERMS, "12. Changes and contact")] {
             let h = render(d);
@@ -452,10 +447,11 @@ mod tests {
         }
         assert!(LLMS.starts_with("# BTB Finance") && LLMS.contains("/api/mcp"));
         let s = sitemap_xml();
-        assert!(s.contains("<loc>https://mcp.btb.finance/pools</loc>") && s.contains("/vs/defillama-yields</loc>"));
+        assert!(s.contains("<loc>https://btb.finance/pools</loc>") && s.contains("/vs/defillama-yields</loc>"));
         assert!(s.contains("/vs/coingecko</loc><lastmod>2026-") && !s.contains("/pricing</loc><lastmod>"));
         assert_eq!(changed("/vs/metrix-finance").as_deref(), Some("2026-09-13"));
         assert!(changed("/pools").unwrap().ends_with(":00:00Z") && changed("/account").is_none());
-        assert!(!s.contains("https://btb.finance") && !s.contains("/terms<") && !s.contains("/vs/krystal<"));
+        assert!(s.contains("/terms<") && s.contains("/vs/krystal<"));
+        assert_eq!((s.matches("mcp.btb.finance").count(), LLMS.matches("mcp.btb.finance").count()), (0, 0));
     }
 }

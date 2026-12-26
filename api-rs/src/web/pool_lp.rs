@@ -255,7 +255,11 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
             out["payChoice"] = syms.iter().find(|k| b["deposit"][k.as_str()]["nativeSymbol"].is_string()).map_or(Value::Null, |k| json!({ "symbol": k, "native": b["deposit"][k.as_str()]["nativeSymbol"], "used": if coin(k).is_some() { "native" } else { "wrapped" }, "have": { "native": b["deposit"][k.as_str()]["nativeBalance"], "wrapped": b["deposit"][k.as_str()]["walletBalance"] }, "max": { "native": crate::builders::spend_max(&chain.to_lowercase(), "native", s(&b["deposit"][k.as_str()], "nativeBalance")), "wrapped": crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k.as_str()], "address"), s(&b["deposit"][k.as_str()], "walletBalance")) } }));
             let paid = syms.iter().find(|k| b["deposit"][k.as_str()]["paidWithNative"] == json!(true));
             out["payWith"] = json!(paid.map(|k| s(&b["deposit"][k.as_str()], "nativeSymbol")));
+            // On Solana the build says exactly what opening this position takes.
+            let to_open = b["solToOpen"]["sol"].as_f64().filter(|_| chain.eq_ignore_ascii_case("solana"));
+            let is_sol = |k: &str| s(&b["deposit"][k], "address") == crate::solana::SOL_MINT;
             let mx = |k: &str| match coin(k) {
+                None if is_sol(k) && to_open.is_some() => crate::builders::keep_back(num(&b["deposit"][k]["walletBalance"]), to_open.unwrap_or(0.0)),
                 Some((_, x)) => crate::builders::spend_max(&chain.to_lowercase(), "native", &x),
                 None => crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance")),
             };
@@ -268,7 +272,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
                 if wallet.is_some() && !missing.is_empty() {
                     let other = syms[1 - side].clone();
                     if missing.iter().any(|m| m.eq_ignore_ascii_case(&token)) {
-                        out["short"] = json!({ "symbol": token, "have": trunc(num(&have(&token)), 8), "as": coin(&token).map(|c| c.0), "need": b["deposit"][&token]["amount"] });
+                        out["short"] = json!({ "symbol": token, "have": trunc(num(&have(&token)), 8), "as": coin(&token).map(|c| c.0), "need": b["deposit"][&token]["amount"], "toOpen": to_open.filter(|_| is_sol(&token) && num(&have(&token)) >= num(&b["deposit"][&token]["amount"])).map(|x| (x * 1e4).ceil() / 1e4), "keptByPool": (num(&b["solToOpen"]["newPriceRangeSol"]) * 1e4).ceil() / 1e4, "max": mx(&token) });
                     } else if missing.iter().any(|m| m.eq_ignore_ascii_case(&other)) {
                         // Convert the required amount of the other token into units of the budget token.
                         let m_amt = num(&b["deposit"][&other]["amount"]);
@@ -461,7 +465,7 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
         let img = if addr.starts_with("0x") || chain.eq_ignore_ascii_case("solana") { format!(r#"<img src="/logo/token/{}/{}" alt="" width="24" height="24" loading="lazy" decoding="async" onerror="this.remove()">"#, urlenc(&chain), urlenc(addr)) } else if let Some(u) = listed { format!(r#"<img src="{}" alt="" width="24" height="24" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()">"#, esc(&u)) } else { String::new() };
         format!(r#"<span class="ulogo"><em>{}</em>{img}</span>"#, esc(&letter))
     };
-    let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span><span class="seg2" id="al-pay{i}" role="group" aria-label="Pay with" hidden></span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
+    let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label class="sr" for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span><span class="seg2" id="al-pay{i}" role="group" aria-label="Pay with" hidden></span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
     let stable = p.stable();
     let first = first_plan(&app, &key, stable).await;
     let chip = |v: &str| {
@@ -519,7 +523,7 @@ const STYLE: &str = r#".addgrid{display:grid;grid-template-columns:minmax(0,1fr)
 .rng .fill{position:absolute;top:18px;height:8px;border-radius:4px;background:linear-gradient(90deg,var(--blue) var(--at,50%),var(--green) var(--at,50%));transition:left .12s,width .12s}.rng.out .fill{background:var(--amber)}
 .rng .mark{position:absolute;left:50%;top:6px;width:2px;height:32px;margin-left:-1px;border-radius:1px;background:var(--text)}
 .rng .th{position:absolute;top:0;width:44px;height:44px;margin-left:-22px;cursor:ew-resize;touch-action:none;transition:left .12s;outline:0}.rng .th::after{content:"";position:absolute;left:11px;top:11px;width:22px;height:22px;box-sizing:border-box;border-radius:50%;background:#fff;border:4px solid var(--blue);box-shadow:0 2px 6px rgba(0,0,0,.35)}.rng .th[data-h=hi]::after{border-color:var(--green)}.rng.out .th::after{border-color:var(--amber)}
-.fld label[for^=al-amt]::before,.alchips .als b::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:var(--green)}.fld label[for=al-amt1]::before,.alchips .als.below b::before{background:var(--blue)}.rng .th:focus-visible::after{outline:2px solid var(--text);outline-offset:2px}
+.rng .th:focus-visible::after{outline:2px solid var(--text);outline-offset:2px}
 .rng:has(#al-band:not([style])) :is(.th,.mark){visibility:hidden}.rng .th[data-h=lo]{clip-path:inset(0 var(--cut,0px) 0 0)}.rng .th[data-h=hi]{clip-path:inset(0 0 0 var(--cut,0px))}.rng.drag .fill,.rng.drag .th{transition:none}
 .rngl{position:relative;height:18px;font-size:var(--t-foot);font-weight:600;color:var(--soft);font-variant-numeric:tabular-nums}.rngl span{position:absolute;top:0;white-space:nowrap;transform:translateX(-50%)}
 .rngl{margin-top:-10px}html.embed .acard{padding:14px;gap:10px}html.embed .alchips button{min-height:54px;padding:6px 8px}html.embed .bnd{padding:9px 10px}html.embed .bh{margin-bottom:4px}
@@ -551,7 +555,7 @@ const STYLE: &str = r#".addgrid{display:grid;grid-template-columns:minmax(0,1fr)
 #bg-x{width:32px;height:32px;min-height:0;padding:0;border-radius:50%}#bg-x svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}#bg-list:empty,#bg-msg:empty{display:none}#bg-list .bgrow:hover{background:var(--fill)}
 #bg .bgform{padding:8px 14px 18px;gap:12px;grid-template-columns:minmax(0,1fr)}#bg-bal{color:var(--mute);font-size:var(--t-foot);font-variant-numeric:tabular-nums}#bg-max{color:var(--blue);font-weight:600;margin-left:8px;cursor:pointer}#bg-lbl{font-weight:400;color:var(--mute)}#bg-form .fld input.big{font-size:var(--t-title);width:auto;flex:1;min-width:0}#bg-tok{max-width:60%}#bg-tok span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media (min-width:1001px){html:not(.embed) #bg{align-items:center}html:not(.embed) #bg .pk{border-width:1px;border-radius:var(--r)}}
-.fld .usd{margin-top:0}.fld .usd:empty::before{content:"$0"}
+.fld .usd{margin-top:0}.acard .fld{border:0;background:var(--card2)}.acard .fld:focus-within{box-shadow:0 0 0 2px var(--blue)}.fh:has(>.bal){margin-bottom:2px}.fh>.bal{display:flex;align-items:center;flex:1;min-width:0;white-space:nowrap}.fh>.bal a:first-of-type{margin-left:auto}.fh:has(>.bal:empty){display:none}#al-msg:empty{display:none}html.embed .addhead{position:sticky;top:-1px;z-index:20;background:var(--bg)}.fld .usd:empty::before{content:"$0"}
 "#;
 
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
@@ -591,7 +595,7 @@ function paint(){var P=plan;if(!P)return;sides(P);var s0=P.syms[0],s1=P.syms[1],
  $('al-earn').innerHTML=one?'<p class="muted" style="margin:0">'+V.notes[one].replace(/[<&]/g,'')+'</p>':apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
  var z=P.zap;$('al-zap').textContent=z?('You hold no '+z.to+'. Swaps '+amt(z.swapAmount)+' '+z.from+' for '+z.to+' first, then adds both.'):P.payWith&&P.deposit?('Paid with '+P.payWith+' from your wallet. Whatever is not used comes back.'):'';
  var has=parseFloat(st.amt[st.side])>0;
- if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short)go('Not enough '+P.short.symbol,true),say('You hold '+amt(P.short.have)+' '+(P.short.as||P.short.symbol)+'.','err');else if(stale)$('al-go').disabled=true;else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}
+ if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short){var sh=P.short;go('Not enough '+sh.symbol,true);say(sh.toOpen?'Opening this also takes about '+amt(sh.toOpen)+' SOL. '+(sh.keptByPool>0?amt(sh.keptByPool)+' of it opens a new price range and does not come back. ':'Most of it comes back when you close. ')+(parseFloat(sh.max)>0?'You can add up to '+amt(sh.max)+' SOL.':''):'You hold '+amt(sh.have)+' '+(sh.as||sh.symbol)+'.','err')}else if(stale)$('al-go').disabled=true;else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}
 /* The change is shown at once, worked out here from the last price; the server's exact answer follows and only then can it be sent. */
 function guess(){var P=plan;if(!P)return;var p=P.price1Per0,t=Math.pow(1.0001,P.tickSpacing||1),h=Math.sqrt(t),lo=null,hi=null,V=P.view;
  if(st.mode==='custom'){lo=parseFloat(st.min);hi=parseFloat(st.max);if(!(lo>p*1e-12))lo=null;if(!(hi<p*1e12))hi=null}else if(st.range==='tick'){lo=p/h;hi=p*h}else if(st.range!=='full'){lo=p*(1-st.range/100);hi=p*(1+st.range/100)}

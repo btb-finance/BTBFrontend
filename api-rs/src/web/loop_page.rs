@@ -166,14 +166,14 @@ fn more(v: &Value, staked: bool, rounds: u64) -> String {
 }
 
 const CSS: &str = "
-.lpg{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:stretch}.lpw .panel{margin:0}.lpw .pad{padding:24px}
-.lpi{display:grid;gap:18px;align-content:start}.lpf{display:grid;gap:8px;min-width:0}.lpf>span:first-child{color:var(--mute);font-size:var(--t-foot)}.lpf .input{width:100%;height:var(--ctl);box-sizing:border-box}.lpw .lpf .picks{margin:0}
+.lpg{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,8fr);gap:12px;align-items:stretch}.lpw .panel{margin:0}.lpw .pad{padding:16px 18px}
+.lpi{display:grid;gap:12px;align-content:start}.lpf{display:grid;gap:8px;min-width:0}.lpf>span:first-child{color:var(--mute);font-size:var(--t-foot)}.lpf .input{width:100%;height:var(--ctl);box-sizing:border-box}.lpw .lpf .picks{margin:0}
 .lpw .panel{border:0;border-radius:var(--r);background:var(--card)}.lpe{margin:0}.lph{font-size:var(--t-title2);letter-spacing:-.02em;margin:0;line-height:1.2;text-wrap:balance}.lpp{margin:4px 0 0;font-size:var(--t-sub)}
-.lpw .glist{background:var(--fill)}.lpw .glist>div{margin:0 16px;min-height:54px}.lps{margin:18px 0 14px}.lpw .glist b{text-align:right}.lpw .glist b span{font-size:inherit}
+.lpw .glist{background:var(--fill)}.lpw .glist>div{margin:0 16px;min-height:46px}.lps{margin:18px 0 14px}.lpw .glist b{text-align:right}.lpw .glist b span{font-size:inherit}
 .lpw :is(.lps,.lpr,.lpt) .ok{color:var(--green)}.lpw :is(.lps,.lpr,.lpt) .bad{color:var(--red)}
 .lpl{list-style:none;margin:0 0 20px;padding:0 2px;display:grid;gap:8px}.lpl li{position:relative;padding-left:16px;color:var(--mute);font-size:var(--t-foot);line-height:1.45}.lpl li::before{content:'';position:absolute;left:0;top:.5em;width:7px;height:7px;border-radius:50%;background:var(--line2)}.lpl .warn{color:var(--text)}.lpl .warn::before{background:var(--amber)}.lpl .ok::before{background:var(--green)}
 .lpb{display:flex;flex-wrap:wrap;gap:8px}.lpb .btn{height:var(--ctl-l);flex:1 1 220px;justify-content:center}.lpd{flex:1 1 100%}.lpd summary{display:flex;align-items:center;justify-content:center;height:44px;list-style:none;cursor:pointer;color:var(--blue);font-size:var(--t-body)}.lpd summary::-webkit-details-marker{display:none}.lpd[open] summary{display:none}.lpd[open]{margin-top:12px}
-.lpw .glist>.lpr{min-height:46px;font-size:var(--t-sub)}.lpr>span{color:var(--mute)}
+.lpw .glist>.lpr{min-height:42px;font-size:var(--t-sub)}.lpr>span{color:var(--mute)}
 .lpt{width:100%;margin-top:14px;font-size:var(--t-sub)}.lpt :is(th,td){padding-left:0;padding-right:0;white-space:normal}.lpt .n{padding-left:10px}.lpt th{background:none}.lpn{margin:14px 0 0;font-size:var(--t-foot)}
 .lpm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:var(--t-sub);padding:6px 0}#lp-mine p{margin:0}
 @media (max-width:1000px){.lpg{grid-template-columns:minmax(0,1fr)}}

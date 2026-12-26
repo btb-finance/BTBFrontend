@@ -6,10 +6,10 @@
 
 A remote MCP server and REST API for DeFi on 50+ EVM chains and Solana. Written in Rust, stateless, no sign up.
 
-- MCP (Streamable HTTP): `https://mcp.btb.finance/`
-- REST: `https://mcp.btb.finance/api/v1`
-- Docs: https://mcp.btb.finance/developers
-- OpenAPI: https://mcp.btb.finance/openapi.json
+- MCP (Streamable HTTP): `https://btb.finance/`
+- REST: `https://btb.finance/api/v1`
+- Docs: https://btb.finance/developers
+- OpenAPI: https://btb.finance/openapi.json
 - Official MCP Registry: `io.github.btb-finance/defi`
 
 ## What it does
@@ -28,7 +28,7 @@ No key is needed. Add the server to any MCP client.
 **Claude Code**
 
 ```bash
-claude mcp add --transport http btb-finance https://mcp.btb.finance/
+claude mcp add --transport http btb-finance https://btb.finance/
 ```
 
 **Cursor, Cline, Windsurf, VS Code and other clients** (`mcp.json` or the client's MCP settings):
@@ -38,7 +38,7 @@ claude mcp add --transport http btb-finance https://mcp.btb.finance/
   "mcpServers": {
     "btb-finance": {
       "type": "streamableHttp",
-      "url": "https://mcp.btb.finance/"
+      "url": "https://btb.finance/"
     }
   }
 }
@@ -51,7 +51,7 @@ Clients that only speak stdio can use a bridge:
   "mcpServers": {
     "btb-finance": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://mcp.btb.finance/"]
+      "args": ["-y", "mcp-remote", "https://btb.finance/"]
     }
   }
 }
@@ -60,14 +60,14 @@ Clients that only speak stdio can use a bridge:
 **REST**
 
 ```bash
-curl -s 'https://mcp.btb.finance/api/v1/pools?chain=base&sortBy=fees&limit=5'
-curl -s https://mcp.btb.finance/api/v1/tools
+curl -s 'https://btb.finance/api/v1/pools?chain=base&sortBy=fees&limit=5'
+curl -s https://btb.finance/api/v1/tools
 ```
 
 ## Pricing
 
-- **Free:** 20 requests a minute without a key, 120 a minute with a free key from https://mcp.btb.finance/account
-- **Pay per call:** x402 v2 at `https://mcp.btb.finance/api/x402/{tool}`, USDC on Base, Polygon, Arbitrum or Solana, no account. Prices: https://mcp.btb.finance/api/v1/pricing. Discovery: https://mcp.btb.finance/.well-known/x402.json
+- **Free:** 20 requests a minute without a key, 120 a minute with a free key from https://btb.finance/account
+- **Pay per call:** x402 v2 at `https://btb.finance/api/x402/{tool}`, USDC on Base, Polygon, Arbitrum or Solana, no account. Prices: https://btb.finance/api/v1/pricing. Discovery: https://btb.finance/.well-known/x402.json
 
 ## Run it yourself
 

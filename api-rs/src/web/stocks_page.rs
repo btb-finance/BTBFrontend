@@ -50,9 +50,9 @@ fn money(v: &Value) -> String {
     v.as_f64().filter(|x| *x > 0.0).map(usd).unwrap_or_default()
 }
 
-/// The same on a phone, under the name, where no column title says what it is about.
-fn who_line(us: &str) -> String {
-    match us { "no" | "yes" => who(us).to_string(), _ => format!("Who may buy: {}", who(us).to_lowercase()) }
+/// The same on a phone, under the name: only a rule that is known. The opened row says the rest.
+fn who_line(us: &str) -> &'static str {
+    match us { "no" | "yes" => who(us), _ => "" }
 }
 fn to_chain(c: &str) -> String {
     crate::scanners::site_chain(&chain_label(c))
@@ -120,10 +120,12 @@ fn asset_row(a: &Value, bonds: bool) -> String {
         (ui::count(versions.len(), "version"), ui::lean(&head, &rows, 99))
     };
     let name = s(a, "plainName");
+    let pays = first["yieldFromPrice30dPct"].as_f64().filter(|y| *y > 0.0).map(pct_short).unwrap_or_default();
     format!(
-        r#"<tr><td><button type="button" class="lean-t" aria-expanded="false">{}<span><b>{}</b><small>{small}</small><small class="us">{}</small></span></button></td><td class="n"><b>{}</b></td>{}<td class="n xs">{}</td><td class="xs">{}</td><td class="xs">{}</td><td class="n">{}</td></tr><tr class="det"><td colspan="{}">{det}</td></tr>"#,
+        r#"<tr><td><button type="button" class="lean-t" aria-expanded="false">{}<span><b>{}</b><small>{small}</small><small class="us">{}</small></span></button></td><td class="n"><b>{}</b>{}</td>{}<td class="n xs">{}</td><td class="xs">{}</td><td class="xs">{}</td><td class="n">{}</td></tr><tr class="det"><td colspan="{}">{det}</td></tr>"#,
         logo(name, &a["logoToken"]), esc(name), who_line(us), price_of(&a["priceUsd"]),
-        if bonds { format!(r#"<td class="n">{}</td>"#, first["yieldFromPrice30dPct"].as_f64().filter(|y| *y > 0.0).map(pct_short).unwrap_or_default()) } else { String::new() },
+        if bonds && !pays.is_empty() { format!(r#"<small class="us">{pays} yield</small>"#) } else { String::new() },
+        if bonds { format!(r#"<td class="n xs">{pays}</td>"#) } else { String::new() },
         money(&a["inPoolsUsd"]), chain_of(s(&a["mainChain"], "chain"), a["chains"].as_array().map_or(0, Vec::len).saturating_sub(1)), who(us), swap_of(a), if bonds { 7 } else { 6 }
     )
 }
@@ -147,7 +149,7 @@ async fn assets(State(app): State<App>, view: &str, qm: HashMap<String, String>)
             if rows.is_empty() {
                 r#"<p class="lean-0">Nothing matches. Try a shorter name.</p>"#.to_string()
             } else {
-                let head = format!(r#"<th>Asset</th><th class="n">Price</th>{}<th class="n xs">In pools</th><th class="xs">Chain</th><th class="xs">Who may buy</th><th></th>"#, if bonds { r#"<th class="n">Yield, 30 days</th>"# } else { "" });
+                let head = format!(r#"<th>Asset</th><th class="n">Price</th>{}<th class="n xs">In pools</th><th class="xs">Chain</th><th class="xs">Who may buy</th><th></th>"#, if bonds { r#"<th class="n xs">Yield, 30 days</th>"# } else { "" });
                 let rest = if all as usize > n { format!(r#"<p class="lean-n">The {n} with the most money in pools, of {}. Search finds the rest.</p>"#, thousands(all)) } else { String::new() };
                 ui::lean(&head, &rows, 15) + &rest
             }
@@ -214,7 +216,7 @@ mod tests {
         assert!(h.contains("Not for US people") && h.contains("not offered to US persons") && h.contains("not known") && !h.contains("$0.00") && !h.contains(">Swap<"));
         let unknown = json!({ "plainName": "X", "usAllowed": "unknown", "versions": [{ "symbol": "X", "access": { "usAllowed": "unknown" }, "mainChain": null }] });
         let h = asset_row(&unknown, true);
-        assert!(h.contains("Who may buy: not known") && h.contains("Check the issuer"));
+        assert!(!h.contains("Who may buy: not known") && h.contains("<b>Who may buy:</b> not known") && h.contains("Check the issuer"));
     }
 
     /// Equal rules are said once, on the asset; different ones on each version.

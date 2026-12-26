@@ -43,7 +43,8 @@ pub async fn mine() -> Response {
     let mut pg = Page::new("Rewards", "mine", None);
     pg.desc = Some("BTB shared every Friday with the people who use the app. Check in daily, earn XP, and collect what your BTB Bears earned.");
     pg.tools.push("btb_rewards");
-    pg.extra_js = Some(JS);
+    static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    pg.extra_js = Some(J.get_or_init(|| format!("{}{JS}", super::auto_page::SIGN_JS)));
     let body = format!(
         r#"<style>{}{MINE_CSS}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div><div id="rwmsg"></div>"#,
         home_page::CUB
@@ -52,14 +53,13 @@ pub async fn mine() -> Response {
 }
 
 /// The answer stands alone in the middle, the way a wallet shows a balance; everything else is a quiet group under it.
-const MINE_CSS: &str = "#qf .ld:not(.owed){display:flex;flex-direction:column;gap:0;margin:0;padding:clamp(30px,6vh,60px) 0 34px;border:0;background:none;text-align:center}#qf .ld .k{font-size:var(--t-body);color:var(--mute)}#qf .ld .n{font-size:clamp(44px,8vw,76px);margin:8px 0}#qf .ld .n small{margin-left:.22em;font-size:.42em;font-weight:600;letter-spacing:-.01em;color:var(--mute)}#qf .ld:not(.owed) .do{width:100%;max-width:340px;margin-top:22px}#qf .ld .do .btn{border-radius:999px}#qf .ld.owed{border:0;border-radius:var(--r);margin:16px 0 0;padding:16px 18px;grid-template-columns:minmax(0,1fr) auto}#qf .ld.owed .do{min-width:0}#qf .ld.owed .btn{height:var(--ctl);padding:0 20px;font-size:var(--t-sub)}#qf,#rwmsg{max-width:720px;margin-left:auto;margin-right:auto}:is(#qf,#rwmsg) h2{margin:28px 0 8px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute);letter-spacing:0}#qf .ql+.ql{margin-top:14px}#qf .ql .cub{margin:0 -4px 0 -2px}";
+const MINE_CSS: &str = "#qf .ld:not(.owed){display:flex;flex-direction:column;gap:0;margin:0;padding:clamp(10px,3vh,24px) 0 16px;border:0;background:none;text-align:center}#qf .ld .k{font-size:var(--t-body);color:var(--mute)}#qf .ld .n{font-size:clamp(44px,8vw,76px);margin:8px 0}#qf .ld .n small{margin-left:.22em;font-size:.42em;font-weight:600;letter-spacing:-.01em;color:var(--mute)}#qf .ld:not(.owed) .do{width:100%;max-width:340px;margin-top:22px}#qf .ld .do .btn{border-radius:999px}#qf .ld.owed{border:0;border-radius:var(--r);margin:16px 0 0;padding:16px 18px;grid-template-columns:minmax(0,1fr) auto}#qf .ld.owed .do{min-width:0}#qf .ld.owed .btn{height:var(--ctl);padding:0 20px;font-size:var(--t-sub)}#qf,#rwmsg{max-width:720px;margin-left:auto;margin-right:auto}:is(#qf,#rwmsg) h2{margin:16px 0 6px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute);letter-spacing:0}#qf .ql+.ql{margin-top:14px}#qf .ql .cub{margin:0 -4px 0 -2px}";
 
 /// Fills the page, the messages, then the line about the visitor's bears, which reads Ethereum and may take a moment.
 const JS: &str = r#"(function(){var el=document.getElementById('qf');if(!el)return;var get=function(u){return fetch(u,{credentials:'same-origin',cache:'no-store'})};
 var ms=document.getElementById('rwmsg'),post=function(u,b){return fetch(u,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(function(r){if(!r.ok)throw new Error('Could not sign in. Try again.');return r.json()})};
 var msgs=function(){return get('/mine/messages').then(function(r){return r.ok?r.text():''}).then(function(h){ms.innerHTML=h;var n=ms.querySelector('[data-new]');if(n)post('/api/v1/inbox/read',{upTo:+n.dataset.new}).catch(function(){})}).catch(function(){})};msgs();
-ms.onclick=function(e){var b=e.target.closest('[data-signin]');if(!b||b.disabled)return;var w=window.ethereum,was=b.textContent,say=function(t){b.disabled=false;b.textContent=was;window.toast&&window.toast(t,'err')};if(!w){say('No wallet found in this browser.');return}b.disabled=true;b.textContent='Sign in wallet';
-w.request({method:'eth_requestAccounts'}).then(function(a){a=a[0];if(a.toLowerCase()!==b.dataset.signin)throw new Error('Choose '+b.dataset.signin.slice(0,6)+'...'+b.dataset.signin.slice(-4)+' in your wallet first.');return get('/api/v1/auth/message?wallet='+a).then(function(r){return r.json()}).then(function(m){return w.request({method:'personal_sign',params:[m.message,a]})}).then(function(s){return post('/api/v1/auth/verify',{wallet:a,signature:s})})}).then(msgs).catch(function(x){say(x.code===4001?'Sign in cancelled.':(x.message||'Could not sign in. Try again.'))})};
+ms.onclick=function(e){var b=e.target.closest('[data-signin]');if(!b||b.disabled)return;var was=b.textContent;b.disabled=true;b.textContent='Sign in wallet';window.btbSignIn(function(x,c,l){if(x&&window.toast)window.toast(x)}).then(msgs).catch(function(x){b.disabled=false;b.textContent=was;window.toast&&window.toast(x.code===4001?'Sign in cancelled.':(x.message||'Could not sign in. Try again.'),'err')})};
 get(el.dataset.u).then(function(r){return r.text()}).then(function(h){el.innerHTML=h;if(!document.getElementById('rwbears')||!/(?:^|; )btb_wallet=0x/.test(document.cookie))return;return get('/nft/data').then(function(r){return r.ok?r.json():null}).then(function(d){var a=document.getElementById('rwbears');if(!a||!d||!d.have)return;a.querySelector('small').textContent=d.have;if(d.collect){a.querySelector('.r').innerHTML='<b></b><small>Ready to collect</small>';a.querySelector('.r b').textContent=d.collect}})}).catch(function(){if(el.querySelector('.skel'))el.innerHTML='<p>Could not read the rewards. Try again.</p>'})})();"#;
 
 static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
@@ -293,7 +293,7 @@ mod tests {
         assert!(dark.contains("Not known now") && dark.contains("Could not read your XP") && !dark.contains("0 BTB"), "{dark}");
         if let Ok(to) = std::env::var("BTB_PREVIEW") {
             day["wallet"]["checkedInToday"] = json!(false);
-            day["wallet"]["inviteLink"] = json!("https://mcp.btb.finance/mine?ref=ab12cd34");
+            day["wallet"]["inviteLink"] = json!("https://btb.finance/mine?ref=ab12cd34");
             day["wallet"]["recentXp"] = json!([{ "reason": "Daily check in", "at": "2026-12-24T09:00:00Z", "xp": 14 }]);
             std::fs::write(to, render(&day, true)).unwrap();
         }

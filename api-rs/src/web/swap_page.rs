@@ -34,11 +34,11 @@ pub(super) const STYLE: &str = r#"<style>
 .qr{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}.qr:last-of-type{border-bottom:0}.qr span{color:var(--mute);font-size:var(--t-sub)}.qr b{font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600;text-align:right;overflow-wrap:anywhere}.qr i{font-style:normal;color:var(--mute);font-size:var(--t-foot);margin-left:8px;font-family:var(--font);font-variant-numeric:tabular-nums}
 .qbig b{font-size:var(--t-title3)}.qcard .btn{width:100%;margin:12px 0 8px;height:var(--ctl-l);font-size:var(--t-head)}
 .warnbox{max-width:520px;margin:8px 0}
-.trk{display:flex;gap:8px;max-width:520px;margin-top:24px}.trk input{flex:1;min-width:0}
+.trk{display:flex;gap:8px;max-width:520px;margin-top:12px}.trk input{flex:1;min-width:0}
 @keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:var(--r-in);animation:pfp 1.2s ease-in-out infinite}
 /* The token sheet keeps one size, so the search box stays put whatever the list holds; on desktop it sits in the middle. */
 #sw-sheet .pk{height:min(640px,82vh)}#sw-sheet #sw-list{flex:1;min-height:0}
-@media (min-width:1001px){#sw-sheet{align-items:center}#sw-sheet .pk{border-radius:var(--r)}.swapbox{margin-top:56px}.dtabs{margin-top:48px}}
+@media (min-width:1001px){#sw-sheet{align-items:center}#sw-sheet .pk{border-radius:var(--r)}.swapbox{margin-top:12px}.dtabs{margin-top:12px}}
 @media (min-width:641px){.swapbox,.qcard,.trk,.warnbox,.dtabs{margin-left:auto;margin-right:auto}.dtabs{max-width:520px}}
 .tkb .ti{width:24px;height:24px;margin-right:0;vertical-align:middle;position:relative;display:inline-flex;align-items:center;justify-content:center;border-radius:50%;background:var(--card2);overflow:hidden}.tkb .ti em{font-style:normal;font-size:var(--t-cap2);font-weight:600;color:var(--mute)}.tkb .ti img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#fff}
 @media (max-width:640px){.swapbox,.qcard,.trk,.warnbox{max-width:none}.dtabs{margin-top:12px}}

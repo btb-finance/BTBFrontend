@@ -1,7 +1,7 @@
 //! Agent discovery files that scanners such as Cloudflare's Agent Readiness check look for, beyond the cards in
 //! main.rs: an RFC 9727 API catalog, an Agent Skills index (agent-skills-discovery v0.2.0) with one skill, /auth.md
 //! (how an agent gets access), and Link headers on HTML pages pointing at all of it. Everything is built from the
-//! request's own host, so the same files are right on mcp.btb.finance today and on btb.finance after the move.
+//! request's own host, so the same files are right on btb.finance and on mcp.btb.finance.
 
 use axum::{
     extract::Request,
@@ -73,14 +73,14 @@ description: Read DeFi data and prepare transactions across Ethereum, Base, BNB 
 
 BTB Finance is a free DeFi data and transaction API, served two ways from the same tools:
 
-- MCP (Streamable HTTP): `https://mcp.btb.finance/mcp`
-- REST: `POST https://mcp.btb.finance/api/v1/tools/{tool}` with the arguments as a JSON body, or the GET routes listed at `https://mcp.btb.finance/api/v1`
+- MCP (Streamable HTTP): `https://btb.finance/mcp`
+- REST: `POST https://btb.finance/api/v1/tools/{tool}` with the arguments as a JSON body, or the GET routes listed at `https://btb.finance/api/v1`
 
-The full tool list with schemas is in `https://mcp.btb.finance/openapi.json`; a plain text guide is at `https://mcp.btb.finance/llms.txt`.
+The full tool list with schemas is in `https://btb.finance/openapi.json`; a plain text guide is at `https://btb.finance/llms.txt`.
 
 ## Access
 
-No key is needed for light use. A free API key raises the rate limit: sign in with a wallet at `https://mcp.btb.finance/account` and send it as the `x-api-key` header. Heavy calls can also be paid per call with x402 at `https://mcp.btb.finance/api/x402/{tool}`. Details: `https://mcp.btb.finance/auth.md`.
+No key is needed for light use. A free API key raises the rate limit: sign in with a wallet at `https://btb.finance/account` and send it as the `x-api-key` header. Heavy calls can also be paid per call with x402 at `https://btb.finance/api/x402/{tool}`. Details: `https://btb.finance/auth.md`.
 
 ## Good first calls
 

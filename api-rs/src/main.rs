@@ -102,6 +102,7 @@ mod scan;
 mod scanners;
 mod stocktracker;
 mod safe;
+mod safelogin;
 mod signlink;
 mod sim;
 mod stats;
@@ -397,7 +398,6 @@ async fn run() {
     // Pre-warm the LI.FI chain list in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
     tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });
-    tokio::spawn(web::watch_domain(app.http.clone()));
     web::ask::store::init(&app.index.db).await;
     backup::start(http.clone(), app.index.db.clone());
     rwa::load_saved();
@@ -501,6 +501,7 @@ async fn run() {
         .route("/api/v1/prices/stream", get(|Query(q): Query<HashMap<String, String>>| async move { prices::stream(q) }))
         .route("/api/v1/auth/message", get(accounts::http_message))
         .route("/api/v1/auth/verify", axum::routing::post(accounts::http_verify))
+        .route("/api/v1/auth/safe", get(safelogin::http_message).post(safelogin::http_verify))
         .route("/api/v1/auth/google", get(accounts::http_google_start))
         .route("/api/v1/auth/google/callback", get(accounts::http_google_callback))
         .route(accounts::GOOGLE_BACK, get(accounts::http_google_callback))
@@ -576,7 +577,7 @@ async fn run() {
     // the pool and DEX pages, the swap token lists and the Smart LPs and Mine data. Every minute, for each public host.
     {
         let http = app.http.clone();
-        let hosts: Vec<String> = std::env::var("WARM_HOSTS").unwrap_or_else(|_| format!("mcp.btb.finance,btb.finance,localhost:{port}")).split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
+        let hosts: Vec<String> = std::env::var("WARM_HOSTS").unwrap_or_else(|_| format!("btb.finance,mcp.btb.finance,localhost:{port}")).split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect();
         tokio::spawn(async move {
             tokio::time::sleep(Duration::from_secs(20)).await;
             loop {
@@ -1340,7 +1341,7 @@ fn mcp_server_info() -> Value {
         "title": "BTB Finance",
         "version": "1.1.0",
         "websiteUrl": pools::SITE,
-        "icons": [{ "src": "https://mcp.btb.finance/logo.png", "mimeType": "image/png", "sizes": ["192x192"] }],
+        "icons": [{ "src": "https://btb.finance/logo.png", "mimeType": "image/png", "sizes": ["192x192"] }],
     })
 }
 
@@ -1821,13 +1822,13 @@ async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller, meta: &Req
         Caller::Account(a, ip) => {
             let paid = cost > 0 && a.balance >= cost;
             if !paid && let Err((wait, why)) = take_keyed(app, &a.wallet, ip) {
-                return Some(rpc_result(&id, text_content(&json!(format!("{why} and this account's balance is empty. Top up at https://mcp.btb.finance/account, or wait {wait}s.")), true)));
+                return Some(rpc_result(&id, text_content(&json!(format!("{why} and this account's balance is empty. Top up at https://btb.finance/account, or wait {wait}s.")), true)));
             }
             (Some(a.wallet.clone()), paid)
         }
         Caller::Anonymous(ip) => {
             if let Err(wait) = take_limited(app, &format!("mcp:{ip}"), MCP_ANON_PER_MINUTE) {
-                return Some(rpc_result(&id, text_content(&json!(format!("Free limit of {MCP_ANON_PER_MINUTE} calls a minute reached: wait {wait}s, or add your BTB key to the connector address (https://mcp.btb.finance/?key=btb_...; get one at https://mcp.btb.finance/account).")), true)));
+                return Some(rpc_result(&id, text_content(&json!(format!("Free limit of {MCP_ANON_PER_MINUTE} calls a minute reached: wait {wait}s, or add your BTB key to the connector address (https://btb.finance/?key=btb_...; get one at https://btb.finance/account).")), true)));
             }
             (None, false)
         }
@@ -1848,7 +1849,7 @@ async fn mcp(State(app): State<App>, h: HeaderMap, Query(q): Query<HashMap<Strin
     let caller = match key {
         Some(k) => match accounts::get_by_key(&app, &k).await {
             Some(a) => Caller::Account(a, client_ip(&h)),
-            None => return json_response(StatusCode::UNAUTHORIZED, &rpc_error(&parsed.get("id").cloned().unwrap_or(Value::Null), -32001, "Unknown BTB key in the connector address. See or make yours at https://mcp.btb.finance/account.")),
+            None => return json_response(StatusCode::UNAUTHORIZED, &rpc_error(&parsed.get("id").cloned().unwrap_or(Value::Null), -32001, "Unknown BTB key in the connector address. See or make yours at https://btb.finance/account.")),
         },
         None => Caller::Anonymous(client_ip(&h)),
     };

@@ -365,6 +365,62 @@ fn rewards_json(owed: &[Owed], lines: &[Line], eth: f64) -> Value {
     })
 }
 
+type Gauges<'a> = HashMap<(String, String), &'a Value>;
+
+fn gauges_of(data: &Value) -> Gauges<'_> {
+    data["gauges"].as_array().into_iter().flatten().filter_map(|g| Some(((g["chain"].as_str()?.to_string(), g["gauge"].as_str()?.to_lowercase()), g))).collect()
+}
+
+/// One sAERO position: its lock, where its votes are and what they earn.
+fn row(h: &Held, gauges: &Gauges, now: i64) -> Value {
+    let free = whole(h.idle + h.on_base);
+    let (mut day, mut last) = ([0.0, 0.0], [0.0, 0.0]);
+    let mut votes: Vec<Value> = h
+        .places
+        .iter()
+        .map(|p| {
+            let g = gauges.get(&(chain_name(p.chain).to_string(), p.gauge.clone()));
+            let mine = whole(p.raw) * h.weight();
+            let at = |pay: fn(&Value) -> f64| g.map(|g| earn(pay(g), (g["weight"].as_f64().unwrap_or(0.0) - mine).max(0.0), mine));
+            let (earns, lasts) = (at(pays), at(lasting));
+            last[0] += lasts.unwrap_or(0.0);
+            day[0] += earns.unwrap_or(0.0);
+            if p.chain == BASE {
+                day[1] += earns.unwrap_or(0.0);
+                last[1] += lasts.unwrap_or(0.0);
+            }
+            json!({
+                "chain": chain_name(p.chain), "gauge": p.gauge, "pool": g.map(|g| g["pool"].clone()), "pair": g.map(|g| pair(g)), "kind": g.map(|g| g["kind"].clone()),
+                "saero": r2(whole(p.raw)), "pct": if p.chain == BASE && free > 0.0 { json!((whole(p.raw) / free * 1000.0).round() / 10.0) } else { Value::Null }, "usdPerDay": earns.map(r2), "lastingUsdPerDay": lasts.map(r2), "movable": p.chain == BASE,
+            })
+        })
+        .collect();
+    votes.sort_by(|x, y| y["saero"].as_f64().unwrap_or(0.0).total_cmp(&x["saero"].as_f64().unwrap_or(0.0)));
+    json!({
+        "tokenId": h.id.to_string(), "aeroStaked": r2(whole(h.staked)), "power": r2(whole(h.power)), "permanent": h.permanent,
+        "lockEnds": if h.permanent { Value::Null } else { json!(chrono::DateTime::from_timestamp(h.end, 0).map(|d| d.format("%Y-%m-%d").to_string())) },
+        "expired": !h.permanent && h.end <= now, "idle": r2(whole(h.idle)), "onBase": r2(whole(h.on_base)),
+        "canMoveInSeconds": (h.free_at - now).max(0), "operator": h.operator, "votes": votes,
+        "usdPerDay": r2(day[0]), "usdPerDayOnBase": r2(day[1]), "lastingUsdPerDay": r2(last[0]), "lastingUsdPerDayOnBase": r2(last[1]),
+    })
+}
+
+/// Every sAERO position of a wallet with what its votes earn and the coins it can claim, for `wallet_portfolio`.
+/// None when the positions could not be read.
+pub async fn in_wallet(http: &reqwest::Client, wallet: &str) -> Option<Vec<(Value, Value)>> {
+    let wallet = wallet.to_lowercase();
+    let (list, data) = futures::join!(held_lately(http, &wallet), scan(http));
+    let (list, data) = (list.ok()?, data.ok()?);
+    let (gauges, now) = (gauges_of(&data), chrono::Utc::now().timestamp());
+    let (data, wallet) = (&data, &wallet);
+    let claims = futures::future::join_all(list.iter().map(|h| async move {
+        let o = owed(http, data, h.id, wallet).await;
+        rewards_json(&o, &lines(http, &o).await, 0.0)
+    }))
+    .await;
+    Some(list.iter().map(|h| row(h, &gauges, now)).zip(claims).collect())
+}
+
 /// `aero_positions`: the wallet's sAERO. Rewards and the comparison with the best split are for one position (`tokenId`,
 /// default the first).
 pub async fn positions(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
@@ -382,42 +438,8 @@ pub async fn positions(a: &Map<String, Value>, http: &reqwest::Client) -> Result
     }
     let h = pick(&list, token_id(a))?.clone();
     let now = chrono::Utc::now().timestamp();
-    let gauges: HashMap<(String, String), &Value> = data["gauges"].as_array().into_iter().flatten().filter_map(|g| Some(((g["chain"].as_str()?.to_string(), g["gauge"].as_str()?.to_lowercase()), g))).collect();
-    let rows: Vec<Value> = list
-        .iter()
-        .map(|h| {
-            let free = whole(h.idle + h.on_base);
-            let (mut day, mut last) = ([0.0, 0.0], [0.0, 0.0]);
-            let mut votes: Vec<Value> = h
-                .places
-                .iter()
-                .map(|p| {
-                    let g = gauges.get(&(chain_name(p.chain).to_string(), p.gauge.clone()));
-                    let mine = whole(p.raw) * h.weight();
-                    let at = |pay: fn(&Value) -> f64| g.map(|g| earn(pay(g), (g["weight"].as_f64().unwrap_or(0.0) - mine).max(0.0), mine));
-                    let (earns, lasts) = (at(pays), at(lasting));
-                    last[0] += lasts.unwrap_or(0.0);
-                    day[0] += earns.unwrap_or(0.0);
-                    if p.chain == BASE {
-                        day[1] += earns.unwrap_or(0.0);
-                        last[1] += lasts.unwrap_or(0.0);
-                    }
-                    json!({
-                        "chain": chain_name(p.chain), "gauge": p.gauge, "pool": g.map(|g| g["pool"].clone()), "pair": g.map(|g| pair(g)), "kind": g.map(|g| g["kind"].clone()),
-                        "saero": r2(whole(p.raw)), "pct": if p.chain == BASE && free > 0.0 { json!((whole(p.raw) / free * 1000.0).round() / 10.0) } else { Value::Null }, "usdPerDay": earns.map(r2), "lastingUsdPerDay": lasts.map(r2), "movable": p.chain == BASE,
-                    })
-                })
-                .collect();
-            votes.sort_by(|x, y| y["saero"].as_f64().unwrap_or(0.0).total_cmp(&x["saero"].as_f64().unwrap_or(0.0)));
-            json!({
-                "tokenId": h.id.to_string(), "aeroStaked": r2(whole(h.staked)), "power": r2(whole(h.power)), "permanent": h.permanent,
-                "lockEnds": if h.permanent { Value::Null } else { json!(chrono::DateTime::from_timestamp(h.end, 0).map(|d| d.format("%Y-%m-%d").to_string())) },
-                "expired": !h.permanent && h.end <= now, "idle": r2(whole(h.idle)), "onBase": r2(whole(h.on_base)),
-                "canMoveInSeconds": (h.free_at - now).max(0), "operator": h.operator, "votes": votes,
-                "usdPerDay": r2(day[0]), "usdPerDayOnBase": r2(day[1]), "lastingUsdPerDay": r2(last[0]), "lastingUsdPerDayOnBase": r2(last[1]),
-            })
-        })
-        .collect();
+    let gauges = gauges_of(&data);
+    let rows: Vec<Value> = list.iter().map(|h| row(h, &gauges, now)).collect();
     r["positions"] = json!(rows);
     r["selected"] = json!(h.id.to_string());
     let budget = h.budget();

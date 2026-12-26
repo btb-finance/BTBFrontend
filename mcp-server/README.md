@@ -30,7 +30,7 @@ No signing keys belong in this container. `KYBER_PROXY_SECRET` only unlocks the 
    `KYBER_PROXY_URL=https://btb.finance/api/kyber`, `KYBER_PROXY_SECRET=<same as Netlify>`.
 4. **Power:** 1 vCPU, 2 GB RAM, 20 GB disk. **Stores data:** off.
 5. **Copies:** 3. **Period:** 1 month to start.
-6. Test `https://<app-domain>/health`, then point `mcp.btb.finance` at it through Cloudflare.
+6. Test `https://<app-domain>/health`, then point `btb.finance` at it through Cloudflare.
 
 ## Local
 

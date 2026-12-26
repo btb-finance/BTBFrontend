@@ -126,7 +126,7 @@ pub async fn requirements(http: &reqwest::Client, tool: &str, url: &str) -> Valu
         "x402Version": 2,
         "resource": {
             "url": url, "description": format!("BTB Data: {tool}, one call"), "mimeType": "application/json", "serviceName": "BTB Finance",
-            "tags": ["defi", "crypto", "liquidity", "wallets", "yields"], "iconUrl": "https://mcp.btb.finance/logo-512.png"
+            "tags": ["defi", "crypto", "liquidity", "wallets", "yields"], "iconUrl": "https://btb.finance/logo-512.png"
         },
         "accepts": accepts,
         "extensions": { "bazaar": bazaar(tool) },

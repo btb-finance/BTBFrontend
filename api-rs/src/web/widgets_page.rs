@@ -41,7 +41,7 @@ pub async fn widgets() -> Response {
 .wgx a{{color:var(--blue);font-weight:600}}.wgm a{{font:600 var(--t-sub) var(--font);overflow-wrap:anywhere}}
 </style><div class="wg">
 <section class="wgx"><span class="wge">New: Claude widgets</span><h1>BTB on your Home Screen</h1><p>Ask Claude for a widget and it builds one from BTB market data: prices, the best yields, pools, gas and staking rates. It keeps itself up to date.</p>
-<ol><li><b>Connect BTB Market Data in Claude.</b> Settings, Connectors, Add custom connector, then paste <code id="wgurl">https://mcp.btb.finance/mcp/data</code> <button type="button" data-copy="wgurl">Copy</button></li>
+<ol><li><b>Connect BTB Market Data in Claude.</b> Settings, Connectors, Add custom connector, then paste <code id="wgurl">https://btb.finance/mcp/data</code> <button type="button" data-copy="wgurl">Copy</button></li>
 <li><b>Ask for a widget</b> in the Claude app on your phone. Copy a prompt below, or describe your own.</li>
 <li><b>Add it to your Home Screen.</b> On Android pick a size in the chat and tap Add to home screen. On iPhone, edit the Home Screen, add a widget and choose Claude.</li></ol></section>
 <ul class="wgl">{cards}</ul>

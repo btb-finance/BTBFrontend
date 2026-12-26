@@ -17,21 +17,25 @@ fn key() -> Option<[u8; 32]> {
     Some(Sha256::digest(format!("btb-sign-link:{secret}").as_bytes()).into())
 }
 
-/// The sign page for a sign link on this server's web app: /sign/{plan}.{sig} (PUBLIC_URL, default the Flux address).
+/// The sign page for a sign link on this server's web app: /sign/{plan}.{sig} (`public_url`).
 pub fn web_link(sign_link: &str) -> Option<String> {
     Some(page_url(token_of(sign_link)))
 }
 
-/// Where sign links open: this server's sign page (PUBLIC_URL, default mcp.btb.finance).
+/// Where links in answers open: btb.finance, or PUBLIC_URL on a test server. A setting from before the move to the main
+/// domain is not followed.
+pub fn public_url() -> String {
+    std::env::var("PUBLIC_URL").ok().map(|u| u.trim_end_matches('/').to_string()).filter(|u| !u.is_empty() && !u.contains("mcp.btb.finance") && !u.contains("runonflux")).unwrap_or_else(|| crate::web::SITE.into())
+}
+
+/// Where sign links open: this server's sign page.
 pub fn page_url(token: &str) -> String {
-    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into());
-    format!("{}/sign/{token}", base.trim_end_matches('/'))
+    format!("{}/sign/{token}", public_url())
 }
 
 /// Scannable SVG QR code for a sign link so users on desktop can scan and sign on mobile.
 pub fn qr_url(token: &str) -> String {
-    let base = std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into());
-    format!("{}/sign/{token}/qr.svg", base.trim_end_matches('/'))
+    format!("{}/sign/{token}/qr.svg", public_url())
 }
 
 /// Links are short: the plan stays here under a random name (128 bits), in memory and in Postgres, for a day. Links made
@@ -855,7 +859,7 @@ mod tests {
         assert!(url.len() < 70, "{url}");
         let Opened::Ok(p) = open(&url) else { panic!("not found") };
         assert_eq!(p["title"], "T");
-        assert!(matches!(open("https://mcp.btb.finance/sign/AAAAAAAAAAAAAAAAAAAAAA"), Opened::Invalid | Opened::Unavailable));
+        assert!(matches!(open("https://btb.finance/sign/AAAAAAAAAAAAAAAAAAAAAA"), Opened::Invalid | Opened::Unavailable));
         // Changed by link or by the plan's id.
         assert!(change(&url, |p| p["title"] = json!("U")) && change("AA01", |p| p["n"] = json!(1)));
         let Opened::Ok(p) = open(token_of(&url)) else { panic!("not found") };

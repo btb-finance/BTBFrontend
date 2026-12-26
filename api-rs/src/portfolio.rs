@@ -918,7 +918,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         for p in &g.positions {
             let u = p["usd"].as_f64().unwrap_or(0.0);
             total += u;
-            *by_kind.entry(match p["kind"].as_str() { Some("locked") => "locked", Some("lp") => "lp", _ => "vault" }).or_default() += u;
+            *by_kind.entry(match p["kind"].as_str() { Some("locked") => "locked", Some("lp") => "lp", Some("rewards") => "rewards", _ => "vault" }).or_default() += u;
         }
         let e = groups.entry(g.protocol.clone()).or_insert_with(|| (g.slug.clone(), g.category.clone(), 0.0, vec![]));
         e.2 += g.usd;
@@ -967,7 +967,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "otherBlockchains": non_evm,
             "notReadHereYet": pending,
         },
-        "kinds": { "locked": "locked or vote escrowed (sAERO, veYB)", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
+        "kinds": { "locked": "locked or vote escrowed (sAERO with its votes, veYB)", "rewards": "coins earned and ready to claim (sAERO voting rewards), with the tool that claims them", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
@@ -981,7 +981,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "wallet_portfolio",
         "title": "Everything a wallet holds in DeFi",
-        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave, SparkLend, HyperLend and Venus supplied and borrowed with the health factor, Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
+        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave, SparkLend, HyperLend and Venus supplied and borrowed with the health factor, Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), staked AERO with its votes, daily earnings and every coin to claim, Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "An EVM address (0x...) or a Solana address." },
             "fresh": { "type": "boolean", "description": "Scan every protocol on every chain now instead of only what the wallet used (default false)." },

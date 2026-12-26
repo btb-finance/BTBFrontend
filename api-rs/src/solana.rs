@@ -206,6 +206,26 @@ pub async fn prices(http: &reqwest::Client, mints: &[String]) -> HashMap<String,
             }
         }
     }
+    // Jupiter turns some requests away when busy. A price of the last ten minutes, else DefiLlama's, is better than none.
+    static LAST: std::sync::Mutex<Option<HashMap<String, (std::time::Instant, f64)>>> = std::sync::Mutex::new(None);
+    const KEEP: std::time::Duration = std::time::Duration::from_mins(10);
+    let gone: Vec<String> = {
+        let mut g = LAST.lock().unwrap();
+        let seen = g.get_or_insert_with(HashMap::new);
+        if seen.len() > 5_000 {
+            seen.retain(|_, x| x.0.elapsed() < KEEP);
+        }
+        seen.extend(out.iter().map(|(k, p)| (k.clone(), (std::time::Instant::now(), *p))));
+        for m in mints {
+            if !out.contains_key(m) && let Some((_, p)) = seen.get(m).filter(|x| x.0.elapsed() < KEEP) {
+                out.insert(m.clone(), *p);
+            }
+        }
+        mints.iter().filter(|m| !out.contains_key(*m)).cloned().collect()
+    };
+    if !gone.is_empty() {
+        out.extend(llama(http, &gone).await.0);
+    }
     out
 }
 /// Jupiter token info (symbol, name, verified) for mints, 100 per request.

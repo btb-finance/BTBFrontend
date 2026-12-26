@@ -52,7 +52,7 @@ fn iso(ms: &Value) -> Value {
 
 /// Where an owner sees and changes it: this site.
 pub(crate) fn manage_link() -> String {
-    format!("{}/portfolio/auto", std::env::var("PUBLIC_URL").unwrap_or_else(|_| "https://mcp.btb.finance".into()).trim_end_matches('/'))
+    format!("{}/portfolio/auto", crate::signlink::public_url())
 }
 /// `auto_manage_status`: the positions a wallet has under auto-management.
 pub async fn status(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {

@@ -13,7 +13,7 @@ fn server_info() -> Value {
         "title": "BTB Market Data",
         "version": "1.0.0",
         "websiteUrl": pools::SITE,
-        "icons": [{ "src": "https://mcp.btb.finance/logo.png", "mimeType": "image/png", "sizes": ["192x192"] }],
+        "icons": [{ "src": "https://btb.finance/logo.png", "mimeType": "image/png", "sizes": ["192x192"] }],
     })
 }
 
@@ -39,7 +39,7 @@ async fn one(app: &App, m: Value, client: &str, caller: &Caller, meta: &ReqMeta)
             let name = m["params"]["name"].as_str().unwrap_or("");
             let args_map = m["params"]["arguments"].as_object();
             if !crate::registry_tools::is_market_data_allowed(name, args_map) {
-                return Some(rpc_error(&id, -32602, &format!("{name} is not part of BTB Market Data. It reads market data only; the full BTB Finance connector is at https://mcp.btb.finance/mcp")));
+                return Some(rpc_error(&id, -32602, &format!("{name} is not part of BTB Market Data. It reads market data only; the full BTB Finance connector is at https://btb.finance/mcp")));
             }
             paid_rpc(app, m, client, caller, meta).await
         }

@@ -45,8 +45,7 @@ pub(super) fn new_links(text: &str) -> String {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     let re = RE.get_or_init(|| regex::Regex::new(r"https://btb\.finance/discover/([A-Za-z0-9_-]+)/[^?\s\x22)]*\?id=([^\s\x22&)]+)").unwrap());
     let text = re.replace_all(text, "https://btb.finance/pools/$1/$2");
-    // The pages live here until the main domain moves to this site: several of them do not exist there yet.
-    text.replace("https://btb.finance/", "https://mcp.btb.finance/")
+    text.replace("https://mcp.btb.finance/", "https://btb.finance/")
 }
 
 /// The same catalog the MCP server lists: the tools built into this service. The Pakistan stock tools are many, so they
@@ -131,7 +130,7 @@ mod tests {
     #[test]
     fn old_pool_links_become_new_ones() {
         let t = "see https://btb.finance/discover/base/eth-usdc?id=0xabc123 and (https://btb.finance/discover/ethereum/x?id=uuid-1)";
-        assert_eq!(new_links(t), "see https://mcp.btb.finance/pools/base/0xabc123 and (https://mcp.btb.finance/pools/ethereum/uuid-1)");
+        assert_eq!(new_links(t), "see https://btb.finance/pools/base/0xabc123 and (https://btb.finance/pools/ethereum/uuid-1)");
     }
 
     #[test]

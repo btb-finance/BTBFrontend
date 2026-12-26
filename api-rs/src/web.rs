@@ -22,7 +22,9 @@ mod stocks_page;
 pub(crate) mod ask;
 mod docs_page;
 mod home_page;
+mod account_page;
 pub mod lost_page;
+mod safe_page;
 mod ui;
 mod pool_lp;
 mod swap_page;
@@ -55,7 +57,7 @@ pub(crate) mod ai_md;
 mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
-    // The root is also the MCP address (mcp.btb.finance): MCP clients POST to it, browsers GET the home page.
+    // The root is also an MCP address: MCP clients POST to it, browsers GET the home page.
     r.route("/", get(root_get).post(crate::mcp))
         .route("/manifest.webmanifest", get(manifest))
         .route("/install", get(legal::install))
@@ -115,7 +117,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/try", get(try_it))
         .route("/pricing", get(api_pages::pricing))
         .route("/status", get(status))
-        .route("/account", get(account))
+        .route("/account", get(account_page::account))
         .route("/docs", get(docs_page::docs))
         .route("/sign", get(|| async { page_only(sign_redirect()) }))
         .route("/sign/{token}", get(sign))
@@ -159,6 +161,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/terms", get(legal::terms))
         .route("/risk", get(legal::risk))
         .route("/privacy", get(legal::privacy))
+        .route("/safe", get(safe_page::page))
+        .route("/safe/list", get(safe_page::list))
         .route("/llms.txt", get(legal::llms))
         .route("/llms-full.txt", get(legal::llms_full))
         .route("/robots.txt", get(legal::robots))
@@ -186,6 +190,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/aero-staking", get(aero_page::moved))
         .route("/allocate", get(allocate_page::allocate))
         .route("/allocate/data", get(allocate_page::data))
+        .route("/allocate/claim", get(allocate_page::claim))
         .route("/allocate/mine", get(allocate_page::mine))
         .route("/allocate/edit", get(allocate_page::edit))
         .route("/allocate/build", get(allocate_page::build))
@@ -573,7 +578,7 @@ h3{margin:0;font-size:var(--t-head);font-weight:600}
 .section>h2,.title{font-size:var(--t-title2);font-weight:600;letter-spacing:var(--tight);margin:6px 0 8px}
 .lead{color:var(--soft);font-size:var(--t-head);max-width:720px;margin:0 0 16px}
 .strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:8px 0 16px}
-.strip>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 16px;min-width:0}
+.strip>div{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:10px 16px;min-width:0}
 .k{color:var(--mute);font-size:var(--t-cap);text-transform:none;letter-spacing:0}
 .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title2);font-weight:600;margin-top:4px}
 .cols,.cols2{display:grid;gap:16px;margin:16px 0}
@@ -834,7 +839,7 @@ html[data-theme=light] .hm-term{background:var(--card);border-color:var(--line);
 }
 /* ---- Redesigned Pricing Page (.pr-*) ---- */
 .pr-card h2{font-size:var(--t-head);margin:0;color:var(--soft)}.pr-card .pr-price b{font-size:var(--t-large)}.pr-list li:has(>b)::before{content:none}.pr-list li>b{font-weight:600;color:var(--text)}.pr-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:stretch}
-.pr-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:20px;display:flex;flex-direction:column;gap:12px;position:relative;overflow:hidden}
+.pr-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px 18px;display:flex;flex-direction:column;gap:8px;position:relative;overflow:hidden}
 .pr-badge{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-cap);font-weight:600;padding:3px 9px;border-radius:999px;background:var(--bg2);border:1px solid var(--line2);color:var(--soft)}
 .pr-price{display:flex;align-items:baseline;gap:6px}
 .pr-price b{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-large);font-weight:600;letter-spacing:var(--tight);color:var(--text)}
@@ -906,61 +911,6 @@ html[data-theme=light] .hm-term{background:var(--card);border-color:var(--line);
   .tr-runrow .btn.go{flex:1 1 100%;width:100%}
   .tr-keyin{flex:1 1 100%;max-width:none}
   .tr-out{padding:12px;font-size:var(--t-cap);max-height:360px}
-}
-/* ---- Redesigned Account Console (/account, .ac-*) ---- */
-.ac-wrap{display:flex;flex-direction:column;gap:18px;padding:16px 0 28px}
-.ac-gate{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:16px;align-items:stretch}
-.ac-gcard{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:24px;display:flex;flex-direction:column;gap:14px;position:relative;overflow:hidden}
-.ac-gcard.hero-in{background:var(--card);border-color:var(--line2)}
-.ac-gcard h2{font-family:var(--font);font-size:var(--t-large);line-height:1.06;letter-spacing:var(--tight);margin:0}
-.ac-gcard p{font-size:var(--t-head);line-height:1.6;color:var(--soft);margin:0}
-.ac-trust{display:flex;flex-wrap:wrap;gap:10px 18px;font-size:var(--t-sub);color:var(--mute);margin-top:4px}
-.ac-trust span{display:inline-flex;align-items:center;gap:6px}
-.ac-trust span::before{content:"✓";color:var(--green);font-weight:600}
-.ac-perks{display:flex;flex-direction:column;gap:12px;margin-top:auto}
-.ac-perk{background:var(--bg2);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px}
-.ac-perk b{display:block;font-size:var(--t-head);color:var(--text);margin-bottom:2px}
-.ac-perk span{font-size:var(--t-sub);color:var(--soft);line-height:1.45}
-.ac-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px}
-.ac-head h1{font-family:var(--font);font-size:var(--t-large);letter-spacing:var(--tight);margin:6px 0 0}
-.ac-walpill{display:inline-flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line2);border-radius:999px;padding:6px 8px 6px 14px;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--text)}
-.ac-walpill button{height:28px;padding:0 10px;font-size:var(--t-cap);border-radius:999px}
-.ac-toast{padding:12px 16px;border-radius:var(--r-in);background:color-mix(in srgb,var(--blue) 10%,transparent);border:1px solid color-mix(in srgb,var(--blue) 32%,transparent);color:var(--text);font-size:var(--t-sub)}
-.ac-toast.ok{background:color-mix(in srgb,var(--green) 10%,transparent);border-color:color-mix(in srgb,var(--green) 35%,transparent);color:var(--green)}
-.ac-toast.err{background:rgba(229,130,106,.12);border-color:rgba(229,130,106,.38);color:var(--red)}
-#in:not([hidden]){display:flex;flex-direction:column;gap:18px}.ac-walpill{max-width:100%;min-width:0}.ac-walpill #wallet{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}@media (max-width:640px){.ac-head>div:last-child{display:grid!important;grid-template-columns:1fr 1fr;width:100%}.ac-head .ac-walpill{grid-column:1/-1;order:-1;flex-wrap:nowrap;justify-content:space-between}.ac-head #copywal{flex:none}}.ac-sum{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:var(--card);border:1px solid var(--line);border-radius:var(--r)}.ac-sum>div{padding:18px 20px;min-width:0}.ac-sum>div+div{border-left:1px solid var(--line)}.ac-sum .v{font-size:var(--t-title2);font-weight:600;margin:4px 0;overflow-wrap:anywhere}.ac-sum small{font-size:var(--t-foot);color:var(--mute)}
-.ac-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
-.ac-col{display:flex;flex-direction:column;gap:16px;min-width:0}
-.ac-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);overflow:hidden;min-width:0}
-.ac-chead{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:15px 18px;border-bottom:1px solid var(--line);background:rgba(11,12,15,.32)}
-.ac-chead h2{font-family:var(--font);font-size:var(--t-head);font-weight:600;margin:0}
-.ac-cbody{padding:18px;display:flex;flex-direction:column;gap:14px}
-.ac-card .scroll{max-height:280px;overflow-y:auto}
-.ac-card table th,.ac-card table td{padding:8px 12px;font-size:var(--t-foot)}
-#newkey[hidden],#topform[hidden],#topclosed[hidden],#out[hidden],#in[hidden]{display:none!important}
-.ac-keybox{background:var(--bg2);border:1px solid var(--line2);border-radius:var(--r-in);padding:12px 14px;font-family:var(--mono);font-size:var(--t-sub);color:var(--text);overflow-wrap:anywhere}
-.ac-amts{display:flex;flex-wrap:wrap;gap:8px}
-.ac-amtbtn{height:30px;padding:0 12px;border-radius:999px;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);background:var(--bg2);border:1px solid var(--line2);color:var(--soft)}
-.ac-amtbtn:hover{border-color:var(--blue);color:var(--text)}
-.ac-formrow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
-.ac-formrow label{display:flex;flex-direction:column;gap:5px;font-size:var(--t-foot);color:var(--mute);font-weight:400}
-.ac-cost{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);padding:2px 8px;border-radius:999px;display:inline-block}
-.ac-cost.free{color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent)}
-.ac-cost.paid{color:var(--text);background:var(--bg2);border:1px solid var(--line2)}
-html[data-theme=light] .ac-chead{background:var(--bg2)}
-@media (max-width:960px){.ac-gate,.ac-grid{grid-template-columns:minmax(0,1fr)}}
-@media (max-width:640px){
-  .ac-wrap{gap:18px;padding:16px 0 28px}
-  .ac-gcard{padding:20px 16px;border-radius:var(--r);gap:14px}
-  .ac-gcard h2{font-size:var(--t-title);line-height:1.08}
-  .ac-gcard p{font-size:var(--t-head)}
-  .ac-head h1{font-size:var(--t-title)}
-  .ac-walpill{max-width:100%;flex-wrap:wrap;border-radius:var(--r);padding:8px 10px;gap:6px 8px;font-size:var(--t-foot)}
-  .ac-card{border-radius:var(--r)}
-  .ac-chead{flex-wrap:wrap;padding:14px 16px;gap:8px}
-  .ac-chead h2{font-size:var(--t-head)}
-  .ac-cbody{padding:16px;gap:12px}
-  .ac-formrow label,.ac-formrow button,.ac-formrow .btn{flex:1 1 100%;width:100%}
 }
 @media (max-width:640px){header{padding:8px 16px;gap:8px 12px}nav{order:3;width:100%;overflow-x:auto;flex-wrap:nowrap;scrollbar-width:none}nav a{flex:0 0 auto}header .btn.go{height:34px;padding:0 12px;font-size:var(--t-foot)}.strip,.stats{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.v{font-size:var(--t-title3)}.stats b{font-size:var(--t-title3)}.cta{padding:24px 16px}.section>h2,.title{font-size:var(--t-title2)}th,td{padding:8px 12px}.mcpurl{display:flex}.msgs{padding:16px 16px}}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
@@ -1144,13 +1094,13 @@ th{font-size:var(--t-foot);font-weight:400;color:var(--mute)}
 
 /// The theme before the first paint, and small watch screens to their own app (`watch_page.rs`). A watch opens a site from a
 /// link in a message, so a portfolio link keeps its wallet. Checked twice: the watch can report its width only once the page is read.
-const THEME_JS: &str = r#"<script>(function(){var p=location.pathname;if(/[?&]embed=1/.test(location.search)||/^\/(sign|terms|privacy|risk|widgets)/.test(p))return;function go(){if(Math.min(innerWidth,screen.width)>280)return;var m=p.match(/^\/portfolio\/([^\/]+)/),w=m&&m[1],k=/^0x[0-9a-fA-F]{40}$/.test(w)?"btb_wallet":/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?"btb_sol":"";if(k){document.cookie="btb_wallet=; path=/; max-age=0";document.cookie="btb_sol=; path=/; max-age=0";document.cookie=k+"="+w+"; path=/; max-age=31536000; SameSite=Lax"}location.replace(w==="demo"?"/watch?demo=1":"/watch")}go();addEventListener("DOMContentLoaded",go)})();try{if(window.top!==window&&/[?&]embed=1/.test(location.search))document.documentElement.classList.add("embed")}catch(e){}try{if(localStorage.getItem("btb-rail")==="1")document.documentElement.setAttribute("data-rail","")}catch(e){}(function(){var q=matchMedia("(prefers-color-scheme: light)"),d=document.documentElement;window.__look=function(m){try{if(m)localStorage.setItem("btb-theme",m);else m=localStorage.getItem("btb-theme")}catch(e){}if(m!=="light"&&m!=="auto")m="dark";if(m==="light"||m==="auto"&&q.matches)d.setAttribute("data-theme","light");else d.removeAttribute("data-theme");d.setAttribute("data-look",m);return m};window.__look();q.addEventListener("change",function(){window.__look()});addEventListener("storage",function(e){if(e.key==="btb-theme")window.__look()});addEventListener("pageswap",function(e){if(e.viewTransition)d.classList.add("vt")});addEventListener("pagereveal",function(e){var o=function(){d.classList.remove("vt")};if(e.viewTransition){d.classList.add("vt");e.viewTransition.finished.then(o,o)}else o()})})()</script>"#;
+const THEME_JS: &str = r#"<script>(function(){var d=document.documentElement;function f(){if(navigator.standalone||matchMedia("(display-mode:standalone),(display-mode:fullscreen)").matches||innerHeight>0&&screen.height-innerHeight<40)d.classList.add("full")}f();addEventListener("DOMContentLoaded",f)})();</script><script>(function(){var p=location.pathname;if(/[?&]embed=1/.test(location.search)||/^\/(sign|terms|privacy|risk|widgets)/.test(p))return;function go(){if(Math.min(innerWidth,screen.width)>280)return;var m=p.match(/^\/portfolio\/([^\/]+)/),w=m&&m[1],k=/^0x[0-9a-fA-F]{40}$/.test(w)?"btb_wallet":/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?"btb_sol":"";if(k){document.cookie="btb_wallet=; path=/; max-age=0";document.cookie="btb_sol=; path=/; max-age=0";document.cookie=k+"="+w+"; path=/; max-age=31536000; SameSite=Lax"}location.replace(w==="demo"?"/watch?demo=1":"/watch")}go();addEventListener("DOMContentLoaded",go)})();try{if(window.top!==window&&/[?&]embed=1/.test(location.search))document.documentElement.classList.add("embed")}catch(e){}try{if(localStorage.getItem("btb-rail")==="1")document.documentElement.setAttribute("data-rail","")}catch(e){}(function(){var q=matchMedia("(prefers-color-scheme: light)"),d=document.documentElement;window.__look=function(m){try{if(m)localStorage.setItem("btb-theme",m);else m=localStorage.getItem("btb-theme")}catch(e){}if(m!=="light"&&m!=="auto")m="dark";if(m==="light"||m==="auto"&&q.matches)d.setAttribute("data-theme","light");else d.removeAttribute("data-theme");d.setAttribute("data-look",m);return m};window.__look();q.addEventListener("change",function(){window.__look()});addEventListener("storage",function(e){if(e.key==="btb-theme")window.__look()});addEventListener("pageswap",function(e){if(e.viewTransition)d.classList.add("vt")});addEventListener("pagereveal",function(e){var o=function(){d.classList.remove("vt")};if(e.viewTransition){d.classList.add("vt");e.viewTransition.finished.then(o,o)}else o()})})()</script>"#;
 
 /// Chrome fetches the next page before the tap lands: the tabs right after load (Portfolio is kept ready by `bell` instead), any other page link when a finger
 /// touches it (or the mouse rests on it). Only GET pages; never the API, sign links, sign-in or the app start redirect.
 const SPEC_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"urls":["/pools","/swap","/mine"],"eagerness":"eager"},{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/portfolio*","/api/*","/auth/*","/sign/*","/s/*","/app","/notifications","/mcp","/x402*","/call/*"]}},{"not":{"selector_matches":"[download],[target=_blank],[rel~=nofollow]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|sell|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.parent.location.href=u.href},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|sell|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='';const close=()=>{if(home){const h=home;home='';w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';window.__go?window.__go(h):location.href=h;return}w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';if(window.__drDirty){window.__drDirty=0;if(window.__pfPoll&&document.getElementById('pf'))window.__pfPoll()}};window.__drClose=close;const PN=u=>PANEL.test(u.pathname)||u.pathname==='/scan'&&!!u.searchParams.get('token');const open=(u,sim)=>{u.searchParams.set('embed','1');const p=f.parentNode;p.classList.add('wait');document.getElementById('drx').style.visibility='';f.onload=()=>p.classList.remove('wait');f.src=u.pathname+u.search+(sim?'':u.hash);w.hidden=false;document.documentElement.style.overflow='hidden'};window.__drOpen=open;
+const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.parent.location.href=u.href},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='';const close=()=>{if(home){const h=home;home='';w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';window.__go?window.__go(h):location.href=h;return}w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';if(window.__drDirty){window.__drDirty=0;if(window.__pfPoll&&document.getElementById('pf'))window.__pfPoll();if(window.__avFill&&document.getElementById('avc'))window.__avFill()}};window.__drClose=close;const PN=u=>PANEL.test(u.pathname)||u.pathname==='/scan'&&!!u.searchParams.get('token');const open=(u,sim)=>{u.searchParams.set('embed','1');const p=f.parentNode;p.classList.add('wait');document.getElementById('drx').style.visibility='';f.onload=()=>p.classList.remove('wait');f.src=u.pathname+u.search+(sim?'':u.hash);w.hidden=false;document.documentElement.style.overflow='hidden'};window.__drOpen=open;
 document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}const sim=u.hash==='#sim'&&/^\/pools\/[^\/]+\/[^\/]+\/?$/.test(u.pathname);if(sim&&u.pathname===location.pathname)return;if(u.origin!==location.origin||!sim&&!PN(u))return;e.preventDefault();e.stopPropagation();open(u,sim)},true);
 /* A panel page opened by its own address (a shared link, a reload) is the same sheet on a phone; closing it goes to its list. */
 if(PN(new URL(location.href))&&matchMedia('(max-width:760px)').matches){home=location.pathname==='/scan'?'/scan':location.pathname.startsWith('/pools')?'/pools':location.pathname.startsWith('/earn')?'/earn':'/portfolio';open(new URL(location.href))}
@@ -1221,6 +1171,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
    +'<div class="wm-sec">'
    +(e?'<button type="button" data-a="eth-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Ethereum wallet</span></span></button>':'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum</span></span></button>')
    +(s?'<button type="button" data-a="sol-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Solana wallet</span></span></button>':'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana</span></span></button>')
+   +'<a href="/safe"><span class="wm-l">'+wic('<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/>')+'<span>Use a Safe</span></span></a>'
    +'<a href="/account"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>')+'<span>Account</span></span></a>'
    +'</div>'
    +theme
@@ -1231,6 +1182,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
   h+='<div class="wm-sec">'
    +'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum wallet</span></span></button>'
    +'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana wallet</span></span></button>'
+   +'<a href="/safe"><span class="wm-l">'+wic('<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/>')+'<span>Use a Safe</span></span></a>'
    +'<a href="/portfolio?change=1"><span class="wm-l">'+wic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Paste an address</span></span></a>'
    +'</div>'
    +theme;
@@ -1319,7 +1271,8 @@ impl<'a> Page<'a> {
         );
         // The page's name in the empty part of the top bar; hidden where the page has its own heading.
         let hd = format!(r#"<div class="hd">{}</div>"#, nav::name(self.nav).map(|n| format!("<b>{n}</b>")).unwrap_or_default());
-        let pills = nav::pills(self.nav);
+        // A page with a filter puts the pills on one line with it itself (`lean-top`).
+        let pills = if body.contains(r#"class="slc sect""#) { String::new() } else { nav::pills(self.nav) };
         let refresh = self.refresh.map(|s| format!(r#"<meta http-equiv="refresh" content="{s}">"#)).unwrap_or_default();
         let build = build_id();
         let spec = SPEC_RULES;
@@ -1360,9 +1313,9 @@ impl<'a> Page<'a> {
         } else {
             r#"<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">"#
         };
-        let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, LI.FI bridging, lending, and alerts.","url":"https://mcp.btb.finance","documentation":"https://mcp.btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance","email":"hello@btb.finance","sameAs":["https://x.com/BTB_Finance","https://discord.gg/bqFEPA56Tc","https://github.com/btb-finance"]}}</script>"#;
+        let ld_json = r#"<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebAPI","name":"BTB Finance API & MCP","description":"Free multi-chain DeFi REST API and MCP server for wallet portfolios, LP positions, liquidity pools, compressed token logos, swaps, LI.FI bridging, lending, and alerts.","url":"https://btb.finance","documentation":"https://btb.finance/developers","isAccessibleForFree":true,"provider":{"@type":"Organization","name":"BTB Finance","url":"https://btb.finance","email":"hello@btb.finance","sameAs":["https://x.com/BTB_Finance","https://discord.gg/bqFEPA56Tc","https://github.com/btb-finance"]}}</script>"#;
         format!(
-            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(22,22,23)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json"><meta name="agent:instructions" content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."><meta name="agent:endpoint" content="https://mcp.btb.finance/.well-known/search?q={{query}}"><meta name="agent:method" content="GET"><meta name="agent:documentation" content="https://mcp.btb.finance/llms.txt">{ld_json}{dated}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}html.vt header{{view-transition-name:topbar}}html.vt .tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Cancel</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{pills}{body}</main><footer><div class="ft-l"><a href="/alternatives">Compare</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a></div><div class="ft-s"><a href="https://discord.gg/bqFEPA56Tc" aria-label="Discord" title="Discord" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a href="https://x.com/BTB_Finance" aria-label="X" title="X" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://github.com/btb-finance" aria-label="GitHub" title="GitHub" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a href="mailto:hello@btb.finance" aria-label="Email hello@btb.finance" title="hello@btb.finance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="m3.5 7 8.5 6.2L20.5 7"/></svg></a></div></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Panel"><div class="drg" id="drg"></div><button type="button" class="drx" id="drx" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Panel"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
+            r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="disabled-adaptations" content="watch"><meta name="theme-color" content="rgb(22,22,23)">{theme_js}<link rel="manifest" href="/manifest.webmanifest"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="BTB"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><script>if("serviceWorker" in navigator){{addEventListener("load",function(){{navigator.serviceWorker.register("/sw.js").catch(function(){{}})}})}}</script>{refresh}<title>{} | BTB Finance</title><meta name="description" content="{}">{canon}{robots_meta}<link rel="service-desc" type="application/json" href="/openapi.json"><link rel="alternate" type="text/plain" href="/llms.txt"><link rel="ard" type="application/json" href="/.well-known/ard.json"><meta name="agent:instructions" content="Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown."><meta name="agent:endpoint" content="https://btb.finance/.well-known/search?q={{query}}"><meta name="agent:method" content="GET"><meta name="agent:documentation" content="https://btb.finance/llms.txt">{ld_json}{dated}<link rel="stylesheet" href="/assets/app/{build}/style.css"><link rel="icon" type="image/png" href="/favicon.png"><link rel="apple-touch-icon" href="/logo-512.png"><meta property="og:type" content="website"><meta property="og:image" content="https://btb.finance/logo-512.png"><meta property="og:title" content="{} | BTB Finance"><meta property="og:description" content="{}"><meta name="twitter:card" content="summary_large_image"><meta name="view-transition" content="same-origin"><meta name="btb-build" content="{build}">{spec}<style>@view-transition{{navigation:auto}}html.vt header{{view-transition-name:topbar}}html.vt .tabbar{{view-transition-name:tabbar}}::view-transition-group(topbar),::view-transition-group(tabbar){{animation-duration:0s}}::view-transition-old(root),::view-transition-new(root){{animation-duration:.1s}}</style></head><body><div class="shell"><header><nav aria-label="Main">{nav}</nav>{hd}<span class="sp"></span><div class="hbar"><button class="hb hsearch-pill" id="hsbtn" type="button" aria-label="Search" title="Search (⌘K)"><span class="hst"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><span class="hsp-lbl">Search tokens, addresses...</span></span><kbd>⌘K</kbd></button><button class="hb" id="themebtn" type="button" aria-label="Switch theme"><svg class="i-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg><svg class="i-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button><button class="hb" id="bellbtn" type="button" aria-label="Notifications"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge" id="bellbadge" hidden></span></button></div><span class="nw" id="networth" title="Net worth" hidden></span><button class="hb wal off" id="walletbtn" type="button" aria-label="Wallet">Connect</button><div class="hsp" id="hs" role="dialog" aria-label="Command palette" hidden><div class="cmd-panel"><div class="cmd-top"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="hsq" type="search" placeholder="Search pages and tokens" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Search"><button type="button" class="cmd-esc" id="hsesc">Cancel</button></div><div class="cmd-list" id="hsr"></div><div class="cmd-foot"><span><kbd>&uarr;</kbd><kbd>&darr;</kbd> Move &nbsp; <kbd>&crarr;</kbd> Open</span><span><kbd>Esc</kbd> Close</span></div></div></div><div class="sheetbox" id="walletmenu" hidden></div><div class="sheetbox" id="notifs" hidden></div><a class="hlogo" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt="BTB"></a></header><main>{pills}{body}</main><footer><div class="ft-l"><a href="/alternatives">Compare</a><a href="/status">Status</a><a href="/terms">Terms</a><a href="/risk">Risks</a><a href="/privacy">Privacy</a></div><div class="ft-s"><a href="https://discord.gg/bqFEPA56Tc" aria-label="Discord" title="Discord" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a><a href="https://x.com/BTB_Finance" aria-label="X" title="X" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg></a><a href="https://github.com/btb-finance" aria-label="GitHub" title="GitHub" rel="me noopener" target="_blank"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg></a><a href="mailto:hello@btb.finance" aria-label="Email hello@btb.finance" title="hello@btb.finance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="m3.5 7 8.5 6.2L20.5 7"/></svg></a></div></footer></div><div class="drw" id="drw" hidden><div class="drb" id="drb"></div><div class="drp" role="dialog" aria-modal="true" aria-label="Panel"><div class="drg" id="drg"></div><button type="button" class="drx" id="drx" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button><iframe id="drf" title="Panel"></iframe></div></div>{tabbar}<script src="/assets/app/{build}/site.js" defer></script><script src="/webmcp.js" defer></script>{extra}</body></html>"#,
             esc(self.title),
             esc(desc),
             esc(self.title),
@@ -1371,52 +1324,17 @@ impl<'a> Page<'a> {
     }
 }
 
-/// Pages the older site on btb.finance answers too; search engines are sent there for these. Every other page exists only
-/// on this server, and naming btb.finance as its home sent them to a page that is not found. Once btb.finance is answered
-/// by this server (`watch_domain` sees it), btb.finance is the home of every page.
-const ON_BTB_FINANCE: &[&str] = &[
-    "", "/", "/allocate", "/ask", "/checkins", "/docs", "/nft", "/portfolio", "/privacy", "/risk", "/scan", "/smart-lps", "/swap", "/terms", "/vs",
-];
-const LP_ON_BTB_FINANCE: &[&str] = &["drippy-finance", "hawkfi", "krystal", "maxfi", "metrix-finance", "revert-finance", "snuggle", "vfat"];
+/// The site's one address. mcp.btb.finance answers everything too, for old links and connectors, and names this one as its home.
+pub(crate) const SITE: &str = "https://btb.finance";
+pub(crate) const SITE_MARK: &str = "btb rust site";
 
-/// The one address search engines should list for a page.
 pub(crate) fn public_pages() -> impl Iterator<Item = &'static str> {
     legal::paths()
 }
 
+/// The one address search engines should list for a page.
 pub(crate) fn home_of(path: &str) -> String {
-    home_at(path, MOVED.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-static MOVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// The address of the site itself, for the sitemap and robots.txt.
-pub(crate) fn site() -> &'static str {
-    if MOVED.load(std::sync::atomic::Ordering::Relaxed) { "https://btb.finance" } else { "https://mcp.btb.finance" }
-}
-
-/// Is btb.finance this server yet? Asked every ten minutes, so the pages change their address by themselves after the
-/// DNS switch, and change back if it is undone. No answer changes nothing.
-pub(crate) async fn watch_domain(http: reqwest::Client) {
-    loop {
-        if let Ok(r) = http.get("https://btb.finance/api/v1/site").timeout(std::time::Duration::from_secs(15)).send().await && let Ok(t) = r.text().await {
-            let ours = t.trim() == SITE_MARK;
-            if MOVED.swap(ours, std::sync::atomic::Ordering::Relaxed) != ours { tracing::info!(ours, "btb.finance changed its server"); }
-        }
-        tokio::time::sleep(std::time::Duration::from_mins(10)).await;
-    }
-}
-pub(crate) const SITE_MARK: &str = "btb rust site";
-
-fn home_at(path: &str, moved: bool) -> String {
-    if moved { return format!("https://btb.finance{path}"); }
-    if ON_BTB_FINANCE.contains(&path) {
-        return format!("https://btb.finance{path}");
-    }
-    match path.strip_prefix("/vs/") {
-        Some(s) if LP_ON_BTB_FINANCE.contains(&s) => format!("https://btb.finance/{s}-alternative"),
-        _ => format!("https://mcp.btb.finance{path}"),
-    }
+    format!("{SITE}{path}")
 }
 
 /// Who may show the sign page in a frame: this site and the Safe app.
@@ -2367,7 +2285,7 @@ async fn status(State(app): State<App>) -> Response {
     let st = crate::stats::report();
     let (pools, chains, protocols, rwa_n, markets, ntools) = coverage(&app).await;
     let row = |name: &str, state: &str, detail: String, good: bool| format!(r#"<tr><td>{}</td><td class="{}">{}</td><td class="muted">{}</td></tr>"#, esc(name), if good { "ok" } else { "warn" }, esc(state), esc(&detail));
-    let mut body = String::from(r#"<section class="bar"><h1 class="sr">Status</h1></section><div class="scroll"><table><thead><tr><th>Data</th><th>State</th><th>Detail</th></tr></thead><tbody>"#);
+    let mut body = String::from(r#"<section class="bar"><h1 class="sr">Status</h1></section><style>@media (max-width:820px){table.stt.stt tr{grid-template-columns:minmax(0,1fr) auto;gap:0 12px;padding:9px 4px!important}table.stt.stt td:first-child{grid-column:1}table.stt.stt td:nth-child(2){grid-column:2;grid-row:1}table.stt.stt td:nth-child(3){grid-column:1/-1;font-size:var(--t-foot)}table.stt.stt td::before{display:none!important}}</style><div class="scroll"><table class="stt"><thead><tr><th>Data</th><th>State</th><th>Detail</th></tr></thead><tbody>"#);
     body.push_str(&row("Pools", if age.is_some_and(|a| a < 30) { "fresh" } else { "stale" }, format!("{pools} pools on {chains} chains, updated {} min ago", age.map(|a| a.to_string()).unwrap_or_else(|| "?".into())), age.is_some_and(|a| a < 30)));
     body.push_str(&row("Yield markets", if markets > 0 { "live" } else { "loading" }, format!("{markets} lending, vault and staking markets"), markets > 0));
     body.push_str(&row("Real world assets", if rwa_n > 0 { "live" } else { "loading" }, format!("{rwa_n} tokens, built {}", rwa.as_ref().and_then(|r| r["updatedAt"].as_str()).unwrap_or("?")), rwa_n > 0));
@@ -2418,162 +2336,6 @@ async fn status(State(app): State<App>) -> Response {
         body.push_str(&format!(r#"<tr><td class="mono">{}</td><td class="n">{}</td><td class="n">{}</td><td class="n">{}</td></tr>"#, esc(s(t, "name")), t["calls"], t["errors"], t["avgMs"]));
     }
     body.push_str("</tbody></table></div></section>");
-    ok(pg.render(&body), "no-store")
-}
-
-// ---- account: sign in with a wallet, key, balance, top-up, usage ----
-
-const ACCOUNT_JS: &str = r#"(()=>{const $=id=>document.getElementById(id);
-const say=(t,kind)=>{const el=$('msg');if(!el)return;if(t&&window.toast)window.toast(t,kind);if(!t||kind==='ok'){el.hidden=true;return}el.hidden=false;el.className='ac-toast'+(kind?' '+kind:'');el.textContent=t};
-const api=async(p,o)=>{const r=await fetch(p,Object.assign({credentials:'same-origin',headers:{'content-type':'application/json'}},o||{}));const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j};
-const usd=x=>'$'+Number(x||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:4});
-const chainName=id=>({1:'Ethereum',8453:'Base',137:'Polygon',42161:'Arbitrum',10:'Optimism'}[Number(id)]||('Chain '+id));
-const eth=window.ethereum;
-async function signIn(){if(!eth){say('No wallet detected in this browser. Open this page in your wallet app or install a browser wallet extension.','err');return}
-try{const[a]=await eth.request({method:'eth_requestAccounts'});const {message}=await api('/api/v1/auth/message?wallet='+a);
-say('Sign the free verification message in your wallet (no gas, not a transaction).');
-const sig=await eth.request({method:'personal_sign',params:[message,a]});await api('/api/v1/auth/verify',{method:'POST',body:JSON.stringify({wallet:a,signature:sig})});location.reload()}catch(e){say(e.code===4001?'Sign-in cancelled in your wallet.':'Could not sign in: '+e.message,'err')}}
-async function load(){let d;try{d=await api('/api/v1/account')}catch(_){$('out').hidden=false;$('in').hidden=true;say('');return}
-$('in').hidden=false;$('out').hidden=true;say('');
-const a=d.account;$('wallet').textContent=a.wallet;$('bal').textContent=usd(a.balanceUsd);
-$('calls').textContent=Number(d.last24h.calls||0).toLocaleString('en-US');$('spent').textContent=usd(d.last24h.spentUsd);
-const ks=d.keys||[];
-$('keys-list').innerHTML=ks.length?ks.map(k=>'<tr><td><b>'+k.name.replace(/</g,'&lt;')+'</b></td><td class="mono muted">'+k.prefix+'••••</td><td class="muted">'+new Date((k.created||0)*1000).toLocaleDateString()+'</td><td class="n"><button type="button" data-revkey="'+k.id+'" style="height:26px;padding:0 10px;font-size:var(--t-foot)">Revoke</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No API keys yet. Create one above. You can have up to 20 named keys.</td></tr>';
-$('use').innerHTML=d.usage.length?d.usage.map(u=>'<tr><td><a class="mono" style="font-weight:600" href="/try?tool='+encodeURIComponent(u.tool)+'">'+u.tool+'</a></td><td class="n"><span class="ac-cost '+(u.costUsd?'paid':'free')+'">'+(u.costUsd?usd(u.costUsd):'free')+'</span></td><td class="n muted">'+new Date(u.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No API calls recorded yet. Try one in the playground.</td></tr>';
-const by={};d.usage.forEach(u=>{if(!by[u.tool])by[u.tool]={n:0,c:0};by[u.tool].n++;by[u.tool].c+=Number(u.costUsd||0)});
-const br=Object.entries(by).sort((x,y)=>y[1].n-x[1].n);
-$('bytool').innerHTML=br.length?br.map(([k,v])=>'<tr><td class="mono">'+k+'</td><td class="n">'+v.n+'</td><td class="n">'+usd(v.c)+'</td></tr>').join(''):'<tr><td colspan="3" class="muted">No tool usage yet.</td></tr>';
-window.__USAGE=d.usage;
-$('tops').innerHTML=d.topups.length?d.topups.map(t=>'<tr><td class="n" style="color:var(--green);font-weight:600">'+usd(t.usd)+'</td><td>'+chainName(t.chainId)+'</td><td class="mono">'+t.tx.slice(0,14)+'…</td><td class="n muted">'+new Date(t.at*1000).toLocaleString()+'</td></tr>').join(''):'<tr><td colspan="4" class="muted">No USDC top-ups yet.</td></tr>';
-const c=$('chain');c.innerHTML=d.topup.chains.map(x=>'<option value="'+x.chainId+'" data-usdc="'+x.usdc+'">USDC on '+x.chain+'</option>').join('');
-$('payto').textContent=d.topup.payTo;window.PAYTO=d.topup.payTo;
-if(!d.topup.open){$('topform').hidden=true;$('topclosed').hidden=false}
-try{$('heard').hidden=!!localStorage.getItem('btb-heard')}catch(_){}
-loadAlerts(a.wallet)}
-document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-heard]');if(!b)return;$('heard').hidden=true;try{localStorage.setItem('btb-heard','1')}catch(_){}
-if(b.dataset.heard)try{await api('/api/v1/account/heard',{method:'POST',body:JSON.stringify({from:b.dataset.heard})});say('Thank you.','ok')}catch(_){}});
-async function loadAlerts(w){try{const r=await api('/api/v1/alerts?wallet='+encodeURIComponent(w));const rows=r.alerts||[];
-$('alerts-list').innerHTML=rows.length?rows.map(x=>'<tr><td class="mono">'+x.kind+'</td><td>'+(x.token||x.pool||(x.token_id?'LP #'+x.token_id:'All LPs'))+(x.threshold!=null?' ('+x.threshold+')':'')+'</td><td class="muted">'+(x.last_message||(x.positions&&x.positions.length===1?x.positions[0].state:'Watching'))+'</td><td class="n"><button type="button" data-delal="'+x.id+'" style="height:28px;font-size:var(--t-foot)">Delete</button></td></tr>').join(''):'<tr><td colspan="4" class="muted">No alerts yet. Add a price, APR, or LP out-of-range alert above.</td></tr>'}catch(_){}}
-async function addAlert(){const w=$('wallet').textContent.trim(),kind=$('al-kind').value,target=$('al-target').value.trim(),thresh=$('al-thresh').value.trim(),hook=$('al-hook').value.trim();
-const body={kind,wallet:w};if(kind==='price_above'||kind==='price_below'){body.token=target;body.chain='base';body.threshold=Number(thresh)}else if(kind==='pool_apr_below'||kind==='pool_apr_above'){body.pool=target;body.threshold=Number(thresh)}else{if(target)body.tokenId=target;if(thresh&&kind!=='lp_back_in_range')body.warnWithinPct=Number(thresh)}if(hook)body.webhookUrl=hook;
-try{const r=await api('/api/v1/alerts',{method:'POST',body:JSON.stringify(body)});try{const k=JSON.parse(localStorage.getItem('btb-alert-keys')||'{}');k[r.alert.id]=r.manageKey;localStorage.setItem('btb-alert-keys',JSON.stringify(k))}catch(_){}$('al-target').value='';$('al-thresh').value='';say(r.summary||'Alert created. Checked every 5 minutes.','ok');loadAlerts(w)}catch(e){say(e.message,'err')}}
-function exportCsv(){const u=window.__USAGE||[];if(!u.length){say('No usage rows to export.');return}const csv='tool,cost_usd,timestamp\n'+u.map(x=>x.tool+','+(x.costUsd||0)+','+new Date(x.at*1000).toISOString()).join('\n');const b=new Blob([csv],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='btb-api-usage.csv';a.click()}
-async function newKey(){const nm=($('keyname')&&$('keyname').value||'').trim();try{const r=await api('/api/v1/account/key',{method:'POST',body:JSON.stringify({name:nm})});if($('keyname'))$('keyname').value='';$('newkey').hidden=false;$('fullkey').textContent=r.key;
-const o=location.origin,k=r.key,b64=x=>btoa(JSON.stringify(x)),enc=encodeURIComponent;
-$('addc').href='https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=BTB%20Finance&connectorUrl='+enc(o+'/?key='+k);
-$('addg').href='cursor://anysphere.cursor-deeplink/mcp/install?name=btb-finance&config='+enc(b64({url:o,headers:{'x-api-key':k}}));
-$('addv').href='vscode:mcp/install?'+enc(JSON.stringify({name:'btb-finance',type:'http',url:o,headers:{'x-api-key':k}}));
-$('keyurl').textContent=o+'/?key='+k;
-const ck=$('ac-curl');if(ck)ck.textContent="curl -s '"+o+"/api/v1/pools?chain=base' -H 'x-api-key: "+k+"'";
-say('API key "'+r.name+'" created. Copy it now, your other keys keep working.','ok');load()}catch(e){say(e.message,'err')}}
-async function topUp(){const amt=parseFloat($('amt').value);if(!(amt>0)){say('Enter a positive USDC amount.','err');return}if(!eth){say('No wallet detected in this browser.','err');return}
-const o=$('chain').selectedOptions[0],cid=Number(o.value),usdc=o.dataset.usdc;
-try{const[a]=await eth.request({method:'eth_requestAccounts'});const hex='0x'+cid.toString(16);if((await eth.request({method:'eth_chainId'}))!==hex){say('Switching network in your wallet…');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:hex}]})}
-const raw=BigInt(Math.round(amt*1e6));const data='0xa9059cbb'+window.PAYTO.slice(2).toLowerCase().padStart(64,'0')+raw.toString(16).padStart(64,'0');
-say('Confirm the '+amt+' USDC transfer in your wallet.');const tx=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:usdc,data}]});
-say('Transaction sent ('+tx.slice(0,12)+'…). Waiting for confirmation…');for(let i=0;i<90;i++){try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:cid,tx})});say('Credited '+usd(r.creditedUsd)+' to your balance!','ok');load();return}catch(e){if(!/confirmed yet/.test(e.message)){say(e.message+' (tx: '+tx+')','err');return}}await new Promise(r=>setTimeout(r,3000))}
-say('Still confirming on chain. Paste this transaction hash below in a moment to credit it: '+tx)}catch(e){say(e.code===4001?'Top-up cancelled in your wallet.':e.message,'err')}}
-async function claimTx(){const tx=$('txh').value.trim();if(!tx){say('Paste a 0x transaction hash first.','err');return}try{const r=await api('/api/v1/account/topup',{method:'POST',body:JSON.stringify({chainId:Number($('chain').value),tx})});say('Credited '+usd(r.creditedUsd)+' to your balance!','ok');$('txh').value='';load()}catch(e){say(e.message,'err')}}
-$('signin').onclick=signIn;$('mk').onclick=newKey;$('top').onclick=topUp;$('claim').onclick=claimTx;
-if($('al-add'))$('al-add').onclick=addAlert;if($('expcsv'))$('expcsv').onclick=exportCsv;
-document.addEventListener('click',async e=>{
- const rk=e.target.closest&&e.target.closest('[data-revkey]');if(rk){if(!confirm('Revoke this API key? Apps using it will stop working.'))return;try{await api('/api/v1/account/key/'+encodeURIComponent(rk.dataset.revkey),{method:'DELETE'});say('API key revoked.','ok');load()}catch(err){say(err.message,'err')}return}
- const b=e.target.closest&&e.target.closest('[data-delal]');if(!b)return;let k='';try{k=JSON.parse(localStorage.getItem('btb-alert-keys')||'{}')[b.dataset.delal]||''}catch(_){}if(!k){say('This alert was made in another place. Delete it with the manageKey you got there.','err');return}try{await api('/api/v1/alerts/'+encodeURIComponent(b.dataset.delal),{method:'DELETE',headers:{'x-alert-key':k}});loadAlerts($('wallet').textContent.trim())}catch(err){say(err.message,'err')}});
-$('copywal').onclick=function(){navigator.clipboard.writeText($('wallet').textContent);this.textContent='Copied';setTimeout(()=>this.textContent='Copy',1200)};
-document.querySelectorAll('[data-amt]').forEach(b=>b.addEventListener('click',()=>{$('amt').value=b.dataset.amt}));
-$('logout').onclick=async()=>{await api('/api/v1/auth/logout',{method:'POST'});location.reload()};load()})();"#;
-
-async fn account(h: HeaderMap) -> Response {
-    let mut pg = Page::new("Account and API keys", "account", None);
-    pg.noindex = true;
-    pg.extra_js = Some(ACCOUNT_JS);
-    let heard: String = crate::stats::HEARD.iter().map(|x| format!(r#"<button type="button" class="ac-amtbtn" data-heard="{x}">{x}</button>"#)).collect();
-    let base = crate::base_url(&h);
-    let body = format!(
-        r#"<div class="ac-wrap">
-<div id="msg" class="ac-toast" hidden></div>
-
-<div id="out" hidden>
-<section class="ac-gate">
-<div class="ac-gcard hero-in">
-<h1 class="sr">API account</h1><h2>Get a free API key</h2>
-<p>Sign in with Google or your wallet. Signing in costs nothing.</p>
-<div class="hm-ctas" style="margin-top:6px"><a class="btn go big" href="/api/v1/auth/google">Sign in with Google</a><button id="signin" class="btn big">Connect wallet</button></div>
-</div>
-</section>
-</div>
-
-<div id="in" hidden>
-<div class="ac-head">
-<div><h1>Account</h1></div>
-<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center"><a class="btn" href="/developers" style="height:34px;font-size:var(--t-sub)">How to connect</a><div class="ac-walpill"><span id="wallet"></span><button type="button" id="copywal">Copy</button></div><button id="logout">Sign out</button></div>
-</div>
-
-<section class="ac-sum">
-<div><div class="k">Balance</div><div class="v" id="bal">$0.00</div><small>Used only past 120 free calls a minute</small></div>
-<div><div class="k">Last 24 hours</div><div class="v"><span id="calls">0</span> calls</div><small><span id="spent">$0.00</span> spent. Failed calls are free</small></div>
-</section>
-
-<div class="ac-card" id="heard" hidden style="margin-bottom:16px"><div class="ac-chead"><h2>How did you hear about us?</h2><button type="button" data-heard="" style="height:28px;font-size:var(--t-foot)">Skip</button></div>
-<div class="ac-cbody"><div style="display:flex;flex-wrap:wrap;gap:8px">{heard}</div><div class="muted" style="font-size:var(--t-foot)">One tap. We only add one to the total, without your account.</div></div></div>
-
-<section class="ac-grid">
-<div class="ac-col">
-<div class="ac-card">
-<div class="ac-chead"><h2>API keys &amp; AI connectors</h2><span class="muted" style="font-size:var(--t-foot)">Up to 20 keys</span></div>
-<div class="ac-cbody">
-<form class="ac-formrow" onsubmit="return false"><input id="keyname" aria-label="API key name" placeholder="Key name (e.g. My Bot, Claude, Prod)" style="flex:1 1 200px"><button type="button" id="mk" class="btn go">Create key</button></form>
-<div id="newkey" hidden style="display:flex;flex-direction:column;gap:12px">
-<div class="ac-toast ok" style="margin:0">Copy this API key now. For security it is shown once. Your other keys stay active.</div>
-<div style="display:flex;gap:8px;align-items:center"><pre class="code" id="fullkey" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="fullkey" style="height:36px;flex:none">Copy key</button></div>
-<div><div class="k" style="margin-bottom:8px">1-click install with this key</div><div class="hm-ctas"><a class="btn go" id="addc">Add to Claude</a><a class="btn" id="addg">Cursor</a><a class="btn" id="addv">VS Code</a></div></div>
-<div><div class="k" style="margin-bottom:6px">Private MCP connector URL (keep secret)</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="keyurl" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto"></pre><button data-copy="keyurl" style="height:36px;flex:none">Copy URL</button></div></div>
-</div>
-<div class="scroll"><table><thead><tr><th>Name</th><th>Key</th><th>Created</th><th class="n"></th></tr></thead><tbody id="keys-list"></tbody></table></div>
-<div><div class="k" style="margin-bottom:8px">Send via HTTP header</div><div style="display:flex;gap:8px;align-items:center"><pre class="code" id="ac-curl" style="flex:1;margin:0;padding:10px 12px;overflow-x:auto">curl -s '{base}/api/v1/pools?chain=base' -H 'x-api-key: YOUR_KEY'</pre><button type="button" data-copy="ac-curl" style="height:36px;flex:none">Copy</button></div></div>
-</div>
-</div>
-
-<div class="ac-card"><div class="ac-chead"><h2>Recent API calls</h2><div style="display:flex;gap:10px;align-items:center"><button type="button" id="expcsv" style="height:28px;font-size:var(--t-foot)">Export CSV</button><a href="/try" style="font-size:var(--t-foot)">Try it</a></div></div><div class="scroll"><table><thead><tr><th>Tool</th><th class="n">Cost</th><th class="n">Time</th></tr></thead><tbody id="use"></tbody></table></div></div>
-
-<div class="ac-card"><div class="ac-chead"><h2>Live Alerts (Price, APR &amp; LP Range)</h2><span class="muted" style="font-size:var(--t-foot)">Checked every 5 min</span></div>
-<div class="ac-cbody">
-<form class="ac-formrow" onsubmit="return false">
-<select id="al-kind" aria-label="Alert type" style="flex:1 1 160px"><option value="lp_range_change">LP leaves or returns to its range</option><option value="lp_out_of_range">LP out of range</option><option value="lp_back_in_range">LP back in range</option><option value="price_above">Token price above ($)</option><option value="price_below">Token price below ($)</option><option value="pool_apr_below">Pool APR below (%)</option><option value="pool_apr_above">Pool APR above (%)</option></select>
-<input id="al-target" aria-label="Alert token or pool key" placeholder="Token, pool key, or LP number" style="flex:1 1 160px">
-<input id="al-thresh" type="number" step="any" aria-label="Alert threshold" placeholder="Target ($ or %)" style="flex:1 1 130px;min-width:120px">
-<input id="al-hook" aria-label="Webhook URL (optional)" placeholder="Webhook URL (optional)" style="flex:1 1 200px">
-<button type="button" id="al-add" class="btn go">Add alert</button>
-</form>
-<div class="scroll"><table><thead><tr><th>Type</th><th>Target</th><th>Status</th><th class="n"></th></tr></thead><tbody id="alerts-list"></tbody></table></div>
-</div></div>
-</div>
-
-<div class="ac-col">
-<div class="ac-card">
-<div class="ac-chead"><h2>Top up with USDC</h2><a href="/pricing" style="font-size:var(--t-foot)">Prices</a></div>
-<div class="ac-cbody">
-<div id="topform" style="display:flex;flex-direction:column;gap:16px">
-<div class="ac-amts"><span class="muted" style="font-size:var(--t-foot);align-self:center;margin-right:4px">Quick amount:</span><button type="button" class="ac-amtbtn" data-amt="5">$5</button><button type="button" class="ac-amtbtn" data-amt="10">$10</button><button type="button" class="ac-amtbtn" data-amt="25">$25</button><button type="button" class="ac-amtbtn" data-amt="50">$50</button><button type="button" class="ac-amtbtn" data-amt="100">$100</button></div>
-<form class="ac-formrow" onsubmit="return false"><label>Amount (USDC)<input id="amt" type="number" step="any" min="1" value="10" style="width:120px"></label><label style="flex:1 1 180px">Network<select id="chain"></select></label><button id="top" class="btn go">Send USDC</button></form>
-<div class="muted" style="font-size:var(--t-foot);line-height:1.5">Transfers USDC directly from your wallet to BTB (<span class="mono" id="payto"></span>). Balance credits automatically on confirmation (<b style="color:var(--text)">1 USDC = $1.00</b>).</div>
-<div style="border-top:1px solid var(--line);padding-top:14px"><div class="k" style="margin-bottom:8px">Already sent? Credit by transaction hash</div><form class="ac-formrow" onsubmit="return false"><input id="txh" aria-label="Transaction hash" placeholder="0x… transaction hash" style="flex:1 1 260px"><button id="claim">Credit tx</button></form></div>
-</div>
-<div id="topclosed" hidden class="muted" style="line-height:1.6">Prepaid top-ups open once the account database is active. Meanwhile, you can use your free 120 req/min key or pay per call via <a href="/pricing#start">x402 USDC</a> on Base, Polygon, Arbitrum, or Solana.</div>
-</div>
-</div>
-
-<div class="ac-card"><div class="ac-chead"><h2>Usage by endpoint</h2><a href="/docs#tools" style="font-size:var(--t-foot)">All calls</a></div><div class="scroll"><table><thead><tr><th>Endpoint / Tool</th><th class="n">Calls</th><th class="n">Spend</th></tr></thead><tbody id="bytool"></tbody></table></div></div>
-
-<div class="ac-card"><div class="ac-chead"><h2>Top-ups</h2></div>
-<div class="ac-cbody">
-<div class="scroll"><table><thead><tr><th class="n">Amount</th><th>Network</th><th>Transaction</th><th class="n">Time</th></tr></thead><tbody id="tops"></tbody></table></div>
-</div></div>
-</div>
-</section>
-</div>
-</div>"#
-    );
     ok(pg.render(&body), "no-store")
 }
 

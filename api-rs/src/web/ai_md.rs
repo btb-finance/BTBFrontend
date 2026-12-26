@@ -389,13 +389,12 @@ pub fn spawn_indexnow_ping(http: reqwest::Client) {
 }
 
 /// `GET /report`: live original-data DeFi liquidity, wash-trading & yield benchmark page (cached 5 min).
-pub async fn report_page(State(app): State<App>, h: HeaderMap) -> Response {
+pub async fn report_page(State(app): State<App>) -> Response {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, String)>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(None));
     if let Some(html) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 300).map(|(_, s)| s.clone())) {
         return ok(html, "public, max-age=300");
     }
-    let base = crate::base_url(&h);
     let ((pools_n, chains_n, protocols_n, rwa_n, markets_n, ntools), chains_res, top_res, rwa_res, usdc_res) = futures::join!(
         coverage(&app),
         api_uncounted(&app, "chain_summary", Map::new()),
@@ -444,21 +443,20 @@ pub async fn report_page(State(app): State<App>, h: HeaderMap) -> Response {
         ));
     }
 
-    let canon = format!("{base}/report");
     let mut pg = Page::new("Live DeFi Liquidity & Yield Benchmark Report", "report", None);
     pg.desc = Some("Auto-updating on-chain DeFi benchmark: real LP APR by chain, wash-trading pools filtered today, top Base RWA pools, and live USDC lending & Morpho vault yields.");
-    pg.canonical = Some(&canon);
+    pg.canonical = Some("/report");
     let ld = json!({
         "@context": "https://schema.org",
         "@type": "Dataset",
         "name": "BTB Finance Live DeFi Liquidity & Yield Benchmark",
         "description": "Live wash-filtered DEX liquidity pool APRs, 24h LP fees, Base RWA pools, and USDC lending/vault yields across 15+ chains.",
-        "url": format!("{base}/report"),
+        "url": format!("{}/report", super::SITE),
         "license": "https://creativecommons.org/licenses/by/4.0/",
         "creator": { "@type": "Organization", "name": "BTB Finance", "url": "https://btb.finance" },
         "distribution": [
-            { "@type": "DataDownload", "encodingFormat": "application/json", "contentUrl": format!("{base}/api/v1/pools?sortBy=fees") },
-            { "@type": "DataDownload", "encodingFormat": "text/markdown", "contentUrl": format!("{base}/report?format=md") }
+            { "@type": "DataDownload", "encodingFormat": "application/json", "contentUrl": format!("{}/api/v1/pools?sortBy=fees", super::SITE) },
+            { "@type": "DataDownload", "encodingFormat": "text/markdown", "contentUrl": format!("{}/report?format=md", super::SITE) }
         ]
     });
 

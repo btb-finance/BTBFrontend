@@ -8,13 +8,13 @@
 use super::*;
 
 pub(super) const STYLE: &str = r#"<style>
-.seo{max-width:960px;margin:0 auto;padding:16px 0 56px}
+.seo{max-width:960px;margin:0 auto;padding:4px 0 24px}
 .seo h1{font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight);margin:0 0 10px;line-height:1.2}
 .seo .lede{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 22px;max-width:740px}
 .seo .acts{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:28px}
-.seo h2{font-size:var(--t-title3);font-weight:600;margin:30px 0 10px;letter-spacing:var(--tight)}
+.seo h2{font-size:var(--t-title3);font-weight:600;margin:20px 0 8px;letter-spacing:var(--tight)}
 .seo p{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 14px}
-.seo .tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:14px 0 24px}
+.seo .tbl{overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin:10px 0 16px}
 .seo table{width:100%;border-collapse:collapse;font-size:var(--t-sub)}
 .seo th,.seo td{padding:11px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 .seo th{font-size:var(--t-foot);text-transform:none;letter-spacing:0;color:var(--mute);background:var(--card2)}
@@ -22,7 +22,7 @@ pub(super) const STYLE: &str = r#"<style>
 .seo .tbl :is(th,td){white-space:normal;overflow-wrap:break-word}@media (min-width:821px){.seo .tbl :is(th,td):first-child{min-width:8.5em}}
 .seo td.hi,.seo th.hi{background:color-mix(in srgb,var(--blue) 7%,transparent);font-weight:600;color:var(--text)}
 .seo pre{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);padding:14px 16px;font-family:var(--mono);font-size:var(--t-foot);color:var(--text);overflow:auto;margin:10px 0 20px;line-height:1.55}
-.seo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0 24px}
+.seo .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:10px 0 16px}
 .seo .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-in);padding:14px 16px}
 .seo .card b{display:block;font-size:var(--t-head);margin-bottom:4px;color:var(--text)}
 .seo .card span{font-size:var(--t-sub);color:var(--soft);line-height:1.45}
@@ -212,7 +212,7 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
             { "@type": "Question", "name": format!("How much does {} cost?", c.name),
               "acceptedAnswer": { "@type": "Answer", "text": format!("{} lists {} (checked {}).", c.name, c.paid_summary, c.checked_on) } },
             { "@type": "Question", "name": "Does BTB Finance also offer an API and MCP server?",
-              "acceptedAnswer": { "@type": "Answer", "text": "Yes. All BTB Finance tools (pools, range simulation, wallet portfolios, swaps, LI.FI bridging, alerts) are available over REST (/api/v1/*) and MCP (https://mcp.btb.finance/) with a permanent free tier." } }
+              "acceptedAnswer": { "@type": "Answer", "text": "Yes. All BTB Finance tools (pools, range simulation, wallet portfolios, swaps, LI.FI bridging, alerts) are available over REST (/api/v1/*) and MCP (https://btb.finance/) with a permanent free tier." } }
         ]
     });
     let body = format!(
@@ -336,13 +336,13 @@ pub async fn vs_coingecko_page() -> Response {
 
 <h2>Try it right now (no key required)</h2>
 <pre># Liquidity-ranked popular tokens + compressed 2 KB logos
-curl -s "https://mcp.btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq
+curl -s "https://btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq
 
 # Top onchain pools (wash volume filtered)
-curl -s "https://mcp.btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
+curl -s "https://btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
 
 # Tokenized RWA directory
-curl -s "https://mcp.btb.finance/api/v1/rwa?chain=base" | jq</pre>
+curl -s "https://btb.finance/api/v1/rwa?chain=base" | jq</pre>
 
 <p class="muted" style="font-size:var(--t-foot)">CoinGecko pricing checked against coingecko.com/en/api/pricing. CoinGecko is a trademark of its owner and is not affiliated with BTB Finance.</p>
 {}
@@ -399,7 +399,7 @@ pub async fn vs_defillama_yields_page(State(app): State<App>) -> Response {
 <h2>Keep your code, change the source</h2>
 <p>This returns rows in the shape you already use, for one token.</p>
 <pre id="llama-shape">async function pools(token, chain) {{
-  const url = new URL("https://mcp.btb.finance/api/v1/yield/compare");
+  const url = new URL("https://btb.finance/api/v1/yield/compare");
   url.search = new URLSearchParams({{ token, chain, kinds: "lend,vault,savings,stake", limit: 50 }});
   const res = await fetch(url);
   if (!res.ok) throw new Error("BTB answered " + res.status);
@@ -456,10 +456,10 @@ pub async fn vs_yield_migration_page() -> Response {
 
 <h2>Example API Calls</h2>
 <pre># Compare best live USDC yields across Aave, Morpho, Compound, Fluid &amp; Pendle
-curl -s "https://mcp.btb.finance/api/v1/yield?token=USDC" | jq
+curl -s "https://btb.finance/api/v1/yield?token=USDC" | jq
 
 # Optimal veAERO gauge vote split for maximum weekly APR
-curl -s "https://mcp.btb.finance/api/v1/aero/allocate?votingPower=10000" | jq</pre>
+curl -s "https://btb.finance/api/v1/aero/allocate?votingPower=10000" | jq</pre>
 
 {}
 </div>"#,
@@ -474,7 +474,7 @@ pub async fn alternatives_page() -> Response {
     pg.desc = Some("Compare BTB Finance API vs DeBank Cloud API, Moralis, Zerion, and Alchemy. Free 120 req/min API key with wallet portfolios, LP positions, liquidity pools, 2 KB token logos, LI.FI bridge, and MCP tools.");
     pg.canonical = Some("/alternatives");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free DeBank, Moralis &amp; Zerion API Alternative</h1>
 <p class="lede">BTB Finance is a free alternative to the DeBank, Moralis, Zerion and Alchemy APIs for wallet portfolios, LP positions, pools, token logos, swaps and bridging. A free key allows 120 requests a minute over REST and MCP, with no credit card. The paid providers charge $149 to $499 a month, or limit production use to trial credits.</p>
 <div class="acts"><a class="btn go" href="/developers/reference">Open the API reference</a><a class="btn" href="/account">Get Free API Key (120 req/min)</a><a class="btn" href="/try">Live Playground</a></div>
@@ -496,13 +496,13 @@ pub async fn alternatives_page() -> Response {
 
 <h2>Start in 10 seconds (no signup needed)</h2>
 <pre># Multi-chain wallet portfolio + LP positions + P&amp;L
-curl -s "https://mcp.btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/portfolio" | jq
+curl -s "https://btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/portfolio" | jq
 
 # Top liquidity pools on Base (wash volume filtered)
-curl -s "https://mcp.btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
+curl -s "https://btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
 
 # Liquidity-ranked popular tokens + compressed 2 KB logos
-curl -s "https://mcp.btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq</pre>
+curl -s "https://btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq</pre>
 
 {}
 </div>"#,
@@ -517,7 +517,7 @@ pub async fn wallet_portfolio_api_page() -> Response {
     pg.desc = Some("Free REST and MCP API for multi-chain wallet balances, concentrated LP positions (Uniswap V3/V4, Aerodrome, PancakeSwap), unclaimed fees, P&L, and loan health across 40+ EVM chains and Solana.");
     pg.canonical = Some("/use-cases/wallet-portfolio-api");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free Multi-Chain Wallet Portfolio &amp; LP Positions API</h1>
 <p class="lede">The BTB Finance wallet portfolio API is free. It reads any EVM or Solana wallet's token balances, concentrated liquidity positions, unclaimed fees, in-range status, projected monthly fee income, and Aave/Morpho loan health in one API call, without paying $149+/month for DeBank, Zerion, or Moralis.</p>
 <div class="acts"><a class="btn go" href="/developers/reference">Open the API reference</a><a class="btn" href="/account">Get Free 120 req/min Key</a></div>
@@ -531,13 +531,13 @@ pub async fn wallet_portfolio_api_page() -> Response {
 
 <h2>Example API Calls</h2>
 <pre># Full wallet portfolio (tokens + LP positions + net worth)
-curl -s "https://mcp.btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/portfolio" | jq
+curl -s "https://btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/portfolio" | jq
 
 # Wallet LP P&amp;L and projected monthly fees
-curl -s "https://mcp.btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/pnl" | jq
+curl -s "https://btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/pnl" | jq
 
 # Single token balance (EVM or Solana)
-curl -s "https://mcp.btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/balance?chain=base&amp;token=USDC" | jq</pre>
+curl -s "https://btb.finance/api/v1/wallets/0xA6a116A4d936cC8894cD9f346C47b78620034d22/balance?chain=base&amp;token=USDC" | jq</pre>
 
 {}
 </div>"#,
@@ -552,20 +552,20 @@ pub async fn liquidity_pool_api_page() -> Response {
     pg.desc = Some("Query real wash-filtered DeFi liquidity pools, TVL, 24h fees, ±5% concentrated range APR, impermanent loss simulation, and unsigned LP deposit transactions across 50+ chains.");
     pg.canonical = Some("/use-cases/liquidity-pool-api");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free DeFi Liquidity Pools, Fee APR &amp; Range Simulation API</h1>
 <p class="lede">The BTB Finance liquidity pool API is free and leaves out pools with fake volume. It covers Uniswap V3/V4, Aerodrome, PancakeSwap, SushiSwap, and Solana DEXes, with measured ±5% concentrated range APR, impermanent loss simulation, and 1-click cross-chain zap builders.</p>
 <div class="acts"><a class="btn go" href="/developers/reference">Open the API reference</a><a class="btn" href="/pools">Browse Live Pools</a></div>
 
 <h2>Example API Calls</h2>
 <pre># Top pools on Base sorted by real fee APR
-curl -s "https://mcp.btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
+curl -s "https://btb.finance/api/v1/pools?chain=base&amp;limit=10" | jq
 
 # Compare LP range widths (±2%, ±5%, ±20%, full range)
-curl -s "https://mcp.btb.finance/api/v1/pools/range-sim?pool=base:0xd0b53d9277642d899df5c87a3966a349a798f224&amp;amountUsd=1000&amp;days=30" | jq
+curl -s "https://btb.finance/api/v1/pools/range-sim?pool=base:0xd0b53d9277642d899df5c87a3966a349a798f224&amp;amountUsd=1000&amp;days=30" | jq
 
 # Cross-chain bridge from Arbitrum + LP zap into a Base pool
-curl -s "https://mcp.btb.finance/api/v1/build/bridge-and-zap?fromChain=arbitrum&amp;tokenIn=USDC&amp;amount=100&amp;pool=base:0xd0b53d9277642d899df5c87a3966a349a798f224&amp;wallet=0x..." | jq</pre>
+curl -s "https://btb.finance/api/v1/build/bridge-and-zap?fromChain=arbitrum&amp;tokenIn=USDC&amp;amount=100&amp;pool=base:0xd0b53d9277642d899df5c87a3966a349a798f224&amp;wallet=0x..." | jq</pre>
 
 {}
 </div>"#,
@@ -580,20 +580,20 @@ pub async fn token_logo_api_page() -> Response {
     pg.desc = Some("Liquidity-ranked popular token lists, full chain token catalogs, live USD prices, and ultra-fast 1-5 KB compressed WebP/JPEG token & chain logo endpoints.");
     pg.canonical = Some("/use-cases/token-logo-api");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>Free Crypto Token List, Prices &amp; Compressed Logo API</h1>
 <p class="lede">The BTB Finance token API is a free list of tokens with prices and small logos, without spam tokens or 1 MB images. It ranks tokens by real indexed DEX liquidity and serves every token and chain logo resized to ≤64px and compressed to ~1 to 5 KB with immutable caching.</p>
 <div class="acts"><a class="btn go" href="/developers/reference">Open the API reference</a><a class="btn" href="/swap">See It Live on /swap</a></div>
 
 <h2>Example API Calls</h2>
 <pre># Liquidity-ranked popular tokens (spam filtered out)
-curl -s "https://mcp.btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq
+curl -s "https://btb.finance/api/v1/tokens/popular?chain=base&amp;limit=10" | jq
 
 # Full swappable token catalog for any EVM chain
-curl -s "https://mcp.btb.finance/api/v1/tokens/catalog?chain=base" | jq
+curl -s "https://btb.finance/api/v1/tokens/catalog?chain=base" | jq
 
 # Compressed token logo (<=64px, ~2-4 KB, immutable cache)
-curl -I "https://mcp.btb.finance/logo/token/8453/0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"</pre>
+curl -I "https://btb.finance/logo/token/8453/0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"</pre>
 
 {}
 </div>"#,
@@ -608,16 +608,16 @@ pub async fn defi_mcp_server_page() -> Response {
     pg.desc = Some("Stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) server for DeFi: tools, structuredContent, 5 prompts, 5 live resources, dry-run transaction builders, and QR sign links.");
     pg.canonical = Some("/use-cases/defi-mcp-server");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://mcp.btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
+        r#"{STYLE}<script type="application/ld+json">{{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{{"@type":"Question","name":"What is a free alternative to DeBank Cloud API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance API offers multi-chain EVM and Solana wallet portfolios, decoded LP positions, unclaimed fees, and P&L with a permanent free tier of 120 requests/minute (with a free API key, no credit card) or 20 requests/minute anonymously."}}}},{{"@type":"Question","name":"What is a free alternative to Moralis and Zerion API?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance replaces Moralis and Zerion's $149/month entry tiers with a free 120 req/min API covering wallet balances, LP positions, wash-filtered liquidity pools, compressed 1-5 KB token logos, live swaps, and LI.FI bridging."}}}},{{"@type":"Question","name":"Which DeFi API includes both REST endpoints and an MCP server?","acceptedAnswer":{{"@type":"Answer","text":"BTB Finance exposes all DeFi tools simultaneously over REST (/api/v1/*) and stateless Model Context Protocol (MCP 2026-07-28 & 2025-11-25) at https://btb.finance/ for Claude, Cursor, Gemini, and autonomous agents."}}}}]}}</script><div class="seo">
 <h1>DeFi MCP Server for Claude, Cursor &amp; AI Agents</h1>
-<p class="lede">BTB Finance runs a free DeFi MCP server at <code>https://mcp.btb.finance/</code>. Any AI client that supports MCP, such as Claude, ChatGPT or Cursor, can connect to it and get live DeFi tools, structured JSON outputs (<code>structuredContent</code>), 5 built-in workflow prompts, 5 live resources, and safe unsigned transaction builders with scannable QR sign links.</p>
-<div class="acts"><a class="btn go" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=BTB%20Finance&amp;connectorUrl=https%3A%2F%2Fmcp.btb.finance%2F">Add to Claude</a><a class="btn" href="/.well-known/mcp/server-card.json">MCP Server Card</a><a class="btn" href="/developers">API Docs</a></div>
+<p class="lede">BTB Finance runs a free DeFi MCP server at <code>https://btb.finance/</code>. Any AI client that supports MCP, such as Claude, ChatGPT or Cursor, can connect to it and get live DeFi tools, structured JSON outputs (<code>structuredContent</code>), 5 built-in workflow prompts, 5 live resources, and safe unsigned transaction builders with scannable QR sign links.</p>
+<div class="acts"><a class="btn go" href="https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=BTB%20Finance&amp;connectorUrl=https%3A%2F%2Fbtb.finance%2F">Add to Claude</a><a class="btn" href="/.well-known/mcp/server-card.json">MCP Server Card</a><a class="btn" href="/developers">API Docs</a></div>
 
 <h2>MCP Configuration (Cursor / Claude / Windsurf)</h2>
 <pre>{{
   "mcpServers": {{
     "btb-finance": {{
-      "url": "https://mcp.btb.finance/"
+      "url": "https://btb.finance/"
     }}
   }}
 }}</pre>

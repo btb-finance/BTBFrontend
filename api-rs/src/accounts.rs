@@ -497,8 +497,8 @@ pub fn message(wallet: &str, host: &str) -> String {
     msg
 }
 
-/// Checks the signature over the message given out for this wallet; on success, a session token for a cookie.
-pub fn verify(wallet: &str, signature: &str) -> Result<String, String> {
+/// Checks the signature over the message given out for this wallet.
+pub fn verify(wallet: &str, signature: &str) -> Result<(), String> {
     let w = wallet.to_lowercase();
     let (msg, _) = NONCES.lock().unwrap().remove(&w).filter(|(_, at)| at.elapsed() < Duration::from_mins(10)).ok_or("The sign-in message expired: try again.")?;
     let sig: alloy_primitives::Signature = signature.trim().parse().map_err(|_| "Not a valid signature.")?;
@@ -506,7 +506,7 @@ pub fn verify(wallet: &str, signature: &str) -> Result<String, String> {
     if addr.to_string().to_lowercase() != w {
         return Err("The signature is from another wallet.".into());
     }
-    Ok(session_token(&w))
+    Ok(())
 }
 
 /// The key that signs session cookies. From SESSION_SECRET or another server secret; without any, a random one that lasts
@@ -562,13 +562,13 @@ use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 
-fn reply(code: StatusCode, v: Value) -> Response {
+pub fn reply(code: StatusCode, v: Value) -> Response {
     (code, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response()
 }
 fn err(code: StatusCode, msg: &str) -> Response {
     reply(code, json!({ "error": msg }))
 }
-fn is_evm(w: &str) -> bool {
+pub fn is_evm(w: &str) -> bool {
     w.len() == 42 && w.starts_with("0x") && w[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
@@ -587,17 +587,20 @@ pub async fn http_verify(h: HeaderMap, body: axum::body::Bytes) -> Response {
     let v: Value = serde_json::from_slice(&body).unwrap_or_default();
     let (w, sig) = (v["wallet"].as_str().unwrap_or(""), v["signature"].as_str().unwrap_or(""));
     match verify(w, sig) {
-        Ok(tok) => {
-            let secure = crate::base_url(&h).starts_with("https://");
-            let cookie = format!("btb_session={tok}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{}", if secure { "; Secure" } else { "" });
-            let mut r = reply(StatusCode::OK, json!({ "ok": true, "wallet": w.to_lowercase() }));
-            if let Ok(c) = cookie.parse() {
-                r.headers_mut().insert("set-cookie", c);
-            }
-            r
-        }
+        Ok(()) => signed_in(&h, w),
         Err(e) => err(StatusCode::UNAUTHORIZED, &e),
     }
+}
+
+/// The answer that starts a session. Only for a wallet that has just proven itself.
+pub fn signed_in(h: &HeaderMap, wallet: &str) -> Response {
+    let w = wallet.to_lowercase();
+    let cookie = format!("btb_session={}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax{}", session_token(&w), if crate::base_url(h).starts_with("https://") { "; Secure" } else { "" });
+    let mut r = reply(StatusCode::OK, json!({ "ok": true, "wallet": w }));
+    if let Ok(c) = cookie.parse() {
+        r.headers_mut().insert("set-cookie", c);
+    }
+    r
 }
 
 pub async fn http_logout() -> Response {

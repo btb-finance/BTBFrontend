@@ -348,7 +348,7 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
             "description": "Live DeFi data and unsigned transaction builders across 50+ EVM chains and Solana: liquidity pools with A to E risk grades, LP range simulation, wallet tokens, LP positions, loans and P&L, lending, staking and Pendle fixed rates, tokenized stocks and other real world assets, token safety checks, swaps, LI.FI bridging and alerts. Every tool is available both over MCP (POST /) and REST (/api/v1/*). Anonymous calls are free up to 20/min; free API keys from /account allow 120/min. Agents without a key can pay per call with x402 in USDC at /api/x402/{tool}.",
             "x-guidance": "Paid routes: POST /api/x402/{tool} with the tool's arguments as a JSON body, paying each call with x402 (USDC on Base, Polygon, Arbitrum or Solana; no account, no rate limit). Start with top_pools or search_pools for liquidity pools with A to E risk grades, wallet_overview or wallet_portfolio for a wallet, compare_yield and lending_rates for yields, token_safety for a token. The same tools are free at /api/v1 within rate limits, and transaction builders (build_*) are free there.",
             "contact": { "name": "BTB Finance", "email": "hello@btb.finance", "url": "https://btb.finance" },
-            "x-logo": { "url": "https://mcp.btb.finance/logo-512.png", "altText": "BTB Finance" }
+            "x-logo": { "url": "https://btb.finance/logo-512.png", "altText": "BTB Finance" }
         },
         "servers": [{ "url": base, "description": "this host" }],
         "components": {
@@ -379,7 +379,7 @@ pub async fn reference_page() -> Response {
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API reference</title>
 <meta name="description" content="Interactive OpenAPI reference for the BTB Finance multi-chain DeFi API and MCP server."/>
-<link rel="canonical" href="https://mcp.btb.finance/developers/reference"/>
+<link rel="canonical" href="https://btb.finance/developers/reference"/>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"/>
 <style>
 body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}

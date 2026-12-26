@@ -362,7 +362,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
         for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts"] {
             out["wallet"][k] = s[k].clone();
         }
-        out["wallet"]["inviteLink"] = json!(s["inviteCode"].as_str().map(|c| format!("https://mcp.btb.finance/mine?ref={c}")));
+        out["wallet"]["inviteLink"] = json!(s["inviteCode"].as_str().map(|c| format!("https://btb.finance/mine?ref={c}")));
     }
     out
 }

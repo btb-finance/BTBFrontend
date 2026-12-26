@@ -25,9 +25,61 @@ const RENT_SYSVAR: &str = "SysvarRent111111111111111111111111111111111";
 const COMPUTE_BUDGET: &str = "ComputeBudget111111111111111111111111111111";
 const MIN_TICK: i32 = -443_636;
 const MAX_TICK: i32 = 443_636;
-/// SOL kept back for fees and the rent of the new accounts (position, its NFT, token accounts, maybe tick arrays).
-/// SOL kept back for the fee and the rent of the position accounts (about 0.01 SOL; most of it comes back on close).
+/// SOL a Max button keeps back where the exact cost of the action is not known. Opening a position uses `open_cost`.
 pub const SOL_RESERVE: f64 = 0.015;
+
+/// What opening a position takes beyond the deposit, in lamports.
+struct OpenCost {
+    fee: u64,
+    /// Rent of the position's own accounts; comes back when it is closed.
+    position: u64,
+    /// Rent of token accounts the wallet does not have yet; the wallet keeps them.
+    tokens: u64,
+    /// Rent of tick arrays the pool does not have yet; the pool keeps it.
+    arrays: u64,
+    /// Rent of the wrapped-SOL account made and closed inside the transaction, or the least a wallet may hold after it.
+    passing: u64,
+}
+
+impl OpenCost {
+    fn total(&self) -> u64 {
+        self.fee + self.position + self.tokens + self.arrays + self.passing
+    }
+}
+
+/// Sizes read from real transactions (dry runs of 2026-12-26: Orca 0.00561 SOL, Raydium 0.00271 SOL). An account also
+/// pays for 128 bytes of its own; the fee is two signatures and the priority fee set below.
+fn open_cost(kind: Kind, rent: u64, new_tokens: usize, wrap: bool, new_arrays: usize) -> OpenCost {
+    const HEAD: u64 = 128;
+    let nft = rent * (HEAD + 202 + HEAD + 170);
+    let (position, array) = match kind {
+        // Orca writes the NFT's name and picture into its mint, which costs this much more.
+        Kind::Orca => (rent * (HEAD + 216) + nft + 3_070_000, 9_988),
+        Kind::Raydium => (rent * (HEAD + 281) + nft, 10_240),
+    };
+    OpenCost {
+        fee: 40_000 + 50_000,
+        position,
+        tokens: new_tokens as u64 * rent * (HEAD + 170),
+        arrays: new_arrays as u64 * rent * (HEAD + array),
+        passing: if wrap { rent * (HEAD + 165) } else { rent * HEAD },
+    }
+}
+
+/// Lamports of rent per byte, which Solana lowered in 2026: read once an hour, the old higher price when it cannot be.
+async fn rent_per_byte(http: &reqwest::Client) -> u64 {
+    static SEEN: std::sync::Mutex<Option<(std::time::Instant, u64)>> = std::sync::Mutex::new(None);
+    if let Some((at, v)) = *SEEN.lock().unwrap() && at.elapsed().as_secs() < 3600 {
+        return v;
+    }
+    match rpc(http, "getMinimumBalanceForRentExemption", json!([0])).await.ok().and_then(|v| v.as_u64()).filter(|v| *v >= 128) {
+        Some(v) => {
+            *SEEN.lock().unwrap() = Some((std::time::Instant::now(), v.div_ceil(128)));
+            v.div_ceil(128)
+        }
+        None => 6_960,
+    }
+}
 
 /// Anchor's instruction tag: the first 8 bytes of sha256("global:<name>").
 fn disc(name: &str) -> Vec<u8> {
@@ -376,10 +428,11 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let amount_arg = s("amount").ok_or("amount is required")?;
     let amount: f64 = amount_arg.parse().ok().filter(|x: &f64| x.is_finite() && *x > 0.0).ok_or("amount must be a plain number above zero, e.g. \"100\" or \"0.5\"")?;
     let p = read_pool(http, pool_id).await?;
-    let (sym, bals, blockhash) = futures::join!(
+    let (sym, bals, blockhash, rent_byte) = futures::join!(
         symbols(http, &p.mint),
         futures::future::join(balance(http, &wallet, &p.mint[0], &p.prog[0]), balance(http, &wallet, &p.mint[1], &p.prog[1])),
         crate::solana::latest_blockhash(http),
+        rent_per_byte(http),
     );
     let (bal0, bal1) = bals;
     let names: Vec<String> = listed.split('-').map(|x| x.trim().to_string()).collect();
@@ -399,8 +452,21 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let max1 = (need1 * (1.0 + bps / 10_000.0)).ceil() + 1.0;
     let (max0, max1) = (if need0 > 0.0 { max0 } else { 0.0 }, if need1 > 0.0 { max1 } else { 0.0 });
 
-    // SOL also pays the fee and the rent of the new accounts, so that much stays out of the deposit.
-    let spendable = |i: usize, b: f64| if p.mint[i] == SOL_MINT { (b - SOL_RESERVE * 1e9).max(0.0) } else { b };
+    let pool_key = key(&p.id);
+    // The wallet's token accounts.
+    let user: [String; 2] = [ata(&wallet, &p.mint[0], &p.prog[0]), ata(&wallet, &p.mint[1], &p.prog[1])];
+    let start_l = array_start(p.kind, tl as i64, p.spacing as i64) as i32;
+    let start_u = array_start(p.kind, tu as i64, p.spacing as i64) as i32;
+    let arr_l = array_address(p.kind, &p.id, start_l as i64).ok_or("bad pool address")?;
+    let arr_u = array_address(p.kind, &p.id, start_u as i64).ok_or("bad pool address")?;
+    let bitmap = pda(&[b"pool_tick_array_bitmap_extension", &pool_key], RAYDIUM);
+    // One read for everything that may or may not exist yet: the wallet's token accounts, both tick arrays, Raydium's bitmap.
+    let pre = accounts(http, &[user[0].clone(), user[1].clone(), arr_l.clone(), arr_u.clone(), bitmap.clone()]).await;
+    let exists = |i: usize| pre.get(i).cloned().flatten().is_some();
+    // SOL also pays the fee and the rent of the new accounts, so exactly that much stays out of the deposit.
+    let missing = |i: usize, sol: bool| (p.mint[i] == SOL_MINT) == sol && !exists(i);
+    let cost = open_cost(p.kind, rent_byte, (0..2).filter(|i| missing(*i, false)).count(), (0..2).any(|i| missing(i, true)), (2..if arr_u == arr_l { 3 } else { 4 }).filter(|j| !exists(*j)).count());
+    let spendable = |i: usize, b: f64| if p.mint[i] == SOL_MINT { (b - cost.total() as f64).max(0.0) } else { b };
     // The amount typed is exact: its cap stops at what the wallet can spend, so Max works. Only the other side needs the margin.
     let (max0, max1) = {
         let fit = |i: usize, need: f64, max: f64, bal: f64| if i == side && need <= spendable(i, bal) { max.min(spendable(i, bal)).max(need) } else { max };
@@ -424,7 +490,6 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
         (None, None) => unreachable!(),
     };
     let nft_account = ata(&wallet, &nft, TOKEN_2022);
-    let pool_key = key(&p.id);
 
     let mut ixs: Vec<Ix> = Vec::new();
     let mut cu = vec![2u8];
@@ -434,16 +499,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     price.extend_from_slice(&50_000u64.to_le_bytes());
     ixs.push(Ix { program: COMPUTE_BUDGET.into(), accounts: vec![], data: price });
 
-    // The wallet's token accounts; SOL is wrapped into a temporary wrapped-SOL account and unwrapped after.
-    let user: [String; 2] = [ata(&wallet, &p.mint[0], &p.prog[0]), ata(&wallet, &p.mint[1], &p.prog[1])];
-    let start_l = array_start(p.kind, tl as i64, p.spacing as i64) as i32;
-    let start_u = array_start(p.kind, tu as i64, p.spacing as i64) as i32;
-    let arr_l = array_address(p.kind, &p.id, start_l as i64).ok_or("bad pool address")?;
-    let arr_u = array_address(p.kind, &p.id, start_u as i64).ok_or("bad pool address")?;
-    let bitmap = pda(&[b"pool_tick_array_bitmap_extension", &pool_key], RAYDIUM);
-    // One read for everything that may or may not exist yet: the wallet's token accounts, both tick arrays, Raydium's bitmap.
-    let pre = accounts(http, &[user[0].clone(), user[1].clone(), arr_l.clone(), arr_u.clone(), bitmap.clone()]).await;
-    let exists = |i: usize| pre.get(i).cloned().flatten().is_some();
+    // SOL is wrapped into a temporary wrapped-SOL account and unwrapped after.
     let mut unwrap = None;
     for i in 0..2 {
         let lamports = if i == 0 { max0 } else { max1 } as u64;
@@ -554,6 +610,7 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
     let tx = crate::solana::with_signatures(&msg, &signers, &sigs);
     let sim = if short_of.is_empty() { crate::solana::simulate(http, &tx).await } else { json!({ "status": "skipped", "reason": format!("The wallet does not hold enough {}. Swap for it first (build_swap with chain solana).", short_of.join(" and ")) }) };
 
+    let sol = |x: u64| format!("{:.4}", (x as f64 / 1e5).ceil() / 1e4);
     let human = |raw: f64, i: usize| fmt_amt(raw, p.dec[i]);
     let k = 10f64.powi(p.dec[0] as i32 - p.dec[1] as i32);
     let full = pct.is_none() && custom.is_none();
@@ -579,14 +636,14 @@ pub async fn build_add(http: &reqwest::Client, a: &Map<String, Value>, pool_id: 
         "deposit": deposit,
         "range": { "rangePct": pct, "tickLower": tl, "tickUpper": tu, "currentTick": p.tick, "tickSpacing": p.spacing, "inRangeNow": p.tick >= tl && p.tick < tu,
             "priceLow": if full { Value::Null } else { sig(sqrt_at(tl).powi(2) * k) }, "priceHigh": if full { Value::Null } else { sig(sqrt_at(tu).powi(2) * k) }, "priceNow": sig(p.price()), "unit": format!("{s1} per {s0}") },
-        "slippageBps": bps, "missingTokens": short_of, "positionNft": nft, "steps": steps, "simulation": sim,
+        "slippageBps": bps, "missingTokens": short_of, "solToOpen": { "sol": cost.total() as f64 / 1e9, "backOnCloseSol": cost.position as f64 / 1e9, "newPriceRangeSol": cost.arrays as f64 / 1e9 }, "positionNft": nft, "steps": steps, "simulation": sim,
         "transaction": { "encoding": "base64", "format": "v0", "signer": wallet, "data": tx, "recentBlockhash": blockhash, "signedBy": if given.is_some() { json!([]) } else { json!([nft]) },
             "stillToSign": if given.is_some() { json!([wallet, nft]) } else { json!([wallet]) },
             "expires": "About 60 to 90 seconds after it was built: sign and send right away, or build again." },
         "afterwards": "The position NFT goes to the wallet. wallet_positions shows it with its fees.",
         "notes": [
             "One transaction. The position NFT's key was made here and used once to sign it; it is not kept.",
-            "Keep about 0.015 SOL beyond the deposit for the fee and rent. Opening a position locks a little SOL as rent for its accounts (returned when the position is closed). A new tick array costs more, about 0.07 SOL, kept by the pool.",
+            format!("Opening takes about {} SOL beyond the deposit. {} SOL of it is rent for the position's accounts and comes back when it is closed.{}", sol(cost.total()), sol(cost.position), if cost.arrays > 0 { format!(" {} SOL opens a new price range in the pool and does not come back.", sol(cost.arrays)) } else { String::new() }),
             "Concentrated ranges earn more but leave the range when price moves; impermanent loss applies to non-stable pairs.",
             "Nothing was signed or sent. Not financial advice.",
         ],
@@ -848,6 +905,17 @@ pub async fn positions_tool(http: &reqwest::Client, wallet: &str) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The numbers of the dry runs of 2026-12-26, at 2,575 lamports of rent a byte.
+    #[test]
+    fn opening_costs_what_the_chain_takes() {
+        let c = open_cost(Kind::Orca, 2_575, 0, true, 0);
+        assert!(c.position >= 885_800 + 849_750 + 767_350 + 3_067_480 && c.position < 5_600_000, "{}", c.position);
+        assert!(c.total() < 7_491_640 - 1_000_000, "0.001 SOL fits into a wallet with 0.00749 SOL: {}", c.total());
+        assert_eq!(open_cost(Kind::Raydium, 2_575, 0, false, 0).position, 1_053_175 + 849_750 + 767_350);
+        let new = open_cost(Kind::Orca, 2_575, 1, false, 1);
+        assert!(new.arrays == 26_048_700 && new.tokens > 0 && new.total() > new.arrays + new.position);
+    }
 
     /// Live: finds wallets holding positions in the busiest Orca and Raydium SOL-USDC pools and reads them.
     #[tokio::test]

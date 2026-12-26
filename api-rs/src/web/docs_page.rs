@@ -177,15 +177,15 @@ pub async fn docs(h: HeaderMap) -> Response {
 }
 
 const STYLE: &str = r#"<style>
-.docs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:12px 0 24px}
+.docs{display:grid;grid-template-columns:230px minmax(0,1fr);gap:24px;align-items:start;padding:4px 0 16px}
 .dtoc{position:sticky;top:68px;max-height:calc(100vh - 84px);overflow:auto;padding-bottom:12px}
 .dtoc input,.dtoc-m input{width:100%;height:38px;border-radius:var(--r-in);background:var(--card);border:1px solid var(--line2);color:var(--text);padding:0 12px;font:inherit;margin-bottom:8px}
 .dgroup{margin-top:12px}.dg{font-size:var(--t-foot);font-weight:600;color:var(--mute);padding:0 10px 4px}
 .dnav a{display:block;padding:7px 10px;border-radius:var(--r-in);color:var(--soft);font-size:var(--t-sub);line-height:1.35}.dnav a:hover{background:var(--card);color:var(--text)}.dnav a.on{background:var(--card2);color:var(--text);font-weight:600}
 .dtoc-m,.dback{display:none}
 .dbody{min-width:0}
-.dsec{max-width:760px;padding:0 0 30px;margin:0 0 30px;border-bottom:.5px solid var(--sep);scroll-margin-top:72px}.dsec[hidden]{display:none}
-.dsec h2{font-size:var(--t-title);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:24px 0 4px}
+.dsec{max-width:760px;padding:0 0 16px;margin:0 0 16px;border-bottom:.5px solid var(--sep);scroll-margin-top:72px}.dsec[hidden]{display:none}
+.dsec h2{font-size:var(--t-title);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:14px 0 4px}
 .dsec p,.dsec li{line-height:1.55;font-size:var(--t-body);color:var(--soft)}.dsec :is(p,li) b{color:var(--text);font-weight:600}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
 .dsec table{width:100%;margin:12px 0;table-layout:auto}.dsec td,.dsec th{vertical-align:top;white-space:normal;overflow-wrap:anywhere}.dsec td:first-child{white-space:nowrap}.dsec .scroll table{margin:0}
 .dtoc.dtoc input,.dtoc-m input,.tq{width:100%;height:var(--ctl);box-sizing:border-box;margin:0 0 10px;padding:0 16px;border:0;border-radius:999px;background:var(--fill);color:var(--text);font:inherit}.tq{margin:8px 0 14px}

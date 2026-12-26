@@ -18,8 +18,11 @@ function render(t){var btns=[],blocks=[],out='',open=null,para=[];
   if(/^(-{3,}|\*{3,}|_{3,})$/.test(s)){close();out+='<hr>';continue}
   if((m=s.match(/^(#{1,6})\s+(.*)$/))){close();var h=m[1].length<3?3:m[1].length===3?4:5;out+='<h'+h+' dir="auto">'+txt(m[2].replace(/\s*#+$/,''))+'</h'+h+'>';continue}
   if(s.charAt(0)==='|'&&i+1<lines.length&&/^\|?\s*:?-{2,}/.test(lines[i+1].trim())){close();var head=cells(s),al=cells(lines[i+1]).map(function(c){return /-:$/.test(c)?'r':''});i++;
-   var tb='<div class="mtbl"><table dir="auto"><thead><tr>'+head.map(function(c,k){return '<th'+(al[k]?' class="r"':'')+'>'+txt(c)+'</th>'}).join('')+'</tr></thead><tbody>';
-   while(i+1<lines.length&&lines[i+1].trim().charAt(0)==='|'){i++;tb+='<tr>'+cells(lines[i]).map(function(c,k){var n=/^[-+]?[\d.,]+\s*%?$|^Rs\s?[\d.,]+/.test(c);return '<td'+(al[k]||n?' class="r"':'')+'>'+txt(c)+'</td>'}).join('')+'</tr>'}
+   var rows=[];while(i+1<lines.length&&lines[i+1].trim().charAt(0)==='|'){i++;rows.push(cells(lines[i]))}
+   // A column of numbers stands to the right, title included.
+   var num=function(c){return !c||/^(Rs\s?|[-+~]?\$)?[-+~]?[\d.,]+\s*[%KMBTx]?$/i.test(c.replace(/\*/g,''))};
+   head.forEach(function(_,k){if(k&&rows.length&&rows.every(function(r){return num(r[k])}))al[k]='r'});
+   var tb='<div class="mtbl"><table dir="auto"'+(head.length<4?' class="asis"':'')+'><thead><tr>'+head.map(function(c,k){return '<th'+(al[k]?' class="r"':'')+'>'+txt(c)+'</th>'}).join('')+'</tr></thead><tbody>'+rows.map(function(r){return '<tr>'+r.map(function(c,k){return '<td'+(al[k]?' class="r"':'')+'>'+txt(c)+'</td>'}).join('')+'</tr>'}).join('');
    out+=tb+'</tbody></table></div>';continue}
   if((m=s.match(/^>\s?(.*)$/))){if(open!=='blockquote'){close();out+='<blockquote>';open='blockquote'}para.push(m[1]);continue}
   if((m=l.match(/^\s*[-*+]\s+(.*)$/))){flush();if(open!=='ul'){close();out+='<ul dir="auto">';open='ul'}out+='<li dir="auto">'+txt(m[1])+'</li>';continue}

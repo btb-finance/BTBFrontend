@@ -30,7 +30,7 @@ fn logos() -> &'static Mutex<HashMap<(i64, String), String>> {
 pub fn logo(chain: i64, address: &str) -> Option<String> {
     // BTB's own tokens carry the BTB mark.
     if crate::btb::is_btb_family(address) {
-        return Some("https://mcp.btb.finance/logo-512.png".to_string());
+        return Some("https://btb.finance/logo-512.png".to_string());
     }
     if let Some(u) = logos().lock().unwrap().get(&(chain, address.to_lowercase())).cloned() {
         return Some(u);
