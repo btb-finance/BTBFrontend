@@ -120,6 +120,19 @@ pub fn where_to_lp(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, Too
     let (big, busy) = (top("tvlUsd"), top("fees24hUsd"));
     let short = |v: Option<&Value>| v.map_or(Value::Null, |v| json!({ "key": v["key"], "chain": v["chain"], "dex": v["dex"], "pair": v["pair"], "feePct": v["feePct"], "bestRealAprPct": v["bestRealAprPct"], "earnedWith": v["earnedWith"], "poolFeeAprTodayPct": v["poolFeeAprTodayPct"], "yearlyUsdAtRealApr": v["yearlyUsdAtRealApr"], "tvlUsd": v["tvlUsd"], "fees24hUsd": v["fees24hUsd"], "risk": v["risk"], "link": v["link"] }));
     let name = |v: &Value| format!("{} on {}", v["dex"].as_str().unwrap_or("?"), v["chain"].as_str().unwrap_or("?"));
+    // The same in one short line, and the pools worth seeing side by side: the pick, the biggest, the busiest, then the next solid ones.
+    let say = |v: &Value| format!("{} on {}", crate::web::shown_dex(v["dex"].as_str().unwrap_or("?")), v["chain"].as_str().unwrap_or("?"));
+    let brief_words = match (best, big) {
+        (None, None) => "No pool of this pair has a good risk grade.".to_string(),
+        (None, Some(g)) => format!("Too little history for a pick. The biggest is {}.", say(g)),
+        (Some(b), _) => format!("{} earned the most: {:.1}% a year.", say(b), b["bestRealAprPct"].as_f64().unwrap_or(0.0)),
+    };
+    let mut side: Vec<&Value> = Vec::new();
+    for v in [best, big, busy].into_iter().flatten().chain(all.iter().filter(good).filter(|v| v["burst"].is_null() && f(v, "tvlUsd") >= SOLID_USD)) {
+        if side.len() < 3 && !side.iter().any(|k| **k == v["key"]) {
+            side.push(&v["key"]);
+        }
+    }
     let words = match (best, big) {
         (None, None) => "No pool of this pair has a risk grade of A or B, so there is no honest pick.".to_string(),
         (None, Some(g)) => format!("No pool of this pair is both solid and measured for two weeks yet, so there is no honest pick. The biggest is {}.", name(g)),
@@ -141,7 +154,7 @@ pub fn where_to_lp(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, Too
     chains.sort_by(|v, w| f(w, "tvlUsd").total_cmp(&f(v, "tvlUsd")));
     Ok(json!({
         "tokens": [x, y], "amountUsd": num(amount), "matches": all.len(), "chainCount": chains.len(),
-        "answer": { "words": words, "best": short(best), "biggest": short(big), "mostFees": short(busy) },
+        "answer": { "words": words, "short": brief_words, "compare": side, "best": short(best), "biggest": short(big), "mostFees": short(busy) },
         "chains": chains, "pools": all.iter().take(most).collect::<Vec<_>>(),
         "similar": like.iter().map(|v| short(Some(v))).collect::<Vec<_>>(),
         "updatedAt": snap.updated_at.map(crate::tools::iso),
@@ -223,6 +236,12 @@ pub fn compare_for(a: &Map<String, Value>, pools: &[&Pool], rows: &mut [Value]) 
     let net = |r: &Value| way(r)["vsHoldUsd"].as_f64();
     let fair: Vec<&Value> = rows.iter().filter(|r| r["yours"]["warning"].is_null() && net(r).is_some()).collect();
     let best = fair.iter().max_by(|x, y| net(x).unwrap().total_cmp(&net(y).unwrap()));
+    // Within a tenth of each other, or a fifth of a percent of the money: tomorrow the other one can be first.
+    let level = best.and_then(|b| {
+        let n = net(b)?;
+        let next = fair.iter().filter(|r| r["key"] != b["key"]).max_by(|x, y| net(x).unwrap().total_cmp(&net(y).unwrap()))?;
+        (n - net(next)? <= (n.abs() * 0.1).max(amount * 0.002)).then_some(*next)
+    });
     let words = match best {
         None if rows.iter().any(|r| net(r).is_some()) => "No fair winner here: read the note on each pool.".to_string(),
         None if rows.len() == 1 => "We have not measured this pool for this range yet.".to_string(),
@@ -237,7 +256,33 @@ pub fn compare_for(a: &Map<String, Value>, pools: &[&Pool], rows: &mut [Value]) 
             format!("{lead} {end}{}", if left > 0 { format!(" {left} of {} could not be judged fairly.", rows.len()) } else { String::new() })
         }
     };
-    Ok(json!({ "amountUsd": num(amount), "range": range, "rangeChoices": choices, "best": best.filter(|_| fair.len() > 1).map(|b| b["key"].clone()), "words": words,
+    // One line for a headline: which pool, and the dollars against just holding.
+    let brief_words = best.filter(|_| !fair.is_empty()).map(|b| {
+        let n = net(b).unwrap();
+        let pair = |r: &Value| { let mut l: Vec<String> = r["pair"].as_str().unwrap_or("").split('-').map(|x| x.to_uppercase()).collect(); l.sort(); l };
+        let place = format!("{} on {}", crate::web::shown_dex(b["dex"].as_str().unwrap_or("?")), b["chain"].as_str().unwrap_or("?"));
+        let name = if rows.iter().all(|r| pair(r) == pair(b)) { place } else { format!("{} ({place})", b["pair"].as_str().unwrap_or("?")) };
+        if let Some(l) = level {
+            let m = net(l).unwrap();
+            let l = format!("{} on {}", crate::web::shown_dex(l["dex"].as_str().unwrap_or("?")), l["chain"].as_str().unwrap_or("?"));
+            let sum = |x: f64| format!("{}${:.2}", if x < 0.0 { "-" } else { "+" }, x.abs());
+            return format!("About the same: {name} and {l}. {} and {} against just holding.", sum(n), sum(m));
+        }
+        match (fair.len() > 1, n >= 0.0) {
+            (true, true) => format!("{name} did best: ${n:.2} more than just holding."),
+            (true, false) => format!("Just holding was better. {name} came closest: ${:.2} less.", -n),
+            (false, true) => format!("{name} made ${n:.2} more than just holding."),
+            (false, false) => format!("{name} made ${:.2} less than just holding.", -n),
+        }
+    }).unwrap_or_else(|| words.clone());
+    // Best first; then those that cannot be judged fairly; then those without a figure. The scale holds every figure and zero.
+    let place = |r: &Value| (net(r).is_none(), !r["yours"]["warning"].is_null());
+    let mut order: Vec<&Value> = rows.iter().collect();
+    order.sort_by(|x, y| place(x).cmp(&place(y)).then(net(y).unwrap_or(0.0).total_cmp(&net(x).unwrap_or(0.0))));
+    let order: Vec<Value> = order.iter().map(|r| r["key"].clone()).collect();
+    let nets = || rows.iter().flat_map(|r| [r["yours"]["fees"]["vsHoldUsd"].as_f64(), r["yours"]["staked"]["vsHoldUsd"].as_f64()]).flatten();
+    let scale = json!({ "lowUsd": num(nets().fold(0.0, f64::min)), "highUsd": num(nets().fold(0.0, f64::max)) });
+    Ok(json!({ "short": brief_words, "order": order, "scale": scale, "amountUsd": num(amount), "range": range, "rangeChoices": choices, "best": best.filter(|_| fair.len() > 1 && level.is_none()).map(|b| b["key"].clone()), "words": words,
         "note": "yours is what the amount really earned in this range over up to 30 days, opened once and never moved. staked: gauge rewards in place of fees, never both. vsHoldUsd is the whole result against just holding the two tokens. Null: not measured. Gas is not counted. The past does not promise the future. Not financial advice." }))
 }
 
@@ -279,6 +324,7 @@ mod tests {
             assert_eq!((&v["pools"][0]["chain"], &v["pools"][3]["chain"]), (&json!("Arbitrum"), &json!("Optimism")));
             assert_eq!((&v["answer"]["best"]["chain"], &v["answer"]["biggest"]["chain"], &v["answer"]["mostFees"]["chain"]), (&json!("Base"), &json!("Ethereum"), &json!("Base")));
             assert_eq!(v["pools"][1]["yearlyUsdAtRealApr"], 400.0);
+            assert_eq!(v["answer"]["compare"].as_array().unwrap().len(), 3, "the pick, the biggest, then the next solid one");
             assert_eq!((v["similar"].as_array().unwrap().len(), &v["similar"][0]["pair"]), (1, &json!("WETH-USDT")));
         }
         // A lucky burst, and a big pool nobody measured.
@@ -304,6 +350,16 @@ mod tests {
         let (v, rows) = run(json!({ "amountUsd": 1000 })).unwrap();
         assert_eq!((&v["range"], &v["best"], &rows[0]["yours"]["better"]), (&json!("±5%"), &json!("0x1"), &json!("staked")));
         assert_eq!((&rows[0]["yours"]["staked"]["earnedUsd"], &rows[0]["yours"]["fees"]["earnedUsd"], &rows[0]["yours"]["staked"]["vsHoldUsd"]), (&json!(49.32), &json!(32.88), &json!(30)));
+        // Best first, the pool that cannot be judged last, and a scale that holds zero and every figure.
+        assert_eq!((&v["order"], &v["scale"]["lowUsd"]), (&json!(["0x1", "0x2", "0x3"]), &json!(0)));
+        assert!(v["short"].as_str().unwrap().contains("did best: $30.00 more than just holding"), "{}", v["short"]);
+        // Two results close together have no winner.
+        let mut twin = pool("0x4", "Ethereum", "USDC-WETH", 9e7, 5e4, Some(40.0));
+        twin.measured = l[0].measured.clone();
+        let two = [&l[0], &twin].map(|p| { let mut p = p.clone(); p.staked_measured = None; p });
+        let mut r2: Vec<Value> = two.iter().map(|p| json!({ "key": p.id, "pair": p.pair, "dex": "D", "chain": p.chain })).collect();
+        let v2 = compare_for(json!({ "amountUsd": 1000 }).as_object().unwrap(), &two.iter().collect::<Vec<_>>(), &mut r2).map_err(|e| e.0).unwrap();
+        assert!(v2["best"].is_null() && v2["short"].as_str().unwrap().starts_with("About the same: D on "), "{}", v2["short"]);
         // Small pool, big amount: shown, never the winner.
         assert!(rows[2]["yours"]["warning"].is_string() && v["words"].as_str().unwrap().contains("1 of 3 could not"));
         // Measured, but the amount is too big for all of them.

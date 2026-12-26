@@ -26,13 +26,15 @@ const BUILDERS: &[(&str, &str)] = &[
     ("swap", "build_swap"), ("add_liquidity", "build_add_liquidity"), ("manage_position", "build_manage_position"), ("lend", "build_lend"), ("borrow", "build_borrow"),
     ("repay", "build_repay"), ("withdraw", "build_withdraw"), ("vault_deposit", "build_vault_deposit"), ("vault_withdraw", "build_vault_withdraw"), ("merkl_claim", "build_merkl_claim"),
     ("launch_claim", "build_launch_claim"), ("aero_claim", "build_aero_claim"), ("aero_allocate", "build_aero_allocate"), ("btb", "build_btb"), ("btb_pair_seed", "build_btb_pair_seed"),
-    ("send", "build_send"), ("tx", "build_tx"), ("bridge", "build_bridge"),
+    ("send", "build_send"), ("tx", "build_tx"), ("bridge", "build_bridge"), ("pendle", "build_pendle"), ("morpho_loan", "build_morpho_loan"),
 ];
 /// Actions only a bundle has.
-const OWN: [&str; 3] = ["balance", "sell_all", "add_to_position"];
-const RECIPES: [&str; 5] = ["rebalance", "exit", "compound", "increase", "zap_and_stake"];
-const RANGE: [&str; 6] = ["rangePct", "minPrice", "maxPrice", "rangeTicks", "oneSide", "slippageBps"];
-const MAX_ACTIONS: usize = 12;
+const OWN: [&str; 4] = ["balance", "sell_all", "add_to_position", "send_all"];
+const RECIPES: [&str; 11] = ["rebalance", "exit", "compound", "increase", "zap_and_stake", "claim_and_send", "split", "loop_open", "loop_close", "pt_loop_open", "pt_loop_close"];
+pub(crate) const RANGE: [&str; 6] = ["rangePct", "minPrice", "maxPrice", "rangeTicks", "oneSide", "slippageBps"];
+pub(crate) const MAX_ACTIONS: usize = 12;
+/// The number `reference` gives for "$plan.USDC": what the plan steps before this one leave.
+pub(crate) const PLAN: usize = usize::MAX;
 /// What a price may do to a withdrawal between this build and the signature, when the wallet cannot cover the difference.
 const DRIFT_BPS: i128 = 50;
 
@@ -57,8 +59,15 @@ struct World<'a> {
     chain: i64,
     wallet: String,
     done: Vec<Done>,
-    /// What the person put in from the wallet (zap): counts as available.
-    funds: IndexMap<String, i128>,
+    /// What the person put in from the wallet (zap): counts as available. By plan step (as `from` below) and pot.
+    funds: IndexMap<(usize, String), IndexMap<String, i128>>,
+    /// The pot each action belongs to ("" for none). An action only sees money of its own pot.
+    pots: Vec<String>,
+    /// What each action moved in the dry run, where `done` holds the least that is sure.
+    real: Vec<IndexMap<String, i128>>,
+    /// The first action of the plan step being built: "$net", sell_all, balance and send_all count from there on, so one step
+    /// never uses up what another one brought in. 0 when the list is not a plan.
+    from: usize,
     ahead: Vec<Value>,
     /// The block everything is read at.
     at: String,
@@ -87,10 +96,10 @@ fn key(t: &str) -> String {
     if t.trim_start_matches("0x").chars().all(|c| c == '0') { COIN.into() } else { t }
 }
 
-/// "$2.USDC" as (2, "USDC"); "$net.USDC" as (0, "USDC").
-fn reference(s: &str) -> Option<(usize, &str)> {
+/// "$2.USDC" as (2, "USDC"); "$net.USDC" as (0, "USDC"); "$plan.USDC" as (PLAN, "USDC").
+pub(crate) fn reference(s: &str) -> Option<(usize, &str)> {
     let (n, what) = s.strip_prefix('$')?.split_once('.')?;
-    let n = if n.eq_ignore_ascii_case("net") { 0 } else { n.parse().ok().filter(|n| *n > 0)? };
+    let n = if n.eq_ignore_ascii_case("net") { 0 } else if n.eq_ignore_ascii_case("plan") { PLAN } else { n.parse().ok().filter(|n| *n > 0)? };
     (!what.is_empty()).then_some((n, what))
 }
 
@@ -114,11 +123,18 @@ fn surplus(have: [f64; 2], want: [f64; 2], price: f64) -> Option<(usize, f64)> {
 }
 
 impl World<'_> {
-    /// Everything earlier steps left in the wallet, plus the funds put in.
+    /// Everything earlier steps of the same pot left in the wallet, plus the funds put in for it.
     fn left(&self) -> IndexMap<String, i128> {
-        let mut m = self.funds.clone();
-        for d in &self.done {
-            for (t, v) in &d.net { *m.entry(t.clone()).or_default() += v; }
+        self.between(self.from, usize::MAX, Some(&self.pots[self.now]))
+    }
+
+    /// What the actions from `a` up to `b` leave, with the funds put in there: of one pot, or of all of them.
+    fn between(&self, a: usize, b: usize, pot: Option<&str>) -> IndexMap<String, i128> {
+        let mut m: IndexMap<String, i128> = IndexMap::new();
+        let mine = |p: &String| pot.is_none_or(|x| x == p);
+        let funds = self.funds.iter().filter(|((s, p), _)| (a..b).contains(s) && mine(p)).map(|(_, f)| f);
+        for net in funds.chain(self.done.iter().zip(&self.pots).enumerate().filter(|(i, (_, p))| (a..b).contains(i) && mine(p)).map(|(_, (d, _))| &d.net)) {
+            for (t, v) in net { *m.entry(t.clone()).or_default() += v; }
         }
         m.retain(|_, v| *v > 0);
         m
@@ -139,7 +155,8 @@ impl World<'_> {
         let coin = crate::swap::native_symbol(self.chain);
         if (w == "native" || what.eq_ignore_ascii_case(coin)) && among.contains_key(COIN) { return Some(COIN.into()); }
         for t in among.keys() {
-            if self.meta(t).await.0.eq_ignore_ascii_case(what) { return Some(t.clone()); }
+            let s = self.meta(t).await.0;
+            if s.eq_ignore_ascii_case(what) || what == "PT" && s.starts_with("PT-") { return Some(t.clone()); }
         }
         None
     }
@@ -152,8 +169,9 @@ impl World<'_> {
         let Some((n, what)) = reference(s) else { return Ok(None) };
         let (what, raw) = what.strip_suffix(".raw").map_or((what, false), |w| (w, true));
         let all;
-        let from = if n == 0 {
-            all = self.left();
+        let before = n == 0 || n == PLAN;
+        let from = if before {
+            all = if n == 0 { self.left() } else { self.between(0, self.from, None) };
             &all
         } else {
             if n > self.now { return Err(format!("{s} points to step {n}, which does not come before this one")); }
@@ -164,7 +182,7 @@ impl World<'_> {
             }
             &d.net
         };
-        let place = if n == 0 { "the steps before leave".to_string() } else { format!("step {n} brings in") };
+        let place = if before { "the steps before leave".to_string() } else { format!("step {n} brings in") };
         let t = self.find(from, what).await.ok_or_else(|| format!("{s}: {place} no {what}"))?;
         let v = from[&t];
         if v <= 0 { return Err(format!("{s}: {place} no {what}")); }
@@ -224,6 +242,7 @@ impl World<'_> {
             c
         }));
         let d = self.safe(tool, &r, &moved).await;
+        for (t, v) in &moved.net { *self.real[self.now].entry(key(t)).or_default() += v; }
         self.done[self.now].add(&d);
         b.warnings.extend(outcome::texts(&r).into_iter().filter(|w| !b.warnings.contains(w)).collect::<Vec<_>>());
         b.txs.extend(txs);
@@ -238,6 +257,7 @@ impl World<'_> {
         for (t, v) in d.net.iter_mut().filter(|(_, v)| **v > 0) {
             let cut = match tool {
                 "build_swap" if r["quote"]["amountIn"] != r["quote"]["minReceived"] => r["quote"]["slippageBps"].as_i64().unwrap_or(50) as i128,
+                "build_pendle" => r["quote"]["slippageBps"].as_i64().unwrap_or(50) as i128,
                 "build_manage_position" if r["receive"].is_object() => {
                     let s = self.meta(t).await.0;
                     if r["receive"].get(&s).is_some() { DRIFT_BPS } else { 0 }
@@ -246,6 +266,8 @@ impl World<'_> {
             };
             let gap = *v * cut / 10_000;
             if gap == 0 { continue; }
+            // With pots in the list the rest of the wallet may be another pot's money: it never covers a difference.
+            if self.pots.iter().any(|p| !p.is_empty()) { *v -= gap; continue; }
             let held = self.on_top(async { if t == COIN { Ok(crate::builders::native_balance(self.ctx.http, self.chain, &self.wallet).await) } else { crate::builders::balance_of(self.ctx.http, self.chain, t, &self.wallet).await } }).await.unwrap_or(0);
             if (held as i128) - *v < gap { *v -= gap; }
         }
@@ -256,7 +278,7 @@ impl World<'_> {
         let name = |t: &str| if t == COIN { "ETH".to_string() } else { t.to_string() };
         let mut args = obj(json!({ "tokenIn": name(from), "tokenOut": name(to), "amount": self.amount(from, raw).await }));
         if let Some(s) = a.get("slippageBps") { args.insert("slippageBps".into(), s.clone()); }
-        self.plain("build_swap", args, b).await
+        Box::pin(self.plain("build_swap", args, b)).await
     }
 
     /// The pool side a `balance` or a deposit works for: its tokens, ticks and price.
@@ -322,7 +344,7 @@ impl World<'_> {
             let first = if part > 0.98 { raw } else if part < 0.02 { 0 } else { (raw as f64 * part) as i128 };
             for (to, x) in [(&t[0], first), (&t[1], raw - first)] {
                 if x > 0 && let Err(e) = self.swap(&from, to, x, a, b).await {
-                    if self.funds.contains_key(&from) { return Err(e); }
+                    if self.funds.get(&(self.from, self.pots[self.now].clone())).is_some_and(|f| f.contains_key(&from)) { return Err(e); }
                     b.warnings.push(format!("{sym} could not be sold and stays in the wallet."));
                 }
             }
@@ -330,7 +352,8 @@ impl World<'_> {
         let left = self.left();
         let have = [0, 1].map(|i| left.get(&t[i]).copied().unwrap_or(0) as f64);
         if let Some((side, sell)) = surplus(have, want, price) {
-            self.swap(&t[side], &t[1 - side], sell as i128, a, b).await?;
+            // Never a unit more than there is: a float rounds up now and then.
+            self.swap(&t[side], &t[1 - side], (sell as i128).min(left.get(&t[side]).copied().unwrap_or(0)), a, b).await?;
         }
         Ok(())
     }
@@ -363,6 +386,17 @@ impl World<'_> {
         match name {
             "balance" => self.balance(args, &mut b).await?,
             "sell_all" => self.sell_all(args, &mut b).await?,
+            "send_all" => {
+                let to = text(args, "to").ok_or("to is required")?;
+                for (t, raw) in self.left() {
+                    let sym = self.meta(&t).await.0;
+                    // A debt or a deposit is not a token to send.
+                    if outcome::of(self.ctx.http, self.chain, &t, &sym).await.is_some() { continue; }
+                    let token = if t == COIN { "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" } else { t.as_str() };
+                    self.plain("build_send", obj(json!({ "token": token, "amount": self.amount(&t, raw).await, "to": to })), &mut b).await?;
+                }
+                if b.txs.is_empty() { return Err("the steps before bring in nothing to send".into()); }
+            }
             "add_to_position" => {
                 let a = obj(self.fill(&Value::Object(args.clone())).await?);
                 let id: u128 = text(&a, "tokenId").and_then(|x| x.parse().ok()).ok_or("tokenId is required")?;
@@ -388,9 +422,32 @@ impl World<'_> {
                 m.insert("amount".into(), json!(self.amount(&key(&tokens[side]), fit[side] as i128).await));
                 self.plain("build_add_liquidity", m, &mut b).await?;
             }
+            _ if crate::loops::STEPS.contains(&name) => {
+                let a = obj(self.fill(&Value::Object(args.clone())).await?);
+                let did: Vec<_> = self.done[..self.now].iter().map(|d| &d.net).collect();
+                match self.on_top(Box::pin(crate::loops::step(name, &a, &did, self.chain, &self.wallet, self.ctx))).await? {
+                    crate::loops::Next::Build(tool, a) => self.plain(tool, a, &mut b).await?,
+                    crate::loops::Next::Sign(r, label) => { b.label.push(label); self.take("build_tx", r, &mut b).await?; }
+                }
+            }
+            "pendle" => {
+                let mut a = obj(self.fill(&Value::Object(args.clone())).await?);
+                a.insert("chain".into(), json!(self.chain.to_string()));
+                let p = self.on_top(crate::pendle_build::around(&a, &self.wallet, &self.done[self.now].net, self.ctx)).await.map_err(|e| e.0)?;
+                let buy = text(&a, "action").is_none_or(|x| x.eq_ignore_ascii_case("buy"));
+                let swapped = p.before.is_some() || self.done[self.now].net.get(&p.leg).is_some_and(|v| *v > 0);
+                if let Some(s) = p.before { self.plain("build_swap", s, &mut b).await?; }
+                if buy && swapped { a.insert("amount".into(), json!(self.amount(&p.leg, self.done[self.now].net.get(&p.leg).copied().unwrap_or(0)).await)); }
+                a.insert("token".into(), json!(p.leg));
+                if p.trade { self.plain("build_pendle", a.clone(), &mut b).await?; }
+                if let Some(to) = p.after { self.swap(&p.leg, &to, self.done[self.now].net.get(&p.leg).copied().unwrap_or(0), &a, &mut b).await?; }
+                let said = crate::pendle_build::with_swap(&mut b.results);
+                b.warnings.extend(said.into_iter().filter(|w| !b.warnings.contains(w)).collect::<Vec<_>>());
+            }
             _ => {
                 let tool = BUILDERS.iter().find(|x| x.0 == name).ok_or_else(|| format!("\"{name}\" is not an action a bundle can take"))?.1;
-                let a = obj(self.fill(&Value::Object(args.clone())).await?);
+                let mut a = obj(self.fill(&Value::Object(args.clone())).await?);
+                a.remove("pot");
                 self.plain(tool, a, &mut b).await?;
             }
         }
@@ -402,7 +459,14 @@ impl World<'_> {
         // there). When that makes a swap fail, it is routed once more around the DEXes it used.
         let mut avoid = String::new();
         loop {
-            let r = crate::swap::steady(avoid.clone(), self.call(tool, a.clone())).await?;
+            // A list with several swaps can meet the route service's rate limit: a short wait and it answers again.
+            let mut r = crate::swap::steady(avoid.clone(), self.call(tool, a.clone())).await;
+            for wait in [1500, 4000, 7000] {
+                if !r.as_ref().err().is_some_and(|e| e.contains("KyberSwap 429")) { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(wait)).await;
+                r = crate::swap::steady(avoid.clone(), self.call(tool, a.clone())).await;
+            }
+            let r = r?;
             let title = r["preview"]["title"].as_str().unwrap_or("Contract call").split(" on KyberSwap").next().unwrap_or("").to_string();
             let used = r["quote"]["route"].as_str().unwrap_or("").split([' ', '/', '·']).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(",");
             match self.take(tool, r, b).await {
@@ -436,7 +500,7 @@ fn unlimited(data: &str) -> bool {
 // ---- the list of actions ----
 
 /// Each entry as {"do": name, "args": {...}}. `action` works for `do`; without `args`, the other fields are the arguments.
-fn listed(v: &Value) -> Result<Vec<Value>, ToolError> {
+pub(crate) fn listed(v: &Value) -> Result<Vec<Value>, ToolError> {
     let l = v.as_array().filter(|l| !l.is_empty()).ok_or_else(|| bad("actions must be a list such as [{\"do\":\"swap\",\"args\":{...}}], or give a recipe"))?;
     if l.len() > MAX_ACTIONS {
         return Err(bad(format!("A bundle takes up to {MAX_ACTIONS} actions")));
@@ -445,7 +509,7 @@ fn listed(v: &Value) -> Result<Vec<Value>, ToolError> {
     for (i, x) in l.iter().enumerate() {
         let from = if x["do"].is_string() { "do" } else { "action" };
         let name = x[from].as_str().unwrap_or("").trim().trim_start_matches("build_").trim_start_matches("build.").to_string();
-        if !BUILDERS.iter().any(|b| b.0 == name) && !OWN.contains(&name.as_str()) {
+        if !BUILDERS.iter().any(|b| b.0 == name) && !OWN.contains(&name.as_str()) && !crate::loops::STEPS.contains(&name.as_str()) {
             return Err(bad(format!("Step {}: \"{name}\" cannot be part of a bundle. Use one of: {}", i + 1, BUILDERS.iter().map(|b| b.0).chain(OWN).collect::<Vec<_>>().join(", "))));
         }
         if name == "bridge" && i + 1 != l.len() {
@@ -457,15 +521,22 @@ fn listed(v: &Value) -> Result<Vec<Value>, ToolError> {
     Ok(out)
 }
 
-fn yes(a: &Map<String, Value>, k: &str, or: bool) -> bool {
+pub(crate) fn yes(a: &Map<String, Value>, k: &str, or: bool) -> bool {
     a.get(k).and_then(|v| v.as_bool().or_else(|| v.as_str().and_then(|s| s.parse().ok()))).unwrap_or(or)
 }
 
 /// A recipe written out as actions, so the same list can be shown, signed and continued.
-async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ctx: &Ctx<'_>) -> Result<(String, Vec<Value>), ToolError> {
+pub(crate) async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ctx: &Ctx<'_>) -> Result<(String, Vec<Value>), ToolError> {
     let ids: Vec<String> = match a.get("tokenIds").and_then(|v| v.as_array()) { Some(l) => l.iter().filter_map(|x| x.as_str().map(String::from).or_else(|| x.as_u64().map(|n| n.to_string()))).collect(), None => text(a, "tokenId").into_iter().collect() };
     let pm = text(a, "positionManager");
     let mut range: Map<String, Value> = RANGE.iter().filter_map(|k| a.get(*k).map(|v| (k.to_string(), v.clone()))).collect();
+    // `positions` names each one with its own contract: numbers alone repeat between DEXes.
+    let chosen: Vec<(String, Option<String>)> = match a.get("positions").and_then(|v| v.as_array()) {
+        Some(l) => l.iter().filter_map(|x| { let x = x.as_object()?; Some((text(x, "tokenId")?, text(x, "positionManager"))) }).collect(),
+        None => ids.iter().map(|i| (i.clone(), pm.clone())).collect(),
+    };
+    let of = |(id, pm): &(String, Option<String>), act: &str| { let mut m = obj(json!({ "tokenId": id, "action": act })); if let Some(p) = pm { m.insert("positionManager".into(), json!(p)); } m };
+    let which = |n: usize| if n == 1 { format!("position #{}", chosen[0].0) } else { format!("{n} positions") };
     let position = |id: &str, act: &str| { let mut m = obj(json!({ "tokenId": id, "action": act })); if let Some(p) = &pm { m.insert("positionManager".into(), json!(p)); } m };
     let manage = |id: &str, act: &str| json!({ "do": "manage_position", "args": position(id, act) });
     let id = || ids.first().cloned().ok_or_else(|| bad("tokenId is required: the position's number, from wallet.positions"));
@@ -474,6 +545,7 @@ async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ct
     let staked_from = |n: usize| serde_json::from_str::<Value>(&restake.to_string().replace("$PREV", &format!("${n}"))).unwrap();
     let on = crate::portfolio::chain_label(chain).to_lowercase().replace(' ', "");
     match name {
+        "pt_loop_open" | "pt_loop_close" => crate::pt_loop::recipe(name, a, chain, wallet, ctx).await,
         "rebalance" => {
             let id = id()?;
             let p = place(id.clone()).await?;
@@ -491,17 +563,42 @@ async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ct
             Ok((format!("Move position #{id} to a new range"), l))
         }
         "exit" => {
-            if ids.is_empty() { id()?; }
+            if chosen.is_empty() { id()?; }
             let out = text(a, "tokenOut").ok_or_else(|| bad("tokenOut is required: the one token to end up with"))?;
-            let mut l: Vec<Value> = ids.iter().map(|i| manage(i, "close")).collect();
+            let mut l: Vec<Value> = chosen.iter().map(|c| json!({ "do": "manage_position", "args": of(c, "close") })).collect();
             let mut sell = obj(json!({ "tokenOut": out }));
             if let Some(s) = a.get("slippageBps") { sell.insert("slippageBps".into(), s.clone()); }
             l.push(json!({ "do": "sell_all", "args": sell }));
             let to = text(a, "to").or(text(a, "sendTo"));
             if let Some(to) = &to { l.push(json!({ "do": "send", "args": { "token": out, "amount": format!("$net.{out}"), "to": to } })); }
             if l.len() > MAX_ACTIONS { return Err(bad(format!("A bundle takes up to {} positions at once", MAX_ACTIONS - 2))); }
-            let what = if ids.len() == 1 { format!("position #{}", ids[0]) } else { format!("{} positions", ids.len()) };
-            Ok((format!("Close {what} into {out}{}", if to.is_some() { " and send it" } else { "" }), l))
+            Ok((format!("Close {} into {out}{}", which(chosen.len()), if to.is_some() { " and send it" } else { "" }), l))
+        }
+        "claim_and_send" => {
+            if chosen.is_empty() { id()?; }
+            let to = text(a, "to").or(text(a, "sendTo")).ok_or_else(|| bad("to is required: the address that receives it"))?;
+            // By its address: another token of the same name must never be the one that is sent.
+            let out = match text(a, "tokenOut") { Some(o) => Some(crate::swap::resolve_token(ctx.http, ctx.tokens, &o, &chain.to_string()).await?), None => None };
+            if chosen.len() > MAX_ACTIONS - 2 { return Err(bad(format!("A bundle takes up to {} positions at once", MAX_ACTIONS - 2))); }
+            let found = futures::future::join_all(chosen.iter().map(|(i, pm)| async move {
+                crate::positions::manage::place(ctx.http, chain, wallet, i.parse().map_err(|_| bad("tokenId must be a number"))?, pm.as_deref()).await
+            })).await;
+            let mut l = Vec::new();
+            for (c, p) in chosen.iter().zip(found) {
+                // A staked position earns its gauge's rewards, not the pool's fees.
+                let mut m = of(c, if p?.staked { "claim" } else { "collect" });
+                if m["action"] == "collect" && out.as_deref().is_some_and(crate::builders::is_native_name) { m.insert("receiveAs".into(), json!("native")); }
+                l.push(json!({ "do": "manage_position", "args": m }));
+            }
+            if let Some(out) = &out {
+                let mut sell = obj(json!({ "tokenOut": out }));
+                if let Some(s) = a.get("slippageBps") { sell.insert("slippageBps".into(), s.clone()); }
+                l.push(json!({ "do": "sell_all", "args": sell }));
+                l.push(json!({ "do": "send", "args": { "token": out, "amount": format!("$net.{out}"), "to": to } }));
+            } else {
+                l.push(json!({ "do": "send_all", "args": { "to": to } }));
+            }
+            Ok((format!("Claim from {} and send it", which(chosen.len())), l))
         }
         "compound" => {
             let id = id()?;
@@ -543,11 +640,32 @@ async fn recipe(name: &str, a: &Map<String, Value>, chain: i64, wallet: &str, ct
             if yes(a, "stake", true) { l.push(staked_from(2)); }
             Ok((format!("Open a position with {amount} {token}{}", if l.len() == 3 { " and stake it" } else { "" }), l))
         }
+        "split" => crate::split::recipe(a, chain, wallet, ctx).await,
+        _ if crate::loops::RECIPES.contains(&name) => crate::loops::recipe(name, a, chain, wallet, ctx).await,
         _ => Err(bad(format!("recipe must be one of {}", RECIPES.join(", ")))),
     }
 }
 
 // ---- building ----
+
+/// The pot of an action: money kept apart from the other actions' ("" for none).
+pub(crate) fn pot(x: &Value) -> String {
+    x["args"]["pot"].as_str().unwrap_or("").to_string()
+}
+
+/// The first token a pot spent more of than it was given and earned: that would be someone else's money.
+fn overdrawn(own: &IndexMap<String, i128>, done: &[Done], pots: &[String], p: &str) -> Option<(String, i128)> {
+    let mut m = own.clone();
+    for (d, _) in done.iter().zip(pots).filter(|x| x.1 == p) {
+        for (t, v) in &d.net { *m.entry(t.clone()).or_default() += v; }
+    }
+    m.into_iter().find(|x| x.1 < 0)
+}
+
+/// The first action of the plan step an action belongs to; 0 when the list is not a plan.
+pub(crate) fn scope(x: &Value) -> usize {
+    x["from"].as_u64().unwrap_or(0) as usize
+}
 
 /// Money put in from the wallet itself (`funds` of a balance action), in base units.
 async fn funds(l: &[Value], chain: i64, wallet: &str, ctx: &Ctx<'_>) -> Result<IndexMap<String, i128>, ToolError> {
@@ -586,6 +704,11 @@ struct Whole {
     names: IndexMap<String, (String, u32)>,
     /// The lender tokens among them.
     of: std::collections::HashMap<String, outcome::Of>,
+    /// What each action moved in the dry run, and dollars per whole token where a price is known.
+    real: Vec<IndexMap<String, i128>>,
+    px: IndexMap<String, f64>,
+    /// What a loop leaves on the lending market (src/loops.rs); null for every other list.
+    after: Value,
 }
 
 impl Whole {
@@ -604,6 +727,11 @@ impl Whole {
     /// A loan is told by its actions, as totals would count its bookkeeping: "Repay your 0.25 USDC loan in full and withdraw
     /// 0.000804 WETH from Aave." None for a list with other actions.
     fn loan(&self, actions: &[Value]) -> Option<String> {
+        let did: Vec<crate::loops::Did> = actions.iter().enumerate().map(|(i, x)| crate::loops::Did {
+            name: x["do"].as_str().unwrap_or("").into(), all: x["args"]["amount"].as_str().is_none_or(|a| a == "max"),
+            moved: self.done.get(i).into_iter().flat_map(|d| &d.net).filter_map(|(t, v)| { let (s, d) = self.names.get(t)?; Some((s.clone(), *v as f64 / 10f64.powi(*d as i32), self.of.get(t).cloned())) }).collect(),
+        }).collect();
+        if let Some(t) = crate::loops::say(&did) { return Some(t); }
         let mut say: Vec<String> = vec![];
         for (i, x) in actions.iter().enumerate() {
             match x["do"].as_str()? {
@@ -640,21 +768,47 @@ impl Whole {
 
 /// Builds the actions from `start` on, then dry runs every transaction once more in one go.
 async fn run(l: &[Value], start: usize, before: Vec<Done>, floor: u128, chain: i64, wallet: &str, ctx: &Ctx<'_>) -> Result<Whole, ToolError> {
-    let mut w = World { ctx, chain, wallet: wallet.to_lowercase(), done: before, funds: funds(l, chain, wallet, ctx).await?, ahead: vec![], at: block(ctx.http, chain, floor).await, now: 0 };
+    let pots: Vec<String> = l.iter().map(pot).collect();
+    let mut w = World { ctx, chain, wallet: wallet.to_lowercase(), done: before, funds: IndexMap::new(), pots, real: vec![IndexMap::new(); l.len()], from: 0, ahead: vec![], at: block(ctx.http, chain, floor).await, now: 0 };
     w.done.resize(l.len(), Done::default());
-    let mut parts = Vec::new();
-    for (i, x) in l.iter().enumerate().skip(start) {
+    let mut parts: Vec<(usize, String, Built)> = Vec::new();
+    for (i, x) in l.iter().enumerate() {
+        // The money each plan step puts in from the wallet, known once the steps before it are.
+        if scope(x) == i || i == 0 {
+            (w.from, w.now) = (scope(x), i);
+            let mut own: Vec<Value> = l.iter().filter(|y| scope(y) == w.from).cloned().collect();
+            if i > 0 {
+                for y in own.iter_mut().filter(|y| y["args"]["funds"].is_object()) { y["args"]["funds"] = w.fill(&y["args"]["funds"]).await.map_err(|e| ToolError(format!("Step {} cannot be built, so no link was made: {e}", i + 1)))?; }
+            }
+            let names: indexmap::IndexSet<String> = own.iter().map(pot).collect();
+            for p in names {
+                let mine: Vec<Value> = own.iter().filter(|y| pot(y) == p).cloned().collect();
+                let f = w.on_top(funds(&mine, chain, wallet, ctx)).await?;
+                w.funds.insert((w.from, p), f);
+            }
+        }
+        if i < start { continue; }
         w.now = i;
         let name = x["do"].as_str().unwrap_or("");
         let b = w.action(name, x["args"].as_object().unwrap_or(&Map::new())).await.map_err(|e| ToolError(format!("Step {} ({}) cannot be built, so no link was made: {e}", i + 1, name.replace('_', " "))))?;
         let label = if b.label.is_empty() { "Nothing to swap".to_string() } else { tidy(&b.label.join(", then ")) };
         parts.push((i, label, b));
     }
+    for ((_, p), put) in w.funds.iter().filter(|x| !x.0.1.is_empty()) {
+        if let Some((t, v)) = overdrawn(put, &w.done, &w.pots, p) {
+            return Err(ToolError(format!("Part {p} would use {} {} more than its own share, so no link was made.", w.amount(&t, -v).await, w.meta(&t).await.0)));
+        }
+    }
     let own: Vec<(String, String, u128)> = parts.iter().flat_map(|p| &p.2.txs).map(|t| (t["to"].as_str().unwrap_or("").into(), t["data"].as_str().unwrap_or("0x").into(), outcome::u(&t["value"]))).collect();
     if own.is_empty() {
         return Err(ToolError("There is nothing to sign.".into()));
     }
     let steps: Vec<Step> = own.iter().map(|(t, d, v)| Step { to: t, data: d, value: *v }).collect();
+    let after = if crate::loops::is_loop(l) {
+        let results: Vec<&Value> = parts.iter().flat_map(|p| &p.2.results).map(|x| &x.1).collect();
+        let before = crate::loops::health(l, chain, &w.wallet, ctx).await;
+        w.on_top(Box::pin(crate::loops::end(l, &results, before, chain, &w.wallet, ctx))).await?
+    } else { Value::Null };
     w.ahead.clear();
     let (sims, moved) = w.on_top(crate::sim::run(ctx.http, chain, wallet, &steps)).await.ok_or_else(|| ToolError("The dry run of the whole list did not answer, so no link was made. Try again in a moment.".into()))?;
     if let Some(at) = sims.iter().position(|s| s["status"] != "passed") {
@@ -670,9 +824,10 @@ async fn run(l: &[Value], start: usize, before: Vec<Done>, floor: u128, chain: i
     let wrapped = crate::tokens::wrapped_native(chain).unwrap_or("").to_lowercase();
     let coin = |t: &str| (chain, if t == COIN { wrapped.clone() } else { t.to_string() });
     let px = crate::missed::trial(crate::portfolio::prices(ctx.http, &names.keys().map(|t| coin(t)).collect::<Vec<_>>())).await.0;
-    let added = parts.iter().filter_map(|(i, _, _)| {
+    let added = parts.iter().filter_map(|(i, _, b)| {
         let which = match l[*i]["do"].as_str() {
             Some("add_to_position") => format!("position #{}", text(l[*i]["args"].as_object()?, "tokenId")?),
+            Some("add_liquidity") if !w.pots[*i].is_empty() => format!("the {} position", b.results.last().and_then(|r| r.1["pair"].as_str()).unwrap_or("new")),
             Some("add_liquidity") => "the new position".to_string(),
             _ => return None,
         };
@@ -684,7 +839,17 @@ async fn run(l: &[Value], start: usize, before: Vec<Done>, floor: u128, chain: i
         (!put.is_empty()).then_some((*i, which, put))
     }).collect();
     let of = futures::future::join_all(names.iter().map(|(t, (s, _))| async move { Some((t.clone(), outcome::of(ctx.http, chain, t, s).await?)) })).await.into_iter().flatten().collect();
-    Ok(Whole { done: w.done, parts, sims, lines, moved, added, names, of })
+    let px: IndexMap<String, f64> = names.keys().filter_map(|t| Some((t.clone(), *px.get(&coin(t))?))).collect();
+    // A deposit at a price far from the market is lost to the first trader who evens it out.
+    for (i, _, b) in parts.iter_mut() {
+        let Some((_, r)) = b.results.last().filter(|r| r.0 == "build_add_liquidity") else { continue };
+        match crate::split::off_market(r, &px) {
+            Some(x) if x > 10.0 => return Err(ToolError(format!("The {} pool (step {}) trades {} away from the market price. A deposit there would lose money at once, so no link was made. Leave this pool out.", r["pair"].as_str().unwrap_or("?"), *i + 1, format_args!("{x:.0}%")))),
+            Some(x) if x > 3.0 && !b.warnings.iter().any(|w| w.contains("away from the market price")) => b.warnings.push(format!("The {} pool trades {x:.1}% away from the market price, which can cost you part of the deposit.", r["pair"].as_str().unwrap_or("?"))),
+            _ => {}
+        }
+    }
+    Ok(Whole { done: w.done, parts, sims, lines, moved, added, names, of, real: w.real, px, after })
 }
 
 /// Whether an action needs the number of a position an earlier one opens. Others open positions all the time, so that number
@@ -754,7 +919,13 @@ fn warnings_of(w: &Whole) -> Vec<String> {
         }
         all.extend(b.warnings.iter().cloned());
     }
+    if let Some(f) = crate::pt_loop::facts(&w.parts.iter().flat_map(|p| &p.2.results).collect::<Vec<_>>()) { all.splice(0..0, crate::pt_loop::loop_warnings(&f)); }
     if !owes(w) { all.retain(|x| !x.starts_with(crate::lend::MUST_REPAY)); }
+    // A loop is told as a whole, not once per loan and withdrawal in it.
+    if let Some(l) = w.after["warnings"].as_array() {
+        all.retain(|x| !x.starts_with(crate::lend::MUST_REPAY) && !x.starts_with("This wallet has borrowed on Aave"));
+        all.splice(0..0, l.iter().filter_map(|x| x.as_str().map(String::from)));
+    }
     let mut seen = std::collections::HashSet::new();
     all.retain(|x| !x.starts_with("Gas (about $0)") && seen.insert(x.clone()));
     all
@@ -811,18 +982,29 @@ fn preview(title: &str, chain_id: i64, chain: &str, w: &Whole, warnings: &[Strin
         }
     }
     for (a, sym, to) in sent_of(w) { changes.push(json!({ "label": "You send away", "detail": format!("{sym} to {to}"), "amount": format!("-{} {sym}", outcome::short(a)), "tone": "out" })); }
-    let opened = results().filter(|(t, r)| *t == "build_add_liquidity" && r["range"].is_object()).last();
+    let all_opened: Vec<_> = results().filter(|(t, r)| *t == "build_add_liquidity" && r["range"].is_object()).collect();
+    let opened = all_opened.last().filter(|_| all_opened.len() == 1);
     if let Some((_, id)) = w.moved.nft_out.first() { changes.push(json!({ "label": "Position", "detail": format!("on {chain}"), "amount": format!("#{id} leaves the wallet"), "tone": "out" })); }
     if let Some((_, r)) = opened {
         changes.push(json!({ "label": "You get", "detail": "A liquidity position", "amount": r["pair"], "tone": "in" }));
+    } else {
+        for (_, r) in &all_opened { changes.push(json!({ "label": "You get", "detail": format!("A liquidity position on {}", r["dex"].as_str().unwrap_or(chain)), "amount": r["pair"], "tone": "in" })); }
     }
     let mut rows: Vec<Value> = w.parts.iter().map(|(i, l, _)| json!({ "label": format!("Step {}", i + 1), "value": l })).collect();
     if let Some((_, r)) = opened {
         for x in r["preview"]["rows"].as_array().into_iter().flatten() { rows.push(x.clone()); }
+    } else {
+        for (_, r) in &all_opened { rows.push(json!({ "label": format!("Range {}", r["pair"].as_str().unwrap_or("?")), "value": crate::split::range_text(&r["range"]) })); }
     }
-    for (_, r) in results().filter(|(t, _)| *t == "build_borrow" && owes(w)) {
+    for (_, r) in results().filter(|(t, _)| *t == "build_borrow" && owes(w) && w.after.is_null()) {
         rows.extend(r["preview"]["rows"].as_array().into_iter().flatten().cloned());
     }
+    rows.extend(w.after["rows"].as_array().into_iter().flatten().cloned());
+    // One trade shows all its numbers; in a loop only the sum of it means something.
+    let looped = crate::pt_loop::facts(&results().collect::<Vec<_>>());
+    let fixed: Vec<&Value> = results().filter(|(t, _)| *t == "build_pendle").map(|(_, r)| &r["fixed"]).collect();
+    if let Some(f) = &looped { rows.extend(crate::pt_loop::fact_rows(f)); } else if let [f] = fixed[..] { rows.extend(crate::pendle_build::rows(f)); }
+    if let Some((_, r)) = results().filter(|(t, _)| *t == "build_morpho_loan").last() { rows.extend(crate::pt_loop::loan_rows(&r["loan"])); }
     for (_, r) in results().filter(|(t, _)| *t == "build_send") {
         rows.push(json!({ "label": "Sent to", "value": r["recipient"] }));
     }
@@ -843,14 +1025,30 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     if crate::jup::is_solana(&chain_in) { return Err(bad("A bundle is for EVM chains. Solana actions are signed one by one")); }
     let chain = crate::lite::rpc_chain_id(&chain_in).ok_or_else(|| bad("BTB does not know this chain"))?;
+    if a.get("steps").is_some_and(|v| !v.is_null()) { return crate::plan::build(a, chain, &wallet, ctx).await; }
     let (title, actions) = match opt_str(a, "recipe")? {
         Some(r) => recipe(r.trim(), a, chain, &wallet, ctx).await?,
         None => (String::new(), listed(a.get("actions").unwrap_or(&Value::Null))?),
     };
+    let title = if title.is_empty() { opt_str(a, "title")?.unwrap_or_default() } else { title };
+    linked(title, actions, chain, wallet, ctx).await
+}
+
+/// Dollars the 1% swap fee takes in all; None when a swap's worth is not known.
+fn fee_usd(w: &Whole) -> Option<f64> {
+    w.parts.iter().flat_map(|p| &p.2.results).filter(|(t, _)| *t == "build_swap").map(|(_, r)| {
+        let pct = r["quote"]["btbFeePct"].as_f64()?;
+        if pct == 0.0 { return Some(0.0); }
+        r["quote"]["amountOutUsd"].as_f64().filter(|x| *x > 0.0).map(|x| x * pct / (100.0 - pct))
+    }).try_fold(0.0, |a, x| Some(a + x?))
+}
+
+/// A checked list of actions, dry run and sealed into one sign link. An empty title is made from the number of steps.
+pub(crate) async fn linked(title: String, actions: Vec<Value>, chain: i64, wallet: String, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let w = run(&actions, 0, vec![], 0, chain, &wallet, ctx).await?;
     let label = crate::portfolio::chain_label(chain);
     let count = w.parts.iter().filter(|p| !p.2.txs.is_empty()).count();
-    let title = if title.is_empty() { opt_str(a, "title")?.unwrap_or_else(|| format!("{count} step{} on {label}", if count == 1 { "" } else { "s" })) } else { title };
+    let title = if title.is_empty() { format!("{count} step{} on {label}", if count == 1 { "" } else { "s" }) } else { title };
     let warnings = warnings_of(&w);
     let gas_units: u64 = w.sims.iter().filter_map(|s| s["gasUsed"].as_u64()).sum();
     let coin = (chain, crate::tokens::wrapped_native(chain).unwrap_or("").to_string());
@@ -860,16 +1058,33 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let steps = steps_of(&w, &actions);
     let n = steps.len();
     let summary = w.loan(&actions).unwrap_or_else(|| headline(if title.contains("0x") { "Run this list" } else { &title }, count, &w.felt(), sent_of(&w).first(), &w.added.iter().map(|x| Whole::added_text(&x.2)).collect::<Vec<_>>().join(" and "), &label));
+    let shared = actions.iter().any(|x| !pot(x).is_empty());
+    let one_split = shared && actions.iter().all(|x| scope(x) == 0);
+    let summary = if one_split { format!("{title} on {label}.") } else { summary };
+    // Several transfers: the first one alone would be half the truth.
+    let gone = sent_of(&w);
+    let summary = if gone.len() > 1 {
+        let places: std::collections::HashSet<String> = gone.iter().map(|s| s.2.to_lowercase()).collect();
+        let to = if places.len() == 1 { format!("the address ending {}", outcome::last4(&gone[0].2)) } else { format!("{} addresses", places.len()) };
+        let what = if gone.len() == 2 { format!("{} {} and {} {} go", outcome::say(gone[0].0), gone[0].1, outcome::say(gone[1].0), gone[1].1) } else { format!("{} transfers go", gone.len()) };
+        format!("{count} steps on {label}: {what} to {to}.")
+    } else { summary };
     let warning = outcome::warning(&warnings);
     let now = chrono::Utc::now().timestamp_millis();
     let swaps = w.parts.iter().flat_map(|p| &p.2.results).any(|(t, r)| *t == "build_swap" && r["quote"]["btbFeePct"].as_f64().unwrap_or(0.0) > 0.0);
-    let fee = swaps.then(|| format!("{}% of each swap, already taken from the amounts", crate::pools::num_text(crate::swap::BTB_SWAP_FEE_BPS as f64 / 100.0)));
-    let extra = json!({ "bundle": actions, "builtAt": now, "promise": promise(&w.lines, &sent_of(&w), gross(&w.done, &w.lines)), "fee": fee, "expect": expect(&w.done), "bridge": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_bridge").map(|(_, r)| crate::builders::bridge_info(r)), "names": w.names_json(), "added": added_json(&w.added), "summary": summary, "warning": warning, "warnings": warnings, "sendTo": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_send").map(|(_, r)| r["recipient"].clone()), "partLabels": w.parts.iter().map(|p| p.1.clone()).collect::<Vec<_>>() });
+    let fee = swaps.then(|| format!("{}% of each swap, already taken from the amounts{}", crate::pools::num_text(crate::swap::BTB_SWAP_FEE_BPS as f64 / 100.0), w.after["fees"]["btbUsd"].as_f64().map(|x| format!(", about {} in all", crate::preview::usd(x))).unwrap_or_default()));
+    // Every address money goes to, each once.
+    let mut to: Vec<String> = sent_of(&w).into_iter().map(|s| s.2).collect();
+    let mut seen = std::collections::HashSet::new();
+    to.retain(|t| seen.insert(t.to_lowercase()));
+    let to = (!to.is_empty()).then(|| to.join(", "));
+    let extra = json!({ "bundle": actions, "builtAt": now, "promise": promise(&w.lines, &sent_of(&w), gross(&w.done, &w.lines)), "fee": fee, "expect": expect(&w.done), "bridge": w.parts.iter().flat_map(|p| &p.2.results).find(|(t, _)| *t == "build_bridge").map(|(_, r)| crate::builders::bridge_info(r)), "loopRows": w.after["rows"], "names": w.names_json(), "added": added_json(&w.added), "summary": summary, "warning": warning, "warnings": warnings, "sendTo": to, "partLabels": w.parts.iter().map(|p| p.1.clone()).collect::<Vec<_>>() });
     let bridge = actions.last().is_some_and(|x| x["do"] == "bridge");
     let mut r = json!({
         "chainId": chain, "wallet": wallet, "title": title,
         "actions": w.parts.iter().map(|(i, l, b)| json!({ "step": i + 1, "do": actions[*i]["do"], "label": l, "transactions": b.txs.len(), "args": actions[*i]["args"] })).collect::<Vec<_>>(),
         "preview": preview(&title, chain, &label, &w, &warnings, gas_usd),
+        "costs": { "networkUsd": gas_usd, "btbFeeUsd": fee_usd(&w), "btbFeePct": if swaps { json!(crate::swap::BTB_SWAP_FEE_BPS as f64 / 100.0) } else { json!(0) } },
         "summary": summary, "summaryLines": spoken(&w, &label), "warning": warning, "warnings": warnings,
         "simulation": { "status": "passed", "note": "The whole list was dry run in order, each transaction on the state the one before leaves." },
         "signing": {
@@ -881,6 +1096,18 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
         "transactions": steps.iter().enumerate().map(|(i, s)| json!({ "step": i + 1, "action": s["part"].as_u64().unwrap_or(0) + 1, "label": s["label"], "chainId": chain, "from": wallet, "to": s["to"], "data": s["data"], "value": s["value"], "gas": s["gas"] })).collect::<Vec<_>>(),
         "notes": ["Later steps use the least the earlier ones are sure to bring in, so a small rest can stay in the wallet.", "Give the person the sign link, not these transactions: the page builds the list again from live balances right before signing.", "Nothing was signed or sent. Not financial advice."],
     });
+    if shared {
+        let built: Vec<(usize, &Value)> = w.parts.iter().filter_map(|(i, _, b)| Some((*i, b.results.last().filter(|x| x.0 == "build_add_liquidity").map(|x| &x.1)?))).collect();
+        // A plan can hold several splits: each is told on its own.
+        let at: indexmap::IndexSet<usize> = actions.iter().filter(|x| !pot(x).is_empty()).map(scope).collect();
+        let mut all: Vec<Value> = at.iter().map(|s| { let mut o = crate::split::report(&actions, *s, &w.real, &w.names, &w.px, &built); o["firstAction"] = json!(s + 1); o }).collect();
+        if all.len() == 1 { r["split"] = all.remove(0); } else { r["splits"] = json!(all); }
+    }
+    if w.after.is_object() { r["loop"] = w.after.clone(); if let Some(o) = r["loop"].as_object_mut() { o.remove("rows"); o.remove("warnings"); } }
+    let fixed: Vec<&Value> = w.parts.iter().flat_map(|p| &p.2.results).filter(|(t, _)| *t == "build_pendle").map(|(_, r)| &r["fixed"]).collect();
+    if !fixed.is_empty() { r["pendle"] = json!(fixed); }
+    if let Some(f) = crate::pt_loop::facts(&w.parts.iter().flat_map(|p| &p.2.results).collect::<Vec<_>>()) { r["loop"] = f; }
+    if let Some((_, m)) = w.parts.iter().flat_map(|p| &p.2.results).filter(|(t, _)| *t == "build_morpho_loan").last() { r["loan"] = m["loan"].clone(); }
     if bridge { r["afterwards"] = json!("The bridge is the last step. Once the money arrives (tx.bridge_status), continue on the other chain with a second link."); }
     let (url, _) = crate::signlink::seal_plan(&title, chain, &wallet, steps, extra).ok_or_else(|| ToolError("The list passed its dry run, but BTB cannot make a sign link right now. Try again in a few minutes.".into()))?;
     crate::signlink::put_link(&mut r, &url);
@@ -972,7 +1199,8 @@ pub async fn refresh(token: &str, status: &Value, ctx: &Ctx<'_>) -> Result<Value
     let parts: Vec<usize> = steps.iter().map(|s| s["part"].as_u64().unwrap_or(0) as usize).collect();
     let mut before = vec![Done::default(); actions.len()];
     let (mut seen, mut floor) = (std::collections::HashSet::new(), 0);
-    let coin = actions.iter().any(|x| { let t = x.to_string().to_lowercase(); t.contains("eth\"") || t.contains("native") || t.contains("bnb\"") });
+    // The coin also counts when only a pool pays in it (Uniswap V4): the first build saw it move.
+    let coin = plan["names"][COIN].is_array() || actions.iter().any(|x| { let t = x.to_string().to_lowercase(); t.contains("eth\"") || t.contains("native") || t.contains("bnb\"") });
     let hash = |i: usize| status["steps"][i]["hash"].as_str().unwrap_or("").to_string();
     for i in 0..done {
         let h = hash(i);
@@ -1003,6 +1231,7 @@ pub async fn refresh(token: &str, status: &Value, ctx: &Ctx<'_>) -> Result<Value
         p["expect"] = expect(&w.done);
         for (t, n) in w.names_json() { p["names"][&t] = n; }
         if !w.added.is_empty() { p["added"] = added_json(&w.added); }
+        if w.after["rows"].is_array() { p["loopRows"] = w.after["rows"].clone(); }
         p["builtAt"] = json!(chrono::Utc::now().timestamp_millis());
         p["warning"] = json!(outcome::warning(&warnings));
         p["note"] = json!(changed);
@@ -1025,28 +1254,38 @@ pub fn definitions(write: &Value) -> Vec<Value> {
     let does: Vec<&str> = BUILDERS.iter().map(|b| b.0).chain(OWN).collect();
     vec![json!({
         "name": "build_bundle", "title": "Several actions, one sign link (unsigned)",
-        "description": "Any ordered list of build actions on one EVM chain as one dry run and one sign link, or a ready-made recipe. Use it whenever a person wants more than one thing done. A step can use an earlier one's result: \"$1.WETH\" is all WETH step 1 brings in, \"$3.tokenId\" the position step 3 opens, \"$net.USDC\" what all earlier steps leave. If any step would fail there is no link, and the answer names the step and why. Wallets with atomic batches sign once, all or nothing; others confirm in order on the same page, and a stop halfway is continued from live balances. Recipes: rebalance (tokenId, a new range, restake), exit (tokenId or tokenIds, tokenOut, optional to), compound (tokenId), increase (tokenId, token, amount: adds money to an open position; a staked one is unstaked and staked again), zap_and_stake (pool, token, amount, a range, stake).",
+        "description": "Any ordered list of build actions on one EVM chain as one dry run and one sign link, or a ready-made recipe. Use it whenever a person wants more than one thing done. A step can use an earlier one's result: \"$1.WETH\" is all WETH step 1 brings in, \"$3.tokenId\" the position step 3 opens, \"$net.USDC\" what all earlier steps leave. If any step would fail there is no link, and the answer names the step and why. Wallets with atomic batches sign once, all or nothing; others confirm in order on the same page, and a stop halfway is continued from live balances. Recipes: rebalance (tokenId, a new range, restake), exit (tokenId or tokenIds, tokenOut, optional to), compound (tokenId), increase (tokenId, token, amount: adds money to an open position; a staked one is unstaked and staked again), zap_and_stake (pool, token, amount, a range, stake), claim_and_send (tokenId, tokenIds or positions, to, optional tokenOut: claims fees and rewards and sends them), split (token, amount, pools with sharePct and a range each, stake: one amount across several pools, each using only its own share; the answer lists every pool under split), loop_open (collateral, debt, amount, rounds, ltvPct: lends, then borrows, swaps and lends again each round; the answer's `loop` has the health factor, what is supplied and owed, the liquidation price and all fees: show them first), loop_close (collateral, debt: sells collateral to repay all; `loop.unfinished` says when it needs another signature), pt_loop_open (collateral: a Pendle PT, debt, amount, rounds, ltvPct: buy the PT, use it on Morpho, borrow, buy more), pt_loop_close (collateral, debt). A plan of several recipes and lists goes into steps: one signature for each 12 actions.",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Chain name or id. Everything happens on this chain; a bridge may come last." },
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The wallet that signs." },
-            "actions": { "type": "array", "maxItems": MAX_ACTIONS, "description": "In order. Each step's args are those of the same build action, without chain and wallet. Also: balance (swap what is there into a pool's two tokens for a range), sell_all (sell everything the steps brought in for tokenOut), add_to_position, and add_liquidity with amount \"$net\" (put in all that fits).",
+            "actions": { "type": "array", "maxItems": MAX_ACTIONS, "description": "In order. Each step's args are those of the same build action, without chain and wallet. Also: balance (swap what is there into a pool's two tokens for a range), sell_all (sell everything the steps brought in for tokenOut), send_all (send all of it to an address), add_to_position, and add_liquidity with amount \"$net\" (put in all that fits). Actions with the same args.pot use only each other's money.",
                 "items": { "type": "object", "properties": { "do": { "type": "string", "enum": does }, "args": { "type": "object" } }, "required": ["do"] } },
             "recipe": { "type": "string", "enum": RECIPES, "description": "Instead of actions." },
+            "steps": { "type": "array", "maxItems": crate::plan::MAX_STEPS, "description": "Instead of actions: a plan, in order. Each step is {recipe, args} or {actions}, and counts its own \"$1\" and \"$net\". \"$plan.USDC\" is what the steps before it leave. A step that sends money must be last. Over 12 actions the answer names what is left for a second signature (signatures).",
+                "items": { "type": "object", "properties": { "recipe": { "type": "string" }, "args": { "type": "object" }, "actions": { "type": "array", "items": { "type": "object" } }, "label": { "type": "string" } } } },
+            "positions": { "type": "array", "description": "exit and claim_and_send: several positions, each with its own contract.", "items": { "type": "object", "properties": { "tokenId": { "type": "string" }, "positionManager": { "type": "string" } }, "required": ["tokenId"] } },
             "tokenId": { "type": "string", "description": "Recipes: the position's number, from wallet.positions." },
-            "tokenIds": { "type": "array", "items": { "type": "string" }, "description": "exit: several positions." },
+            "tokenIds": { "type": "array", "items": { "type": "string" }, "description": "exit, claim_and_send: several positions." },
             "positionManager": { "type": "string", "description": "Recipes: the contract the position lives in, when the number alone is not enough." },
             "pool": { "type": "string", "description": "zap_and_stake: the pool key." },
-            "token": { "type": "string", "description": "zap_and_stake and increase: the token to start from." },
-            "amount": { "type": "string", "description": "zap_and_stake and increase: how much of it, or \"max\"." },
-            "tokenOut": { "type": "string", "description": "exit: the token to end up with." },
-            "to": { "type": "string", "description": "exit: send the result to this full address." },
+            "pools": crate::split::schema(),
+            "token": { "type": "string", "description": "zap_and_stake, increase and split: the token to start from." },
+            "amount": { "type": "string", "description": "zap_and_stake, increase, split and loop_open: how much of it, or \"max\"." },
+            "tokenOut": { "type": "string", "description": "exit: the token to end up with. claim_and_send: sell all into it first; without it each token is sent as it is." },
+            "to": { "type": "string", "description": "exit, claim_and_send: send the result to this full address." },
             "rangePct": { "type": "number", "description": "New range: percent each way. rebalance without a range keeps the old width." },
             "minPrice": { "type": "number" }, "maxPrice": { "type": "number", "description": "New range by price, token1 per token0." },
             "rangeTicks": { "type": "integer" }, "oneSide": { "type": "string", "enum": ["above", "below"] },
             "swap": { "type": "boolean", "description": "rebalance: swap so both sides fit the new range. Default true." },
             "restake": { "type": "boolean", "description": "rebalance, compound: stake afterwards. Default: when it was staked." },
-            "stake": { "type": "boolean", "description": "zap_and_stake: default true." },
+            "stake": { "type": "boolean", "description": "zap_and_stake: default true. split: default false; stakes the positions whose pool has staking." },
+            "marketId": { "type": "string", "description": "pt_loop: Morpho's market, when not the largest one for this pair." },
             "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000 },
+            "collateral": { "type": "string", "description": "loop_open and loop_close: the token to lend. pt_loop: the PT or its Pendle market." },
+            "debt": { "type": "string", "description": "loop_open and loop_close: the token to borrow. pt_loop: the token to borrow, also what you start with, default USDC." },
+            "rounds": { "type": "integer", "minimum": 1, "maximum": 3, "description": "loop_open: how often to borrow, swap and lend, default 1. pt_loop_open: how often to borrow and buy again, default 2." },
+            "protocol": { "type": "string", "enum": ["aave", "compound"], "description": "loop_open and loop_close: where. Default: Aave, or Compound when Aave does not allow the pair; a close finds the loop itself." },
+            "ltvPct": { "type": "number", "minimum": 1, "maximum": 97, "description": "loop_open: how much to borrow of each supply, in percent of its value. pt_loop_open: the same, default 60." },
             "title": { "type": "string", "description": "Shown on the sign page for a list of your own." }
         }, "required": ["chain", "wallet"] },
         "annotations": write.clone(),
@@ -1062,6 +1301,7 @@ mod tests {
         assert_eq!(reference("$1.WETH"), Some((1, "WETH")));
         assert_eq!(reference("$net.USDC"), Some((0, "USDC")));
         assert_eq!(reference("$12.tokenId"), Some((12, "tokenId")));
+        assert_eq!(reference("$plan.0xab"), Some((PLAN, "0xab")));
         for s in ["100", "$net", "$0.X", "$x.Y", "$1.", "USDC"] { assert_eq!(reference(s), None, "{s}"); }
     }
 
@@ -1092,6 +1332,16 @@ mod tests {
         // One sided ranges take one token only.
         assert_eq!(surplus([5.0e18, 7.0e18], [1.0, 0.0], 1.0).unwrap(), (1, 7.0e18));
         assert!(surplus([0.0, 0.0], [1.0, 1.0], 1.0).is_none());
+    }
+
+    #[test]
+    fn a_pot_cannot_spend_anothers_money() {
+        let d = |l: &[(&str, i128)]| Done { net: l.iter().map(|x| (x.0.to_string(), x.1)).collect(), nft: None };
+        let (done, pots) = (vec![d(&[("usdc", -50), ("weth", 7)]), d(&[("usdc", -50), ("weth", -7)]), d(&[("usdc", -61)])], vec!["1".to_string(), "1".into(), "2".into()]);
+        let put = |n| [("usdc".to_string(), n)].into_iter().collect::<IndexMap<_, _>>();
+        assert_eq!(overdrawn(&put(100), &done, &pots, "1"), None);
+        assert_eq!(overdrawn(&put(60), &done, &pots, "2"), Some(("usdc".into(), -1)));
+        assert_eq!(overdrawn(&put(61), &done, &pots, "2"), None);
     }
 
     #[test]

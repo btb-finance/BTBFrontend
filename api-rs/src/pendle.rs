@@ -6,11 +6,11 @@ use serde_json::{json, Map, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-const CHAINS: &[i64] = &[1, 8453, 42161, 56, 10, 999, 9745, 146];
+pub const CHAINS: &[i64] = &[1, 8453, 42161, 56, 10, 999, 9745, 143, 146];
 
 static CACHE: LazyLock<Mutex<Option<(Instant, Vec<(i64, Value)>)>>> = LazyLock::new(Default::default);
 
-async fn markets(http: &reqwest::Client) -> Vec<(i64, Value)> {
+pub(crate) async fn markets(http: &reqwest::Client) -> Vec<(i64, Value)> {
     if let Some((at, v)) = CACHE.lock().unwrap().as_ref() && at.elapsed() < Duration::from_mins(15) {
         return v.clone();
     }
@@ -60,7 +60,7 @@ pub async fn pendle_markets(a: &Map<String, Value>, http: &reqwest::Client) -> R
             "liquidityUsd": crate::pools::num(liq.round()),
             "underlyingApyRangePct": { "min": m["details"]["yieldRange"]["min"].as_f64().map(|x| crate::pools::num((x * 10000.0).round() / 100.0)), "max": m["details"]["yieldRange"]["max"].as_f64().map(|x| crate::pools::num((x * 10000.0).round() / 100.0)) },
             "pt": addr("pt"), "underlying": addr("underlyingAsset"),
-            "how": "Buy the PT through Pendle's app or its Convert API (get_protocol(\"pendle\") has the recipe); BTB does not build Pendle trades yet.",
+            "how": "build_pendle buys the PT with any token in one sign link, sells it before maturity and redeems it after.",
         })));
     }
     rows.sort_by(|x, y| y.0.total_cmp(&x.0));
@@ -77,7 +77,7 @@ pub async fn pendle_markets(a: &Map<String, Value>, http: &reqwest::Client) -> R
 
 pub fn definition(read: &Value) -> Value {
     json!({ "name": "pendle_markets", "title": "Fixed rates (Pendle)",
-        "description": "Fixed yields on Pendle: each active market's fixed APY (locked by buying its PT and holding to maturity), maturity date, days left, liquidity and the underlying's recent APY range, on Ethereum, Base, Arbitrum, BNB Chain, Optimism, HyperEVM, Plasma and Sonic. Answers \"can I lock a fixed rate on my USDe / ETH\".",
+        "description": "Fixed yields on Pendle: each active market's fixed APY (locked by buying its PT and holding to maturity), maturity date, days left, liquidity and the underlying's recent APY range, on Ethereum, Base, Arbitrum, BNB Chain, Optimism, HyperEVM, Plasma, Monad and Sonic. build_pendle locks one in. Answers \"can I lock a fixed rate on my USDe / ETH\".",
         "inputSchema": { "type": "object", "properties": {
             "token": { "type": "string", "description": "Part of the market name, e.g. \"sUSDe\", \"wstETH\", \"USDC\"." },
             "chain": { "type": "string" }, "minLiquidityUsd": { "type": "number", "description": "Default 500000." },

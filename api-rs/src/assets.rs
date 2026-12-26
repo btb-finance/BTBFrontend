@@ -185,7 +185,7 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
         let (mut price, mut logo, mut best) = (None, None, 0.0);
         let mut mine: Vec<usize> = Vec::new();
         for p in &pairs {
-            let tvl = f(&p["liquidity"]["usd"]);
+            let tvl = crate::pairprice::believable_usd(p, &address);
             let (Some(id), Some(b), Some(q)) = (p["pairAddress"].as_str(), p["baseToken"]["address"].as_str(), p["quoteToken"]["address"].as_str()) else { continue };
             let is_base = key(chain_id, b) == me;
             if !is_base && key(chain_id, q) != me {

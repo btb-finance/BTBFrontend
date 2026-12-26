@@ -2,7 +2,7 @@
 //! rates, Kamino on Solana) ranked by yield, and liquid staking tokens. Liquidity pools live on the Pools page, not here. A lending or vault row has a Deposit button that opens `/earn/deposit` in the side panel, as Add LP does.
 //!
 //! Numbers come from `compare_yield` and `staking_rates`; deposits are built by `build_lend` and `build_vault_deposit`.
-//! The ranking, the filters and the choice of which rows can be deposited in one tap are all done here, not in the script.
+//! The list starts with places that pay something and take a deposit right here; "Apps" adds the ones that need their own app.
 
 use super::*;
 
@@ -10,13 +10,14 @@ const TOKENS: [&str; 8] = ["USDC", "USDT", "USDe", "DAI", "ETH", "WBTC", "SOL", 
 const CHAINS: [(&str, &str); 9] = [("", "All chains"), ("ethereum", "Ethereum"), ("base", "Base"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("bnb", "BNB"), ("polygon", "Polygon"), ("avalanche", "Avalanche"), ("solana", "Solana")];
 const KINDS: [(&str, &str); 5] = [("", "All types"), ("lend", "Lending"), ("vault", "Vaults"), ("fixed", "Fixed rate"), ("savings", "Savings")];
 const PROTOCOLS: [(&str, &str); 13] = [("", "All protocols"), ("aave", "Aave"), ("morpho", "Morpho"), ("compound", "Compound"), ("fluid", "Fluid"), ("euler", "Euler"), ("spark", "Spark"), ("moonwell", "Moonwell"), ("venus", "Venus"), ("kamino", "Kamino"), ("jupiter", "Jupiter Lend"), ("pendle", "Pendle"), ("yearn", "Yearn")];
-const SORTS: [(&str, &str); 3] = [("tvl", "TVL"), ("apy", "Base APY"), ("totalApy", "Total APY")];
-const MINS: [(&str, &str); 4] = [("0", "Any TVL"), ("100000", "$100K+"), ("1000000", "$1M+"), ("10000000", "$10M+")];
+const SORTS: [(&str, &str); 2] = [("tvl", "Size"), ("totalApy", "APY")];
+const APPS: [(&str, &str); 2] = [("", "On BTB"), ("all", "All apps")];
+/// Smaller places are left out: their rates jump and little money can leave at once.
+const MIN_TVL: f64 = 1_000_000.0;
 
-const PER_PAGE: usize = 50;
+const PER_PAGE: usize = 25;
 
-const STYLE: &str = r#"<style>.tli.one{margin-left:0}.pc .tli.one+div{margin-left:2px}table.earn .warn{color:var(--amber)}
-@media (max-width:820px){table.earn td[data-label=Type]{grid-column:3;grid-row:1;justify-self:end;align-self:start}table.earn td[data-label=Type]::before{display:none!important}}</style>"#;
+const STYLE: &str = r#"<style>table.earn .up{font-weight:600}table.earn .warn{color:var(--amber)!important}main table.lean.earn .tkn{display:flex;flex-wrap:nowrap;align-items:center;gap:12px;min-width:0}.earn .tkn b{overflow-wrap:anywhere}main table.earn td .btn{white-space:nowrap}</style>"#;
 
 /// The deposit panel: what goes in, what it earns.
 const PANEL_STYLE: &str = r#"<style>.edep{max-width:560px;margin:0 auto;display:grid;gap:16px}.ecard{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;display:grid;gap:12px}.ecard .ehd{display:flex;justify-content:space-between;align-items:center;gap:12px}.ecard .ehd b{font-size:var(--t-head)}.ecard .ehd span{color:var(--mute);font-size:var(--t-foot)}
@@ -73,18 +74,32 @@ fn kind_label(k: &str) -> &str {
     match k { "lend" => "Lending", "vault" => "Vault", "savings" => "Savings", "fixed" => "Fixed rate", "stake" => "Staking", other => other }
 }
 
-/// One row in the same shape as a pool: logo, name, where; rate; size; type; the button.
-struct Line<'a> { logo: String, name: &'a str, chain: &'a str, by: &'a str, note: String, apy: f64, avg: Option<f64>, tvl: Option<f64>, kind: &'a str, act: String }
+/// One row: the token and where it goes, what kind of place, its size, the rate, the button.
+struct Line<'a> { logo: String, token: &'a str, at: String, note: String, apy: f64, tvl: Option<f64>, kind: &'a str, act: String }
 
 fn line(l: Line) -> String {
-    let letter = l.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
-    let img = if l.logo.is_empty() { String::new() } else { format!(r#"<img src="{}" alt="" width="24" height="24" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">"#, esc(&l.logo)) };
-    let chain = cap_first(l.chain);
+    let letter = l.token.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    let img = if l.logo.is_empty() { String::new() } else { format!(r#"<img src="{}" alt="" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&l.logo)) };
     format!(
-        r#"<tr><td><div class="pc"><span class="pl"><span class="tli one"><em>{}</em>{img}</span></span><div><b>{}</b><div class="muted sub2" style="font-size:var(--t-foot)">{} {} <span class="sep">·</span> {}{}</div></div></div></td><td class="n up">{}</td><td class="n hide">{}</td><td class="n">{}</td><td>{}</td><td class="acts">{}</td></tr>"#,
-        esc(&letter), esc(l.name), super::mini(Some(&crate::logos::chain_logo_path(&slug(&chain)))), esc(&chain), esc(l.by), l.note, pc(l.apy),
-        l.avg.map(pc).unwrap_or_else(|| "-".into()), l.tvl.map(usd).unwrap_or_else(|| "-".into()), esc(kind_label(l.kind)), l.act
+        r#"<tr><td><div class="tkn"><span class="lgo" aria-hidden="true">{}{img}</span><span><b>{}</b><small>{}</small></span></div></td><td class="xs">{}</td><td class="n xs">{}</td><td class="n up">{}{}</td><td class="n">{}</td></tr>"#,
+        esc(&letter), esc(l.token), esc(&l.at), esc(kind_label(l.kind)), l.tvl.map(usd).unwrap_or_default(), pc(l.apy), l.note, l.act
     )
+}
+
+/// "2027-03-26" -> "26 Mar 2027".
+fn day(d: &str) -> String {
+    let p: Vec<&str> = d.split('-').collect();
+    let month = p.get(1).and_then(|m| m.parse::<usize>().ok()).and_then(|m| ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"].get(m.wrapping_sub(1)).copied());
+    match (p.as_slice(), month) { ([y, _, d], Some(m)) => format!("{} {m} {y}", d.trim_start_matches('0')), _ => d.to_string() }
+}
+
+/// Where the money goes, in one line: "Steakhouse Prime, Morpho, Base". The protocol's name is said once.
+fn place(m: &Value) -> String {
+    let (name, by, token) = (s(m, "name"), s(m, "protocol"), s(m, "token"));
+    let first = if s(m, "kind") == "fixed" { format!("Until {}", day(s(m, "maturity"))) } else if name.eq_ignore_ascii_case(token) || name.is_empty() { String::new() } else { name.to_string() };
+    let by = if first.to_lowercase().contains(&by.to_lowercase()) { "" } else { by };
+    let first = if first == format!("{} {token}", s(m, "protocol")) { s(m, "protocol").to_string() } else { first };
+    [first.as_str(), by, &cap_first(s(m, "chain"))].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ")
 }
 
 /// The logo of a token whose market comes without an address (Yearn, Pendle, Kamino).
@@ -109,78 +124,81 @@ fn deposit_href(m: &Value) -> Option<String> {
 }
 
 fn row(m: &Value) -> String {
-    let name = if s(m, "name").is_empty() { s(m, "protocol") } else { s(m, "name") };
-    let mut note = String::new();
-    if num(&m["rewardApyPct"]) > 0.0 {
-        note.push_str(&format!(r#" <span class="sep">·</span> {} is rewards"#, pc(num(&m["rewardApyPct"]))));
-    }
-    if m["steady"].as_bool() == Some(false) {
-        note.push_str(r#" <span class="sep">·</span> <span class="warn">rate moved lately</span>"#);
-    }
+    // A rate that jumped is shown with what it was over the month; else what part of it is rewards.
+    let note = match (m["steady"].as_bool(), m["apy30dPct"].as_f64()) {
+        (Some(false), Some(x)) => format!(r#"<small class="warn">{} over 30 days</small>"#, pc(x)),
+        (Some(false), None) => r#"<small class="warn">Changed a lot lately</small>"#.to_string(),
+        _ if num(&m["rewardApyPct"]) >= 0.01 => format!("<small>{} in rewards</small>", pc(num(&m["rewardApyPct"]))),
+        _ => String::new(),
+    };
     let logo = m["chainId"].as_i64().zip(m["tokenAddress"].as_str()).map(|(c, a)| crate::logos::token_logo_path(c, a)).unwrap_or_else(|| known_logo(s(m, "token")));
-    let act = match (deposit_href(m), app_url(m)) {
-        (Some(h), _) => format!(r#"<a class="btn go" href="{}">Deposit</a>"#, esc(&h)),
+    let fixed = super::fixed_page::href(m).filter(|_| s(m, "kind") == "fixed");
+    let act = match (deposit_href(m).or(fixed), app_url(m)) {
+        (Some(h), _) => format!(r#"<a class="btn" href="{}">{}</a>"#, esc(&h), if s(m, "kind") == "fixed" { "Lock rate" } else { "Deposit" }),
         (None, Some(u)) => format!(r#"<a class="btn" href="{}" target="_blank" rel="noopener noreferrer">Open app</a>"#, esc(&u)),
         _ => String::new(),
     };
-    line(Line { logo, name, chain: s(m, "chain"), by: s(m, "protocol"), note, apy: num(&m["totalApyPct"]), avg: m["apy30dPct"].as_f64(), tvl: m["tvlUsd"].as_f64(), kind: s(m, "kind"), act })
+    line(Line { logo, token: s(m, "token"), at: place(m), note, apy: num(&m["totalApyPct"]), tvl: m["tvlUsd"].as_f64(), kind: s(m, "kind"), act })
 }
 
 /// A staking token from `staking_rates`, with a swap link on EVM chains.
 fn staking_row(x: &Value) -> String {
     let chain = s(x, "chain");
-    let act = if chain.eq_ignore_ascii_case("solana") { String::new() } else { format!(r#"<a class="btn go" href="/swap?chain={}&amp;from={}&amp;to={}">Get {}</a>"#, if chain == "Hyperliquid L1" { "hyperevm".into() } else { esc(&urlenc(&slug(chain))) }, if chain == "Hyperliquid L1" { "HYPE" } else { "ETH" }, esc(&urlenc(s(x, "token"))), esc(s(x, "token"))) };
-    line(Line { logo: String::new(), name: s(x, "token"), chain, by: s(x, "protocol"), note: String::new(), apy: num(&x["stakingApyPct"]), avg: x["avg30dApyPct"].as_f64(), tvl: x["tvlUsd"].as_f64(), kind: "stake", act })
+    let act = if chain.eq_ignore_ascii_case("solana") { String::new() } else { format!(r#"<a class="btn" href="/swap?chain={}&amp;from={}&amp;to={}">Swap</a>"#, if chain == "Hyperliquid L1" { "hyperevm".into() } else { esc(&urlenc(&slug(chain))) }, if chain == "Hyperliquid L1" { "HYPE" } else { "ETH" }, esc(&urlenc(s(x, "token")))) };
+    line(Line { logo: String::new(), token: s(x, "token"), at: format!("{}, {}", s(x, "protocol"), cap_first(chain)), note: String::new(), apy: num(&x["stakingApyPct"]), tvl: x["tvlUsd"].as_f64(), kind: "stake", act })
 }
 
-/// The panel and table around the rows, as on the Pools page.
-fn table(rows: &str, count: usize, span: &str) -> String {
-    format!(r#"<section class="panel"><div class="ph"><h2>{} places to earn</h2><span class="muted" style="font-size:var(--t-foot)">{span}live rates</span></div><div class="scroll"><table class="pools earn"><thead><tr><th>Market</th><th class="n">APY</th><th class="n hide">30 day</th><th class="n">TVL</th><th>Type</th><th></th></tr></thead><tbody>{rows}</tbody></table></div></section>"#, thousands(count as u64))
+fn table(rows: &[String]) -> String {
+    if rows.is_empty() { return r#"<p class="lean-0">Nothing matches. Try fewer filters.</p>"#.into(); }
+    ui::lean(r#"<th>Token</th><th class="xs">Type</th><th class="n xs">TVL</th><th class="n">APY</th><th></th>"#, rows, rows.len()).replacen("lean\"", "lean earn\"", 1)
 }
 
 fn opts(list: &[(&str, &str)]) -> Vec<(String, String)> {
     list.iter().map(|(v, l)| ((*v).to_string(), (*l).to_string())).collect()
 }
 
-fn filters_bar(token: &str, chain: &str, kind: &str, protocol: &str, sort: &str, min: &str, steady: bool) -> String {
+/// What the page is asked for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Ask { token: &'static str, chain: &'static str, kind: &'static str, protocol: &'static str, sort: &'static str, apps: &'static str }
+
+/// The pages of one kind (Pendle, Staking) do not offer to choose the kind again.
+fn filters_bar(a: Ask) -> String {
+    if a.token == "Staking" { return String::new(); }
+    let fixed = a.kind == "fixed";
     let pick = |name, title, cur, none, opts, logos| ui::Pick { name, title, cur, none, opts, logos };
-    let tokens: Vec<(String, String)> = std::iter::once((String::new(), "All tokens".to_string())).chain(TOKENS.iter().map(|t| (t.to_string(), t.to_string()))).collect();
+    let tokens: Vec<(String, String)> = std::iter::once((String::new(), "All tokens".to_string())).chain(TOKENS.iter().filter(|t| **t != "Staking").map(|t| (t.to_string(), t.to_string()))).collect();
     let logos: Vec<String> = CHAINS.iter().map(|c| if c.0.is_empty() { String::new() } else { crate::logos::chain_logo_path(c.0) }).collect();
-    let (chains, kinds, protocols, sorts, mins) = (opts(&CHAINS), opts(&KINDS), opts(&PROTOCOLS), opts(&SORTS), opts(&MINS));
-    let mut filters = vec![pick("token", "Token", token, "", &tokens, &[])];
-    if token != "Staking" {
-        filters.extend([pick("chain", "Chain", chain, CHAINS[0].0, &chains, &logos), pick("kind", "Type", kind, KINDS[0].0, &kinds, &[]), pick("protocol", "Protocol", protocol, PROTOCOLS[0].0, &protocols, &[]), pick("min", "TVL", min, MINS[0].0, &mins, &[])]);
+    let (chains, kinds, protocols, sorts, apps) = (opts(&CHAINS), opts(&KINDS), opts(&PROTOCOLS), opts(&SORTS), opts(&APPS));
+    let mut filters = vec![pick("token", "Token", a.token, "", &tokens, &[])];
+    filters.push(pick("chain", "Network", a.chain, "", &chains, &logos));
+    if !fixed {
+        filters.extend([pick("kind", "Type", a.kind, "", &kinds, &[]), pick("protocol", "Protocol", a.protocol, "", &protocols, &[]), pick("apps", "Apps", a.apps, "", &apps, &[])]);
     }
-    let bar = ui::Bar {
-        action: "/earn",
-        filters,
-        toggles: if token == "Staking" { vec![] } else { vec![("steady", "Steady", steady)] },
-        settings: if token == "Staking" { vec![] } else { vec![pick("sort", "Sort", sort, SORTS[0].0, &sorts, &[])] },
-        ..Default::default()
-    };
-    bar.html()
+    let settings = vec![pick("sort", "Sort", a.sort, SORTS[0].0, &sorts, &[])];
+    ui::Bar { action: if fixed { "/earn/pendle" } else { "/earn" }, filters, settings, ..Default::default() }.html()
 }
 
 fn page_of(qm: &HashMap<String, String>) -> usize {
     q(qm, "page").parse().unwrap_or(1).clamp(1, 1000)
 }
 
-fn parse_filters(qm: &HashMap<String, String>) -> (&'static str, &'static str, &'static str, &'static str, &'static str, &'static str, bool) {
-    let token = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(q(qm, "token"))).copied().unwrap_or("");
-    let chain = CHAINS.iter().map(|c| c.0).find(|c| *c == q(qm, "chain")).unwrap_or("");
-    let kind = KINDS.iter().map(|k| k.0).find(|k| *k == q(qm, "kind")).unwrap_or("");
-    let protocol = PROTOCOLS.iter().map(|p| p.0).find(|p| *p == q(qm, "protocol")).unwrap_or("");
-    let sort = SORTS.iter().map(|s| s.0).find(|s| *s == q(qm, "sort")).unwrap_or("tvl");
-    let min = MINS.iter().map(|m| m.0).find(|m| *m == q(qm, "min")).unwrap_or("0");
-    let steady = q(qm, "steady") == "1";
-    (token, chain, kind, protocol, sort, min, steady)
+fn parse_filters(qm: &HashMap<String, String>) -> Ask {
+    let one = |list: &[(&'static str, &str)], k: &str| list.iter().map(|x| x.0).find(|x| *x == q(qm, k));
+    Ask {
+        token: TOKENS.iter().find(|t| t.eq_ignore_ascii_case(q(qm, "token"))).copied().unwrap_or(""),
+        chain: one(&CHAINS, "chain").unwrap_or(""),
+        kind: one(&KINDS, "kind").unwrap_or(""),
+        protocol: one(&PROTOCOLS, "protocol").unwrap_or(""),
+        sort: one(&SORTS, "sort").unwrap_or("tvl"),
+        apps: one(&APPS, "apps").unwrap_or(""),
+    }
 }
 
-async fn build_rows(app: &App, token: &str, chain: &str, kind: &str, protocol: &str, sort: &str, min: &str, steady: bool, page: usize) -> (String, Option<(f64, String, String, String)>, usize) {
+async fn build_rows(app: &App, w: Ask, page: usize) -> (String, Option<(f64, String, String, String)>, usize) {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String, Option<(f64, String, String, String)>, usize)>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
-    let min_tvl: f64 = min.parse().unwrap_or(0.0);
-    let ck = format!("{token}|{chain}|{kind}|{protocol}|{sort}|{min}|{steady}|{page}");
+    let Ask { token, chain, kind, protocol, sort, apps } = w;
+    let ck = format!("{token}|{chain}|{kind}|{protocol}|{sort}|{apps}|{page}");
     if let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&ck).filter(|(t, _, _, _)| t.elapsed().as_secs() < 60).map(|(_, s, top, n)| (s.clone(), top.clone(), *n))) {
         return hit;
     }
@@ -197,36 +215,28 @@ async fn build_rows(app: &App, token: &str, chain: &str, kind: &str, protocol: &
                         best = Some((apy, format!("{} {}", s(x, "token"), s(x, "protocol")), s(x, "chain").to_string(), usd(num(&x["tvlUsd"]))));
                     }
                 }
-                table(&list.iter().map(staking_row).collect::<String>(), count, "")
+                table(&list.iter().map(staking_row).collect::<Vec<_>>())
             }
             Err(e) => note(&e, true),
         }
     } else {
-        let ask = |sort: &str, tvl: f64, limit: usize, skip: usize| {
+        let ask = |sort: &str, limit: usize, skip: usize| {
             let kinds = if kind.is_empty() { json!(["lend", "vault", "savings", "fixed"]) } else { json!([kind]) };
-            let mut a = args(&[("token", json!(if token.is_empty() { "all" } else { token })), ("chain", json!(chain)), ("limit", json!(limit)), ("offset", json!(skip)), ("minTvlUsd", json!(tvl)), ("sortBy", json!(sort)), ("kinds", kinds)]);
+            let mut a = args(&[("token", json!(if token.is_empty() { "all" } else { token })), ("chain", json!(chain)), ("limit", json!(limit)), ("offset", json!(skip)), ("minTvlUsd", json!(MIN_TVL)), ("minApyPct", json!(0.1)), ("onBtb", json!(apps.is_empty())), ("sortBy", json!(sort)), ("kinds", kinds)]);
             if !protocol.is_empty() {
                 a.insert("protocol".into(), json!(protocol));
-            }
-            if steady {
-                a.insert("stableOnly".into(), json!(true));
             }
             api(app, "compare_yield", a)
         };
         let from = (page - 1) * PER_PAGE;
-        // The best rate named in the title comes from markets of real size, whatever the list is sorted by.
-        let (list, top) = futures::join!(ask(sort, min_tvl, PER_PAGE, from), ask("apy", min_tvl.max(1_000_000.0), 1, 0));
+        let (list, top) = futures::join!(ask(sort, PER_PAGE, from), ask("apy", 1, 0));
         best = top.ok().and_then(|v| v["markets"].get(0).cloned()).map(|m| (num(&m["totalApyPct"]).max(num(&m["baseApyPct"])), s(&m, "protocol").to_string(), s(&m, "chain").to_string(), usd(num(&m["tvlUsd"]))));
         match list {
             Err(e) => note(&e, true),
             Ok(v) => {
                 let items = v["markets"].as_array().cloned().unwrap_or_default();
                 count = v["matches"].as_u64().unwrap_or(0) as usize;
-                if items.is_empty() {
-                    table(r#"<tr><td colspan="6" class="muted">Nothing matches. Try fewer filters.</td></tr>"#, count, "")
-                } else {
-                    table(&items.iter().map(row).collect::<String>(), count, &format!("{} to {} · ", from + 1, from + items.len()))
-                }
+                table(&items.iter().map(row).collect::<Vec<_>>())
             }
         }
     };
@@ -239,8 +249,9 @@ async fn build_rows(app: &App, token: &str, chain: &str, kind: &str, protocol: &
     (html, best, count)
 }
 
-async fn render_earn_page(app: &App, token: &'static str, chain: &'static str, kind: &'static str, protocol: &'static str, sort: &'static str, min: &'static str, steady: bool, page: usize, canon_override: Option<&str>) -> Response {
-    let (rows_html, best, count) = build_rows(app, token, chain, kind, protocol, sort, min, steady, page).await;
+async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option<&str>) -> Response {
+    let (rows_html, best, count) = build_rows(app, w, page).await;
+    let token = w.token;
     let is_staking = token == "Staking";
     let named = if token.is_empty() { "Crypto" } else { token };
     let (title_s, desc_s, h1_s, summary_s) = match &best {
@@ -248,13 +259,19 @@ async fn render_earn_page(app: &App, token: &'static str, chain: &'static str, k
             format!("Best Crypto Staking Yields Today (Up to {} APY)", pc(*apy)),
             format!("Live crypto liquid staking yields across {count} protocols. Top staking rate today is {} on {proto} ({ch}, {tvl} TVL). Compare ETH, SOL, and multi-chain staking on BTB.", pc(*apy)),
             "Best crypto staking yields today".to_string(),
-            format!("Top live staking rate today is {} on {} ({}, {} TVL) across {} tracked staking options.", pc(*apy), esc(proto), esc(ch), esc(tvl), count),
+            format!("The best staking rate now is {} on {} ({}, {} in it).", pc(*apy), esc(proto), esc(ch), esc(tvl)),
+        ),
+        Some((apy, _, ch, tvl)) if w.kind == "fixed" => (
+            format!("Pendle Fixed Rates Today (Up to {} APY)", pc(*apy)),
+            format!("{count} live Pendle fixed rates. The highest is {} on {ch} ({tvl} TVL). Lock a rate until a set day, sell early or redeem at the end, on BTB.", pc(*apy)),
+            "Pendle fixed rates".to_string(),
+            format!("You lock a rate today and get it on the day shown. The highest now is {} on {} ({} in it), of {count}. Selling before that day can pay less.", pc(*apy), esc(ch), esc(tvl)),
         ),
         Some((apy, proto, ch, tvl)) => (
             format!("Best Place to Earn {named} Yield Today (Up to {} APY)", pc(*apy)),
             format!("Compare {count} live {named} DeFi yields across Aave, Morpho, Compound, Pendle, Euler, and Kamino. Top live {named} rate today is {} on {proto} ({ch}, {tvl} TVL). Deposit directly on BTB.", pc(*apy)),
             format!("Best place to earn {named} yield today"),
-            format!("Top live {named} yield today is {} on {} ({}, {} TVL). Compare {} live lending, vault, fixed-rate, and savings rates here and deposit in one click.", pc(*apy), esc(proto), esc(ch), esc(tvl), count),
+            format!("The best {} rate now is {} on {} ({}, {} in it), of {count} places.", if token.is_empty() { "" } else { token }, pc(*apy), esc(proto), esc(ch), esc(tvl)).replace("best  rate", "best rate"),
         ),
         None if is_staking => (
             "Best Crypto Staking Yields Today (ETH, SOL & Liquid Staking)".to_string(),
@@ -278,7 +295,7 @@ async fn render_earn_page(app: &App, token: &'static str, chain: &'static str, k
             "acceptedAnswer": { "@type": "Answer", "text": summary_s }
         }]
     });
-    let mut pg = Page::new(&title_s, "earn", None);
+    let mut pg = Page::new(&title_s, if is_staking { "staking" } else if w.kind == "fixed" { "pendle" } else { "earn" }, None);
     pg.desc = Some(&desc_s);
     if let Some(c) = canon_override {
         pg.canonical = Some(c);
@@ -286,14 +303,13 @@ async fn render_earn_page(app: &App, token: &'static str, chain: &'static str, k
     pg.tools.extend(["compare_yield", "staking_rates", "build_lend", "build_vault_deposit"]);
     let ask_q = if is_staking { "What are the safest crypto staking yields today?".to_string() } else { format!("What is the best place to earn {named} yield today?") };
     let pages = if is_staking { 1 } else { count.div_ceil(PER_PAGE) };
-    let link = |p: usize, label: &str| format!(r#"<a class="btn" href="/earn?{}">{label}</a>"#, esc(&super::qs(&[("token", token.into()), ("chain", chain.into()), ("kind", kind.into()), ("protocol", protocol.into()), ("sort", sort.into()), ("min", min.into()), ("steady", if steady { "1".into() } else { String::new() }), ("page", p.to_string())])));
+    let link = |p: usize, label: &str| format!(r#"<a class="btn" href="/earn?{}">{label}</a>"#, esc(&super::qs(&[("token", token.into()), ("chain", w.chain.into()), ("kind", w.kind.into()), ("protocol", w.protocol.into()), ("sort", if w.sort == "tvl" { String::new() } else { w.sort.into() }), ("apps", w.apps.into()), ("page", p.to_string())])));
     let pager = if pages > 1 { format!(r#"<div class="pager">{}<span class="muted">Page {page} of {pages}</span>{}</div>"#, if page > 1 { link(page - 1, "Previous") } else { String::new() }, if page < pages { link(page + 1, "Next") } else { String::new() }) } else { String::new() };
-    let others: String = TOKENS.iter().filter(|t| **t != token).map(|t| format!(r#"<a href="/earn/{}">{t}</a>"#, t.to_lowercase())).collect::<Vec<_>>().join(" · ");
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar"><h1 class="sr">{}</h1>{}</section>{rows_html}{pager}<p class="muted" style="font-size:var(--t-foot);max-width:90ch">{summary_s} Rates move all the time; "rate moved lately" marks one that changed a lot. Also: {others} · <a href="/pools">Liquidity pools</a> · <a href="/ask?q={}">Ask BTB</a></p>"#,
+        r#"{STYLE}<script type="application/ld+json">{}</script><section class="bar"><h1 class="sr">{}</h1>{}</section>{rows_html}{pager}<p class="lean-n">{summary_s} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>"#,
         faq_ld.to_string().replace('<', "\\u003c"),
         esc(&h1_s),
-        filters_bar(token, chain, kind, protocol, sort, min, steady),
+        filters_bar(w),
         urlenc(&ask_q),
     );
     ok(pg.render(&body), "public, max-age=60")
@@ -301,9 +317,10 @@ async fn render_earn_page(app: &App, token: &'static str, chain: &'static str, k
 
 /// `/earn`: server-rendered live yields (instant for humans, Google, Gemini, ChatGPT, and Perplexity).
 pub async fn earn(State(app): State<App>, Query(qm): Q) -> Response {
-    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
+    let w = parse_filters(&qm);
+    let token = w.token;
     let canon = if token.is_empty() { "/earn".to_string() } else { format!("/earn/{}", token.to_lowercase()) };
-    render_earn_page(&app, token, chain, kind, protocol, sort, min, steady, page_of(&qm), Some(&canon)).await
+    render_earn_page(&app, w, page_of(&qm), Some(&canon)).await
 }
 
 /// `/earn/{asset}`: dedicated SEO & AI-search landing page (e.g. `/earn/usdc`, `/earn/eth`, `/earn/staking`).
@@ -311,15 +328,18 @@ pub async fn earn_asset(State(app): State<App>, Path(asset): Path<String>, Query
     let Some(token) = TOKENS.iter().find(|t| t.eq_ignore_ascii_case(&asset)).copied() else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let (_, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
     let canon = format!("/earn/{}", token.to_lowercase());
-    render_earn_page(&app, token, chain, kind, protocol, sort, min, steady, page_of(&qm), Some(&canon)).await
+    render_earn_page(&app, Ask { token, ..parse_filters(&qm) }, page_of(&qm), Some(&canon)).await
+}
+
+/// `/earn/pendle`: the fixed rates of Pendle, biggest first.
+pub async fn pendle(State(app): State<App>, Query(qm): Q) -> Response {
+    render_earn_page(&app, Ask { kind: "fixed", ..parse_filters(&qm) }, page_of(&qm), Some("/earn/pendle")).await
 }
 
 /// `/earn/data`: the ranked rows as a fragment (cached 60s per filter combo).
 pub async fn data(State(app): State<App>, Query(qm): Q) -> Response {
-    let (token, chain, kind, protocol, sort, min, steady) = parse_filters(&qm);
-    super::swap_page::fragment(build_rows(&app, token, chain, kind, protocol, sort, min, steady, page_of(&qm)).await.0)
+    super::swap_page::fragment(build_rows(&app, parse_filters(&qm), page_of(&qm)).await.0)
 }
 
 /// `/earn/deposit?kind=&chain=&token=&protocol=&vault=`: one market's deposit, opened in the side panel. The rate, the
@@ -482,13 +502,13 @@ mod tests {
     fn rows_and_deposit_kinds() {
         let aave = json!({ "kind": "lend", "protocol": "Aave V3", "source": "aave", "name": "Aave V3 USDC", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 3.08, "baseApyPct": 3.08, "rewardApyPct": 0, "tvlUsd": 165124708, "steady": true });
         let h = row(&aave);
-        for want in ["Aave V3 USDC", "3.08%", "$165.12M", ">Deposit</a>", "/earn/deposit?kind=lend", "protocol=aave-v3"] {
+        for want in ["<b>USDC</b><small>Aave V3, Base</small>", "3.08%", "$165.12M", ">Deposit</a>", "/earn/deposit?kind=lend", "protocol=aave-v3"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
         assert!(!row(&aave).contains("Open app"));
         let fluid = json!({ "kind": "lend", "protocol": "Fluid", "source": "btb", "name": "Fluid USDC", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9, "baseApyPct": 4.9, "rewardApyPct": 2.0, "steady": false });
         let h = row(&fluid);
-        assert!(!h.contains("/earn/deposit") && h.contains("rate moved lately") && h.contains("rewards"));
+        assert!(!h.contains("/earn/deposit") && h.contains("Changed a lot lately"));
         let vault = json!({ "kind": "vault", "protocol": "Morpho", "chain": "Base", "chainId": 8453, "token": "USDC", "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", "totalApyPct": 5.0, "baseApyPct": 5.0 });
         assert!(row(&vault).contains("kind=vault") && row(&vault).contains("vault=0xa238"));
         let v4 = json!({ "kind": "lend", "protocol": "Aave V4", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9 });
@@ -499,9 +519,9 @@ mod tests {
     fn other_apps_get_a_link() {
         let kamino = json!({ "kind": "lend", "protocol": "Kamino", "name": "Main", "chain": "Solana", "token": "USDC", "totalApyPct": 3.0, "tvlUsd": 4e7 });
         assert!(row(&kamino).contains("https://kamino.com/earn/lend") && row(&kamino).contains("Open app"));
-        let pendle = json!({ "kind": "fixed", "protocol": "Pendle", "name": "sUSDe fixed until 2027-03-26", "chain": "Ethereum", "token": "USDE", "totalApyPct": 9.1, "url": "https://app.pendle.finance/trade/markets/0xabc/swap?chain=ethereum" });
+        let pendle = json!({ "kind": "fixed", "protocol": "Pendle", "name": "sUSDe fixed until 2027-03-26", "maturity": "2027-03-26", "chain": "Ethereum", "token": "USDE", "totalApyPct": 9.1, "url": "https://app.pendle.finance/trade/markets/0xabc/swap?chain=ethereum" });
         let h = row(&pendle);
-        assert!(h.contains("Fixed rate") && h.contains("9.10%") && h.contains("app.pendle.finance") && !h.contains("Deposit"));
+        assert!(h.contains("Fixed rate") && h.contains("Until 26 Mar 2027, Pendle, Ethereum") && h.contains("9.10%") && h.contains("app.pendle.finance") && !h.contains("Deposit"));
         let yearn = json!({ "kind": "vault", "protocol": "Yearn", "name": "Yearn USDC vault", "chain": "Ethereum", "token": "USDC", "totalApyPct": 4.27, "url": "https://yearn.fi/vaults" });
         assert!(row(&yearn).contains("yearn.fi/vaults"));
     }
@@ -516,13 +536,17 @@ mod tests {
     #[test]
     fn staking_and_filters() {
         let h: String = json!([{ "protocol": "Lido", "token": "stETH", "chain": "Ethereum", "stakingApyPct": 4.02, "avg30dApyPct": 3.9, "tvlUsd": 1e10 }, { "protocol": "Jupiter", "token": "JupSOL", "chain": "Solana", "stakingApyPct": 5.19, "avg30dApyPct": 5.12, "tvlUsd": 2.8e8 }]).as_array().unwrap().iter().map(staking_row).collect();
-        assert!(h.contains("/swap?chain=ethereum&amp;from=ETH&amp;to=stETH") && h.contains("4.02%") && h.matches("Get ").count() == 1);
-        let f = filters_bar("USDC", "base", "vault", "morpho", "tvl", "1000000", true);
-        assert!(f.contains(r#"name="token" value="USDC""#) && f.contains(r#"name="chain" value="base""#) && f.contains(r#"name="protocol" value="morpho""#) && f.contains("checked"));
-        assert!(!filters_bar("Staking", "", "", "", "apy", "100000", false).contains(r#"name="chain""#));
-        let all = filters_bar("", "", "", "", "tvl", "0", false);
-        assert!(!all.contains("tbf on") && !all.contains("tb-reset"), "nothing is filtered by default");
-        assert_eq!(parse_filters(&HashMap::new()), ("", "", "", "", "tvl", "0", false));
+        assert!(h.contains("/swap?chain=ethereum&amp;from=ETH&amp;to=stETH") && h.contains("4.02%") && h.matches(">Swap<").count() == 1);
+        let none = parse_filters(&HashMap::new());
+        let f = filters_bar(Ask { token: "USDC", chain: "base", kind: "vault", protocol: "morpho", ..none });
+        assert!(f.contains(r#"name="token" value="USDC""#) && f.contains(r#"name="chain" value="base""#) && f.contains(r#"name="protocol" value="morpho""#));
+        assert!(!filters_bar(Ask { token: "Staking", ..none }).contains(r#"name="chain""#));
+        assert!(!filters_bar(none).contains("tbf on") && !filters_bar(none).contains("tb-reset"), "nothing is filtered by default");
+        assert_eq!(none, Ask { token: "", chain: "", kind: "", protocol: "", sort: "tvl", apps: "" });
+        // The list of places to deposit here and the button agree.
+        for m in [json!({ "kind": "lend", "protocol": "Aave V3", "source": "aave", "chainId": 1 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 8453 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 1 }), json!({ "kind": "vault", "chainId": 1, "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5" }), json!({ "kind": "lend", "protocol": "Kamino" })] {
+            assert_eq!(crate::yields::builds(&m), deposit_of(&m).is_some(), "{m}");
+        }
         assert_eq!(slug("BNB Chain"), "bnb");
         assert_eq!((short_amount("0.006379720094754202"), short_amount("5.000000001"), short_amount("12"), short_amount("")), ("0.00637972".into(), "5".into(), "12".into(), "0".into()));
     }

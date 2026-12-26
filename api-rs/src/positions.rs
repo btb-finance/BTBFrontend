@@ -72,6 +72,9 @@ pub(crate) const DEXES: &[Dex] = &[
     Dex { chain: 1, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
     Dex { chain: 1, label: "Pancake V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
     Dex { chain: 1, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0x2214A42d8e2A1d20635c2cb0664422c528B6A432", factory: "0xbACEB8eC6b9355Dfc0269C18bac9d6E2Bdc29C4F", layout: Layout::V3 },
+    // Aero on Ethereum: clFactory and nftPositionManager of deployment-addresses/cl-ethereum.json in Aero's own
+    // Dromos-Labs/metadex-slipstream-public; factory() read from the manager and from a pool on chain 2026-12-25.
+    Dex { chain: 1, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xF4Fd2E6c5B60c5b365cd1B96DD6245E6D60414c2", layout: Layout::Slip },
     Dex { chain: 56, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x7b8A01B39D58278b5DE7e48c8449c9f4F5170613", factory: "0xdB1d10011AD0Ff90774D0C6Bb92e5C5c8b4461F7", layout: Layout::V3 },
     Dex { chain: 56, label: "Pancake V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
     Dex { chain: 4663, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x73991a25c818bf1f1128deaab1492d45638de0d3", factory: "0x1f7d7550b1b028f7571e69a784071f0205fd2efa", layout: Layout::V3 },

@@ -1062,14 +1062,15 @@ pub async fn market_sentiment(http: &reqwest::Client) -> Result<Value, ToolError
 
     let global = if let Ok(r) = cg_res && let Ok(v) = r.json::<Value>().await {
         let d = &v["data"];
-        json!({
+        // A refused call answers without these numbers: not known, never zero.
+        if !d["total_market_cap"]["usd"].is_number() { Value::Null } else { json!({
             "totalMarketCapUsd": round2(f64_of(&d["total_market_cap"]["usd"])),
             "totalVolume24hUsd": round2(f64_of(&d["total_volume"]["usd"])),
             "marketCapChange24hPct": round2(f64_of(&d["market_cap_change_percentage_24h_usd"])),
             "btcDominancePct": round2(f64_of(&d["market_cap_percentage"]["btc"])),
             "ethDominancePct": round2(f64_of(&d["market_cap_percentage"]["eth"])),
             "activeCryptocurrencies": d["active_cryptocurrencies"],
-        })
+        }) }
     } else {
         Value::Null
     };

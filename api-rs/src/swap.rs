@@ -701,6 +701,23 @@ pub async fn find_token(a: &Map<String, Value>, http: &reqwest::Client, cat: &Ca
     Ok(Value::Object(out))
 }
 
+/// The issuer's own coin where another widely traded one uses the same symbol: a swap to dollars must not stop there.
+/// Robinhood Chain: Global Dollar (0x0a3b... calls itself "Paxos USDG"). Polygon: Circle's USDC, not the bridged one.
+pub(crate) fn official(chain_id: i64, symbol: &str) -> Option<&'static str> {
+    match (chain_id, symbol.trim_start_matches('$').to_uppercase().as_str()) {
+        (4663, "USDG") => Some("0x5fc5360d0400a0fd4f2af552add042d716f1d168"),
+        (137, "USDC") => Some("0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_shared_dollar_symbol_means_the_issuers_coin() {
+    assert_eq!(official(4663, "usdg"), Some("0x5fc5360d0400a0fd4f2af552add042d716f1d168"));
+    assert_eq!(official(137, "$USDC"), Some("0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"));
+    assert!(official(1, "USDC").is_none() && official(4663, "AAPL").is_none());
+}
+
 /// A token as the swap tools take it: "ETH" (native) and 0x addresses as given, a symbol looked up on the chain
 /// (find_token) when exactly that symbol is listed there.
 pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain: &str) -> Result<String, ToolError> {
@@ -711,6 +728,9 @@ pub async fn resolve_token(http: &reqwest::Client, cat: &Catalog, t: &str, chain
     // Robinhood Chain's dollar stablecoin is USDG; there is no USDC there. The quote names USDG, so the swap shows it.
     let robinhood = crate::lite::rpc_chain_id(chain) == Some(4663);
     let t = if robinhood && matches!(t.trim_start_matches('$').to_lowercase().as_str(), "usdc" | "usd" | "usdt") { "USDG" } else { t };
+    if let Some(a) = crate::lite::rpc_chain_id(chain).and_then(|id| official(id, t)) {
+        return Ok(a.into());
+    }
     let found = find_one(http, cat, t, chain).await?;
     one_meaning(&found, t, chain)?;
     let want = t.trim_start_matches('$');

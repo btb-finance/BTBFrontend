@@ -403,6 +403,7 @@ pub(crate) async fn resolve_token(http: &reqwest::Client, cat: &Catalog, chain: 
     if token.eq_ignore_ascii_case("eth") || token.eq_ignore_ascii_case("native") {
         return Err(ToolError("Aave lends the wrapped coin: use WETH (or WBNB, WPOL), swapping ETH to it first with build_swap if needed.".into()));
     }
+    let token = swap::official(chain, token).unwrap_or(token);
     let found = swap::find_one(http, cat, token, &chain.to_string()).await?;
     swap::one_meaning(&found, token, &chain.to_string())?;
     let t = found["tokens"].get(0).cloned().unwrap_or(Value::Null);
@@ -1002,6 +1003,8 @@ async fn lifi_resolve_token(
     {
         return Ok((ZERO.to_string(), chain.native_decimals));
     }
+    let t = swap::official(chain.id, t).unwrap_or(t);
+    let tl = t.to_lowercase();
     if is_addr(t) {
         if let Some((a, dec)) = lifi_token_lookup(http, chain.id, t).await {
             return Ok((a, dec));
@@ -1579,6 +1582,28 @@ fn mint_with_refund(mint: &str) -> String {
 }
 
 pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let mut r = add_liquidity(a, ctx).await?;
+    // A deposit at a price far from the market is lost to the first trader who evens it out.
+    let chain = r["chainId"].as_i64().unwrap_or(0);
+    let wrapped = crate::tokens::wrapped_native(chain).unwrap_or("").to_lowercase();
+    let own = |t: &str| t.trim_start_matches("0x").chars().all(|c| c == '0');
+    let at: Vec<String> = r["deposit"].as_object().into_iter().flat_map(|d| d.values()).filter_map(|t| t["address"].as_str().map(str::to_lowercase)).collect();
+    let keys: Vec<(i64, String)> = at.iter().map(|t| (chain, if own(t) { wrapped.clone() } else { t.clone() })).collect();
+    let px = crate::missed::trial(crate::portfolio::prices(ctx.http, &keys)).await.0;
+    let px: indexmap::IndexMap<String, f64> = at.iter().zip(&keys).filter_map(|(t, k)| Some((if own(t) { crate::outcome::COIN.to_string() } else { t.clone() }, *px.get(k)?))).collect();
+    let pair = r["pair"].as_str().unwrap_or("?").to_string();
+    match crate::split::off_market(&r, &px) {
+        Some(x) if x > 10.0 => return Err(ToolError(format!("The {pair} pool trades {x:.0}% away from the market price. A deposit there would lose money at once, so no link was made. Choose another pool."))),
+        Some(x) if x > 3.0 => {
+            let w = json!(format!("The {pair} pool trades {x:.1}% away from the market price, which can cost you part of the deposit."));
+            match r["warnings"].as_array_mut() { Some(l) => l.insert(0, w), None => r["warnings"] = json!([w]) }
+        }
+        _ => {}
+    }
+    Ok(r)
+}
+
+async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let id = opt_str(a, "pool")?.ok_or_else(|| bad("pool is required"))?;
     let chain_arg = opt_str(a, "chain")?;
@@ -1627,7 +1652,7 @@ pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resul
     }
     let cands = lp_candidates(p);
     if cands.is_empty() {
-        return Err(ToolError(format!("BTB cannot build a deposit for {} on {} yet (Uniswap V4 and Algebra pools are not built here).", p.dex.as_deref().unwrap_or(&p.project), p.chain)));
+        return Err(ToolError(format!("BTB cannot build a deposit for {} on {} yet.", p.dex.as_deref().unwrap_or(&p.project), p.chain)));
     }
 
     // The pool contract: its own address, or the factory's pool for the pair and fee (pools listed by DefiLlama id).

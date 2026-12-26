@@ -583,6 +583,10 @@ pub async fn stock_markets(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Valu
 
     for r in &fsnap.rows {
         let Some(cls) = classify_equity_perp(&r.symbol) else { continue };
+        // The memecoin SPX6900 trades under the index's letters, for less than a dollar.
+        if r.symbol == "SPX" && r.mark_price.is_none_or(|p| p < 100.0) {
+            continue;
+        }
         let oi = r.open_interest_usd.unwrap_or(0.0);
         let vol = r.volume_24h_usd.unwrap_or(0.0);
         perp_oi_total += oi;
@@ -626,7 +630,7 @@ pub async fn stock_markets(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Valu
             "volume24hUsd": r.volume_24h_usd,
             "volToOi": if oi > 0.0 { Some(r2(vol / oi)) } else { None },
             "tradeUrl": r.trade_url,
-            "arbLink": format!("/funding?symbol={}", r.symbol),
+            "arbLink": format!("/market/funding?q={}", r.symbol),
         }));
     }
     perp_markets.sort_by(|a, b| b["openInterestUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["openInterestUsd"].as_f64().unwrap_or(0.0)));

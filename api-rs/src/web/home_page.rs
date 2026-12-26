@@ -139,7 +139,7 @@ fn answers(pools: &[Value], markets: &[Value], borrow: &[Value], stocks: &Value,
             ask: "NVIDIA on chain",
             big: format!("${:.2}", num(&t["priceUsd"])),
             text: format!("for <b>{}</b> from {}. It is one of {} tokens that follow NVIDIA.", esc(s(t, "symbol")), esc(s(t, "issuer")), thousands(stocks["matched"].as_u64().unwrap_or(priced.len() as u64))),
-            href: "/tokenized-stocks/venues".into(),
+            href: "/tokenized-stocks?q=NVDA".into(),
             open: "See all stocks",
             rows: priced.iter().skip(1).take(4).map(|t| row("", "", s(t, "symbol"), t["issuer"].as_str().unwrap_or("Issuer"), &format!("${:.2}", num(&t["priceUsd"])), "")).collect(),
         });
@@ -242,7 +242,7 @@ pub async fn build(app: &App, base: &str) -> (String, bool) {
         r#"<section class="hc"><b class="cub" style="--n:1" aria-hidden="true"></b><h2>Take the bear with you.</h2><p>The same answers in your AI and in your own app.</p><fieldset class="hq-q k" aria-label="Where to use BTB">{}</fieldset>{}{}{}{}</section>"#,
         ["Claude", "ChatGPT", "Cursor", "Your code"].iter().enumerate().map(|(i, t)| format!(r#"<label class="tbp"><input type="radio" name="hc" id="c{i}"{}>{t}</label>"#, if i == 0 { " checked" } else { "" })).collect::<String>(),
         pane(0, "One click, then just ask. Works on the web, on your desktop and on your phone.", &claude, "Add to Claude", address("mcp")),
-        pane(1, "Paste the address as a custom connector. The guide shows each step.", "/docs#chatgpt", "Open the guide", address("mcp2")),
+        pane(1, "Paste the address as a custom connector. The guide shows each step.", "/developers#chatgpt", "Open the guide", address("mcp2")),
         pane(2, "Install it in your editor, and let it read the chain while you build.", &cursor, "Add to Cursor", address("mcp3")),
         pane(3, "Plain JSON from any language. No key needed to try it.", "/try", "Try it live", format!(r#"<div class="hc-c"><pre>curl "{}/api/v1/pools?sortBy=fees&amp;maxRisk=B&amp;minTvlUsd=1000000&amp;limit=1"</pre>{answer}</div>"#, esc(base))),
     ));

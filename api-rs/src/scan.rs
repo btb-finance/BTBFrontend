@@ -464,7 +464,7 @@ fn compute_backtest(history: &[(i64, f64)], volumes: &[(i64, f64)], lo_pct: f64,
     }))
 }
 
-const GOPLUS_FLAGS: &[(&str, &str, &str)] = &[
+pub(crate) const GOPLUS_FLAGS: &[(&str, &str, &str)] = &[
     ("is_mintable", "Owner can mint more tokens", "1"),
     ("hidden_owner", "Has a hidden owner", "1"),
     ("can_take_back_ownership", "Ownership can be taken back", "1"),
@@ -481,25 +481,197 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "token_scan",
         "title": "Full token analytics & safety scan",
-        "description": "Comprehensive live token scan across EVM and Solana: grade (0-100, A-F) with 5 weighted pillars vs fleet median, percentile ranks, market cap/FDV/liquidity/volume, 60-day price & volume history, hourly buy/sell DEX netflow and biggest trades, supply concentration (Top 10 / 11-50 / 51-100 / pools), holder cohorts (Whale/Dolphin/Lobster/Shrimp), top 10 wallets, GoPlus/Jupiter contract security, signals, what changed since last scan, and LP range plan + 30-day backtest. Read only.",
+        "description": "Comprehensive live token scan across EVM and Solana: grade (0-100, A-F) with 5 weighted pillars vs fleet median, percentile ranks, market cap/FDV/liquidity/volume, 60-day price & volume history, hourly buy/sell DEX netflow and biggest trades, supply concentration (Top 10 / 11-50 / 51-100 / pools), holder cohorts (Whale/Dolphin/Lobster/Shrimp), top 10 wallets, GoPlus/Jupiter contract security, signals, what changed since last scan, and LP range plan + 30-day backtest. answer is the short verdict (good, careful, bad, or unknown when something could not be read), points are the warnings in plain words, worst first, then the good points, read says which sources answered. Read only.",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "chain": { "type": "string", "description": "Chain name or ID (ethereum, base, bnb, arbitrum, optimism, polygon, robinhood, unichain, solana)." },
+                "chain": { "type": "string", "description": "Chain name or ID (ethereum, base, bnb, arbitrum, optimism, polygon, robinhood, unichain, solana). Left out: the chain where the token has the most money in pools." },
                 "token": { "type": "string", "description": "Token 0x address (or Solana mint), or symbol." },
                 "refresh": { "type": "boolean", "description": "Bypass the 15-minute cache to fetch fresh live data." }
             },
-            "required": ["chain", "token"]
+            "required": ["token"]
         },
         "annotations": read
     })]
 }
 
+/// Where a token given without a chain lives: the chain with the most money in its pools. A name is looked up first.
+async fn find_home(tok: &str, ctx: &Ctx<'_>) -> Result<(&'static ChainSpec, String), ToolError> {
+    let solana = crate::solana::is_address(tok) && !tok.starts_with("0x");
+    if solana {
+        return Ok((chain_spec("solana").ok_or_else(|| bad("Solana is not set up"))?, tok.into()));
+    }
+    let is_evm = tok.len() == 42 && tok.starts_with("0x") && tok[2..].chars().all(|c| c.is_ascii_hexdigit());
+    if !is_evm {
+        let mut q = Map::new();
+        q.insert("query".into(), json!(tok));
+        q.insert("quick".into(), json!(true));
+        let found = crate::swap::find_token(&q, ctx.http, ctx.tokens, ctx.snap).await?;
+        let want = tok.trim_start_matches('$');
+        return found["tokens"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|t| t["symbol"].as_str().is_some_and(|s| s.trim_start_matches('$').eq_ignore_ascii_case(want)) || t["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(want)))
+            .find_map(|t| Some((chain_spec(t["chain"].as_str()?)?, t["address"].as_str()?.to_string())))
+            .ok_or_else(|| ToolError(format!("No token named \"{tok}\" found. Paste its address.")));
+    }
+    let mut depth: HashMap<&'static str, f64> = HashMap::new();
+    let seen = get_json(ctx.http, &format!("https://api.dexscreener.com/latest/dex/tokens/{tok}")).await;
+    for p in seen.as_ref().and_then(|v| v["pairs"].as_array()).into_iter().flatten() {
+        if let Some(c) = p["chainId"].as_str().and_then(|c| CHAINS.iter().find(|x| x.dex == c)) {
+            *depth.entry(c.slug).or_default() += p["liquidity"]["usd"].as_f64().unwrap_or(0.0);
+        }
+    }
+    for p in &ctx.snap.pools {
+        if p.tokens().iter().any(|t| t.eq_ignore_ascii_case(tok)) && let Some(c) = CHAINS.iter().find(|x| p.chain_id.map(|i| i as i64) == Some(x.id)) {
+            let d = depth.entry(c.slug).or_default();
+            *d = d.max(p.tvl());
+        }
+    }
+    let best = depth.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|(c, _)| chain_spec(c));
+    best.map(|c| (c, tok.to_string())).ok_or_else(|| ToolError(if seen.is_some() { "No token with a pool found at this address. Choose its network to check it anyway.".into() } else { "The token data could not be read just now. Try again in a minute.".into() }))
+}
+
+/// A score against the middle half of all scanned tokens.
+fn versus(score: f64, band: &Value) -> Option<&'static str> {
+    let (lo, hi) = (band["p25"].as_f64()?, band["p75"].as_f64()?);
+    Some(if score > hi { "better" } else if score < lo { "worse" } else { "same" })
+}
+
+/// Really no owner: the zero or dead address, nothing hidden, no way back, and no sign of another admin (a proxy, a mint,
+/// a tax or balances that can be changed). Anything not known counts as an owner.
+fn owner_gone(g: &Value) -> bool {
+    let no = |k: &str| g[k].as_str() == Some("0");
+    g["owner_address"].as_str().is_some_and(|a| !a.is_empty() && is_burn(&a.to_lowercase()))
+        && ["hidden_owner", "can_take_back_ownership", "is_proxy", "is_mintable", "slippage_modifiable", "owner_change_balance"].iter().all(|k| no(k))
+}
+
+/// Can the money in the pools carry this market cap? Only a cap over $100,000 on less than $1,000 of liquidity, a
+/// thousand times less than the cap, is marked: honest exchange coins go down to about $3,000 (LEO), so the ratio alone
+/// says nothing. Tokenized stocks and funds get their value elsewhere and are never marked.
+fn cap_reliable(cap: f64, liquidity: f64, real_asset: bool) -> bool {
+    real_asset || cap < 100_000.0 || liquidity >= 1_000.0 || cap <= liquidity * 1_000.0
+}
+
+/// One signal in the words of a person, and how much it matters: `serious`, `care` or `good`. `owner_gone`: nobody can use
+/// the contract's owner powers any more. A text without an entry here is shown as it is, never dropped.
+fn plain(tone: &str, text: &str, owner_gone: bool) -> (&'static str, String) {
+    let l = text.to_lowercase();
+    let has = |k: &str| l.contains(k);
+    let powers = if owner_gone { "care" } else { "serious" };
+    let words: Option<(&'static str, &str)> = if has("cannot be sold") { Some(("serious", "It cannot be sold")) }
+        else if has("honeypot tokens before") { Some(("serious", "Its creator made tokens that could not be sold")) }
+        else if has("no liquid market") { Some(("serious", "It has no market to sell in")) }
+        else if has("change balances") { Some(("serious", "The owner can change how many you hold")) }
+        else if has("hidden owner") { Some(("serious", "Its real owner is hidden")) }
+        else if has("can be taken back") { Some(("serious", "The old owner can take control again")) }
+        else if has("self destruct") { Some(("serious", "The contract can be deleted")) }
+        else if has("not verified") { Some(("serious", "Its code is not public")) }
+        else if has("tax can be changed") { Some((powers, "The owner can raise the tax")) }
+        else if has("can be paused") { Some((powers, "Transfers can be stopped")) }
+        else if has("freeze authority") { Some(("serious", "Your tokens can be frozen")) }
+        else if has("blacklisted") { Some(("care", "Wallets can be blocked")) }
+        else if has("can mint more") || has("mint authority") { Some(("care", "More tokens can be created")) }
+        else if has("can be changed") { Some(("care", "The code can still be changed")) }
+        else if has("of liquidity") { Some(("serious", "Very little money in its pools")) }
+        else if has("thin liquidity") { Some(("care", "Little money in its pools")) }
+        else if has("deep liquidity") { Some(("good", "Plenty of money in its pools")) }
+        else if has("spread out") { Some(("good", "Spread over many wallets")) }
+        else if has("top 10 wallets hold") { Some(if tone == "bad" { ("serious", "Ten wallets hold most of it") } else { ("care", "Ten wallets hold a large part") }) }
+        else if has("top holders own") { Some(("serious", "A few wallets hold most of it")) }
+        else if has("may be bots") { Some(("care", "Much of the trading may be bots")) }
+        else if has("barely traded") { Some(("care", "Almost nobody traded it today")) }
+        else if has("sellers lead") { Some(("care", "Many more sells than buys today")) }
+        else if has("buyers lead") { Some(("good", "More buys than sells today")) }
+        else if has("two sided") { Some(("good", "Buys and sells are even today")) }
+        else if has("holders since") { Some(("care", "Holders are leaving")) }
+        else if has("price down") { Some(("care", "The price fell hard today")) }
+        else if has("price up") { Some(("care", "The price jumped today, jumps often fade")) }
+        else { None };
+    if let Some((lv, w)) = words {
+        return (lv, w.into());
+    }
+    let lv = match tone { "bad" => "serious", "good" => "good", _ => "care" };
+    let mut c = text.chars();
+    (lv, c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default())
+}
+
+/// The short list a person reads: every warning in plain words, worst first, then what is good. Nothing twice.
+pub(crate) fn points_of(signals: &[(&str, String)], safety: &Value, read: &Value, before: Option<&[String]>, days_old: Option<i64>) -> Vec<Value> {
+    let det = &safety["details"];
+    let flags: Vec<&str> = safety["flags"].as_array().into_iter().flatten().filter_map(|f| f.as_str()).collect();
+    let gone = det["ownerGone"] == true;
+    // Powers in the code that nobody is left to use: one line that names them all, in place of "The owner can".
+    let asleep: Vec<&str> = [("can be paused", "stop transfers"), ("blacklisted", "block wallets")].iter().filter(|(k, _)| gone && flags.iter().any(|f| f.contains(k))).map(|x| x.1).collect();
+    let sleeps = |t: &str| gone && (t.contains("can be paused") || t.contains("blacklisted"));
+    let mut out: Vec<(&'static str, String, bool)> = Vec::new();
+    let mut add = |lv: &'static str, text: String, new: bool| {
+        match out.iter_mut().find(|o| o.1 == text) {
+            Some(o) if lv == "serious" => o.0 = lv,
+            Some(_) => {}
+            None => out.push((lv, text, new)),
+        }
+    };
+    let tax = |k: &str| safety[k].as_f64().unwrap_or(0.0);
+    let (buy, sell) = (tax("buyTaxPct"), tax("sellTaxPct"));
+    if buy > 0.0 || sell > 0.0 {
+        let words = match (buy > 0.0, sell > 0.0) { (true, true) => format!("Buying costs {buy:.0}% tax, selling {sell:.0}%"), (true, _) => format!("Buying costs {buy:.0}% tax"), _ => format!("Selling costs {sell:.0}% tax") };
+        add(if buy.max(sell) >= 10.0 { "serious" } else { "care" }, words, false);
+    }
+    if let Some(d) = days_old.filter(|d| *d < 7) {
+        add("care", if d < 1 { "It started trading today".into() } else { "It is less than a week old".into() }, false);
+    }
+    for (tone, text) in signals.iter().filter(|(_, t)| !(buy > 0.0 || sell > 0.0) || !(t.starts_with("Sell tax") || t.starts_with("Trades are taxed"))).filter(|(_, t)| !sleeps(t)) {
+        let (lv, words) = plain(tone, text, gone);
+        add(lv, words, lv != "good" && before.is_some_and(|b| !b.contains(text)));
+    }
+    // A flag of the security check is a warning even when no signal was made of it.
+    if !asleep.is_empty() { add("care", format!("Its code can {}, but it has no owner", asleep.join(" or ")), false); }
+    for f in flags.iter().filter(|f| !sleeps(f)) {
+        let (lv, words) = plain("warn", f, gone);
+        add(lv, words, false);
+    }
+    if safety["honeypot"] == true { add("serious", "It cannot be sold".into(), false); }
+    if read["sellTest"] == true && safety["honeypot"] != true && safety["sellTaxPct"] == 0.0 && safety["buyTaxPct"] == 0.0 { add("good", "It can be sold, with no tax".into(), false); }
+    if gone && asleep.is_empty() { add("good", "Nobody controls the contract".into(), false); }
+    if det["openSource"] == true { add("good", "Its code is public".into(), false); }
+    if det["lpLockedPct"].as_f64().is_some_and(|x| x >= 0.5) { add("good", "Most of the pool money is locked".into(), false); }
+    if safety["source"] == "Jupiter" && safety["checked"] == true {
+        if safety["freezeAuthority"].is_null() { add("good", "Nobody can freeze your tokens".into(), false); }
+        if safety["mintAuthority"].is_null() { add("good", "No more tokens can be created".into(), false); }
+    }
+    out.sort_by_key(|o| match o.0 { "serious" => 0, "care" => 1, _ => 2 });
+    out.into_iter().map(|(lv, text, new)| json!({ "level": lv, "text": text, "new": new })).collect()
+}
+
+/// "Is it safe to buy?" in one line. What could not be read is said, and never counts as safe.
+pub(crate) fn answer_of(points: &[Value], read: &Value, score: f64) -> Value {
+    let is = |t: &str| points.iter().any(|p| p["text"] == t);
+    let tax = points.iter().any(|p| p["level"] == "serious" && p["text"].as_str().is_some_and(|t| t.contains("% tax") || t.starts_with("Sell tax")));
+    let bad = tax || score < 40.0 || ["It cannot be sold", "Its creator made tokens that could not be sold", "It has no market to sell in", "The owner can change how many you hold", "Very little money in its pools"].iter().any(|t| is(t));
+    let missing: Vec<&str> = [("contract", "the contract"), ("sellTest", "if it can be sold"), ("pools", "its pools"), ("holders", "who holds it")].iter().filter(|(k, _)| read[*k] == false && !(*k == "sellTest" && read["contract"] == false)).map(|x| x.1).collect();
+    let blind = ["contract", "sellTest", "pools"].iter().any(|k| read[*k] == false);
+    let (level, text) = if is("It cannot be sold") { ("bad", "You cannot sell this token") }
+        else if bad { ("bad", "High risk, better stay away") }
+        else if blind { ("unknown", "We could not check it fully") }
+        else if score < 70.0 || !missing.is_empty() || points.iter().any(|p| p["level"] == "serious") || ["Little money in its pools", "It started trading today", "It is less than a week old"].iter().any(|t| is(t)) { ("careful", "Be careful with this token") }
+        else { ("good", "No serious risks found") };
+    let note = match missing.split_last() {
+        None => Value::Null,
+        Some((one, [])) => json!(format!("We could not read {one}.")),
+        Some((last, rest)) => json!(format!("We could not read {} and {last}.", rest.join(", "))),
+    };
+    json!({ "level": level, "text": text, "missing": missing, "note": note })
+}
+
 /// Entry point for `token_scan` tool and `/scan/data` page.
 pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
-    let spec = chain_spec(&chain_in).ok_or_else(|| bad(format!("Unsupported chain \"{chain_in}\"")))?;
     let raw_tok = opt_str(a, "token")?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| bad("token is required"))?;
+    let (spec, raw_tok) = match opt_str(a, "chain")?.filter(|c| !c.trim().is_empty()) {
+        Some(c) => (chain_spec(&c).ok_or_else(|| bad(format!("Unsupported chain \"{c}\"")))?, raw_tok),
+        None => find_home(&raw_tok, ctx).await?,
+    };
     let refresh = opt_bool(a, "refresh")?.unwrap_or(false);
     let solana = spec.slug == "solana";
 
@@ -559,6 +731,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     );
 
     let tl = token.to_lowercase();
+    let pools_read = pairs_raw.is_some();
     let mut pairs: Vec<Value> = pairs_raw
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default()
@@ -615,6 +788,12 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         }
     );
     let ohlcv_raw = ohlcv_multi_raw.first().cloned().flatten();
+    // No pool, no token contract, no security record: a wallet, a wrong chain, or sources that did not answer.
+    let listed = jup_opt.as_ref().is_some_and(|j| j["checked"] != false);
+    let in_goplus = gp_raw.as_ref().is_some_and(|g| g["result"][&tl].is_object());
+    if pairs.is_empty() && bs_opt.is_none() && !listed && !in_goplus {
+        return Err(ToolError(if pools_read { format!("No token found at this address on {}.", spec.name) } else { "The token data could not be read just now. Try again in a minute.".into() }));
+    }
 
     // ── Market data ──
     let as_base = pairs.iter().find(|p| p["baseToken"]["address"].as_str().is_some_and(|a| a.to_lowercase() == tl));
@@ -707,8 +886,14 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         out
     };
     let ohlcv_candles = ohlcv_raw.as_ref().map(parse_candles).unwrap_or_default();
-    let price_history: Vec<(i64, f64)> = ohlcv_candles.iter().map(|&(t, _, _, _, c, _)| (t, c)).collect();
-    let volume_history: Vec<(i64, f64)> = ohlcv_candles.iter().map(|&(t, _, _, _, _, v)| (t, v)).collect();
+    let mut price_history: Vec<(i64, f64)> = ohlcv_candles.iter().map(|&(t, _, _, _, c, _)| (t, c)).collect();
+    let mut volume_history: Vec<(i64, f64)> = ohlcv_candles.iter().map(|&(t, _, _, _, _, v)| (t, v)).collect();
+    if price_history.is_empty() && let Ok(c) = SCAN_CACHE.read() && let Some(last) = c.get(&cache_key).filter(|l| l.at.elapsed() < Duration::from_secs(24 * 3600)) {
+        // The free source of daily prices is often busy: the days read by an earlier check are still true.
+        let old = |k: &str| -> Vec<(i64, f64)> { last.data[k].as_array().into_iter().flatten().filter_map(|x| Some((x.get(0)?.as_i64()?, x.get(1)?.as_f64()?))).collect() };
+        price_history = old("history");
+        volume_history = old("volumeHistory");
+    }
     let mut daily_agg_sets: Vec<Vec<(i64, f64, f64, f64, f64, f64)>> = Vec::new();
     for raw in ohlcv_multi_raw.iter().flatten() {
         let c = parse_candles(raw);
@@ -977,7 +1162,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
             .filter_map(|f| f.as_str().map(String::from))
             .collect();
         let sj = json!({
-            "checked": jup_opt.is_some(),
+            "checked": listed,
             "source": "Jupiter",
             "honeypot": false,
             "buyTaxPct": Value::Null,
@@ -987,7 +1172,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
             "mintAuthority": jup_opt.as_ref().and_then(|j| j["mintAuthority"].as_str()),
             "freezeAuthority": jup_opt.as_ref().and_then(|j| j["freezeAuthority"].as_str()),
         });
-        (sj, false, None, None, flags, false, None, None, false, jup_opt.is_some())
+        (sj, false, None, None, flags, false, None, None, false, listed)
     } else if let Some(g) = gp {
         let hp = g["is_honeypot"].as_str() == Some("1") || g["cannot_sell_all"].as_str() == Some("1");
         let bt = num_val(&g["buy_tax"]).map(|x| r2(x * 100.0));
@@ -1020,6 +1205,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
                 "creatorPct": cp,
                 "ownerPct": op,
                 "ownerRenounced": renounced,
+                "ownerGone": owner_gone(g),
                 "lpLockedPct": lp_locked.map(r4),
                 "proxy": proxy,
                 "openSource": open_src,
@@ -1039,26 +1225,24 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     } else {
         Some((100.0 - f64::min(60.0, sell_tax.unwrap_or(0.0) * 4.0) - f64::min(30.0, buy_tax.unwrap_or(0.0) * 2.0) - (safety_flags.len() as f64) * 12.0).max(0.0).round())
     };
-    let p_depth = if liquidity_usd > 0.0 {
-        (clamp01((liquidity_usd.log10() - 3.0) / 4.0) * 100.0).round()
-    } else {
-        0.0
-    };
+    // Pools that could not be read are not empty pools: no score and no "Only $0" warning, `answer` says what is missing.
+    let liq_known = pools_read || liquidity_usd > 0.0;
+    let p_depth = liq_known.then(|| if liquidity_usd > 0.0 { (clamp01((liquidity_usd.log10() - 3.0) / 4.0) * 100.0).round() } else { 0.0 });
     let p_spread = top10_share.map(|t| (clamp01((0.9 - t) / 0.6) * 100.0).round());
     let p_holders = holders_count.map(|h| (clamp01(((h.max(1) as f64).log10() - 1.0) / 4.0) * 100.0).round());
-    let p_flow = if flow_total == 0 {
+    let p_flow = pools_read.then(|| if flow_total == 0 {
         0.0
     } else {
         let activity = (flow_total as f64 / 50.0).min(1.0);
         (clamp01((75.0 + (buy_share - 0.5) * 100.0) / 100.0) * 100.0 * activity + 20.0 * (1.0 - activity)).round()
-    };
+    });
 
     let pillars_vec: Vec<(&str, &str, Option<f64>, f64, String)> = vec![
         ("safety", "Safety", p_safety, 0.25, if !safety_checked { "No contract check available on this chain.".into() } else if honeypot { "This token cannot be sold.".into() } else if let Some(f) = safety_flags.first() { f.clone() } else { "No risky contract powers found.".into() }),
-        ("depth", "Liquidity", Some(p_depth), 0.25, format!("{} across {} pool{}.", fmt_usd(liquidity_usd), pairs.len(), if pairs.len() == 1 { "" } else { "s" })),
+        ("depth", "Liquidity", p_depth, 0.25, if !liq_known { "The pools could not be read.".into() } else { format!("{} across {} pool{}.", fmt_usd(liquidity_usd), pairs.len(), if pairs.len() == 1 { "" } else { "s" }) }),
         ("concentration", "Spread", p_spread, 0.20, top10_share.map(|t| format!("Top 10 wallets hold {}%, pools left out.", (t * 100.0).round())).unwrap_or_else(|| "Holder list not available on this chain.".into())),
         ("holders", "Holders", p_holders, 0.10, holders_count.map(|h| format!("{} wallets hold it.", fmt_int(h))).unwrap_or_else(|| "Holder count not available on this chain.".into())),
-        ("flow", "Flow", Some(p_flow), 0.20, if flow_total == 0 { "No swaps in the last 24 hours.".into() } else { format!("{} buys and {} sells in 24 hours.", crate::web::thousands(buys24 as u64), crate::web::thousands(sells24 as u64)) }),
+        ("flow", "Flow", p_flow, 0.20, if !pools_read { "The trades could not be read.".into() } else if flow_total == 0 { "No swaps in the last 24 hours.".into() } else { format!("{} buys and {} sells in 24 hours.", crate::web::thousands(buys24 as u64), crate::web::thousands(sells24 as u64)) }),
     ];
 
     let mut wsum = 0.0;
@@ -1078,7 +1262,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         (honeypot, 10.0, "Cannot be sold"),
         (same_creator_hp, 40.0, "Creator has made honeypots before"),
         (sell_tax.unwrap_or(0.0) >= 20.0, 30.0, "Sell tax of 20% or more"),
-        (liquidity_usd < 10_000.0, 54.0, "Liquidity under $10K"),
+        (liq_known && liquidity_usd < 10_000.0, 54.0, "Liquidity under $10K"),
         (top10_share.unwrap_or(0.0) >= 0.5, 69.0, "Top 10 wallets hold half or more"),
     ];
     for &(hit, max_s, why) in caps {
@@ -1113,7 +1297,9 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     if is_proxy {
         signals.push(("warn", "Upgradeable contract: its code can be changed".into()));
     }
-    if liquidity_usd < 10_000.0 {
+    if !liq_known {
+        signals.push(("warn", "Pools could not be read".into()));
+    } else if liquidity_usd < 10_000.0 {
         signals.push(("bad", format!("Only {} of liquidity: one trade can move the price a lot", fmt_usd(liquidity_usd))));
     } else if liquidity_usd < 100_000.0 {
         signals.push(("warn", format!("Thin liquidity at {}", fmt_usd(liquidity_usd))));
@@ -1129,7 +1315,9 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
             signals.push(("good", format!("Supply is spread out: top 10 hold {:.0}%", t10 * 100.0)));
         }
     }
-    if flow_total < 5 {
+    if !pools_read {
+        signals.push(("warn", "Trades could not be read".into()));
+    } else if flow_total < 5 {
         signals.push(("warn", format!("Barely traded: {flow_total} swap{} in 24 hours", if flow_total == 1 { "" } else { "s" })));
     } else if sells24 as f64 > (buys24.max(1) as f64) * 1.5 {
         signals.push(("bad", format!("Sellers lead buyers {:.1} to 1 today", sells24 as f64 / buys24.max(1) as f64)));
@@ -1157,6 +1345,19 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         .find(|(t, _)| *t != "good")
         .map(|(t, txt)| json!({ "tone": t, "text": txt }))
         .unwrap_or_else(|| json!({ "tone": "good", "text": "No red flags found" }));
+
+    let real_asset = crate::rwa::match_token(Some(&token), "").is_some();
+    let cap_ok = market_cap_usd.filter(|_| pools_read).map(|c| cap_reliable(c, liquidity_usd, real_asset));
+
+    // ── The answer in plain words ──
+    let sell_known = gp.is_some_and(|g| ["is_honeypot", "cannot_sell_all"].iter().any(|k| g[*k].as_str().is_some_and(|v| !v.is_empty())));
+    let read = json!({ "pools": pools_read, "contract": safety_checked, "sellTest": if solana { Value::Null } else { json!(sell_known) }, "holders": holders_count.is_some() || top10_share.is_some() });
+    let days_old = pairs.iter().filter_map(|p| p["pairCreatedAt"].as_i64()).min().map(|c| (chrono::Utc::now().timestamp_millis() - c).max(0) / 86_400_000);
+    // One holder more or less is no news: only a loss of 1% or more is.
+    let leaving = previous.as_ref().and_then(|p| p.holders).zip(holders_count).is_some_and(|(was, is)| (is as f64) < was as f64 * 0.99);
+    let told: Vec<(&str, String)> = signals.iter().filter(|(_, t)| leaving || !t.ends_with("holders since the last scan")).cloned().collect();
+    let points = points_of(&told, &safety_json, &read, previous.as_ref().map(|p| p.signals.as_slice()), days_old);
+    let answer = answer_of(&points, &read, score);
 
     // ── LP plan & 30d backtest ──
     let mut rets = Vec::new();
@@ -1222,14 +1423,16 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         holders: holders_count,
         top10_share,
         liquidity_usd,
-        market_cap_usd,
+        market_cap_usd: market_cap_usd.filter(|_| cap_ok != Some(false)),
         volume_24h_usd,
         signals: cur_sig_texts,
         stance: stance.into(),
         pillars: pillar_map,
     };
     let mut updated_history = history_rows;
-    if updated_history.last().is_none_or(|last| now_ms - last.at >= 60_000) {
+    // A check with a source missing is no measure for the next one, nor for other tokens.
+    let whole = pools_read && safety_checked;
+    if whole && updated_history.last().is_none_or(|last| now_ms - last.at >= 60_000) {
         updated_history.push(hp);
         if updated_history.len() > 30 {
             let drain = updated_history.len() - 30;
@@ -1283,7 +1486,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
 
     let pillars_json: Vec<Value> = pillars_vec
         .into_iter()
-        .map(|(k, l, s, w, n)| json!({ "key": k, "label": l, "score": s, "weight": w, "note": n }))
+        .map(|(k, l, s, w, n)| json!({ "key": k, "label": l, "score": s, "weight": w, "note": n, "vsOthers": s.and_then(|s| versus(s, &fleet["pillars"][k])).filter(|_| fleet_n >= 5) }))
         .collect();
     let signals_json: Vec<Value> = signals.into_iter().map(|(t, txt)| json!({ "tone": t, "text": txt })).collect();
     let hist_json: Vec<Value> = updated_history.iter().map(|h| json!({ "at": h.at, "score": h.score, "holders": h.holders })).collect();
@@ -1370,6 +1573,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         ("scannedAt", json!(now_ms)),
         ("priceUsd", json!(price_usd)),
         ("marketCapUsd", json!(market_cap_usd.map(r2))),
+        ("marketCapReliable", json!(cap_ok)),
         ("fdvUsd", json!(fdv_usd.map(r2))),
         ("change", change),
         ("liquidityUsd", json!(r2(liquidity_usd))),
@@ -1390,6 +1594,9 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
         ("pillars", json!(pillars_json)),
         ("signals", json!(signals_json)),
         ("headline", headline),
+        ("answer", answer),
+        ("points", json!(points)),
+        ("read", read),
         ("whatChanged", json!(what_changed)),
         ("scanHistory", json!(hist_json)),
         ("ranks", json!(ranks)),
@@ -1409,7 +1616,7 @@ pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     }
     let result = Value::Object(out);
 
-    if let Ok(mut c) = SCAN_CACHE.write() {
+    if whole && let Ok(mut c) = SCAN_CACHE.write() {
         if c.len() > 2000 {
             c.retain(|_, v| v.at.elapsed() < CACHE_TTL);
         }
@@ -2148,5 +2355,95 @@ mod tests {
         assert_eq!(wf["totalSharePct"], 5.0);
         assert_eq!(wf["inflowUsd"], 20.0);
         assert_eq!(wf["netUsd"], 20.0);
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::*;
+
+    fn read_all() -> Value {
+        json!({ "pools": true, "contract": true, "sellTest": true, "holders": true })
+    }
+
+    /// Every power the security check can report becomes a warning, and none of them passes as good.
+    #[test]
+    fn no_flag_is_ever_lost() {
+        let jup = ["the mint authority is still set: more can be created", "the freeze authority is still set: holders' tokens can be frozen", "the top holders own 61% of the supply", "the creator still holds 12% of the supply", "under $10k of liquidity: hard to sell", "low organic trading score: much of the volume may be bots", "Jupiter does not list it: no liquid market to sell it in", "a flag nobody wrote words for"];
+        for f in GOPLUS_FLAGS.iter().map(|x| x.1).chain(jup) {
+            for renounced in [true, false] {
+                let safety = json!({ "checked": true, "honeypot": false, "flags": [f], "details": { "ownerRenounced": renounced, "ownerGone": renounced } });
+                let p = points_of(&[], &safety, &read_all(), None, None);
+                assert!(p.first().is_some_and(|x| x["level"] != "good"), "{f} is lost: {p:?}");
+            }
+        }
+        let all: Vec<&str> = GOPLUS_FLAGS.iter().map(|x| x.1).collect();
+        let p = points_of(&[], &json!({ "flags": all }), &read_all(), None, None);
+        assert_eq!(p.iter().filter(|x| x["level"] != "good").count(), all.len(), "each flag has its own words");
+    }
+
+    /// PEPE's case: the powers are in the code, but the owner is the zero address.
+    #[test]
+    fn powers_without_an_owner_are_one_line_and_only_when_sure() {
+        let sure = json!({ "owner_address": "0x0000000000000000000000000000000000000000", "hidden_owner": "0", "can_take_back_ownership": "0", "is_proxy": "0", "is_mintable": "0", "slippage_modifiable": "0", "owner_change_balance": "0" });
+        assert!(owner_gone(&sure));
+        let say = |gone: bool, flags: &[&str]| -> Vec<String> {
+            let signals: Vec<(&str, String)> = flags.iter().map(|f| ("warn", f.to_string())).collect();
+            let p = points_of(&signals, &json!({ "flags": flags, "details": { "ownerRenounced": true, "ownerGone": gone } }), &read_all(), None, None);
+            p.iter().map(|x| format!("{} {}", x["level"].as_str().unwrap(), x["text"].as_str().unwrap())).collect()
+        };
+        let both = ["Transfers can be paused", "Wallets can be blacklisted"];
+        assert_eq!(say(true, &both), ["care Its code can stop transfers or block wallets, but it has no owner"]);
+        assert_eq!(say(true, &both[1..]), ["care Its code can block wallets, but it has no owner"]);
+        assert_eq!(say(true, &both[..1]), ["care Its code can stop transfers, but it has no owner"]);
+        assert_eq!(say(false, &both), ["serious Transfers can be stopped", "care Wallets can be blocked"]);
+        // One thing not known, or a sign of another admin: the plain warnings stay.
+        for k in sure.as_object().unwrap().keys() {
+            for v in [Value::Null, json!(""), json!("1")] {
+                let mut g = sure.clone();
+                g[k] = v;
+                assert!(!owner_gone(&g), "{k}");
+            }
+        }
+    }
+
+    /// Market cap and pool money of real tokens, read on 2026-12-25.
+    #[test]
+    fn only_a_cap_without_any_money_behind_it_is_marked() {
+        assert!(!cap_reliable(125_500_000.0, 29.84, false), "SAFEMOON");
+        for (name, cap, liq) in [("LEO", 5_819_739_192.0, 3_052.0), ("MX", 129_953_564.0, 8_775.0), ("CHZ", 59_207_895.0, 10_427.0), ("ATOM", 530_986_344.0, 45_111.0), ("WBT", 7_145_401_250.0, 664_539.0), ("KO", 149_935.0, 18_549.0), ("small", 40_000.0, 20.0)] {
+            assert!(cap_reliable(cap, liq, false), "{name}");
+        }
+        assert!(cap_reliable(50_000_000.0, 0.0, true), "a tokenized stock without a pool");
+    }
+
+    #[test]
+    fn what_was_not_read_never_looks_safe() {
+        let good = vec![json!({ "level": "good", "text": "Plenty of money in its pools" })];
+        assert_eq!(answer_of(&good, &read_all(), 95.0)["level"], "good");
+        for k in ["pools", "contract", "sellTest", "holders"] {
+            let mut r = read_all();
+            r[k] = json!(false);
+            let a = answer_of(&good, &r, 95.0);
+            assert!(a["level"] != "good" && a["note"].is_string(), "{k}: {a}");
+        }
+        // Solana has no sell test: that alone is not a gap.
+        let mut r = read_all();
+        r["sellTest"] = Value::Null;
+        assert_eq!(answer_of(&good, &r, 95.0)["level"], "good");
+    }
+
+    #[test]
+    fn a_trap_is_named_as_one() {
+        let sig = |t: &'static str, x: &str| vec![(t, x.to_string())];
+        let say = |s: &[(&str, String)], safety: Value| { let p = points_of(s, &safety, &read_all(), None, None); answer_of(&p, &read_all(), 90.0) };
+        assert_eq!(say(&[], json!({ "honeypot": true }))["text"], "You cannot sell this token");
+        assert_eq!(say(&sig("bad", "Sell tax is 25%"), json!({}))["level"], "bad");
+        assert_eq!(say(&[], json!({ "buyTaxPct": 100.0, "sellTaxPct": 0.0 }))["level"], "bad");
+        assert_eq!(say(&sig("warn", "Thin liquidity at $40K"), json!({}))["level"], "careful");
+        assert_eq!(answer_of(&points_of(&[], &json!({}), &read_all(), None, Some(2)), &read_all(), 90.0)["level"], "careful");
+        assert_eq!(say(&sig("bad", "Only $900 of liquidity: one trade can move the price a lot"), json!({}))["level"], "bad");
+        assert_eq!(say(&[], json!({ "flags": ["Has a hidden owner"] }))["level"], "careful");
+        assert_eq!(say(&[], json!({ "flags": ["Owner can change balances"] }))["level"], "bad");
     }
 }

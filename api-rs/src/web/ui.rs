@@ -56,11 +56,11 @@ button[aria-busy=true]:disabled{filter:none;opacity:.75;cursor:progress}button[a
 .pop-h{display:block;padding:16px 18px 6px;font-size:var(--t-head);font-weight:600}.pop .tb-q{margin:6px 14px}
 }
 /* Every row of choices (tabs, chains, ranges, presets): the same pills, on one line that slides on a phone. */
-main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){display:flex;flex-wrap:wrap;gap:8px;width:auto;max-width:100%;margin:10px 0 12px;padding:0;background:none;border:0;border-radius:0}
-main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset){display:inline-flex;align-items:center;gap:7px;flex:none;height:var(--ctl);min-height:0;padding:0 14px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;line-height:1;white-space:nowrap;box-shadow:none;transform:none}
-main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset):hover{border-color:var(--mute);background:var(--card)}
-main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips,.picks)>:is(a,button).on{border-color:var(--blue);background:var(--card);color:var(--text);box-shadow:inset 0 0 0 .5px var(--blue)}
-@media (max-width:640px){main :is(.dtabs,.slc,.chips,.fseg,.iseg,.sseg,.stnav,.wsw,.dt-nav,.tr-presets,.alchips:has(>a),.picks){flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);padding:2px var(--pad);max-width:100vw;scroll-padding:var(--pad)}}
+main :is(.dtabs,.slc,.chips,.wsw,.tr-presets,.alchips:has(>a),.picks){display:flex;flex-wrap:wrap;gap:8px;width:auto;max-width:100%;margin:10px 0 12px;padding:0;background:none;border:0;border-radius:0}
+main :is(.dtabs,.slc,.chips,.wsw,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset){display:inline-flex;align-items:center;gap:7px;flex:none;height:var(--ctl);min-height:0;padding:0 14px;border:1px solid var(--line2);border-radius:999px;background:var(--card);color:var(--text);font-family:var(--font);font-size:var(--t-sub);font-weight:600;line-height:1;white-space:nowrap;box-shadow:none;transform:none}
+main :is(.dtabs,.slc,.chips,.wsw,.tr-presets,.alchips,.picks)>:is(a,button.tr-preset):hover{border-color:var(--mute);background:var(--card)}
+main :is(.dtabs,.slc,.chips,.wsw,.tr-presets,.alchips,.picks)>:is(a,button).on{border-color:var(--blue);background:var(--card);color:var(--text);box-shadow:inset 0 0 0 .5px var(--blue)}
+@media (max-width:640px){main :is(.dtabs,.slc,.chips,.wsw,.tr-presets,.alchips:has(>a),.picks){flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);padding:2px var(--pad);max-width:100vw;scroll-padding:var(--pad)}}
 @media (min-width:641px){main .dtabs.dtabs{max-width:520px;margin:32px auto 0}main .dtabs.dtabs~.swapbox{margin-top:16px}}
 .tbf.sel>select{display:none!important}.tbf.sel{max-width:100%}.tbf.sel>.tbp{width:100%;max-width:none;justify-content:space-between}:is(label,.tr-mobpick,.ac-formrow)>.tbf.sel{display:flex;width:100%}
 /* The filter bar on a phone: search, then round filter and sort buttons on the same line; opened filters are small pills below.
@@ -81,13 +81,13 @@ main .tb:has(.tb-f):has(.tb-q) .tb-r>.tbf .tbp::before{content:"";width:18px;hei
 main .pf-apsub .badge{position:static}
 /* A phone uses its whole width: every card runs edge to edge, and a card inside a card loses its own frame. */
 @media (max-width:640px){
-main :is(.ho-card,.ho-n,.hm-term,.ovl,.bcard.flat,.ftray,.stray,.itray,.pf-tray,.opp,.sample,.stbox,.dt-card,.tr-panel,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.cta,.ac-gcard,.wgx,.wgc,.sn-box,.sn-tbl,.tbl,.rows,.swapbox,.acard,.cols2>div:has(>.ph)){margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);width:auto;max-width:none;border-left:0;border-right:0;border-radius:0}
-main :is(.ho-card,.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.ac-gcard,.sn-box,.opp){padding-left:0;padding-right:0}
-main :is(.bcard.flat,.wgx,.wgc,.pr-card,.pr-ecard,.pr-band,.hm-lcard,.hm-faqcard,.ac-gcard,.sn-box,.opp,.stbox){padding-left:var(--pad);padding-right:var(--pad)}
+main :is(.ho-card,.ho-n,.hm-term,.ovl,.bcard.flat,.pf-tray,.opp,.sample,.tr-panel,.pr-card,.ac-gcard,.wgx,.wgc,.sn-box,.sn-tbl,.tbl,.rows,.swapbox,.acard,.cols2>div:has(>.ph)){margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);width:auto;max-width:none;border-left:0;border-right:0;border-radius:0}
+main :is(.ho-card,.bcard.flat,.wgx,.wgc,.pr-card,.ac-gcard,.sn-box,.opp){padding-left:0;padding-right:0}
+main :is(.bcard.flat,.wgx,.wgc,.pr-card,.ac-gcard,.sn-box,.opp){padding-left:var(--pad);padding-right:var(--pad)}
 main .acard{padding:14px var(--pad)}main .addgrid,main .addgrid .col{gap:10px}main .acard .fld{margin-left:0;margin-right:0}
 main .scform{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}main .scform>.tb-l{display:contents}main .scform .tb-q{grid-column:1/-1}main .scform .tbp{width:100%}main .scform .tb-r{margin:0}
 main :is(.ho,.wg,.hm-wrap){gap:22px;padding-top:12px}main :is(.ho-do,.ho-steps,.ho-price){gap:10px}main .ho-code{gap:16px}main .ho-code pre{padding-left:var(--pad);padding-right:var(--pad)}
-main :is(.dt-stats,.dt-kpis,.ho-n,.stgrid)>:last-child:nth-child(odd){grid-column:1/-1}
+main .ho-n>:last-child:nth-child(odd){grid-column:1/-1}
 main .swapbox{padding-left:var(--pad);padding-right:var(--pad)}
 }
 /* The top bar on a phone: logo, three round buttons, the balance and the wallet's picture (its address is in the menu). */
@@ -114,51 +114,85 @@ header .wal.off{height:40px!important;padding:0 16px!important;font-size:var(--t
 b,strong,h1,h2,h3,h4,th{font-weight:600}h1,h2,h3{letter-spacing:var(--tight);line-height:1.12;text-wrap:balance}p{text-wrap:pretty}
 @media (min-width:1001px){header nav .ng a{font-weight:400!important;color:var(--text)!important}header nav .ng a.on{font-weight:600!important}header nav .ng a{padding-top:6px!important;padding-bottom:6px!important}}header .wal .mono,header .wal{font-family:var(--font)}
 @media (min-width:1001px) and (max-width:1400px){.tb-l .tb-q{flex:1 1 150px;min-width:150px}.tb .tbp{padding-left:12px;padding-right:12px}.tb{gap:6px}.tb-l{gap:6px}}
-@media (min-width:641px){main :has(>table.sttbl){overflow-x:auto}main table.sttbl :is(th,td){padding-left:7px;padding-right:7px}}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));z-index:120;max-width:min(420px,calc(100vw - 32px));padding:12px 18px;border-radius:14px;background:var(--text);color:var(--bg);font-size:var(--t-sub);font-weight:600;text-align:center;opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .18s,transform .18s,visibility .18s}.toast.in{opacity:1;visibility:visible;transform:translate(-50%,0)}.toast.ok::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:9px;background:#2EC48A;vertical-align:1px}.toast.err{background:var(--red);color:var(--bg)}@media (max-width:1000px){.toast{bottom:calc(84px + env(safe-area-inset-bottom))}}@media (prefers-reduced-motion:reduce){.toast{transition:none}}
 table[data-sort] th{cursor:pointer;user-select:none;-webkit-user-select:none}table[data-sort] th[aria-sort]{color:var(--text)}table[data-sort] th[aria-sort]::after{content:"\2193";margin-left:4px}table[data-sort] th[aria-sort=ascending]::after{content:"\2191"}
 /* Pointing at one part of a chart quiets the others. */
-@media (hover:hover){.bars:has(div:hover) div:not(:hover),.pf-seg:has(span:hover) span:not(:hover){opacity:.4}.bars div,.pf-seg span{transition:opacity .12s}}
 /* One measure across a list: a bar and its number on every row. */
-.bars{margin:16px 0;padding:16px;background:var(--card);border:1px solid var(--line);border-radius:14px}.bars h2{margin:0 0 10px;font-size:var(--t-head)}.bars div{display:grid;grid-template-columns:minmax(84px,170px) minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 0;font-size:var(--t-sub)}.bars div>span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bars i{height:14px;min-width:3px;background:var(--blue);border-radius:0 4px 4px 0}.bars b{min-width:58px;text-align:right;font-weight:600;font-variant-numeric:tabular-nums}.bars div:hover i{filter:brightness(1.12)}
-@media (max-width:640px){.bars{margin:0 calc(var(--pad)*-1);border-width:1px 0;border-radius:0;padding:12px var(--pad)}.bars div{grid-template-columns:minmax(0,142px) minmax(0,1fr) auto;gap:10px}}
 /* The page's name in the top bar, where the page has no heading of its own. */
 header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (min-width:641px) and (max-width:1240px){header .hsp-lbl,header .hsearch-pill kbd{display:none}}body:has(main h1:not(.sr)) .hd{display:none}
 @media (max-width:640px){.hd{flex:1 1 0;overflow:hidden}.hd b{overflow:hidden;text-overflow:ellipsis}header:has(.hd):has(.wal:not(.off)) #themebtn{display:none!important}.hd b{font-size:var(--t-head);white-space:nowrap}body:not(:has(main h1:not(.sr))) header:has(.hd) .sp{display:none}}
-@media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .nt{padding-top:8px!important}header nav .ng{margin-bottom:4px!important}html[data-rail] header nav a{padding-top:9px!important;padding-bottom:9px!important}}
+@media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .ng{margin-bottom:20px!important}html[data-rail] header nav a{padding-top:9px!important;padding-bottom:9px!important}}
 .cmd-d{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
-/* More on a phone: the sidebar's groups, every row says what it is for. */
+/* More on a phone: every row says what it is for. */
 .tabbar .sheet.sheet{display:block;max-height:calc(100dvh - 150px);overflow-y:auto;overscroll-behavior:contain;padding:4px 6px 8px}
-.tabbar .sh h2{margin:0;padding:12px 10px 4px;font-size:var(--t-foot);font-weight:600;color:var(--mute)}
 .tabbar .sheet.sheet a{display:flex;flex-direction:row;justify-content:flex-start;gap:14px;min-height:52px;padding:7px 10px;text-align:left}.tabbar .sheet.sheet a[hidden]{display:none}
 .tabbar .sheet.sheet a span{min-width:0;display:block}.tabbar .sheet.sheet a b{display:block;font-size:var(--t-body);font-weight:600;color:var(--text)}.tabbar .sheet.sheet a i{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
-@media (min-width:641px) and (max-width:1000px){.tabbar .sh{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.tabbar .sh h2{grid-column:1/-1}}
+@media (min-width:641px) and (max-width:1000px){.tabbar .sheet.sheet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}}
 /* One box, never a box in a box: the tray is the card, what is in it has no frame of its own. */
-main :is(.ftray,.stray,.itray,.pf-tray){padding:0;background:var(--card)}
+main .pf-tray{padding:0;background:var(--card)}
 main .ac-perk{border:0;background:none;padding-left:0;padding-right:0}
-main :is(.ftray,.stray,.itray)>:is(.fcard,.scard,.icard,.fkpi,.skpi,.ikpi,.frisk){border:0;background:none;border-radius:inherit}
 /* Everything fits: nothing leaves the screen, no word is cut, whatever the width. */
 fieldset{min-width:0}
-main>:is(h1:not(.sr),.fhead,.shead,.ihead,#av,a.noembed,a.muted){margin-top:16px}main>:is(a.noembed,a.muted){display:inline-block}main>a.muted+h1:not(.sr){margin-top:4px}
+main>:is(h1:not(.sr),#av,a.noembed,a.muted){margin-top:16px}main>:is(a.noembed,a.muted){display:inline-block}main>a.muted+h1:not(.sr){margin-top:4px}
 #av{margin-bottom:12px}
 .ph h2{min-width:0;overflow-wrap:break-word}
 .copybox{position:relative}.copybox pre.code{padding-top:40px;padding-right:16px}
 .tr-top .row,.tr-bar .row{display:flex;gap:8px}
-@media (max-width:640px){.ph h2{white-space:normal}.dt-tbl td:nth-child(2){grid-column:1/-1}.cmd-keys,.cmd-foot{display:none!important}}
+@media (max-width:640px){.ph h2{white-space:normal}.cmd-keys,.cmd-foot{display:none!important}}
 @media (max-width:430px){body:not(:has(main h1:not(.sr))) header:has(.hd b) #themebtn{display:none!important}}
 @media (max-width:350px){body:not(:has(main h1:not(.sr))) header:has(.hd b) .wal{padding-left:10px;padding-right:10px}body:not(:has(main h1:not(.sr))) .hd b{font-size:var(--t-sub);letter-spacing:var(--tight)}}
-@media (min-width:821px) and (max-width:1240px){main table.sttbl :is(th,td){white-space:normal;padding-left:5px;padding-right:5px}main table.sttbl td .btn{margin:2px 0}}
 .addgrid .acard{grid-template-columns:minmax(0,1fr)}.addgrid .acard .big{min-width:0}
 .alchips .als b{white-space:normal!important}
 .bears{overflow-x:clip}
 .dsec th{overflow-wrap:normal!important}.dsec td .mono{overflow-wrap:break-word}
-@media (min-width:1041px){.dt-tbl td:nth-child(2){white-space:normal;overflow-wrap:anywhere}}
-@media (min-width:1001px) and (max-width:1160px){main th,main .fscroll td,main .pc .sub2{white-space:normal}main .fscroll :is(th,td){padding-left:5px;padding-right:5px}}
+@media (min-width:1001px) and (max-width:1160px){main th,main .pc .sub2{white-space:normal}}
 @media (max-width:820px){.seo .tbl td{overflow-wrap:anywhere}.seo .tbl .mono,.seo .tbl code{white-space:normal;overflow-wrap:anywhere}}
-@media (max-width:640px){.scroll>table:not(.stack):not(.dt-tbl) :is(th,td){padding-left:6px;padding-right:6px}.scroll:has(>table:not(.stack)){overflow-x:auto}}
+@media (max-width:640px){.scroll>table:not(.stack) :is(th,td){padding-left:6px;padding-right:6px}.scroll:has(>table:not(.stack)){overflow-x:auto}}
 @media (max-width:350px){.rng .lbl b{font-size:var(--t-foot)}table.stack td.mono{font-size:var(--t-foot)}body:not(:has(main h1:not(.sr))) header{padding-left:8px!important;padding-right:8px!important}body:not(:has(main h1:not(.sr))) .hd b{font-size:var(--t-foot);letter-spacing:-.03em}.ho-r .m i,.cmd-list .hl i,.cmd-l .cmd-d,.pop-l .n span{white-space:normal!important}}
 @media (min-width:1001px) and (max-width:1160px){.dsec .scroll td{overflow-wrap:anywhere}.dsec .scroll :is(th,td){padding-left:4px;padding-right:4px}}
+/* The one thing that leads a page: a small name, the thing itself in large type, a line under it, and what to do about it. */
+.ld{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:center;padding:28px;margin-bottom:12px;background:var(--card);border:1px solid var(--line);border-radius:14px}
+.ld .k{font-size:var(--t-sub)}.ld .n{font-size:clamp(34px,5vw,64px);line-height:1.05;letter-spacing:-.035em;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 8px;overflow-wrap:anywhere}.ld p{margin:0;color:var(--soft);font-size:var(--t-sub)}
+.ld .do{display:grid;gap:10px;justify-items:stretch;min-width:240px;text-align:center}.ld .do .btn{height:48px;font-size:var(--t-head)}.ld .do b{font-weight:600;color:var(--text)}
+.ld.owed{grid-template-columns:minmax(0,1fr) auto;padding:16px 28px}
+@media (max-width:640px){.ld,.ld.owed{grid-template-columns:minmax(0,1fr);padding:22px var(--pad);border-radius:0;border-width:1px 0;margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1)}}
+/* A quiet list in one card: a name with a small line under it, on the right a value or a button. Rows can be links. */
+.ql{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.ql>:is(div,a),.ql .un>div{display:flex;align-items:center;gap:4px 16px;min-height:60px;padding:12px 20px;border-top:1px solid var(--line);color:var(--text)}.ql>:first-child:not(.un),.ql>.un:first-child>:first-child{border-top:0}
+.ql span{min-width:0;overflow-wrap:anywhere}.ql span:not(.r){flex:1}.ql .r{flex:none;max-width:56%;text-align:right}.ql b{font-weight:600;font-variant-numeric:tabular-nums}.ql span>b{display:block}.ql small{display:block;font-size:var(--t-foot);line-height:1.45;color:var(--mute)}.ql small a{color:var(--blue)}
+@media (hover:hover){.ql>a:hover{background:var(--card2)}}
+@media (max-width:640px){main .ql{margin-left:calc(var(--pad)*-1);margin-right:calc(var(--pad)*-1);border-width:1px 0;border-radius:0}.ql>:is(div,a),.ql .un>div{padding:12px var(--pad)}}
+.qh{font-size:var(--t-head);margin:28px 0 8px;scroll-margin-top:72px}.qp{margin:8px 0;max-width:680px;color:var(--soft);font-size:var(--t-sub);line-height:1.55}.qp a,.qt a{color:var(--blue)}.qt{margin:0;font-family:var(--mono);font-size:var(--t-foot);line-height:2}.qt a{display:inline-block;margin-right:14px}
+.copybox>button{position:absolute;top:6px;right:6px;height:28px!important;min-height:0!important;font-size:var(--t-cap)}.ql .mono{margin-top:4px;color:var(--soft)}.ld .ad{font-family:var(--font);font-size:clamp(22px,3.4vw,40px);letter-spacing:-.02em;margin-bottom:0}
+.ql>div:target{background:var(--blue-soft)}.da .v{margin:0;font-size:var(--t-title3)}@media (min-width:641px){.da .r:not(:last-child){min-width:150px}}@media (max-width:640px){.da>div{flex-wrap:wrap}.da span:first-child{flex:1 1 100%}.da .r{text-align:left;max-width:none;flex:1}.da .r:last-child{flex:none;margin-left:auto}}
+/* The rest of a page, behind one button. */
+main details.more{margin:16px 0 0}main details.more>summary{display:flex;align-items:center;justify-content:center;width:max-content;min-height:var(--ctl);margin:0 auto;padding:0 18px;border:1px solid var(--line2);border-radius:999px;background:var(--card);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.more>summary::-webkit-details-marker{display:none}main details.more[open]>summary{display:none}main details.more h2{font-size:var(--t-head);margin:24px 0 8px}
+main>.sect.sect{margin-top:16px;margin-bottom:16px}
+/* What needs attention: the first one leads, the rest follow quietly. A dot says how bad. */
+.now{margin:20px 0 28px}.now>a,.now details>a{position:relative;display:block;padding:9px 0 9px 22px;color:var(--text)}.now a::before,.now-s::before{content:"";position:absolute;left:0;top:1.05em;width:9px;height:9px;border-radius:50%;background:var(--line2)}.now a.bad::before,.now-s.bad::before{background:var(--red)}.now a.careful::before,.now-s.careful::before{background:var(--amber)}
+.now a b{font-size:var(--t-head);margin-right:10px}.now a span{color:var(--mute);font-size:var(--t-sub)}.now a:hover b,.now-s:hover{color:var(--blue)}
+.now>a:first-child{padding-bottom:16px}.now>a:first-child::before{top:1.35em;width:11px;height:11px}.now>a:first-child b,.now-q{display:block;font-size:var(--t-title);font-weight:600;letter-spacing:var(--tight);line-height:1.18;text-wrap:balance}.now>a:first-child span{display:block;margin-top:5px;font-size:var(--t-body)}
+.now-q{margin:0}.now-m{margin:12px 0 0;color:var(--mute);font-size:var(--t-sub)}.now-q+.now-m{margin-top:5px;font-size:var(--t-body)}.now details summary{padding:9px 0 9px 22px;color:var(--blue);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}.now details[open] summary{display:none}
+.now-s{position:relative;display:block;margin:14px 0 2px;padding:4px 0 4px 18px;color:var(--soft);font-size:var(--t-sub)}.now-s::before{top:.75em}
+/* A plain list: no frame, one line under each row, few columns; stays a list on a phone. `ui::lean`. */
+.lean-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0 16px;margin:0 0 6px}.lean-top .tb-r:empty{display:none}.lean-top>.picks{order:0;width:auto}.lean-top .tb{order:1;flex:0 1 auto}@media (min-width:641px){.lean-top .tb-l{flex-wrap:nowrap}.lean-top .tb .tb-q{flex:0 0 220px;width:220px}}
+main table.lean{table-layout:auto}main table.lean :is(th,td){padding:12px 14px;background:none;font-size:var(--t-sub);white-space:normal;vertical-align:middle}main table.lean :is(th,.n){white-space:nowrap}main table.lean th{padding-top:8px;padding-bottom:8px;font-size:var(--t-foot)}main table.lean :is(th,td):first-child{padding-left:0}main table.lean :is(th,td):last-child{padding-right:0}
+main table.lean td small{display:block;margin-top:2px;color:var(--mute);font-size:var(--t-foot);font-weight:400}main .lgo{position:relative;display:grid;place-items:center;flex:none;width:32px;height:32px;border-radius:50%;overflow:hidden;background:var(--card2);color:var(--soft);font-size:var(--t-foot);font-weight:600}main table.lean .lgo img{position:absolute;inset:0;display:block;width:100%;height:100%;margin:0;background:var(--card)}main .lgo+span{min-width:0}
+main table.lean td img{width:20px;height:20px;margin-right:9px;border-radius:50%;vertical-align:-5px;object-fit:cover}main table.lean td img~small{padding-left:29px}main table.lean td a:not(.tkn a){color:var(--text)}main table.lean td a:hover{color:var(--blue)}main table.lean td.w{white-space:normal;color:var(--soft)}
+table.lean:not(.all) tr.rest{display:none}main button.lean-b{height:var(--ctl);margin:4px 0 0;padding:0;border:0;background:none;color:var(--blue);font-size:var(--t-sub);font-weight:600}
+/* A row that opens: its name is a button, the row after it (`tr.det`) holds the rest. */
+main table.lean button.lean-t{display:flex;justify-content:flex-start;align-items:center;gap:12px;width:100%;min-height:0;height:auto;padding:0;border:0;background:none;color:var(--text);font:inherit;text-align:left;white-space:normal;transform:none}main table.lean button.lean-t:hover b{color:var(--blue)}
+main table.lean .lean-t b::after{content:"";display:inline-block;width:5px;height:5px;margin:0 4px 3px 9px;border:solid var(--mute);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}main table.lean .lean-t[aria-expanded=true] b::after{margin-bottom:0;transform:rotate(225deg)}main table.lean tr.det{display:none}main table.lean tr.det.open{display:table-row}main table.lean tr:has(+tr.det.open) td{border-bottom:0}main table.lean tr.det>td{padding:0 0 18px;white-space:normal}main table.lean tr.det p{margin:0 0 8px;max-width:76ch;color:var(--soft);line-height:1.5}
+main table.lean .us{display:none}main table.lean td .btn{height:36px;display:inline-flex;align-items:center}
+.lean-n,.lean-0{margin:14px 0;color:var(--mute);font-size:var(--t-foot)}.lean-n a{color:var(--mute);text-decoration:underline;text-underline-offset:3px}.lean-0{padding:28px 0;font-size:var(--t-body)}main table.lean~h2{margin:30px 0 4px;font-size:var(--t-title3)}
+.lean-d{margin:14px 0;color:var(--soft);font-size:var(--t-sub)}.lean-d summary{color:var(--text);cursor:pointer}.lean-d ul{margin:8px 0 0;padding-left:20px;line-height:1.6}
+@media (max-width:640px){main table.lean .xs{display:none}main table.lean .us{display:block}main table.lean .us.in{display:inline}main .lean-top .tb-l:has(.tb-q){flex-wrap:nowrap}main .lean-top .tb-l .tb-q{flex:1 1 0;min-width:0}main table.lean td:not(:first-child) img{display:none}main table.lean td:not(:first-child) img~small{padding-left:0}main table.lean th.n{white-space:normal}main table.lean button.lean-t{gap:8px}main .lgo{width:28px;height:28px}main table.lean td .btn{height:44px}main table.lean :is(th,td){padding-left:6px;padding-right:6px}main table.lean td.w{overflow-wrap:break-word}.now a:not(:first-child) span{display:block;margin-top:2px}.lean-top .tb{flex:1 1 100%}}
+@media (max-width:350px){main table.lean :is(th,td){padding-left:3px;padding-right:3px}main table.lean th.n{white-space:normal}main table.lean td .btn{padding:0 9px}main table.lean td:not(.n){overflow-wrap:anywhere}}
+/* On a computer every filter fits, so there is nothing to fold away. */
+@media (min-width:1001px){button.tb-f{display:none}.tb.shut .tb-l .tbf:not(.on){display:inline-flex}.tb.shut .tb-l label.tbp:not(:has(input:checked)){display:inline-flex}}
+/* The one "Show more" of a page: a quiet line that opens the rest. */
+main details.show>summary{display:flex;align-items:center;min-height:44px;width:max-content;max-width:100%;color:var(--blue);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.show>summary::-webkit-details-marker{display:none}main details.show[open]>summary{color:var(--mute)}
 /* Words that explain themselves (`nav::WORDS`). */
 @media (hover:hover){[data-word]{cursor:help}[data-word]:hover{color:var(--text)}}
 .wtip{position:fixed;z-index:120;width:max-content;max-width:min(280px,calc(100vw - 24px));padding:11px 14px;border-radius:14px;background:var(--card2);border:1px solid var(--line2);box-shadow:var(--lift);font-size:var(--t-sub);line-height:1.4;color:var(--text)}.wtip[hidden]{display:none}.wtip b{display:block;margin-bottom:2px}
@@ -166,7 +200,7 @@ main>:is(h1:not(.sr),.fhead,.shead,.ihead,#av,a.noembed,a.muted){margin-top:16px
 
 const LENS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>"#;
 const CHEV: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>"#;
-const CROSS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>"#;
+pub const CROSS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>"#;
 const LINES: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>"#;
 const UNDO: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4v6h6"/><path d="M3.5 10a9 9 0 1 1-1 5"/></svg>"#;
 
@@ -295,7 +329,7 @@ addEventListener('resize',shut);
 const names=s=>s.getAttribute('aria-label')||(s.closest('label')||{}).firstChild?.textContent||'';
 window.__sel=()=>document.querySelectorAll('main select').forEach(s=>{const lab=()=>{const o=s.options[s.selectedIndex],t=s.parentNode.querySelector&&s.parentNode.querySelector('.tbp .tx');if(t){const v=o?o.textContent.trim():'';if(t.textContent!==v)t.textContent=v}};if(s.dataset.ui){lab();return}if(s.hidden||s.multiple||s.closest('[hidden]')&&!s.closest('main [hidden]'))return;s.dataset.ui='1';const w=document.createElement('span');w.className='tbf sel';if(s.getAttribute('style'))w.style.cssText=s.getAttribute('style');s.before(w);w.append(s);const b=document.createElement('button');b.type='button';b.className='tbp';b.dataset.title=names(s).trim();b.setAttribute('aria-label',b.dataset.title);b.setAttribute('aria-haspopup','listbox');b.innerHTML='<span class="tx"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';w.append(b);const d=Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value');Object.defineProperty(s,'value',{configurable:true,get(){return d.get.call(s)},set(v){d.set.call(s,v);lab()}});s.addEventListener('change',lab);lab()});window.__sel();
 /* Long lists on a phone: the first 12 rows, then 25 more a tap. Typing in a page's own filter shows them all. */
-const rows=()=>document.querySelectorAll('main table>tbody,main [data-fold]');
+const rows=()=>document.querySelectorAll('main table:not(.lean)>tbody,main [data-fold]');
 const unfold=()=>{document.querySelectorAll('.fold-x').forEach(x=>x.classList.remove('fold-x'));document.querySelectorAll('.fold-b').forEach(x=>x.remove())};
 window.__fold=()=>{if(innerWidth>640)return;rows().forEach(b=>{if(b.dataset.folded||b.children.length<=17)return;b.dataset.folded='1';const l=[...b.children];l.slice(12).forEach(x=>x.classList.add('fold-x'));const t=document.createElement('button');t.type='button';t.className='fold-b';let n=12;const say=()=>{t.textContent='Show more ('+(l.length-n)+')'};say();t.onclick=()=>{l.slice(n,n+25).forEach(x=>x.classList.remove('fold-x'));n+=25;n>=l.length?t.remove():say()};const h=b.tagName==='TBODY'?b.parentElement:b;(h.parentElement.classList.contains('scroll')?h.parentElement:h).after(t)})};window.__fold();
 /* Parts that load after the page get the same. */
@@ -314,6 +348,7 @@ const wordAt=t=>{const e=t.closest&&t.closest('[data-word]');return e&&!(e.tagNa
 document.addEventListener('click',ev=>{const e=wordAt(ev.target);if(!e){tipOff();return}if(tf===e&&ev.detail&&matchMedia('(hover:none)').matches)tipOff();else tipOn(e)});
 document.addEventListener('mouseover',ev=>{if(!matchMedia('(hover:hover)').matches)return;const e=wordAt(ev.target);clearTimeout(tt);if(e&&e.tagName!=='TD')tt=setTimeout(()=>tipOn(e),250);else if(tf)tt=setTimeout(tipOff,150)});
 document.addEventListener('keydown',ev=>{if(ev.key==='Escape')tipOff();else if(ev.key==='Enter'&&document.activeElement&&document.activeElement.dataset.word)tipOn(document.activeElement)});
+document.addEventListener('focusin',ev=>{const e=wordAt(ev.target);if(e&&e===ev.target&&e.matches(':focus-visible'))tipOn(e)});document.addEventListener('focusout',ev=>{if(tf===ev.target)tipOff()});
 addEventListener('scroll',tipOff,{passive:true,capture:true});
 /* Phones start with only the filters in use; the choice is remembered. */
 /* A short message over any page: `toast('Copied','ok')`. It leaves by itself; an error stays longer. */
@@ -323,17 +358,15 @@ const val=c=>{const t=c?c.textContent.trim():'',m=t.replace(/,/g,'').match(/(-?)
 const sortBy=th=>{const T=th.closest('table'),B=T.tBodies[0],i=th.cellIndex,num=th.classList.contains('n'),up=th.getAttribute('aria-sort')===(num?'descending':'ascending')?num:!num;[...T.querySelectorAll('th')].forEach(x=>x.removeAttribute('aria-sort'));th.setAttribute('aria-sort',up?'ascending':'descending');
 const L=[...B.rows].map(w=>[num?val(w.cells[i]):w.cells[i].textContent.trim().toLowerCase(),w]);L.sort((a,b)=>a[0]===b[0]?0:a[0]===null?1:b[0]===null?-1:(a[0]<b[0]?-1:1)*(up?1:-1));L.forEach(x=>B.append(x[1]))};
 const sth=t=>t.closest&&t.closest('table[data-sort] th');
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.lean-b');if(b){b.previousElementSibling.classList.add('all');b.remove();return}const o=e.target.closest&&e.target.closest('.lean-t');if(o){o.setAttribute('aria-expanded',String(o.closest('tr').nextElementSibling.classList.toggle('open')))}});
 document.addEventListener('click',e=>{const t=sth(e.target);if(t)sortBy(t)});document.addEventListener('keydown',e=>{const t=sth(e.target);if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();sortBy(t)}});
 window.__uiInit=()=>{document.querySelectorAll('table[data-sort] th').forEach(t=>{t.tabIndex=0});let s=null;try{s=localStorage.getItem('btb-flt')}catch(_){}const hide=s?s==='0':innerWidth<=1000;document.querySelectorAll('form.tb').forEach(f=>{const b=f.querySelector('.tb-f');if(!b)return;f.classList.toggle('shut',hide);b.setAttribute('aria-expanded',String(!hide))})};window.__uiInit();window.__word()})();"##;
 
-/// A bar chart of one measure: name, amount, and the amount as text. Empty when there is nothing to compare.
-pub fn bars(title: &str, items: &[(String, f64, String)]) -> String {
-    let max = items.iter().map(|i| i.1).fold(0.0, f64::max);
-    if items.len() < 2 || max <= 0.0 {
-        return String::new();
-    }
-    let rows: String = items.iter().map(|(name, x, text)| format!(r#"<div title="{0}: {1}"><span>{0}</span><i style="width:{2:.1}%"></i><b>{1}</b></div>"#, esc(name), esc(text), (x / max * 100.0).clamp(0.0, 100.0))).collect();
-    format!(r#"<section class="bars"><h2>{}</h2>{rows}</section>"#, esc(title))
+/// A plain list: the header cells, whole `<tr>` rows, and how many show before "Show all". A column of class `xs` is left out on a phone.
+pub fn lean(head: &str, rows: &[String], shown: usize) -> String {
+    let body: String = rows.iter().enumerate().map(|(i, r)| if i < shown { r.clone() } else { r.replacen("<tr", r#"<tr class="rest""#, 1) }).collect();
+    let more = if rows.len() > shown { format!(r#"<button type="button" class="lean-b">Show all {}</button>"#, rows.len()) } else { String::new() };
+    format!(r#"<table class="lean"><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"#)
 }
 
 #[cfg(test)]

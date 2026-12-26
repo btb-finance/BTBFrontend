@@ -1206,7 +1206,9 @@ pub fn definition(read: &Value) -> Value {
             "amountUsd": { "type": "number", "exclusiveMinimum": 0, "description": "Default 1000. Your own share thins out the rewards, more so in small pools." },
             "days": { "type": "number", "minimum": 1, "maximum": 30, "description": "With pool: how many days back. Default 30." },
             "sortBy": { "type": "string", "enum": ["size", "apr", "net", "aero", "gain", "loss"], "description": "List order: pool size (default), best measured APR, best result against holding, AERO the gauge got, or by how much staking beat the fees (gain) or lost to them (loss)." },
-            "limit": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Default 20." }
+            "query": { "type": "string", "description": "For the list: only pools matching these token symbols or a token address, like \"AERO USDC\"." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Default 20." },
+            "offset": { "type": "integer", "minimum": 0, "description": "For the list: skip this many, for paging. poolsMeasured says how many there are." }
         } }, "annotations": read })
 }
 
@@ -1242,7 +1244,10 @@ fn building(chain: i64) -> ToolError {
 fn list(a: &Map<String, Value>, chain: Option<i64>, pools: &[Pool]) -> Result<Value, ToolError> {
     let sort = opt_str(a, "sortBy")?.unwrap_or_else(|| "size".into());
     let limit = opt_num(a, "limit")?.unwrap_or(20.0).clamp(1.0, 300.0) as usize;
-    let known: HashMap<(i64, String), &Pool> = pools.iter().filter(|p| p.id.len() == 42).filter_map(|p| Some(((crate::pools::chain_id_of(p).or_else(|| crate::lite::rpc_chain_id(&p.chain))?, p.id.to_lowercase()), p))).collect();
+    let skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
+    let query = opt_str(a, "query")?.filter(|q| !q.trim().is_empty());
+    let wanted: Vec<&Pool> = query.as_ref().map_or_else(|| pools.iter().collect(), |q| crate::pools::search(pools, q));
+    let known: HashMap<(i64, String), &Pool> = wanted.into_iter().filter(|p| p.id.len() == 42).filter_map(|p| Some(((crate::pools::chain_id_of(p).or_else(|| crate::lite::rpc_chain_id(&p.chain))?, p.id.to_lowercase()), p))).collect();
     let (mut rows, mut waiting) = (vec![], vec![]);
     for n in NETS.iter().filter(|n| chain.is_none_or(|c| c == n.chain)) {
         let Some(s) = seen(n.chain).filter(|s| !s.c.pools.is_empty()) else {
@@ -1252,6 +1257,7 @@ fn list(a: &Map<String, Value>, chain: Option<i64>, pools: &[Pool]) -> Result<Va
         for (p, k) in &s.c.pools {
             let Some(mut v) = short(&s, k) else { continue };
             let about = known.get(&(n.chain, p.clone()));
+            if about.is_none() && query.is_some() { continue; }
             let best = |f: &str| v["ranges"].as_array().into_iter().flatten().filter_map(|r| r[f].as_f64()).fold(f64::MIN, f64::max);
             let by = match sort.as_str() {
                 "apr" => best("aprPct"),
@@ -1271,11 +1277,15 @@ fn list(a: &Map<String, Value>, chain: Option<i64>, pools: &[Pool]) -> Result<Va
             if let Some(p) = about {
                 v["poolKey"] = json!(crate::pools::pool_key(p));
                 v["tokenLogos"] = json!(crate::pools::token_logos(p));
+                let b = crate::pools::brief(p, crate::pools::pool_risk_ref(p));
+                for f in ["dex", "dexLogo", "chainLogo", "feePct", "risk", "stablePair", "canAddOnBtb"] {
+                    v[f] = b[f].clone();
+                }
             }
             rows.push((by, v["gaugeGotAero"].as_f64().unwrap_or(0.0), v));
         }
     }
-    if rows.is_empty() {
+    if rows.is_empty() && query.is_none() {
         return Err(building(chain.unwrap_or(8453)));
     }
     rows.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
@@ -1283,7 +1293,7 @@ fn list(a: &Map<String, Value>, chain: Option<i64>, pools: &[Pool]) -> Result<Va
     let answers = json!({ "stake": said("stake"), "dontStake": said("dont_stake"), "same": said("same"), "notCertain": rows.iter().filter(|r| r.2["answer"].is_null()).count() });
     Ok(json!({
         "answers": answers,
-        "poolsMeasured": rows.len(), "sortedBy": sort, "pools": rows.into_iter().take(limit).map(|x| x.2).collect::<Vec<_>>(),
+        "poolsMeasured": rows.len(), "sortedBy": sort, "pools": rows.into_iter().skip(skip).take(limit).map(|x| x.2).collect::<Vec<_>>(),
         "notReadYet": waiting, "dayAprIsFor": "$1,000 in the range around the price of now, at what the last 24 hours paid while the price stays in the range", "notes": NOTES,
     }))
 }

@@ -1,319 +1,256 @@
-//! Tokenized stocks tracker pages on the Rust site (Item 1b Phase B):
-//! `/tokenized-stocks/venues`, `/tokenized-stocks/networks`, `/tokenized-stocks/issuers`, `/tokenized-stocks/perpetuals`.
-//!
-//! Every number comes from the four tools (`tokenized_stocks`, `stock_tokens`, `stock_markets`, `stock_venues`).
-//! Pages do no math beyond formatting and share one consistent layout.
+//! `/tokenized-stocks`: every stock, gold, bond and fund that exists as a token, with its price, the money in its pools,
+//! who may buy it and where. One list (`rwa_tokens`); a row opens to its issuer, its chains and how to buy. The second
+//! view, `/tokenized-stocks/perpetuals`, has perps on stocks (`stock_markets`). `/rwa` and the older pages lead here.
 
 use super::*;
 
-const STYLE: &str = r#"<style>
-.stnav{display:inline-flex;flex-wrap:wrap;gap:4px;margin:12px 0 16px;padding:4px;background:var(--well);border:1px solid var(--line);border-radius:12px}
-.stnav a{padding:7px 14px;border-radius:8px;color:var(--soft);font-size:var(--t-sub);font-weight:400}
-.stnav a.on{background:var(--card);color:var(--text);font-weight:600;border:1px solid var(--line)}
-.ststrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,42%),1fr));gap:clamp(8px,1vw,12px);margin:14px 0}
-.ststat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:clamp(12px,1.4vw,18px);min-width:0}
-.ststat .k{font-size:var(--t-foot);color:var(--mute);text-transform:none;letter-spacing:0}
-.ststat .v{font-size:var(--t-title);font-weight:600;font-family:var(--font);font-variant-numeric:tabular-nums;margin:4px 0;font-variant-numeric:tabular-nums}
-@media (max-width:640px){.ststat .v{font-size:var(--t-title2)}}
-.ststat .sub{font-size:var(--t-foot);color:var(--mute)}
-.stgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin:14px 0}
-.stbox{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
-.stbox h2{margin:0 0 10px;font-size:var(--t-sub);color:var(--soft)}
-.stlist{list-style:none;margin:0;padding:0;font-size:var(--t-sub)}
-.stlist li{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px dashed var(--line)}
-.stlist li:last-child{border-bottom:0}
-.sttbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;font-size:var(--t-sub);margin-top:10px}
-.sttbl th,.sttbl td{padding:10px 14px;border-bottom:1px dashed var(--line);text-align:left}
-.sttbl th{color:var(--mute);font-weight:400;font-size:var(--t-foot);border-bottom:1px solid var(--line);background:transparent}
-.sttbl tr:last-child td{border-bottom:0}
-.sttbl td.num,.sttbl th.num{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-variant-numeric:tabular-nums}
-.stnote{background:var(--well);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:14px 0;font-size:var(--t-sub);color:var(--soft)}
-.stpill{display:inline-block;padding:2px 8px;border-radius:6px;font-size:var(--t-cap);font-weight:600;background:var(--card2);color:var(--soft)}
-.stpill.ok{background:var(--green-soft);color:var(--green)}.stpill.warn{background:var(--amber-soft);color:var(--amber)}
-</style>"#;
+/// Path, pill, asset types for the tool, page title, description.
+const VIEWS: [(&str, &str, &str, &str, &str); 5] = [
+    ("", "All", "", "Tokenized Stocks, Gold, Bonds and Funds: Prices and Where to Buy", "Every stock, gold, bond and fund you can buy as a token: live price, issuer, chain, money in its pools and who is allowed to buy."),
+    ("stocks", "Stocks", "stock,etf,pre-ipo", "Tokenized Stocks: NVIDIA, Apple, Tesla and More, Where to Buy", "Tokenized company shares and ETFs from Coinbase, Ondo, xStocks, Robinhood and others: price, chain, money in pools and who may buy."),
+    ("gold", "Gold", "gold,silver,commodity", "Tokenized Gold and Silver: Prices and Where to Buy", "Gold, silver and other metals as tokens (XAUT, PAXG and more): live price, issuer, chain, money in pools and who may buy."),
+    ("bonds", "Bonds and funds", "treasury,government-bond,money-market-fund,fund,credit", "Tokenized Treasuries, Bonds and Funds: Yield and Who May Buy", "US Treasuries, money market funds, bonds and private credit as tokens: yield, price, issuer, chain and who is allowed to buy."),
+    ("perpetuals", "Stock perps", "", "Stock and Index Perps: Prices, Funding and Open Interest", "Perps on stocks, ETFs and indexes: price, funding a year and open interest on each exchange."),
+];
 
-fn nav(active: &str) -> String {
-    let tab = |slug: &str, label: &str| {
-        format!(
-            r#"<a class="{}" href="/tokenized-stocks/{slug}">{label}</a>"#,
-            if active == slug { "on" } else { "" }
-        )
-    };
-    format!(
-        r#"{STYLE}<div class="stnav">{}{}{}{}</div>"#,
-        tab("venues", "Venues"),
-        tab("networks", "Networks"),
-        tab("issuers", "Issuers"),
-        tab("perpetuals", "Perpetuals"),
-    )
+pub async fn index(app: State<App>, Query(qm): Q) -> Response {
+    assets(app, "", qm).await
 }
-
-fn stat_card(label: &str, value: String, coverage: &str) -> String {
-    format!(
-        r#"<div class="ststat"><div class="k">{label}</div><div class="v">{value}</div><div class="sub">{}</div></div>"#,
-        esc(coverage)
-    )
-}
-
-fn top5_card(title: &str, rows: &[Value], name_key: &str, val_key: &str, as_usd: bool) -> String {
-    let items: String = if rows.is_empty() {
-        r#"<li class="muted">No measured markets yet</li>"#.into()
-    } else {
-        rows.iter()
-            .take(5)
-            .map(|r| {
-                let v = r[val_key].as_f64().unwrap_or(0.0);
-                let txt = if as_usd { usd(v) } else { format!("{v:.2}") };
-                format!(r#"<li><span>{}</span><b>{txt}</b></li>"#, esc(s(r, name_key)))
-            })
-            .collect()
-    };
-    format!(r#"<div class="stbox"><h2>{title}</h2><ul class="stlist">{items}</ul></div>"#)
-}
-
-/// `/tokenized-stocks` redirects to `/tokenized-stocks/venues`.
-pub async fn index() -> Response {
-    redirect_perm("/tokenized-stocks/venues")
-}
-
-/// `/tokenized-stocks/venues`
-pub async fn venues(State(app): State<App>, Query(qm): Q) -> Response {
-    let mut a = Map::new();
-    let kind = q(&qm, "kind");
-    let chain = q(&qm, "chain");
-    if !kind.is_empty() {
-        a.insert("kind".into(), json!(kind));
-    }
-    if !chain.is_empty() {
-        a.insert("chain".into(), json!(chain));
-    }
-    let data = api_uncounted(&app, "stock_venues", a).await.unwrap_or_else(|_| json!({}));
-    let mkts = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
-
-    let mut pg = Page::new("Tokenized Stocks On-Chain: Live Venues, Market Cap & Volume", "tokenized-stocks", None);
-    pg.canonical = Some("/tokenized-stocks/venues");
-    pg.desc = Some("Compare every on-chain tokenized stock venue (Coinbase, Ondo, Backed, Dinari, Swarm, Hyperliquid) by market cap, 24h volume, and listed equities on BTB.");
-    pg.tools.push("stock_venues");
-    pg.tools.push("stock_markets");
-
-    let h = &data["headline"];
-    let cov = s(&data, "coverage");
-    let mut body = nav("venues");
-    let kinds: String = [("", "All"), ("dex", "DEX"), ("cex", "CEX")].iter().map(|(k, l)| format!(r#"<a class="{}" href="/tokenized-stocks/venues{}">{l}</a>"#, if kind == *k { "on" } else { "" }, if k.is_empty() { String::new() } else { format!("?kind={k}") })).collect();
-    body.push_str(&format!(
-        r#"<h1 class="sr">Stocks: venues</h1><div class="picks" style="margin:12px 0">{kinds}</div>"#
-    ));
-
-    body.push_str(&format!(
-        r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("24h Trades", thousands(h["trades24h"].as_u64().unwrap_or(0)), cov),
-        stat_card("24h Pool fees", usd(h["fees24hUsd"].as_f64().unwrap_or(0.0)), cov),
-    ));
-
-    let t5 = &data["top5"];
-    body.push_str(&format!(
-        r#"<div class="stgrid">{}{}{}{}{}</div>"#,
-        top5_card("Top 5 by volume", t5["byVolume"].as_array().map(Vec::as_slice).unwrap_or(&[]), "venue", "volume24hUsd", true),
-        top5_card("Top 5 by liquidity", t5["byLiquidity"].as_array().map(Vec::as_slice).unwrap_or(&[]), "venue", "liquidityUsd", true),
-        top5_card("Top 5 by pool fees", t5["byFees"].as_array().map(Vec::as_slice).unwrap_or(&[]), "venue", "fees24hUsd", true),
-        top5_card("Top 5 by volume to TVL ($100K+)", t5["byVolToTvl"].as_array().map(Vec::as_slice).unwrap_or(&[]), "venue", "volToTvl", false),
-        top5_card("Top 5 by tokens listed", t5["byTokensListed"].as_array().map(Vec::as_slice).unwrap_or(&[]), "venue", "tokensListed", false),
-    ));
-
-    body.push_str(r#"<h2>All venues</h2><table class="sttbl"><thead><tr><th>Venue</th><th>Type</th><th class="num">24h Volume</th><th class="num">Liquidity</th><th class="num">Vol share</th><th class="num">Markets</th><th class="num">Reporting</th><th>Chains</th><th>BTB LP</th></tr></thead><tbody>"#);
-    for v in data["venues"].as_array().into_iter().flatten() {
-        let chains: Vec<&str> = v["chains"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
-        let lp_badge = if v["supportsBtbAddLp"] == true { r#"<span class="stpill ok">Add LP</span>"# } else { r#"<span class="stpill">Track only</span>"# };
-        body.push_str(&format!(
-            r#"<tr><td><b>{}</b></td><td>{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{:.1}%</td><td class="num">{}</td><td class="num">{:.0}%</td><td>{}</td><td>{lp_badge}</td></tr>"#,
-            esc(s(v, "venue")),
-            esc(s(v, "kind").to_uppercase().as_str()),
-            usd(v["volume24hUsd"].as_f64().unwrap_or(0.0)),
-            usd(v["liquidityUsd"].as_f64().unwrap_or(0.0)),
-            v["volumeSharePct"].as_f64().unwrap_or(0.0),
-            v["markets"].as_u64().unwrap_or(0),
-            v["reportingPct"].as_f64().unwrap_or(0.0),
-            esc(&chains.join(", ")),
-        ));
-    }
-    body.push_str("</tbody></table>");
-
-    let top_yield = mkts["topYieldPools"].as_array().cloned().unwrap_or_default();
-    if !top_yield.is_empty() {
-        body.push_str(r#"<h2 style="margin-top:24px">Top yield stock pools ($100K+ liquidity, before IL)</h2><table class="sttbl"><thead><tr><th>Pair</th><th>Venue</th><th>Chain</th><th class="num">Liquidity</th><th class="num">Fee APR</th><th class="num">Reward APR</th><th class="num">Total APR</th><th>Action</th></tr></thead><tbody>"#);
-        for p in &top_yield {
-            let link = p["addLpLink"].as_str().map(|l| format!(r#"<a class="btn" href="{}">Add LP</a>"#, esc(l))).unwrap_or_default();
-            body.push_str(&format!(
-                r#"<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td class="num">{}</td><td class="num">{:.2}%</td><td class="num">{:.2}%</td><td class="num">{:.2}%</td><td>{link}</td></tr>"#,
-                esc(s(p, "pair")),
-                esc(s(p, "venue")),
-                esc(s(p, "chain")),
-                usd(p["liquidityUsd"].as_f64().unwrap_or(0.0)),
-                p["feeAprPct"].as_f64().unwrap_or(0.0),
-                p["rewardAprPct"].as_f64().unwrap_or(0.0),
-                p["totalAprPct"].as_f64().unwrap_or(0.0),
-            ));
+pub async fn view(app: State<App>, Path(v): Path<String>, Query(qm): Q) -> Response {
+    match v.as_str() {
+        "perpetuals" => perps(app, q(&qm, "q").to_uppercase()).await,
+        "stocks" | "gold" | "bonds" => assets(app, VIEWS.iter().find(|x| x.0 == v).map_or("", |x| x.0), qm).await,
+        // The five pages this place had before.
+        "venues" | "networks" | "issuers" => {
+            let rest = qs(&[("chain", q(&qm, "chain").to_string())]);
+            redirect_perm(&format!("/tokenized-stocks{}{rest}", if rest.is_empty() { "" } else { "?" }))
         }
-        body.push_str("</tbody></table>");
+        _ => StatusCode::NOT_FOUND.into_response(),
     }
-
-    ok(pg.render(&body), "public, max-age=60")
+}
+/// `/rwa` with its type, chain and search.
+pub async fn from_rwa(Query(qm): Q) -> Response {
+    let ty = q(&qm, "type").to_lowercase();
+    let v = if ty.is_empty() { None } else { VIEWS.iter().find(|x| x.2.split(',').any(|t| t == ty)) };
+    let rest = qs(&[("q", q(&qm, "q").to_string()), ("chain", q(&qm, "chain").to_string())]);
+    redirect_perm(&format!("/tokenized-stocks{}{}{rest}", v.map(|v| format!("/{}", v.0)).unwrap_or_default(), if rest.is_empty() { "" } else { "?" }))
 }
 
-/// `/tokenized-stocks/networks`
-pub async fn networks(State(app): State<App>) -> Response {
-    let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("Tokenized Stocks by Blockchain Network (Ethereum, Base, Solana, Arbitrum)", "tokenized-stocks", None);
-    pg.canonical = Some("/tokenized-stocks/networks");
-    pg.desc = Some("Compare tokenized stock supply, market cap, and active venues across Ethereum, Base, Solana, Arbitrum, and Gnosis on BTB.");
-    pg.tools.push("tokenized_stocks");
-
-    let h = &data["headline"];
-    let cov = s(&data, "coverage");
-    let mut body = nav("networks");
-    body.push_str(r#"<h1 class="sr">Stocks: networks</h1>"#);
-
-    body.push_str(&format!(
-        r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("Chains reporting", format!("{} of {}", h["chainsReporting"].as_u64().unwrap_or(0), h["chainsTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked"),
-        stat_card("Securities tracked", thousands(h["securitiesCount"].as_u64().unwrap_or(0)), "Grouped by underlying ticker"),
-    ));
-
-    let nets = data["networks"].as_array().cloned().unwrap_or_default();
-    let active: Vec<&Value> = nets.iter().filter(|n| n["hasTrading"] == true).collect();
-    let inactive: Vec<&Value> = nets.iter().filter(|n| n["hasTrading"] != true).collect();
-
-    body.push_str(r#"<h2>Chains with measured trading</h2><table class="sttbl"><thead><tr><th>Chain</th><th class="num">24h Volume</th><th class="num">Liquidity</th><th class="num">Vol share</th><th class="num">Liq share</th><th class="num">Tokens</th><th class="num">Issuers</th><th class="num">Reporting</th></tr></thead><tbody>"#);
-    for n in active {
-        body.push_str(&format!(
-            r#"<tr><td><b>{}</b></td><td class="num">{}</td><td class="num">{}</td><td class="num">{:.1}%</td><td class="num">{:.1}%</td><td class="num">{}</td><td class="num">{}</td><td class="num">{:.0}%</td></tr>"#,
-            esc(s(n, "chain")),
-            usd(n["volume24hUsd"].as_f64().unwrap_or(0.0)),
-            usd(n["liquidityUsd"].as_f64().unwrap_or(0.0)),
-            n["volumeSharePct"].as_f64().unwrap_or(0.0),
-            n["liquiditySharePct"].as_f64().unwrap_or(0.0),
-            n["tokens"].as_u64().unwrap_or(0),
-            n["issuers"].as_u64().unwrap_or(0),
-            n["reportingPct"].as_f64().unwrap_or(0.0),
-        ));
-    }
-    body.push_str("</tbody></table>");
-
-    if !inactive.is_empty() {
-        let chips: String = inactive
-            .iter()
-            .map(|n| format!(r#"<span class="stpill">{} ({} tokens)</span>"#, esc(s(n, "chain")), n["tokens"].as_u64().unwrap_or(0)))
-            .collect::<Vec<_>>()
-            .join(" ");
-        body.push_str(&format!(r#"<div class="stnote"><b>Tracked chains with no measured DEX trading yet:</b><div style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px">{chips}</div></div>"#));
-    }
-
-    ok(pg.render(&body), "public, max-age=60")
+fn pills(view: &str) -> String {
+    VIEWS.iter().map(|(p, n, ..)| format!(r#"<a href="/tokenized-stocks{}{p}"{}>{n}</a>"#, if p.is_empty() { "" } else { "/" }, if *p == view { r#" class="on" aria-current="page""# } else { "" })).collect()
+}
+/// "bsc" as people know it.
+fn chain_label(c: &str) -> String {
+    crate::overview::chain_name(c)
+}
+fn who(us: &str) -> &'static str {
+    match us { "no" => "Not for US people", "yes" => "US people allowed", "depends" => "Depends", _ => "Not known" }
+}
+fn money(v: &Value) -> String {
+    v.as_f64().filter(|x| *x > 0.0).map(usd).unwrap_or_default()
 }
 
-/// `/tokenized-stocks/issuers`
-pub async fn issuers(State(app): State<App>) -> Response {
-    let data = api_uncounted(&app, "tokenized_stocks", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("Tokenized Stock Issuers: Ondo, Backed, Coinbase, Dinari & Swarm", "tokenized-stocks", None);
-    pg.canonical = Some("/tokenized-stocks/issuers");
-    pg.desc = Some("Compare tokenized equity issuers by on-chain market cap, circulating supply, and supported networks on BTB.");
-    pg.tools.push("tokenized_stocks");
-
-    let h = &data["headline"];
-    let cov = s(&data, "coverage");
-    let mut body = nav("issuers");
-    body.push_str(r#"<h1 class="sr">Stocks: issuers</h1>"#);
-
-    body.push_str(&format!(
-        r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("24h Volume", usd(h["volume24hUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("Liquidity", usd(h["liquidityUsd"].as_f64().unwrap_or(0.0)), cov),
-        stat_card("Issuers reporting", format!("{} of {}", h["issuersReporting"].as_u64().unwrap_or(0), h["issuersTracked"].as_u64().unwrap_or(0)), "Measured trading out of tracked"),
-        stat_card("Tokens issued", thousands(h["tokensCount"].as_u64().unwrap_or(0)), "With supply above zero"),
-    ));
-
-    body.push_str(&format!(r#"<div class="stnote">{}</div>"#, esc(s(&data, "issuerOverlapNote"))));
-
-    body.push_str(r#"<h2>Issuer registry and trading</h2><table class="sttbl"><thead><tr><th>Issuer</th><th>Legal entity</th><th>Status</th><th class="num">Tokens</th><th class="num">Markets</th><th class="num">24h Volume</th><th class="num">Liquidity</th><th>Chains</th></tr></thead><tbody>"#);
-    for i in data["issuers"].as_array().into_iter().flatten() {
-        let flag = s(i, "verificationFlag");
-        let cls = if flag == "verified" { "ok" } else { "warn" };
-        let mut chains: Vec<String> = i["chains"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).map(crate::overview::chain_name).collect();
-        chains.sort();
-        chains.dedup();
-        body.push_str(&format!(
-            r#"<tr><td><b>{}</b></td><td style="white-space:normal">{}</td><td><span class="stpill {cls}">{}</span></td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td class="num">{}</td><td style="white-space:normal">{}</td></tr>"#,
-            esc(s(i, "issuer")),
-            esc(s(i, "legalEntity")),
-            esc(flag),
-            i["tokensIssued"].as_u64().unwrap_or(0),
-            i["markets"].as_u64().unwrap_or(0),
-            usd(i["volume24hUsd"].as_f64().unwrap_or(0.0)),
-            usd(i["liquidityUsd"].as_f64().unwrap_or(0.0)),
-            esc(&chains.join(", ")),
-        ));
-    }
-    body.push_str("</tbody></table>");
-
-    ok(pg.render(&body), "public, max-age=60")
+/// The same on a phone, under the name, where no column title says what it is about.
+fn who_line(us: &str) -> String {
+    match us { "no" | "yes" => who(us).to_string(), _ => format!("Who may buy: {}", who(us).to_lowercase()) }
+}
+fn to_chain(c: &str) -> String {
+    crate::scanners::site_chain(&chain_label(c))
+}
+/// The token's logo over its first letter; the letter stays when there is no logo.
+fn logo(name: &str, main: &Value) -> String {
+    let letter: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    let img = if s(main, "address").is_empty() { String::new() } else { format!(r#"<img src="/logo/token/{}/{}" alt="" width="32" height="32" loading="lazy" decoding="async" style="opacity:0" onload="this.style.opacity=1" onerror="this.remove()">"#, urlenc(&to_chain(s(main, "chain"))), urlenc(s(main, "address"))) };
+    format!(r#"<span class="lgo" aria-hidden="true">{}{img}</span>"#, esc(&letter))
+}
+fn price_of(v: &Value) -> String {
+    v.as_f64().filter(|x| *x > 0.0).map(usd).unwrap_or_else(|| "not known".into())
+}
+fn swap_of(t: &Value) -> String {
+    let main = &t["mainChain"];
+    if t["canSwapOnBtb"] == true { format!(r#"<a class="btn" href="/swap?chain={}&amp;to={}">Swap</a>"#, urlenc(&to_chain(s(main, "chain"))), urlenc(s(main, "address"))) } else { String::new() }
+}
+fn by_issuer(t: &Value) -> String {
+    match s(t, "issuer") { "" => esc(s(t, "symbol")), i => format!("{} by {}", esc(s(t, "symbol")), esc(i)) }
+}
+fn chain_of(first: &str, more: usize) -> String {
+    format!(r#"<img src="/logo/chain/{}" alt="" width="20" height="20" loading="lazy" onerror="this.remove()">{}{}"#, urlenc(first), esc(&chain_label(first)), if more > 0 { format!(r#" <span class="muted">and {more} more</span>"#) } else { String::new() })
 }
 
-/// `/tokenized-stocks/perpetuals`
-pub async fn perpetuals(State(app): State<App>) -> Response {
-    let data = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
-    let mut pg = Page::new("On-Chain Stock & Index Perpetuals (NVDA, AAPL, TSLA, SPY Perps)", "tokenized-stocks", None);
+/// What a row of one token opens to: who may buy in full, how, and where the token lives.
+fn details(t: &Value) -> String {
+    let (acc, main) = (&t["access"], &t["mainChain"]);
+    let line = |k: &str, v: &str| if v.is_empty() { String::new() } else { format!("<p><b>{k}:</b> {}</p>", esc(v)) };
+    let mut h = if acc["usPersons"].is_string() { format!("{}{}{}", line("US people", s(acc, "usPersons")), line("ID check", s(acc, "kyc")), line("How to buy", s(acc, "howToBuy"))) } else { line("Who may buy", "not known. Check the issuer's terms first") };
+    h.push_str(&line("All tokens together", &money(&t["marketCapUsdAllChains"])));
+    h.push_str(&line("On", &t["chains"].as_array().into_iter().flatten().map(|c| chain_label(s(c, "chain"))).collect::<Vec<_>>().join(", ")));
+    let mut links = String::new();
+    let pools = t["poolCount"].as_u64().unwrap_or(0) as usize;
+    if pools > 0 { links.push_str(&format!(r#"<a href="/pools?q={}">{}</a>"#, urlenc(s(t, "symbol")), ui::count(pools, "pool"))); }
+    if !s(main, "address").is_empty() { links.push_str(&format!(r#"<a href="/scan?chain={}&amp;token={}">Check the token</a>"#, urlenc(&to_chain(s(main, "chain"))), urlenc(s(main, "address")))); }
+    format!(r#"{h}<div class="tkn">{links}</div>"#)
+}
+
+/// "xStocks, wrapped" beside "xStocks (Backed)", so an issuer does not stand there twice without a reason.
+fn issuer_of(t: &Value) -> String {
+    let name = t["issuer"].as_str().unwrap_or("Issuer not known");
+    if t["wrapped"] == true { format!("{}, wrapped", name.split(" (").next().unwrap_or(name)) } else { name.to_string() }
+}
+
+/// One issuer's version inside an opened asset. Who may buy stands here only when the versions differ.
+fn version_row(t: &Value, differs: bool) -> String {
+    let us = s(&t["access"], "usAllowed");
+    let (small, cell) = if differs { (format!(r#"<small class="us">{}</small>"#, who_line(us)), format!(r#"<td class="xs">{}</td>"#, who(us))) } else { Default::default() };
+    format!(
+        r#"<tr><td><button type="button" class="lean-t" aria-expanded="false"><span><b>{}</b><small>{}<span class="us in">, {}</span></small>{small}</span></button></td><td class="n">{}</td><td class="n xs">{}</td><td class="xs">{}</td>{cell}<td class="n">{}</td></tr><tr class="det"><td colspan="{}">{}</td></tr>"#,
+        esc(&issuer_of(t)), esc(s(t, "symbol")), esc(&chain_label(s(&t["mainChain"], "chain"))), price_of(&t["priceUsd"]), money(&t["inPoolsUsd"]),
+        chain_of(s(&t["mainChain"], "chain"), t["chains"].as_array().map_or(0, Vec::len).saturating_sub(1)), swap_of(t), if differs { 6 } else { 5 }, details(t)
+    )
+}
+
+/// One asset: its main version's price and Swap. Several issuers: the row opens to their versions.
+fn asset_row(a: &Value, bonds: bool) -> String {
+    let versions: Vec<&Value> = a["versions"].as_array().into_iter().flatten().collect();
+    let Some(first) = versions.first() else { return String::new() };
+    let us = s(a, "usAllowed");
+    let (small, det) = if versions.len() == 1 { (by_issuer(first), details(first)) } else {
+        let differs = a["rulesDiffer"] == true;
+        let rows: Vec<String> = versions.iter().map(|v| version_row(v, differs)).collect();
+        let head = format!(r#"<th>Issuer</th><th class="n">Price</th><th class="n xs">In pools</th><th class="xs">Chain</th>{}<th></th>"#, if differs { r#"<th class="xs">Who may buy</th>"# } else { "" });
+        (ui::count(versions.len(), "version"), ui::lean(&head, &rows, 99))
+    };
+    let name = s(a, "plainName");
+    format!(
+        r#"<tr><td><button type="button" class="lean-t" aria-expanded="false">{}<span><b>{}</b><small>{small}</small><small class="us">{}</small></span></button></td><td class="n"><b>{}</b></td>{}<td class="n xs">{}</td><td class="xs">{}</td><td class="xs">{}</td><td class="n">{}</td></tr><tr class="det"><td colspan="{}">{det}</td></tr>"#,
+        logo(name, &a["logoToken"]), esc(name), who_line(us), price_of(&a["priceUsd"]),
+        if bonds { format!(r#"<td class="n">{}</td>"#, first["yieldFromPrice30dPct"].as_f64().filter(|y| *y > 0.0).map(pct_short).unwrap_or_default()) } else { String::new() },
+        money(&a["inPoolsUsd"]), chain_of(s(&a["mainChain"], "chain"), a["chains"].as_array().map_or(0, Vec::len).saturating_sub(1)), who(us), swap_of(a), if bonds { 7 } else { 6 }
+    )
+}
+
+async fn assets(State(app): State<App>, view: &str, qm: HashMap<String, String>) -> Response {
+    let (_, name, types, title, desc) = VIEWS.iter().find(|x| x.0 == view).copied().unwrap_or(VIEWS[0]);
+    let (query, chain) = (q(&qm, "q"), q(&qm, "chain").to_lowercase());
+    let v = api(&app, "rwa_tokens", args(&[("type", json!(types)), ("query", json!(query)), ("chain", json!(chain)), ("sortBy", json!("pools")), ("groupBy", json!("asset")), ("limit", json!(100))])).await;
+    let path = if view.is_empty() { "/tokenized-stocks".to_string() } else { format!("/tokenized-stocks/{view}") };
+    let mut chains = vec![(String::new(), "All chains".to_string())];
+    if let Ok(v) = &v { chains.extend(v["byChain"].as_array().into_iter().flatten().map(|c| (s(c, "chain").to_string(), format!("{} ({})", chain_label(s(c, "chain")), c["tokens"])))); }
+    if !chain.is_empty() && !chains.iter().any(|c| c.0 == chain) { chains.push((chain.clone(), chain_label(&chain))); }
+    let logos: Vec<String> = chains.iter().map(|c| if c.0.is_empty() { String::new() } else { format!("/logo/chain/{}", urlenc(&c.0)) }).collect();
+    let bar = ui::Bar { action: &path, search: Some((query, "NVDA, Apple, gold")), filters: vec![ui::Pick { name: "chain", title: "Chain", cur: &chain, none: "", opts: &chains, logos: &logos }], ..Default::default() }.html();
+    let bonds = view == "bonds";
+    let list = match &v {
+        Err(_) => r#"<p class="lean-0">The list is still being built. Look again in a few minutes.</p>"#.to_string(),
+        Ok(v) => {
+            let rows: Vec<String> = v["assets"].as_array().into_iter().flatten().map(|t| asset_row(t, bonds)).collect();
+            let (all, n) = (v["matchedAssets"].as_u64().unwrap_or(0), rows.len());
+            if rows.is_empty() {
+                r#"<p class="lean-0">Nothing matches. Try a shorter name.</p>"#.to_string()
+            } else {
+                let head = format!(r#"<th>Asset</th><th class="n">Price</th>{}<th class="n xs">In pools</th><th class="xs">Chain</th><th class="xs">Who may buy</th><th></th>"#, if bonds { r#"<th class="n">Yield, 30 days</th>"# } else { "" });
+                let rest = if all as usize > n { format!(r#"<p class="lean-n">The {n} with the most money in pools, of {}. Search finds the rest.</p>"#, thousands(all)) } else { String::new() };
+                ui::lean(&head, &rows, 15) + &rest
+            }
+        }
+    };
+    let body = format!(r#"<h1 class="sr">{}</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">Rules differ per country. Read the issuer's terms before you buy. <a href="/try?tool=rwa_tokens">Get this by API</a></p>"#, if view.is_empty() { "Stocks, gold, bonds and funds" } else { name }, pills(view));
+    let mut pg = Page::new(title, "tokenized-stocks", None);
+    pg.desc = Some(desc);
+    pg.canonical = Some(&path);
+    pg.tools.push("rwa_tokens");
+    ok(pg.render(&body), if v.is_ok() { "public, max-age=60" } else { "no-store" })
+}
+
+async fn perps(State(app): State<App>, find: String) -> Response {
+    let v = api_uncounted(&app, "stock_markets", Map::new()).await.unwrap_or_else(|_| json!({}));
+    let p = &v["perpetuals"];
+    // The tool lists every market, biggest first: one row for each stock, its exchanges inside.
+    let mut by: Vec<(&str, Vec<&Value>)> = Vec::new();
+    for m in p["markets"].as_array().into_iter().flatten().filter(|m| find.is_empty() || s(m, "symbol").contains(&find)) {
+        match by.iter_mut().find(|x| x.0 == s(m, "symbol")) {
+            Some(x) => x.1.push(m),
+            None => by.push((s(m, "symbol"), vec![m])),
+        }
+    }
+    let all: HashMap<&str, &Value> = p["underlyings"].as_array().into_iter().flatten().map(|u| (s(u, "symbol"), u)).collect();
+    let mark = |m: &Value| m["markPrice"].as_f64().map(usd).unwrap_or_else(|| "not known".into());
+    let rate = |x: &Value| x.as_f64().map(|x| if x.abs() < 0.05 { "0%".to_string() } else { format!("{x:+.1}%") }).unwrap_or_else(|| "not known".into());
+    let rows: Vec<String> = by.iter().map(|(sym, ms)| {
+        let (first, u) = (ms[0], all.get(sym).copied().unwrap_or(&Value::Null));
+        let inner: Vec<String> = ms.iter().map(|m| format!(r#"<tr><td><a href="{}" target="_blank" rel="noopener">{}</a></td><td class="n">{}</td><td class="n">{}</td><td class="n xs">{}</td></tr>"#, esc(s(m, "tradeUrl")), esc(s(m, "venue")), mark(m), rate(&m["fundingAprPct"]), m["openInterestUsd"].as_f64().map(usd).unwrap_or_else(|| r#"<span class="muted">not known</span>"#.into()))).collect();
+        format!(r#"<tr><td><button type="button" class="lean-t" aria-expanded="false"><span><b>{}</b><small>{}</small></span></button></td><td class="n"><b>{}</b></td><td class="n xs">{} to {}</td><td class="n xs">{}</td><td class="n"><a class="btn" href="{}" target="_blank" rel="noopener">{}</a></td></tr><tr class="det"><td colspan="5">{}<div class="tkn"><a href="/market/funding?q={}">Funding differences</a><a href="/tokenized-stocks?q={}">As a token</a></div></td></tr>"#,
+            esc(sym), ui::count(u["venues"].as_array().map_or(ms.len(), Vec::len), "exchange"), mark(first), rate(&u["fundingAprMinPct"]), rate(&u["fundingAprMaxPct"]), money(&u["openInterestUsd"]), esc(s(first, "tradeUrl")), esc(s(first, "venue")),
+            ui::lean(r#"<th>Exchange</th><th class="n">Price</th><th class="n">Funding a year</th><th class="n xs">Open interest</th>"#, &inner, 99), urlenc(sym), urlenc(sym))
+    }).collect();
+    let list = if !rows.is_empty() {
+        ui::lean(r#"<th>Stock</th><th class="n">Price</th><th class="n xs">Funding a year</th><th class="n xs">Open interest</th><th></th>"#, &rows, 15)
+    } else if p["reportingVenues"].as_u64().unwrap_or(0) == 0 {
+        r#"<p class="lean-0">No exchange has been read yet. The first prices take a few minutes.</p>"#.into()
+    } else {
+        r#"<p class="lean-0">Nothing matches.</p>"#.into()
+    };
+    let bar = ui::Bar { action: "/tokenized-stocks/perpetuals", search: Some((&find, "NVDA, SPY")), ..Default::default() }.html();
+    let body = format!(r#"<h1 class="sr">Stock perps</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">A perp is a bet on the price. You do not own the stock. <a href="/try?tool=stock_markets">Get this by API</a></p>"#, pills("perpetuals"));
+    let (_, _, _, title, desc) = VIEWS[4];
+    let mut pg = Page::new(title, "tokenized-stocks", None);
+    pg.desc = Some(desc);
     pg.canonical = Some("/tokenized-stocks/perpetuals");
-    pg.desc = Some("Live on-chain stock and equity index perpetual futures: prices, funding rates, open interest, and 24h volume across DEX perp venues on BTB.");
     pg.tools.push("stock_markets");
+    ok(pg.render(&body), "public, max-age=30")
+}
 
-    let p = &data["perpetuals"];
-    let rep = p["reportingVenues"].as_u64().unwrap_or(0);
-    let trk = p["trackedVenues"].as_u64().unwrap_or(15);
-    let cov = format!("{rep} of {trk} perp venues reporting");
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let mut body = nav("perpetuals");
-    body.push_str(r#"<h1 class="sr">Stocks: perpetuals</h1>"#);
-
-    body.push_str(&format!(r#"<div class="stnote">{}</div>"#, esc(s(p, "note"))));
-
-    body.push_str(&format!(
-        r#"<div class="ststrip">{}{}{}{}</div>"#,
-        stat_card("Open interest (USDC)", usd(p["openInterestUsdc"].as_f64().unwrap_or(0.0)), &cov),
-        stat_card("24h Volume (USDC)", usd(p["volume24hUsdc"].as_f64().unwrap_or(0.0)), &cov),
-        stat_card("Underlyings", thousands(p["underlyingsCount"].as_u64().unwrap_or(0)), "Stocks, ETFs and indexes"),
-        stat_card("Perp markets", thousands(p["marketsCount"].as_u64().unwrap_or(0)), "Simple APR, no compounding"),
-    ));
-
-    let mkts = p["markets"].as_array().cloned().unwrap_or_default();
-    body.push_str(r#"<h2>Equity perpetual markets</h2>"#);
-    if mkts.is_empty() {
-        body.push_str(r#"<div class="pad muted">No stock, ETF or index perpetuals reported yet. The funding collector refreshes every 5 minutes.</div>"#);
-    } else {
-        body.push_str(r#"<table class="sttbl"><thead><tr><th>Symbol</th><th>Class</th><th>Venue</th><th class="num">Mark</th><th class="num">Basis</th><th>Token link</th><th class="num">Funding APR</th><th class="num">Open interest</th><th class="num">24h Volume</th><th>Trade</th></tr></thead><tbody>"#);
-        for m in &mkts {
-            let mark = m["markPrice"].as_f64().map(|x| format!("${x:.2}")).unwrap_or_else(|| "n/a".into());
-            let basis = m["basisPct"].as_f64().map(|x| format!("{x:+.2}%")).unwrap_or_else(|| "n/a".into());
-            let oi = m["openInterestUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
-            let vol = m["volume24hUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
-            let status = s(m, "linkStatus");
-            let pill_cls = if status == "linked" { "ok" } else { "warn" };
-            body.push_str(&format!(
-                r#"<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td class="num">{mark}</td><td class="num">{basis}</td><td><span class="stpill {pill_cls}">{}</span></td><td class="num">{:+.2}%</td><td class="num">{oi}</td><td class="num">{vol}</td><td><a class="btn" href="{}" target="_blank" rel="noopener">Trade</a> <a class="btn" href="{}">Arb</a></td></tr>"#,
-                esc(s(m, "symbol")),
-                esc(s(m, "assetClass")),
-                esc(s(m, "venue")),
-                esc(status),
-                m["fundingAprPct"].as_f64().unwrap_or(0.0),
-                esc(s(m, "tradeUrl")),
-                esc(s(m, "arbLink")),
-            ));
-        }
-        body.push_str("</tbody></table>");
+    fn version(issuer: &str, us: &str, price: Value) -> Value {
+        json!({ "plainName": "NVIDIA", "symbol": "NVDAC", "issuer": issuer, "priceUsd": price, "inPoolsUsd": 0, "poolCount": 0, "canSwapOnBtb": false, "mainChain": { "chain": "base", "address": "0x1" }, "chains": [{ "chain": "base" }], "access": { "usAllowed": us, "usPersons": "not offered to US persons", "kyc": "k", "howToBuy": "h" } })
     }
 
-    ok(pg.render(&body), "public, max-age=30")
+    #[test]
+    fn a_row_says_who_may_buy_and_never_a_zero_price() {
+        let one = json!({ "plainName": "NVIDIA", "usAllowed": "no", "priceUsd": null, "chains": ["base"], "versions": [version("Coinbase", "no", Value::Null)] });
+        let h = asset_row(&one, false);
+        assert!(h.contains("Not for US people") && h.contains("not offered to US persons") && h.contains("not known") && !h.contains("$0.00") && !h.contains(">Swap<"));
+        let unknown = json!({ "plainName": "X", "usAllowed": "unknown", "versions": [{ "symbol": "X", "access": { "usAllowed": "unknown" }, "mainChain": null }] });
+        let h = asset_row(&unknown, true);
+        assert!(h.contains("Who may buy: not known") && h.contains("Check the issuer"));
+    }
+
+    /// Equal rules are said once, on the asset; different ones on each version.
+    #[test]
+    fn versions_say_who_may_buy_only_when_they_differ() {
+        let same = json!({ "plainName": "NVIDIA", "usAllowed": "no", "priceUsd": 140, "versions": [version("Coinbase", "no", json!(140)), version("Ondo", "no", json!(141))] });
+        let h = asset_row(&same, false);
+        assert!(h.contains("2 versions") && h.matches("Not for US people").count() == 2, "{h}");
+    }
+
+    /// The row's Swap buys the main version, so the row must say that version's rule, whatever the others allow.
+    #[test]
+    fn the_rows_rule_and_its_swap_are_of_the_same_version() {
+        let mut l = [version("Robinhood", "no", json!(140)), version("Dinari", "yes", json!(141))];
+        for (v, addr) in l.iter_mut().zip(["0xaaa", "0xbbb"]) {
+            v["canSwapOnBtb"] = json!(true);
+            v["mainChain"]["address"] = json!(addr);
+        }
+        for (rule, other, addr) in [("Not for US people", "US people allowed", "to=0xaaa"), ("US people allowed", "Not for US people", "to=0xbbb")] {
+            let mut a = crate::rwa::main_version(&l);
+            assert_eq!((&a["usAllowed"], &a["mainChain"], &a["priceUsd"]), (&l[0]["access"]["usAllowed"], &l[0]["mainChain"], &l[0]["priceUsd"]));
+            a["versions"] = json!(l);
+            let h = asset_row(&a, false);
+            let (row, inside) = h.split_once(r#"<tr class="det">"#).unwrap();
+            assert!(row.contains(rule) && row.contains(addr) && !row.contains(other), "{row}");
+            assert!(inside.contains(rule) && inside.contains(other));
+            l.reverse();
+        }
+    }
+
+    #[test]
+    fn a_wrapped_version_says_so() {
+        let mut v = version("xStocks (Backed)", "no", json!(140));
+        assert_eq!(issuer_of(&v), "xStocks (Backed)");
+        v["wrapped"] = json!(true);
+        assert_eq!(issuer_of(&v), "xStocks, wrapped");
+        assert!(version_row(&v, false).contains(", Base</span>"));
+    }
 }

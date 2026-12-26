@@ -93,6 +93,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "lend", action: "borrow_options", legacy: "borrow_options", summary: "Compare borrow rates and LTVs for a collateral/debt pair", read_only: true, market_data: true, example: r#"{"chain":"base","collateral":"WETH","borrow":"USDC"}"# },
     ActionSpec { group: "lend", action: "loan_health", legacy: "loan_health", summary: "Check a wallet's loans: Aave V3 health factor and liquidation buffer, plus its Spark, Morpho and Compound loans", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "lend", action: "crash_test", legacy: "crash_test", summary: "What happens to a wallet's loans when a coin falls: health after each drop and the drop that liquidates", read_only: true, market_data: false, example: r#"{"wallet":"0x...","coin":"ETH","drops":[10,20,30,50]}"# },
+    ActionSpec { group: "lend", action: "loop_preview", legacy: "loop_preview", summary: "What a loop on Aave or Compound would earn or lose, where it is liquidated, all fees", read_only: true, market_data: false, example: r#"{"chain":"base","collateral":"USDC","debt":"WETH","amount":"1000","rounds":2,"ltvPct":50}"# },
     ActionSpec { group: "lend", action: "liquidations_upcoming", legacy: "liquidations_upcoming", summary: "Stressed lending markets and optional wallet liquidation risk", read_only: true, market_data: true, example: r#"{}"# },
 
     // ---- wallet ----
@@ -127,6 +128,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "scan", action: "new_listings", legacy: "new_listings", summary: "Newly discovered launchpad and high-turnover DEX pools", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
 
     // ---- market ----
+    ActionSpec { group: "market", action: "now", legacy: "market_now", summary: "What needs attention right now: lost pegs, hacks, high gas, big price gaps", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "sentiment", legacy: "market_sentiment", summary: "Crypto Fear and Greed index and market mood", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "prediction_markets", legacy: "prediction_markets", summary: "Active prediction markets and odds", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "market", action: "stablecoin_flows", legacy: "stablecoin_flows", summary: "Stablecoin supply and cross-chain inflows/outflows", read_only: true, market_data: true, example: r#"{}"# },
@@ -173,7 +175,9 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "build", action: "btb", legacy: "build_btb", summary: "Build a BTB token buy or stake transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x...","action":"bear_status"}"# },
     ActionSpec { group: "build", action: "btb_pair_seed", legacy: "build_btb_pair_seed", summary: "Build a BTB pair seeding transaction", read_only: true, market_data: false, example: r#"{"wallet":"0x...","token":"0x..."}"# },
     ActionSpec { group: "build", action: "send", legacy: "build_send", summary: "Send a token or the chain's coin to another address, with the recipient screened", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","token":"USDC","amount":"max","to":"0x..."}"# },
-    ActionSpec { group: "build", action: "bundle", legacy: "build_bundle", summary: "Several build actions as one dry run and one sign link; recipes: rebalance, exit, compound, increase (add to a position), zap_and_stake", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","recipe":"rebalance","tokenId":"123","rangePct":5}"# },
+    ActionSpec { group: "build", action: "pendle", legacy: "build_pendle", summary: "Pendle fixed rate: buy a PT with any token, sell it before maturity, or redeem it after", read_only: true, market_data: false, example: r#"{"chain":"ethereum","market":"0x643c3a3ba7af0151ad7e1ab5873a32aa197fd0a2","token":"USDe","amount":"1000","wallet":"0x..."}"# },
+    ActionSpec { group: "build", action: "morpho_loan", legacy: "build_morpho_loan", summary: "One move of a Morpho Blue loan: supply collateral, borrow, repay or withdraw", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","marketId":"0x...","action":"supply","amount":"100"}"# },
+    ActionSpec { group: "build", action: "bundle", legacy: "build_bundle", summary: "Several build actions as one dry run and one sign link; recipes: rebalance, exit, compound, increase (add to a position), zap_and_stake, claim_and_send, split (one amount over several pools), loop_open and loop_close (borrow, swap and lend again on Aave or Compound), pt_loop_open and pt_loop_close (the same with a Pendle PT on Morpho); or a plan of several (steps)", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","recipe":"rebalance","tokenId":"123","rangePct":5}"# },
     ActionSpec { group: "build", action: "tx", legacy: "build_tx", summary: "Build any unsigned contract call or revoke transaction with sign link", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","address":"0x...","function":"approve(address,uint256)","args":["0x...","0"]}"# },
 
     // ---- tx ----

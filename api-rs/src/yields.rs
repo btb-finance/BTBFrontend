@@ -22,6 +22,18 @@ fn steady(now: f64, short: Option<f64>, long: Option<f64>) -> Option<bool> {
     Some((a - b).abs() <= f64::max(1.0, 0.3 * b.abs()))
 }
 
+/// Whether a tool here builds the deposit into this market.
+pub fn builds(m: &Value) -> bool {
+    let (chain, has) = (m["chainId"].as_i64(), |k: &str| m[k].as_str().is_some_and(|a| a.len() == 42));
+    chain.is_some() && match (m["kind"].as_str(), m["protocol"].as_str()) {
+        (Some("lend"), Some("Aave V3")) => m["source"] == "aave",
+        (Some("lend"), Some("Aave V4")) => matches!(chain, Some(1 | 43114)),
+        (Some("vault" | "savings"), _) => has("address"),
+        (Some("fixed"), _) => has("market"),
+        _ => false,
+    }
+}
+
 pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let token = opt_str(a, "token")?.filter(|t| !t.trim().is_empty()).ok_or_else(|| bad("token is required"))?.trim().to_lowercase();
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
@@ -209,9 +221,9 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             rows.push((fixed, json!({
                 "kind": "fixed", "protocol": "Pendle", "name": format!("{} fixed until {}", m["name"].as_str().unwrap_or(""), m["maturity"].as_str().unwrap_or("")), "chain": m["chain"],
                 "token": if token == "all" { m["name"].clone() } else { json!(token.to_uppercase()) }, "baseApyPct": num(round2(fixed)), "rewardApyPct": 0, "totalApyPct": num(round2(fixed)),
-                "steady": true, "tvlUsd": m["liquidityUsd"], "maturity": m["maturity"],
+                "steady": true, "tvlUsd": m["liquidityUsd"], "maturity": m["maturity"], "chainId": m["chainId"], "market": m["market"], "pt": m["pt"], "tokenAddress": m["underlying"],
                 "url": format!("https://app.pendle.finance/trade/markets/{}/swap?chain={}", m["market"].as_str().unwrap_or(""), slug),
-                "howToDeposit": "On Pendle's own app; the rate is fixed if held to maturity.", "source": "Pendle",
+                "howToDeposit": "build_pendle (action buy); the rate is fixed if held to maturity.", "source": "Pendle",
             })));
         }
     }
@@ -261,6 +273,15 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             v["protocol"].as_str().is_some_and(|p| p.to_lowercase().contains(pf))
                 || v["name"].as_str().is_some_and(|nm| nm.to_lowercase().contains(pf))
         });
+    }
+    for (_, v) in rows.iter_mut().filter(|(_, v)| !matches!(v["kind"].as_str(), Some("lp" | "stake" | "rwa"))) {
+        v["depositOnBtb"] = json!(builds(v));
+    }
+    if opt_bool(a, "onBtb")? == Some(true) {
+        rows.retain(|(_, v)| v["depositOnBtb"] == true);
+    }
+    if let Some(low) = opt_num(a, "minApyPct")? {
+        rows.retain(|(_, v)| v["totalApyPct"].as_f64().or_else(|| v["baseApyPct"].as_f64()).unwrap_or(0.0) >= low);
     }
     let sort_key = |base: f64, v: &Value| -> f64 {
         match sort_by.as_str() {

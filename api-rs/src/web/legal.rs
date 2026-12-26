@@ -301,7 +301,7 @@ pub async fn llms_full() -> Response {
          - MCP endpoint (Stateless Streamable HTTP, 2026-07-28 & 2025-11-25): https://mcp.btb.finance/\n\
          - REST base: https://mcp.btb.finance/api/v1\n\
          - OpenAPI 3.0.3 spec: https://mcp.btb.finance/openapi.json\n\
-         - Interactive Swagger Docs: https://mcp.btb.finance/developers\n\
+         - Interactive Swagger Docs: https://mcp.btb.finance/developers/reference\n\
          - Competitor comparison (DeBank / Moralis / Zerion / Alchemy): https://mcp.btb.finance/alternatives\n\
          - MCP Server Card: https://mcp.btb.finance/.well-known/mcp/server-card.json\n\n\
          ## Key Highlights\n\
@@ -328,6 +328,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("", "daily", "1.0"),
     ("/developers", "daily", "0.95"),
     ("/developers/examples", "weekly", "0.85"),
+    ("/developers/reference", "weekly", "0.8"),
     ("/guides/lp-management-tools", "weekly", "0.95"),
     ("/guides/auto-rebalance-platforms", "weekly", "0.95"),
     ("/guides/free-lp-position-tracker", "weekly", "0.95"),
@@ -350,14 +351,17 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/use-cases/defi-mcp-server", "weekly", "0.9"),
     ("/report", "hourly", "0.95"),
     ("/pools", "hourly", "0.9"),
-    ("/funding", "hourly", "0.9"),
-    ("/scanners", "hourly", "0.9"),
-    ("/intel", "hourly", "0.9"),
-    ("/tokenized-stocks/venues", "daily", "0.85"),
-    ("/tokenized-stocks/networks", "daily", "0.85"),
-    ("/tokenized-stocks/issuers", "daily", "0.85"),
+    ("/market", "hourly", "0.9"),
+    ("/market/funding", "hourly", "0.9"),
+    ("/market/stablecoins", "hourly", "0.8"),
+    ("/market/price-gaps", "hourly", "0.8"),
+    ("/market/hacks", "daily", "0.8"),
+    ("/tokenized-stocks", "daily", "0.9"),
+    ("/tokenized-stocks/stocks", "daily", "0.85"),
+    ("/tokenized-stocks/gold", "daily", "0.85"),
+    ("/tokenized-stocks/bonds", "daily", "0.85"),
     ("/tokenized-stocks/perpetuals", "daily", "0.85"),
-    ("/simulate", "daily", "0.9"),
+    ("/mine", "daily", "0.8"),
     ("/nft", "daily", "0.8"),
     ("/swap", "daily", "0.85"),
     ("/swap/bridge", "daily", "0.85"),
@@ -372,11 +376,10 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/earn/staking", "hourly", "0.95"),
     ("/dexes", "hourly", "0.8"),
     ("/smart-lps", "hourly", "0.8"),
-    ("/rwa", "daily", "0.75"),
     ("/scan", "weekly", "0.7"),
-    ("/where", "hourly", "0.9"),
-    ("/aero-staking", "hourly", "0.8"),
     ("/allocate", "daily", "0.7"),
+    ("/earn/pendle", "daily", "0.7"),
+    ("/loop", "weekly", "0.5"),
     ("/btb-pairs", "daily", "0.7"),
     ("/ask", "weekly", "0.8"),
     ("/widgets", "monthly", "0.7"),

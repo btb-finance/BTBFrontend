@@ -41,10 +41,10 @@ pub fn markup(psx: bool) -> String {
         format!(r#"<button type="button" data-q="{}">{}<span><b>{}</b><small>{}</small></span></button>"#, esc(q), svg(icon), esc(title), esc(sub))
     };
     let suggestions = [
-        sug(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#, "Top USDC pool", "Best pool for $1,000 on Base", "Best pool for $1,000 of USDC on Base"),
-        sug(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#, "Check a token", "Safety, taxes & liquidity", "Is this token safe to buy?"),
-        sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "My positions", "What my LPs & loans earn", "What do my positions earn?"),
-        sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Swap or earn", "Best USDC route & yield", "Where can I earn the most on USDC?"),
+        sug(r#"<path d="M12 3s6 6.2 6 10.5a6 6 0 0 1-12 0C6 9.2 12 3 12 3z"/>"#, "Top USDC pool", "For $1,000 on Base", "Best pool for $1,000 of USDC on Base"),
+        sug(r#"<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>"#, "Check a token", "Is it safe to buy?", "Is this token safe to buy?"),
+        sug(r#"<path d="M3 7a2 2 0 0 1 2-2h13v4"/><path d="M3 7v11a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1H5a2 2 0 0 1-2-2"/>"#, "My positions", "What they earn now", "What do my positions earn?"),
+        sug(r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#, "Earn on USDC", "Where it pays most", "Where can I earn the most on USDC?"),
     ].join("");
     let suggestions = if psx {
         [

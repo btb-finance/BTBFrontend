@@ -1,4 +1,4 @@
-//! `/developers`, `/api/docs`, and `/openapi.json`: interactive Swagger UI OpenAPI reference matching `api.psxlens.com/docs`,
+//! `/developers/reference`, `/developers/examples` and `/openapi.json`: the Swagger UI reference,
 //! auto-generated from all BTB Finance MCP/REST tools so it never drifts out of date.
 
 use super::*;
@@ -373,40 +373,29 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
         .into_response()
 }
 
-/// `GET /developers` and `GET /api/docs`: interactive Swagger UI over `/openapi.json`, matching `api.psxlens.com/docs`.
-pub async fn developers_page(h: HeaderMap) -> Response {
-    let base = crate::base_url(&h);
-    let html = format!(
-        r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
+/// `GET /developers/reference`: Swagger UI over `/openapi.json`, on a page of its own because it brings its own looks.
+pub async fn reference_page() -> Response {
+    let html = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
 <title>BTB Finance API reference</title>
 <meta name="description" content="Interactive OpenAPI reference for the BTB Finance multi-chain DeFi API and MCP server."/>
-<link rel="canonical" href="https://mcp.btb.finance/developers"/>
+<link rel="canonical" href="https://mcp.btb.finance/developers/reference"/>
 <link rel="stylesheet" href="https://unpkg.com/swagger-ui-dist@5/swagger-ui.css"/>
 <style>
-body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}}
-.top{{background:#0b0f16;color:#e6ecf5;padding:22px 24px}}
-.top a{{color:#7cc4ff;text-decoration:none}}.top a:hover{{text-decoration:underline}}
-.top h1{{margin:0 0 .3em;font-size:1.3rem;letter-spacing:-.01em}}
-.top p{{margin:.2em 0;color:#a9bcd4;font-size:.92rem}}
-.top code{{overflow-wrap:anywhere;background:#182233;padding:.12em .45em;border-radius:5px;font-size:.85em;font-family:ui-monospace,Menlo,monospace}}
-.nav{{margin-top:.7em;font-size:.9rem}}
+body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff}
+.top{background:#0b0f16;color:#e6ecf5;padding:22px 24px}
+.top a{color:#7cc4ff;text-decoration:none}.top a:hover{text-decoration:underline}
+.top h1{margin:0 0 .3em;font-size:1.3rem;letter-spacing:-.01em}
+.top p{margin:.2em 0;color:#a9bcd4;font-size:.92rem}
+.top code{overflow-wrap:anywhere;background:#182233;padding:.12em .45em;border-radius:5px;font-size:.85em;font-family:ui-monospace,Menlo,monospace}
+.nav{margin-top:.7em;font-size:.9rem}
 </style></head>
 <body>
-<div class="top">
-<h1>BTB Finance API reference</h1>
-<p>Using an AI client? Point it at the MCP endpoint <code>{base}/</code> and get every typed tool, or call any of them over REST below.</p>
-<p class="nav"><a href="/">Home</a> · <a href="/developers/examples">Examples</a> · <a href="/account">API Keys &amp; Usage</a> · <a href="/try">Playground</a> · <a href="/pricing">Pricing</a> · <a href="/llms.txt">llms.txt</a> · <a href="/openapi.json">Raw spec</a></p>
-<p class="nav">Listed on: <a href="https://glama.ai/mcp/connectors/io.github.btb-finance/defi">Glama</a> · <a href="https://registry.modelcontextprotocol.io/v0/servers?search=io.github.btb-finance/defi">Official MCP Registry</a> · <a href="https://lobehub.com/mcp/btb-finance-btbfrontend">LobeHub</a> · <a href="https://x402-list.com/services/btb-finance">x402 List</a> · <a href="https://github.com/btb-finance/BTBFrontend">GitHub</a></p>
-<p class="nav">Community: <a href="https://discord.gg/bqFEPA56Tc">Discord</a> · <a href="https://x.com/BTB_Finance">X @BTB_Finance</a> · <a href="https://github.com/btb-finance">GitHub</a> · <a href="mailto:hello@btb.finance">hello@btb.finance</a></p>
-<p class="nav" id="changes"><strong>API changes:</strong> no breaking changes are planned. We give at least 60 days notice here before lowering a free limit, raising a price or removing an endpoint (<a href="/terms">terms</a>). Wallet lookups are deleted 30 days after the last request (<a href="/privacy">privacy</a>). <strong>22 December 2026, added:</strong> <code>coverage.chainsFailed</code> now lists every chain with any read that got no answer, and what was missing in <code>notRead</code>; chains we have no node for moved to <code>chainsNotCovered</code>; <code>wallet/tokens</code> counts tokens beyond the first 100 in <code>tokensOmitted</code>. Wallet portfolios now read Aave V3 on 12 more chains, among them Ink, Plasma, Monad, X Layer and Mantle, so debt there is counted, and Aave rows carry <code>pool</code>, the market they belong to. <strong>23 December 2026, fixed:</strong> coins that are only held (DAI, USDS, GHO, USDe, WBTC, BTCB and others) had the <code>kind</code> <code>deposit</code> in wallet portfolios. They are now <code>stablecoin</code> or <code>token</code>, and <code>byKind</code> follows. Totals and fields are the same. <strong>23 December 2026, added:</strong> wallet portfolios now count loans on SparkLend, HyperLend and Venus, with <code>borrowedUsd</code> and <code>healthFactor</code> like Aave, so <code>netWorthUsd</code> goes down for a wallet that owes money there. Venus deposits (vTokens) are now <code>aToken</code> rows with the value in <code>valueUsd</code>, next to one <code>lent</code> account row. The <code>aave_health</code> warning covers these markets too and names the market in <code>protocol</code>.</p>
-</div>
+<div class="top"><h1>BTB Finance API reference</h1><p class="nav"><a href="/developers">Back to API</a></p></div>
 <div id="swagger-ui"></div>
 <script src="https://unpkg.com/swagger-ui-dist@5/swagger-ui-bundle.js" defer></script>
-<script>window.onload=function(){{SwaggerUIBundle({{url:"/openapi.json",dom_id:"#swagger-ui",deepLinking:true,defaultModelsExpandDepth:-1,docExpansion:"list"}})}};</script>
-</body></html>"##,
-        base = esc(&base),
-    );
+<script>window.onload=function(){SwaggerUIBundle({url:"/openapi.json",dom_id:"#swagger-ui",deepLinking:true,defaultModelsExpandDepth:-1,docExpansion:"list"})};</script>
+</body></html>"##;
     (
         StatusCode::OK,
         [
@@ -425,66 +414,26 @@ body{{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robo
 
 /// `GET /developers/examples`: copy-paste snippets for the common jobs, each one checked against the live API.
 pub async fn examples_page(h: HeaderMap) -> Response {
+    let mut pg = Page::new("API examples", "developers", None);
+    pg.desc = Some("Copy-paste examples for the BTB Finance API: live pool APRs and risk grades, lending rates, LP range simulation, out-of-range webhooks and wallet LP positions.");
+    pg.canonical = Some("/developers/examples");
     let base = esc(&crate::base_url(&h));
-    let html = EXAMPLES.replace("{BASE}", &base);
-    (
-        StatusCode::OK,
-        [
-            ("content-type", "text/html; charset=utf-8"),
-            ("cache-control", "public, max-age=300"),
-            ("strict-transport-security", "max-age=31536000; includeSubDomains"),
-            ("x-content-type-options", "nosniff"),
-            ("referrer-policy", "strict-origin-when-cross-origin"),
-            ("cross-origin-opener-policy", "same-origin-allow-popups"),
-            ("x-frame-options", "SAMEORIGIN"),
-        ],
-        html,
-    )
-        .into_response()
+    ok(pg.render(&format!(r#"<h1 class="sr">API examples</h1>{}"#, EXAMPLES.replace("{BASE}", &base))), "public, max-age=300")
 }
 
-const EXAMPLES: &str = r##"<!doctype html><html lang="en"><head><meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>BTB Finance API examples</title>
-<meta name="description" content="Copy-paste examples for the BTB Finance API: live pool APRs and risk grades, lending rates, LP range simulation, out-of-range webhooks and wallet LP positions."/>
-<link rel="canonical" href="https://mcp.btb.finance/developers/examples"/>
-<style>
-body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#fff;color:#0b0f16}
-.top{background:#0b0f16;color:#e6ecf5;padding:22px 24px}
-.top a{color:#7cc4ff;text-decoration:none}.top a:hover{text-decoration:underline}
-.top h1{margin:0 0 .3em;font-size:1.3rem;letter-spacing:-.01em}
-.top p{margin:.2em 0;color:#a9bcd4;font-size:.92rem}
-.nav{margin-top:.7em;font-size:.9rem}
-main{max-width:860px;margin:0 auto;padding:12px 24px 60px}
-h2{font-size:1.1rem;margin:2em 0 .3em}
-p.lead{color:#3b4a5e;margin:.2em 0 .7em}
-pre{background:#0b0f16;color:#e6ecf5;padding:14px 16px;border-radius:8px;overflow-x:auto;font:13px/1.55 ui-monospace,Menlo,monospace}
-code{font-family:ui-monospace,Menlo,monospace}
-p code{background:#eef2f7;padding:.1em .4em;border-radius:4px;font-size:.88em}
-.top code{background:#182233;color:#e6ecf5;overflow-wrap:anywhere}
-</style></head>
-<body>
-<div class="top">
-<h1>BTB Finance API examples</h1>
-<p>Every tool is a POST to <code>{BASE}/api/v1/tools/&lt;name&gt;</code> with a JSON body. No key needed to start.</p>
-<p class="nav"><a href="/">Home</a> · <a href="/developers">API reference</a> · <a href="/try">Playground</a> · <a href="/pricing">Pricing</a> · <a href="/llms.txt">llms.txt</a></p>
-<p class="nav">Community: <a href="https://discord.gg/bqFEPA56Tc">Discord</a> · <a href="https://x.com/BTB_Finance">X @BTB_Finance</a> · <a href="https://github.com/btb-finance">GitHub</a> · <a href="mailto:hello@btb.finance">hello@btb.finance</a></p>
-</div>
-<main>
-
-<h2>Price of anything</h2>
-<p class="lead">Crypto read live from on-chain pools, tokenized US stocks with every tokenized version, and Pakistan Stock Exchange shares. One GET, no body. The list of symbols is free.</p>
-<pre>curl -s {BASE}/api/v1/price/BTC
+const EXAMPLES: &str = r##"<h2 class="qh">Price of anything</h2>
+<p class="qp">Crypto read live from on-chain pools, tokenized US stocks with every tokenized version, and Pakistan Stock Exchange shares. One GET, no body. The list of symbols is free.</p>
+<div class="copybox"><pre class="code" id="ex1">curl -s {BASE}/api/v1/price/BTC
 curl -s {BASE}/api/v1/price/AAPL
 curl -s {BASE}/api/v1/price/psx:OGDC
 curl -s "{BASE}/api/v1/price/list?market=stock&amp;q=nvidia"
 
 # Pay per call with x402, $0.002, no key and no limit:
-curl -s {BASE}/api/x402/price/SOL</pre>
+curl -s {BASE}/api/x402/price/SOL</pre><button data-copy="ex1">Copy</button></div>
 
-<h2>Live pool APRs and risk grades for a dashboard</h2>
-<p class="lead">The biggest Solana pools graded B or better. Works the same for <code>ethereum</code>, <code>base</code>, <code>bsc</code> and the other chains.</p>
-<pre>const r = await fetch("{BASE}/api/v1/tools/top_pools", {
+<h2 class="qh">Live pool APRs and risk grades for a dashboard</h2>
+<p class="qp">The biggest Solana pools graded B or better. Works the same for <code>ethereum</code>, <code>base</code>, <code>bsc</code> and the other chains.</p>
+<div class="copybox"><pre class="code" id="ex2">const r = await fetch("{BASE}/api/v1/tools/top_pools", {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ chain: "solana", sortBy: "tvl", maxRisk: "B", limit: 10 }),
@@ -492,49 +441,44 @@ curl -s {BASE}/api/x402/price/SOL</pre>
 const { pools } = await r.json();
 for (const p of pools) {
   console.log(p.pair, p.dex, p.aprPct + "% APR", "risk " + p.risk, "TVL $" + p.tvlUsd);
-}</pre>
+}</pre><button data-copy="ex2">Copy</button></div>
 
-<h2>Best lending rates for a token</h2>
-<p class="lead">Supply APY across lending markets on every chain, with the 30 day average.</p>
-<pre>import requests
+<h2 class="qh">Best lending rates for a token</h2>
+<p class="qp">Supply APY across lending markets on every chain, with the 30 day average.</p>
+<div class="copybox"><pre class="code" id="ex3">import requests
 
 r = requests.post("{BASE}/api/v1/tools/lending_rates", json={"token": "EURC", "limit": 5})
 for m in r.json()["markets"]:
-    print(m["protocol"], m["chain"], m["supplyApyPct"], "% now,", m["avg30dApyPct"], "% 30d avg")</pre>
+    print(m["protocol"], m["chain"], m["supplyApyPct"], "% now,", m["avg30dApyPct"], "% 30d avg")</pre><button data-copy="ex3">Copy</button></div>
 
-<h2>Find a pool and simulate LP ranges</h2>
-<p class="lead">Search by pair, then compare range widths: fee APR, time in range and result against holding.</p>
-<pre>curl -s {BASE}/api/v1/tools/search_pools \
+<h2 class="qh">Find a pool and simulate LP ranges</h2>
+<p class="qp">Search by pair, then compare range widths: fee APR, time in range and result against holding.</p>
+<div class="copybox"><pre class="code" id="ex4">curl -s {BASE}/api/v1/tools/search_pools \
   -H 'content-type: application/json' -d '{"query": "WETH-USDC", "limit": 3}'
 
 curl -s {BASE}/api/v1/tools/lp_range_sim \
   -H 'content-type: application/json' \
-  -d '{"pool": "base:0xd0b53d9277642d899df5c87a3966a349a798f224", "rangePct": 10}'</pre>
+  -d '{"pool": "base:0xd0b53d9277642d899df5c87a3966a349a798f224", "rangePct": 10}'</pre><button data-copy="ex4">Copy</button></div>
 
-<h2>Webhook when an LP position goes out of range</h2>
-<p class="lead">Checked every 5 minutes, one message per change. Use <code>lp_range_change</code> to also hear when it comes back, and <code>warnWithinPct</code> for an early warning. Discord, Slack and Telegram bot addresses work as they are. A message that fails is tried again for about a day with the same <code>deliveryId</code>. Keep the <code>manageKey</code> from the answer: it is needed to delete the alert.</p>
-<pre>curl -s {BASE}/api/v1/alerts \
+<h2 class="qh">Webhook when an LP position goes out of range</h2>
+<p class="qp">Checked every 5 minutes, one message per change. Use <code>lp_range_change</code> to also hear when it comes back, and <code>warnWithinPct</code> for an early warning. Discord, Slack and Telegram bot addresses work as they are. A message that fails is tried again for about a day with the same <code>deliveryId</code>. Keep the <code>manageKey</code> from the answer: it is needed to delete the alert.</p>
+<div class="copybox"><pre class="code" id="ex5">curl -s {BASE}/api/v1/alerts \
   -H 'content-type: application/json' \
-  -d '{"kind": "lp_out_of_range", "wallet": "0xYourWallet", "webhookUrl": "https://discord.com/api/webhooks/..."}'</pre>
+  -d '{"kind": "lp_out_of_range", "wallet": "0xYourWallet", "webhookUrl": "https://discord.com/api/webhooks/..."}'</pre><button data-copy="ex5">Copy</button></div>
 
-<h2>LP positions and P&amp;L of a wallet</h2>
-<p class="lead">Concentrated liquidity positions across chains, with value, fees and range status.</p>
-<pre>const r = await fetch("{BASE}/api/v1/tools/wallet_positions", {
+<h2 class="qh">LP positions and P&amp;L of a wallet</h2>
+<p class="qp">Concentrated liquidity positions across chains, with value, fees and range status.</p>
+<div class="copybox"><pre class="code" id="ex6">const r = await fetch("{BASE}/api/v1/tools/wallet_positions", {
   method: "POST",
   headers: { "content-type": "application/json" },
   body: JSON.stringify({ address: "0xYourWallet" }),
 });
-console.log(await r.json());</pre>
+console.log(await r.json());</pre><button data-copy="ex6">Copy</button></div>
 
-<h2>Use it from an AI client (MCP)</h2>
-<p class="lead">Claude, Cursor, Cline and other MCP clients connect to the same tools directly.</p>
-<pre>{
+<h2 class="qh">Use it from an AI client (MCP)</h2>
+<p class="qp">Claude, Cursor, Cline and other MCP clients connect to the same tools directly.</p>
+<div class="copybox"><pre class="code" id="ex7">{
   "mcpServers": {
     "btb-finance": { "type": "http", "url": "{BASE}/" }
   }
-}</pre>
-
-<p class="lead" style="margin-top:2.5em">Higher limits and pay per call: <a href="/pricing">pricing</a>. Full list of tools and fields: <a href="/developers">API reference</a>.</p>
-<p class="lead">Questions or ideas: <a href="https://discord.gg/bqFEPA56Tc">Discord</a>, <a href="https://x.com/BTB_Finance">X @BTB_Finance</a>, <a href="https://github.com/btb-finance">GitHub</a> or <a href="mailto:hello@btb.finance">hello@btb.finance</a>.</p>
-</main>
-</body></html>"##;
+}</pre><button data-copy="ex7">Copy</button></div>"##;

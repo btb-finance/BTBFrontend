@@ -1,18 +1,8 @@
-//! The Mine page (`/mine`): BTB's weekly payout today (the pot, when it pays, your XP and share), and the place where
-//! mining will live once it opens. Every number comes from the `btb_rewards` tool.
+//! The Rewards page (`/mine`): what you can collect or do today. First what is yours on Friday and the daily check in,
+//! then your XP, your bears (`/nft`) and invites, and the past behind one button. Every number comes from the
+//! `btb_rewards` tool; the bears' line comes from `build_btb` through `/nft/data`.
 
 use super::*;
-
-const STYLE: &str = r#"<style>
-.mtiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0}
-.mtile{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 16px;min-width:0}.mtile .k{color:var(--mute);font-size:var(--t-foot);text-transform:none;letter-spacing:0}.mtile .v{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-title2);font-weight:600;margin-top:4px;overflow-wrap:anywhere}.mtile .s{color:var(--mute);font-size:var(--t-foot);margin-top:2px;font-family:var(--font);font-variant-numeric:tabular-nums}
-.mtile.hot .v{font-size:var(--t-large)}
-.mtile.wide{grid-column:1/-1}.mtile .btn{margin-top:8px;width:100%;height:44px}
-.mh{display:flex;align-items:baseline;justify-content:space-between;margin:24px 0 8px}.mh h2{margin:0;font-size:var(--t-head)}
-.mrows{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}.mrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 16px;padding:12px 16px;border-bottom:1px solid var(--line);align-items:baseline}.mrow:last-child{border-bottom:0}.mrow .a{font-weight:600}.mrow .v{text-align:right;font-family:var(--font);font-variant-numeric:tabular-nums;font-weight:600}.mrow .b{color:var(--mute);font-size:var(--t-foot)}.mrow .c{text-align:right;color:var(--mute);font-size:var(--t-foot)}
-@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.skel{background:var(--card2);border-radius:10px;animation:pfp 1.2s ease-in-out infinite}
-@media (max-width:640px){.mrows{border-radius:0;border-left:0;border-right:0;margin-left:-6px;margin-right:-6px}.mtile .v{font-size:var(--t-title3)}}
-</style>"#;
 
 /// 1234567.8 -> "1,234,568".
 pub(super) fn big(v: f64) -> String {
@@ -25,6 +15,11 @@ pub(super) fn big(v: f64) -> String {
         out.push(c);
     }
     out
+}
+
+/// A pot of nothing means the chain did not answer: then it is not known, never zero.
+fn btb(v: &Value) -> Option<f64> {
+    Some(num(v)).filter(|x| *x > 0.0)
 }
 
 fn num(v: &Value) -> f64 {
@@ -44,15 +39,20 @@ fn dollars(v: &Value) -> String {
 
 /// `/mine`: the page answers at once; the numbers fill in.
 pub async fn mine() -> Response {
-    let mut pg = Page::new("Mine", "mine", None);
+    let mut pg = Page::new("Rewards", "mine", None);
+    pg.desc = Some("BTB shared every Friday with the people who use the app. Check in daily, earn XP, and collect what your BTB Bears earned.");
     pg.tools.push("btb_rewards");
-    pg.extra_js = Some(super::swap_page::FILL_JS);
+    pg.extra_js = Some(JS);
     let body = format!(
-        r#"{STYLE}{CHECKIN_JS}<h1 class="sr">Mine</h1>{}"#,
-        super::swap_page::pending("/mine/data").replace(r#"<div class="qcard"><div class="skel" style="height:150px;margin:8px 0"></div></div>"#, r#"<div class="mtiles"><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div><div class="mtile skel" style="height:86px"></div></div>"#)
+        r#"<style>{}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div>"#,
+        home_page::CUB
     );
     ok(pg.render(&body), "no-store")
 }
+
+/// Fills the page, then the line about the visitor's bears, which reads Ethereum and may take a moment.
+const JS: &str = r#"(function(){var el=document.getElementById('qf');if(!el)return;var get=function(u){return fetch(u,{credentials:'same-origin',cache:'no-store'})};
+get(el.dataset.u).then(function(r){return r.text()}).then(function(h){el.innerHTML=h;if(!document.getElementById('rwbears')||!/(?:^|; )btb_wallet=0x/.test(document.cookie))return;return get('/nft/data').then(function(r){return r.ok?r.json():null}).then(function(d){var a=document.getElementById('rwbears');if(!a||!d||!d.have)return;a.querySelector('small').textContent=d.have;if(d.collect){a.querySelector('.r').innerHTML='<b></b><small>Ready to collect</small>';a.querySelector('.r b').textContent=d.collect}})}).catch(function(){if(el.querySelector('.skel'))el.innerHTML='<p>Could not read the rewards. Try again.</p>'})})();"#;
 
 static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> =
     std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
@@ -120,74 +120,86 @@ pub async fn mine_data(State(app): State<App>, h: HeaderMap) -> Response {
     }
 }
 
+/// One line of a quiet list: a name with a small line under it, a value with a small line under it.
+fn row(name: &str, under: &str, value: &str, sub: &str) -> String {
+    let small = |t: &str| if t.is_empty() { String::new() } else { format!("<small>{t}</small>") };
+    format!(r#"<div><span><b>{name}</b>{}</span><span class="r"><b>{value}</b>{}</span></div>"#, small(under), small(sub))
+}
+
 fn render(r: &Value, has_wallet: bool) -> String {
-    let tile = |k: &str, v: &str, sub: &str, cls: &str| format!(r#"<div class="mtile {cls}"><div class="k">{}</div><div class="v">{}</div>{}</div>"#, esc(k), esc(v), if sub.is_empty() { String::new() } else { format!(r#"<div class="s">{}</div>"#, esc(sub)) });
-    let mut h = String::from(STYLE);
-    h.push_str(r#"<div class="mtiles">"#);
-    h.push_str(&tile("This week's pot", &format!("{} BTB", big(num(&r["potBtb"]))), &dollars(&r["potUsd"]), "wide hot"));
-    h.push_str(&tile("Pays in", &countdown(num(&r["hoursLeft"])), "Friday 00:00 UTC", ""));
-    h.push_str(&tile("Mining", "Soon", "Not open yet", ""));
-    if let Some(w) = r["wallet"].as_object().filter(|_| has_wallet) {
-        let w = Value::Object(w.clone());
-        h.push_str(&tile("Your XP", &big(num(&w["xpThisWeek"])), &format!("of {}", big(num(&w["allXpThisWeek"]))), ""));
-        h.push_str(&tile("Your share", &format!("{}%", plain_pct(num(&w["sharePct"]))), "", ""));
-        h.push_str(&tile("Estimated", &format!("{} BTB", big(num(&w["estimatedBtb"]))), &dollars(&w["estimatedUsd"]), "wide"));
-        if w.get("checkedInToday").is_some() {
-            let streak = num(&w["streak"]);
-            let (label, sub) = if w["checkedInToday"] == true {
-                ("Checked in today".to_string(), format!("Day {} streak. Come back tomorrow for +{} XP.", big(streak), big((num(&w["nextCheckInXp"]) + 2.0).min(50.0))))
+    let w = Some(&r["wallet"]).filter(|w| has_wallet && w.is_object());
+    let known = |v: &Value| btb(v).map_or("Not known now".to_string(), |x| format!("{} BTB", big(x)));
+    let when = r["hoursLeft"].as_f64().map(|h| format!("in {}", countdown(h))).unwrap_or_default();
+    let worth = |v: &Value| [dollars(v), when.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
+    let go = |first: &mut bool| if std::mem::take(first) { "btn go" } else { "btn" };
+    let mut first = true;
+    let mut h = String::new();
+
+    // What is waiting comes before everything else.
+    if let Some(claim) = w.and_then(|w| btb(&w["toClaimBtb"])) {
+        h.push_str(&format!(r#"<section class="ld owed"><div><div class="k">Yours from past weeks</div><div class="v">{} BTB</div></div><div class="do"><a class="{}" href="https://btb.finance/dashboard" target="_blank" rel="noopener">Claim</a></div></section>"#, big(claim), go(&mut first)));
+    }
+    let (title, amount, under, action) = match w {
+        Some(w) => {
+            let check = if w.get("checkedInToday").is_none() {
+                String::new()
+            } else if w["checkedInToday"] == true {
+                format!(r#"<b>Checked in today</b><p id="ckmsg">Day {}. Tomorrow +{} XP.</p>"#, big(num(&w["streak"])), big((num(&w["nextCheckInXp"]) + 2.0).min(50.0)))
             } else {
-                (format!("+{} XP", big(num(&w["nextCheckInXp"]))), if streak > 0.0 { format!("Day {} streak: keep it going", big(streak)) } else { "Start a streak: more XP every day".to_string() })
+                let streak = num(&w["streak"]);
+                format!(r#"<button class="{}" data-checkin>Check in</button><p id="ckmsg">+{} XP{}</p>"#, go(&mut first), big(num(&w["nextCheckInXp"])), if streak > 0.0 { format!(", day {} in a row", big(streak + 1.0)) } else { ", more every day".into() })
             };
-            let button = if w["checkedInToday"] == true { String::new() } else { r#"<button class="btn" data-checkin>Check in</button>"#.to_string() };
-            h.push_str(&format!(r#"<div class="mtile wide hot"><div class="k">Daily check-in</div><div class="v">{}</div><div class="s" id="ckmsg">{}</div>{button}</div>"#, esc(&label), esc(&sub)));
+            // Without XP the share is a real zero; without a pot it is not known.
+            let mine = if btb(&r["potBtb"]).is_none() { "Not known now".into() } else { format!("{} BTB", big(num(&w["estimatedBtb"]))) };
+            ("Yours this Friday, so far", mine, worth(&w["estimatedUsd"]), check)
         }
-        let claim = num(&w["toClaimBtb"]);
-        if claim > 0.0 {
-            h.push_str(&format!(r#"<div class="mtile wide"><div class="k">To claim</div><div class="v">{} BTB</div><div class="s">From past weeks</div><a class="btn" href="https://btb.finance/dashboard" target="_blank" rel="noopener">Claim</a></div>"#, big(claim)));
-        }
-    } else if !has_wallet {
-        h.push_str(&format!(r#"<div class="mtile wide"><div class="k">Your share</div>{}</div>"#, super::swap_page::connect_button("Connect wallet")));
+        None if has_wallet => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), "<p>Could not read your XP. Try again.</p>".into()),
+        None => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), super::swap_page::connect_button("Connect wallet")),
+    };
+    h.push_str(&format!(r#"<section class="ld"><div><div class="k">{title}</div><div class="n">{amount}</div><p>{under}</p></div>{}</section>"#, if action.is_empty() { String::new() } else { format!(r#"<div class="do">{action}</div>"#) }));
+
+    h.push_str(r#"<div class="ql">"#);
+    if let Some(w) = w {
+        h.push_str(&row("Your XP this week", "100 for each swap or bridge", &big(num(&w["xpThisWeek"])), &format!("{}% of all XP", plain_pct(num(&w["sharePct"])))));
+        h.push_str(&row("Shared this Friday", "", &known(&r["potBtb"]), &dollars(&r["potUsd"])));
+    } else {
+        h.push_str(&row("Swap or bridge", "Up to 20 a day", "100 XP", ""));
+        h.push_str(&row("Check in daily", "With $1 in a pool. More each day", "Up to 50 XP", ""));
+    }
+    h.push_str(r#"<a href="/nft" id="rwbears"><b class="cub" style="--n:1;--w:40px" aria-hidden="true"></b><span><b>Bears</b><small>Mint one, stake it, earn BTB</small></span><span class="r"></span></a>"#);
+    if let Some(link) = w.and_then(|w| w["inviteLink"].as_str()) {
+        let xp = num(&r["wallet"]["referralXp"]);
+        h.push_str(&format!(r#"<div><span><b>Invite friends</b><small>Earn 10% of their XP{}</small><small class="mono" id="rwlink">{}</small></span><span class="r"><button type="button" class="btn" data-copy="rwlink">Copy link</button></span></div>"#, if xp > 0.0 { format!(", {} so far", big(xp)) } else { String::new() }, esc(link)));
     }
     h.push_str("</div>");
-    if has_wallet {
-        let recent = r["wallet"]["recentXp"].as_array().cloned().unwrap_or_default();
-        if !recent.is_empty() {
-            h.push_str(r#"<div class="mh"><h2>Your XP</h2></div><div class="mrows">"#);
-            for x in &recent {
-                let day = s(x, "at").get(..10).unwrap_or("");
-                h.push_str(&format!(r#"<div class="mrow"><div class="a">{}</div><div class="v">+{}</div><div class="b">{}</div><div class="c"></div></div>"#, esc(s(x, "reason")), big(num(&x["xp"])), esc(day)));
-            }
-            h.push_str("</div>");
-        }
-        let paid = r["wallet"]["payouts"].as_array().cloned().unwrap_or_default();
-        if !paid.is_empty() {
-            h.push_str(r#"<div class="mh"><h2>Sent to you</h2></div><div class="mrows">"#);
-            for p in &paid {
-                let state = match p["tx"].as_str() {
-                    Some(tx) => format!(r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#, esc(tx), esc(s(p, "state"))),
-                    None => esc(s(p, "state")),
-                };
-                h.push_str(&format!(r#"<div class="mrow"><div class="a">Week ended {}</div><div class="v">{} BTB</div><div class="b">{state}</div><div class="c"></div></div>"#, esc(s(p, "weekEnded")), big(num(&p["btb"]))));
-            }
-            h.push_str("</div>");
-        }
-        if let Some(link) = r["wallet"]["inviteLink"].as_str() {
-            h.push_str(&format!(r#"<div class="mh"><h2>Invite friends</h2></div><div class="mrows"><div class="mrow"><div class="a" style="overflow-wrap:anywhere">{}</div><div class="v">10%</div><div class="b">You earn 10% of the XP every friend earns.</div><div class="c">{} XP so far</div></div></div>"#, esc(link), big(num(&r["wallet"]["referralXp"]))));
-        }
+
+    // The past, behind one button.
+    let mut past = String::new();
+    let mut list = |title: &str, rows: String| if !rows.is_empty() { past.push_str(&format!(r#"<h2>{title}</h2><div class="ql">{rows}</div>"#)) };
+    let rows = |v: &Value, f: &dyn Fn(&Value) -> String| v.as_array().into_iter().flatten().map(f).collect::<String>();
+    if let Some(w) = w {
+        list("Sent to you", rows(&w["payouts"], &|p| {
+            let state = match p["tx"].as_str() {
+                Some(tx) => format!(r#"<a href="{}" target="_blank" rel="noopener">{}</a>"#, esc(tx), esc(s(p, "state"))),
+                None => esc(s(p, "state")),
+            };
+            row(&nice_day(s(p, "weekEnded")), &state, &known(&p["btb"]), "")
+        }));
+        list("Your XP", rows(&w["recentXp"], &|x| row(&esc(s(x, "reason")), &nice_day(s(x, "at")), &format!("+{}", big(num(&x["xp"]))), "")));
     }
-    let weeks = r["pastWeeks"].as_array().cloned().unwrap_or_default();
-    if !weeks.is_empty() {
-        h.push_str(r#"<div class="mh"><h2>Past weeks</h2></div><div class="mrows">"#);
-        for w in &weeks {
-            h.push_str(&format!(
-                r#"<div class="mrow"><div class="a">{}</div><div class="v">{} BTB</div><div class="b">{} wallets</div><div class="c">{} XP</div></div>"#,
-                esc(s(w, "weekEnded")), big(num(&w["potBtb"])), big(num(&w["wallets"])), big(num(&w["totalXp"]))
-            ));
-        }
-        h.push_str("</div>");
+    list("Past weeks", rows(&r["pastWeeks"], &|w| {
+        let n = |k: &str, what: &str| w[k].as_f64().map(|x| format!("{} {what}", big(x))).unwrap_or_default();
+        row(&nice_day(s(w, "weekEnded")), &n("wallets", "wallets"), &known(&w["potBtb"]), &n("totalXp", "XP"))
+    }));
+    if !past.is_empty() {
+        h.push_str(&format!(r#"<details class="more"><summary>Show more</summary>{past}</details>"#));
     }
     h
+}
+
+/// "2026-12-25" or a full time -> "25 Dec"; anything else as it is.
+fn nice_day(iso: &str) -> String {
+    iso.get(..10).and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()).map(|d| d.format("%-d %b").to_string()).unwrap_or_else(|| esc(iso))
 }
 
 /// 0.27 -> "0.27", 12 -> "12".
@@ -208,19 +220,39 @@ mod tests {
         assert_eq!(countdown(0.2), "12m");
         assert_eq!(plain_pct(0.27), "0.27");
         assert_eq!(plain_pct(12.0), "12");
-        let r = json!({ "potBtb": "250000.5", "potUsd": 123.45, "hoursLeft": 30.0, "pastWeeks": [{ "weekEnded": "2026-11-28", "potBtb": "100000", "wallets": 24, "totalXp": 5000 }],
+        let r = json!({ "potBtb": "250000.5", "potUsd": 123.45, "hoursLeft": 30.0, "pastWeeks": [{ "weekEnded": "2026-11-25", "potBtb": "100000", "wallets": 24, "totalXp": 5000 }],
             "wallet": { "xpThisWeek": 800, "allXpThisWeek": 5000, "sharePct": 16, "estimatedBtb": 40000, "estimatedUsd": 19.2, "toClaimBtb": null, "claimable": [] } });
         let with = render(&r, true);
-        for want in ["Mining", "Soon", "1d 6h", "250,001 BTB", "$123.45", "Your XP", "16%", "40,000 BTB", "Past weeks", "2026-11-28", "24 wallets"] {
-            assert!(with.contains(want), "missing {want}");
+        for want in ["in 1d 6h", "250,001 BTB", "$123.45", "Your XP this week", "16% of all XP", "40,000 BTB", "$19.20", "Past weeks", "25 Nov", "24 wallets", "5,000 XP", r#"href="/nft""#] {
+            assert!(with.contains(want), "missing {want}: {with}");
         }
-        assert!(!with.contains("To claim"));
+        // Without the check in facts there is no button; with them there is, once, until the day is done.
+        assert!(!with.contains("Claim") && !with.contains("data-checkin"));
+        let mut day = r.clone();
+        day["wallet"]["checkedInToday"] = json!(false);
+        day["wallet"]["streak"] = json!(3);
+        day["wallet"]["nextCheckInXp"] = json!(16);
+        let open = render(&day, true);
+        assert!(open.contains(r#"class="btn go" data-checkin"#) && open.contains(r#"id="ckmsg">+16 XP, day 4 in a row"#), "{open}");
+        day["wallet"]["checkedInToday"] = json!(true);
+        let done = render(&day, true);
+        assert!(done.contains("Checked in today") && done.contains("Day 3. Tomorrow +18 XP.") && !done.contains("data-checkin"));
         let mut owed = r.clone();
         owed["wallet"]["claimable"] = json!([{ "amountRaw": "664941101206355450569159", "epochId": 1 }]);
         owed["wallet"]["toClaimBtb"] = json!("664941.101206355450569159");
         let owed = render(&owed, true);
-        assert!(owed.contains("664,941 BTB") && !owed.contains("amountRaw"), "{owed}");
+        assert!(owed.contains("664,941 BTB") && owed.contains(">Claim<") && !owed.contains("amountRaw"), "{owed}");
+        assert_eq!(owed.matches("btn go").count(), 1);
         let without = render(&r, false);
         assert!(without.contains("Connect wallet") && !without.contains("Your XP"));
+        // Nothing read is said, not shown as zero.
+        let dark = render(&json!({ "potBtb": "0", "wallet": null }), true);
+        assert!(dark.contains("Not known now") && dark.contains("Could not read your XP") && !dark.contains("0 BTB"), "{dark}");
+        if let Ok(to) = std::env::var("BTB_PREVIEW") {
+            day["wallet"]["checkedInToday"] = json!(false);
+            day["wallet"]["inviteLink"] = json!("https://mcp.btb.finance/mine?ref=ab12cd34");
+            day["wallet"]["recentXp"] = json!([{ "reason": "Daily check in", "at": "2026-12-24T09:00:00Z", "xp": 14 }]);
+            std::fs::write(to, render(&day, true)).unwrap();
+        }
     }
 }

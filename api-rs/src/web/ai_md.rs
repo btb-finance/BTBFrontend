@@ -90,7 +90,7 @@ fn is_page_path(path: &str) -> bool {
 
 /// Pages of live data or tools with a summary written for agents in render_markdown. All others are given as they are.
 fn has_own_summary(path: &str) -> bool {
-    matches!(path, "/" | "/report" | "/pools" | "/rwa" | "/dexes" | "/smart-lps" | "/simulate" | "/earn" | "/allocate" | "/swap" | "/swap/bridge" | "/developers" | "/api/docs" | "/data" | "/portfolio" | "/ask" | "/account" | "/try")
+    matches!(path, "/" | "/report" | "/pools" | "/dexes" | "/smart-lps" | "/earn" | "/allocate" | "/swap" | "/swap/bridge" | "/developers" | "/developers/reference" | "/data" | "/portfolio" | "/ask" | "/account" | "/try")
 }
 
 fn has_md_query(query: Option<&str>) -> bool {
@@ -159,7 +159,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
          - **Live coverage:** {pools} wash-filtered liquidity pools across {chains} chains, {protocols} protocols, {markets} lending/vault/staking markets, {rwa_n} RWA tokens, and {ntools} live REST + MCP tools.\n\
          - **Pricing:** $0/month. Free anonymous tier (20 req/min). Free API key at `{base}/account` (120 req/min, no monthly call cap, no credit card, commercial use allowed). Optional x402 USDC overflow.\n\
          - **MCP Server URL (Streamable HTTP):** `{base}/` (specs `2025-11-25` & `2026-07-28`, `server/discover`, `structuredContent`, tools, 5 prompts, 5 live resources).\n\
-         - **OpenAPI / Swagger UI:** `{base}/developers` (`{base}/openapi.json`)\n\
+         - **OpenAPI / Swagger UI:** `{base}/developers/reference` (`{base}/openapi.json`)\n\
          - **Full LLM index:** `{base}/llms-full.txt`\n\n"
     );
 
@@ -197,7 +197,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
                  ### Top Live USDC Lending & Vault Yields ($1M+ TVL)\n{usdc_md}\n"
             )
         }
-        "/pools" | "/rwa" | "/dexes" | "/smart-lps" | "/simulate" => {
+        "/pools" | "/dexes" | "/smart-lps" => {
             let top = top_pools_md(app, base, 10).await;
             format!(
                 "## Wash-Filtered Liquidity Pools & LP Range Simulator\n\
@@ -228,9 +228,9 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              - **Liquidity-ranked popular tokens:** `GET {base}/api/v1/tokens/popular?chain=base`\n\
              - **Compressed 1 to 5 KB token & chain logos:** `GET {base}/logo/token/{{chain}}/{{address}}`, `GET {base}/logo/chain/{{chain}}`\n"
         ),
-        "/developers" | "/api/docs" | "/docs" | "/data" | "/pricing" => format!(
+        "/developers" | "/developers/reference" | "/docs" | "/data" | "/pricing" => format!(
             "## BTB Finance Developer API & MCP Reference\n\
-             - **Interactive Swagger UI:** `{base}/developers`\n\
+             - **Interactive Swagger UI:** `{base}/developers/reference`\n\
              - **OpenAPI 3.0.3 Spec:** `{base}/openapi.json`\n\
              - **All tools (universal REST):** `GET {base}/api/v1/tools` and `GET/POST {base}/api/v1/tools/{{tool_name}}`\n\
              - **MCP Server:** `POST {base}/` (Streamable HTTP, stateless, `server/discover`, `structuredContent`)\n\
@@ -266,7 +266,7 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              - Compare live yields: `{base}/earn` (`GET {base}/api/v1/yield`)\n\
              - Multi-chain swap & LI.FI bridge: `{base}/swap`, `{base}/swap/bridge`\n\
              - Wallet portfolio & LP P&L: `{base}/portfolio` (`GET {base}/api/v1/wallets/{{address}}/portfolio`)\n\
-             - Interactive API docs (66 endpoints): `{base}/developers` (`{base}/openapi.json`)\n\
+             - Interactive API reference: `{base}/developers/reference` (`{base}/openapi.json`)\n\
              - Compare vs DeBank, CoinGecko & Metrix: `{base}/alternatives`, `{base}/vs`\n"
         ),
     };

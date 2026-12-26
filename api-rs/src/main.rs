@@ -45,6 +45,7 @@ mod portfolio;
 mod btb;
 mod arcvaults;
 mod bundle;
+mod plan;
 mod onecall;
 mod held;
 mod toktest;
@@ -68,6 +69,8 @@ mod launchpads;
 mod pumpmeta;
 mod lend;
 mod loans;
+mod loops;
+mod loop_preview;
 mod crashtest;
 mod jup;
 mod lite;
@@ -75,6 +78,8 @@ mod merkl;
 mod missed;
 mod liquidity;
 mod pendle;
+mod pendle_build;
+mod pt_loop;
 mod persist;
 mod pools;
 mod preview;
@@ -86,6 +91,7 @@ mod rates;
 mod registry;
 mod registry_tools;
 mod snapshot;
+mod split;
 mod store;
 mod rwa;
 mod funding;
@@ -204,6 +210,7 @@ fn ttl_public_read(tool: &str) -> bool {
             | "gas_prices"
             | "resolve_name"
             | "market_sentiment"
+            | "market_now"
     )
 }
 
@@ -1151,6 +1158,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/protocols/tvl", "protocol_tvl", &[]);
     let r = route_tool!(r, "/api/v1/stablecoins", "stablecoin_flows", &[]);
     let r = route_tool!(r, "/api/v1/hacks", "defi_hacks", &[]);
+    let r = route_tool!(r, "/api/v1/market-now", "market_now", &[]);
     let r = route_tool!(r, "/api/v1/gas", "gas_prices", &[]);
     let r = route_tool!(r, "/api/v1/resolve/{name}", "resolve_name", &[]);
     let r = route_tool!(r, "/api/v1/sentiment", "market_sentiment", &[]);
@@ -1230,6 +1238,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/withdraw", "build_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/borrow", "build_borrow", &[]);
     let r = route_tool!(r, "/api/v1/build/repay", "build_repay", &[]);
+    let r = route_tool!(r, "/api/v1/build/pendle", "build_pendle", &[]);
+    let r = route_tool!(r, "/api/v1/build/morpho-loan", "build_morpho_loan", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-deposit", "build_vault_deposit", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-withdraw", "build_vault_withdraw", &[]);
     let r = route_tool!(r, "/api/v1/build/bridge", "build_bridge", &[]);

@@ -61,7 +61,10 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::contracts::definitions(&read, &write));
     more.extend(crate::merkl::definitions(&read, &write));
     more.extend(crate::lend::definitions(&read, &write));
+    more.push(crate::loop_preview::definition(&read));
     more.push(crate::pendle::definition(&read));
+    more.push(crate::pendle_build::definition(&write));
+    more.push(crate::pt_loop::definition(&write));
     more.push(crate::aero::definition(&read));
     more.push(crate::aero::build_definition());
     more.push(crate::aerostaked::definition(&read));
@@ -317,6 +320,8 @@ fn build_definitions() -> Vec<Value> {
                 "sortBy": { "type": "string", "enum": ["apy", "totalApy", "tvl"], "description": "Sort order: \"apy\" (default, base APY), \"totalApy\" (base + rewards), or \"tvl\" (largest TVL first)." },
                 "minTvlUsd": { "type": "number", "minimum": 0, "description": "Skip smaller markets. Default 1000000." },
                 "stableOnly": { "type": "boolean", "description": "Only markets whose rate has been steady (1 day vs 7 days, or now vs 30 days)." },
+                "onBtb": { "type": "boolean", "description": "Only markets a build tool here makes the deposit for (each market says so in depositOnBtb)." },
+                "minApyPct": { "type": "number", "description": "Leave out markets that pay less than this a year, rewards included." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." },
                 "offset": { "type": "integer", "minimum": 0, "description": "Skip this many, to read the next page (matches is the total)." }
             }, "required": ["token"] },
@@ -622,10 +627,11 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "market_sentiment" => on_heap(|| crate::intel::market_sentiment(ctx.http)).await,
         "bridge_status" => on_heap(|| crate::lite::bridge_status(args, ctx.http)).await,
         "lending_rates" => on_heap(|| crate::rates::lending(args, ctx.rates, ctx.http)).await,
-        "rwa_tokens" => crate::rwa::rwa_tokens(args),
+        "rwa_tokens" => crate::rwa::rwa_tokens(args, &crate::rwa::pool_money(ctx.snap)),
         "funding_rates" => crate::funding::funding_rates(args),
         "funding_arb" => crate::funding::funding_arb(args),
         "funding_basis_scan" => on_heap(|| crate::scanners::funding_basis_scan(args, ctx)).await,
+        "market_now" => on_heap(|| crate::scanners::market_now(ctx)).await,
         "price_gap_scan" => on_heap(|| crate::scanners::price_gap_scan(args, ctx)).await,
         "depeg_watch" => on_heap(|| crate::scanners::depeg_watch(args, ctx)).await,
         "liquidations_upcoming" => on_heap(|| crate::scanners::liquidations_upcoming(args, ctx)).await,
@@ -660,6 +666,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "btb_rewards" => Ok(crate::btb::rewards(ctx.http, ctx.convex, opt_str(args, "wallet")?.as_deref()).await),
         "loan_health" => on_heap(|| crate::lend::loan_health(args, ctx)).await,
         "crash_test" => on_heap(|| crate::crashtest::crash_test(args, ctx)).await,
+        "loop_preview" => on_heap(|| crate::loop_preview::loop_preview(args, ctx)).await,
         "build_borrow" => on_heap(|| crate::lend::build_borrow(args, ctx)).await,
         "build_repay" => on_heap(|| crate::lend::build_repay(args, ctx)).await,
         "build_merkl_claim" => on_heap(|| crate::merkl::build_claim(args, ctx.http)).await,
@@ -843,6 +850,8 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             Ok(crate::launchpads::build_launch_claim(ctx.http, &w).await)
         }
         "build_swap" => on_heap(|| crate::builders::build_swap(args, ctx)).await,
+        "build_pendle" => on_heap(|| crate::pendle_build::build(args, ctx)).await,
+        "build_morpho_loan" => on_heap(|| crate::pt_loop::build(args, ctx)).await,
         "build_send" => on_heap(|| crate::send::build(args, ctx)).await,
         "build_bundle" => on_heap(|| crate::bundle::build(args, ctx)).await,
         "build_sell_many" => on_heap(|| crate::sellmany::build(args, ctx)).await,

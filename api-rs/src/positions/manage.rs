@@ -225,6 +225,14 @@ async fn stake_target(http: &reqwest::Client, chain: i64, kind: Venue, pool: &st
     }
 }
 
+/// Whether a new position in this pool can be staked now. The old Aerodrome gauges pay nothing any more.
+pub(crate) async fn can_stake(http: &reqwest::Client, chain: i64, protocol: &str, pool: &str) -> bool {
+    match venue(protocol) {
+        Some((kind, _)) if protocol != "aerodrome-cl" => stake_target(http, chain, kind, pool).await.is_some(),
+        _ => false,
+    }
+}
+
 /// Gauges cut rewards taken out too soon after staking: how much, and for how long still.
 #[allow(clippy::too_many_arguments)]
 async fn penalty(http: &reqwest::Client, chain: i64, kind: Venue, gauge: &str, factory: &str, pool: &str, block: &Option<Vec<u8>>, stamp: &Option<Vec<u8>>) -> Option<(f64, i64)> {

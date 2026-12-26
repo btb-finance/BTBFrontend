@@ -5,6 +5,7 @@
 //! 3. `depeg_watch`: stablecoin, LST, and LRT peg deviations with yield context (`prices.rs`, `store.rs`).
 //! 4. `liquidations_upcoming`: Aave/lending loan health & high-utilization markets (`lend.rs`, `store.rs`).
 //! 5. `new_listings`: newly launched tokens and fresh high-activity pools (`launchpads.rs`, `pumpmeta.rs`, pool snapshot).
+//! 6. `market_now`: the few things of all of the above that a person should know right now, as sentences.
 //!
 //! Every scanner row includes `gasUsd`, `priceImpactPct`, `bridgeTimeSec`, and `tokenRisk`.
 
@@ -30,6 +31,10 @@ fn chain_name(cid: i64) -> &'static str {
         137 => "Polygon",
         146 => "Sonic",
         999 => "HyperEVM",
+        143 => "Monad",
+        4663 => "Robinhood Chain",
+        5000 => "Mantle",
+        5042 => "Arc",
         8453 => "Base",
         42161 => "Arbitrum",
         43114 => "Avalanche",
@@ -38,6 +43,13 @@ fn chain_name(cid: i64) -> &'static str {
         534352 => "Scroll",
         _ => "EVM",
     }
+}
+
+/// A price with at least four digits that say something: 0.00001234 stays itself, where `r4` made it zero.
+fn px(x: f64) -> f64 {
+    if x >= 1.0 || x <= 0.0 { return r4(x); }
+    let k = 10f64.powi(3 - x.log10().floor() as i32);
+    (x * k).round() / k
 }
 
 /// Fetch live swap gas cost per chain id using `intel::gas_prices`, with safe fallback.
@@ -197,8 +209,8 @@ pub async fn price_gap_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Val
             "kind": if same_chain { "dex_to_dex" } else { "chain_to_chain" },
             "symbol": sym,
             "gapPct": r4(gap_pct),
-            "buy": { "chain": chain_name(low.0), "chainId": low.0, "address": low.1, "priceUsd": r4(low.2.usd), "pool": low.2.pool, "poolTvlUsd": r2(low.2.pool_tvl) },
-            "sell": { "chain": chain_name(high.0), "chainId": high.0, "address": high.1, "priceUsd": r4(high.2.usd), "pool": high.2.pool, "poolTvlUsd": r2(high.2.pool_tvl) },
+            "buy": { "chain": chain_name(low.0), "chainId": low.0, "address": low.1, "priceUsd": px(low.2.usd), "pool": low.2.pool, "poolTvlUsd": r2(low.2.pool_tvl) },
+            "sell": { "chain": chain_name(high.0), "chainId": high.0, "address": high.1, "priceUsd": px(high.2.usd), "pool": high.2.pool, "poolTvlUsd": r2(high.2.pool_tvl) },
             "tradeSizeUsd": trade_usd,
             "estGrossProfitUsd": r2(gross_profit),
             "estNetProfitUsd": r2(net_profit),
@@ -522,8 +534,143 @@ pub async fn new_listings(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     }))
 }
 
+/// "BNB Chain" as the site's pages want it in an address: "bnb".
+pub fn site_chain(name: &str) -> String {
+    match name.to_lowercase().as_str() {
+        "bnb chain" | "bsc" | "binance" => "bnb".into(),
+        "robinhood chain" => "robinhood".into(),
+        x => x.replace(' ', "-"),
+    }
+}
+
+/// The limits above which something is worth telling a person who did not ask about it.
+const PEG_STABLE_PCT: f64 = 1.0;
+const PEG_STAKED_PCT: f64 = 2.0;
+const PEG_MIN_POOL_USD: f64 = 250_000.0;
+const GAP_PCT: f64 = 5.0;
+const GAP_MIN_POOL_USD: f64 = 1_000_000.0;
+const HACK_USD: f64 = 1_000_000.0;
+const HACK_DAYS: i64 = 7;
+const GAS_SWAP_USD: f64 = 5.0;
+const SUPPLY_PCT: f64 = 5.0;
+const SUPPLY_MIN_USD: f64 = 1e9;
+const LEND_MIN_USD: f64 = 1_000_000.0;
+
+/// "$12.4M": a rounded amount for a sentence.
+fn money(x: f64) -> String {
+    if x >= 1e9 { format!("${:.1}B", x / 1e9) } else if x >= 1e6 { format!("${:.1}M", x / 1e6) } else if x >= 1e3 { format!("${:.0}K", x / 1e3) } else { format!("${x:.2}") }
+}
+
+/// What the scanners found, as plain sentences: worst first. `None` for a feed that could not be read.
+struct Feeds { pegs: Option<Value>, gaps: Option<Value>, lending: Option<Value>, hacks: Option<Value>, gas: Option<Value>, supply: Option<Value> }
+
+fn pick_alerts(f: &Feeds, now: i64) -> Value {
+    let list = |v: &Option<Value>, k: &str| -> Vec<Value> { v.as_ref().and_then(|v| v[k].as_array().cloned()).unwrap_or_default() };
+    let n = |v: &Value| v.as_f64().unwrap_or(0.0);
+    let t = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let mut out: Vec<Value> = Vec::new();
+    let mut add = |kind: &str, level: &str, title: String, detail: String, value: f64, link: String| {
+        out.push(json!({ "kind": kind, "level": level, "title": title, "detail": detail, "value": value, "link": link }));
+    };
+
+    for a in list(&f.pegs, "alerts") {
+        let (dev, stable) = (n(&a["deviationPct"]), a["category"] == "stablecoin");
+        if dev.abs() < if stable { PEG_STABLE_PCT } else { PEG_STAKED_PCT } || n(&a["tokenRisk"]["poolTvlUsd"]) < PEG_MIN_POOL_USD {
+            continue;
+        }
+        let side = if dev < 0.0 { "below" } else { "above" };
+        let level = if dev < 0.0 && dev.abs() >= 2.0 { "bad" } else { "careful" };
+        add("peg", level, format!("{} trades {:.1}% {side} {}", t(&a["symbol"]), dev.abs(), if stable { "$1" } else { "its value" }), format!("On {}, in its biggest pool.", t(&a["chain"])), dev, format!("/scan?chain={}&token={}", site_chain(&t(&a["chain"])), t(&a["address"])));
+    }
+    let mut recent: Vec<Value> = list(&f.hacks, "hacks").into_iter().filter(|h| n(&h["amountUsd"]) >= HACK_USD && now - h["timestamp"].as_i64().unwrap_or(0) <= HACK_DAYS * 86_400).collect();
+    recent.sort_by(|a, b| n(&b["amountUsd"]).total_cmp(&n(&a["amountUsd"])));
+    if let Some(h) = recent.first() {
+        let day = chrono::DateTime::from_timestamp(h["timestamp"].as_i64().unwrap_or(0), 0).map(|d| d.format("%-d %B").to_string()).unwrap_or_default();
+        add("hack", "bad", format!("{} lost {} in a hack", t(&h["protocol"]), money(n(&h["amountUsd"]))), format!("On {day}. Check if you have money there."), n(&h["amountUsd"]), "/market/hacks".into());
+    }
+    // One line for the others, so a bad week does not hide the rest of the news.
+    if recent.len() > 1 {
+        let sum: f64 = recent[1..].iter().map(|h| n(&h["amountUsd"])).sum();
+        let names: Vec<String> = recent[1..].iter().take(3).map(|h| t(&h["protocol"])).collect();
+        add("hack", "careful", format!("{} more {} this week took {}", recent.len() - 1, if recent.len() == 2 { "hack" } else { "hacks" }, money(sum)), format!("{}{}.", names.join(", "), if recent.len() > 4 { " and others" } else { "" }), sum, "/market/hacks".into());
+    }
+    if let Some(swap) = list(&f.gas, "chains").iter().find(|c| c["chainId"] == 1).and_then(|c| c["estCostUsd"]["swap"].as_f64()).filter(|s| *s >= GAS_SWAP_USD) {
+        add("gas", "careful", format!("A swap on Ethereum costs {}", money(swap)), "Wait, or use a cheaper chain.".into(), swap, "/market".into());
+    }
+    for s in list(&f.supply, "stablecoins") {
+        let change = n(&s["change7dPct"]);
+        if n(&s["mcapUsd"]) < SUPPLY_MIN_USD || change > -SUPPLY_PCT {
+            continue;
+        }
+        add("supply", "careful", format!("{} shrank {:.1}% in a week", t(&s["symbol"]), change.abs()), "People are taking money out of it.".into(), change, "/market/stablecoins".into());
+    }
+    for l in list(&f.lending, "opportunities") {
+        if l["kind"] != "lending_market_stress" || l["stressLevel"] != "high" || n(&l["tvlUsd"]) < LEND_MIN_USD {
+            continue;
+        }
+        add("lending", "careful", format!("{} on {} pays lenders {:.1}% a year", t(&l["asset"]), t(&l["protocol"]), n(&l["supplyApyPct"])), format!("On {}. Taking money out may be slow.", t(&l["chain"])), n(&l["supplyApyPct"]), format!("/earn?token={}", t(&l["asset"])));
+    }
+    // Only the biggest gap: there are always some, and the list has the rest.
+    if let Some(g) = list(&f.gaps, "opportunities").iter().find(|g| n(&g["gapPct"]) >= GAP_PCT && g["kind"] == "chain_to_chain" && [&g["buy"], &g["sell"]].iter().all(|x| n(&x["poolTvlUsd"]) >= GAP_MIN_POOL_USD)) {
+        add("gap", "info", format!("{} costs {:.1}% more on {} than on {}", t(&g["symbol"]), n(&g["gapPct"]), t(&g["sell"]["chain"]), t(&g["buy"]["chain"])), "Often the bridge is slow or closed.".into(), n(&g["gapPct"]), "/market/price-gaps".into());
+    }
+    let rank = |v: &Value| match v["level"].as_str() { Some("bad") => 0, Some("careful") => 1, _ => 2 };
+    out.sort_by_key(rank);
+
+    let read = |v: &Option<Value>, k: &str| v.as_ref().is_some_and(|v| v[k].as_array().is_some_and(|a| !a.is_empty()));
+    let feeds = [
+        ("lost pegs", f.pegs.as_ref().is_some_and(|v| n(&v["reporting"]) > 0.0)),
+        ("hacks", read(&f.hacks, "hacks")),
+        ("gas", read(&f.gas, "chains")),
+        ("stablecoin supply", read(&f.supply, "stablecoins")),
+        ("lending", read(&f.lending, "opportunities")),
+        // The gap scanner has no row on a calm day too; it reads the same prices as the pegs.
+        ("price gaps", f.gaps.is_some() && f.pegs.as_ref().is_some_and(|v| n(&v["reporting"]) > 0.0)),
+    ];
+    json!({
+        "count": out.len(),
+        "alerts": out,
+        "checked": feeds.iter().filter(|x| x.1).map(|x| x.0).collect::<Vec<_>>(),
+        "notChecked": feeds.iter().filter(|x| !x.1).map(|x| x.0).collect::<Vec<_>>(),
+    })
+}
+
+/// 6. `market_now`: is there something a person should know right now? The other scanners, hacks, gas and stablecoin
+/// supply, held against fixed limits and told in plain sentences.
+pub async fn market_now(ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    let none = Map::new();
+    let hacks: Map<String, Value> = [("limit".to_string(), json!(30))].into_iter().collect();
+    let gaps: Map<String, Value> = [("minPoolTvlUsd".to_string(), json!(GAP_MIN_POOL_USD)), ("minGapPct".to_string(), json!(GAP_PCT))].into_iter().collect();
+    let (pegs, gaps, lending, hacks, gas, supply, mood) = futures::join!(
+        depeg_watch(&none, ctx),
+        price_gap_scan(&gaps, ctx),
+        liquidations_upcoming(&none, ctx),
+        crate::intel::defi_hacks(&hacks, ctx.http),
+        crate::intel::gas_prices(&none, ctx.http),
+        crate::intel::stablecoin_flows(&none, ctx.http),
+        crate::intel::market_sentiment(ctx.http),
+    );
+    let now = chrono::Utc::now();
+    let mut v = pick_alerts(&Feeds { pegs: pegs.ok(), gaps: gaps.ok(), lending: lending.ok(), hacks: hacks.ok(), gas: gas.ok(), supply: supply.ok() }, now.timestamp());
+    v["updatedAt"] = json!(now.to_rfc3339());
+    v["mood"] = mood.ok().map(|m| m["fearAndGreed"].clone()).unwrap_or(Value::Null);
+    v["limits"] = json!({
+        "stablecoinOffPegPct": PEG_STABLE_PCT, "stakedTokenOffValuePct": PEG_STAKED_PCT, "hackUsd": HACK_USD, "hackDays": HACK_DAYS,
+        "ethereumSwapUsd": GAS_SWAP_USD, "stablecoinSupplyDrop7dPct": SUPPLY_PCT, "priceGapPct": GAP_PCT, "priceGapMinPoolUsd": GAP_MIN_POOL_USD,
+    });
+    v["note"] = json!("Only what passes the limits is an alert. A feed in notChecked could not be read, so no alert from it does not mean all is well there. link is a path on the BTB site.");
+    Ok(v)
+}
+
 pub fn definitions(read: &Value) -> Vec<Value> {
     vec![
+        json!({
+            "name": "market_now",
+            "title": "What needs attention in the market right now",
+            "description": "One short answer to \"is there something I should know?\": lost pegs, hacks of the last week, high gas on Ethereum, stablecoins people are leaving, lending markets under stress and the biggest price gap between chains, each as a plain sentence with its number and a link, worst first. Also says what was checked and what could not be read, and the Fear and Greed mood. Read only.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read
+        }),
         json!({
             "name": "funding_basis_scan",
             "title": "Scan funding rate and basis arbitrage opportunities",
@@ -595,6 +742,11 @@ mod depeg_arg_tests {
     use super::*;
 
     #[test]
+    fn small_prices_never_become_zero() {
+        assert_eq!((px(0.000012345), px(0.0211234), px(1600.12345)), (0.00001235, 0.02112, 1600.1235));
+    }
+
+    #[test]
     fn number_args_accept_text_from_query_strings() {
         let a: Map<String, Value> = serde_json::from_value(json!({ "minDeviationPct": "0.5", "tradeSizeUsd": 2500, "bad": "x" })).unwrap();
         assert_eq!(num_arg(&a, "minDeviationPct"), Some(0.5));
@@ -614,5 +766,43 @@ mod lst_rate_live {
         println!("{r:?}");
         assert_eq!(r.len(), 4);
         assert!(r["WSTETH"] > 1.2 && r["WSTETH"] < 1.4);
+    }
+}
+
+#[cfg(test)]
+mod market_now_tests {
+    use super::*;
+
+    fn feeds() -> Feeds {
+        Feeds {
+            pegs: Some(json!({ "reporting": 17, "alerts": [
+                { "category": "stablecoin", "symbol": "FRAX", "chain": "Ethereum", "address": "0x1", "deviationPct": -3.12, "tokenRisk": { "poolTvlUsd": 1.5e6 } },
+                { "category": "stablecoin", "symbol": "THIN", "chain": "Base", "address": "0x2", "deviationPct": -9.0, "tokenRisk": { "poolTvlUsd": 2e4 } },
+                { "category": "lst", "symbol": "STETH", "chain": "Ethereum", "address": "0x3", "deviationPct": -0.6, "tokenRisk": { "poolTvlUsd": 5e6 } }
+            ] })),
+            gaps: Some(json!({ "opportunities": [] })),
+            lending: Some(json!({ "opportunities": [{ "kind": "lending_market_stress", "stressLevel": "normal", "tvlUsd": 9e9 }] })),
+            hacks: Some(json!({ "hacks": [{ "protocol": "Old", "amountUsd": 9e8, "timestamp": 0 }, { "protocol": "Fresh", "amountUsd": 12.4e6, "timestamp": 1_000_000 - 86_400 }] })),
+            gas: Some(json!({ "chains": [{ "chainId": 1, "estCostUsd": { "swap": 8.4 } }] })),
+            supply: Some(json!({ "stablecoins": [{ "symbol": "USDT", "mcapUsd": 1.6e11, "change7dPct": -1.2 }] })),
+        }
+    }
+
+    #[test]
+    fn tells_only_what_matters_worst_first() {
+        let v = pick_alerts(&feeds(), 1_000_000);
+        let titles: Vec<&str> = v["alerts"].as_array().unwrap().iter().map(|a| a["title"].as_str().unwrap()).collect();
+        assert_eq!(titles, ["FRAX trades 3.1% below $1", "Fresh lost $12.4M in a hack", "A swap on Ethereum costs $8.40"]);
+        assert_eq!(v["notChecked"], json!([]));
+    }
+
+    /// Prices that are still loading are not the same as "all is well".
+    #[test]
+    fn an_unread_feed_is_named() {
+        let mut f = feeds();
+        f.pegs = Some(json!({ "reporting": 0, "alerts": [] }));
+        f.hacks = None;
+        let v = pick_alerts(&f, 1_000_000);
+        assert_eq!(v["notChecked"], json!(["lost pegs", "hacks", "price gaps"]));
     }
 }

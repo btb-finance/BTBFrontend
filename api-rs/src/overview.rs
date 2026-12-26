@@ -406,6 +406,8 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
             "act": [{ "tool": "build_vault_withdraw", "arguments": { "chain": chain.to_string(), "vault": addr, "wallet": wallet, "amount": "max" } }, deposit],
         }));
     }
+    // Less than a dollar a year does not pay for the clicks.
+    opportunities.retain(|x| x["extraPerYearUsd"].as_f64().is_none_or(|x| x >= 1.0));
     opportunities.sort_by(|x, y| f(&y["extraPerYearUsd"]).total_cmp(&f(&x["extraPerYearUsd"])));
 
     let net = protocols_usd - debt + lp_usd + wallet_usd;

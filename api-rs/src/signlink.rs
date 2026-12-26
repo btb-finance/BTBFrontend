@@ -665,7 +665,7 @@ fn bridge_line(b: &Value, st: &Value) -> (String, &'static str) {
 
 /// A repaid loan, told first: "Loan repaid in full (0.25 USDC). 0.000804 WETH withdrawn from Aave. You have no debt left."
 fn repaid_line(plan: &Value, moved: &[Value], owed: Option<f64>) -> Option<String> {
-    if plan["bundle"].as_array().into_iter().flatten().any(|x| !matches!(x["do"].as_str(), Some("swap" | "sell_all" | "balance" | "repay" | "withdraw"))) { return None; }
+    if plan["bundle"].as_array().into_iter().flatten().any(|x| !matches!(x["do"].as_str(), Some("swap" | "sell_all" | "balance" | "repay" | "withdraw" | "loop_withdraw" | "loop_repay"))) { return None; }
     let of = |kind: &str| moved.iter().filter(|c| c["kind"] == kind && c["amount"].as_f64().unwrap_or(0.0) < 0.0).filter_map(|c| say_amount(&format!("{} {}", c["amount"].as_f64()?.abs(), c["of"].as_str()?))).collect::<Vec<_>>().join(" and ");
     let (debt, out) = (of("debt"), of("deposit"));
     if debt.is_empty() { return None; }

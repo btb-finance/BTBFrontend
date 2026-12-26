@@ -74,14 +74,18 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let amount = units(raw, dec);
     let ask = Map::from_iter([("address".to_string(), json!(to))]);
     let code = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getCode", "params": [to, "latest"] });
-    let (screen, code, gas) = futures::join!(crate::screen::address_screen(&ask, http), crate::rpcpool::post(http, chain, &code, std::time::Duration::from_secs(10)), native_balance(http, chain, &to));
+    let (screen, code, gas, before) = futures::join!(crate::screen::address_screen(&ask, http), crate::rpcpool::post(http, chain, &code, std::time::Duration::from_secs(10)), native_balance(http, chain, &to), crate::plan::sent_before(http, chain, &wallet, &to));
     let screened = match &screen {
         Ok(s) if s["sanctioned"] == true || s["knownScam"] == true => return Err(ToolError(format!("Refused: {to} is on a list of {} addresses. BTB does not build a transfer to it.", if s["sanctioned"] == true { "sanctioned" } else { "known scam" }))),
         Ok(_) => "No match on the sanctions and scam lists",
         Err(_) => "The sanctions and scam lists could not be read",
     };
     let contract = code.ok().and_then(|v| v["result"].as_str().map(is_contract));
+    if contract == Some(true) && symbol(http, chain, &to).await != "?" {
+        return Err(ToolError(format!("{to} is a token's contract, not a wallet: anything sent there is lost. BTB does not build that.")));
+    }
     let mut warnings = recipient_warnings(&to, contract == Some(true), gas, native, coin);
+    warnings.extend(crate::plan::first_time(before));
     if screen.is_err() {
         warnings.push("The recipient could not be checked against the sanctions and scam lists right now.".into());
     }
@@ -95,7 +99,7 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let sim = if ok { flow(http, chain, &wallet, std::slice::from_ref(&call)).await } else { json!({ "status": "skipped", "reason": format!("The wallet holds {} {sym}, less than {amount}.", units(held, dec)) }) };
     let mut r = json!({
         "chainId": chain, "wallet": wallet, "action": "send", "token": { "symbol": sym, "address": if native { "native".to_string() } else { token.to_lowercase() } }, "amount": amount,
-        "recipient": to, "recipientName": name, "recipientIsContract": contract, "recipientScreen": screened,
+        "recipient": to, "recipientName": name, "recipientIsContract": contract, "sentBefore": before, "recipientScreen": screened,
         "balanceOk": ok, "balanceIn": units(held, dec), "warnings": warnings, "simulation": sim, "transactions": tx_out(&[call], chain, &wallet), "noXp": true,
         "notes": ["Read the whole recipient address back to the person before they sign.", "Nothing was signed or sent."],
     });

@@ -1,8 +1,10 @@
 about: the wider market: gas, protocol sizes, chains, stablecoin flows, mood, hacks, predictions
 when: gas, gwei, fees on ethereum, tvl of, biggest protocol, chain, chains, stablecoin supply, inflow, outflow, sentiment, fear, greed, mood, hack, hacked, exploit, prediction, polymarket, odds, market today
-use: market.gas market.protocol_tvl market.chain_summary market.stablecoin_flows market.sentiment market.hacks market.prediction_markets market.list_protocols market.get_protocol
+use: market.now market.gas market.protocol_tvl market.chain_summary market.stablecoin_flows market.sentiment market.hacks market.prediction_markets market.list_protocols market.get_protocol
 ---
 Each question is usually one call. Without a chain, market gas gives every chain at once.
+What is going on, or anything to worry about: market now, one call, worst first. Say what it could not read (notChecked).
+CALL market {"action":"now","args":{}}
 CALL market {"action":"gas","args":{}}
 CALL market {"action":"protocol_tvl","args":{"query":"aave","limit":5}}
 CALL market {"action":"chain_summary","args":{"chain":"base"}}

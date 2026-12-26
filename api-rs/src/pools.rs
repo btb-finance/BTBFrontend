@@ -434,7 +434,7 @@ pub fn mint_dex(p: &Pool) -> Option<&'static str> {
     let lower = project.to_lowercase();
     let version = p.version.clone().unwrap_or_default();
     let clmm = p.liquidity_model.as_deref() == Some("CLMM");
-    if project == "aero" && clmm && (chain_id == 8453 || chain_id == 4663) && tokens >= 2 {
+    if project == "aero" && clmm && matches!(chain_id, 1 | 8453 | 4663) && tokens >= 2 {
         return Some("aero");
     }
     if chain_id == 8453 || chain_id == 5042 {

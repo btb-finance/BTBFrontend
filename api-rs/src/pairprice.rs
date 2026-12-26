@@ -59,6 +59,17 @@ pub fn drop_broken(pairs: &mut Vec<Value>, token: &str) {
     pairs.retain(|p| price_in(p, token).is_none_or(|px| px <= fair * MAX_OFF && px >= fair / MAX_OFF));
 }
 
+/// The money in a pair as far as it can be believed. 900 million of a worthless coin against $0.30 of NVDAc was listed
+/// as $9.8 billion. When the token's own side is under 1% of the stated amount and almost nothing trades there, the pool
+/// counts for twice that side. A pool in use, or one whose amounts are not given, keeps its stated amount.
+pub fn believable_usd(pair: &Value, token: &str) -> f64 {
+    let stated = n(&pair["liquidity"]["usd"]);
+    let side = if pair["baseToken"]["address"].as_str().is_some_and(|a| a.eq_ignore_ascii_case(token)) { "base" } else { "quote" };
+    let (Some(px), Some(amount)) = (price_in(pair, token), pair["liquidity"][side].as_f64()) else { return stated };
+    let own = amount * px;
+    if own < stated * 0.01 && n(&pair["volume"]["h24"]) < stated * 0.001 { own * 2.0 } else { stated }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +90,16 @@ mod tests {
         drop_broken(&mut p, "bonk");
         assert_eq!(p.len(), 2);
         assert_eq!(price_in(&p[0], "BONK"), Some(0.00000191));
+    }
+
+    /// CLUB/NVDAc on Base, 2026-12-25, beside a real pool that is mostly USDC but trades.
+    #[test]
+    fn a_worthless_coin_is_not_money() {
+        let club = json!({ "baseToken": { "address": "CLUB" }, "quoteToken": { "address": "NV" }, "priceUsd": "10.87", "priceNative": "0.07708", "liquidity": { "usd": 9789810703.64, "base": 899999999, "quote": 0.002124 }, "volume": { "h24": 0.3 } });
+        assert!(believable_usd(&club, "nv") < 1.0);
+        let real = json!({ "baseToken": { "address": "NV" }, "quoteToken": { "address": "USDC" }, "priceUsd": "140.5", "priceNative": "140.5", "liquidity": { "usd": 1_000_000.0, "base": 10.0, "quote": 998_595.0 }, "volume": { "h24": 400_000.0 } });
+        assert_eq!(believable_usd(&real, "NV"), 1_000_000.0);
+        assert_eq!(believable_usd(&pair("NV", "X", "140", "1", 5_000.0, 1), "NV"), 5_000.0);
     }
 
     #[test]

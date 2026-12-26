@@ -685,7 +685,97 @@ pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Opt
     (None, None)
 }
 
-pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
+/// Money in the pools BTB tracks, by (chain, lowercase address): the pool list's own TVL, so a pool with a made up
+/// amount is not counted.
+/// Each pool with its place in the list, so a pool of two versions of one asset is counted once for the asset.
+pub type PoolMoney = HashMap<(String, String), Vec<(usize, f64)>>;
+pub fn pool_money(snap: &crate::snapshot::Snapshot) -> PoolMoney {
+    let mut m = PoolMoney::new();
+    for (i, p) in snap.pools.iter().enumerate().filter(|(_, p)| p.tvl() > 0.0) {
+        let chain = chain_alias(&p.chain);
+        for a in p.tokens() {
+            m.entry((chain.clone(), a.to_lowercase())).or_default().push((i, p.tvl()));
+        }
+    }
+    m
+}
+
+/// "no", "yes", "depends" or "unknown": may people in the US buy it, from the issuer's usual terms above.
+fn us_allowed(access: &Value) -> &'static str {
+    match access["usPersons"].as_str() {
+        None => "unknown",
+        Some(x) if x.starts_with("allowed") => "yes",
+        Some(x) if x.starts_with("depends") || x.starts_with("often") => "depends",
+        Some(_) => "no",
+    }
+}
+
+/// Issuers whose symbols name the ticker in a way `underlying` reads for certain.
+const TICKER_ISSUERS: [&str; 9] = ["xStocks (Backed)", "Ondo", "bStocks", "Coinbase", "EQX", "Remora", "Robinhood", "Dinari", "Securitize"];
+/// Versions of one stock cost nearly the same. A token further than this from the main one is not surely the same share.
+const SAME_ASSET_OFF: f64 = 0.25;
+
+/// What a token is a version of, when that is certain: its ticker and class ("stock" or "etf"). Never guessed from a name.
+fn sure_asset(t: &Token) -> Option<(String, &'static str)> {
+    let class = if t.types.iter().any(|x| x == "etf") { "etf" } else { "stock" };
+    t.issuer.as_deref().filter(|i| TICKER_ISSUERS.contains(i)).and_then(|_| underlying(t)).map(|u| (u, class))
+}
+
+/// Which version's logo shows the company: the best place in this list. Robinhood's tokens all carry Robinhood's own mark
+/// and those of bStocks often a stranger's picture, so they give none.
+fn logo_rank(issuer: Option<&str>) -> Option<usize> {
+    match issuer {
+        Some("Robinhood" | "bStocks") => None,
+        Some(i) => Some(["Ondo", "Coinbase", "xStocks (Backed)"].iter().position(|x| *x == i).unwrap_or(9)),
+        None => Some(9),
+    }
+}
+
+/// What an asset says about itself comes from one version, the main one (first): its price, its rule for who may buy and
+/// the token a Swap buys always belong together. rulesDiffer: another version has another rule.
+pub fn main_version(versions: &[Value]) -> Value {
+    let m = versions.first().unwrap_or(&Value::Null);
+    json!({
+        "plainName": m["plainName"], "priceUsd": m["priceUsd"], "usAllowed": m["access"]["usAllowed"], "mainChain": m["mainChain"], "canSwapOnBtb": m["canSwapOnBtb"],
+        "rulesDiffer": versions.iter().any(|v| v["access"]["usAllowed"] != m["access"]["usAllowed"]),
+    })
+}
+
+/// Tokens grouped into assets, each with its main version first. `money` is what the token has in pools. Groups keep the
+/// order of their first token; a token whose asset or price is in doubt stays alone.
+fn group_assets<'a>(tokens: &[&'a Token], money: impl Fn(&Token) -> f64, price: impl Fn(&Token) -> Option<f64>) -> Vec<(Option<String>, Vec<&'a Token>)> {
+    let mut at: HashMap<(String, &'static str), usize> = HashMap::new();
+    let mut groups: Vec<(Option<String>, Vec<&Token>)> = Vec::new();
+    for t in tokens {
+        match sure_asset(t) {
+            Some(k) => match at.get(&k) {
+                Some(i) => groups[*i].1.push(t),
+                None => {
+                    at.insert(k.clone(), groups.len());
+                    groups.push((Some(k.0), vec![t]));
+                }
+            },
+            None => groups.push((None, vec![t])),
+        }
+    }
+    let mut out = Vec::new();
+    for (ticker, mut list) in groups {
+        list.sort_by(|a, b| money(b).total_cmp(&money(a)));
+        let main = price(list[0]);
+        let (same, other): (Vec<&Token>, Vec<&Token>) = list.into_iter().partition(|t| match (main, price(t)) {
+            (Some(m), Some(p)) => (p / m - 1.0).abs() <= SAME_ASSET_OFF,
+            _ => true,
+        });
+        out.push((ticker.clone(), same));
+        out.extend(other.into_iter().map(|t| (ticker.clone(), vec![t])));
+    }
+    out
+}
+
+/// Chains whose tokens can be bought on BTB's swap page.
+const SWAP_CHAINS: [&str; 9] = ["base", "ethereum", "solana", "arbitrum", "optimism", "polygon", "bsc", "avalanche", "robinhood"];
+
+pub fn rwa_tokens(a: &Map<String, Value>, money: &PoolMoney) -> Result<Value, ToolError> {
     let chain = opt_str(a, "chain")?.map(|c| chain_alias(&c)).filter(|c| c != "all" && !c.is_empty());
     let ty = opt_str(a, "type")?.map(|t| t.trim().to_lowercase());
     let issuer = opt_str(a, "issuer")?.map(|t| t.trim().to_lowercase());
@@ -693,25 +783,45 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let min_cap = a.get("minMarketCapUsd").and_then(|v| v.as_f64()).unwrap_or(0.0);
     let include_zero_supply = opt_bool(a, "include_zero_supply")?.unwrap_or(false);
     let limit = a.get("limit").and_then(|v| v.as_u64()).unwrap_or(50).clamp(1, 500) as usize;
+    let by_pools = opt_str(a, "sortBy")?.is_some_and(|s| s.eq_ignore_ascii_case("pools"));
+    let grouped = opt_str(a, "groupBy")?.is_some_and(|s| s.eq_ignore_ascii_case("asset"));
     let guard = CATALOG.read().unwrap();
     let Some(cat) = guard.as_ref() else {
         return Err(ToolError("The RWA catalog is still being built (it takes a few minutes after the server starts). Try again shortly.".into()));
     };
-    let matches: Vec<&Token> = cat
+    let mut matches: Vec<&Token> = cat
         .tokens
         .iter()
         .filter(|t| include_zero_supply || t.total_supply.is_none_or(|s| s > 0.0))
         .filter(|t| chain.as_ref().is_none_or(|c| t.chains.contains_key(c)))
-        .filter(|t| ty.as_ref().is_none_or(|x| t.types.iter().any(|y| y == x || y.contains(x.as_str()))))
+        .filter(|t| ty.as_ref().is_none_or(|x| x.split(',').map(str::trim).filter(|x| !x.is_empty()).any(|x| t.types.iter().any(|y| y.contains(x)))))
         .filter(|t| issuer.as_ref().is_none_or(|x| t.issuer.as_deref().is_some_and(|i| i.to_lowercase().contains(x.as_str()))))
         .filter(|t| q.as_ref().is_none_or(|x| {
             let sym = t.symbol.to_lowercase();
             // "NVDA" also finds NVDAX, NVDAON, NVDAB, NVDAC (each issuer's version); "superstate" finds USTB.
             t.name.to_lowercase().contains(x.as_str()) || sym == *x || ["x", "on", "b", "c", ".m", "pon"].iter().any(|s| sym == format!("{x}{s}"))
                 || t.issuer.as_deref().is_some_and(|i| i.to_lowercase().contains(x.as_str()))
+                || grouped && sure_asset(t).is_some_and(|(u, _)| u.eq_ignore_ascii_case(x))
         }))
         .filter(|t| t.market_cap >= min_cap)
         .collect();
+    let in_pools = |t: &Token| -> (f64, usize, Option<(String, f64)>) {
+        let mut sum = (0.0, 0, None::<(String, f64)>);
+        for (c, addr) in t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)) {
+            let Some(l) = money.get(&(c.clone(), addr.to_lowercase())) else { continue };
+            let usd: f64 = l.iter().map(|p| p.1).sum();
+            sum.0 += usd;
+            sum.1 += l.len();
+            if sum.2.as_ref().is_none_or(|b| usd > b.1) {
+                sum.2 = Some((c.clone(), usd));
+            }
+        }
+        sum
+    };
+    if by_pools {
+        // The catalog is largest first, so tokens without a pool stay in that order.
+        matches.sort_by_cached_key(|t| std::cmp::Reverse(in_pools(t).0.round() as u64));
+    }
     // Totals over everything that matched, before the limit.
     let mut by_type: BTreeMap<&str, (usize, f64)> = BTreeMap::new();
     let mut by_chain: HashMap<&str, (usize, f64)> = HashMap::new();
@@ -730,18 +840,23 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let mut chains: Vec<(&&str, &(usize, f64))> = by_chain.iter().collect();
     chains.sort_by(|a, b| b.1.1.total_cmp(&a.1.1));
     let round = |x: f64| (x * 100.0).round() / 100.0;
-    let tokens: Vec<Value> = matches
-        .iter()
-        .take(limit)
-        .map(|t| {
+    let mut asset_count = 0;
+    let row = |t: &Token| -> Value {
             let shown: Vec<Value> = t.chains.iter().filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).map(|(c, addr)| with_market(c, addr)).collect();
             let (price_usd, price_source) = resolve_price(t, chain.as_deref());
+            let (pools_usd, pool_count, main) = in_pools(t);
+            let main = main.map(|m| m.0).or_else(|| shown.iter().find(|c| c["chain"] == "ethereum").or(shown.first()).map(|c| c["chain"].as_str().unwrap_or("").to_string()));
+            let mut access = access(t);
+            access["usAllowed"] = json!(us_allowed(&access));
             let mut row = json!({
-                "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer,
+                "plainName": plain_name(t), "inPoolsUsd": round(pools_usd), "poolCount": pool_count,
+                "mainChain": main.as_ref().map(|c| json!({ "chain": c, "address": t.chains.get(c) })),
+                "canSwapOnBtb": pool_count > 0 && main.as_deref().is_some_and(|c| SWAP_CHAINS.contains(&c)),
+                "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer, "wrapped": t.name.starts_with("Wrapped "),
                 "marketCapUsdAllChains": round(t.market_cap),
                 "priceUsd": price_usd,
                 "priceSource": price_source,
-                "yieldFromPrice30dPct": yield_30d(t), "access": access(t),
+                "yieldFromPrice30dPct": yield_30d(t), "access": access,
                 "chains": shown, "otherChains": if chain.is_some() { t.chains.len().saturating_sub(1) } else { 0 },
             });
             if let Some(m) = row.as_object_mut() {
@@ -756,9 +871,33 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
                 }
             }
             row
-        })
-        .collect();
-    Ok(json!({
+    };
+    let assets: Option<Vec<Value>> = grouped.then(|| {
+        let mut groups: Vec<_> = group_assets(&matches, |t| in_pools(t).0, |t| resolve_price(t, chain.as_deref()).0).into_iter().map(|(ticker, list)| {
+            // Each pool once, also when it holds two versions.
+            let pools: HashMap<usize, f64> = list.iter().flat_map(|t| t.chains.iter()).filter(|(c, _)| chain.as_ref().is_none_or(|x| *c == x)).filter_map(|(c, addr)| money.get(&(c.clone(), addr.to_lowercase()))).flatten().copied().collect();
+            (ticker, list, pools.values().sum::<f64>(), pools.len())
+        }).collect();
+        groups.sort_by(|a, b| if by_pools { b.2.round().total_cmp(&a.2.round()) } else { b.1.iter().map(|t| t.market_cap).sum::<f64>().total_cmp(&a.1.iter().map(|t| t.market_cap).sum()) });
+        asset_count = groups.len();
+        groups.into_iter().take(limit).map(|(ticker, list, usd, n)| {
+            let versions: Vec<Value> = list.iter().map(|t| row(t)).collect();
+            let logo = versions.iter().filter_map(|v| Some((logo_rank(v["issuer"].as_str())?, &v["mainChain"]))).min_by_key(|x| x.0).map(|x| x.1.clone());
+            let chains: std::collections::BTreeSet<&String> = list.iter().flat_map(|t| t.chains.keys()).filter(|c| chain.as_ref().is_none_or(|x| *c == x)).collect();
+            let mut out = main_version(&versions);
+            let more = json!({
+                "ticker": ticker, "logoToken": logo, "versionCount": versions.len(),
+                "inPoolsUsd": round(usd), "poolCount": n, "chains": chains, "marketCapUsd": round(list.iter().map(|t| t.market_cap).sum()),
+                "versions": versions,
+            });
+            if let (Some(o), Value::Object(more)) = (out.as_object_mut(), more) {
+                o.extend(more);
+            }
+            out
+        }).collect()
+    });
+    let tokens: Vec<Value> = if grouped { Vec::new() } else { matches.iter().take(limit).map(|t| row(t)).collect() };
+    let mut out = json!({
         "updatedAt": chrono::DateTime::from_timestamp(cat.built_at, 0).map(|d| d.to_rfc3339()),
         "filters": { "chain": chain, "type": ty, "issuer": issuer, "query": q, "minMarketCapUsd": min_cap, "include_zero_supply": include_zero_supply },
         "matched": matches.len(), "returned": tokens.len(),
@@ -768,7 +907,14 @@ pub fn rwa_tokens(a: &Map<String, Value>) -> Result<Value, ToolError> {
         "marketCapNote": "Market caps are each token's total across every chain (CoinGecko has no per-chain supply), so a token on five chains counts in each chain's row; use them to rank tokens, not to size one chain.",
         "tokens": tokens,
         "note": "Merged from CoinGecko RWA categories and Coinbase tokenized stocks on Base, refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then CoinGecko, then NAV feed.",
-    }))
+    });
+    if let Some(list) = assets {
+        out["matchedAssets"] = json!(asset_count);
+        out["returned"] = json!(list.len());
+        out["assets"] = json!(list);
+        out["groupNote"] = json!("One entry per stock or ETF, by the ticker its issuer names, the class and a price close to the main version. versions has the one with the most money in pools first; priceUsd, usAllowed, mainChain and canSwapOnBtb are of that version; rulesDiffer says another version has another rule for who may buy. What is not certain stays an entry of its own. tokens is empty.");
+    }
+    Ok(out)
 }
 
 pub fn definitions(read: &Value) -> Vec<Value> {
@@ -778,11 +924,13 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         "description": "Tokenized real world assets: treasuries and T-bills, money market funds, stocks, ETFs, pre-IPO shares, gold, silver, commodities, private credit, real estate and bank deposits. Each token comes with its issuer (BlackRock, Ondo, Franklin Templeton, Paxos, Midas, xStocks, Robinhood...), market cap, price and contract address on each chain it lives on, Solana included. Each also says who can buy it (KYC, US persons, how) and, for treasury and fund tokens whose price grows, the yield over the last 30 days. Filter by chain (\"ethereum\", \"solana\", \"base\", \"robinhood\", or all), type, issuer or name (\"NVDA\" finds every issuer's NVDA token); totals by type and by chain come with every answer. Read only.",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Only tokens deployed on this chain: ethereum, solana, base, arbitrum, bsc, polygon, avalanche, optimism, robinhood, plume, stellar... Leave out (or \"all\") for every chain." },
-            "type": { "type": "string", "description": "treasury, money-market-fund, government-bond, stock, etf, fund, pre-ipo, gold, silver, commodity, credit, real-estate or bank-deposit." },
+            "type": { "type": "string", "description": "treasury, money-market-fund, government-bond, stock, etf, fund, pre-ipo, gold, silver, commodity, credit, real-estate or bank-deposit. Several with commas: \"gold,silver\"." },
             "issuer": { "type": "string", "description": "Part of the issuer's name, e.g. \"Ondo\", \"BlackRock\", \"Robinhood\", \"xStocks\"." },
             "query": { "type": "string", "description": "Part of the token name, or its exact symbol (e.g. \"BUIDL\", \"PAXG\")." },
             "minMarketCapUsd": { "type": "number", "minimum": 0, "description": "Skip tokens smaller than this. Default 0." },
             "include_zero_supply": { "type": "boolean", "description": "Include tokenized stocks whose on-chain supply is currently 0. Default false." },
+            "groupBy": { "type": "string", "enum": ["asset"], "description": "asset: one entry per stock or ETF in assets, with every issuer's version inside (tokens is then empty, and limit counts assets)." },
+            "sortBy": { "type": "string", "enum": ["marketCap", "pools"], "description": "Largest market cap first (default), or most money in the pools BTB tracks first." },
             "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Tokens to return, largest first. Default 50." }
         } },
         "annotations": read,
@@ -915,6 +1063,30 @@ mod underlying_test {
     use super::*;
     fn tok(sym: &str, name: &str, issuer: Option<&str>) -> Token {
         Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new() }
+    }
+    /// NVIDIA of three issuers is one asset; a look-alike, another class, an unknown issuer or a far price is not.
+    #[test]
+    fn versions_group_only_when_certain() {
+        let mut l = vec![tok("NVDAX", "NVIDIA xStock", Some("xStocks (Backed)")), tok("NVDA", "NVIDIA • Robinhood Token", Some("Robinhood")), tok("NVDAON", "NVIDIA (Ondo Tokenized Stock)", Some("Ondo")),
+            tok("NVDA", "NVIDIA", None), tok("NVDA", "NVIDIA (Dinari Tokenized Stock)", Some("Dinari")), tok("NVDAC", "NVIDIA", Some("Coinbase")), tok("PAXG", "PAX Gold", Some("Paxos"))];
+        l[4].price = Some(9.0);
+        l[5].types = vec!["etf".into()];
+        l[6].types = vec!["gold".into()];
+        let g = group_assets(&l.iter().collect::<Vec<_>>(), |t| if t.symbol == "NVDAON" { 5.0 } else { 1.0 }, |t| t.price);
+        let shape: Vec<(Option<&str>, Vec<&str>)> = g.iter().map(|(k, v)| (k.as_deref(), v.iter().map(|t| t.symbol.as_str()).collect())).collect();
+        assert_eq!(shape, [(Some("NVDA"), vec!["NVDAON", "NVDAX", "NVDA"]), (Some("NVDA"), vec!["NVDA"]), (None, vec!["NVDA"]), (Some("NVDA"), vec!["NVDAC"]), (None, vec!["PAXG"])]);
+    }
+    #[test]
+    fn a_logo_is_the_companys() {
+        assert!(logo_rank(Some("Robinhood")).is_none() && logo_rank(Some("bStocks")).is_none());
+        assert!(logo_rank(Some("Ondo")) < logo_rank(Some("Coinbase")) && logo_rank(Some("Coinbase")) < logo_rank(Some("Dinari")) && logo_rank(None).is_some());
+    }
+    /// Who may not buy is never shown as "yes" or left blank.
+    #[test]
+    fn us_buyers() {
+        let us = |issuer: Option<&str>| us_allowed(&access(&tok("X", "X", issuer)));
+        assert_eq!([us(Some("Coinbase")), us(Some("Ondo")), us(Some("BlackRock (Securitize)")), us(Some("xStocks (Backed)")), us(Some("Robinhood"))], ["no"; 5]);
+        assert_eq!((us(Some("Paxos")), us(Some("Superstate")), us(Some("PreStocks")), us(None)), ("yes", "depends", "depends", "unknown"));
     }
     #[test]
     fn tickers() {

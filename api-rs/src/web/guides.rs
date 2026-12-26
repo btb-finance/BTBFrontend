@@ -73,7 +73,7 @@ pub const GUIDES: &[Guide] = &[
             ("Which auto-rebalance platform gives the highest returns for $10,000?", "None can promise that. Returns depend on the pool, the range and the price. The part a platform controls is its fee: about $10 a year on BTB Finance on Base for 100 rebalances of $10,000, against $100 to $1,515 on platforms that charge a share of the position."),
             ("Is auto-rebalancing worth it?", "Only when the fees earned back in range are higher than the cost of moving and the loss each move makes permanent. Simulate the pool first."),
         ],
-        go: ("/simulate", "Simulate a range free"),
+        go: ("/pools", "Pick a pool to simulate"),
     },
     Guide {
         slug: "free-lp-position-tracker",
