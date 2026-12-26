@@ -56,35 +56,50 @@ pub(super) const STYLE: &str = r#"<style>
 
 /// Sends a built plan's steps to the person's own wallet: one batched confirmation (EIP-5792) when the wallet can, otherwise
 /// each step in turn. Shared by Swap and the pool Add liquidity panel. Throws on any failure; code 4001 is a cancel.
-pub(super) const RUN_JS: &str = r##"/* Can this wallet send several steps in one confirmation? No answer in 3 seconds counts as no. */
-if(!window.btbCan)window.btbCan=async function(chain){var eth=window.ethereum;if(!eth)return false;var cid='0x'+Number(chain).toString(16);
-try{var a=(await eth.request({method:'eth_accounts'}))[0];if(!a)return false;
+pub(super) const RUN_JS: &str = r##"/* Can this wallet send several steps in one confirmation? No answer in 3 seconds counts as no. Asked once per wallet and network. */
+if(!window.btbCan)(function(){var known={};window.btbCan=async function(chain){var eth=window.ethereum;if(!eth)return false;var cid='0x'+Number(chain).toString(16);
+try{var a=(await eth.request({method:'eth_accounts'}))[0];if(!a)return false;var k=a+cid,o=known[k];if(!o||Date.now()-o.at>300000)o=known[k]={at:Date.now(),p:look(eth,a,cid)};return await o.p}catch(_){return false}};
+var look=async function(eth,a,cid){try{
 var caps=await Promise.race([eth.request({method:'wallet_getCapabilities',params:[a]}),new Promise(function(r){setTimeout(function(){r(null)},3000)})]);
-var c=caps&&(caps[cid]||caps[parseInt(cid,16)]||caps['0x0']);return !!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){return false}};
+var c=caps&&(caps[cid]||caps[parseInt(cid,16)]||caps['0x0']);return !!(c&&((c.atomic&&(c.atomic.status==='supported'||c.atomic.status==='ready'))||(c.atomicBatch&&c.atomicBatch.supported)))}catch(_){return false}}})();
+/* The steps for a press, built and dry run a moment before it: btbReady while the person still looks at the numbers, btbPlan
+   on the press. Kept for 20 seconds, for the wallet they were built for, and used once; anything older is built again. */
+if(!window.btbPlan)(function(){var kept={},id=function(u){return u+(document.cookie.match(/btb_(?:wallet|sol)=[^;]*/g)||[]).join()};
+var ask=function(u){return fetch(u,{credentials:'same-origin',cache:'no-store'}).then(function(x){return x.json().then(function(P){if(!x.ok)throw new Error(P.error||'Could not prepare it. Try again.');return P})})};
+window.btbReady=function(u){var k=id(u),o=kept[k];if(o&&Date.now()-o.at<15000)return;kept={};o=kept[k]={at:Date.now(),p:ask(u)};o.p.catch(function(){if(kept[k]===o)delete kept[k]})};
+window.btbPlan=async function(u){var o=kept[id(u)];kept={};if(o&&Date.now()-o.at<20000){try{var P=await o.p;P.born=o.at;return P}catch(_){}}var at=Date.now(),N=await ask(u);N.born=at;return N}})();
 if(!window.btbRun)window.btbRun=async function(P,ui){
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})};
 var short=function(v){return v.slice(0,6)+'...'+v.slice(-4)};
 var post=function(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})};
 var eth=window.ethereum;if(!eth)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
-var a=(await eth.request({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
-var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){ui.go('Switch network in wallet',true);await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
+/* A wallet that has not answered yet is often locked, or its window is behind this one. */
+var ask=async function(q){var t=setTimeout(function(){ui.say('Open your wallet to go on. It may be locked or behind this window.')},7000);try{return await eth.request(q)}finally{clearTimeout(t)}};
+var a=(await ask({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
+var cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){ui.go('Switch network in wallet',true);await ask({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
 /* The route was just built for this press: only one that has waited (a slow approval) is fetched again. */
-var born=Date.now(),fresh=async function(st){if(!st.swap||Date.now()-born<45000)return st;ui.go('Refreshing price...',true);var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');if(fj.changed)throw new Error(fj.changed+' Nothing was sent for this step. Press again for the new price.');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
+var born=P.born||Date.now(),early={},renew=async function(st){var fr=await fetch('/api/v1/sign/fresh/'+P.token+'/'+st.n);var fj=await fr.json();if(!fr.ok)throw new Error((fj.error&&fj.error.message)||'Could not refresh the swap');if(fj.changed)throw new Error(fj.changed+' Nothing was sent for this step. Press again for the new price.');return Object.assign({},st,{to:fj.to,data:fj.data,value:fj.value})};
+var fresh=async function(st){if(!st.swap||Date.now()-born<45000)return st;var o=early[st.n];if(o&&Date.now()-o.at<30000){try{return await o.p}catch(_){}}ui.go('Refreshing price...',true);return renew(st)};
+/* Waits for a transaction. The swap after it is priced again meanwhile, so its confirmation opens at once. */
+var mined=async function(h,next){var t0=Date.now(),main=Number(P.chainId)===1,told=false;while(Date.now()-t0<300000){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc)return rc;
+ if(!told&&Date.now()-t0>2500){told=true;ui.say('Sent. Waiting for the network'+(main?': Ethereum makes a block every 12 seconds.':'.')+(next?' The next step opens by itself.':''))}
+ if(next&&next.swap&&Date.now()-born>30000&&(!early[next.n]||Date.now()-early[next.n].at>25000)){early[next.n]={at:Date.now(),p:renew(next)};early[next.n].p.catch(function(){})}
+ await sleep(Date.now()-t0<60000?600:2000)}return null};
 var batched=false;
 if(P.steps.length>1&&!P.oneByOne){var can=await window.btbCan(P.chainId);
  if(can){try{var calls=[];for(var j=0;j<P.steps.length;j++){var sj=await fresh(P.steps[j]);calls.push({to:sj.to,data:sj.data||'0x',value:hx(sj.value)})}
   ui.go('Confirm in wallet',true);ui.say(P.steps.length+' steps, one confirmation');
-  var sent=await eth.request({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls:calls}]});var bid=sent&&sent.id?sent.id:sent;
+  var sent=await ask({method:'wallet_sendCalls',params:[{version:'2.0.0',from:a,chainId:cid,atomicRequired:true,calls:calls}]});var bid=sent&&sent.id?sent.id:sent;
   ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');var fin=null;
-  for(var k=0;k<150;k++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(2000)}
+  for(var k=0;k<190;k++){var stt=await eth.request({method:'wallet_getCallsStatus',params:[bid]}).catch(function(){return null});if(stt&&stt.status>=200){fin=stt;break}await sleep(k<60?600:2000)}
   if(!fin)throw new Error('Still pending in your wallet. Check your wallet for the result.');if(fin.status!==200)throw new Error('The transaction failed on chain.');
   var rc2=fin.receipts||[],th=(rc2[rc2.length-1]||{}).transactionHash;if(th&&ui.sent)ui.sent(th);if(th)P.steps.forEach(function(x){post('/api/v1/sign-status',{id:P.id,step:x.n,hash:th,batch:true})});
   batched=true}catch(e){if((e&&e.code===4001)||!/not support|unsupported|unknown method|4200|5710|5740|5750|-32601/i.test(((e&&e.message)||'')+' '+((e&&e.code)||'')))throw e}}}
 if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  ui.go(P.steps.length>1?('Confirm '+(i+1)+' of '+P.steps.length+' in wallet'):'Confirm in wallet',true);ui.say(P.steps[i].label||'');
- var h=await eth.request({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
+ var h=await ask({method:'eth_sendTransaction',params:[{from:a,to:st.to,data:st.data||'0x',value:hx(st.value)}]});
  if(ui.sent)ui.sent(h);post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');
- for(var k2=0;k2<150;k2++){var rc=await eth.request({method:'eth_getTransactionReceipt',params:[h]}).catch(function(){return null});if(rc){if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.');break}await sleep(2000)}}
+ var rc=await mined(h,P.steps[i+1]);if(!rc)throw new Error('Still not confirmed. Check your wallet for the result before you press again.');if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.')}
 if(window.toast)window.toast('Confirmed on chain','ok');return true};
 /* Newest prices while a page is open and seen: one small answer every 12 seconds, none while the tab is hidden, and the end
    when the page is left. A server that does not answer is asked half as often. */
@@ -223,6 +238,10 @@ pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Respons
         let why = r["signLinkWithheld"].as_str().unwrap_or("No transaction could be made here: this server has no signing secret set (SIGN_LINK_SECRET).");
         return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
     };
+    // Only when no node answered: a dry run that failed never gets this far, it has no link.
+    if r["simulation"]["status"] == "unknown" && r["simulation"]["reason"].is_string() {
+        return reply(StatusCode::BAD_GATEWAY, json!({ "error": "The safety test got no answer from the network, so nothing was sent to your wallet. Try again in a moment." }));
+    }
     let token = crate::signlink::token_of(link).to_string();
     let crate::signlink::Opened::Ok(plan) = crate::signlink::open(&token) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "The transaction could not be prepared." })) };
     let chain_id = plan["chainId"].as_i64().unwrap_or(0);
@@ -456,10 +475,14 @@ var again=0;function put(h){var q=$('sw-q');q.innerHTML=h;if(q.querySelector('[d
   if(w&&w.dataset.ok){$('sw-get').textContent=got(w.dataset.getamt);$('sw-get').className='big';fit('sw-get');$('sw-getusd').textContent=w.dataset.getusd;if(w.dataset.getsym&&!/^0x/i.test(w.dataset.getsym))s.toSym=w.dataset.getsym;paintTk();paint2();
    var t=mine();var over=t&&a>parseFloat(t.balance);setGo(over?'Not enough balance':(cw()?'Swap':(onSol()?'Connect a Solana wallet':'Connect wallet')),!!over)}
   else{$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('No quote',true)}}
-function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}catch(e){}
+/* The swap is built while the person reads the quote, so the wallet opens on the press. Only for an amount they can pay. */
+var prep=null,buildUrl=function(){return '/swap/build?'+qs()},can=function(){var w=$('sw-q').querySelector('.qwrap');return !busy&&!$('sw-go').disabled&&w&&w.dataset.ok&&(onSol()||!!cw())};
+function ready(){if(can())window.btbReady(buildUrl())}
+['pointerenter','pointerdown','focus'].forEach(function(n){$('sw-go').addEventListener(n,ready)});
+function run(){clearTimeout(prep);if(ctl)ctl.abort();try{history.replaceState({},'','/swap?'+qs())}catch(e){}
  var a=parseFloat(s.amount),q=$('sw-q');if(!(a>0)){q.innerHTML='';$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);return}
  q.innerHTML='<div class="qcard"><div class="skel" style="height:150px;margin:8px 0"></div></div>';setGo('Getting quote...',true);ctl=new AbortController();
- fetch('/swap/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){put(h);qat=Date.now()}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
+ fetch('/swap/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){put(h);qat=Date.now();prep=setTimeout(function(){if(!mine())return;ready();var w=tokens.filter(sameChain)[0];if(w&&!onSol())window.btbCan(w.chainId)},700)}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
 /* While the page is open and used, the quote on it is made again; with the token list open, what each coin is worth is. */
 var qat=0,used=Date.now();['pointerdown','keydown','focus'].forEach(function(n){root.addEventListener(n,function(){used=Date.now()},true)});
 function liveUrl(){if(busy||Date.now()-used>600000)return '';if(!sheet.hidden)return seen?'/swap/tokens?live=1':'';var w=$('sw-q').querySelector('.qwrap');return w&&w.dataset.ok&&Date.now()-qat>9000?'/swap/quote?'+qs():''}
@@ -477,7 +500,7 @@ var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).
 function say(t,c){var m=$('sw-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})}
 async function doSwap(){if(busy)return;busy=true;var done=false;say('');
- try{setGo('Preparing...',true);var r=await fetch('/swap/build?'+qs(),{credentials:'same-origin',cache:'no-store'});var P=await r.json();if(!r.ok)throw new Error(P.error||'Could not build the swap');
+ try{setGo('Preparing...',true);var P=await window.btbPlan(buildUrl());
   if(P.fallback){location.href=P.fallback;return}
   await window.btbRun(P,{go:setGo,say:say});
   done=true;setGo('Swapped',true);say('Done. Your balances will refresh.','ok');fetch('/swap/done',{credentials:'same-origin'});tries=0;setTimeout(function(){s.amount='';paint();$('sw-q').innerHTML='';$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);loadTokens()},3500)

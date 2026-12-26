@@ -3,7 +3,7 @@
 //! Falls back to a plain eth_call of the first step on a node without eth_simulateV1.
 
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub struct Step<'a> {
     pub to: &'a str,
@@ -84,6 +84,14 @@ fn known_text(text: &str) -> Option<&'static str> {
     })
 }
 
+/// A person waits in front of a dry run: all its tries together get this long. Nodes that hang once took over 40 seconds.
+const PATIENCE: Duration = Duration::from_secs(9);
+
+/// What is left until `end`, unless it is too little to be worth another try.
+fn time_left(end: Instant) -> Option<Duration> {
+    Some(end.saturating_duration_since(Instant::now())).filter(|d| *d > Duration::from_secs(1))
+}
+
 /// Each step's result, in order: {"status": "passed"} or {"status": "reverted", "reason": ...}. Steps after the
 /// first failure are "not reached".
 pub async fn steps(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>]) -> Vec<Value> {
@@ -102,8 +110,10 @@ pub async fn steps(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step
         .collect();
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": calls }], "validation": false }, "latest"] });
     // Two tries: a node in the pool may not offer eth_simulateV1.
+    let end = Instant::now() + PATIENCE;
     for _ in 0..2 {
-        let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await else { continue };
+        let Some(left) = time_left(end) else { break };
+        let Ok(v) = crate::rpcpool::post(http, chain, &body, left).await else { continue };
         let Some(results) = v["result"][0]["calls"].as_array() else { continue };
         let mut out = Vec::new();
         let mut failed = false;
@@ -130,7 +140,7 @@ pub async fn steps(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step
     if first.value > 0 {
         c["value"] = json!(format!("0x{:x}", first.value));
     }
-    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [c, "latest"] }), Duration::from_secs(15)).await;
+    let r = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [c, "latest"] }), Duration::from_secs(4)).await;
     let head = match r {
         Ok(v) if v.get("error").is_none() => json!({ "status": "passed" }),
         Ok(v) => json!({ "status": "reverted", "reason": revert_reason(v["error"]["data"].as_str().unwrap_or(""), v["error"]["message"].as_str().unwrap_or("")) }),
@@ -228,8 +238,10 @@ pub async fn run(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'
     let n = calls.len();
     let calls: Vec<Value> = std::iter::once(bal.clone()).chain(calls).chain(std::iter::once(bal)).collect();
     let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [{ "blockStateCalls": [{ "calls": calls }], "validation": false, "traceTransfers": true }, "latest"] });
+    let end = Instant::now() + PATIENCE;
     for _ in 0..3 {
-        let Ok(v) = crate::rpcpool::post(http, chain, &body, Duration::from_secs(20)).await else { continue };
+        let Some(left) = time_left(end) else { break };
+        let Ok(v) = crate::rpcpool::post(http, chain, &body, left).await else { continue };
         let Some(all) = v["result"][0]["calls"].as_array().filter(|a| a.len() == n + 2) else { continue };
         let results = &all[1..=n];
         let mut moved = Moved::default();

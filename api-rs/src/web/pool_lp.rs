@@ -545,7 +545,7 @@ const STYLE: &str = r#".addgrid{display:grid;grid-template-columns:minmax(0,1fr)
 .ach b{font-size:var(--t-body);letter-spacing:0}.st{font-weight:400}.seg2 button,.simchips button,.bgbtn{font-size:var(--t-sub);font-weight:600}.seg2 button.on,.simchips button.on{font-weight:600}
 /* The range as on a phone: the two prices with one stepper each, then one track to pick a width and one for a single token. */
 .rngl{display:none}.alnow b{font-size:var(--t-sub)}.addgrid .acard:has(.rng){gap:10px}
-.bnds{gap:8px}.bnd,html.embed .bnd{padding:10px 10px 10px 14px;background:var(--fill)}.bh,html.embed .bh{margin:0 0 2px}.bi{gap:6px}.bi input{text-align:left;font-size:var(--t-title3)}
+.bnds{gap:8px}.bnds.long .bi{flex-wrap:wrap}.bnds.long .bi input{flex:1 0 100%}.bnds.long .stpr{width:100%}.bnds.long .stpr .stp{flex:1}.bnd,html.embed .bnd{padding:10px 10px 10px 14px;background:var(--fill)}.bh,html.embed .bh{margin:0 0 2px}.bi{gap:6px}.bi input{text-align:left;font-size:var(--t-title3)}
 .stpr{display:inline-flex;flex:none;align-items:center;height:32px;border-radius:999px;background:var(--card);overflow:hidden}.stpr .stp{width:38px;height:32px!important;min-height:0;border-radius:0;background:none!important;box-shadow:none;transform:none}.stpr .stp+.stp{box-shadow:inset 1px 0 0 var(--line)}.stpr .stp:hover{background:var(--fill)!important}.stpr svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round}
 .alchips{grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;padding:3px;border-radius:var(--r);background:var(--fill)}.alchips.one{grid-template-columns:repeat(2,minmax(0,1fr));border-radius:999px}
 .alchips button,html.embed .alchips button{min-height:46px;padding:4px!important;gap:0;border:0!important;border-radius:calc(var(--r) - 3px)!important;background:none!important}.alchips.one button,html.embed .alchips.one button{min-height:34px;border-radius:999px!important}
@@ -610,14 +610,19 @@ function guess(){var P=plan;if(!P)return;var p=P.price1Per0,t=Math.pow(1.0001,P.
  var pr=st.mode==='range'&&P.presets.filter(function(z){return z.range===st.range})[0],apr=one?null:pr?pr.feeAprPct:(P.sim||{}).feeAprPct;
  P.sim=Object.assign({},P.sim,{feeAprPct:apr});V.earn=apr==null?null:{dayUsd:U*apr/36500,monthUsd:U*apr/1200,yearUsd:U*apr/100};
  P.zap=P.short=P.buildError=null;stale=true;paint()}
-async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;stale=false;if(wasN&&j.range.low!=null&&j.range.high!=null){rel='';st.mode='custom';st.min=String(j.range.low);st.max=String(j.range.high);$('al-min').value=px(j.range.low).replace(/,/g,'');$('al-max').value=px(j.range.high).replace(/,/g,'')}paint()}catch(e){if(my===seq&&stale)say('Could not update. Check your connection and tap again.','err')}}
+async function load(){var my=++seq;if(ctl)ctl.abort();ctl=new AbortController();try{var x=await fetch('/pools/lp/plan?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'});var j=await x.json();if(my!==seq)return;if(!x.ok){say(j.error||'Could not load','err');return}plan=j;stale=false;if(wasN&&j.range.low!=null&&j.range.high!=null){rel='';st.mode='custom';st.min=String(j.range.low);st.max=String(j.range.high);$('al-min').value=px(j.range.low).replace(/,/g,'');$('al-max').value=px(j.range.high).replace(/,/g,'')}paint();clearTimeout(prep);prep=setTimeout(ready,700)}catch(e){if(my===seq&&stale)say('Could not update. Check your connection and tap again.','err')}}
 function later(){clearTimeout(timer);timer=setTimeout(load,300)}
 function onAmt(k){return function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(e.target.value!==v)e.target.value=v;st.side=k;st.amt[k]=v;st.amt[1-k]='';if(!v)$('al-amt'+(1-k)).value='';later();guess()}}
 $('al-amt0').addEventListener('input',onAmt(0));$('al-amt1').addEventListener('input',onAmt(1));
 /* The bar: W is half its width in log price, with the price in the middle. */
 var rng=$('al-rng'),TH=rng.querySelectorAll('.th'),drag=null;
 function xOf(v){return Math.max(0,Math.min(100,50+Math.log(v/plan.price1Per0)/W*50))}
-function bar(lo,hi){var p=plan.price1Per0,a=lo==null?null:Math.log(lo/p),b=hi==null?null:Math.log(hi/p),need=Math.max(a==null?0:Math.abs(a),b==null?0:Math.abs(b));
+/* A price too long for its box gets the whole line, with minus and plus under it. Both boxes change together, and never back while a hand is on them. */
+var pen=document.createElement('canvas').getContext('2d'),fitq=false;
+function fit(){if(fitq)return;fitq=true;Promise.resolve().then(function(){fitq=false;var I=[$('al-min'),$('al-max')],B=I[0].closest('.bnds'),was=B.classList.contains('long');if(!I[0].offsetWidth)return;B.classList.remove('long');
+ var c=getComputedStyle(I[0]);pen.font=c.fontWeight+' '+c.fontSize+' '+c.fontFamily;var long=I.some(function(i){return pen.measureText(i.value).width+4>i.clientWidth});if(long||was&&(drag||I.indexOf(document.activeElement)>=0))B.classList.add('long')})}
+addEventListener('resize',fit);['al-min','al-max'].forEach(function(i){$(i).addEventListener('input',fit)});
+function bar(lo,hi){fit();var p=plan.price1Per0,a=lo==null?null:Math.log(lo/p),b=hi==null?null:Math.log(hi/p),need=Math.max(a==null?0:Math.abs(a),b==null?0:Math.abs(b));
  if(!drag){if(refit||!W||need>W*0.96||(need&&need<W*0.12)){W=(need||0.4)*1.45}refit=false}
  var x=a==null?0:xOf(lo),y=b==null?100:xOf(hi);$('al-band').style.left=x+'%';$('al-band').style.width=Math.max(0.6,y-x)+'%';$('al-band').style.setProperty('--at',(one==='above'?0:one==='below'?100:Math.max(0,Math.min(100,(50-x)/Math.max(0.6,y-x)*100)))+'%');TH[0].style.left=x+'%';TH[1].style.left=y+'%';
  var gap=(y-x)/100*rng.clientWidth;rng.style.setProperty('--cut',Math.max(0,22-gap/2)>0?Math.min(11,22-gap/2)+'px':'0px');
@@ -646,17 +651,23 @@ r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)
  else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),pt=b.dataset.part!=null&&plan.parts&&plan.parts[plan.syms[k]],bal=(pt&&pt[b.dataset.part])||(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);guess();load()}}});
 async function add(){if(busy)return;busy=true;var done=false,pay=payAs?'&pay='+payAs:'';say('');
  try{var side=st.side,amtv=st.amt[side];var sym=function(k){return plan.syms[k]};
-  if(SOL&&plan&&plan.zap){go('Preparing...',true);var rz=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pz=await rz.json();if(!rz.ok)throw new Error(Pz.error||'Could not build the zap');location.href=Pz.fallback;return}
-  if(plan&&plan.zap&&await window.btbCan(plan.chainId)){go('Preparing...',true);var ra=await fetch('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(plan.zap.from)+'&amount='+enc(amtv)+rangeQ(),{credentials:'same-origin',cache:'no-store'});var Pa=await ra.json();
-   if(ra.ok&&!Pa.fallback){await window.btbRun(Pa,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});return}}
+  if(SOL&&plan&&plan.zap){go('Preparing...',true);var Pz=await window.btbPlan('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ());location.href=Pz.fallback;return}
+  if(plan&&plan.zap&&await window.btbCan(plan.chainId)){go('Preparing...',true);var Pa=await window.btbPlan('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(plan.zap.from)+'&amount='+enc(amtv)+rangeQ()).catch(function(){return null});
+   if(Pa&&!Pa.fallback){await window.btbRun(Pa,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});return}}
   if(plan&&plan.zap){var z=plan.zap;go('Preparing swap...',true);var r1=await fetch('/swap/build?chain='+plan.chainId+'&from='+enc(z.from)+'&to='+enc(z.to)+'&amount='+enc(z.swapAmount),{credentials:'same-origin',cache:'no-store'});var P1=await r1.json();if(!r1.ok)throw new Error(P1.error||'Could not build the swap');
    if(P1.fallback){location.href=P1.fallback;return}
    say('Swap '+amt(z.swapAmount)+' '+z.from+' for '+z.to);await window.btbRun(P1,{go:go,say:say});amtv=z.lpAmount;if(plan.payChoice&&z.to===plan.payChoice.symbol)pay='&pay=wrapped';go('Waiting for balances...',true);await new Promise(function(f){setTimeout(f,3500)})}
-  go('Preparing...',true);var r2=await fetch('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+pay+rangeQ(),{credentials:'same-origin',cache:'no-store'});var P2=await r2.json();if(!r2.ok)throw new Error(P2.error||'Could not build the deposit');
+  go('Preparing...',true);var P2=await window.btbPlan('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+pay+rangeQ());
   if(P2.fallback){location.href=P2.fallback;return}
   await window.btbRun(P2,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing more was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)load()}}
+/* Built and dry run while the person looks at the numbers, so the wallet opens on the press. */
+var prep=null;function ready(){if(busy||stale||!plan||!cw()||$('al-go').disabled||!(parseFloat(st.amt[st.side])>0))return;var s=plan.syms[st.side],a=st.amt[st.side],z=plan.zap,tail='&amount='+enc(a);
+ if(z&&SOL)return window.btbReady('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(s)+tail+rangeQ());
+ if(z)return window.btbCan(plan.chainId).then(function(c){if(c&&!busy&&!stale)window.btbReady('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(z.from)+tail+rangeQ())});
+ if(!SOL)window.btbCan(plan.chainId);window.btbReady('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(s)+tail+(payAs?'&pay='+payAs:'')+rangeQ())}
+['pointerenter','pointerdown','focus'].forEach(function(n){$('al-go').addEventListener(n,ready)});
 $('al-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}add()});
 try{var f0=$('lp0');if(f0){plan=JSON.parse(f0.textContent);var L0=parseFloat(r.dataset.low),H0=parseFloat(r.dataset.high),m0=st.mode;if(L0<H0){st.mode='custom';st.min=String(plan.price1Per0*(1+L0/100));st.max=String(plan.price1Per0*(1+H0/100))}guess();st.mode=m0}}catch(e){plan=null}
 load()})();

@@ -127,7 +127,12 @@ async fn try_one(http: &reqwest::Client, chain: i64, url: &'static str, body: &V
         Ok(r) => match r.json::<Value>().await {
             Ok(v) => {
                 if let Some(msg) = is_rpc_node_error(&v) {
-                    rest(chain, url);
+                    // A node without dry runs is still a good node for everything else.
+                    if body["method"] == "eth_simulateV1" {
+                        NO_SIM.lock().unwrap().insert(url, Instant::now());
+                    } else {
+                        rest(chain, url);
+                    }
                     return Err(format!("{url}: {msg}"));
                 }
                 if let Some(arr) = v.as_array()
@@ -257,7 +262,40 @@ async fn post_after(http: &reqwest::Client, a: &Ahead, body: &Value, timeout: Du
     Err(last)
 }
 
+/// Nodes that refused a dry run (eth_simulateV1), and when: they are asked last for a while.
+static NO_SIM: std::sync::LazyLock<Mutex<HashMap<&'static str, Instant>>> = std::sync::LazyLock::new(Default::default);
+
+/// The first good answer of up to four nodes, each started a little after the one before (or at once when that one failed).
+async fn race(http: &reqwest::Client, chain: i64, nodes: &[&'static str], body: &Value, timeout: Duration) -> Result<Value, String> {
+    let end = tokio::time::Instant::now() + timeout;
+    let mut running = futures::stream::FuturesUnordered::new();
+    let mut waiting = nodes.iter().take(4);
+    let mut last = String::from("no RPC for this chain");
+    loop {
+        if let Some(url) = waiting.next() {
+            running.push(try_one(http, chain, url, body, timeout));
+        } else if running.is_empty() {
+            return Err(last);
+        }
+        let step = if waiting.len() > 0 { tokio::time::Instant::now() + Duration::from_millis(600) } else { end };
+        match tokio::time::timeout_at(step.min(end), futures::StreamExt::next(&mut running)).await {
+            Ok(Some(Ok(v))) => return Ok(v),
+            Ok(Some(Err(e))) => last = e,
+            Ok(None) => {}
+            Err(_) if tokio::time::Instant::now() >= end => return Err(format!("no node answered in {} seconds", timeout.as_secs())),
+            Err(_) => {}
+        }
+    }
+}
+
 async fn send(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duration) -> Result<Value, String> {
+    // A dry run has a person waiting for it, and nodes that hang are common there: more of them are asked at once.
+    if body["method"] == "eth_simulateV1" {
+        let mut nodes = order(chain);
+        let no = NO_SIM.lock().unwrap().clone();
+        nodes.sort_by_key(|u| no.get(u).is_some_and(|t| t.elapsed() < Duration::from_mins(10)));
+        return race(http, chain, &nodes, body, timeout.min(Duration::from_secs(9))).await;
+    }
     let nodes: Vec<&'static str> = order(chain).into_iter().take(3).collect();
     if nodes.is_empty() {
         return Err("no RPC for this chain".into());
@@ -610,5 +648,42 @@ mod after_tests {
         assert_eq!(r["result"][0]["calls"].as_array().unwrap().len(), 1);
         assert!(as_asked(&a, &call, json!({ "error": { "message": "method not found" } })).is_err());
         assert!(as_asked(&a, &call, json!({ "result": [{ "calls": [ok, { "status": "0x0" }, ok] }] })).is_err());
+    }
+}
+
+#[cfg(test)]
+mod race_tests {
+    use super::*;
+
+    /// A small node: waits, then answers.
+    async fn node(ms: u64, answer: Value) -> &'static str {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", l.local_addr().unwrap());
+        let app = axum::Router::new().fallback(move || { let a = answer.clone(); async move { tokio::time::sleep(Duration::from_millis(ms)).await; axum::Json(a) } });
+        tokio::spawn(async move { axum::serve(l, app).await.unwrap() });
+        Box::leak(url.into_boxed_str())
+    }
+
+    #[tokio::test]
+    async fn a_dry_run_does_not_wait_for_nodes_that_hang() {
+        let http = reqwest::Client::new();
+        let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_simulateV1", "params": [] });
+        let good = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "result": "fine" });
+        let refuses = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "error": { "code": -32601, "message": "method not found" } });
+        let (hang, hang2) = (node(60_000, good.clone()).await, node(60_000, good.clone()).await);
+        let (no, ok) = (node(0, refuses).await, node(20, good).await);
+
+        let t = Instant::now();
+        let v = race(&http, 1, &[hang, hang2, ok], &body, Duration::from_secs(8)).await.unwrap();
+        assert!(v["result"] == "fine" && t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+
+        // One that refuses hands over at once, without the pause.
+        let t = Instant::now();
+        assert!(race(&http, 1, &[no, ok], &body, Duration::from_secs(8)).await.is_ok() && t.elapsed() < Duration::from_millis(550), "{:?}", t.elapsed());
+
+        // Nobody answers: it ends when it said it would.
+        let t = Instant::now();
+        assert!(race(&http, 1, &[hang, hang2], &body, Duration::from_secs(2)).await.is_err() && t.elapsed() < Duration::from_millis(2500), "{:?}", t.elapsed());
+        assert!(race(&http, 1, &[], &body, Duration::from_secs(2)).await.is_err());
     }
 }

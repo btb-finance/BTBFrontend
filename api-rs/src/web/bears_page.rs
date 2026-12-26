@@ -208,7 +208,7 @@ r.addEventListener('click',async function(e){var c=e.target.closest('.cub');if(c
  if(!/(?:^|; )btb_wallet=0x/.test(document.cookie)){$('walletbtn').click();return}
  busy=true;var orig=b.innerHTML,done=false,msg=b.closest('.bc').querySelector('[data-msg]');
  var say=function(t,k){msg.textContent=t||'';msg.className='swmsg'+(k?' '+k:'')},lock=function(d){r.querySelectorAll('button,#bcount').forEach(function(x){x.disabled=d||x.id==='bless'&&n<2})},go=function(t){b.textContent=t;lock(true)};
- try{say('');go('Preparing...');var x=await fetch('/nft/build?action='+b.dataset.a+'&n='+b.dataset.n,{credentials:'same-origin',cache:'no-store'}),P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
+ try{say('');go('Preparing...');var P=await window.btbPlan('/nft/build?action='+b.dataset.a+'&n='+b.dataset.n);
   if(P.fallback){location.href=P.fallback;return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:go,say:say});done=true;say(b.dataset.a==='bear_mint'?'Welcome home, bear. Stake it to start earning.':'Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
