@@ -55,6 +55,9 @@ const FIRST: Duration = Duration::from_mins(5);
 const MOST_VAULTS: usize = 1_500;
 const MOST_OTHERS: usize = 4_000;
 const DAY: i64 = 86_400;
+/// A price is the one from 7 or 30 days ago only when it is this near; otherwise a node is asked, at most this often.
+const NEAR: i64 = DAY / 2;
+const ASK_PAST: i64 = 6 * 3600;
 /// What is pretended to go in, in dollars.
 const TRY_USD: f64 = 1_000.0;
 /// Shares to ask the price of: many, because a share can have 18 decimals over a coin with 6.
@@ -83,7 +86,7 @@ struct Chain {
     #[serde(default)]
     tried: i64,
     #[serde(default)]
-    past: i64,
+    past_asked: i64,
     vaults: BTreeMap<String, Vault>,
     /// Addresses that log the same event and are no vault, and when that was seen: asked again after a week.
     others: BTreeMap<String, i64>,
@@ -364,11 +367,26 @@ async fn ask_any(http: &reqwest::Client, chain: i64, addrs: &[String], asks: &[(
     ask_usual(http, chain, addrs, asks).await
 }
 
+/// The block `days` before `head`, by the speed of the blocks between `seen` and `head`.
+fn nearer(head: (u64, i64), seen: (u64, i64), days: f64) -> Option<u64> {
+    let per = (head.1 - seen.1) as f64 / head.0.checked_sub(seen.0).filter(|n| *n > 0)? as f64;
+    head.0.checked_sub((days * 86_400.0 / per.max(0.01)) as u64)
+}
+
+/// Whether a note is there from about `days` ago.
+fn has_note(v: &Vault, t: i64, days: i64) -> bool {
+    v.notes.iter().any(|n| (t - n.0 - days * DAY).abs() <= NEAR)
+}
+
 /// Share prices (coins in base units for SHARES) `days` ago and when that was. None where no free node keeps that state.
 async fn past_prices(http: &reqwest::Client, chain: i64, addrs: &[String], days: f64, head: (u64, i64), block_secs: f64) -> Option<(Vec<Option<f64>>, i64)> {
     let asks = [("convertToAssets(uint256)", Some(SHARES.to_string()))];
     let at = head.0.checked_sub((days * 86_400.0 / block_secs.max(0.01)) as u64)?;
-    if crate::onecall::on(chain) && let Some((r, t)) = ask(http, chain, addrs, &asks, Value::Null, at).await && (0.5..2.0).contains(&((head.1 - t) as f64 / (days * 86_400.0))) {
+    if crate::onecall::on(chain) && let Some((mut r, mut t)) = ask(http, chain, addrs, &asks, Value::Null, at).await && (0.5..2.0).contains(&((head.1 - t) as f64 / (days * 86_400.0))) {
+        // Blocks were faster or slower than guessed: once more, with the speed really seen.
+        if ((head.1 - t) as f64 - days * 86_400.0).abs() > 3_600.0 && let Some(at) = nearer(head, (at, t), days) && let Some((r2, t2)) = ask(http, chain, addrs, &asks, Value::Null, at).await && ((head.1 - t2) as f64 - days * 86_400.0).abs() < ((head.1 - t) as f64 - days * 86_400.0).abs() {
+            (r, t) = (r2, t2);
+        }
         return Some((r.iter().map(|w| w[0].map(|w| u256_f(&w, 0))).collect(), t));
     }
     crate::onecall::fell_back();
@@ -731,15 +749,14 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     c.coins.retain(|a, _| coins.contains(a));
     c.read = t;
 
-    // The past of vaults that have no notes from then, once a day and at once for new ones.
-    let ask_past = t - c.past > 20 * 3600;
-    for days in [7.0, 30.0] {
-        let want = (days * 86_400.0) as i64;
-        let need: Vec<String> = c.vaults.iter().filter(|(a, v)| (ask_past || names.contains_key(a)) && !v.notes.iter().any(|n| (t - n.0 - want).abs() < want / 5)).map(|x| x.0.clone()).collect();
+    // The past of vaults that have no notes from then, a few times a day and at once for new ones.
+    let ask_past = t - c.past_asked > ASK_PAST;
+    for days in [7, 30] {
+        let need: Vec<String> = c.vaults.iter().filter(|(a, v)| (ask_past || names.contains_key(a)) && !has_note(v, t, days)).map(|x| x.0.clone()).collect();
         if need.is_empty() {
             continue;
         }
-        if let Some((r, when)) = past_prices(http, chain, &need, days, head, c.block_secs).await {
+        if let Some((r, when)) = past_prices(http, chain, &need, days as f64, head, c.block_secs).await {
             for (a, p) in need.iter().zip(r) {
                 let dec = c.vaults[a].dec;
                 let ten = 10f64.powi(dec as i32 - c.coins[&c.vaults[a].coin].dec as i32);
@@ -751,7 +768,7 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
         }
     }
     if ask_past {
-        c.past = t;
+        c.past_asked = t;
     }
 
     // Money in and out, pretended: all of them once a day, new ones at once.
@@ -843,16 +860,16 @@ fn believable(apy: f64) -> bool {
 
 pub const UNVERIFIED: &str = "BTB does not know who made this vault. The name is only what the contract calls itself, and a vault with this shape can be written to keep your money. Check the project yourself before you put anything in.";
 
-fn show(chain: i64, addr: &str, v: &Vault, c: &Chain, t: i64) -> Value {
+fn show(chain: i64, addr: &str, v: &Vault, c: &Chain) -> Value {
     let r2 = |x: f64| crate::pools::num(crate::pools::js_round(x * 100.0) / 100.0);
-    let (week, month) = (rate(v, t, 7), rate(v, t, 30));
+    let (week, month) = (rate(v, c.read, 7), rate(v, c.read, 30));
     let ok = |r: Option<(f64, f64)>| r.map(|x| x.0).filter(|x| believable(*x));
     let jump = week.filter(|x| !believable(x.0)).map(|(apy, days)| format!("The share price moved {:.1}% in {days:.0} days. That is no yearly rate, so none is shown.", ((1.0 + apy / 100.0).powf(days / 365.0) - 1.0) * 100.0));
     let mut o = json!({
         "vault": addr, "chain": crate::portfolio::chain_label(chain), "chainId": chain, "name": v.name, "symbol": v.symbol,
         "token": c.coins[&v.coin].symbol, "tokenAddress": v.coin,
         "tvlUsd": v.usd.map(|x| crate::pools::num(x.round())), "totalAssets": v.total, "sharePrice": v.price,
-        "apyPct": ok(week).map(r2), "apyDays": ok(week).and(week).map(|x| r2(x.1)), "apy30dPct": ok(month).map(r2), "apyNote": jump,
+        "apyPct": ok(week).map(r2), "apyDays": ok(week).and(week).map(|x| r2(x.1)), "apy30dPct": ok(month).map(r2), "apy30dDays": ok(month).and(month).map(|x| r2(x.1)), "apyNote": jump,
         "madeBy": v.maker, "unverified": v.maker.is_none(),
         "test": match &v.test {
             Some(x) => json!({
@@ -892,7 +909,6 @@ pub async fn find_vaults(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
     let all: Vec<(i64, Arc<Chain>)> = { let g = ALL.read().unwrap(); LOGS.iter().filter(|l| chain.is_none_or(|c| c == l.0)).filter_map(|l| Some((l.0, g.get(&l.0)?.clone()))).collect() };
     let waiting: Vec<String> = LOGS.iter().filter(|l| chain.is_none_or(|c| c == l.0) && !all.iter().any(|x| x.0 == l.0)).map(|l| crate::portfolio::chain_label(l.0)).collect();
-    let t = now();
     let (mut rows, mut hidden, mut odd, mut unsized_) = (Vec::new(), 0, 0, 0);
     for (id, c) in &all {
         for (addr, v) in c.vaults.iter().filter(|(_, v)| v.silent == 0) {
@@ -913,17 +929,17 @@ pub async fn find_vaults(a: &Map<String, Value>) -> Result<Value, ToolError> {
             rows.push((*id, addr, v, c));
         }
     }
-    let key = |v: &Vault| if by_size { v.usd.unwrap_or(0.0) } else { rate(v, t, 7).map(|x| x.0).filter(|x| believable(*x)).unwrap_or(f64::MIN) };
+    let key = |v: &Vault, c: &Chain| if by_size { v.usd.unwrap_or(0.0) } else { rate(v, c.read, 7).map(|x| x.0).filter(|x| believable(*x)).unwrap_or(f64::MIN) };
     // Vaults of known makers always come before the others, whatever rate those show.
-    rows.sort_by(|x, y| y.2.maker.is_some().cmp(&x.2.maker.is_some()).then(key(y.2).partial_cmp(&key(x.2)).unwrap_or(std::cmp::Ordering::Equal)));
+    rows.sort_by(|x, y| y.2.maker.is_some().cmp(&x.2.maker.is_some()).then(key(y.2, y.3).partial_cmp(&key(x.2, x.3)).unwrap_or(std::cmp::Ordering::Equal)));
     let total = rows.len();
     let list: Vec<Value> = rows.into_iter().skip(skip).take(n).map(|(id, addr, v, c)| {
-        let mut o = show(id, addr, v, c, t);
+        let mut o = show(id, addr, v, c);
         if let Some(d) = &v.doubt { o["numbersNotTrusted"] = json!(format!("Do not rely on these numbers: {d}.")); }
         o
     }).collect();
     let mut notes = vec![
-        "apyPct: how much the share price really grew over apyDays days, as a yearly rate, after the vault's own fees. Extra reward tokens are not in it (merkl_incentives lists those).".to_string(),
+        "apyPct: how much the share price really grew over apyDays days, as a yearly rate, after the vault's own fees. Extra reward tokens are not in it (merkl_incentives lists those). apy30dPct is the same over apy30dDays days, which is as near to 30 as a price is known.".to_string(),
         format!("test: a deposit of ${TRY_USD:.0} and a withdrawal right after it, pretended on a node once a day from a made up address. Nothing is signed. moneyBackAtOnce no: nothing came back in the same block, nor two minutes later where a node could try that, so the vault makes you wait or has nothing free now. A vault open only to some wallets refuses the test."),
         "Vaults are found by the deposits people make: one with no deposit in the blocks searched is missing here. Every vault carries contract risk. Not financial advice.".to_string(),
     ];
@@ -993,6 +1009,28 @@ mod tests {
         assert!(doubt(105.0, 2.0, 100.0, None, true).is_some());
         assert!(doubt(2e6, 1.0, 2e6, Some(1e6), false).is_some());
         assert_eq!(doubt(2e6, 1.0, 2e6, Some(1e6), true), None);
+    }
+
+    /// Found by Roberto Fajardo (yield-checks), 2026-12-27: a price from 32 days ago was taken for the one from 30 days ago.
+    #[test]
+    fn the_month_is_30_days_and_says_so() {
+        let t = 100 * DAY;
+        let v = |notes: &[(i64, f64)]| Vault { price: 1.02, notes: notes.to_vec(), ..Default::default() };
+        let mut old = v(&[(t - 32 * DAY, 1.0), (t - 7 * DAY, 1.015)]);
+        assert!(!has_note(&old, t, 30) && has_note(&old, t, 7));
+        assert!((rate(&old, t, 30).unwrap().1 - 32.0).abs() < 0.01);
+        old.notes.insert(1, (t - 30 * DAY, 1.004));
+        assert!(has_note(&old, t, 30) && (rate(&old, t, 30).unwrap().1 - 30.0).abs() < 0.01);
+        // Until the next time a node is asked the window stays within a day of 30.
+        assert!(NEAR + ASK_PAST < DAY);
+        // Blocks of 2 seconds guessed as 2.2: the second try lands on the day.
+        let head = (10_000_000u64, 50_000_000i64);
+        let first = head.0 - (30.0 * 86_400.0 / 2.2) as u64;
+        let at = nearer(head, (first, head.1 - (head.0 - first) as i64 * 2), 30.0).unwrap();
+        assert!((((head.0 - at) * 2) as i64 - 30 * DAY).abs() < 60);
+        let mut c = Chain { read: t, ..Default::default() };
+        c.coins.insert(String::new(), Coin::default());
+        assert_eq!(show(1, "0x0", &old, &c)["apy30dDays"].as_f64(), Some(30.0));
     }
 
     #[test]
