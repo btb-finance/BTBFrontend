@@ -100,7 +100,8 @@ CREATE TABLE IF NOT EXISTS api_keys (id text PRIMARY KEY, wallet text NOT NULL, 
 CREATE INDEX IF NOT EXISTS api_keys_wallet ON api_keys (wallet);
 CREATE TABLE IF NOT EXISTS api_topups (tx text PRIMARY KEY, chain bigint NOT NULL, wallet text NOT NULL, amount bigint NOT NULL, at bigint NOT NULL);
 CREATE TABLE IF NOT EXISTS api_usage (id bigserial PRIMARY KEY, wallet text NOT NULL, tool text NOT NULL, cost bigint NOT NULL, at bigint NOT NULL);
-CREATE INDEX IF NOT EXISTS api_usage_wallet ON api_usage (wallet, at DESC)
+CREATE INDEX IF NOT EXISTS api_usage_wallet ON api_usage (wallet, at DESC);
+CREATE TABLE IF NOT EXISTS api_key_use (key_hash text PRIMARY KEY, calls bigint NOT NULL DEFAULT 0, first_used bigint NOT NULL, last_used bigint NOT NULL)
 "#;
 
 pub async fn init(db: &Option<PgPool>) {
@@ -116,6 +117,7 @@ pub async fn init(db: &Option<PgPool>) {
             loop {
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 flush(&db).await;
+                flush_key_use(&db).await;
             }
         });
     }
@@ -204,6 +206,102 @@ async fn flush(db: &PgPool) {
             }
         }
     }
+}
+
+// ---- how often each key is used (the owner of BTB sees it at /keys) ----
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct KeyUse {
+    calls: i64,
+    first: i64,
+    last: i64,
+}
+
+impl KeyUse {
+    fn add(&mut self, o: &KeyUse) {
+        self.first = if self.first == 0 { o.first } else { self.first.min(o.first) };
+        self.last = self.last.max(o.last);
+        self.calls += o.calls;
+    }
+}
+
+/// Requests per key hash since the last write. Only hashes of keys that exist.
+static KEY_USE: LazyLock<Mutex<HashMap<String, KeyUse>>> = LazyLock::new(Default::default);
+
+fn note_key_use(h: &str) {
+    if let Ok(mut m) = KEY_USE.lock() {
+        let t = now();
+        m.entry(h.to_string()).or_default().add(&KeyUse { calls: 1, first: t, last: t });
+    }
+}
+
+/// Writes the counts. They wait for the next round when the database does not take them.
+async fn flush_key_use(db: &PgPool) {
+    let batch: Vec<(String, KeyUse)> = match KEY_USE.lock() {
+        Ok(mut m) if !m.is_empty() => m.drain().collect(),
+        _ => return,
+    };
+    let hashes: Vec<&str> = batch.iter().map(|(h, _)| h.as_str()).collect();
+    let col = |f: fn(&KeyUse) -> i64| batch.iter().map(|(_, u)| f(u)).collect::<Vec<i64>>();
+    let done = sqlx::query(
+        "INSERT INTO api_key_use (key_hash, calls, first_used, last_used) SELECT * FROM UNNEST($1::text[], $2::bigint[], $3::bigint[], $4::bigint[])
+         ON CONFLICT (key_hash) DO UPDATE SET calls = api_key_use.calls + EXCLUDED.calls, last_used = GREATEST(api_key_use.last_used, EXCLUDED.last_used)",
+    )
+    .bind(&hashes).bind(col(|u| u.calls)).bind(col(|u| u.first)).bind(col(|u| u.last))
+    .execute(db)
+    .await;
+    if let Err(e) = done {
+        tracing::warn!(error = %e, "key use not saved; kept for the next round");
+        if let Ok(mut m) = KEY_USE.lock() {
+            for (h, u) in batch {
+                m.entry(h).or_default().add(&u);
+            }
+        }
+    }
+}
+
+/// Every key ever made, newest first, for the admin page: whose, when made, how much used. Never the key or its hash.
+pub async fn all_keys(db: &Option<PgPool>) -> Result<Vec<Value>, String> {
+    let since = now() - 30 * 86_400;
+    let e = |e: sqlx::Error| e.to_string();
+    // (keys, accounts, stored use, calls and last call of each account in 30 days)
+    let (mut keys, accounts, mut used, recent): (Vec<ApiKey>, Vec<Account>, HashMap<String, KeyUse>, HashMap<String, (i64, i64)>) = match db {
+        Some(db) => (
+            sqlx::query_as::<_, (String, String, String, String, String, i64, Option<i64>)>("SELECT id, wallet, name, key_hash, key_prefix, created, revoked FROM api_keys").fetch_all(db).await.map_err(e)?.into_iter().map(|(id, wallet, name, key_hash, key_prefix, created, revoked)| ApiKey { id, wallet, name, key_hash, key_prefix, created, revoked }).collect(),
+            sqlx::query_as::<_, (String, Option<String>, Option<String>, i64, i64)>("SELECT wallet, key_hash, key_prefix, balance, created FROM api_accounts").fetch_all(db).await.map_err(e)?.into_iter().map(|(wallet, key_hash, key_prefix, balance, created)| Account { wallet, key_hash, key_prefix, balance, created }).collect(),
+            sqlx::query_as::<_, (String, i64, i64, i64)>("SELECT key_hash, calls, first_used, last_used FROM api_key_use").fetch_all(db).await.map_err(e)?.into_iter().map(|(h, calls, first, last)| (h, KeyUse { calls, first, last })).collect(),
+            sqlx::query_as::<_, (String, i64, i64)>("SELECT wallet, count(*), max(at) FROM api_usage WHERE at >= $1 GROUP BY wallet").bind(since).fetch_all(db).await.map_err(e)?.into_iter().map(|(w, n, at)| (w, (n, at))).collect(),
+        ),
+        None => with_file(|st| {
+            let mut recent: HashMap<String, (i64, i64)> = HashMap::new();
+            for u in st.usage.iter().filter(|u| u.at >= since) {
+                let r = recent.entry(u.wallet.clone()).or_default();
+                *r = (r.0 + 1, r.1.max(u.at));
+            }
+            (st.keys.clone(), st.accounts.values().cloned().collect(), HashMap::new(), recent)
+        }),
+    };
+    if let Ok(m) = KEY_USE.lock() {
+        for (h, u) in m.iter() {
+            used.entry(h.clone()).or_default().add(u);
+        }
+    }
+    for a in &accounts {
+        if let (Some(h), Some(p)) = (&a.key_hash, &a.key_prefix) && !keys.iter().any(|k| &k.key_hash == h) {
+            keys.push(ApiKey { id: "legacy".into(), wallet: a.wallet.clone(), name: "Default (legacy)".into(), key_hash: h.clone(), key_prefix: p.clone(), created: a.created, revoked: None });
+        }
+    }
+    keys.sort_by_key(|k| std::cmp::Reverse(k.created));
+    Ok(keys.iter().map(|k| {
+        let u = used.get(&k.key_hash);
+        let r = recent.get(&k.wallet);
+        json!({
+            "name": k.name, "prefix": k.key_prefix, "owner": k.wallet, "created": k.created, "revoked": k.revoked,
+            "calls": u.map_or(0, |u| u.calls), "lastUsed": u.map(|u| u.last),
+            "accountCalls30d": r.map_or(0, |r| r.0), "accountLastCall": r.map(|r| r.1),
+            "balanceUsd": accounts.iter().find(|a| a.wallet == k.wallet).map_or(0.0, |a| a.balance as f64 / 1e6),
+        })
+    }).collect())
 }
 
 fn now() -> i64 {
@@ -314,7 +412,16 @@ pub async fn revoke_key(db: &Option<PgPool>, wallet: &str, id: &str) -> bool {
     changed
 }
 
+/// The account of a key somebody called with. Counts the request for the key.
 pub async fn by_key(db: &Option<PgPool>, key: &str) -> Option<Account> {
+    let a = find_key(db, key).await;
+    if a.is_some() {
+        note_key_use(&hash(key.trim()));
+    }
+    a
+}
+
+async fn find_key(db: &Option<PgPool>, key: &str) -> Option<Account> {
     let trimmed = key.trim();
     let h = hash(trimmed);
     match db {
@@ -840,6 +947,12 @@ mod tests {
         super::KEYS.lock().unwrap().clear();
         assert_eq!(super::import(&None, &saved).await.unwrap(), 1);
         assert_eq!(super::by_key(&None, &key).await.unwrap().wallet, "0xaa");
+        // The admin list counts the calls of a known key and never holds the key or its hash.
+        assert!(super::by_key(&None, "btb_unknown").await.is_none());
+        let l = super::all_keys(&None).await.unwrap();
+        assert_eq!((l.len(), l[0]["calls"].as_i64(), l[0]["owner"].as_str(), l[0]["name"].as_str()), (1, Some(1), Some("0xaa"), Some("bot")));
+        let text = serde_json::to_string(&l).unwrap();
+        assert!(!text.contains(&key) && !text.contains(&super::hash(&key)));
     }
 }
 

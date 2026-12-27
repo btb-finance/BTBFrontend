@@ -138,6 +138,10 @@ pub async fn init(db: &Option<PgPool>) {
             return;
         }
     }
+    // Rows from before only the site was kept: cut the page off, it can hold somebody's wallet.
+    if let Err(e) = sqlx::query(r"UPDATE btb_api_callers SET origin = lower(regexp_replace(regexp_replace(origin, '^[A-Za-z]+://([^/?#]*@)?', ''), '[/?#].*$', '')) WHERE origin ~ '[/?#@]'").execute(&pool).await {
+        eprintln!("stats origin cleanup error: {e}");
+    }
     let cutoff_day = (chrono::Utc::now() - chrono::Duration::days(30)).format("%Y-%m-%d").to_string();
     let daily_rows: Vec<(String, String, String, String, i64, i64, i64)> = sqlx::query_as(
         "SELECT day, client, tool, transport, calls, errors, total_ms FROM btb_api_daily WHERE day >= $1",
@@ -197,7 +201,7 @@ pub async fn init(db: &Option<PgPool>) {
                 kind,
                 label,
                 user_agent: ua,
-                origin,
+                origin: site_of(&origin),
                 first_seen,
                 last_seen,
                 calls: calls.max(0) as u64,
@@ -353,6 +357,13 @@ pub fn forget_callers(cut: i64) {
     }
 }
 
+/// The site a call came from, never the page: a page address can hold somebody's wallet.
+fn site_of(origin: &str) -> String {
+    let o = origin.trim();
+    let host = o.split_once("://").map_or(o, |(_, rest)| rest).split(['/', '?', '#', '\\']).next().unwrap_or("");
+    clean_text(host.rsplit('@').next().unwrap_or(""), 120).to_lowercase()
+}
+
 fn clean_text(s: &str, max: usize) -> String {
     s.chars().filter(|c| !c.is_control()).take(max).collect()
 }
@@ -446,7 +457,7 @@ pub fn record_caller(info: CallerInfo<'_>, tool: &str, ok: bool, started: Instan
         (id, lbl)
     };
     let ua = clean_text(info.user_agent, 120);
-    let origin = clean_text(info.origin, 120);
+    let origin = site_of(info.origin);
     if s.callers.len() <= 2_000 || s.callers.contains_key(&caller_id) {
         let rec = s.callers.entry(caller_id.clone()).or_insert_with(|| CallerRec {
             kind: info.kind.to_string(),
@@ -671,10 +682,12 @@ pub fn report() -> Value {
         .into_iter()
         .take(40)
         .map(|(id, c)| {
+            // A key's own id and label name its owner (a wallet or an email): this report is public, so both are hashed.
+            let owner = (c.kind == "key").then(|| hash_ip(id));
             json!({
-                "id": id,
+                "id": owner.as_ref().map_or_else(|| id.clone(), |h| format!("key:{h}")),
                 "kind": c.kind,
-                "label": c.label,
+                "label": owner.as_ref().map_or_else(|| c.label.clone(), |h| format!("API key #{}", &h[..6])),
                 "origin": c.origin,
                 "userAgent": c.user_agent,
                 "calls": c.calls,
@@ -744,6 +757,28 @@ mod tests {
         assert!(r["paid"]["byVia"].as_array().unwrap().iter().any(|t| t["via"] == "key"));
         assert!(is_monitor("x402-observer/1.0 (uptime+trust monitor)"));
         assert!(!is_monitor("curl/8.7.1"));
+    }
+
+    #[test]
+    fn keeps_the_site_and_never_the_page() {
+        assert_eq!(site_of("https://mcp.btb.finance/portfolio/0xc79ff84637a86a8de468a3bd34f9f6a86f02611a"), "mcp.btb.finance");
+        assert_eq!(site_of("https://Site.example?wallet=0xabc"), "site.example");
+        assert_eq!(site_of("https://me:pass@site.example:8080/x"), "site.example:8080");
+        assert_eq!(site_of("btb-terminal.pages.dev"), "btb-terminal.pages.dev");
+        assert_eq!((site_of(""), site_of("null")), (String::new(), "null".into()));
+    }
+
+    #[test]
+    fn the_public_report_never_names_a_key_owner() {
+        let wallet = "0x00000000000000000000000000000000000c0de1";
+        for _ in 0..500 {
+            record_caller(CallerInfo { transport: "rest", kind: "key", client: "Scripts (REST)", wallet: Some(wallet), ip: "1.2.3.4", user_agent: "keytest/1", origin: "https://a.example/w/0xdead" }, "price", true, Instant::now());
+        }
+        let r = report();
+        let c = r["topCallers"].as_array().unwrap().iter().find(|c| c["userAgent"] == "keytest/1").unwrap().clone();
+        assert!(c["label"].as_str().unwrap().starts_with("API key #") && c["origin"] == "a.example");
+        let all = r.to_string();
+        assert!(!all.contains(wallet) && !all.contains("0xdead") && !all.contains("0x0000…"));
     }
 
     #[test]

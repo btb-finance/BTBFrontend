@@ -69,14 +69,14 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "pool", action: "search", legacy: "search_pools", summary: "Search pools by token, chain, DEX, TVL or risk grade", read_only: true, market_data: true, example: r#"{"query":"USDC","chain":"base"}"# },
     ActionSpec { group: "pool", action: "top", legacy: "top_pools", summary: "Top liquidity pools ranked by APR or TVL", read_only: true, market_data: true, example: r#"{"chain":"base","limit":10}"# },
     ActionSpec { group: "pool", action: "details", legacy: "pool_details", summary: "Full details, APR breakdown and risk grade for one pool", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
-    ActionSpec { group: "pool", action: "price", legacy: "pool_price", summary: "Live on-chain spot price of a specific pool", read_only: true, market_data: true, example: r#"{"chain":"base","pool":"0x..."}"# },
-    ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372","base:0x..."]}"# },
+    ActionSpec { group: "pool", action: "price", legacy: "pool_price", summary: "Live on-chain spot price of a specific pool", read_only: true, market_data: true, example: r#"{"chain":"base","pool":"0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
+    ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372","base:0x4a7af46bc8abc00048c6c7920a1488daf568366c"]}"# },
     ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Highest APR pools that can take an amount", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
     ActionSpec { group: "pool", action: "where", legacy: "where_to_lp", summary: "Two tokens in, every pool that pairs them on every chain out, with an honest pick", read_only: true, market_data: true, example: r#"{"tokens":"ETH,USDC","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "range_sim", legacy: "lp_range_sim", summary: "Simulate concentrated LP range widths, IL and fee APR", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "lp_history", legacy: "lp_history", summary: "What an amount in a price range really earned over the last days, against holding", read_only: true, market_data: true, example: r#"{"pool":"base:0xd0b53d9277642d899df5c87a3966a349a798f224","amountUsd":1000,"days":7}"# },
     ActionSpec { group: "pool", action: "plan", legacy: "lp_plan", summary: "Plan a deposit into a liquidity pool with token amounts", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
-    ActionSpec { group: "pool", action: "estimate_earnings", legacy: "estimate_lp_earnings", summary: "Estimate daily, monthly and yearly LP earnings", read_only: true, market_data: true, example: r#"{"pool":"...","amountUsd":1000}"# },
+    ActionSpec { group: "pool", action: "estimate_earnings", legacy: "estimate_lp_earnings", summary: "Estimate daily, monthly and yearly LP earnings", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "dex_summary", legacy: "dex_summary", summary: "Aggregate TVL, volume and pool counts by DEX", read_only: true, market_data: true, example: r#"{}"# },
     ActionSpec { group: "pool", action: "smart_lps", legacy: "smart_lps", summary: "Pools eligible for automated BTB LP range management", read_only: true, market_data: true, example: r#"{"chain":"base"}"# },
 
@@ -99,7 +99,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     // ---- wallet ----
     ActionSpec { group: "wallet", action: "overview", legacy: "wallet_overview", summary: "Full wallet net worth, 24h change, blended APY, warnings and tips", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "wallet", action: "portfolio", legacy: "wallet_portfolio", summary: "DeFi protocol positions across chains for a wallet", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
-    ActionSpec { group: "wallet", action: "positions", legacy: "wallet_positions", summary: "Concentrated liquidity positions with range and unclaimed fees", read_only: true, market_data: false, example: r#"{"address":"0x..."}"# },
+    ActionSpec { group: "wallet", action: "positions", legacy: "wallet_positions", summary: "Concentrated liquidity positions with range and unclaimed fees", read_only: true, market_data: false, example: r#"{"address":"0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"}"# },
     ActionSpec { group: "wallet", action: "position", legacy: "position_details", summary: "One LP position live: value, range, fees, staking and what can be done with it", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","tokenId":"123"}"# },
     ActionSpec { group: "wallet", action: "aero_votes", legacy: "aero_positions", summary: "A wallet's sAERO: votes, earnings, when they can move, rewards to claim", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "wallet", action: "tokens", legacy: "wallet_tokens", summary: "ERC-20 and native token balances across chains", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
@@ -140,11 +140,11 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "market", action: "get_protocol", legacy: "get_protocol", summary: "Protocol contracts, chains and metadata", read_only: true, market_data: true, example: r#"{"protocol":"aave-v3"}"# },
 
     // ---- contract ----
-    ActionSpec { group: "contract", action: "abi", legacy: "get_abi", summary: "Fetch verified contract ABI from block explorers", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x..."}"# },
-    ActionSpec { group: "contract", action: "read", legacy: "read_contract", summary: "Call any read-only contract view function on-chain", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x...","function":"symbol()"}"# },
+    ActionSpec { group: "contract", action: "abi", legacy: "get_abi", summary: "Fetch verified contract ABI from block explorers", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"}"# },
+    ActionSpec { group: "contract", action: "read", legacy: "read_contract", summary: "Call any read-only contract view function on-chain", read_only: true, market_data: true, example: r#"{"chain":"base","address":"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913","function":"symbol()"}"# },
     ActionSpec { group: "contract", action: "explain_tx", legacy: "explain_tx", summary: "Decode raw transaction calldata into plain words", read_only: true, market_data: true, example: r#"{"chain":"base","to":"0x...","data":"0x..."}"# },
     ActionSpec { group: "contract", action: "safe_audit", legacy: "safe_audit", summary: "Audit a Safe multisig for owners, threshold, modules and guard", read_only: true, market_data: true, example: r#"{"chain":"ethereum","address":"0x..."}"# },
-    ActionSpec { group: "contract", action: "address_screen", legacy: "address_screen", summary: "Screen an address against sanctions and risk lists", read_only: true, market_data: true, example: r#"{"address":"0x..."}"# },
+    ActionSpec { group: "contract", action: "address_screen", legacy: "address_screen", summary: "Screen an address against sanctions and risk lists", read_only: true, market_data: true, example: r#"{"address":"0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"}"# },
     ActionSpec { group: "contract", action: "resolve_name", legacy: "resolve_name", summary: "Forward and reverse ENS name resolution", read_only: true, market_data: true, example: r#"{"name":"vitalik.eth"}"# },
 
     // ---- build ----

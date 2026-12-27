@@ -240,6 +240,7 @@ pub async fn llms() -> Response {
 pub async fn robots() -> Response {
     let disallow = "\
 Disallow: /checkins\n\
+Disallow: /keys\n\
 Disallow: /sign/\n\
 Disallow: /s/\n\
 Disallow: /api/x402/\n\

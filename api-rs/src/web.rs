@@ -32,6 +32,7 @@ mod swap_page;
 mod mine_page;
 mod nav;
 mod watch_page;
+mod keys_page;
 mod pairs_page;
 mod direct;
 mod auto_page;
@@ -235,6 +236,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/btb-pairs/data", get(pairs_page::data))
         .route("/opos-pairs", get(|| async { redirect_perm("/btb-pairs") }))
         .route("/checkins", get(pairs_page::checkins))
+        .route("/keys", get(keys_page::page))
         .route("/btb-pairs/seed", get(pairs_page::seed))
         .route("/opos-seed", get(|| async { redirect_perm("/btb-pairs/seed") }))
         .route("/swap", get(swap_page::swap_page))

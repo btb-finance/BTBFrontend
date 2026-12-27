@@ -21,6 +21,7 @@ mod autotools;
 mod autolp;
 mod autostart;
 mod btbbal;
+mod hints;
 mod inbox;
 mod builders;
 mod logos;
@@ -646,7 +647,22 @@ fn json_response(status: StatusCode, v: &Value) -> Response {
 }
 
 fn rest_error(status: StatusCode, code: &str, message: &str) -> Response {
-    json_response(status, &json!({ "error": { "code": code, "message": message } }))
+    rest_error_with(status, code, message, None)
+}
+
+/// An error with how to fix the call (hints.rs) next to the message.
+fn rest_error_with(status: StatusCode, code: &str, message: &str, fix: Option<hints::Fix>) -> Response {
+    let mut e = json!({ "code": code, "message": message });
+    if let Some(f) = fix {
+        e["hint"] = json!(f.hint);
+        if let Some(x) = f.example {
+            e["example"] = x;
+        }
+    }
+    if status.is_client_error() {
+        e["help"] = json!(hints::HELP);
+    }
+    json_response(status, &json!({ "error": e }))
 }
 
 async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
@@ -924,7 +940,7 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
             let lower = msg.to_lowercase();
             let not_found = lower.contains("not found") || lower.contains("not in the btb registry") || lower.contains("no function");
             let code = if not_found { "not_found" } else if msg.starts_with("Input validation error") { "invalid_arguments" } else { "tool_error" };
-            rest_error(if not_found { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, code, &msg)
+            rest_error_with(if not_found { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, code, &msg, hints::rest(tool, &args, &msg))
         }
     }
 }
@@ -1309,7 +1325,8 @@ async fn no_route(uri: axum::http::Uri, h: HeaderMap) -> Response {
     if !uri.path().starts_with("/api") && web::lost_page::wants_page(&h) {
         return web::lost_page::page();
     }
-    rest_error(StatusCode::NOT_FOUND, "not_found", "Not found. This server answers /api/mcp, /api/v1 and the btb.finance pages.")
+    let fix = uri.path().strip_prefix("/api/").and_then(|p| hints::unknown(p.trim_start_matches("v1/")));
+    rest_error_with(StatusCode::NOT_FOUND, "not_found", "Not found. This server answers /api/mcp, /api/v1 and the btb.finance pages.", fix)
 }
 
 // ---- MCP (JSON-RPC over POST, JSON responses) ----
@@ -1764,7 +1781,7 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
                 let args = msg["params"]["arguments"].as_object().cloned().unwrap_or_default();
                 match run_tool(app, &name, &args).await {
                     Ok(v) => rpc_result(&id, text_content(&v, false)),
-                    Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(m), true)),
+                    Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(hints::mcp(&name, &args, &m)), true)),
                 }
             } else {
                 rpc_error(&id, -32602, &format!("Unknown tool: {name}"))
@@ -2168,7 +2185,7 @@ fn attach_legacy_headers(mut resp: Response, name: &str) -> Response {
 
 async fn api_group_get(State(app): State<App>, Path((group, action)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri) -> Response {
     let Some(spec) = registry_tools::find_action(&group, &action) else {
-        return rest_error(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."));
+        return rest_error_with(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."), hints::unknown(&format!("{group} {action}")));
     };
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     ACCEPT_ENCODING.scope(enc, rest(app, spec.legacy, &[], HashMap::new(), q, None, h, m, u)).await
@@ -2176,7 +2193,7 @@ async fn api_group_get(State(app): State<App>, Path((group, action)): Path<(Stri
 
 async fn api_group_post(State(app): State<App>, Path((group, action)): Path<(String, String)>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes) -> Response {
     let Some(spec) = registry_tools::find_action(&group, &action) else {
-        return rest_error(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."));
+        return rest_error_with(StatusCode::NOT_FOUND, "unknown_action", &format!("Unknown action \"{group}/{action}\". GET /api/v1/tools for all groups and actions."), hints::unknown(&format!("{group} {action}")));
     };
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     ACCEPT_ENCODING.scope(enc, rest(app, spec.legacy, &[], HashMap::new(), q, Some(body), h, m, u)).await
@@ -2184,7 +2201,7 @@ async fn api_group_post(State(app): State<App>, Path((group, action)): Path<(Str
 
 async fn api_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri) -> Response {
     if !tools::has(&name) {
-        return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
+        return rest_error_with(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."), hints::unknown(&name));
     }
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let resp = ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, None, h, m, u)).await;
@@ -2193,7 +2210,7 @@ async fn api_tool_get(State(app): State<App>, Path(name): Path<String>, Query(q)
 
 async fn api_tool_post(State(app): State<App>, Path(name): Path<String>, Query(q): Query<HashMap<String, String>>, h: HeaderMap, m: axum::http::Method, u: axum::http::Uri, body: Bytes) -> Response {
     if !tools::has(&name) {
-        return rest_error(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."));
+        return rest_error_with(StatusCode::NOT_FOUND, "unknown_tool", &format!("Unknown tool \"{name}\". GET /api/v1/tools for the full list."), hints::unknown(&name));
     }
     let enc = h.get("accept-encoding").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
     let resp = ACCEPT_ENCODING.scope(enc, rest(app, &name, &[], HashMap::new(), q, Some(body), h, m, u)).await;
@@ -2305,7 +2322,7 @@ async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {
     }
     match alerts::list(&a) {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
-        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
+        Err(e) => rest_error_with(StatusCode::BAD_REQUEST, "invalid_request", &e.0, hints::rest("list_alerts", &a, &e.0)),
     }
 }
 
@@ -2313,7 +2330,7 @@ async fn api_alerts_create(State(app): State<App>, axum::Json(body): axum::Json<
     let a = body.as_object().cloned().unwrap_or_default();
     match run_tool_now(&app, "create_alert", &a).await {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
-        Err(e) => rest_error(StatusCode::BAD_REQUEST, "invalid_request", &e.0),
+        Err(e) => rest_error_with(StatusCode::BAD_REQUEST, "invalid_request", &e.0, hints::rest("create_alert", &a, &e.0)),
     }
 }
 
