@@ -25,6 +25,7 @@ mod home_page;
 mod account_page;
 pub mod lost_page;
 mod safe_page;
+mod safetx_page;
 mod ui;
 mod pool_lp;
 mod swap_page;
@@ -38,6 +39,7 @@ mod lp_manage;
 mod sell_page;
 mod earn_page;
 mod fixed_page;
+mod send_page;
 mod aero_page;
 mod allocate_page;
 mod where_page;
@@ -163,6 +165,10 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/privacy", get(legal::privacy))
         .route("/safe", get(safe_page::page))
         .route("/safe/list", get(safe_page::list))
+        .route("/safe/waiting", get(safetx_page::waiting))
+        .route("/safe/tx/{chain}/{hash}", get(safetx_page::page))
+        .route("/safe/tx/{chain}/{hash}/view", get(safetx_page::part))
+        .route("/safe/tx/{chain}/{hash}/qr.svg", get(safetx_page::qr))
         .route("/llms.txt", get(legal::llms))
         .route("/llms-full.txt", get(legal::llms_full))
         .route("/robots.txt", get(legal::robots))
@@ -203,6 +209,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/earn/fixed", get(fixed_page::page))
         .route("/earn/fixed/quote", get(fixed_page::quote))
         .route("/earn/fixed/build", get(fixed_page::build))
+        .route("/send", get(send_page::page))
+        .route("/send/build", get(send_page::build))
         .route("/earn/{asset}", get(earn_page::earn_asset))
         .route("/simulate", get(sim_nft_page::moved))
         .route("/nft", get(bears_page::page))
@@ -416,7 +424,7 @@ fn amount(raw: &str) -> String {
     } else if a >= 1e15 {
         format!("{x:.3e}")
     } else if a >= 1000.0 {
-        usd(x).trim_start_matches(['-', '$']).split('.').next().unwrap_or("").to_string()
+        thousands(a.round() as u64)
     } else {
         let d = (6 - (a.log10().floor() as i32) - 1).clamp(0, 10) as usize;
         let t = format!("{x:.d$}");
@@ -1049,7 +1057,7 @@ header .sp{flex:1}header nav{order:1}header .sp{order:2}header .nw{order:3}heade
 #walletmenu{width:min(296px,calc(100vw - 16px))}
 .wm-head{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .wm-av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:600;font-size:var(--t-sub);color:#fff;flex:none}
-.wm-id b{display:block;font-size:var(--t-head);color:var(--text)}.wm-id span{display:block;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}
+.wb2{display:grid;text-align:left;line-height:1.25;font-size:var(--t-foot)}.wb2 b{font-weight:600}.wb2 small{font-size:var(--t-cap);color:var(--mute)}.wm-id b{display:block;font-size:var(--t-head);color:var(--text)}.wm-id span{display:block;font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}
 .wm-sec{padding:6px;border-bottom:1px solid var(--line)}.wm-sec:last-child{border-bottom:0}
 #walletmenu a,#walletmenu button{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;text-align:left;padding:9px 10px;border:0;background:none;color:var(--text);font:inherit;font-size:var(--t-sub);font-weight:400;border-radius:var(--r-in);cursor:pointer}
 #walletmenu a:hover,#walletmenu button:hover{background:var(--card2)}
@@ -1101,7 +1109,7 @@ const THEME_JS: &str = r#"<script>(function(){var d=document.documentElement;if(
 /// touches it (or the mouse rests on it). Only GET pages; never the API, sign links, sign-in or the app start redirect.
 const SPEC_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"urls":["/pools","/swap","/mine"],"eagerness":"eager"},{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/portfolio*","/api/*","/auth/*","/sign/*","/s/*","/app","/notifications","/mcp","/x402*","/call/*"]}},{"not":{"selector_matches":"[download],[target=_blank],[rel~=nofollow]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.__leave(u.href)},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='',skip=0;
+const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|send|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.__leave(u.href)},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|send|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='',skip=0;
 /* The frame's address is replaced, never added to the history, so Back does not step through closed panels. */
 const show=h=>{try{f.contentWindow.location.replace(h)}catch(_){f.src=h}},hide=()=>{w.hidden=true;show('about:blank');document.documentElement.style.overflow=''};
 /* Opened by its own address: that address goes first, so a refresh while the list loads does not open the panel again. */
@@ -1147,17 +1155,21 @@ async function load(u,back){const k=key(u),c=cache.get(k),age=c?Date.now()-c.at:
 function run(code){const s=document.createElement('script');s.textContent=code;document.body.appendChild(s);s.remove()}
 /* The menu stays the same elements and only its marks move, and the new page goes in with its pictures already decoded: replacing them made the site blink on every click. */
 let turn=0;const marks=(a,b)=>{const L=x=>[...x.querySelectorAll('a[href],summary')],x=L(a),y=L(b);if(x.length!==y.length||x.some((l,i)=>l.getAttribute('href')!==y[i].getAttribute('href')))return false;x.forEach((l,i)=>{l.className=y[i].className;const c=y[i].getAttribute('aria-current');c?l.setAttribute('aria-current',c):l.removeAttribute('aria-current')});a.querySelectorAll('details[open]').forEach(o=>{o.open=false});return true};
-async function swap(e,mine){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;{const bm=d.querySelector('meta[name=btb-build]'),cm=document.querySelector('meta[name=btb-build]');if(bm&&cm&&bm.content!==cm.content)throw 0}const n=document.createElement('main');n.innerHTML=m.innerHTML;const im=[...n.querySelectorAll('img')].slice(0,60);im.forEach(i=>{i.loading='eager'});if(im.length)await Promise.race([Promise.all(im.map(i=>i.decode().catch(()=>{}))),new Promise(r=>setTimeout(r,40))]);if(mine!==turn)return false;document.title=d.title;for(const sel of ['header nav','header .hd','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b&&!(sel.includes('nav')&&marks(a,b))&&a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.replaceChildren(...n.childNodes);cur.querySelectorAll('script:not([type])').forEach(o=>run(o.textContent));window.__label&&window.__label();window.__uiInit&&window.__uiInit();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0);return true}
+async function swap(e,mine,soft){const d=new DOMParser().parseFromString(e.html,'text/html'),m=d.querySelector('main');if(!m)throw 0;{const bm=d.querySelector('meta[name=btb-build]'),cm=document.querySelector('meta[name=btb-build]');if(bm&&cm&&bm.content!==cm.content)throw 0}const n=document.createElement('main');n.innerHTML=m.innerHTML;const im=[...n.querySelectorAll('img')].slice(0,60);im.forEach(i=>{i.loading='eager'});if(im.length)await Promise.race([Promise.all(im.map(i=>i.decode().catch(()=>{}))),new Promise(r=>setTimeout(r,120))]);if(mine!==turn)return false;const put=()=>{document.title=d.title;for(const sel of ['header nav','header .hd','nav.tabbar','footer']){const a=document.querySelector(sel),b=d.querySelector(sel);if(a&&b&&!(sel.includes('nav')&&marks(a,b))&&a.innerHTML!==b.innerHTML)a.innerHTML=b.innerHTML}const cur=document.querySelector('main');cur.replaceChildren(...n.childNodes);cur.querySelectorAll('script:not([type])').forEach(o=>run(o.textContent));window.__label&&window.__label();window.__uiInit&&window.__uiInit();d.querySelectorAll('script[data-page]').forEach(o=>run(o.textContent));scrollTo(0,0);document.dispatchEvent(new Event('btb:page'))};
+/* One page melts into the next, so nothing cuts or blinks. The page is changed at once where the browser cannot do that, or the person asked for no motion. */
+if(soft&&document.startViewTransition&&!document.hidden&&!matchMedia('(prefers-reduced-motion:reduce)').matches){let ok=true;const v=document.startViewTransition(()=>{if(mine!==turn){ok=false;return}put()});v.ready.catch(()=>{});v.finished.catch(()=>{});await v.updateCallbackDone;return ok}put();return true}
 /* Going back lands where the person was, with as much of a long list as they had opened. */
 const leave=()=>{try{history.replaceState({y:scrollY,n:window.__parts?window.__parts():0},'',location.href)}catch(_){}};
-async function go(u,push,back){const mine=++turn;window.__drHide&&window.__drHide();if(push)leave();document.documentElement.classList.add('nav');try{const e=await load(u,!push);if(mine!==turn||!await swap(e,mine))return;if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash);if(back&&back.y){if(back.n&&window.__more)await window.__more(back.n);if(mine===turn)scrollTo(0,back.y)}const at=u.hash&&document.getElementById(u.hash.slice(1));if(at)at.scrollIntoView()}catch(_){if(mine===turn)location.href=u.href;return}document.documentElement.classList.remove('nav')}
+async function go(u,push,back){const mine=++turn;window.__drHide&&window.__drHide();if(push)leave();document.documentElement.classList.add('nav');try{const e=await load(u,!push);if(mine!==turn||!await swap(e,mine,true))return;if(push)history.pushState({},'',e.url.pathname+e.url.search+u.hash);if(back&&back.y){if(back.n&&window.__more)await window.__more(back.n);if(mine===turn)scrollTo(0,back.y)}const at=u.hash&&document.getElementById(u.hash.slice(1));if(at)at.scrollIntoView()}catch(_){if(mine===turn)location.href=u.href;return}document.documentElement.classList.remove('nav')}
 const pre=a=>{try{const u=new URL(a.href,location.href);const c=cache.get(key(u));if(!skip(u)&&(!c||Date.now()-c.at>TTL))pull(u).catch(()=>{})}catch(_){}};
 addEventListener('click',ev=>{if(ev.defaultPrevented||ev.button||ev.metaKey||ev.ctrlKey||ev.shiftKey||ev.altKey)return;const a=ev.target.closest&&ev.target.closest('a[href]');if(!a||a.target||a.hasAttribute('download'))return;const u=new URL(a.href,location.href);if(skip(u)||(u.pathname===location.pathname&&u.search===location.search&&u.hash))return;ev.preventDefault();go(u,true)});
 addEventListener('submit',ev=>{const f=ev.target;if(ev.defaultPrevented||(f.method||'get').toLowerCase()!=='get')return;const u=new URL(f.getAttribute('action')||location.pathname,location.href);if(skip(u))return;const q=new URLSearchParams(new FormData(f));q.forEach((v,k)=>{if(v==='')q.delete(k)});u.search=q.toString();ev.preventDefault();go(u,true)});
 addEventListener('popstate',ev=>go(new URL(location.href),false,ev.state));window.__page=h=>load(new URL(h,location.href));
 ['pointerdown','touchstart','mouseover','focusin'].forEach(t=>addEventListener(t,e=>{const a=e.target.closest&&e.target.closest('a[href]');if(a)pre(a)},{passive:true}));
 if(navigator.serviceWorker)navigator.serviceWorker.addEventListener('message',ev=>{const m=ev.data||{};if(m.t!=='btb-fresh')return;const u=new URL(m.u),e={html:m.html,at:Date.now(),url:u};cache.set(key(u),e);if(key(u)!==location.pathname+location.search)return;const main=document.querySelector('main'),a=document.activeElement,pop=document.querySelector('.pop');if(!main||(location.pathname!=='/'&&(main.querySelector('script:not([type])')||/<script data-page/.test(m.html)))||(pop&&!pop.hidden)||(a&&main.contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||String(getSelection()))return;const y=scrollY;swap(e,turn).then(ok=>{if(ok)scrollTo(0,y)}).catch(()=>{})});
-window.__go=(p,here)=>go(new URL(p,location.href),!here);window.__drop=()=>{gen++;out.clear();cache.clear()};window.__warm=p=>{const u=new URL(p,location.href),c=cache.get(key(u));return !c||Date.now()-c.at>120000?pull(u).catch(()=>{}):Promise.resolve()};history.replaceState({},'',location.href);
+window.__go=(p,here)=>go(new URL(p,location.href),!here);window.__drop=()=>{gen++;out.clear();cache.clear()};/* The first logos of a page read ahead come too, so they do not pop in after it opens. */
+const seen=new Set(),logos=e=>{if(!e||!e.html)return;for(const m of [...e.html.matchAll(/<img[^>]*? src="(\/logo\/[^"]+)"/g)].slice(0,24)){const h=m[1].replace(/&amp;/g,'&');if(!seen.has(h)){seen.add(h);new Image().src=h}}};
+window.__warm=p=>{const u=new URL(p,location.href),c=cache.get(key(u));return !c||Date.now()-c.at>120000?pull(u).then(logos).catch(()=>{}):Promise.resolve()};history.replaceState({},'',location.href);
 /* The main pages, read quietly once this one is done: a tap on them then opens from memory. One at a time, and not for a phone that saves data. */
 const warm=async()=>{const n=navigator.connection||{};if(n.saveData||/2g/.test(n.effectiveType||'')||/[?&]embed=1/.test(location.search)||skip(new URL(location.href)))return;for(const p of ['/pools','/swap','/earn','/mine']){if(document.hidden)return;if(p!==location.pathname)await window.__warm(p);await new Promise(r=>setTimeout(r,250))}};
 const idle=()=>setTimeout(()=>(window.requestIdleCallback||setTimeout)(warm),1200);document.readyState==='complete'?idle():addEventListener('load',idle)})();(()=>{const $=i=>document.getElementById(i);const wb=$('walletbtn'),tb=$('themebtn'),bb=$('bellbtn'),bg=$('bellbadge'),nf=$('notifs'),wm=$('walletmenu');if(!wb)return;
@@ -1169,10 +1181,15 @@ const cs=()=>{const m=ck('btb_sol');return isSol(m)?m:''};
 const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
 const BEAR=(n=>'url(/bears.webp) '+(n%8)/7*100+'% '+(n>>3)/7*100+'%/800% 800%')(Math.random()*64|0);
 const prim=()=>cw()||cs();
-function paintW(){const w=prim();if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono" style="font-size:var(--t-sub);font-weight:400">'+sh(w)+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
+/* A Safe is chosen here, but a wallet of one of its owners signs: both are shown. */
+let safeIs='',signer='';try{safeIs=localStorage.getItem('btb-safe')||''}catch(_){}
+const isSafe=()=>!!cw()&&safeIs===cw().toLowerCase();
+const other=()=>isSafe()&&signer&&signer.toLowerCase()!==safeIs?signer:'';
+const askSigner=async()=>{const e=window.__eth();let a='';if(e&&isSafe())try{a=((await e.request({method:'eth_accounts'}))||[])[0]||''}catch(_){}if(a!==signer){signer=a;paintW()}};
+function paintW(){const w=prim();if(w&&isSafe()){wb.title='Safe '+w+(other()?', signs with '+other():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono wb2"><b>Safe '+sh(w)+'</b>'+(other()?'<small>Signs with '+sh(other())+'</small>':'')+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono" style="font-size:var(--t-sub);font-weight:400">'+sh(w)+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
 const go=p=>window.__go?window.__go(p):(location.href=p);
 /* After connecting, the person stays where they are; the wallet is read behind and Portfolio is ready when they open it. */
-const landed=()=>{window.__drop&&window.__drop();paintW();bell();const p=location.pathname;if(p==='/')go('/pools');else if(/^\/portfolio/.test(p))go('/portfolio');else if(!/^\/pools/.test(p))go(p+location.search)};
+const landed=()=>{window.__drop&&window.__drop();sw={count:0};paintW();bell();window.__waiting();const p=location.pathname;if(p==='/')go('/pools');else if(/^\/portfolio/.test(p))go('/portfolio');else if(!/^\/pools/.test(p))go(p+location.search)};
 /* The button says what is happening, and a wallet that is locked, busy or refuses is said out loud. */
 const opening=async w=>{const t=setTimeout(()=>window.toast&&window.toast('Open your wallet to connect. It may be locked or behind this window.'),4000);if(!prim())wb.textContent='Connecting...';try{return await w}finally{clearTimeout(t);paintW()}};
 const notOpen=x=>{const c=x&&x.code;window.toast&&window.toast(c===4001?'Cancelled in your wallet.':c===-32002?'Your wallet already has a request open. Open the wallet to answer it.':'Your wallet did not connect. Unlock it and try again.','err')};
@@ -1187,7 +1204,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
  if(w){
   const exp=e?'https://etherscan.io/address/'+e:'https://solscan.io/account/'+s;
   const expName=e?'View on Etherscan':'View on Solscan';
-  h+='<div class="wm-head"><span class="wm-av" style="background:'+BEAR+'"></span><div class="wm-id"><b>'+(e&&s?'2 wallets':(e?'Ethereum':'Solana'))+'</b><span>'+sh(w)+'</span></div></div>'
+  h+='<div class="wm-head"><span class="wm-av" style="background:'+BEAR+'"></span><div class="wm-id"><b>'+(e&&s?'2 wallets':(isSafe()?'Safe':e?'Ethereum':'Solana'))+'</b><span>'+sh(w)+'</span>'+(isSafe()?'<span>'+(other()?'Signs with '+sh(other()):'Connect an owner to sign')+'</span>':'')+'</div></div>'
    +'<div class="wm-sec">'
    +'<button type="button" data-a="copy"><span class="wm-l">'+wic('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')+'<span>Copy address</span></span></button>'
    +'<a href="'+exp+'" target="_blank" rel="noopener noreferrer"><span class="wm-l">'+wic('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>')+'<span>'+expName+'</span></span></a>'
@@ -1212,13 +1229,18 @@ function menu(){const e=cw(),s=cs(),w=prim();
    +theme;
  }
  wm.innerHTML=h;wm.hidden=!wm.hidden;nf.hidden=true}
-wb.onclick=()=>menu();
+wb.onclick=()=>{menu();askSigner()};
 wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w).then(()=>window.toast('Address copied','ok'),()=>window.toast('Could not copy','err'))}wm.hidden=true;return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='theme')tb.click();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';try{Object.keys(localStorage).filter(k=>k.startsWith('btb-pf:')).forEach(k=>localStorage.removeItem(k))}catch(_){}try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>window.__menu(tb,'Appearance',[['light','Light','',''],['dark','Dark','',''],['auto','Automatic','','']],window.__look(),v=>window.__look(v));
-let bt=0;async function bell(){clearTimeout(bt);try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}nf.innerHTML=await r.text();if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;if(prim()){if(r.headers.get('x-ready')==='1')window.__warm&&window.__warm('/portfolio');else bt=setTimeout(bell,3000)}}catch(_){}}
+/* What waits in the Safe, above the other notices and on the pages with a place for it. */
+let sw={count:0},nfs='',nfc=0,wt=0;
+const paintN=()=>{const c=Math.max(0,nfc)+(sw.count||0);const h=nfs.replace('</button></div>','</button></div>'+(sw.bell||''));if(nf.__h!==h){nf.innerHTML=h;nf.__h=h}if(c>0){bg.textContent=c>99?'99+':String(c);bg.hidden=false}else bg.hidden=true;const p=$('safewait');if(p&&p.__h!==(sw.list||'')){p.innerHTML=p.__h=sw.list||''}};
+window.__waiting=async()=>{clearTimeout(wt);const w=cw();if(!w||/[?&]embed=1/.test(location.search))return;try{const j=await(await fetch('/safe/waiting'+(location.pathname==='/safe'?'?all=1':''),{credentials:'same-origin',cache:'no-store'})).json();if(cw()!==w)return;if(!j.retry){sw=j;const was=isSafe();safeIs=j.safe?w.toLowerCase():'';try{j.safe?localStorage.setItem('btb-safe',safeIs):localStorage.removeItem('btb-safe')}catch(_){}if(was!==isSafe())paintW();askSigner()}paintN()}catch(_){}wt=setTimeout(()=>document.hidden?wt=setTimeout(window.__waiting,60000):window.__waiting(),60000)};
+document.addEventListener('btb:page',()=>paintN());
+let bt=0;async function bell(){clearTimeout(bt);try{const r=await fetch('/notifications',{credentials:'same-origin',cache:'no-store'});const c=parseInt(r.headers.get('x-count')||'0',10);const n=r.headers.get('x-networth')||'';const nw=$('networth');if(nw){nw.textContent=n;nw.hidden=!n}nfs=await r.text();nfc=c;paintN();if(prim()){if(r.headers.get('x-ready')==='1')window.__warm&&window.__warm('/portfolio');else bt=setTimeout(bell,3000)}}catch(_){}}
 bb.onclick=()=>{nf.hidden=!nf.hidden;wm.hidden=true;if(!nf.hidden&&!nf.innerHTML)bell()};nf.onclick=e=>{if(e.target.closest('[data-nf-read]')){nf.querySelectorAll('.nf-dot').forEach(d=>d.remove());bg.hidden=true;return}if(e.target.closest('a'))nf.hidden=true};
 addEventListener('click',e=>{if(!e.target.closest('#notifs,#bellbtn'))nf.hidden=true;if(!e.target.closest('#walletmenu,#walletbtn'))wm.hidden=true},true);
-paintW();if(prim()){bell();setInterval(bell,60000)}})();
+paintW();askSigner();if(prim()){bell();setInterval(bell,60000);window.__waiting()}})();
 (()=>{const T=['/pools','/swap','/portfolio','/mine'],keep=u=>{const t=T.find(t=>u===t||u.startsWith(t+'/'));if(t)document.cookie='btb_tab='+t+'; path=/; max-age=31536000; samesite=lax'};keep(location.pathname);
 /* A tab always opens its own page, never the last one seen under it. On that page already, it goes to the top. */
 document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('.tabbar > a[href]');if(!a)return;if(navigator.vibrate)try{navigator.vibrate(8)}catch(_){}
@@ -1406,7 +1428,11 @@ async fn sign_qr(Path(token): Path<String>, h: HeaderMap) -> Response {
     if !matches!(crate::signlink::open(&token), crate::signlink::Opened::Ok(_)) {
         return (StatusCode::NOT_FOUND, "invalid sign link").into_response();
     }
-    let url = format!("{}/sign/{}", crate::base_url(&h), token);
+    qr_of(&format!("{}/sign/{}", crate::base_url(&h), token))
+}
+
+/// A link as a code to scan.
+fn qr_of(url: &str) -> Response {
     let Ok(code) = qrcode::QrCode::with_error_correction_level(url.as_bytes(), qrcode::EcLevel::L) else {
         return (StatusCode::BAD_REQUEST, "link too long for qr").into_response();
     };
@@ -1498,7 +1524,7 @@ await all(g.map(s=>s.n),r.safeTxHash,true);say('Queued in the Safe. It runs once
 async function propose(a,eth){await rest();say('Preparing the Safe transaction...');const r=await fetch('/api/v1/safe/prepare/'+P.token);const j=await r.json();if(!r.ok){say(j.error||'could not prepare');return}
 say('Sign the Safe transaction in your wallet (a signature, no gas). Nonce '+j.nonce+'.');const sig=await eth.request({method:'eth_signTypedData_v4',params:[a,JSON.stringify(j.typedData)]});
 const p=await post('/api/v1/safe/propose',{token:P.token,sender:a,signature:sig,nonce:j.nonce});const q=await p.json();if(!p.ok){say('The Safe did not take it: '+(q.error||''));return}
-await all(j.steps,q.safeTxHash,true);say('Proposed: it is in every owner’s Safe queue now. '+(P.safe.threshold>1?'It needs '+(P.safe.threshold-1)+' more owner signature(s), then anyone executes it.':'Execute it in the Safe app.'));setTimeout(()=>location.reload(),3000)}
+await all(j.steps,q.safeTxHash,true);say('Proposed: it is in every owner’s Safe queue now. '+(P.safe.threshold>1?'It needs '+(P.safe.threshold-1)+' more owner signature(s), then anyone executes it.':'Execute it now.'));setTimeout(()=>{location.href='/safe/tx/'+P.chainId+'/'+q.safeTxHash},1200)}
 async function direct(a,eth){const cid='0x'+Number(P.chainId).toString(16);if((await eth.request({method:'eth_chainId'}))!==cid){say('Switching network in your wallet...');await eth.request({method:'wallet_switchEthereumChain',params:[{chainId:cid}]})}
 const old=marked();if(old&&!await follow(eth,old))return;let part=null;
 for(;;){if(part===null){await rest();if(!todo().length)break;const r=await batched(a,eth,cid);if(r===false)return;if(r)continue}
@@ -1822,7 +1848,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
             "queued" | "ready_to_execute" => {
                 let sf = &row.unwrap()["safe"];
                 let label = if state == "queued" { format!("queued: {} of {} signed", sf["signatures"], sf["required"]) } else { "ready to execute".into() };
-                match sf["link"].as_str() { Some(l) => format!(r#"<a href="{}" target="_blank" rel="noopener">{label}</a>"#, esc(l)), None => format!(r#"<span class="up">{label}</span>"#) }
+                match sf["safeTxHash"].as_str() { Some(h) => format!(r#"<a href="/safe/tx/{chain_id}/{}">{label}</a>"#, esc(h)), None => format!(r#"<span class="up">{label}</span>"#) }
             }
             "failed" => r#"<span class="warn">failed</span>"#.into(),
             "pending" | "unknown" => r#"<span class="info">sent</span>"#.into(),
@@ -2532,6 +2558,12 @@ pub(crate) fn token_links(chain: &str, token: &str, symbol: &str, here: &str) ->
     links.push(format!(r#"<a href="/pools?q={}">{} pools</a>"#, urlenc(name), esc(name)));
     if address { links.push(format!(r#"<a href="/scan?chain={}&amp;token={}">Check {}</a>"#, urlenc(chain), urlenc(token), esc(name))); }
     format!(r#"<div class="tkn">{}</div>"#, links.concat())
+}
+
+#[cfg(test)]
+#[test]
+fn big_holdings_are_written_in_full() {
+    assert_eq!((amount("731910628.99").as_str(), amount("1234.4").as_str(), amount("30.698957").as_str(), amount("0").as_str()), ("731,910,629", "1,234", "30.699", "0"));
 }
 
 #[cfg(test)]

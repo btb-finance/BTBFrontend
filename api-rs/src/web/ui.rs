@@ -42,6 +42,8 @@ button.tb-f b{font-weight:600;color:var(--mute)}button.tb-f[aria-expanded=true]{
 .tb.shut .tb-l .tbf:not(.on),.tb.shut .tb-l label.tbp:not(:has(input:checked)){display:none}
 button.tbp.go,a.tbp.go,button.tbp.go:hover,a.tbp.go:hover{background:var(--text);border-color:var(--text);color:var(--bg)}
 /* Every control answers a press, and one that cannot be pressed looks it. */
+#safewait:not(:empty){margin:clamp(4px,2vh,20px) 0 24px}#safewait h2{margin:0 0 10px}
+/* A page change melts, and never holds back a tap. */::view-transition{pointer-events:none}::view-transition-old(root),::view-transition-new(root){animation-duration:.14s}
 /* No blue box over what is tapped: phones draw one of their own. */*{-webkit-tap-highlight-color:transparent}
 :is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.88)}html[data-theme=light] :is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.93)}:is(.btn,.tbp).go:active:not(:disabled){filter:none;opacity:.8}
 main a:active:not(.btn):not(.tbp),.tabbar a:active{opacity:.65}

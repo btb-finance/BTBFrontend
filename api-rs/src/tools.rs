@@ -39,6 +39,7 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::screen::definitions(&read));
     more.extend(crate::rates::definitions(&read));
     more.extend(crate::txstatus::definitions(&read));
+    more.push(crate::safequeue::definition(&read));
     more.extend(crate::swap::definitions(&read));
     more.extend(crate::signlink::definitions(&read));
     more.extend(crate::builders::definitions());
@@ -672,6 +673,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "build_repay" => on_heap(|| crate::lend::build_repay(args, ctx)).await,
         "build_merkl_claim" => on_heap(|| crate::merkl::build_claim(args, ctx.http)).await,
         "staking_rates" => on_heap(|| crate::rates::staking_rates(args, ctx.rates, ctx.http)).await,
+        "safe_queue" => on_heap(|| crate::safequeue::safe_queue(args, ctx.http)).await,
         "tx_status" => on_heap(|| crate::txstatus::tx_status(args, ctx.http, ctx.catalog)).await,
         "find_token" => on_heap(|| crate::swap::find_token(args, ctx.http, ctx.tokens, ctx.snap)).await,
         "quote_swap" => on_heap(|| crate::swap::quote_swap(args, ctx.http, ctx.tokens)).await,

@@ -8,6 +8,7 @@ use super::*;
 use axum::http::{HeaderValue, header};
 
 /// Build tools a suggestion may call from this page, each returning a sign link for the wallet.
+const DOTS: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>"#;
 const BUILDERS: &[&str] = &["build_lend", "build_withdraw", "build_vault_deposit", "build_vault_withdraw", "build_add_liquidity", "build_zap_liquidity", "build_swap", "build_tx"];
 
 fn count(v: &Value) -> usize {
@@ -338,6 +339,12 @@ function hydrateExtras(){
   }
 }
 hydrateExtras();
+/* The three dots beside a token. */
+el.addEventListener('click',function(e){var b=e.target.closest('.tdot');if(!b)return;var D=b.dataset,evm=D.c!=='0'&&!/^sol/.test(D.ch),own=(document.cookie.match(/btb_wallet=(0x[0-9a-fA-F]{40})/)||[])[1]||'',mine=own&&(w==='all'||own.toLowerCase()===w.toLowerCase()),coin=!D.a||/^(native|0x0{40}|0xe{40})$/i.test(D.a),rows=[];
+ if(evm&&mine)rows.push(['send','Send','','']);rows.push(['swap','Swap','','']);if(!coin)rows.push(['scan','Check this token','',''],['copy','Copy token address','','']);
+ window.__menu(b,D.s,rows,'',function(v){if(v==='copy'){navigator.clipboard.writeText(D.a).then(function(){window.toast('Copied','ok')},function(){window.toast('Could not copy','err')});return}
+  var tok=encodeURIComponent(coin?(v==='send'?'native':D.s):D.a),u=v==='send'?'/send?chain='+D.c+'&token='+tok:v==='swap'?'/swap?chain='+encodeURIComponent(D.ch)+'&from='+tok:'/scan?chain='+encodeURIComponent(D.ch)+'&token='+tok;
+  if(v==='swap')window.__go(u);else window.__drOpen(new URL(u,location.href))})});
 window.__pfPoll=poll;var asked=0;window.btbNames(el);
 /* A new coin or position (or one gone) needs the whole page again, but never while the person is typing or filtering. */
 function busy(){var a=document.activeElement,q=document.getElementById('pf-hq');return (a&&el.contains(a)&&/INPUT|SELECT|TEXTAREA/.test(a.tagName))||(q&&q.value)||String(getSelection())}
@@ -355,7 +362,7 @@ setTimeout(poll,300);
 })();"#;
     static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     pg.extra_js = Some(J.get_or_init(|| format!("{}{js}", super::auto_page::NAMES_JS)));
-    ok(pg.render(&format!(r#"{}<div id="pf" data-w="{}" data-state="{state}">{inner}</div>{KEPT}"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
+    ok(pg.render(&format!(r#"{}<div id="safewait"></div><div id="pf" data-w="{}" data-state="{state}">{inner}</div>{KEPT}"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
 }
 
 /// With an Ethereum and a Solana wallet both connected: tabs for All (the two together), Ethereum and Solana.
@@ -583,7 +590,7 @@ pub(super) const STYLE: &str = r#"<style>
 .pf-delta{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:var(--r-in);font-size:var(--t-sub);font-weight:600;font-variant-numeric:tabular-nums}
 .pf-delta.up{background:var(--green-soft);color:var(--green)}.pf-delta.dn{background:var(--red-soft);color:var(--red)}.pf-delta.flat{background:var(--card2);color:var(--mute)}
 main .pf-tray.pf-nw.pf-nw,.pf-tray>.pf-nw{padding:20px 16px}.pf-day{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-top:10px;font-size:var(--t-sub);font-variant-numeric:tabular-nums}.pf-mgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,170px));gap:14px 12px;margin-top:22px}.pf-age{margin:20px 0;text-align:center;font-size:var(--t-foot)}
-main table.lean.pf-htbl :is(th,td):first-child{padding-left:16px}main table.lean.pf-htbl :is(th,td):last-child{padding-right:16px}main table.lean.pf-htbl tr:last-child td{border-bottom:0}main table.lean.pf-htbl .pf-ico img{margin:0;vertical-align:0}main table.lean.pf-htbl .pf-ico>img:not(.pf-chb){width:100%;height:100%}main table.lean.pf-htbl .pf-ico .pf-chb{width:14px;height:14px}
+main table.lean.pf-htbl .dots{width:44px;padding:0 4px 0 0!important;text-align:right}.tdot{width:40px;height:40px;min-height:40px;padding:0;border:0;border-radius:50%;background:none;color:var(--mute);display:inline-grid;place-items:center;cursor:pointer}.tdot:hover,.tdot[aria-expanded=true]{background:var(--fill);color:var(--text)}.tdot svg{width:20px;height:20px}main table.lean.pf-htbl :is(th,td):first-child{padding-left:16px}main table.lean.pf-htbl :is(th,td):last-child{padding-right:16px}main table.lean.pf-htbl tr:last-child td{border-bottom:0}main table.lean.pf-htbl .pf-ico img{margin:0;vertical-align:0}main table.lean.pf-htbl .pf-ico>img:not(.pf-chb){width:100%;height:100%}main table.lean.pf-htbl .pf-ico .pf-chb{width:14px;height:14px}
 .pf-mcell .mk{font-size:var(--t-foot);color:var(--mute);white-space:nowrap}
 .pf-mcell .mv{font-family:var(--font);font-size:var(--t-title3);font-weight:600;margin-top:3px;font-variant-numeric:tabular-nums;color:var(--text)}
 .pf-htool{padding:10px 16px;border-bottom:1px solid var(--line)}
@@ -759,7 +766,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             let sym = s(t, "symbol");
             let ch = s(t, "chain");
             let usd_v = num(&t["usd"]);
-            let px = t["priceUsd"].as_f64().map(dollars).unwrap_or_default();
+            let px = t["priceUsd"].as_f64().map(|x| if x > 0.0 && x < 0.01 { format!("${}", sig(x)) } else { dollars(x) }).unwrap_or_default();
             let chg_cell = match t["change24hPct"].as_f64() {
                 Some(c) if c > 0.01 => format!(r#"<span style="color:var(--green)">+{c:.1}%</span>"#),
                 Some(c) if c < -0.01 => format!(r#"<span style="color:var(--red)">{c:.1}%</span>"#),
@@ -770,9 +777,11 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             let addr = s(t, "address");
             let ico = token_ico(cid, ch, addr, sym, false);
             let held = format!("{} {}", esc(&amount(s(t, "amount"))), esc(sym));
+            // What can be done with it. The page itself hides Send for a wallet that is not the connected one.
+            let dots = if demo { String::new() } else { format!(r#"<button type="button" class="tdot" data-c="{cid}" data-ch="{}" data-a="{}" data-s="{}" aria-haspopup="menu" aria-label="More for {}">{DOTS}</button>"#, esc(&ch.to_lowercase()), esc(addr), esc(sym), esc(sym)) };
             let k = |part: &str| format!("{}{part}", live_key("t", &cid.to_string(), addr));
             hrows.push_str(&format!(
-                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{}</div></div></div></td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs">{held}</td><td class="n"><b>{}</b><small class="us">{held}</small></td></tr>"#,
+                r#"<tr class="pf-hrow" data-q="{} {}" data-c="{}" data-usd="{usd_v:.2}"><td><div style="display:flex;align-items:center;gap:10px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{}</div></div></div></td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs">{held}</td><td class="n"><b>{}</b><small class="us">{held}</small></td><td class="dots">{dots}</td></tr>"#,
                 esc(&sym.to_lowercase()),
                 esc(&ch.to_lowercase()),
                 esc(&ch.to_lowercase()),
@@ -785,7 +794,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         }
         tokens.push_str(&format!(
             r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Tokens</h2>{}</div>{tools}
-<div class="pf-in"><table class="lean pf-htbl" data-sort><thead><tr><th>Token</th><th class="n xs">Price</th><th class="n xs">24h</th><th class="n xs">Balance</th><th class="n">Value</th></tr></thead><tbody class="pf-list tks" data-folded="1">{hrows}</tbody></table></div>{}</div>"#,
+<div class="pf-in"><table class="lean pf-htbl" data-sort><thead><tr><th>Token</th><th class="n xs">Price</th><th class="n xs">24h</th><th class="n xs">Balance</th><th class="n">Value</th><th class="dots"></th></tr></thead><tbody class="pf-list tks" data-folded="1">{hrows}</tbody></table></div>{}</div>"#,
             if !demo && toks.iter().filter(|t| super::sell_page::sellable(t)).count() > 1 { r#"<a class="btn" href="/sell">Sell several</a>"# } else { "" },
             show_all(toks.len(), 8),
         ));

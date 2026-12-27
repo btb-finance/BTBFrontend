@@ -9,8 +9,15 @@ use alloy_primitives::{keccak256, Address, B256, U256};
 use serde_json::{json, Value};
 use std::time::Duration;
 
-const MULTISEND_141: &str = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2";
-const MULTISEND_130: &str = "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D";
+pub(crate) const MULTISEND_141: &str = "0x9641d764fc13c8B624c04430C7356C1C7C8102e2";
+pub(crate) const MULTISEND_130: &str = "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D";
+
+/// Every chain of the Safe service.
+pub(crate) const CHAINS: [i64; 9] = [8453, 1, 42161, 10, 137, 56, 43114, 59144, 130];
+
+pub(crate) fn is_address(a: &str) -> bool {
+    a.len() == 42 && a.starts_with("0x") && a[2..].chars().all(|c| c.is_ascii_hexdigit())
+}
 
 /// The Safe Transaction Service's name for a chain.
 pub fn network(chain: i64) -> Option<&'static str> {
@@ -33,18 +40,19 @@ pub fn app_link(chain: i64, safe: &str, safe_tx_hash: &str) -> Option<String> {
     Some(format!("https://app.safe.global/transactions/tx?safe={n}:{safe}&id=multisig_{safe}_{safe_tx_hash}"))
 }
 
-/// Opens a page inside the Safe app as a Safe App, for that Safe.
+/// Opens a page inside the Safe app as a Safe App, in that Safe. Not Safe's "share" page: for an app outside Safe's own list
+/// that one never reads the app's name or networks and only offers to make a new Safe.
 pub fn open_in_safe(chain: i64, safe: &str, page_url: &str) -> Option<String> {
     let n = network(chain)?;
     let enc: String = page_url.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-    Some(format!("https://app.safe.global/share/safe-app?appUrl={enc}&chain={n}&safe={n}:{safe}"))
+    Some(format!("https://app.safe.global/apps/open?safe={n}:{}&appUrl={enc}", checksum(safe)))
 }
 
-fn service(chain: i64) -> Option<String> {
+pub(crate) fn service(chain: i64) -> Option<String> {
     Some(format!("https://api.safe.global/tx-service/{}/api/v1", network(chain)?))
 }
 
-fn req(http: &reqwest::Client, r: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+pub(crate) fn req(http: &reqwest::Client, r: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
     let _ = http;
     match std::env::var("SAFE_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
         Some(k) => r.bearer_auth(k.trim()),
@@ -111,11 +119,11 @@ pub fn checksum(a: &str) -> String {
     a.parse::<Address>().map(|x| x.to_checksum(None)).unwrap_or_else(|_| a.to_string())
 }
 
-fn hex_bytes(h: &str) -> Vec<u8> {
+pub(crate) fn hex_bytes(h: &str) -> Vec<u8> {
     let h = h.trim_start_matches("0x");
     (0..h.len() / 2).filter_map(|i| u8::from_str_radix(&h[i * 2..i * 2 + 2], 16).ok()).collect()
 }
-fn hex(b: &[u8]) -> String {
+pub(crate) fn hex(b: &[u8]) -> String {
     format!("0x{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
 }
 fn parse_value(v: &Value) -> U256 {
@@ -130,6 +138,11 @@ fn parse_value(v: &Value) -> U256 {
 /// One Safe transaction for all `steps` ({to, data, value}): the step itself, or a MultiSendCallOnly batch (a
 /// delegatecall, operation 1) that runs them in order and all-or-nothing.
 pub async fn bundle(http: &reqwest::Client, chain: i64, steps: &[Value]) -> (String, U256, Vec<u8>, u8) {
+    let ms = if steps.len() == 1 || crate::contracts::code_at(http, chain, MULTISEND_141).await.map(|c| !c.is_empty()).unwrap_or(false) { MULTISEND_141 } else { MULTISEND_130 };
+    bundle_with(ms, steps)
+}
+
+pub(crate) fn bundle_with(ms: &str, steps: &[Value]) -> (String, U256, Vec<u8>, u8) {
     if steps.len() == 1 {
         let s = &steps[0];
         return (s["to"].as_str().unwrap_or("").to_string(), parse_value(&s["value"]), hex_bytes(s["data"].as_str().unwrap_or("0x")), 0);
@@ -150,7 +163,6 @@ pub async fn bundle(http: &reqwest::Client, chain: i64, steps: &[Value]) -> (Str
     while call.len() % 32 != 4 {
         call.push(0);
     }
-    let ms = if crate::contracts::code_at(http, chain, MULTISEND_141).await.map(|c| !c.is_empty()).unwrap_or(false) { MULTISEND_141 } else { MULTISEND_130 };
     (ms.to_string(), U256::ZERO, call, 1)
 }
 
@@ -193,7 +205,7 @@ pub async fn message_signatures(http: &reqwest::Client, chain: i64, hash: &str) 
 
 /// The Safes a wallet is an owner of, as (chain, address), on the chains of the Safe service.
 pub async fn owned(http: &reqwest::Client, owner: &str) -> Vec<(i64, String)> {
-    futures::future::join_all([8453, 1, 42161, 10, 137, 56, 43114, 59144, 130].map(|c| async move {
+    futures::future::join_all(CHAINS.map(|c| async move {
         let Some(base) = service(c) else { return vec![] };
         let Ok(r) = req(http, http.get(format!("{base}/owners/{}/safes/", checksum(owner)))).timeout(Duration::from_secs(10)).send().await else { return vec![] };
         let Ok(v) = r.json::<Value>().await else { return vec![] };
@@ -311,7 +323,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
-fn reply(code: StatusCode, v: Value) -> Response {
+pub(crate) fn reply(code: StatusCode, v: Value) -> Response {
     (code, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response()
 }
 
@@ -357,7 +369,10 @@ pub async fn http_propose(State(app): State<crate::App>, body: axum::body::Bytes
     };
     let nonce = v["nonce"].as_u64().unwrap_or(info.nonce).max(info.nonce);
     match propose(&app.http, chain, &safe, &to, value, &data, op, nonce, v["sender"].as_str().unwrap_or(""), v["signature"].as_str().unwrap_or(""), &info.owners).await {
-        Ok(h) => reply(StatusCode::OK, json!({ "ok": true, "safeTxHash": h, "link": app_link(chain, &safe, &h) })),
+        Ok(h) => {
+            let name = match crate::signlink::open(token) { crate::signlink::Opened::Ok(p) => p["title"].as_str().unwrap_or("").to_string(), _ => String::new() };
+            crate::safequeue::proposed(chain, &safe, &to, value, &data, op, nonce, &h, v["sender"].as_str().unwrap_or(""), v["signature"].as_str().unwrap_or(""), &name);
+            reply(StatusCode::OK, json!({ "ok": true, "safeTxHash": h, "link": app_link(chain, &safe, &h) })) }
         Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     }
 }

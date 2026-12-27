@@ -183,6 +183,7 @@ pub const ACTIONS: &[ActionSpec] = &[
 
     // ---- tx ----
     ActionSpec { group: "tx", action: "status", legacy: "tx_status", summary: "Check confirmation status of an EVM or Solana transaction hash", read_only: true, market_data: false, example: r#"{"chain":"base","hash":"0x..."}"# },
+    ActionSpec { group: "tx", action: "safe_queue", legacy: "safe_queue", summary: "Transactions waiting for signatures in a Safe, or in the Safes of an owner", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "tx", action: "sign_status", legacy: "sign_status", summary: "Check status of a BTB sign link token", read_only: true, market_data: false, example: r#"{"signLink":"https://..."}"# },
     ActionSpec { group: "tx", action: "bridge_status", legacy: "bridge_status", summary: "Track cross-chain bridge transaction status", read_only: true, market_data: false, example: r#"{"hash":"0x..."}"# },
 

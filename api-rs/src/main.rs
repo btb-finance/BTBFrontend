@@ -102,6 +102,7 @@ mod scan;
 mod scanners;
 mod stocktracker;
 mod safe;
+mod safequeue;
 mod safelogin;
 mod signlink;
 mod sim;
@@ -532,6 +533,8 @@ async fn run() {
         .route("/api/v1/btb-balance/topup", post(balance_topup))
         .route("/api/v1/safe/prepare/{token}", get(safe::http_prepare))
         .route("/api/v1/safe/propose", post(safe::http_propose))
+        .route("/api/v1/safe/confirm", post(safequeue::http_confirm))
+        .route("/api/v1/safe/tx/{chain}/{hash}", get(safequeue::http_one))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
         .route("/api/v1/sign/rest/{token}", get(sign_rest))
         .route("/manifest.json", get(safe_manifest))
@@ -1245,6 +1248,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
         .route("/api/x402/price/{symbol}", get(x402_price_get));
     let r = route_tool!(r, "/api/v1/quote", "quote_swap", &[]);
     let r = route_tool!(r, "/api/v1/sign/status", "sign_status", &[]);
+    let r = route_tool!(r, "/api/v1/safe/queue", "safe_queue", &[]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/portfolio", "wallet_portfolio", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/wallets/{address}/overview", "wallet_overview", &[("address", "wallet")]);
     let r = route_tool!(r, "/api/v1/solana/pump/claim", "build_pump_claim", &[]);

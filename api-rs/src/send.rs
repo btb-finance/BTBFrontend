@@ -26,6 +26,18 @@ fn recipient_warnings(to: &str, contract: bool, gas: u128, sending_coin: bool, c
     w
 }
 
+/// What the form needs before anything is typed: the symbol, what the wallet holds, and the most it can send (the chain's
+/// own coin keeps some back for gas). `token` is an address or "native".
+pub async fn balance(http: &reqwest::Client, chain: i64, token: &str, wallet: Option<&str>) -> Result<(String, String, String), ToolError> {
+    if token == "native" {
+        let held = match wallet { Some(w) => native_balance(http, chain, w).await, None => 0 };
+        return Ok((crate::swap::native_symbol(chain).into(), units(held, 18), units(held.saturating_sub(keep_for_gas(chain)), 18)));
+    }
+    let (sym, dec, held) = futures::join!(symbol(http, chain, token), decimals(http, chain, token), async { match wallet { Some(w) => balance_of(http, chain, token, w).await, None => Ok(0) } });
+    let held = units(held?, dec?);
+    Ok((sym, held.clone(), held))
+}
+
 pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;

@@ -258,6 +258,48 @@ pub(crate) fn headline(o: &Value) -> String {
     )
 }
 
+/// Whether a position is the token itself in the wallet (a vault share, an aToken). A reward still to claim only names its
+/// coin: what the wallet holds of that coin comes on top.
+fn held_token(p: &Value) -> bool { p["kind"] != "rewards" }
+
+/// A plain coin (USDC, WBTC, BTB) lies in the wallet: it is a token, not money inside the app of whoever issues it. The
+/// protocol read finds it by its issuer; here it goes to the wallet's tokens, still counted once.
+fn coins_to_wallet(portfolio: &mut Value, tokens: &mut Value) {
+    let same = |t: &Value, p: &Value| t["chainId"] == p["chainId"] && t["address"].as_str().unwrap_or("").eq_ignore_ascii_case(p["address"].as_str().unwrap_or("-"));
+    let mut list = tokens["tokens"].as_array().cloned().unwrap_or_default();
+    let mut moved = 0.0;
+    let Some(groups) = portfolio["protocols"].as_array_mut() else { return };
+    for g in groups.iter_mut() {
+        let mut out = 0.0;
+        if let Some(ps) = g["positions"].as_array_mut() {
+            ps.retain(|p| {
+                let usd = f(&p["usd"]);
+                if !matches!(p["kind"].as_str(), Some("token" | "stablecoin")) || !p["address"].is_string() || p["underlying"].is_object() || usd <= 0.0 {
+                    return true;
+                }
+                let held = p["amount"].as_str().and_then(|a| a.parse::<f64>().ok()).unwrap_or(0.0);
+                match list.iter_mut().find(|t| same(t, p)) {
+                    Some(t) if f(&t["usd"]) <= 0.0 => t["usd"] = p["usd"].clone(),
+                    Some(_) => {}
+                    None => list.push(json!({
+                        "chain": p["chain"].as_str().unwrap_or("").to_lowercase(), "chainId": p["chainId"], "symbol": p["symbol"], "name": p["name"], "address": p["address"],
+                        "balance": p["amount"], "priceUsd": (held > 0.0).then(|| usd / held), "usd": p["usd"],
+                    })),
+                }
+                out += usd;
+                false
+            });
+        }
+        if out > 0.0 { g["usd"] = r2((f(&g["usd"]) - out).max(0.0)); }
+        moved += out;
+    }
+    groups.retain(|g| g["positions"].as_array().is_none_or(|p| !p.is_empty()));
+    if moved > 0.0 {
+        portfolio["totalUsd"] = r2((f(&portfolio["totalUsd"]) - moved).max(0.0));
+        tokens["tokens"] = json!(list);
+    }
+}
+
 pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.ok_or_else(|| bad("wallet is required"))?.trim().to_string();
     if crate::solana::is_address(&wallet) {
@@ -287,6 +329,8 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         Ok(p) => { sources.insert("liquidityPools".into(), json!("ok")); p }
         Err(e) => { sources.insert("liquidityPools".into(), json!(format!("failed: {e}"))); json!({}) }
     };
+    let (mut portfolio, mut tokens) = (portfolio, tokens);
+    coins_to_wallet(&mut portfolio, &mut tokens);
     let mut not_read: Vec<String> = Vec::new();
     // Pools first: the headline names only the first three.
     for ((key, name), missing) in [("protocols", "protocols"), ("walletTokens", "wallet tokens"), ("liquidityPools", "liquidity pools")].into_iter().zip(gaps(&portfolio, &tokens, &positions)).rev() {
@@ -307,7 +351,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
     for g in portfolio["protocols"].as_array().into_iter().flatten() {
         for p in g["positions"].as_array().into_iter().flatten() {
             if let (Some(c), Some(ad)) = (p["chainId"].as_i64(), p["address"].as_str()) {
-                counted.insert((c, ad.to_lowercase()));
+                if held_token(p) { counted.insert((c, ad.to_lowercase())); }
             }
             match p["kind"].as_str() {
                 Some("lent") => loans.push((g["protocol"].as_str().unwrap_or("").to_string(), p.clone())),
@@ -612,6 +656,25 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reward_in_a_coin_does_not_hide_the_coin() {
+        assert!(!held_token(&json!({ "kind": "rewards", "address": "0xusdc" })));
+        assert!(held_token(&json!({ "kind": "vault", "address": "0xv" })) && held_token(&json!({ "address": "0xa" })));
+    }
+
+    #[test]
+    fn plain_coins_are_tokens_not_apps() {
+        let p = |kind: &str, a: &str, usd: f64| json!({ "kind": kind, "chainId": 8453, "chain": "Base", "address": a, "symbol": a, "amount": "2", "usd": usd });
+        let mut o = json!({ "totalUsd": 141.0, "protocols": [{ "protocol": "Circle", "usd": 28.0, "positions": [p("stablecoin", "0xUSDC", 28.0)] },
+            { "protocol": "Yearn", "usd": 113.0, "positions": [p("vault", "0xv", 100.0), p("token", "0xYFI", 13.0)] }] });
+        let mut t = json!({ "tokens": [{ "chainId": 8453, "address": "0xusdc", "usd": 28.1 }] });
+        coins_to_wallet(&mut o, &mut t);
+        assert_eq!((o["totalUsd"].as_f64(), o["protocols"].as_array().unwrap().len(), o["protocols"][0]["usd"].as_f64()), (Some(100.0), 1, Some(100.0)));
+        let l = t["tokens"].as_array().unwrap();
+        // USDC was in both reads and stays once, with its own price; the coin only the protocol read knew is added.
+        assert_eq!((l.len(), l[0]["usd"].as_f64(), l[1]["address"].as_str(), l[1]["priceUsd"].as_f64()), (2, Some(28.1), Some("0xYFI"), Some(6.5)));
+    }
 
     #[test]
     fn a_gap_in_any_source_reaches_the_overview() {
