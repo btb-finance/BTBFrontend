@@ -489,7 +489,7 @@ r.addEventListener('click',function(e){var c=e.target.closest('[data-part]');if(
  if(e.target===max&&!busy)top_()});
 btn.addEventListener('click',async function(){if(busy)return;if(!max){var w=$('walletbtn');if(w)w.click();return}busy=true;var done=false;say('');
  try{go('Preparing...',true);var x=await fetch('/earn/build?'+r.dataset.q+'&pay='+encodeURIComponent(pay)+'&amount='+(all?'max':encodeURIComponent(inp.value)),{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
-  if(P.fallback){window.parent.location.href=P.fallback;return}
+  if(P.fallback){window.__leave(P.fallback);return}
   await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go(DO==='Deposit'?'Deposited':'Withdrawn',true);say(DO==='Deposit'?'Done. It will show in Portfolio.':'Done. It is in your wallet.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing more was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)ready()}});ready()})();

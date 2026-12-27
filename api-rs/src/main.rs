@@ -534,7 +534,8 @@ async fn run() {
         .route("/api/v1/safe/propose", post(safe::http_propose))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
         .route("/api/v1/sign/rest/{token}", get(sign_rest))
-        .route("/manifest.json", get(|| async { (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], json!({ "name": "BTB Finance", "description": "Sign BTB transactions from your Safe: swaps, deposits, loans and more, prepared by your AI and checked before you sign.", "iconPath": "logo.png" }).to_string()) }))
+        .route("/manifest.json", get(safe_manifest))
+        .route("/sign/{token}/manifest.json", get(safe_manifest))
         .route("/api/v1/sign-status/{id}", get(sign_read))
         .route("/api/v1/solana/pump/meta/{id}", get(pump_meta))
         .route("/api/v1/solana/pump/img/{id}", get(pump_img))
@@ -1476,6 +1477,10 @@ async fn mcp_resource_read(app: &App, uri: &str) -> Option<Value> {
 }
 
 /// `GET /.well-known/ard.json`: Agentic Resource Discovery (ARD v0.91) manifest.
+/// What the Safe app reads to open BTB as a Safe App. It asks next to the address it opens, so sign links have it too.
+async fn safe_manifest() -> Response {
+    (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], json!({ "name": "BTB Finance", "description": "Use BTB with your Safe: pools, swaps, deposits, loans and claims, each one checked before you sign.", "iconPath": "logo.png" }).to_string()).into_response()
+}
 async fn ard_manifest_json(h: HeaderMap) -> Response {
     let base = base_url(&h);
     json_response(StatusCode::OK, &json!({

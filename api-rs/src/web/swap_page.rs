@@ -57,7 +57,7 @@ pub(super) const STYLE: &str = r#"<style>
 /// Sends a built plan's steps to the person's own wallet: one batched confirmation (EIP-5792) when the wallet can, otherwise
 /// each step in turn. Shared by Swap and the pool Add liquidity panel. Throws on any failure; code 4001 is a cancel.
 pub(super) const RUN_JS: &str = r##"/* Can this wallet send several steps in one confirmation? No answer in 3 seconds counts as no. Asked once per wallet and network. */
-if(!window.btbCan)(function(){var known={};window.btbCan=async function(chain){var eth=window.ethereum;if(!eth)return false;var cid='0x'+Number(chain).toString(16);
+if(!window.btbCan)(function(){var known={};window.btbCan=async function(chain){var eth=window.__eth();if(!eth)return false;var cid='0x'+Number(chain).toString(16);
 try{var a=(await eth.request({method:'eth_accounts'}))[0];if(!a)return false;var k=a+cid,o=known[k];if(!o||Date.now()-o.at>300000)o=known[k]={at:Date.now(),p:look(eth,a,cid)};return await o.p}catch(_){return false}};
 var look=async function(eth,a,cid){try{
 var caps=await Promise.race([eth.request({method:'wallet_getCapabilities',params:[a]}),new Promise(function(r){setTimeout(function(){r(null)},3000)})]);
@@ -72,7 +72,7 @@ if(!window.btbRun)window.btbRun=async function(P,ui){
 var hx=function(v){v=String(v||'0');return v.indexOf('0x')===0?v:'0x'+BigInt(v).toString(16)},sleep=function(t){return new Promise(function(r){setTimeout(r,t)})};
 var short=function(v){return v.slice(0,6)+'...'+v.slice(-4)};
 var post=function(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})};
-var eth=window.ethereum;if(!eth)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
+var eth=window.__eth();if(!eth)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
 /* A wallet that has not answered yet is often locked, or its window is behind this one. */
 var ask=async function(q){var t=setTimeout(function(){ui.say('Open your wallet to go on. It may be locked or behind this window.')},7000);try{return await eth.request(q)}finally{clearTimeout(t)}};
 var a=(await ask({method:'eth_requestAccounts'}))[0];if(!a||a.toLowerCase()!==P.wallet.toLowerCase())throw new Error('Switch your wallet to '+short(P.wallet)+' and try again.');
@@ -501,7 +501,7 @@ function say(t,c){var m=$('sw-msg');m.textContent=t||'';m.className='swmsg'+(c?'
 function post(u,b){return fetch(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).catch(function(){})}
 async function doSwap(){if(busy)return;busy=true;var done=false;say('');
  try{setGo('Preparing...',true);var P=await window.btbPlan(buildUrl());
-  if(P.fallback){location.href=P.fallback;return}
+  if(P.fallback){window.__leave(P.fallback);return}
   await window.btbRun(P,{go:setGo,say:say});
   done=true;setGo('Swapped',true);say('Done. Your balances will refresh.','ok');fetch('/swap/done',{credentials:'same-origin'});tries=0;setTimeout(function(){s.amount='';paint();$('sw-q').innerHTML='';$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);loadTokens()},3500)
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}

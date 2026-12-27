@@ -405,7 +405,7 @@ body{margin:0;font:16px/1.6 ui-sans-serif,system-ui,-apple-system,Segoe UI,Robot
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "strict-origin-when-cross-origin"),
             ("cross-origin-opener-policy", "same-origin-allow-popups"),
-            ("x-frame-options", "SAMEORIGIN"),
+            ("content-security-policy", crate::web::FRAMES),
         ],
         html,
     )

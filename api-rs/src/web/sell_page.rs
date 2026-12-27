@@ -194,7 +194,7 @@ function watch(ids,n){var stop=Date.now()+600000;(function look(){fetch('/sell/s
 go.addEventListener('click',async function(){if(busy)return;if(!plan){price(true);return}if(Date.now()-plan.at>60000){say('Prices were old, so they are being checked again.');price(true);return}
  var l=plan.l,label=go.textContent;busy=true;lock(true);go.disabled=true;say('');
  try{go.textContent='Preparing...';var x=await fetch('/sell/build?'+qs(l),{credentials:'same-origin',cache:'no-store'}),P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
-  var ids=x.headers.get('x-orders')||'';if(P.fallback){window.parent.location.href=P.fallback;return}
+  var ids=x.headers.get('x-orders')||'';if(P.fallback){window.__leave(P.fallback);return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:function(t){go.textContent=t},say:say});try{window.parent.__drDirty=1}catch(_){}fetch('/swap/done',{credentials:'same-origin'});
   go.textContent='Signed';if(ids){say('Your orders are on. Each token sells on its own now.','ok');watch(ids,l.length)}else say('Done.','ok')}

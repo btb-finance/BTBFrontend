@@ -1100,7 +1100,7 @@ const THEME_JS: &str = r#"<script>(function(){var d=document.documentElement;fun
 /// touches it (or the mouse rests on it). Only GET pages; never the API, sign links, sign-in or the app start redirect.
 const SPEC_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"urls":["/pools","/swap","/mine"],"eagerness":"eager"},{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/portfolio*","/api/*","/auth/*","/sign/*","/s/*","/app","/notifications","/mcp","/x402*","/call/*"]}},{"not":{"selector_matches":"[download],[target=_blank],[rel~=nofollow]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.parent.location.href=u.href},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='';const close=()=>{if(home){const h=home;home='';w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';window.__go?window.__go(h):location.href=h;return}w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';if(window.__drDirty){window.__drDirty=0;if(window.__pfPoll&&document.getElementById('pf'))window.__pfPoll();if(window.__avFill&&document.getElementById('avc'))window.__avFill()}};window.__drClose=close;const PN=u=>PANEL.test(u.pathname)||u.pathname==='/scan'&&!!u.searchParams.get('token');const open=(u,sim)=>{u.searchParams.set('embed','1');const p=f.parentNode;p.classList.add('wait');document.getElementById('drx').style.visibility='';f.onload=()=>p.classList.remove('wait');f.src=u.pathname+u.search+(sim?'':u.hash);w.hidden=false;document.documentElement.style.overflow='hidden'};window.__drOpen=open;
+const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.__leave(u.href)},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='';const close=()=>{if(home){const h=home;home='';w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';window.__go?window.__go(h):location.href=h;return}w.hidden=true;f.removeAttribute('src');document.documentElement.style.overflow='';if(window.__drDirty){window.__drDirty=0;if(window.__pfPoll&&document.getElementById('pf'))window.__pfPoll();if(window.__avFill&&document.getElementById('avc'))window.__avFill()}};window.__drClose=close;const PN=u=>PANEL.test(u.pathname)||u.pathname==='/scan'&&!!u.searchParams.get('token');const open=(u,sim)=>{u.searchParams.set('embed','1');const p=f.parentNode;p.classList.add('wait');document.getElementById('drx').style.visibility='';f.onload=()=>p.classList.remove('wait');f.src=u.pathname+u.search+(sim?'':u.hash);w.hidden=false;document.documentElement.style.overflow='hidden'};window.__drOpen=open;
 /* A sheet is read before it is asked for, so it opens at once: Add LP for the pools on screen, one at a time, and Simulate too the moment a finger or the mouse is on its button (Earn's sheets are made for one wallet and never kept). The service worker (or the browser) keeps the page. */
 const had=new Map(),slim=()=>{const n=navigator.connection||{};return n.saveData||/2g/.test(n.effectiveType||'')};
 const ahead=h=>{let u;try{u=new URL(h,location.href)}catch(_){return}const sim=u.hash==='#sim'&&/^\/pools\/[^\/]+\/[^\/]+\/?$/.test(u.pathname);if(u.origin!==location.origin||!sim&&!/^\/pools\/[^\/]+\/[^\/]+\/add\/?$/.test(u.pathname))return;u.searchParams.set('embed','1');const k=u.pathname+u.search,o=had.get(k);if(o&&Date.now()-o<120000)return;had.set(k,Date.now());return fetch(k,{credentials:'same-origin',headers:{'x-btb-page':'1'}}).then(r=>r.text()).catch(()=>{had.delete(k)})};
@@ -1167,8 +1167,8 @@ const landed=()=>{window.__drop&&window.__drop();paintW();bell();const p=locatio
 /* The button says what is happening, and a wallet that is locked, busy or refuses is said out loud. */
 const opening=async w=>{const t=setTimeout(()=>window.toast&&window.toast('Open your wallet to connect. It may be locked or behind this window.'),4000);if(!prim())wb.textContent='Connecting...';try{return await w}finally{clearTimeout(t);paintW()}};
 const notOpen=x=>{const c=x&&x.code;window.toast&&window.toast(c===4001?'Cancelled in your wallet.':c===-32002?'Your wallet already has a request open. Open the wallet to answer it.':'Your wallet did not connect. Unlock it and try again.','err')};
-async function connectEth(){try{const e=window.ethereum;if(!e){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a></div>';wm.hidden=false;return}const a=(await opening(e.request({method:'eth_requestAccounts'})))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
-function solProvider(){return (window.phantom&&window.phantom.solana)||window.solflare||(window.backpack&&window.backpack.solana)||window.solana||null}
+async function connectEth(){try{const e=window.__eth();if(!e){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a></div>';wm.hidden=false;return}const a=(await opening(e.request({method:'eth_requestAccounts'})))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
+function solProvider(){return window.__from(w=>(w.phantom&&w.phantom.solana)||w.solflare||(w.backpack&&w.backpack.solana)||w.solana)}
 async function connectSol(){try{const p=solProvider();if(!p){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then try again.</div><a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer">Get Phantom</a></div>';wm.hidden=false;return}const r=await opening(p.connect());const pk=String((r&&r.publicKey)||p.publicKey||'');if(!isSol(pk))return;document.cookie='btb_sol='+pk+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
 const wic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
 function menu(){const e=cw(),s=cs(),w=prim();
@@ -1275,7 +1275,7 @@ impl<'a> Page<'a> {
         let brand = r#"<div class="nbrand"><a class="nbl" href="/" aria-label="BTB Finance"><img src="/logo.png" width="36" height="36" alt=""><b>BTB Finance</b></a><button type="button" class="nrail" aria-label="Show or hide the sidebar" title="Show or hide the sidebar"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3.5"/><path d="M9.5 4v16"/></svg></button></div>"#;
         let nav: String = std::iter::once(brand.to_string()).chain(nav::GROUPS.iter().map(|g| format!(r#"<div class="ng">{}</div>"#, g.iter().map(link).collect::<String>()))).collect();
         let _ = self.wallet;
-        let theme_js = THEME_JS;
+        let theme_js = format!("<script>{SAFE_APP_JS}</script>{THEME_JS}");
         let tabs: String = nav::TABS.iter().filter_map(|t| nav::find(t)).map(|i| format!(r#"<a href="{}"{}>{}<span>{}</span></a>"#, i.0, on(i.2), nav_svg(i.2), i.1)).collect();
         // More: the pages without a button in the bar, each with a line on what it is for.
         let sheet: String = nav::items().filter(|i| !nav::TABS.contains(&i.2)).map(|i| format!(r#"<a href="{}"{}>{}<span><b>{}</b><i>{}</i></span></a>"#, i.0, on(i.2), nav_svg(i.2), i.1, i.3)).collect();
@@ -1352,8 +1352,11 @@ pub(crate) fn home_of(path: &str) -> String {
     format!("{SITE}{path}")
 }
 
-/// Who may show the sign page in a frame: this site and the Safe app.
-const SIGN_FRAMES: &str = "frame-ancestors 'self' https://app.safe.global";
+/// Makes the Safe around the page its wallet, when BTB is opened inside the Safe app.
+const SAFE_APP_JS: &str = include_str!("web/safe_app.js");
+
+/// Who may show our pages in a frame: this site, and the Safe app, where BTB runs as a Safe App (`safe_app.js`).
+pub(crate) const FRAMES: &str = "frame-ancestors 'self' https://app.safe.global";
 
 fn ok(body: String, cache: &'static str) -> Response {
     (
@@ -1365,7 +1368,7 @@ fn ok(body: String, cache: &'static str) -> Response {
             ("x-content-type-options", "nosniff"),
             ("referrer-policy", "strict-origin-when-cross-origin"),
             ("cross-origin-opener-policy", "same-origin-allow-popups"),
-            ("x-frame-options", "SAMEORIGIN"),
+            ("content-security-policy", FRAMES),
         ],
         body,
     )
@@ -1481,6 +1484,8 @@ const todo=()=>P.steps.filter(s=>!s.done);
 const group=()=>{const t=todo(),i=t.findIndex((s,k)=>k>0&&s.waits);return i<0?t:t.slice(0,i)};
 const all=(ns,h,safe,batch)=>Promise.all(ns.map(n=>report(n,h,safe,batch)));
 // Inside the Safe app: the Safe Apps protocol over postMessage.
+/* In a side panel of this site there is no Safe to talk to: the page opens in the main window instead. */
+if(window.parent!==window){let own=false;try{own=!!window.parent.location.href}catch(_){}if(own){window.__leave(location.href);return}}
 const inFrame=window.parent!==window;let rid=0;const wait={};
 window.addEventListener('message',e=>{const d=e.data;if(d&&d.id&&wait[d.id]){wait[d.id](d);delete wait[d.id]}});
 const sapp=(method,params)=>new Promise((res,rej)=>{const id='btb'+(++rid);wait[id]=d=>d.success===false?rej(new Error(d.error||'Safe refused')):res(d.data);window.parent.postMessage({id,method,params,env:{sdkVersion:'9.1.0'}},'*');setTimeout(()=>{if(wait[id]){delete wait[id];rej(new Error('no answer from the Safe app'))}},120000)});
@@ -1505,7 +1510,7 @@ for(let i=0;i<220&&!ok;i++){const r=await eth.request({method:'eth_getTransactio
 if(!ok){say('Step '+s.n+' has not confirmed yet. Reload this page in a moment to continue.');return}s0.done=true}
 say(P.safe?'Queued in the Safe. It runs once enough owners sign and someone executes it.':'All signed. Checking on chain...');setTimeout(()=>location.reload(),1500)}
 async function go(b){b.disabled=true;try{if(inFrame){await viaSafeApp();b.disabled=false;return}
-const eth=window.ethereum;if(!eth){say('No wallet in this browser. Open this page in your wallet app, in a browser with a wallet extension'+(P.safe?', or use Open in Safe.':'.'));b.disabled=false;return}
+const eth=window.__eth();if(!eth){say('No wallet in this browser. Open this page in your wallet app, in a browser with a wallet extension'+(P.safe?', or use Open in Safe.':'.'));b.disabled=false;return}
 const[a]=await eth.request({method:'eth_requestAccounts'});const me=(a||'').toLowerCase();
 if(me===P.wallet.toLowerCase()){await direct(a,eth)}
 else if(P.safe&&P.safe.owners.map(o=>o.toLowerCase()).includes(me)){await propose(a,eth)}
@@ -1514,7 +1519,7 @@ catch(e){if(e instanceof Changed){b.textContent='Sign at the new price';say(e.me
 const some=P.steps.some(s=>s.done);say(e&&e.code===4001?(some?'Cancelled in your wallet. The steps before it are done; press again to continue.':'Cancelled in your wallet. Nothing was sent.'):'Stopped: '+((e&&(e.shortMessage||e.message))||e))}b.disabled=false}
 const b=$('sign');if(b)b.addEventListener('click',()=>go(b));if(inFrame&&b){b.textContent='Queue in this Safe'}
 // Say how this wallet will sign before anything is pressed, when it is already connected.
-else if(b&&!P.safe&&todo().length>1&&window.ethereum)window.ethereum.request({method:'eth_accounts'}).then(async l=>{if(!l||!l[0]||l[0].toLowerCase()!==P.wallet.toLowerCase())return;const one=await window.btbCan(P.chainId);if(!b.disabled)say(one?(group().length<todo().length?'Two confirmations: your wallet signs '+group().length+' steps as one, then the rest, which needs the number of your new position.':'Your wallet can sign all steps as one: everything happens, or nothing does.'):'Your wallet confirms '+todo().length+' transactions one after the other. If it stops halfway, come back to this page to continue.')}).catch(()=>{})})();"#;
+else if(b&&!P.safe&&todo().length>1&&window.__eth())window.__eth().request({method:'eth_accounts'}).then(async l=>{if(!l||!l[0]||l[0].toLowerCase()!==P.wallet.toLowerCase())return;const one=await window.btbCan(P.chainId);if(!b.disabled)say(one?(group().length<todo().length?'Two confirmations: your wallet signs '+group().length+' steps as one, then the rest, which needs the number of your new position.':'Your wallet can sign all steps as one: everything happens, or nothing does.'):'Your wallet confirms '+todo().length+' transactions one after the other. If it stops halfway, come back to this page to continue.')}).catch(()=>{})})();"#;
 
 /// Solana signing (Wallet Standard: Phantom, Solflare, Backpack...): each step is built fresh by the API when signed.
 const SOL_JS: &str = r#"(()=>{const P=JSON.parse(document.getElementById('plan').textContent),$=id=>document.getElementById(id),say=t=>{$('msg').textContent=t};
@@ -1860,11 +1865,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     if !done && !failed && st.iter().any(|x| x["status"] == "pending") {
         pg.refresh = Some(6);
     }
-    let mut r = ok(pg.render(&body), "no-store");
-    // "Open in Safe" shows this page in a frame at app.safe.global: that site may, no other.
-    r.headers_mut().remove("x-frame-options");
-    r.headers_mut().insert("content-security-policy", axum::http::HeaderValue::from_static(SIGN_FRAMES));
-    r
+    ok(pg.render(&body), "no-store")
 }
 
 // ---- docs: built from the API's own catalog (GET /api/v1) and MCP tools/list ----

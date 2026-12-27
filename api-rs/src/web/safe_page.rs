@@ -47,6 +47,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_this_site_and_the_safe_app_may_frame_a_page() {
+        let r = ok(String::new(), "no-store");
+        assert_eq!(r.headers()["content-security-policy"], "frame-ancestors 'self' https://app.safe.global");
+        assert!(r.headers().get("x-frame-options").is_none(), "it would block the Safe app again");
+        let h = Page::new("x", "portfolio", None).render("");
+        let (safe, first) = (h.find("__safeEth").unwrap(), h.find("btb-theme").unwrap());
+        assert!(safe < first, "it runs before every other script");
+    }
+
+    #[test]
     fn one_row_for_a_safe_on_two_chains() {
         let a = "0x1111111111111111111111111111111111112222".to_string();
         let h = rows(&[(8453, a.clone()), (1, a), (1, "0x3333333333333333333333333333333333334444".into())]);

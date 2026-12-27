@@ -18,7 +18,7 @@ main .ak-code pre.code{margin:0;padding:12px 16px;border:0;border-radius:0;backg
 
 const GOOGLE: &str = r##"<svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.1H42V20H24v8h11.3A12 12 0 1 1 24 12c3 0 5.800 1.100 7.900 3l5.700-5.700A20 20 0 1 0 43.600 20.100z"/><path fill="#FF3D00" d="m6.300 14.700 6.600 4.800A12 12 0 0 1 24 12c3 0 5.800 1.100 7.900 3l5.700-5.700A20 20 0 0 0 6.300 14.700z"/><path fill="#4CAF50" d="M24 44c5.200 0 9.900-2 13.400-5.200l-6.200-5.200A12 12 0 0 1 12.700 28l-6.500 5A20 20 0 0 0 24 44z"/><path fill="#1976D2" d="M43.600 20.100H42V20H24v8h11.300a12 12 0 0 1-4.100 5.600l6.200 5.200C37 39.200 44 34 44 24c0-1.300-.1-2.700-.4-3.900z"/></svg>"##;
 
-const JS: &str = r#"(()=>{const $=id=>document.getElementById(id),eth=window.ethereum;
+const JS: &str = r#"(()=>{const $=id=>document.getElementById(id),eth=window.__eth();
 const say=(t,k)=>{t&&window.toast&&window.toast(t,k)};
 const h=t=>String(t==null?'':t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const api=async(p,o)=>{const r=await fetch(p,Object.assign({credentials:'same-origin',headers:{'content-type':'application/json'}},o||{}));const j=await r.json().catch(()=>({}));if(!r.ok){const e=new Error((typeof j.error==='string'&&j.error)||'That did not work. Try again.');e.status=r.status;throw e}return j};

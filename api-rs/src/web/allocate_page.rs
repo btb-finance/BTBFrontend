@@ -337,7 +337,7 @@ r.addEventListener('click',async function(e){if(e.target.closest('[data-review]'
  var b=e.target.closest('[data-q],[data-save]');if(!b||busy)return;/* A pool still being added is part of what is saved. */if(b.hasAttribute('data-save')&&adds.length){b.disabled=true;while(adds.length)await live;b.disabled=false;if(!document.contains(b)||busy)return}busy=true;clearTimeout(t);var o=b.innerHTML,done=false;say('');
  var lock=function(x){[].forEach.call(r.querySelectorAll('button,input'),function(i){i.disabled=x})},go=function(x){b.textContent=x;lock(true)};
  try{var u=(b.dataset.q||('do=vote&s='+encodeURIComponent(split())))+'&id='+id();go('Preparing...');var x=await fetch('/allocate/build?'+u,opt),P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
-  if(P.fallback){location.href=P.fallback;return}if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
+  if(P.fallback){window.__leave(P.fallback);return}if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:go,say:say});done=true;say('Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}
  finally{busy=false;b.innerHTML=o;lock(false);if(done){shut();fill();setTimeout(fill,5000)}}});

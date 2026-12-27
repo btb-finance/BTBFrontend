@@ -42,6 +42,7 @@ button.tb-f b{font-weight:600;color:var(--mute)}button.tb-f[aria-expanded=true]{
 .tb.shut .tb-l .tbf:not(.on),.tb.shut .tb-l label.tbp:not(:has(input:checked)){display:none}
 button.tbp.go,a.tbp.go,button.tbp.go:hover,a.tbp.go:hover{background:var(--text);border-color:var(--text);color:var(--bg)}
 /* Every control answers a press, and one that cannot be pressed looks it. */
+/* No blue box over what is tapped: phones draw one of their own. */*{-webkit-tap-highlight-color:transparent}
 :is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.88)}html[data-theme=light] :is(button,.btn,.tbp,summary):active:not(:disabled){filter:brightness(.93)}:is(.btn,.tbp).go:active:not(:disabled){filter:none;opacity:.8}
 main a:active:not(.btn):not(.tbp),.tabbar a:active{opacity:.65}
 :is(button,.btn,.tbp):disabled{filter:grayscale(1);opacity:.45;cursor:default}
@@ -132,7 +133,7 @@ table[data-sort] th{cursor:pointer;user-select:none;-webkit-user-select:none}tab
 /* The page's name in the top bar, where the page has no heading of its own. */
 header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (min-width:641px) and (max-width:1240px){header .hsp-lbl,header .hsearch-pill kbd{display:none}}body:has(main h1:not(.sr)) .hd{display:none}
-@media (max-width:640px){.hd{flex:1 1 0;overflow:hidden}.hd b{overflow:hidden;text-overflow:ellipsis}.hd b{font-size:var(--t-head);white-space:nowrap}body:not(:has(main h1:not(.sr))) header:has(.hd) .sp{display:none}}
+@media (max-width:640px){header .hbar{margin-left:auto!important}.hd{flex:1 1 0;overflow:hidden}.hd b{overflow:hidden;text-overflow:ellipsis}.hd b{font-size:var(--t-head);white-space:nowrap}body:not(:has(main h1:not(.sr))) header:has(.hd) .sp{display:none}}
 @media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .ng{margin-bottom:20px!important}html[data-rail] header nav a{padding-top:9px!important;padding-bottom:9px!important}}
 .cmd-d{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
 /* More on a phone: every row says what it is for. */

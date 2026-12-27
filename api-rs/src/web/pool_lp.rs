@@ -651,14 +651,14 @@ r.addEventListener('click',function(e){var b=e.target.closest('button,a');if(!b)
  else if(b.dataset.max!=null&&plan){var k=parseInt(b.dataset.max,10),pt=b.dataset.part!=null&&plan.parts&&plan.parts[plan.syms[k]],bal=(pt&&pt[b.dataset.part])||(plan.max&&plan.max[plan.syms[k]])||(plan.balances&&plan.balances[plan.syms[k]]);if(bal!=null){st.side=k;st.amt[k]=String(bal);st.amt[1-k]='';$('al-amt'+k).value=String(bal);guess();load()}}});
 async function add(){if(busy)return;busy=true;var done=false,pay=payAs?'&pay='+payAs:'';say('');
  try{var side=st.side,amtv=st.amt[side];var sym=function(k){return plan.syms[k]};
-  if(SOL&&plan&&plan.zap){go('Preparing...',true);var Pz=await window.btbPlan('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ());location.href=Pz.fallback;return}
+  if(SOL&&plan&&plan.zap){go('Preparing...',true);var Pz=await window.btbPlan('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+rangeQ());window.__leave(Pz.fallback);return}
   if(plan&&plan.zap&&await window.btbCan(plan.chainId)){go('Preparing...',true);var Pa=await window.btbPlan('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(plan.zap.from)+'&amount='+enc(amtv)+rangeQ()).catch(function(){return null});
    if(Pa&&!Pa.fallback){await window.btbRun(Pa,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});return}}
   if(plan&&plan.zap){var z=plan.zap;go('Preparing swap...',true);var r1=await fetch('/swap/build?chain='+plan.chainId+'&from='+enc(z.from)+'&to='+enc(z.to)+'&amount='+enc(z.swapAmount),{credentials:'same-origin',cache:'no-store'});var P1=await r1.json();if(!r1.ok)throw new Error(P1.error||'Could not build the swap');
-   if(P1.fallback){location.href=P1.fallback;return}
+   if(P1.fallback){window.__leave(P1.fallback);return}
    say('Swap '+amt(z.swapAmount)+' '+z.from+' for '+z.to);await window.btbRun(P1,{go:go,say:say});amtv=z.lpAmount;if(plan.payChoice&&z.to===plan.payChoice.symbol)pay='&pay=wrapped';go('Waiting for balances...',true);await new Promise(function(f){setTimeout(f,3500)})}
   go('Preparing...',true);var P2=await window.btbPlan('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(sym(side))+'&amount='+enc(amtv)+pay+rangeQ());
-  if(P2.fallback){location.href=P2.fallback;return}
+  if(P2.fallback){window.__leave(P2.fallback);return}
   await window.btbRun(P2,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Added',true);say('Done. Your position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing more was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)load()}}
@@ -684,7 +684,11 @@ var sameChain=function(t){return t&&norm(t.chain)===norm(CH)};
 var tlogo=function(ch,addr,sym,cls){var l=esc((sym||'?').charAt(0).toUpperCase());var src=(addr&&/^0x[0-9a-fA-F]{40}$/.test(addr))?('/logo/token/'+enc(ch)+'/'+enc(addr)):(sym?('/logo/token/'+enc(ch)+'/'+enc(sym)):'');return '<span class="ulogo'+(cls?' '+cls:'')+'"><em>'+l+'</em>'+(src?'<img src="'+src+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>'};
 function say(t,c){var m=$('bg-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,d){var b=$('bg-go');b.textContent=t;b.disabled=!!d}
-function ready(){var a=parseFloat($('bg-amt').value);if(!sel||!(a>0)){go('Enter an amount',true);return}go(sameChain(sel)?'Add '+sel.symbol+' to the pool':'Move to '+CNAME+' and add',false)}
+function ready(){var a=parseFloat($('bg-amt').value),l=$('bg-amt').value.length;/* A long number gets smaller, never cut. */$('bg-amt').style.fontSize=l>9?Math.max(15,Math.round(28*9/l))+'px':'';if(!sel||!(a>0)){go('Enter an amount',true);return}go(sameChain(sel)?'Add '+sel.symbol+' to the pool':'Move to '+CNAME+' and add',false);
+ /* Built and dry run once the amount rests, so the wallet opens on the press. */
+ clearTimeout(soon);soon=setTimeout(function(){if(!busy&&sel&&!$('bg').hidden&&parseFloat($("bg-amt").value)>0&&(SOLP||window.__eth()))window.btbReady(planUrl())},500)}
+var soon=0;function planUrl(){var t=/^0x0+$/.test(sel.address)?sel.symbol:sel.address,a=enc($('bg-amt').value);
+ return sameChain(sel)?'/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(t)+'&amount='+a+(r._rangeQ?r._rangeQ():'&range=5'):'/pools/lp/bridge?fromChain='+enc(sel.chain)+'&toChain='+enc(CH)+'&tokenIn='+enc(t)+'&tokenOut='+enc(to)+'&amount='+a}
 /* One close button at a time: the panel's own goes while this sheet is open. */
 function outer(v){try{var x=window.parent!==window&&window.parent.document.getElementById('drx');if(x)x.style.visibility=v}catch(_){}}
 function close(){$('bg').hidden=true;outer('')}
@@ -704,24 +708,21 @@ var tries=0;$('al-bring').addEventListener('click',async function(){if(!document
 $('bg-x').addEventListener('click',close);$('bg-tok').addEventListener('click',function(){$('al-bring').click()});$('bg').addEventListener('click',function(e){if(e.target===$('bg'))close()});
 $('bg-list').addEventListener('click',function(e){var b=e.target.closest('.bgrow');if(!b)return;sel=$('bg-list')._l[+b.dataset.i];$('bg-list').innerHTML='';$('bg-form').hidden=false;say('');
  var sc=sameChain(sel);
- $('bg-lbl').textContent=sc?'You pay':'You pay, it moves to '+CNAME+' first';$('bg-tok').innerHTML=tlogo(sel.chain,sel.address,sel.symbol,'')+'<span>'+esc(sel.symbol)+'</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+ $('bg-lbl').textContent='You pay';$('bg-tok').innerHTML=tlogo(sel.chain,sel.address,sel.symbol,'')+'<span>'+esc(sel.symbol)+'</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
  $('bg-bal').innerHTML='Balance '+esc(amt(sel.balance))+' <a id="bg-max">Max</a>';$('bg-amt').value='';
  $('bg-to').hidden=sc;
  if(!sc){$('bg-to').innerHTML=S.map(function(t,i){return '<button type="button" data-t="'+esc(t)+'" class="'+(t===to?'on':'')+'">'+tlogo(CH,A[i],t,'')+'<span>Get '+esc(t)+'</span></button>'}).join('')}
  ready()});
-$('bg-form').addEventListener('click',function(e){if(e.target.id==='bg-max'&&sel){$('bg-amt').value=sel.max||sel.balance;ready();return}var b=e.target.closest('#bg-to button');if(b){to=b.dataset.t;var cs=$('bg-to').children;for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b)}});
+$('bg-form').addEventListener('click',function(e){if(e.target.id==='bg-max'&&sel){$('bg-amt').value=sel.max||sel.balance;ready();return}var b=e.target.closest('#bg-to button');if(b){to=b.dataset.t;var cs=$('bg-to').children;for(var i=0;i<cs.length;i++)cs[i].classList.toggle('on',cs[i]===b);ready()}});
 $('bg-amt').addEventListener('input',function(e){var v=e.target.value.replace(/[^0-9.]/g,'');if(v!==e.target.value)e.target.value=v;ready()});
-$('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=true;var done=false;say('');
- try{var native=/^0x0+$/.test(sel.address),tok=native?sel.symbol:sel.address;
+$('bg-go').addEventListener('click',async function(){if(busy||!sel)return;busy=true;clearTimeout(soon);var done=false;say('');
+ try{if(!SOLP&&!window.__eth())throw new Error('No wallet found in this browser. Open this page in your wallet app.');
   if(sameChain(sel)){
-   go('Preparing zap...',true);var rq=r._rangeQ?r._rangeQ():'&range=5';
-   var uz='/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(tok)+'&amount='+enc($('bg-amt').value)+rq;
-   var xz=await fetch(uz,{credentials:'same-origin',cache:'no-store'});var Pz=await xz.json();if(!xz.ok)throw new Error(Pz.error||'Could not build the zap');if(Pz.fallback){location.href=Pz.fallback;return}
+   go('Preparing zap...',true);var Pz=await window.btbPlan(planUrl());if(Pz.fallback){window.__leave(Pz.fallback);return}
    await window.btbRun(Pz,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Zapped!',true);say('Done. Your LP position will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'});
    setTimeout(function(){close();var m=$('al-msg');m.textContent='Zap complete. Your position will show in Portfolio.';m.className='swmsg ok'},1500);
   }else{
-   go('Preparing bridge...',true);var u='/pools/lp/bridge?fromChain='+enc(sel.chain)+'&toChain='+enc(CH)+'&tokenIn='+enc(tok)+'&tokenOut='+enc(to)+'&amount='+enc($('bg-amt').value);
-   var x=await fetch(u,{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build the bridge');if(P.fallback){location.href=P.fallback;return}
+   go('Preparing bridge...',true);var P=await window.btbPlan(planUrl());if(P.fallback){window.__leave(P.fallback);return}
    await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go('Bridged',true);say('Bridge sent. Arrives in a few minutes; balances here update automatically so you can 1-click Zap into the pool.','ok');fetch('/swap/done',{credentials:'same-origin'});
    setTimeout(function(){close();var m=$('al-msg');m.textContent='Bridge sent. Funds arrive in a few minutes; balances here update automatically so you can Swap & add liquidity.';m.className='swmsg ok';var n=0,iv=setInterval(function(){n++;if(n>24)clearInterval(iv);var a=$('al-amt0');a&&a.dispatchEvent(new Event('input',{bubbles:true}))},20000)},1800)
   }

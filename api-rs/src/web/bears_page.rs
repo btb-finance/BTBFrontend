@@ -209,7 +209,7 @@ r.addEventListener('click',async function(e){var c=e.target.closest('.cub');if(c
  busy=true;var orig=b.innerHTML,done=false,msg=b.closest('.bc').querySelector('[data-msg]');
  var say=function(t,k){msg.textContent=t||'';msg.className='swmsg'+(k?' '+k:'')},lock=function(d){r.querySelectorAll('button,#bcount').forEach(function(x){x.disabled=d||x.id==='bless'&&n<2})},go=function(t){b.textContent=t;lock(true)};
  try{say('');go('Preparing...');var P=await window.btbPlan('/nft/build?action='+b.dataset.a+'&n='+b.dataset.n);
-  if(P.fallback){location.href=P.fallback;return}
+  if(P.fallback){window.__leave(P.fallback);return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:go,say:say});done=true;say(b.dataset.a==='bear_mint'?'Welcome home, bear. Stake it to start earning.':'Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}

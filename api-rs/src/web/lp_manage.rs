@@ -181,7 +181,7 @@ r.addEventListener('click',async function(e){var b=e.target.closest('button[data
  var lock=function(d){var all=r.querySelectorAll('button');for(var i=0;i<all.length;i++)all[i].disabled=d};
  var go=function(t){b.textContent=t;lock(true)};
  try{go('Preparing...');var P=await get(b.dataset.q+'&as='+as);
-  if(P.fallback){location.href=P.fallback;return}
+  if(P.fallback){window.__leave(P.fallback);return}
   if(P.warnings&&P.warnings.length)say(P.warnings.join(' '));
   await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}say('Done.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}

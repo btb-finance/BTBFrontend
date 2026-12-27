@@ -267,7 +267,7 @@ const STYLE: &str = r#"<style>
 </style>"#;
 
 /// Signs the connected wallet in, for what only an owner may see or change.
-pub(super) const SIGN_JS: &str = r##"if(!window.btbSignIn)window.btbSignIn=async function(say){var e=window.ethereum,me=((document.cookie.match(/btb_wallet=(\w+)/)||[])[1]||'').toLowerCase();if(!e)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
+pub(super) const SIGN_JS: &str = r##"if(!window.btbSignIn)window.btbSignIn=async function(say){var e=window.__eth(),me=((document.cookie.match(/btb_wallet=(\w+)/)||[])[1]||'').toLowerCase();if(!e)throw new Error('No wallet found in this browser. Open this page in your wallet app.');
 var J=function(u,b){return fetch(u,b?{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify(b)}:{cache:'no-store'}).then(function(x){return x.json().catch(function(){return{}}).then(function(j){j.status=x.status;return j})})},bad=function(j){return new Error((typeof j.error==='string'&&j.error)||'Could not sign in. Try again.')};
 var a=((await e.request({method:'eth_requestAccounts'}))[0]||'').toLowerCase();
 if(a===me){say('Sign in once with your wallet. It is free.');var m=await J('/api/v1/auth/message?wallet='+a),s=await e.request({method:'personal_sign',params:[m.message,a]}),x=await J('/api/v1/auth/verify',{wallet:a,signature:s});if(!x.ok)throw bad(x);say('');return}
