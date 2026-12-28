@@ -124,11 +124,16 @@ pub fn won(long: Option<&Series>, short: Option<&Series>, hours: i64, end: i64) 
     let mut parts: HashMap<usize, f64> = HashMap::new();
     for (h, x) in &net { *parts.entry(h / part).or_default() += x; }
     let lumpy = parts.values().any(|p| p * pct.signum() > 0.5 * pct.abs());
+    // And calm: it turned at most once in 42 hours (4 times a week), no hour cost more than an average hour pays, and no
+    // hour paid more than five times the average.
+    let changes = signs.windows(2).filter(|w| w[0] != w[1]).count();
+    let mean = pct.abs() / net.len() as f64;
+    let calm = changes as i64 * 42 <= hours && net.iter().map(|x| x.1 * pct.signum()).all(|x| (-mean..=5.0 * mean).contains(&x));
     Some(Won {
         hours, covered: (least as f64 / HOUR as f64).min(hours as f64), pct,
-        changes: signs.windows(2).filter(|w| w[0] != w[1]).count(),
+        changes,
         low: year(net.iter().map(|x| x.1).fold(f64::MAX, f64::min)), high: year(net.iter().map(|x| x.1).fold(f64::MIN, f64::max)),
-        same_way, steady: pct.abs() > 1e-6 && same_way >= 0.9 && !lumpy,
+        same_way, steady: pct.abs() > 1e-6 && same_way >= 0.9 && !lumpy && calm,
     })
 }
 
@@ -517,7 +522,9 @@ pub mod tests {
             let (d, w) = (won(None, Some(&s), 24, end).unwrap(), won(None, Some(&s), 168, end));
             // The saved page of Bitget ends after 140 hours: it has no week.
             let Some(w) = w else { assert_eq!((v, s.unbroken() / HOUR), ("Bitget", 141)); continue };
-            assert_eq!(w.steady, v == "Hyperliquid", "{v} {w:?}");
+            // Hyperliquid paid one way in 97% of the hours, but with hours from -4,380% to +2,269% a year: not steady.
+            assert_eq!(w.same_way >= 0.9, v == "Hyperliquid", "{v} {w:?}");
+            assert!(!w.steady, "{v} {w:?}");
             assert!(w.changes >= 2 && w.low < 0.0, "{v} {w:?}");
             let (sum, _) = s.sum(end - 168 * HOUR, end);
             near(w.pct, sum);
@@ -532,6 +539,20 @@ pub mod tests {
         for p in s.paid.iter_mut().rev().take(24) { p.1 = 0.2; }
         let w = won(None, Some(&s), 168, end_of(&[&s])).unwrap();
         assert!(w.same_way == 1.0 && w.changes == 0 && !w.steady);
+    }
+
+    /// MOVR and O, 2026-12-28: called steady with 22 and 18 turns in a week, and hours from -1,182% to +3,795% a year.
+    #[test]
+    fn a_wild_week_is_not_steady() {
+        let week = |f: &dyn Fn(usize) -> f64| { let mut s = flat(200, 1, 0.02); for (i, p) in s.paid.iter_mut().enumerate() { p.1 = f(i); } won(None, Some(&s), 168, end_of(&[&s])).unwrap() };
+        assert!(week(&|_| 0.02).steady);
+        // One small hour the other way every 20 hours: 95% on one side, but it turns some 16 times.
+        let w = week(&|i| if i % 20 == 10 { -0.005 } else { 0.02 });
+        assert!(w.same_way >= 0.9 && w.changes > 4 && !w.steady, "{w:?}");
+        // One hour that takes more than an average hour pays, and one that pays far more.
+        for x in [-0.1, 0.4] { let w = week(&|i| if i == 100 { x } else { 0.02 }); assert!(w.changes <= 2 && !w.steady, "{w:?}"); }
+        // A single small turn is still steady.
+        assert!(week(&|i| if i == 100 { -0.005 } else { 0.02 }).steady);
     }
 
     #[test]

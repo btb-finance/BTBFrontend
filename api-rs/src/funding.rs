@@ -6,6 +6,7 @@
 
 mod calc;
 pub mod history;
+mod listed;
 pub mod venues;
 
 use crate::store::Index;
@@ -103,6 +104,8 @@ pub async fn collect_once(http: &reqwest::Client, store: &Index) -> (usize, usiz
             }
         }
     }
+    listed::refresh(http).await;
+    name_kinds(&mut rows);
     let now = chrono::Utc::now().timestamp();
     history::note(now, &rows);
 
@@ -122,6 +125,20 @@ pub async fn collect_once(http: &reqwest::Client, store: &Index) -> (usize, usiz
     *STATE.write().unwrap() = Arc::new(snap);
     (rep_count, VENUES.len())
 }
+
+/// Gives each stock or fund the kind the US list says. An exchange that does not tell what a contract is gets the kind
+/// the others give for the same letters, but only at the same price: the letters alone can also be a coin's.
+fn name_kinds(rows: &mut [FundingRow]) {
+    let mut paper: HashMap<String, Vec<f64>> = HashMap::new();
+    for r in rows.iter().filter(|r| matches!(r.asset_kind, Some("stock" | "fund"))) { paper.entry(r.symbol.clone()).or_default().extend(r.mark_price); }
+    for r in rows.iter_mut() {
+        if r.asset_kind.is_none() && let Some((p, l)) = r.mark_price.zip(paper.get(&r.symbol)) && l.iter().any(|x| (x / p - 1.0).abs() <= 0.1) { r.asset_kind = Some("stock"); }
+        if matches!(r.asset_kind, Some("stock" | "fund")) && let Some((_, fund)) = listed::of(&r.symbol) { r.asset_kind = Some(if fund { "fund" } else { "stock" }); }
+    }
+}
+
+/// The full name of a stock or fund, never for a coin with the same letters.
+fn full_name(symbol: &str, kind: Option<&str>) -> Option<String> { matches!(kind, Some("stock" | "fund")).then(|| listed::of(symbol)).flatten().map(|x| x.0) }
 
 fn add_up(rows: &[FundingRow], now: i64) {
     let sums = rows.iter().filter_map(|r| r.past(now).map(|s| (r.key(), sums_of(&s)))).collect();
@@ -338,6 +355,7 @@ fn warnings(p: &Pair, words: Option<&String>, won: &[Option<Won>; 3]) -> Vec<Str
     if let Some(t) = words && p.spread() >= 1.0 { w.push(t.clone()); }
     if won[1].as_ref().is_some_and(|x| !x.steady && x.changes >= 4) { w.push(format!("The payments changed direction {} times in the last 7 days.", won[1].as_ref().map_or(0, |x| x.changes))); }
     if p.volume().is_some_and(|v| v < 100_000.0) { w.push("Little is traded on the smaller side, so opening and closing can move the price.".into()); }
+    if let Some(n) = full_name(&p.short.symbol, p.kind()).filter(|n| listed::geared(n)) { w.insert(0, format!("This is {n}: a fund that moves by a multiple of another price, or against it. It is not that company's own share.")); }
     if is_listed(p.kind()) { w.push(STOCK_NOTE.into()); }
     w
 }
@@ -356,6 +374,8 @@ fn leg(r: &FundingRow, gain: f64) -> Value {
 /// exchange shows for this very contract. Otherwise none, and a page shows the first letter.
 fn logo(symbol: &str, price: Option<f64>, kind: Option<&str>, snap: &FundingSnapshot) -> Option<String> {
     let price = price.filter(|p| *p > 0.0)?;
+    // The exchanges show Nvidia's picture for a fund that bets against Nvidia.
+    if full_name(symbol, kind).is_some_and(|n| listed::geared(&n)) { return None; }
     let near = |x: f64| (x / price - 1.0).abs() <= 0.03;
     // The same contract on two exchanges in a wild hour can be some percent apart.
     let alike = |x: f64| (x / price - 1.0).abs() <= 0.1;
@@ -386,7 +406,7 @@ fn pair_json(p: &Pair, side: f64, now: i64, snap: &FundingSnapshot) -> Value {
         "perSideUsd": side, "knownDays": r2(past.known), "knownInWords": known_text(past.known),
         "measuredUntil": past.until.and_then(|t| chrono::DateTime::from_timestamp(t, 0)).map(|d| d.to_rfc3339()),
         "pastFrom": { "long": past.long, "short": past.short },
-        "nowInWords": words, "assetKind": p.kind(), "smallerSideVolume24hUsd": p.volume(),
+        "nowInWords": words, "assetKind": p.kind(), "assetName": full_name(&s.symbol, p.kind()), "smallerSideVolume24hUsd": p.volume(),
         "short": leg(s, s.short_gain()),
         "logo": logo(&s.symbol, s.mark_price.or(p.long.and_then(|l| l.mark_price)), p.kind(), snap),
     });
@@ -521,6 +541,7 @@ pub fn funding_rates(a: &Map<String, Value>) -> Result<Value, ToolError> {
                 "openInterestUsd": r.open_interest_usd,
                 "volume24hUsd": r.volume_24h_usd,
                 "assetKind": r.asset_kind,
+                "assetName": full_name(&r.symbol, r.asset_kind),
                 "logo": venue(&r.venue).map(|v| format!("/logo/exchange/{}", v.icon)),
                 "tradeUrl": r.trade_url,
                 "warning": off.filter(|o| o.abs() > FAR).map(|o| format!("Its price is {:.1}% {} the middle of the other exchanges. It may be another coin with the same name, or an exchange in trouble.", o.abs(), if o > 0.0 { "above" } else { "below" })),
@@ -558,7 +579,7 @@ pub fn funding_rates(a: &Map<String, Value>) -> Result<Value, ToolError> {
     head.insert("matched".into(), json!(matched));
     head.insert("returned".into(), json!(filtered.len()));
     head.insert("rates".into(), json!(filtered));
-    head.insert("note".into(), json!("earned24hPct, earned7dPct and earned30dPct are the sum of the payments really made in that time: a short got it, a long paid it (minus: the other way round). Null where less than 95% of the time is known. steady looks at the last 7 days."));
+    head.insert("note".into(), json!("earned24hPct, earned7dPct and earned30dPct are the sum of the payments really made in that time: a short got it, a long paid it (minus: the other way round). Null where less than 95% of the time is known. steady looks at the last 7 days: nine hours of ten on the same side, few changes of direction and no wild swings."));
     Ok(Value::Object(head))
 }
 
@@ -573,6 +594,12 @@ pub async fn funding_rates_tool(a: &Map<String, Value>) -> Result<Value, ToolErr
 fn keep_arb(o: &Value, max_gap: Option<f64>, steady_only: bool) -> bool {
     let gap = o["priceGapPct"].as_f64().or_else(|| o["basisPct"].as_f64());
     max_gap.is_none_or(|m| gap.is_some_and(|g| g.abs() <= m)) && (!steady_only || o["steady"] == true)
+}
+
+/// Both the day's trading and the open positions reach `min`. Several exchanges tell only one of them: that one decides.
+fn big_enough(r: &FundingRow, min: f64) -> bool {
+    let l = [r.volume_24h_usd, r.open_interest_usd];
+    min <= 0.0 || l.iter().any(Option::is_some) && l.into_iter().flatten().all(|x| x >= min)
 }
 
 /// `funding_arb`: pairs that pay, with what they really earned, price gap, fees and warnings.
@@ -596,6 +623,7 @@ fn arb_on(snap: &FundingSnapshot, a: &Map<String, Value>, now: i64) -> Result<Va
     let limit = count(a, 40, 200);
     let min_oi = f_arg(a, "minOpenInterestUsd").unwrap_or(0.0);
     let min_vol = f_arg(a, "minVolume24hUsd").unwrap_or(0.0);
+    let min_size = f_arg(a, "minMarketUsd").unwrap_or(0.0);
     let max_gap = f_arg(a, "maxPriceGapPct");
     let steady_only = yes(a, "steadyOnly");
     let side = f_arg(a, "perSideUsd").unwrap_or(1000.0);
@@ -607,7 +635,7 @@ fn arb_on(snap: &FundingSnapshot, a: &Map<String, Value>, now: i64) -> Result<Va
     };
     // A venue too small to trade on is left out before the pair is chosen, so the next best venue takes its place.
     let usable = |r: &&FundingRow| !r.symbol.is_empty() && only.as_ref().is_none_or(|s| *s == r.symbol) && (min_oi <= 0.0 || r.open_interest_usd.is_some_and(|o| o >= min_oi))
-        && r.volume_24h_usd.is_none_or(|v| v >= min_vol) && (chosen.is_empty() || chosen.contains(&r.venue.as_str()));
+        && r.volume_24h_usd.is_none_or(|v| v >= min_vol) && big_enough(r, min_size) && (chosen.is_empty() || chosen.contains(&r.venue.as_str()));
     let fresh = |r: &FundingRow| r.past(now).map(|s| sums_of(&s)).unwrap_or_default();
     let sums: &dyn Fn(&FundingRow) -> Sums = if only.is_some() { &fresh } else { &known_sums };
     let rows = per_venue(snap.rows.iter().filter(usable));
@@ -628,6 +656,10 @@ fn arb_on(snap: &FundingSnapshot, a: &Map<String, Value>, now: i64) -> Result<Va
             let p = Pair { long: None, short: r };
             if p.spread() >= min_apr && r.asset_kind.is_none_or(|k| k == "crypto") { list.push((rank(sort, &p, sums), p)); }
         }
+    }
+    // Proven: the pairs that earned and were steady come before those that earned in wild swings.
+    if sort == Sort::Proven && !all {
+        for (k, p) in list.iter_mut().filter(|x| x.0.0 == 3) { if past_of(p, now).won[1].as_ref().is_some_and(pays) { k.0 = 4; } }
     }
     list.sort_by(|a, b| before(&a.0, &b.0));
     // The price of the coin itself and the steadiness are only known once a row is written out.
@@ -769,7 +801,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
                     "symbol": { "type": "string", "description": "Optional underlying symbol filter (e.g. BTC, ETH, SOL, NVDA)." },
                     "venue": { "type": "string", "description": "Optional venue filter (e.g. Hyperliquid, Binance, Bybit)." },
                     "minOpenInterestUsd": { "type": "number", "minimum": 0, "description": "Minimum open interest in USD." },
-                    "steadyOnly": { "type": "boolean", "description": "Only rates that were steady over the last 7 days, really measured." },
+                    "steadyOnly": { "type": "boolean", "description": "Only rates that were steady over the last 7 days, really measured: nine hours of ten on the same side, few changes of direction, no day that made most of it and no wild swings." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 500, "description": "Rows to return. Default 100." }
                 }
             },
@@ -787,12 +819,13 @@ pub fn definitions(read: &Value) -> Vec<Value> {
                     "symbol": { "type": "string", "description": "Only this coin (e.g. BTC)." },
                     "allPairs": { "type": "boolean", "description": "With symbol: every pair of exchanges for this coin, not only the best one." },
                     "venues": { "type": "string", "description": "Only these exchanges, separated by commas, for example Gate,KuCoin." },
-                    "sort": { "type": "string", "enum": ["now", "proven", "earned24h", "earned7d", "earned30d"], "description": "now (default): largest spread now. proven: pairs that really earned after fees over 7 days first. earned...: result after fees over that time." },
+                    "sort": { "type": "string", "enum": ["now", "proven", "earned24h", "earned7d", "earned30d"], "description": "now (default): largest spread now. proven: pairs that really earned after fees over 7 days first, the steady ones before the others. earned...: result after fees over that time." },
                     "perSideUsd": { "type": "number", "minimum": 1, "description": "USD on each side for the results in dollars. Default 1000." },
                     "minOpenInterestUsd": { "type": "number", "minimum": 0, "description": "Leave out venues with less open interest than this for the coin. 1000000 removes thin markets." },
                     "minVolume24hUsd": { "type": "number", "minimum": 0, "description": "Leave out venues that traded less than this in 24 hours." },
+                    "minMarketUsd": { "type": "number", "minimum": 0, "description": "Leave out markets where the day's volume or the open interest is under this. 1000000 hides small markets. An exchange that tells only one of the two is judged by that one." },
                     "maxPriceGapPct": { "type": "number", "minimum": 0, "description": "Leave out rows where the two prices are further apart than this %. 1 removes coins in trouble." },
-                    "steadyOnly": { "type": "boolean", "description": "Only pairs that were steady over the last 7 days, really measured." },
+                    "steadyOnly": { "type": "boolean", "description": "Only pairs that were steady over the last 7 days, really measured: nine hours of ten on the same side, few changes of direction, no day that made most of it and no wild swings." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 200, "description": "Opportunities to return. Default 40." }
                 }
             },
@@ -938,6 +971,28 @@ mod tests {
         assert_eq!(arb(&snap(vec![a.clone(), b.clone()]), json!({ "mode": "perp_vs_perp" }))["matched"], 0);
         b.asset_kind = Some("fund");
         assert_eq!(arb(&snap(vec![a, b]), json!({ "mode": "perp_vs_perp" }))["matched"], 1);
+    }
+
+    /// Found by a reader on 2026-12-28: NVD, a fund that bets against Nvidia, was shown as a stock with Nvidia's picture.
+    #[test]
+    fn a_fund_is_not_shown_as_the_company() {
+        listed::put(&[("NVD", "GraniteShares 2x Short NVDA Daily ETF", true), ("NVDA", "NVIDIA Corporation", false), ("O", "Realty Income Corporation", false)]);
+        let kind = |v: &str, m: &str, price: f64, k: Option<&'static str>| { let mut r = at(v, m, 0.1, price); r.asset_kind = k; r };
+        let mut l = vec![kind("Gate", "NVDUSDT", 4.85, Some("stock")), kind("Binance", "NVDUSDT", 4.9, None), kind("Aster", "NVDUSDT", 900.0, None), kind("Gate", "NVDAUSDT", 138.0, Some("fund")), kind("Aster", "OUSDT", 0.2, Some("crypto"))];
+        name_kinds(&mut l);
+        // Without a kind it is only the same thing at the same price; a coin keeps being a coin.
+        assert_eq!(l.iter().map(|r| r.asset_kind).collect::<Vec<_>>(), [Some("fund"), Some("fund"), None, Some("stock"), Some("crypto")]);
+        let p = Pair { long: Some(&l[1]), short: &l[0] };
+        assert!(warnings(&p, None, &[None, None, None])[0].starts_with("This is GraniteShares 2x Short NVDA Daily ETF: a fund"));
+        assert!(logo("NVD", Some(4.85), Some("fund"), &FundingSnapshot::default()).is_none());
+        assert_eq!((full_name("NVDA", Some("stock")).as_deref(), full_name("O", Some("crypto"))), (Some("NVIDIA Corporation"), None));
+    }
+
+    #[test]
+    fn a_small_market_is_left_out_by_what_is_told() {
+        let size = |v: Option<f64>, o: Option<f64>| { let mut r = at("Gate", "XYZUSDT", 0.1, 1.0); (r.volume_24h_usd, r.open_interest_usd) = (v, o); big_enough(&r, 1e6) };
+        assert!(size(Some(2e6), Some(1e6)) && size(Some(2e6), None) && size(None, Some(2e6)));
+        assert!(!size(Some(2e6), Some(9e5)) && !size(Some(9e5), Some(2e6)) && !size(None, None) && !size(Some(1.0), None));
     }
 
     #[test]

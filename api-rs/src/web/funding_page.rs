@@ -10,6 +10,8 @@ const WHAT: &str = "Perp exchanges make buyers and sellers of a coin pay each ot
 const RISK: &str = "Main risk: the payments can turn at any hour, and each side can be liquidated alone.";
 const SORTS: [(&str, &str); 5] = [("proven", "Proven first"), ("earned24h", "Last 24 hours"), ("earned7d", "Last 7 days"), ("earned30d", "Last 30 days"), ("now", "Rate now")];
 const KINDS: [(&str, &str); 3] = [("", "All"), ("perp_vs_perp", "Two exchanges"), ("spot_vs_perp", "Coin and one exchange")];
+/// The smallest market shown: what is chosen and what the tool is asked for.
+const SIZES: [(&str, &str, u32); 4] = [("", "Over $1M", 1_000_000), ("10m", "Over $10M", 10_000_000), ("100k", "Over $100,000", 100_000), ("all", "Every size", 0)];
 const WINDOWS: [(&str, &str); 3] = [("last24h", "24 hours"), ("last7d", "7 days"), ("last30d", "30 days")];
 
 fn items<'a>(v: &'a Value, k: &str) -> &'a [Value] { v[k].as_array().map_or(&[], |a| a) }
@@ -35,10 +37,16 @@ fn leg_name(leg: &Value) -> &str { leg["venue"].as_str().unwrap_or("The coin its
 fn leg_line(way: &str, leg: &Value) -> String {
     match leg["venue"].as_str() { Some(v) => format!("{way} on {v}, {}", s(leg, "nowInWords")), None => "Hold the coin itself, it pays nothing".into() }
 }
-fn leg_cell(way: &str, leg: &Value) -> String {
+fn leg_cell(leg: &Value) -> String {
     let now = s(leg, "nowInWords");
     let spot = leg["venue"].is_null();
-    format!(r#"<span class="fl">{}<span>{}<small>{}</small></span></span>"#, if spot { String::new() } else { pic(&leg["logo"], leg_name(leg)) }, if spot { "Hold the coin".to_string() } else { format!("{way} on {}", esc(leg_name(leg))) }, if spot { "it pays nothing".into() } else { esc(now) })
+    format!(r#"<span class="fl">{}<span>{}<small>{}</small></span></span>"#, if spot { String::new() } else { pic(&leg["logo"], leg_name(leg)) }, if spot { "The coin itself".to_string() } else { esc(leg_name(leg)) }, if spot { "it pays nothing".into() } else { esc(now) })
+}
+
+/// The size of the smaller side: traded in a day, and open. "not told" where the exchange does not say.
+fn market(o: &Value) -> (String, String) {
+    let t = |v: &Value| v.as_f64().map(usd).unwrap_or_else(|| "not told".into());
+    (t(&o["smallerSideVolume24hUsd"]), t(if o["longVenue"].is_null() { &o["openInterestUsd"] } else { &o["minOpenInterestUsd"] }))
 }
 
 fn pair_url(o: &Value) -> String {
@@ -52,17 +60,18 @@ fn row(o: &Value) -> String {
     let cell = |k: &str| money(&e[k]["afterFeesUsd"]).unwrap_or_else(|| r#"<span class="muted">not known</span>"#.into());
     // On a phone the row is a small grid: the coin and its day, then each side with a longer result beside it.
     let small = |k: &str, t: &str| money(&e[k]["afterFeesUsd"]).map(|m| format!("{m} in {t}")).unwrap_or_default();
+    let (traded, open) = market(o);
     let phone = format!(
-        r#"<td class="n fu">{}</td><td class="fu"><small>{}</small></td><td class="n fu"><small>{}</small></td><td class="fu"><small>{}</small></td><td class="n fu"><small>{}</small></td>"#,
+        r#"<td class="n fu">{}</td><td class="fu"><small>{}</small></td><td class="n fu"><small>{}</small></td><td class="fu"><small>{}</small></td><td class="n fu"><small>{}</small></td><td class="fu fm"><small>{traded} traded a day, {open} open</small></td>"#,
         match &day { Some(d) => format!("<b>{d}</b>"), None => format!("<small>{known}</small>") }, esc(&leg_line("Long", &o["long"])), small("last7d", "7d"), esc(&leg_line("Short", &o["short"])), small("last30d", "30d")
     );
-    let sure = o["steady"] == true;
+    let (sure, turns) = (o["steady"] == true, e["last7d"]["signChanges"].as_u64().unwrap_or(0));
     let gap = items(o, "warnings").iter().filter_map(|w| w.as_str()).find(|w| w.contains("% apart"));
     format!(
-        r#"<tr class="fr"><td><a class="fa" href="{}">{}<span><b>{}</b><small class="xs">{}</small></span></a></td><td class="xs">{}</td><td class="xs">{}</td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs"><span class="muted">{} a year</span></td>{phone}</tr>"#,
-        esc(&pair_url(o)), pic(&o["logo"], s(o, "symbol")), esc(s(o, "symbol")), if gap.is_some() { "Prices far apart" } else if sure { "Steady for 7 days" } else { "" },
-        leg_cell("Long", &o["long"]), leg_cell("Short", &o["short"]),
-        day.map_or(format!(r#"<span class="muted">{known}</span>"#), |d| format!("<b>{d}</b>")), cell("last7d"), cell("last30d"), year(&o["spreadAprPct"])
+        r#"<tr class="fr"><td><a class="fa" href="{}">{}<span><b>{}</b>{}<small class="xs">{}</small></span></a></td><td class="xs">{}</td><td class="xs">{}</td><td class="n xs">{traded}<small>{open} open</small></td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs"><span class="muted">{} a year</span></td>{phone}</tr>"#,
+        esc(&pair_url(o)), pic(&o["logo"], s(o, "symbol")), esc(s(o, "symbol")), if o["assetKind"] == "fund" { o["assetName"].as_str().map(|n| format!("<small>{}</small>", esc(n))).unwrap_or_default() } else { String::new() }, if gap.is_some() { "Prices far apart".to_string() } else if sure { "Steady for 7 days".into() } else if turns > 4 { format!("Turned {turns} times in 7 days") } else { String::new() },
+        leg_cell(&o["long"]), leg_cell(&o["short"]),
+        day.map_or(format!(r#"<span class="muted">{}</span>"#, if e["last7d"].is_null() { known.as_str() } else { "not known" }), |d| format!("<b>{d}</b>")), cell("last7d"), cell("last30d"), year(&o["spreadAprPct"])
     )
 }
 
@@ -70,7 +79,7 @@ fn table(v: &Value, shown: usize) -> String {
     let body: Vec<String> = items(v, "opportunities").iter().map(row).collect();
     if body.is_empty() { return String::new(); }
     let each = v["opportunities"][0]["perSideUsd"].as_f64().map(|x| format!("${}", thousands(x as u64))).unwrap_or_default();
-    format!(r#"<p class="fcap">What {each} on each side really earned, after fees</p>{}"#, ui::lean(r#"<th>Coin</th><th class="xs">Buy</th><th class="xs">Sell</th><th class="n xs">24 hours</th><th class="n xs">7 days</th><th class="n xs">30 days</th><th class="n xs">Rate now</th><th class="n fu">In 24 hours</th>"#, &body, shown))
+    format!(r#"<p class="fcap">What {each} on each side really earned, after fees</p>{}"#, ui::lean(r#"<th>Coin</th><th class="xs">Buy (long)</th><th class="xs">Sell (short)</th><th class="n xs">Traded a day</th><th class="n xs">24 hours</th><th class="n xs">7 days</th><th class="n xs">30 days</th><th class="n xs">Rate now</th><th class="n fu">In 24 hours</th>"#, &body, shown))
 }
 
 /// A coin's rate on every exchange, for a search.
@@ -78,11 +87,11 @@ fn each_rate(rates: &Value, coin: &str) -> String {
     let body: Vec<String> = items(rates, "rates").iter().map(|r| {
         let side = |x: &Value| x.as_f64().map(|x| format!("{x:+.2}%")).unwrap_or_else(|| "not known".into());
         // The last cell is one a phone shows, so it keeps the room at the edge.
-        format!(r#"<tr><td><a class="fa" href="{}" target="_blank" rel="noopener">{}<span>{}<small>{}, {}</small></span></a></td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n">{}</td><td class="n"><b>{}</b></td></tr>"#,
-            esc(s(r, "tradeUrl")), pic(&r["logo"], s(r, "venue")), esc(s(r, "venue")), esc(s(r, "market")), every(&r["intervalHours"]), r["volume24hUsd"].as_f64().map(usd).unwrap_or_else(|| "not known".into()), side(&r["earned30dPct"]), side(&r["earned7dPct"]), year(&r["aprPct"]))
+        format!(r#"<tr><td><a class="fa" href="{}" target="_blank" rel="noopener">{}<span>{}<small>{}, {}</small></span></a></td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n xs">{}</td><td class="n">{}</td><td class="n"><b>{}</b></td></tr>"#,
+            esc(s(r, "tradeUrl")), pic(&r["logo"], s(r, "venue")), esc(s(r, "venue")), esc(s(r, "market")), every(&r["intervalHours"]), r["volume24hUsd"].as_f64().map(usd).unwrap_or_else(|| "not told".into()), r["openInterestUsd"].as_f64().map(usd).unwrap_or_else(|| "not told".into()), side(&r["earned30dPct"]), side(&r["earned7dPct"]), year(&r["aprPct"]))
     }).collect();
     if body.is_empty() { return String::new(); }
-    format!(r#"<h2>{} on each exchange</h2>{}<p class="lean-n">Plus: who is short was paid. Minus: who is short paid.</p>"#, esc(coin), ui::lean(r#"<th>Exchange</th><th class="n xs">Traded in 24 hours</th><th class="n xs">Paid in 30 days</th><th class="n">Paid in 7 days</th><th class="n">Now a year</th>"#, &body, 12))
+    format!(r#"<h2>{} on each exchange</h2>{}<p class="lean-n">Plus: who is short was paid. Minus: who is short paid.</p>"#, esc(coin), ui::lean(r#"<th>Exchange</th><th class="n xs">Traded in 24 hours</th><th class="n xs">Open interest</th><th class="n xs">Paid in 30 days</th><th class="n">Paid in 7 days</th><th class="n">Now a year</th>"#, &body, 12))
 }
 
 fn not_there(v: &Value) -> String {
@@ -101,26 +110,28 @@ pub(super) async fn list(app: &App, qm: &HashMap<String, String>, pills: &str) -
     let coin: String = q(qm, "q").to_uppercase().chars().take(20).collect();
     let mode = KINDS.iter().map(|k| k.0).find(|k| *k == q(qm, "mode")).unwrap_or("");
     let sort = SORTS.iter().map(|k| k.0).find(|k| *k == q(qm, "sort")).unwrap_or("proven");
+    let size = SIZES.iter().find(|k| k.0 == q(qm, "size")).unwrap_or(&SIZES[0]);
     let slug = |n: &str| format!("x-{}", n.to_lowercase().replace(' ', "-"));
     let names: Vec<&str> = crate::funding::venues::VENUES.iter().map(|v| v.name).collect();
     let on: Vec<&str> = names.iter().copied().filter(|n| q(qm, &slug(n)) == "1").collect();
-    let plain = coin.is_empty() && mode.is_empty() && sort == "proven" && on.is_empty();
+    let plain = coin.is_empty() && mode.is_empty() && sort == "proven" && size.0.is_empty() && on.is_empty();
     let hit = plain.then(|| CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, h)| h.clone()))).flatten();
     if let Some(h) = hit { return h; }
 
     let mut a = args(&[("mode", json!(mode)), ("symbol", json!(coin)), ("sort", json!(sort)), ("venues", json!(on.join(","))), ("limit", json!(60))]);
-    if coin.is_empty() { a.insert("maxPriceGapPct".into(), json!(3)); a.insert("minVolume24hUsd".into(), json!(100_000)); } else { a.insert("allPairs".into(), json!(true)); }
+    if coin.is_empty() { a.insert("maxPriceGapPct".into(), json!(3)); a.insert("minMarketUsd".into(), json!(size.2)); } else { a.insert("allPairs".into(), json!(true)); }
     let rates = async { if coin.is_empty() { Ok(json!({})) } else { api_uncounted(app, "funding_rates", args(&[("symbol", json!(coin)), ("limit", json!(50))])).await } };
     let (v, r) = futures::join!(api_uncounted(app, "funding_arb", a), rates);
     let (v, r) = (v.unwrap_or_default(), r.unwrap_or_default());
 
     let kinds: Vec<(String, String)> = KINDS.iter().map(|(k, l)| ((*k).into(), (*l).into())).collect();
     let sorts: Vec<(String, String)> = SORTS.iter().map(|(k, l)| ((*k).into(), (*l).into())).collect();
+    let sizes: Vec<(String, String)> = SIZES.iter().map(|(k, l, _)| ((*k).into(), (*l).into())).collect();
     let slugs: Vec<String> = names.iter().map(|n| slug(n)).collect();
     let labels: Vec<String> = names.iter().map(|n| format!("Only {n}")).collect();
     let bar = ui::Bar {
         action: "/market/funding", search: Some((&coin, "Coin, like BTC")),
-        filters: vec![ui::Pick { name: "mode", title: "Pair", cur: mode, none: "", opts: &kinds, logos: &[] }],
+        filters: vec![ui::Pick { name: "mode", title: "Pair", cur: mode, none: "", opts: &kinds, logos: &[] }, ui::Pick { name: "size", title: "Market size", cur: size.0, none: "", opts: &sizes, logos: &[] }],
         toggles: names.iter().zip(&slugs).zip(&labels).map(|((n, k), l)| (k.as_str(), l.as_str(), on.contains(n))).collect(),
         settings: vec![ui::Pick { name: "sort", title: "Sort", cur: sort, none: "", opts: &sorts, logos: &[] }], ..Default::default()
     }.html();
@@ -132,7 +143,7 @@ pub(super) async fn list(app: &App, qm: &HashMap<String, String>, pills: &str) -
         else { format!(r#"<p class="lean-0">No pair of exchanges for {} with these filters.</p>"#, esc(&coin)) };
     if !coin.is_empty() && let Some(t) = v["nowInWords"].as_str() { h = format!(r#"<p class="fnow">{}</p>{h}"#, esc(t)); }
     h.push_str(&each_rate(&r, &coin));
-    if coin.is_empty() && !h.contains("lean-0") { h.push_str(r#"<p class="lean-n">Funding only: a change in the gap between the two prices is not counted. Left out: pairs whose prices are more than 3% apart, and contracts that trade under $100,000 a day. Search a coin to see all of its pairs.</p>"#); }
+    if coin.is_empty() && !h.contains("lean-0") { h.push_str(&format!(r#"<p class="lean-n">Funding only: a change in the gap between the two prices is not counted. Traded a day and open (open interest) are those of the smaller side. Left out: pairs whose prices are more than 3% apart{}. Search a coin to see all of its pairs.</p>"#, if size.2 > 0 { format!(", and markets under ${} (traded in a day, or open)", thousands(size.2 as u64)) } else { String::new() })); }
     h.push_str(&not_there(&v));
     h.push_str(&risks(&v));
     let page = format!(r#"<style>{CSS}</style><div class="lean-top"><nav class="picks" aria-label="Lists">{pills}</nav>{bar}</div><div class="fwhat"><p>{WHAT}</p><p class="muted">{RISK}</p></div>{h}"#);
@@ -278,9 +289,9 @@ const CSS: &str = "
 .fwhat{margin:2px 0 16px;max-width:72ch}.fwhat p{margin:0;line-height:1.5}.fwhat p+p{margin-top:4px;font-size:var(--t-sub)}.fcap{margin:18px 0 8px;font-size:var(--t-sub);font-weight:600}.fnow{margin:0;font-size:var(--t-title3);font-weight:600}
 main table.lean tr.fr{position:relative}.fa{display:flex;align-items:center;gap:11px;min-width:0}main table.lean tr.fr .fa::after{content:'';position:absolute;inset:0}main table.lean td .fa span>b{font-weight:600}
 .fl{display:flex;align-items:center;gap:10px}main table.lean .fl .lgo{width:24px;height:24px;font-size:var(--t-cap)}main :is(table.lean,.glist) .ok{color:var(--green);font-size:inherit}main :is(table.lean,.glist) .bad{color:var(--red);font-size:inherit}
-main table.lean .fa small{overflow-wrap:anywhere}main table.lean .fu{display:none}main table.lean tbody tr.fr:hover td{cursor:pointer}@media (hover:hover){main table.lean tr.fr:hover b{color:var(--blue)}}
+main table.lean .fa small{overflow-wrap:anywhere}main table.lean .fu{display:none}main table.lean tr.fr td.n small{display:block}@media (min-width:641px) and (max-width:1160px){main table.lean :is(tr:has(.fu),tr.fr)>:is(:nth-child(7),:nth-child(8)){display:none}}main table.lean tbody tr.fr:hover td{cursor:pointer}@media (hover:hover){main table.lean tr.fr:hover b{color:var(--blue)}}
 @media (max-width:640px){main table.lean:has(tr.fr),main table.lean:has(tr.fr) :is(thead,tbody){display:block}main table.lean:has(tr.fr) thead tr{display:flex;justify-content:space-between;border-bottom:1px solid var(--sep)}main table.lean:has(tr.fr) thead th{border:0}main table.lean:not(.all) tr.fr.rest{display:none}
-main table.lean tr.fr:not(.rest),main table.lean.all tr.fr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--sep)}main table.lean tr.fr:last-child{border-bottom:0}main table.lean .fu{display:block}main table.lean tr.fr>td{height:auto;padding:0!important;border:0!important}main table.lean tr.fr td small{margin:0;line-height:1.45}main table.lean tr.fr>td:first-child{margin-bottom:4px}}
+main table.lean tr.fr:not(.rest),main table.lean.all tr.fr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--sep)}main table.lean tr.fr:last-child{border-bottom:0}main table.lean .fu{display:block}main table.lean tr.fr>td{height:auto;padding:0!important;border:0!important}main table.lean tr.fr td small{margin:0;line-height:1.45}main table.lean tr.fr>td:first-child{margin-bottom:4px}main table.lean tr.fr>td.fm{grid-column:1/-1}}
 .fleg{display:flex;align-items:center;gap:12px;margin:14px 0}.fleg>div{flex:1;min-width:0}.fleg small{display:block;margin-top:2px;color:var(--mute);font-size:var(--t-foot);line-height:1.4}.fleg .btn{flex:none}
 .fleg .lgo img{position:absolute;inset:0;width:100%;height:100%;background:var(--card)}#fp h2{margin:26px 0 8px;font-size:var(--t-title3)}#fp .glist{margin:8px 0}#fp .glist b{text-align:right;white-space:nowrap}#fp .glist small{white-space:normal;line-height:1.4}.fs{margin:6px 0;font-size:var(--t-foot);line-height:1.5}
 #fp .fnowl b,#fp .fnowl b span{color:var(--mute);font-weight:400}
@@ -326,8 +337,15 @@ mod tests {
         v["earned"]["last7d"] = json!({ "afterFeesUsd": 22.0 });
         let h = row(&v);
         assert!(h.contains("-$4.20") && h.contains("+$22.00") && h.find("-$4.20") < h.find("a year"));
+        assert!(!h.contains("Turned"));
+        v["earned"]["last7d"]["signChanges"] = json!(22);
+        assert!(row(&v).contains("Turned 22 times in 7 days"));
         v["long"] = json!({ "venue": null });
         assert!(row(&v).contains("Hold the coin itself, it pays nothing"));
+        // The size of the smaller side, and "not told" where an exchange does not say; a fund says what it is.
+        (v["smallerSideVolume24hUsd"], v["assetKind"], v["assetName"]) = (json!(5_200_000), json!("fund"), json!("GraniteShares 2x Short NVDA Daily ETF"));
+        let h = row(&v);
+        assert!(h.contains(&usd(5.2e6)) && h.contains("not told") && h.contains("2x Short NVDA"));
         assert!(table(&json!({ "opportunities": [v] }), 5).contains("What $1,000 on each side"));
     }
 
