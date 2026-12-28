@@ -212,8 +212,10 @@ main table.lean .us{display:none}main table.lean td .btn{height:36px;display:inl
 main table.lean td{height:60px}main table.lean td .btn,main .plist .acts .btn{height:var(--ctl);padding:0 14px;font-size:var(--t-sub);font-weight:600;background:var(--fill);border:0;color:var(--text);box-shadow:none}
 @media (hover:hover){main :is(table.lean tbody tr:not(.det),.plist li):hover>*{background:none}main :is(table.lean td,.plist .acts) .btn:hover{background:var(--fill2)}}
 main .btn.btn{border-radius:999px}
-/* On a computer the choices of a page stand at the right: filters first, then the switch between views, which so keeps its place on every view. */
-@media (min-width:1001px){main .lean-top.lean-top{justify-content:flex-end}main .lean-top>:is(.picks,.sect){order:2}main .lean-top>.tb{order:1}}
+/* On a computer the menu of a page stands at the left and its filters at the right, also when there is no menu. */
+@media (min-width:1001px){main .lean-top>.tb{margin-left:auto}
+/* Without a menu the search takes the free place at the left, large; Filters and Sort stay at the right. */
+main .lean-top:not(:has(>:is(.picks,.sect)))>.tb:has(.tb-q){flex:1 1 100%;margin-left:0}main .lean-top:not(:has(>:is(.picks,.sect)))>.tb .tb-l:has(.tb-q){flex:1 1 auto}main .lean-top.lean-top:not(:has(>:is(.picks,.sect)))>.tb .tb-q.tb-q{flex:1 1 200px;width:auto;max-width:560px}main .lean-top.lean-top:not(:has(>:is(.picks,.sect)))>.tb .tb-l:has(.tb-q){flex-wrap:wrap}main .lean-top .tb-l>.tbf{flex:none}}
 /* Every page starts on the same line under the top bar. */
 main section.bar:has(.sr){padding-top:14px;padding-bottom:0}main>h1.sr+.lean-top{margin-top:6px}main input.dq{height:var(--ctl);padding:0 14px;border-radius:999px}@media (max-width:640px){main .dtabs.dtabs{margin-top:0}}
 /* On a computer every filter fits, so there is nothing to fold away. */

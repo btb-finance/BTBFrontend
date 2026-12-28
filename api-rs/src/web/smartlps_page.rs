@@ -93,7 +93,7 @@ pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
         Err(e) => note(e, true),
     };
     let body = format!(
-        r#"<section class="bar"><h1 class="sr">Smart LPs</h1>{bar}</section>{list}<p class="muted plf">They stayed in range and beat just holding. The past is no promise. Not financial advice.{}{}</p>"#,
+        r#"<section class="bar"><h1 class="sr">Smart LPs</h1><div class="lean-top">{bar}</div></section>{list}<p class="muted plf">They stayed in range and beat just holding. The past is no promise. Not financial advice.{}{}</p>"#,
         v["updatedAt"].as_str().map(|t| format!(" Updated {}.", esc(&nice_time(t)))).unwrap_or_default(),
         older(v)
     );

@@ -284,7 +284,7 @@ pub async fn dexes(State(app): State<App>, Query(qm): Q) -> Response {
         Err(e) => note(&e, true),
         Ok(v) => format!(r#"<div class="pl-top"><span>{} DEXes</span><a href="/pools">All pools</a><a href="/smart-lps">Smart LPs</a></div>{}<p class="muted plf">One day of fees against all the money in its pools, as a yearly rate. Tiny pools and fake volume are left out.</p>"#, v["count"], dex_table(&v, &chain)),
     };
-    ok(pg.render(&format!(r#"<section class="bar"><h1 class="sr">What each DEX pays</h1>{bar}</section>{list}"#)), "public, max-age=120")
+    ok(pg.render(&format!(r#"<section class="bar"><h1 class="sr">What each DEX pays</h1><div class="lean-top">{bar}</div></section>{list}"#)), "public, max-age=120")
 }
 
 fn dex_table(v: &Value, chain: &str) -> String {
