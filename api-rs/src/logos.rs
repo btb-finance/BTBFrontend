@@ -8,7 +8,7 @@
 //!   GET /api/v1/logos/token?chain=base&address=0xa,0xb   JSON: { chain, logos: { "0xa": "/logo/token/..." | null } }
 //!   GET /logo/token/{chain}/{address}                    compressed image bytes (few KB), 404 if none
 //!   GET /logo/chain/{chain}                              compressed chain icon bytes (few KB), 404 if none
-//!   GET /logo/protocol/{slug}                            the same for a lending protocol
+//!   GET /logo/protocol/{slug}                            the same for a protocol BTB reads
 
 use super::*;
 use axum::extract::{Path, Query, State};
@@ -402,10 +402,20 @@ pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<Strin
     icon(&app.http, &key, &format!("https://icons.llamao.fi/icons/chains/rsz_{k}?w=64&h=64")).await
 }
 
-/// `GET /logo/protocol/{slug}`: the logo of a lending protocol, only for those borrow_options names.
-pub async fn protocol_logo_redirect(State(app): State<App>, Path(slug): Path<String>) -> Response {
+/// A protocol whose picture is served: the lending ones borrow_options names, and every one a wallet can hold (the registry).
+fn has_picture(slug: &str) -> bool {
     const KNOWN: [&str; 13] = ["aave-v3", "aave-v4", "compound-v3", "sparklend", "fluid", "moonwell", "venus", "kamino", "jupiter-lend", "hyperlend", "hypurrfi", "felix", "morpho"];
-    if !KNOWN.contains(&slug.as_str()) {
+    let plain = !slug.is_empty() && slug.len() <= 60 && !slug.contains("..") && slug.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'));
+    plain && (KNOWN.contains(&slug) || crate::registry::protocols().iter().any(|p| p["slug"] == slug))
+}
+
+pub fn protocol_logo_path(slug: &str) -> Option<String> {
+    has_picture(slug).then(|| format!("/logo/protocol/{slug}"))
+}
+
+/// `GET /logo/protocol/{slug}`: the logo of a protocol, only for those BTB reads.
+pub async fn protocol_logo_redirect(State(app): State<App>, Path(slug): Path<String>) -> Response {
+    if !has_picture(&slug) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let key = format!("p_{slug}");
@@ -451,5 +461,17 @@ mod lifi_tests {
         assert!(may_ask_lifi(&mut s, 1, "a") && !may_ask_lifi(&mut s, 1, "a"));
         assert_eq!((0..50).filter(|i| may_ask_lifi(&mut s, 1, &i.to_string())).count(), 19);
         assert!(may_ask_lifi(&mut s, 2, "b") && !may_ask_lifi(&mut s, 2, "a"));
+    }
+}
+
+#[cfg(test)]
+mod picture_tests {
+    #[test]
+    fn protocol_pictures_are_only_for_known_names() {
+        assert_eq!(super::protocol_logo_path("lido").as_deref(), Some("/logo/protocol/lido"));
+        assert!(super::has_picture("aave-v3") && super::has_picture("ether.fi-stake"));
+        for bad in ["", "no-such-protocol", "../x", "a/b", "x?w=1"] {
+            assert!(!super::has_picture(bad), "{bad}");
+        }
     }
 }

@@ -212,6 +212,8 @@ main table.lean .us{display:none}main table.lean td .btn{height:36px;display:inl
 main table.lean td{height:60px}main table.lean td .btn,main .plist .acts .btn{height:var(--ctl);padding:0 14px;font-size:var(--t-sub);font-weight:600;background:var(--fill);border:0;color:var(--text);box-shadow:none}
 @media (hover:hover){main :is(table.lean tbody tr:not(.det),.plist li):hover>*{background:none}main :is(table.lean td,.plist .acts) .btn:hover{background:var(--fill2)}}
 main .btn.btn{border-radius:999px}
+/* On a computer the choices of a page stand at the right: filters first, then the switch between views, which so keeps its place on every view. */
+@media (min-width:1001px){main .lean-top.lean-top{justify-content:flex-end}main .lean-top>:is(.picks,.sect){order:2}main .lean-top>.tb{order:1}}
 /* Every page starts on the same line under the top bar. */
 main section.bar:has(.sr){padding-top:14px;padding-bottom:0}main>h1.sr+.lean-top{margin-top:6px}main input.dq{height:var(--ctl);padding:0 14px;border-radius:999px}@media (max-width:640px){main .dtabs.dtabs{margin-top:0}}
 /* On a computer every filter fits, so there is nothing to fold away. */
@@ -392,8 +394,8 @@ const picks=f=>[...f.querySelectorAll('.tb-l .tbf')].sort((a,b)=>(a.dataset.i||0
 function openAll(f){make();cur=null;own=null;opts=[];all=f;head('Filters','all');pop.querySelector('.pop-r').hidden=!f.querySelector('.tb-reset');pop.querySelector('.tb-q').style.display='none';pop.style.width='';
 const val=x=>{const o=list0(x).find(r=>r[0]===box(x).value);return o?o[1]:''};
 list().innerHTML=picks(f).map((x,i)=>'<button type="button" data-f="'+i+'"><span class="n"><span>'+esc(x.querySelector('.tbp').dataset.title)+'</span></span><span class="c">'+esc(val(x))+'</span><svg class="go-r" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m9 5 7 7-7 7"/></svg></button>').join('')+[...f.querySelectorAll('.tb-l label.tbp')].map((x,i)=>'<button type="button" role="switch" data-t="'+i+'" aria-checked="'+x.querySelector('input').checked+'"><span class="n"><span>'+esc(x.textContent.trim())+'</span></span><i class="sw"></i></button>').join('');list().scrollTop=0;bg.hidden=pop.hidden=false;const b=f.querySelector('.tb-f');b.setAttribute('aria-expanded','true');place(b)}
-/* On a computer the panel hangs under the button that opened it. */
-function place(b){const r=b.getBoundingClientRect(),full=pop.classList.contains('full'),w=full?0:Math.max(r.width,220);pop.style.width=w>220?w+'px':'';const pw=pop.offsetWidth,ph=pop.offsetHeight;pop.style.left=Math.max(12,Math.min(r.left,innerWidth-pw-12))+'px';pop.style.top=(!full&&r.bottom+6+ph>innerHeight&&r.top-6-ph>0?r.top-6-ph:Math.max(12,Math.min(r.bottom+8,innerHeight-ph-12)))+'px'}
+/* On a computer the panel hangs under the button that opened it; from a button in the right half it opens to the left, so it stays over its own list. */
+function place(b){const r=b.getBoundingClientRect(),full=pop.classList.contains('full'),w=full?0:Math.max(r.width,220);pop.style.width=w>220?w+'px':'';const pw=pop.offsetWidth,ph=pop.offsetHeight;pop.style.left=Math.max(12,Math.min(r.left+r.width/2>innerWidth/2?r.right-pw:r.left,innerWidth-pw-12))+'px';pop.style.top=(!full&&r.bottom+6+ph>innerHeight&&r.top-6-ph>0?r.top-6-ph:Math.max(12,Math.min(r.bottom+8,innerHeight-ph-12)))+'px'}
 function done(){const f=all,d=dirty;shut();if(f&&d)send(f)}
 window.__menu=(b,title,rows,v,fn)=>{if(own&&own.b===b){shut();return}open(null,{b,title,rows,v,fn})};
 function open(f,o){make();cur=f;own=o||null;opts=o?o.rows:list0(f);at=-1;const b=o?o.b:f.querySelector('.tbp');head(o?o.title:b.dataset.title||'',all?'in':'one');const s=pop.querySelector('input');s.value='';s.parentNode.style.display=opts.length>8?'':'none';list().scrollTop=0;draw();bg.hidden=pop.hidden=false;b.setAttribute('aria-expanded','true');

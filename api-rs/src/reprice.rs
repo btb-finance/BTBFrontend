@@ -471,6 +471,7 @@ fn overview(v: &mut Value, now: &Now, done: &mut Done) {
         w.extend(v["holdings"]["liquidityPools"].as_array().into_iter().flatten().filter_map(crate::overview::lp_warning));
         v["warnings"] = json!(w);
     }
+    crate::overview::split(v);
     v["headline"] = json!(crate::overview::headline(v));
 }
 

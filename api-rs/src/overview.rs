@@ -235,6 +235,34 @@ pub(crate) fn moved_today(tokens: &[Value]) -> (f64, Value) {
     (total, most.map(|(c, t)| json!({ "symbol": t["symbol"], "chain": t["chain"], "usd": t["usd"], "change24hPct": c })).unwrap_or(Value::Null))
 }
 
+/// The shares of the parts, and how much stands on each network: worked out from the numbers and lists in the overview, so
+/// that they always fit them (also after new prices, or with two wallets in one).
+pub(crate) fn split(o: &mut Value) {
+    let part = |o: &Value, k: &str| f(&o["breakdown"][k]);
+    let all = part(o, "walletUsd") + part(o, "protocolsUsd") + part(o, "liquidityPoolsUsd");
+    for (share, usd) in [("walletSharePct", "walletUsd"), ("protocolsSharePct", "protocolsUsd"), ("liquidityPoolsSharePct", "liquidityPoolsUsd")] {
+        let x = part(o, usd);
+        o["breakdown"][share] = if all > 0.0 { r2(x / all * 100.0) } else { json!(0.0) };
+    }
+    let mut on: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let mut add = |chain: &Value, usd: f64| {
+        if let Some(c) = chain.as_str().filter(|c| !c.is_empty() && usd > 0.0) {
+            *on.entry(chain_name(c)).or_default() += usd;
+        }
+    };
+    let rows = |k: &str| o["holdings"][k].as_array().map(Vec::as_slice).unwrap_or_default();
+    rows("walletTokens").iter().for_each(|t| add(&t["chain"], f(&t["usd"])));
+    rows("liquidityPools").iter().for_each(|p| add(&p["chain"], f(&p["valueUsd"])));
+    for g in rows("protocols") {
+        // A pool position inside a protocol (`detail`) is already counted with the pools.
+        g["positions"].as_array().into_iter().flatten().filter(|p| p["detail"].is_null()).for_each(|p| add(&p["chain"], f(&p["usd"])));
+    }
+    let sum: f64 = on.values().sum();
+    let mut on: Vec<(String, f64)> = on.into_iter().filter(|(_, x)| *x >= 0.01).collect();
+    on.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    o["byNetwork"] = on.iter().map(|(c, x)| json!({ "chain": c, "usd": r2(*x), "sharePct": r2(x / sum * 100.0) })).collect();
+}
+
 /// The one line about an overview, from the numbers in it, so that it can never say something else.
 pub(crate) fn headline(o: &Value) -> String {
     let b = &o["breakdown"];
@@ -574,6 +602,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         "notRead": not_read,
         "howToAct": "Each opportunity's act list is the build calls to make, in order; each returns a signLink for the person. Nothing here signs or sends. Not financial advice.",
     });
+    split(&mut out);
     out["headline"] = json!(headline(&out));
     Ok(out)
 }
@@ -649,6 +678,7 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
         "sources": { "solana": "ok" },
         "howToAct": "On Solana BTB builds swaps (build_swap), Orca and Raydium deposits (build_add_liquidity), Pump launches and fee claims. Not financial advice.",
     });
+    split(&mut out);
     out["headline"] = json!(headline(&out));
     Ok(out)
 }
@@ -656,6 +686,20 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_overview_says_what_stands_on_each_network() {
+        let mut o = json!({ "breakdown": { "walletUsd": 60.0, "protocolsUsd": 30.0, "liquidityPoolsUsd": 10.0 }, "holdings": {
+            "walletTokens": [{ "chain": "ethereum", "usd": 40.0 }, { "chain": "bsc", "usd": 20.0 }],
+            "liquidityPools": [{ "chain": "Base", "valueUsd": 10.0 }],
+            "protocols": [{ "positions": [{ "chain": "Ethereum", "usd": 30.0 }, { "chain": "Base", "usd": null, "valueUsd": 30.0 }] }] } });
+        split(&mut o);
+        assert_eq!(o["byNetwork"], json!([{ "chain": "Ethereum", "usd": 70, "sharePct": 70 }, { "chain": "BNB Chain", "usd": 20, "sharePct": 20 }, { "chain": "Base", "usd": 10, "sharePct": 10 }]));
+        assert_eq!((f(&o["breakdown"]["walletSharePct"]), f(&o["breakdown"]["protocolsSharePct"]), f(&o["breakdown"]["liquidityPoolsSharePct"])), (60.0, 30.0, 10.0));
+        let mut empty = json!({ "breakdown": {}, "holdings": {} });
+        split(&mut empty);
+        assert_eq!(empty["byNetwork"], json!([]));
+    }
 
     #[test]
     fn a_reward_in_a_coin_does_not_hide_the_coin() {
