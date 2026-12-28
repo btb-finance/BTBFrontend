@@ -334,7 +334,7 @@ pub fn binance_like(name: &str, rates: &Value, info: &Value, vol: &Value) -> Vec
     let vol: HashMap<&str, f64> = rows(vol).iter().filter_map(|r| Some((r["symbol"].as_str()?, num(&r["quoteVolume"])?))).collect();
     rows(rates).iter().filter_map(|r| {
         let s = r["symbol"].as_str().filter(|s| name != "Binance" || s.ends_with("USDT"))?;
-        let url = if name == "Binance" { format!("https://www.binance.com/en/futures/{s}") } else { format!("https://www.asterdex.com/en/futures/v1/{s}") };
+        let url = if name == "Binance" { format!("https://www.binance.com/en/futures/{s}") } else { format!("https://www.asterdex.com/en/trade/pro/futures/{s}") };
         // Only contracts that left the usual eight hours are in the list.
         row(name, s, num(&r["lastFundingRate"])?, hours.get(s).copied().unwrap_or(8.0), num(&r["markPrice"]), url).with(|x| {
             x.index_price = num(&r["indexPrice"]).map(|p| p / x.units);
