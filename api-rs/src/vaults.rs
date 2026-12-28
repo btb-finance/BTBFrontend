@@ -4,7 +4,7 @@
 //! share price of some days ago gives the real rate, and once a day a deposit and a withdrawal are pretended in each.
 //!
 //! The shape says nothing about who made a vault. The maker counts as known only when the address is in BTB's registry
-//! or in the list of a project BTB reads; every other vault is `unverified`: left out unless asked for, never recommended,
+//! or in the list of a project BTB reads (ownrates.rs, makers.rs); every other vault is `unverified`: left out unless asked for, never recommended,
 //! never in compare_yield. Memory: at most MOST_VAULTS vaults a chain at about 1 KB each: 30 MB if every chain were full, about 1 MB for
 //! the 1,870 vaults of the first two rounds (2026-12-25).
 
@@ -70,6 +70,19 @@ const TRY_USD: f64 = 1_000.0;
 /// Shares to ask the price of: many, because a share can have 18 decimals over a coin with 6.
 const SHARES: u128 = crate::morpho_blue::SHARES;
 const MAX: [u8; 32] = [0xff; 32];
+/// How a contract names the chain's own gas coin.
+pub const GAS_COIN: &str = "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+/// The coin whose price a coin has, when no source prices it by itself.
+fn priced_as(chain: i64, coin: &str) -> (i64, String) {
+    match (chain, coin) {
+        // Monad's gas coin as WMON.
+        (143, GAS_COIN) => (143, "0x3bd359c1119da7da1d913d1c4d2b7c461115433a".into()),
+        // Treehouse counts in units of its own that are wstETH one to one.
+        (1, "0x1b6238e95bbcabee58997c99badd4154ad68ba92") => (1, "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0".into()),
+        (c, a) => (c, crate::tokens::wrapped_native(c).filter(|_| a == GAS_COIN).unwrap_or(a).to_string()),
+    }
+}
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Chain {
@@ -115,6 +128,9 @@ struct Vault {
     price: f64,
     usd: Option<f64>,
     maker: Option<String>,
+    /// The contract counts only what is not lent out, or gives no total: `usd` is then its shares times their price.
+    #[serde(default)]
+    lent: bool,
     /// Why its numbers cannot be true.
     doubt: Option<String>,
     /// Share price on past days: (seconds, price).
@@ -442,13 +458,19 @@ fn text(b: &Option<Vec<u8>>) -> String {
     b.as_ref().and_then(|b| crate::swap::decode_string(&format!("0x{}", hex(b))).or_else(|| (b.len() == 32).then(|| String::from_utf8_lossy(b).trim_end_matches('\0').to_string()))).map(|s| clean(&s)).unwrap_or_default()
 }
 
+/// Some lending vaults count only the cash still in them, so one with $107M out on loan says it holds $2. Their shares
+/// times the share price is the real size. Believed only of a maker BTB knows: anyone can write a contract with a price.
+fn lent_out(total: f64, worth: f64, known: bool) -> bool {
+    known && worth.is_finite() && worth > total * 1.1
+}
+
 /// Why the numbers of a vault cannot be true. `supply`: whole shares; `exists`: whole coins that exist on the chain.
 fn doubt(total: f64, price: f64, supply: f64, exists: Option<f64>, known: bool) -> Option<String> {
     let worth = supply * price;
     if !(total.is_finite() && price.is_finite() && price > 0.0) {
         return Some("it gives no usable share price".into());
     }
-    if total > 0.0 && (worth / total - 1.0).abs() > 0.1 {
+    if (total > 0.0 || worth > 0.0) && (worth - total).abs() > 0.1 * total && !lent_out(total, worth, known) {
         return Some("its shares times their price do not add up to what it says it holds".into());
     }
     // What is lent out is lent again, so a real lending vault can count a coin twice.
@@ -669,7 +691,7 @@ pub async fn try_now(http: &reqwest::Client, chain: i64, vault: &str, coin: &str
 
 /// Vaults of projects BTB reads itself, by address, with the project's name.
 async fn known(http: &reqwest::Client, index: &crate::store::Index) -> HashMap<(i64, String), String> {
-    let mut m: HashMap<(i64, String), String> = HashMap::new();
+    let mut m = crate::makers::all();
     for r in crate::ownrates::rows(http).await.iter() {
         if let (Some(c), Some(a), Some(p)) = (r["chainId"].as_i64(), r["address"].as_str(), r["project"].as_str()) {
             m.insert((c, a.to_lowercase()), match p { "morpho-blue" => "Morpho".into(), "yearn-finance" => "Yearn".into(), _ => crate::rates::project_label(p) });
@@ -704,7 +726,7 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     seen.extend(known.keys().filter(|k| k.0 == chain).map(|k| k.1.clone()));
     seen.extend(crate::registry::vault_like(chain));
     seen.extend(seeds(chain));
-    seen.retain(|a| crate::poolsync::is_addr(a) && !c.vaults.contains_key(a) && !c.others.contains_key(a));
+    seen.retain(|a| crate::poolsync::is_addr(a) && !c.vaults.contains_key(a) && (!c.others.contains_key(a) || known.contains_key(&(chain, a.clone()))));
 
     // Size and price of every vault, old and new, in one program. The search took a while: a fresh block.
     let head = block(http, chain, "latest".into()).await?;
@@ -719,10 +741,15 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
         heavy.into_iter().zip(r).for_each(|(i, w)| facts[i] = w);
     }
     let num = |w: &Option<[u8; 32]>| w.map(|w| u256_f(&w, 0));
+    let maker_of = |a: &String| crate::registry::by_address(chain, a).map(|x| x.0).or_else(|| known.get(&(chain, a.clone())).cloned());
     let coin_of = |w: &Words| w[0].filter(|w| w[..12] == [0; 12] && w[12..] != [0; 20]).map(|w| word_addr(&w, 0).to_lowercase());
 
     // Coins not met before: name, decimals and where they keep balances.
     let fresh: Vec<String> = facts.iter().filter_map(coin_of).filter(|a| c.coins.get(a).is_none_or(|k| k.slot.is_empty() && t - k.at > 7 * DAY)).collect::<HashSet<_>>().into_iter().collect();
+    if fresh.iter().any(|a| a == GAS_COIN) {
+        c.coins.insert(GAS_COIN.into(), Coin { symbol: crate::swap::native_symbol(chain).into(), dec: 18, slot: String::new(), at: t });
+    }
+    let fresh: Vec<String> = fresh.into_iter().filter(|a| a != GAS_COIN).collect();
     if !fresh.is_empty() {
         let (syms, decs, slots) = futures::join!(crate::poolsync::symbols(http, chain, &fresh), ask_any(http, chain, &fresh, &[("decimals()", None)], at), find_slots(http, chain, &fresh, at));
         for (i, (a, d)) in fresh.iter().zip(decs?).enumerate() {
@@ -734,12 +761,15 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
         }
     }
     let used: Vec<String> = facts.iter().filter_map(coin_of).filter(|a| c.coins.contains_key(a)).collect::<HashSet<_>>().into_iter().collect();
-    let keys: Vec<(i64, String)> = used.iter().map(|a| (chain, a.clone())).collect();
-    let (usd, supplies) = futures::join!(crate::portfolio::prices(http, &keys), ask_any(http, chain, &used, &[("totalSupply()", None)], at));
+    let keys: Vec<(i64, String)> = used.iter().map(|a| priced_as(chain, a)).collect();
+    let (prices, supplies) = futures::join!(crate::portfolio::prices(http, &keys), ask_any(http, chain, &used, &[("totalSupply()", None)], at));
     let supplies: HashMap<&String, f64> = used.iter().zip(supplies.unwrap_or_default()).filter_map(|(a, w)| Some((a, num(&w[0])?))).collect();
+    let mut usd: HashMap<(i64, String), f64> = used.iter().zip(&keys).filter_map(|(a, k)| Some(((chain, a.clone()), *prices.get(k)?))).collect();
+    let bare: Vec<(String, u32)> = used.iter().filter(|a| !usd.contains_key(&(chain, (*a).clone()))).map(|a| (a.clone(), c.coins[a].dec)).collect();
+    usd.extend(crate::makers::dolomite_prices(http, chain, &bare).await.into_iter().map(|(a, p)| ((chain, a), p)));
 
     // Names of the new ones only: they do not change.
-    let new: Vec<&String> = list.iter().zip(&facts).skip(c.vaults.len()).filter(|(_, w)| coin_of(w).is_some_and(|a| c.coins.contains_key(&a)) && w[1].is_some()).map(|x| x.0).collect();
+    let new: Vec<&String> = list.iter().zip(&facts).skip(c.vaults.len()).filter(|(a, w)| coin_of(w).is_some_and(|k| c.coins.contains_key(&k)) && (w[1].is_some() || maker_of(a).is_some())).map(|x| x.0).collect();
     let calls: Vec<_> = new.iter().flat_map(|v| [((*v).clone(), sel("name()")), ((*v).clone(), sel("symbol()"))]).collect();
     let (names, unread) = if calls.is_empty() { (vec![], vec![]) } else { crate::missed::trial(crate::positions::mc(http, chain, &calls)).await };
     if !unread.is_empty() {
@@ -748,8 +778,9 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     let names: HashMap<&String, (String, String)> = new.iter().enumerate().map(|(i, v)| (*v, (text(&names[2 * i]), text(&names[2 * i + 1])))).collect();
 
     for (a, w) in list.iter().zip(&facts) {
-        let known_by = crate::registry::by_address(chain, a).map(|x| x.0).or_else(|| known.get(&(chain, a.clone())).cloned());
-        let shape = (|| Some((coin_of(w)?, num(&w[1])?, num(&w[2])?, num(&w[3]).filter(|d| *d <= 36.0)? as u32, num(&w[4])?)))().filter(|x| c.coins.contains_key(&x.0));
+        let known_by = maker_of(a);
+        // A total that is not given counts as nothing held, which only a known maker is forgiven.
+        let shape = (|| Some((coin_of(w)?, num(&w[1]).or_else(|| known_by.is_some().then_some(0.0))?, num(&w[2])?, num(&w[3]).filter(|d| *d <= 36.0)? as u32, num(&w[4])?)))().filter(|x| c.coins.contains_key(&x.0));
         let Some((coin, total, supply, dec, price)) = shape else {
             // A vault that stops answering is not shown, and after a day of that it is not one any more.
             if let Some(v) = c.vaults.get_mut(a).filter(|v| v.silent < 24) {
@@ -764,7 +795,9 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
         let (ten, share) = (10f64.powi(k.dec as i32), 10f64.powi(dec as i32));
         let (total, supply, price) = (total / ten, supply / share, price / SHARES as f64 * share / ten);
         let v = c.vaults.entry(a.clone()).or_insert_with(|| { let (name, symbol) = names.get(a).cloned().unwrap_or_default(); Vault { name, symbol, ..Default::default() } });
-        v.usd = usd.get(&(chain, coin.clone())).map(|p| p * total);
+        let worth = supply * price;
+        v.lent = lent_out(total, worth, known_by.is_some());
+        v.usd = usd.get(&(chain, coin.clone())).map(|p| p * if v.lent { worth } else { total });
         v.doubt = doubt(total, price, supply, supplies.get(&coin).map(|s| s / ten), known_by.is_some());
         v.maker = known_by;
         v.silent = 0;
@@ -816,7 +849,7 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     // Money in and out, pretended: all of them once a day, new ones at once.
     let all = t - c.tried > 20 * 3600;
     let mut tries: Vec<Try> = Vec::new();
-    for (a, v) in c.vaults.iter().filter(|(_, v)| (all || v.test.is_none()) && v.doubt.is_none() && v.silent == 0 && v.total > 0.0) {
+    for (a, v) in c.vaults.iter().filter(|(_, v)| (all || v.test.is_none()) && v.doubt.is_none() && v.silent == 0 && (v.total > 0.0 || v.lent)) {
         let k = &c.coins[&v.coin];
         if let (false, Some(p)) = (k.slot.is_empty(), usd.get(&(chain, v.coin.clone())).filter(|p| **p > 0.0)) {
             tries.push((a.clone(), v.coin.clone(), k.slot.clone(), (TRY_USD / p * 10f64.powi(k.dec as i32)) as u128));
@@ -857,6 +890,7 @@ pub fn start(http: reqwest::Client, index: crate::store::Index) {
         tokio::time::sleep(FIRST).await;
         loop {
             crate::lastrun::job("vaults", "start");
+            crate::makers::refresh(&http).await;
             let known = Arc::new(known(&http, &index).await);
             use futures::StreamExt;
             let jobs: Vec<futures::future::BoxFuture<'static, ()>> = LOGS.iter().map(|l| Box::pin(one(http.clone(), l.0, known.clone())) as _).collect();
@@ -923,6 +957,12 @@ fn show(chain: i64, addr: &str, v: &Vault, c: &Chain) -> Value {
         },
         "howToDeposit": format!("build_vault_deposit with chain {chain} and vault {addr}"),
     });
+    if v.lent {
+        o["sizeNote"] = json!("tvlUsd is the shares times their price. totalAssets, which the contract gives, leaves out what is lent out.");
+    }
+    if v.coin == GAS_COIN {
+        o["howToDeposit"] = json!("Takes the chain's own coin, not a token: deposit on the project's own site.");
+    }
     if v.maker.is_none() {
         o["warning"] = json!(UNVERIFIED);
     }
@@ -1048,8 +1088,16 @@ mod tests {
     fn numbers_that_cannot_be_true_are_seen() {
         assert_eq!(doubt(105.0, 1.05, 100.0, Some(1e6), false), None);
         assert!(doubt(105.0, 0.0, 100.0, None, true).is_some());
-        assert!(doubt(105.0, 2.0, 100.0, None, true).is_some());
+        assert!(doubt(105.0, 2.0, 100.0, None, false).is_some());
         assert!(doubt(2e6, 1.0, 2e6, Some(1e6), false).is_some());
+        // Lent out: the size of a known maker's vault is its shares times their price; an unknown one is not believed.
+        assert_eq!(doubt(1.6, 1.06, 1e8, None, true), None);
+        assert_eq!(doubt(0.0, 1.06, 1e8, None, true), None);
+        assert!(doubt(1.6, 1.06, 1e8, None, false).is_some() && doubt(0.0, 1.06, 1e8, None, false).is_some());
+        assert!(lent_out(1.6, 1.06e8, true) && !lent_out(1.6, 1.06e8, false) && !lent_out(100.0, 105.0, true));
+        // Shares worth less than the total are still doubted, whoever made it; an empty vault is not.
+        assert!(doubt(105.0, 0.5, 100.0, None, true).is_some());
+        assert_eq!(doubt(0.0, 1.0, 0.0, None, false), None);
         assert_eq!(doubt(2e6, 1.0, 2e6, Some(1e6), true), None);
     }
 
@@ -1243,6 +1291,7 @@ mod tests {
         crate::rpcpool::rank(&http).await;
         let index = crate::store::Index::default();
         let _ = crate::indexers::morpho(&index, &http).await;
+        crate::makers::refresh(&http).await;
         let known = known(&http, &index).await;
         println!("known vault addresses from BTB's own lists: {}", known.len());
         let want = std::env::var("VAULT_CHAINS").unwrap_or_default();

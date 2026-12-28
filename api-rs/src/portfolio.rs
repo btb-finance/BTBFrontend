@@ -17,7 +17,7 @@ const CACHE_SECS: u64 = 60;
 
 pub(crate) fn llama_chain(id: i64) -> Option<&'static str> {
     Some(match id {
-        1 => "ethereum", 10 => "optimism", 25 => "cronos", 50 => "xdc", 56 => "bsc", 130 => "unichain", 137 => "polygon",
+        1 => "ethereum", 10 => "optimism", 25 => "cronos", 50 => "xdc", 56 => "bsc", 100 => "xdai", 130 => "unichain", 137 => "polygon",
         143 => "monad", 146 => "sonic", 196 => "xlayer", 252 => "fraxtal", 324 => "era", 480 => "wc", 999 => "hyperliquid",
         1135 => "lisk", 1329 => "sei", 1776 => "injective", 1868 => "soneium", 2020 => "ronin", 2222 => "kava", 2818 => "morph",
         4326 => "megaeth", 4663 => "robinhood", 5000 => "mantle", 5042 => "arc", 8217 => "klaytn", 8453 => "base", 9745 => "plasma",

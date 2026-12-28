@@ -674,6 +674,9 @@ async fn open_vault(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<(Vault, Str
     let maker = async { if version == "standard" { crate::vaults::maker(ctx, chain, &vault).await } else { Some("Morpho".to_string()) } };
     let (asset, share_dec, maker) = futures::join!(read_addr(http, chain, &vault, "0x38d52e0f"), decimals(http, chain, &vault), maker);
     let asset = asset?;
+    if asset.eq_ignore_ascii_case(crate::vaults::GAS_COIN) {
+        return Err(ToolError("This vault takes the chain's own coin, not a token. BTB does not build that yet: use the project's own site.".into()));
+    }
     let (sym, dec) = futures::join!(symbol(http, chain, &asset), decimals(http, chain, &asset));
     let sym = if sym == "?" { "tokens".to_string() } else { sym };
     Ok((Vault { chain, vault, asset, sym, dec: dec?, share_dec: share_dec?, name, version, maker }, wallet))

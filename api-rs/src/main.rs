@@ -16,6 +16,7 @@ mod telegram;
 mod lastrun;
 mod mcpmodern;
 mod feedgen;
+mod makers;
 mod mcpdata;
 mod watchdog;
 mod autotools;
