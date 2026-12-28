@@ -77,6 +77,8 @@ main :is(.dtabs,.slc,.wsw,.hm-tabs,.alchips:has(>a),.picks)>:is(a,button).on,mai
 @media (max-width:640px){main :is(.dtabs,.slc,.wsw,.hm-tabs,.alchips:has(>a),.picks){width:100%}main :is(.dtabs,.slc,.wsw,.hm-tabs,.alchips:has(>a),.picks)>:is(a,button){padding:0 13px}}
 main .hm-tabs.hm-tabs{margin:0;width:max-content}main .hm-tabs>button.on{border:0}main .dtabs.dtabs{margin:2px auto 0}@media (min-width:641px){main .dtabs.dtabs{min-width:260px}main .dtabs.dtabs~.swapbox{margin-top:16px}}
 .tbf.sel>select{display:none!important}.tbf.sel{max-width:100%}.tbf.sel>.tbp{width:100%;max-width:none;justify-content:space-between}:is(label,.tr-mobpick)>.tbf.sel{display:flex;width:100%}
+/* On a tablet or a narrow window the bar is one line, and takes a second one only when chosen filters need it. */
+@media (min-width:641px) and (max-width:1000px){main .lean-top .tb:has(.tb-f){flex:1 1 auto;gap:8px}main .lean-top .tb:has(.tb-f) .tb-l{flex:0 1 auto;max-width:100%;flex-wrap:wrap}main .lean-top .tb:has(.tb-f) .tb-r{flex:0 0 auto}}
 /* The filter bar on a phone: search, then round filter and sort buttons on the same line; opened filters are small pills below.
    A bar without a search field keeps its words, side by side. */
 @media (max-width:640px){
@@ -129,6 +131,7 @@ b,strong,h1,h2,h3,h4,th{font-weight:600}h1,h2,h3{letter-spacing:var(--tight);lin
 @media (min-width:1001px){header nav .ng a{font-weight:400!important;color:var(--text)!important}header nav .ng a.on{font-weight:600!important}header nav .ng a{padding-top:6px!important;padding-bottom:6px!important}}header .wal .mono,header .wal{font-family:var(--font)}
 @media (min-width:1001px) and (max-width:1400px){.tb-l .tb-q{flex:1 1 150px;min-width:150px}.tb .tbp{padding-left:12px;padding-right:12px}.tb{gap:6px}.tb-l{gap:6px}}
 .toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));z-index:120;max-width:min(420px,calc(100vw - 32px));padding:12px 18px;border-radius:var(--r);background:var(--text);color:var(--bg);font-size:var(--t-sub);font-weight:600;text-align:center;opacity:0;visibility:hidden;transform:translate(-50%,12px);transition:opacity .18s,transform .18s,visibility .18s}.toast.in{opacity:1;visibility:visible;transform:translate(-50%,0)}.toast.ok::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:9px;background:#2EC48A;vertical-align:1px}.toast.err{background:var(--red);color:var(--bg)}@media (max-width:1000px){.toast{bottom:calc(84px + env(safe-area-inset-bottom))}}@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+.toast button{height:auto;min-height:0;margin:-12px -18px -12px 0;padding:12px 18px;border:0;background:none;color:inherit;font:inherit;text-decoration:underline;text-underline-offset:3px;box-shadow:none}
 table[data-sort] th{cursor:pointer;user-select:none;-webkit-user-select:none}table[data-sort] th[aria-sort]{color:var(--text)}table[data-sort] th[aria-sort]::after{content:"\2193";margin-left:4px}table[data-sort] th[aria-sort=ascending]::after{content:"\2191"}
 /* Pointing at one part of a chart quiets the others. */
 /* One measure across a list: a bar and its number on every row. */
@@ -136,7 +139,7 @@ table[data-sort] th{cursor:pointer;user-select:none;-webkit-user-select:none}tab
 header{flex-wrap:nowrap}header .wal,header .nw{flex:none;white-space:nowrap}.hd{order:1;flex:0 1 auto;min-width:0;overflow:hidden;line-height:1.25}.hd b{display:block;font-size:var(--t-title3);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media (min-width:641px) and (max-width:1240px){header .hsp-lbl,header .hsearch-pill kbd{display:none}}body:has(main h1:not(.sr)) .hd{display:none}
 @media (max-width:640px){header .hbar{margin-left:auto!important}.hd{flex:1 1 0;overflow:hidden}.hd b{overflow:hidden;text-overflow:ellipsis}.hd b{font-size:var(--t-head);white-space:nowrap}body:not(:has(main h1:not(.sr))) header:has(.hd) .sp{display:none}}
-@media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .ng{margin-bottom:20px!important}html[data-rail] header nav a{padding-top:9px!important;padding-bottom:9px!important}}
+@media (min-width:1001px){header{padding-left:clamp(16px,2.5vw,28px)!important;padding-right:clamp(16px,2.5vw,28px)!important}header nav a{padding-top:7px!important;padding-bottom:7px!important}header nav .ng{margin-bottom:20px!important}html[data-rail] header nav .ng a{height:34px}html[data-rail] header{padding-left:calc(clamp(16px,2.5vw,28px) + 38px)!important}}
 .cmd-d{display:block;font-style:normal;font-weight:400;font-size:var(--t-foot);color:var(--mute)}
 /* More on a phone: every row says what it is for. */
 .tabbar .sheet.sheet{display:block;max-height:calc(100dvh - 150px);overflow-y:auto;overscroll-behavior:contain;padding:4px 6px 8px}
@@ -341,6 +344,8 @@ pub struct Bar<'a> {
     /// (name, label, on)
     pub toggles: Vec<(&'a str, &'a str, bool)>,
     pub settings: Vec<Pick<'a>>,
+    /// Even a single filter goes behind the Filters button, so the bar stays one line on a phone.
+    pub sheet: bool,
     /// Anything more for the right side (a link styled `tbp`, or `tbp go` for the main one).
     pub extra: String,
 }
@@ -359,7 +364,7 @@ impl Bar<'_> {
         if n > 0 || typed {
             l.push_str(&format!(r#"<a class="tb-reset" href="{}">{UNDO}Reset</a>"#, esc(self.action)));
         }
-        let many = self.filters.len() + self.toggles.len() > 1;
+        let many = self.sheet || self.filters.len() + self.toggles.len() > 1;
         let f = if many { format!(r#"<button type="button" class="tbp tb-f" aria-haspopup="dialog" aria-expanded="false">{LINES}Filters{}</button>"#, if n > 0 { format!(" <b>{n}</b>") } else { String::new() }) } else { String::new() };
         let r: String = self.settings.iter().map(Pick::setting).collect();
         format!(r#"<form class="tb{}" action="{}" method="get" role="search"><div class="tb-l">{l}</div><div class="tb-r">{f}{r}{}</div></form>"#, if many { " shut" } else { "" }, esc(self.action), self.extra)
@@ -424,7 +429,9 @@ window.__parts=()=>document.querySelector('main [data-more]')||more?more:0;windo
 document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('[data-more] a');if(!a||e.metaKey||e.ctrlKey||e.shiftKey||e.button)return;e.preventDefault();e.stopPropagation();nextPart()},true);window.__watchMore=()=>{more=0;moreSeen=null;watchMore()};watchMore();
 /* Parts that load after the page get the same. */
 let ft=0;new MutationObserver(()=>{clearTimeout(ft);ft=setTimeout(()=>{{const p=document.querySelector('main [data-more]');if(p&&p!==moreSeen)watchMore()}(window.__label||window.__fold)();window.__sel();window.__word();busy()},60)}).observe(document.body,{childList:true,subtree:true});
-const busy=()=>document.querySelectorAll('main button:not(.tbp)').forEach(b=>{const on=/(\.\.\.|in wallet)$/.test(b.textContent.trim());if(on!==(b.getAttribute('aria-busy')==='true'))on?b.setAttribute('aria-busy','true'):b.removeAttribute('aria-busy')});
+/* The circle turns only on a button somebody pressed, while its work runs: never on one that waits for a press or a quote. */
+document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('main button');if(b&&b.getAttribute('aria-busy')!=='true'){b.__hit=Date.now();b.__was=b.textContent}},true);
+const busy=()=>document.querySelectorAll('main button:not(.tbp)').forEach(b=>{const t=b.textContent,on=!!b.__hit&&/(\.\.\.|in wallet)$/.test(t.trim())&&!/^(Getting quote|Finding route)/.test(t.trim())&&(b.disabled||t!==b.__was);if(!on&&b.__hit&&Date.now()-b.__hit>1000)b.__hit=0;if(on!==(b.getAttribute('aria-busy')==='true'))on?b.setAttribute('aria-busy','true'):b.removeAttribute('aria-busy')});
 document.addEventListener('input',e=>{if(e.target.getAttribute&&e.target.getAttribute('aria-invalid')==='true')e.target.removeAttribute('aria-invalid')},true);
 document.addEventListener('input',e=>{if(e.target.closest&&e.target.closest('main')&&/^(search|text)$/.test(e.target.type||''))unfold()});
 /* A column title or label that is exactly a word from the list explains itself: a tap, a click, Enter, or the mouse resting on it. */
@@ -441,8 +448,8 @@ document.addEventListener('keydown',ev=>{if(ev.key==='Escape')tipOff();else if(e
 document.addEventListener('focusin',ev=>{const e=wordAt(ev.target);if(e&&e===ev.target&&e.matches(':focus-visible'))tipOn(e)});document.addEventListener('focusout',ev=>{if(tf===ev.target)tipOff()});
 addEventListener('scroll',tipOff,{passive:true,capture:true});
 /* Phones start with only the filters in use; the choice is remembered. */
-/* A short message over any page: `toast('Copied','ok')`. It leaves by itself; an error stays longer. */
-let tb,tq=0;window.toast=(t,k)=>{if(!tb||!tb.isConnected){tb=document.createElement('div');tb.className='toast';tb.setAttribute('role','status');tb.setAttribute('aria-live','polite');document.body.append(tb);tb.addEventListener('click',()=>tb.classList.remove('in'))}tb.textContent=t;tb.classList.toggle('err',k==='err');tb.classList.toggle('ok',k==='ok');void tb.offsetWidth;tb.classList.add('in');clearTimeout(tq);tq=setTimeout(()=>tb.classList.remove('in'),k==='err'?7000:3500)};
+/* A short message over any page: `toast('Copied','ok')`, with a button `toast('Unfollowed','ok',['Undo',fn])`. It leaves by itself; an error stays longer. */
+let tb,tq=0;window.toast=(t,k,act)=>{if(!tb||!tb.isConnected){tb=document.createElement('div');tb.className='toast';tb.setAttribute('role','status');tb.setAttribute('aria-live','polite');document.body.append(tb);tb.addEventListener('click',()=>tb.classList.remove('in'))}tb.textContent=t;if(act){const b=document.createElement('button');b.type='button';b.textContent=act[0];b.onclick=e=>{e.stopPropagation();tb.classList.remove('in');act[1]()};tb.append(b)}tb.classList.toggle('err',k==='err');tb.classList.toggle('ok',k==='ok');void tb.offsetWidth;tb.classList.add('in');clearTimeout(tq);tq=setTimeout(()=>tb.classList.remove('in'),k==='err'||act?7000:3500)};
 /* A table that holds its whole list (`data-sort`) sorts by a tap on a column title: largest first, then smallest. */
 const val=c=>{const t=c?c.textContent.trim():'',m=t.replace(/,/g,'').match(/(-?)\s*\$?\s*([\d.]+)\s*([KMBT%]?)/i);return m&&/\d/.test(t)?(m[1]?-1:1)*m[2]*({K:1e3,M:1e6,B:1e9,T:1e12}[(m[3]||'').toUpperCase()]||1):null};
 const sortBy=th=>{const T=th.closest('table'),B=T.tBodies[0],i=th.cellIndex,num=th.classList.contains('n'),up=th.getAttribute('aria-sort')===(num?'descending':'ascending')?num:!num;[...T.querySelectorAll('th')].forEach(x=>x.removeAttribute('aria-sort'));th.setAttribute('aria-sort',up?'ascending':'descending');

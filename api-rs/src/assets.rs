@@ -284,6 +284,7 @@ pub fn list_rows(chain_id: i64) -> Vec<crate::poolsync::Raw> {
             price_change: p.change24h,
             tokens: p.tokens.to_vec(),
             fee_pct: None,
+            created: None,
         })
         .collect()
 }

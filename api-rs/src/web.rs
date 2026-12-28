@@ -17,6 +17,7 @@ use std::time::Instant;
 type Q = Query<HashMap<String, String>>;
 
 mod portfolio_page;
+mod funding_page;
 mod market_page;
 mod stocks_page;
 pub(crate) mod ask;
@@ -33,11 +34,13 @@ mod mine_page;
 mod nav;
 mod watch_page;
 mod keys_page;
+mod alerts_page;
 mod pairs_page;
 mod direct;
 mod auto_page;
 mod lp_manage;
 mod sell_page;
+mod borrow_page;
 mod earn_page;
 mod fixed_page;
 mod send_page;
@@ -45,6 +48,7 @@ mod aero_page;
 mod allocate_page;
 mod where_page;
 mod pools_page;
+mod follow_page;
 mod pool_page;
 mod loop_page;
 mod widgets_page;
@@ -148,6 +152,9 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/watch/pools", get(watch_page::pools))
         .route("/market", get(market_page::index))
         .route("/market/{view}", get(market_page::view))
+        .route("/market/funding/pair", get(funding_page::pair))
+        .route("/market/funding/calc", get(funding_page::calc))
+        .route("/market/funding/chart", get(funding_page::chart))
         .route("/funding", get(market_page::from_funding))
         .route("/scanners", get(market_page::from_intel))
         .route("/intel", get(market_page::from_intel))
@@ -186,11 +193,17 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/s/{id}/data", get(ask::shared_data))
         .route("/overview", get(|| async { redirect_perm("/") }))
         .route("/smart-lps", get(smartlps_page::smart_lps))
+        .route("/followed", get(follow_page::page))
+        .route("/followed/rows", post(follow_page::rows))
+        .route("/followed/state", get(follow_page::state))
         .route("/scan", get(scan_page::scan))
         .route("/scan/data", get(scan_page::data))
         .route("/scan/find", get(scan_page::find))
         .route("/widgets", get(widgets_page::widgets))
         .route("/where", get(where_page::page))
+        .route("/borrow", get(borrow_page::page))
+        .route("/borrow/at", get(borrow_page::at))
+        .route("/borrow/at/data", get(borrow_page::data))
         .route("/loop", get(loop_page::page))
         .route("/loop/data", get(loop_page::data))
         .route("/loop/mine", get(loop_page::mine))
@@ -237,6 +250,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/opos-pairs", get(|| async { redirect_perm("/btb-pairs") }))
         .route("/checkins", get(pairs_page::checkins))
         .route("/keys", get(keys_page::page))
+        .route("/alerts", get(alerts_page::page))
+        .route("/alerts/find", get(alerts_page::find))
         .route("/btb-pairs/seed", get(pairs_page::seed))
         .route("/opos-seed", get(|| async { redirect_perm("/btb-pairs/seed") }))
         .route("/swap", get(swap_page::swap_page))
@@ -276,11 +291,36 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/stocks", get(|| async { redirect_perm("/tokenized-stocks") }))
         .route("/playground", get(|| async { redirect_perm("/try") }))
         .route("/discover/{chain}", get(|Path(c): Path<String>| async move { redirect_perm(&format!("/pools?chain={}", urlenc(&c))) }))
-        .route("/discover/{chain}/{pair}", get(|Path((c, _)): Path<(String, String)>| async move { redirect_perm(&format!("/pools?chain={}", urlenc(&c))) }))
+        .route("/discover/{chain}/{pair}", get(|State(app): State<App>, Path((c, _)): Path<(String, String)>, Query(m): Q| async move { redirect_perm(&old_pool_page(crate::snapshot_now(&app).await.as_deref().map_or(&[], |s| &s.pools), &c, q(&m, "id"))) }))
         .route("/icon.png", get(|| async { png(LOGO_192) }))
         .route("/apple-icon.png", get(|| async { png(LOGO_192) }))
         .route("/opengraph-image", get(|| async { png(LOGO_512) }))
         .route("/{addr}", get(resolve_address))
+}
+
+/// Where `/discover/<chain>/<pair>?id=<id>` of the old app leads: that pool's page, or its chain's list when the id is
+/// missing or not known any more.
+fn old_pool_page(pools: &[crate::pools::Pool], chain: &str, id: &str) -> String {
+    match crate::pools::find_pool(pools, Some(chain), id).filter(|_| !id.is_empty()) {
+        Some(p) => pool_href(&crate::pools::pool_key(p)),
+        None => format!("/pools?chain={}", urlenc(chain)),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn old_pool_links_find_the_pool() {
+    let pool = |id: &str, chain: &str| serde_json::from_value::<crate::pools::Pool>(json!({ "id": id, "project": "uniswap", "chain": chain, "pair": "WETH-USDC" })).unwrap();
+    let l = [pool("0xAb12", "Base"), pool("So1Ana", "Solana"), pool("0xcd", "BNB Chain")];
+    assert_eq!(old_pool_page(&l, "base", "0xab12"), "/pools/base/0xab12");
+    assert_eq!(old_pool_page(&l, "solana", "So1Ana"), "/pools/solana/So1Ana");
+    assert_eq!(old_pool_page(&l, "bnb", "0xCD"), "/pools/bnbchain/0xcd");
+    for (c, id) in [("base", ""), ("base", "0xffff"), ("ethereum", "0xab12")] {
+        assert_eq!(old_pool_page(&l, c, id), format!("/pools?chain={c}"));
+    }
+    assert_eq!(old_pool_page(&l, "a b&c", "\"><x"), "/pools?chain=a%20b%26c");
+    // What the API gives out is the page itself.
+    assert_eq!(crate::pools::pool_link(&l[2]), "https://btb.finance/pools/bnbchain/0xcd");
 }
 
 /// Smart resolver when a user or Google link opens `/{address}` directly:
@@ -541,7 +581,7 @@ fn asset(ct: &'static str, b: &'static [u8]) -> Response {
 }
 
 /// What /style.css and /site.js serve: the shared sizes first, the pages' own rules, then the shared controls.
-static STYLE_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [ui::SIZES, CSS, where_page::CSS, ui::CSS, pools_page::CSS, pool_page::CSS].concat());
+static STYLE_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [ui::SIZES, CSS, where_page::CSS, ui::CSS, pools_page::CSS, pool_page::CSS, follow_page::CSS].concat());
 static SCRIPT_ALL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| [&nav::goto_js(|id| nav_svg(id).split_once('>').map_or(String::new(), |x| x.1.trim_end_matches("</svg>").to_string())), "\n", SITE_JS, "\n", &nav::words_js(), "\n", ui::JS, "\n", direct::JS].concat());
 
 const CSS: &str = r#"
@@ -988,14 +1028,15 @@ html.embed .noembed,html.embed nav.sect{display:none!important}.drbk{position:fi
 @media (max-width:640px){header{flex-wrap:nowrap!important;min-height:44px!important;height:44px!important;gap:6px!important;padding:4px 10px!important}header a{min-height:0!important}header .hlogo{width:28px!important;height:28px!important;margin-right:2px!important}header .sp{flex:1 1 0!important;min-width:0}header .hbar{height:32px!important}header .hbar .hb{min-width:28px!important;width:28px!important;height:28px!important;min-height:28px!important;padding:0!important}header .nw{height:32px!important;min-height:32px!important;padding:0 10px!important;font-size:var(--t-sub)!important;gap:0!important}header .nw::before{display:none!important}header .wal{height:32px!important;min-height:32px!important;padding:2px!important;gap:0!important}header .wal svg{display:none}header .wal .av{width:26px!important;height:26px!important;font-size:var(--t-foot)!important}header .wal.off{padding:0 11px!important;font-size:var(--t-foot)!important}}
 /* Sidebar: brand row with the collapse button, collapsible groups with chevrons, a profile card at the bottom. */
 @media (min-width:1001px){
-header .hlogo{display:none!important}header nav{padding-top:16px!important;gap:0;scrollbar-width:thin}
-header nav .nbrand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 16px 6px}
+header .hlogo{display:none!important}header nav{padding-top:11px!important;gap:0;scrollbar-width:thin}
+header nav .nbrand{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px 24px 6px}
 header nav .nbl{display:flex;align-items:center;gap:10px;padding:0!important;background:none!important;border-radius:0!important;min-width:0}header nav .nbl img{width:34px;height:34px;border-radius:50%;flex:none}header nav .nbl b{font-size:var(--t-title3);font-weight:600;letter-spacing:var(--tight);color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 header nav .nbrand .nrail{width:34px;height:34px!important;min-width:34px;padding:0!important;justify-content:center;border:0;border-radius:var(--r-in);background:none;color:var(--mute);flex:none}
 header nav .nbrand .nrail:hover{background:var(--card2)}header nav .nbrand .nrail span{display:none}
 header nav a{padding:11px 14px;font-size:var(--t-head);font-weight:400;gap:14px}header nav a svg{width:20px;height:20px}
 header nav .ng{gap:2px;margin-bottom:8px}header nav .ng:first-of-type{margin-top:0}
-html[data-rail] header nav .nbrand{flex-direction:column;gap:10px;padding:2px 0 12px;align-items:center}html[data-rail] header nav .nbl b{display:none}
+/* Closed: the button moves next to the page's name, so the logo and every icon keep their height. */
+html[data-rail] header nav .nbrand{justify-content:center;padding:0 0 24px}html[data-rail] header nav .nbrand .nrail{position:fixed;top:11px;left:calc(66px + clamp(16px,2.5vw,28px))}html[data-rail] header nav .nbl b{display:none}
 html[data-rail] header nav a{padding:11px 0}
 html[data-rail] }
 #walletmenu{width:min(340px,calc(100vw - 16px))}#walletmenu .wrow{display:flex;align-items:center;gap:8px;padding:8px 12px;border-radius:var(--r-in)}#walletmenu .wrow>span{flex:1 1 auto;min-width:0}#walletmenu .wrow b{display:block;font-size:var(--t-sub);font-weight:600}#walletmenu .wrow i{display:block;font-style:normal;color:var(--mute);font-size:var(--t-foot);font-family:var(--font);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#walletmenu .wrow button{display:inline-flex;width:auto;flex:none;height:30px;padding:0 12px;font-size:var(--t-foot);border:0;border-radius:999px;align-items:center;justify-content:center}#walletmenu .wnote{padding:12px;color:var(--mute);font-size:var(--t-sub)}
@@ -1014,7 +1055,7 @@ td.acts{white-space:nowrap}td.acts .btn{height:30px;padding:0 11px;font-size:var
 header nav{scrollbar-width:none;position:fixed;left:0;top:0;bottom:0;width:232px;flex-direction:column;flex-wrap:nowrap;align-items:stretch;justify-content:flex-start;gap:2px;padding:16px 12px;overflow-y:auto;background:var(--bg);border-right:1px solid var(--line);z-index:7;order:0!important}
 header nav a{display:flex;align-items:center;gap:12px;padding:10px 16px;border-radius:var(--r-in);font-size:var(--t-head);font-weight:600;color:var(--soft)}header nav .ng{display:flex;flex-direction:column;gap:2px}
 header nav .nrail{display:flex;align-items:center;gap:12px;padding:10px 16px;height:auto!important;border-radius:var(--r-in);background:none;border:0;color:var(--mute);font:inherit;font-size:var(--t-head);font-weight:600;cursor:pointer}header nav .nrail:hover{background:var(--card);color:var(--text)}header nav .nrail svg{flex:none;transition:transform .2s}
-html[data-rail] .shell{padding-left:72px}html[data-rail] header nav{width:72px;padding:14px 8px;overflow-x:hidden}html[data-rail] header nav a,html[data-rail] header nav .nrail{justify-content:center;padding:10px 0}html[data-rail] header nav a span,html[data-rail] header nav .nrail span{display:none}html[data-rail] header nav .ng+.ng{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+html[data-rail] .shell{padding-left:72px}html[data-rail] header nav{width:72px;padding:14px 8px;overflow-x:hidden}html[data-rail] header nav a,html[data-rail] header nav .nrail{justify-content:center;padding:10px 0}html[data-rail] header nav a span,html[data-rail] header nav .nrail span{display:none}html[data-rail] header nav .ng+.ng{border-top:1px solid var(--line);padding-top:11px}
 header nav a svg{flex:none;color:var(--mute)}header nav a:hover{background:var(--card);color:var(--text)}header nav a.on{background:var(--card2);color:var(--text)}header nav a.on svg{color:var(--blue)}
 header{padding-left:max(clamp(16px,3vw,56px),calc((100vw - 232px - 2200px)/2))}}
 @media (max-width:1000px){header nav{display:none}body{padding-bottom:calc(72px + env(safe-area-inset-bottom))}
@@ -1111,7 +1152,7 @@ const THEME_JS: &str = r#"<script>(function(){var d=document.documentElement;if(
 /// touches it (or the mouse rests on it). Only GET pages; never the API, sign links, sign-in or the app start redirect.
 const SPEC_RULES: &str = r#"<script type="speculationrules">{"prefetch":[{"urls":["/pools","/swap","/mine"],"eagerness":"eager"},{"where":{"and":[{"href_matches":"/*"},{"not":{"href_matches":["/portfolio*","/api/*","/auth/*","/sign/*","/s/*","/app","/notifications","/mcp","/x402*","/call/*"]}},{"not":{"selector_matches":"[download],[target=_blank],[rel~=nofollow]"}}]},"eagerness":"moderate"}]}</script>"#;
 
-const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|send|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.__leave(u.href)},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|allocate\/claim|sell|send|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='',skip=0;
+const SITE_JS: &str = r#"if(document.documentElement.classList.contains('embed')&&/[?&]embed=1/.test(document.referrer)&&document.referrer.split(/[?#]/)[0]!==location.origin+location.pathname){const b=document.createElement('button');b.type='button';b.className='drbk';b.setAttribute('aria-label','Back');b.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>';b.onclick=()=>history.back();document.body.append(b);document.documentElement.classList.add('hasbk')}if(document.documentElement.classList.contains('embed'))addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.defaultPrevented&&window.parent.__drClose)window.parent.__drClose()});if(document.documentElement.classList.contains('embed'))document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a||a.target==='_blank')return;const u=new URL(a.href,location.href);if(u.origin!==location.origin)return;e.preventDefault();e.stopPropagation();if(/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|borrow\/at|allocate\/claim|market\/funding\/pair|sell|send|portfolio\/auto\/start|lp\/)/.test(u.pathname)){u.searchParams.set('embed','1');location.href=u.href}else if(u.pathname==='/scan'&&u.searchParams.get('token')||u.hash==='#sim'&&/^\/pools\//.test(u.pathname)){u.searchParams.set('embed','1');u.hash='';location.href=u.href}else window.__leave(u.href)},true);(()=>{const w=document.getElementById('drw'),f=document.getElementById('drf');if(!w||!f||document.documentElement.classList.contains('embed'))return;const PANEL=/^\/(pools\/[^\/]+\/[^\/]+\/add|earn\/(deposit|withdraw|fixed)|borrow\/at|allocate\/claim|market\/funding\/pair|sell|send|portfolio\/auto\/start|lp\/[a-z0-9]+\/\d+)\/?$/;let home='',skip=0;
 /* The frame's address is replaced, never added to the history, so Back does not step through closed panels. */
 const show=h=>{try{f.contentWindow.location.replace(h)}catch(_){f.src=h}},hide=()=>{w.hidden=true;show('about:blank');document.documentElement.style.overflow=''};
 /* Opened by its own address: that address goes first, so a refresh while the list loads does not open the panel again. */
@@ -1128,8 +1169,8 @@ let lt=0,looking=false;const look=async()=>{if(looking||slim()||document.hidden|
 addEventListener('scroll',later,{passive:true});addEventListener('load',later);const mn=document.querySelector('main');if(mn)new MutationObserver(later).observe(mn.parentNode,{childList:true,subtree:true});
 document.addEventListener('click',e=>{if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;const a=e.target.closest&&e.target.closest('a[href]');if(!a)return;let u;try{u=new URL(a.href,location.href)}catch(_){return}const sim=u.hash==='#sim'&&/^\/pools\/[^\/]+\/[^\/]+\/?$/.test(u.pathname);if(sim&&u.pathname===location.pathname)return;if(u.origin!==location.origin||!sim&&!PN(u))return;e.preventDefault();e.stopPropagation();open(u,sim)},true);
 /* A panel page opened by its own address (a shared link, a reload) is the same sheet on a phone; closing it goes to its list. */
-if(PN(new URL(location.href))&&matchMedia('(max-width:760px)').matches){home=location.pathname==='/scan'?'/scan':location.pathname.startsWith('/pools')?'/pools':location.pathname.startsWith('/earn')?'/earn':'/portfolio';open(new URL(location.href))}
-(()=>{const g=document.getElementById('drg'),b=w.querySelector('.drp');let y=null;g.addEventListener('pointerdown',e=>{y=e.clientY;b.style.animation='none';b.style.transition='none';try{g.setPointerCapture(e.pointerId)}catch(_){}});g.addEventListener('pointermove',e=>{if(y!==null)b.style.transform='translateY('+Math.max(0,e.clientY-y)+'px)'});const up=e=>{if(y===null)return;const d=e.clientY-y;y=null;b.style.transition='transform .2s';if(d>90){b.style.transform='translateY(100%)';setTimeout(()=>{shut();b.style.cssText=''},200)}else b.style.transform=''};g.addEventListener('pointerup',up);g.addEventListener('pointercancel',up)})();document.getElementById('drx').addEventListener('click',shut);document.getElementById('drb').addEventListener('click',shut);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)shut()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,FRAG=/^\/(swap\/(catalog|tokens)|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
+if(PN(new URL(location.href))&&matchMedia('(max-width:760px)').matches){home=location.pathname==='/scan'?'/scan':location.pathname.startsWith('/pools')?'/pools':location.pathname.startsWith('/earn')?'/earn':location.pathname.startsWith('/market')?'/market/funding':'/portfolio';open(new URL(location.href))}
+(()=>{const g=document.getElementById('drg'),b=w.querySelector('.drp');let y=null;g.addEventListener('pointerdown',e=>{y=e.clientY;b.style.animation='none';b.style.transition='none';try{g.setPointerCapture(e.pointerId)}catch(_){}});g.addEventListener('pointermove',e=>{if(y!==null)b.style.transform='translateY('+Math.max(0,e.clientY-y)+'px)'});const up=e=>{if(y===null)return;const d=e.clientY-y;y=null;b.style.transition='transform .2s';if(d>90){b.style.transform='translateY(100%)';setTimeout(()=>{shut();b.style.cssText=''},200)}else b.style.transform=''};g.addEventListener('pointerup',up);g.addEventListener('pointercancel',up)})();document.getElementById('drx').addEventListener('click',shut);document.getElementById('drb').addEventListener('click',shut);addEventListener('keydown',e=>{if(e.key==='Escape'&&!w.hidden)shut()})})();(()=>{const of=window.fetch.bind(window),fc=new Map(),FTTL=30000,/* What a page asks for with no-store is never kept: a wallet's "still reading" was, and the balance never came. */FRAG=/^\/(swap\/catalog|[a-z-]+\/data|notifications)$/;window.fetch=function(i,o){try{const u=new URL(typeof i==='string'?i:i.url,location.href),m=((o&&o.method)||(i&&i.method)||'GET').toUpperCase();if(m==='GET'&&!(o&&o.cache==='no-store')&&u.origin===location.origin&&FRAG.test(u.pathname)&&u.pathname!=='/notifications'){const k=u.pathname+u.search,c=fc.get(k);if(c&&Date.now()-c.at<FTTL)return Promise.resolve(new Response(c.body,{status:200,headers:c.h}));return of(i,o).then(r=>{if(r.ok){const h={'content-type':r.headers.get('content-type')||'text/plain'};r.clone().text().then(b=>fc.set(k,{body:b,at:Date.now(),h}))}return r})}}catch(_){}return of(i,o)}})();
 (()=>{const i=document.getElementById('hsq'),r=document.getElementById('hsr'),P=document.getElementById('hs'),B=document.getElementById('hsbtn'),E=document.getElementById('hsesc');if(!i||!r||!P||!B)return;
 const GOTO=window.__goto.map(g=>Object.assign(g,{k:g.k?['G',g.k]:[]}));
 const ic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
@@ -1278,6 +1319,7 @@ fn nav_svg(id: &str) -> String {
         "swap" => r#"<path d="M7 4 3 8l4 4"/><path d="M3 8h14"/><path d="m17 20 4-4-4-4"/><path d="M21 16H7"/>"#,
         "earn" => r#"<path d="M12 21v-8"/><path d="M12 13c0-4 3-7 8-7 0 5-3 8-8 8z"/><path d="M12 15c0-3-2-5-6-5 0 4 2 6 6 6z"/>"#,
         "mine" => r#"<path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M12 8C10.500 4.500 9 3 7.500 3a2.500 2.500 0 0 0 0 5"/><path d="M12 8c1.500-3.500 3-5 4.500-5a2.500 2.500 0 0 1 0 5"/>"#,
+        "alerts" => r#"<path d="M6 9a6 6 0 0 1 12 0c0 6 2.500 7.500 2.500 7.500h-17S6 15 6 9z"/><path d="M10 20a2.200 2.200 0 0 0 4 0"/>"#,
         "ask" => r#"<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M9 11h6M9 14h4"/>"#,
         "scan" => r#"<path d="M20 13c0 5-3.500 7.500-8 9-4.500-1.500-8-4-8-9V6c3 0 5.500-1.200 8-3.500C14.500 4.800 17 6 20 6z"/><path d="m9 12 2 2 4-4"/>"#,
         "tokenized-stocks" => r#"<path d="M6 4v3M6 15v4M12 7v3M12 17v4M18 3v3M18 13v4"/><rect x="4" y="7" width="4" height="8" rx="1"/><rect x="10" y="10" width="4" height="7" rx="1"/><rect x="16" y="6" width="4" height="7" rx="1"/>"#,

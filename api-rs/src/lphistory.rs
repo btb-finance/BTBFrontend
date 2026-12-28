@@ -197,6 +197,24 @@ fn block_at(points: &[(u64, i64)], t: i64) -> u64 {
     (a.0 as f64 + (t - a.1) as f64 * per).round().max(1.0) as u64
 }
 
+/// Two blocks to ask for next when looking for the one at a time: the likely one, and the middle of what is left, which
+/// halves the search also where the pace changes.
+fn around_time(points: &[(u64, i64)], t: i64) -> [u64; 2] {
+    let i = points.partition_point(|p| p.1 < t).clamp(1, points.len() - 1);
+    [block_at(points, t), points[i - 1].0.midpoint(points[i].0)]
+}
+
+/// Puts newly seen (block, time) pairs among the known ones. One that does not fit between its neighbours came from
+/// another block than asked, and is left out.
+fn nearer(points: &mut Vec<(u64, i64)>, seen: impl Iterator<Item = (u64, i64)>) {
+    for p in seen {
+        let i = points.partition_point(|x| x.0 < p.0);
+        if points.get(i).is_none_or(|x| x.0 > p.0 && x.1 >= p.1) && (i == 0 || points[i - 1].1 <= p.1) {
+            points.insert(i, p);
+        }
+    }
+}
+
 /// The nodes of a chain that answer from `days` ago, and points in time to find blocks by. Each node is asked the
 /// real question at ten blocks from then to now; the time in each answer shows whether it looked where it was told.
 async fn keepers(http: &reqwest::Client, chain: i64, call: &Value, days: f64) -> Result<(Vec<Keeper>, Vec<(u64, i64)>), String> {
@@ -274,12 +292,46 @@ pub async fn series(http: &reqwest::Client, chain: i64, pools: &[String], view: 
     let (t0, t1) = (points[0].1, points[points.len() - 2].1);
     let mut blocks: Vec<u64> = (0..=count as i64).map(|i| block_at(&points, t0 + (t1 - t0) * i / count as i64)).collect();
     blocks.dedup();
+    Ok(at_blocks(http, &nodes, &points, &call, pools.len(), &blocks, until).await)
+}
+
+/// The same pools at `count` moments inside each of the given spans of time, oldest first, all in one list per pool.
+/// For the few steps of a series that carry so much that two looks at their ends are not enough.
+pub async fn closer(http: &reqwest::Client, chain: i64, pools: &[String], view: Option<&str>, spans: &[(i64, i64)], count: i64) -> Result<Vec<Vec<Look>>, String> {
+    let Some(first) = spans.iter().map(|s| s.0).min() else { return Ok(vec![vec![]; pools.len()]) };
+    if pools.is_empty() || pools.len() * LOOK > 24_000 {
+        return Err("too many pools at once".into());
+    }
+    let call = json!({ "data": format!("0x{}", look_code(pools, view).iter().map(|b| format!("{b:02x}")).collect::<String>()) });
+    let days = (chrono::Utc::now().timestamp() - first) as f64 / 86_400.0 + 0.1;
+    let (nodes, mut points) = keepers(http, chain, &call, days).await?;
+    let until = Instant::now() + PATIENCE;
+    // Ten points in a month place a block within hours where the pace of the chain changes (Robinhood Chain), and a
+    // span is two hours long: its ends are found first, each round nearer.
+    for _ in 0..4 {
+        let mut ends: Vec<u64> = spans.iter().flat_map(|s| [s.0, s.1]).flat_map(|t| around_time(&points, t)).filter(|b| points.iter().all(|p| p.0 != *b)).collect();
+        ends.sort_unstable();
+        ends.dedup();
+        if ends.is_empty() {
+            break;
+        }
+        let calls: Vec<Call> = ends.iter().map(|b| (call.clone(), *b)).collect();
+        let got = ask_past(http, &nodes, &calls, until).await;
+        nearer(&mut points, ends.iter().zip(&got).filter_map(|(b, g)| Some((*b, look_of(g.as_ref()?.get(..LOOK)?)?.0))));
+    }
+    let mut blocks: Vec<u64> = spans.iter().flat_map(|(a, b)| (1..=count).map(move |i| a + (b - a) * i / (count + 1))).map(|t| block_at(&points, t)).collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    Ok(at_blocks(http, &nodes, &points, &call, pools.len(), &blocks, until).await)
+}
+
+async fn at_blocks(http: &reqwest::Client, nodes: &[Keeper], points: &[(u64, i64)], call: &Value, pools: usize, blocks: &[u64], until: Instant) -> Vec<Vec<Look>> {
     let calls: Vec<Call> = blocks.iter().map(|b| (call.clone(), *b)).collect();
-    let got = ask_past(http, &nodes, &calls, until).await;
-    let mut out: Vec<Vec<Look>> = vec![Vec::with_capacity(got.len()); pools.len()];
+    let got = ask_past(http, nodes, &calls, until).await;
+    let mut out: Vec<Vec<Look>> = vec![Vec::with_capacity(got.len()); pools];
     let mut before = i64::MIN;
-    for (b, block) in got.iter().zip(&blocks) {
-        let Some(b) = b.as_ref().filter(|b| b.len() == LOOK * pools.len()) else { continue };
+    for (b, block) in got.iter().zip(blocks) {
+        let Some(b) = b.as_ref().filter(|b| b.len() == LOOK * pools) else { continue };
         let Some((at, _)) = look_of(&b[..LOOK]) else { continue };
         // From another block than asked: left out like one not answered.
         let due = points.windows(2).find(|w| w[1].0 >= *block).map(|w| w[0].1 - 60..=w[1].1 + 60);
@@ -291,7 +343,7 @@ pub async fn series(http: &reqwest::Client, chain: i64, pools: &[String], view: 
             o.extend(look_of(c).and_then(|x| x.1));
         }
     }
-    Ok(out)
+    out
 }
 
 /// The same pools now, for chains whose nodes forget: realapr.rs collects these day by day.
@@ -374,18 +426,48 @@ fn holds(sqrt: f64, lo: i32, hi: i32) -> (f64, f64) {
     (1.0 / s - 1.0 / b, s - a)
 }
 
+/// How much a counter grew between two looks, for one unit of liquidity.
+fn grew(a: U256, b: U256) -> f64 {
+    Some(b.wrapping_sub(a)).filter(|d| *d < U256::MAX >> 1).map_or(0.0, |d| f64::from(d) / 2f64.powi(128))
+}
+
+/// Whether the fee counters leapt between two looks without the money behind it. The counters say what ONE unit of
+/// liquidity earned, so a trade of a few cents through empty ticks moves them as far as millions in a full pool.
+///
+/// Such a trade gives itself away. A price going up pays its fee in token1, going down in token0, and per unit of
+/// liquidity each is the fee times the way the price went. So counter1 / counter0 is the average price at which the
+/// fees were paid. Trading near the pool's price gives that price, however heavy: in the crash of 2026-12-04 the
+/// average was at most 18% off. A sweep to 400 times the price and back gives
+/// something else. More than AWAY from both ends is a leap. What a plain move from one end to the other can explain,
+/// with fees up to ONE_WAY, is taken off first, and DUST is let through.
+///
+/// Two more are leaps whatever the average: more than LEAP of what full range liquidity is worth in one step, and
+/// more than a fiftieth of that while the pool went from nearly empty to full or back (EMPTY times), because then
+/// nobody knows how much liquidity shared the fees.
+pub fn leapt(a: &Look, b: &Look) -> bool {
+    const LEAP: f64 = 0.05;
+    const AWAY: f64 = 1.25;
+    const ONE_WAY: f64 = 0.03;
+    const DUST: f64 = 1e-5;
+    const EMPTY: f64 = 200.0;
+    let (g0, g1) = (grew(a.g0, b.g0), grew(a.g1, b.g1));
+    let size = (g0 * b.sqrt * b.sqrt + g1) / (2.0 * b.sqrt);
+    let (low, high) = (a.sqrt.min(b.sqrt), a.sqrt.max(b.sqrt));
+    let moved = ONE_WAY * (high - low);
+    let elsewhere = g1 > g0 * high * high * AWAY + moved || g0 * low * low / AWAY > g1 + moved;
+    let emptied = a.liquidity.min(b.liquidity) * EMPTY < a.liquidity.max(b.liquidity);
+    size > LEAP || (size > DUST && elsewhere) || (size > LEAP / 50.0 && emptied)
+}
+
 /// Fees `mine` units of liquidity between two ticks collected over the looks (token0, token1), and the share of the
 /// time in range. Between two looks of which only one is in range, half counts. `joins`: the liquidity comes on top of
 /// what the pool had, so it takes its share of the same fees instead of adding to them.
 ///
-/// A step in which the counters leap by more than LEAP of what full range liquidity is worth is left out (last
-/// number: how many). A trade that swept the price through empty ticks and back does that: 70 cbBTC of "fees" in a
-/// small Uniswap V4 pool. Those were earned far outside any range somebody would have been in.
+/// A step in which the counters leapt is left out (last number: how many). A trade that swept the price through empty
+/// ticks and back does that: 70 cbBTC of "fees" in a small Uniswap V4 pool. Those were earned far outside any range
+/// somebody would have been in.
 fn collected(looks: &[Look], lo: i32, hi: i32, mine: f64, joins: bool) -> ((f64, f64), f64, usize) {
-    const LEAP: f64 = 0.05;
     let (mut fees, mut inside, mut all, mut leaps) = ((0.0, 0.0), 0.0, 0.0, 0);
-    let half = U256::MAX >> 1;
-    let grew = |a: U256, b: U256| Some(b.wrapping_sub(a)).filter(|d| *d < half).map_or(0.0, |d| f64::from(d) / 2f64.powi(128));
     for w in looks.windows(2) {
         let within: Vec<&Look> = w.iter().filter(|l| (lo..hi).contains(&l.tick)).collect();
         let part = within.len() as f64 / 2.0;
@@ -396,7 +478,7 @@ fn collected(looks: &[Look], lo: i32, hi: i32, mine: f64, joins: bool) -> ((f64,
             continue;
         }
         let (d0, d1) = (grew(w[0].g0, w[1].g0), grew(w[0].g1, w[1].g1));
-        if (d0 * w[1].sqrt * w[1].sqrt + d1) / (2.0 * w[1].sqrt) > LEAP {
+        if leapt(&w[0], &w[1]) {
             leaps += 1;
             continue;
         }
@@ -648,6 +730,24 @@ mod tests {
     }
 
     #[test]
+    fn a_step_is_found_where_the_pace_of_a_chain_changes() {
+        // Ten blocks a second for the first half, one a second after it.
+        let time = |b: u64| if b < 1_000_000 { b as i64 / 10 } else { 100_000 + (b - 1_000_000) as i64 };
+        let mut points = vec![(0, 0), (1_100_000, time(1_100_000))];
+        let want = 60_000;
+        assert!((time(block_at(&points, want)) - want).abs() > 3600);
+        for _ in 0..4 {
+            let b = around_time(&points, want);
+            nearer(&mut points, b.map(|b| (b, time(b))).into_iter());
+        }
+        assert!((time(block_at(&points, want)) - want).abs() < 600, "{points:?}");
+        // From another block than asked, or known already: left out.
+        let n = points.len();
+        nearer(&mut points, [(1, 90_000), (1_099_999, 5), (0, 0)].into_iter());
+        assert_eq!(points.len(), n);
+    }
+
+    #[test]
     fn the_question_is_built_and_read() {
         let one = "0xd0b53d9277642d899df5c87a3966a349a798f224".to_string();
         assert!(look_code(&[one.clone()], None).len() < 400);
@@ -669,17 +769,19 @@ mod tests {
     #[test]
     fn fees_count_only_in_range() {
         // In, in, out, out: all of the first step, half of the second, none of the third.
+        // Trades pay in both coins, here as much in each: the price is about 1.
+        let look = |s: i64, t: i32, g: u64| { let l = look(s, t, g); Look { g0: l.g1 >> 4, g1: l.g1 >> 4, ..l } };
         let l = [look(0, 0, 0), look(100, 5, 10), look(200, 50, 30), look(300, 60, 70)];
         let ((a, b), t, leaps) = collected(&l, -10, 10, 1000.0, false);
-        assert_eq!((a, b, t, leaps), (0.0, 20_000.0 / 256.0, 0.5, 0));
+        assert_eq!((a, b, t, leaps), (b, 20_000.0 / 4096.0, 0.5, 0));
         // As much again as the pool had: half of the same fees.
-        assert_eq!(collected(&l, -10, 10, 1000.0, true).0.1, 10_000.0 / 256.0);
+        assert_eq!(collected(&l, -10, 10, 1000.0, true).0.1, 10_000.0 / 4096.0);
         // Counters wrap around and never run backwards.
-        let w = [Look { g1: U256::MAX, ..look(0, 0, 0) }, Look { g1: U256::from(1u8) << 120, ..look(1, 0, 0) }];
+        let w = [Look { g1: U256::MAX, ..look(0, 0, 0) }, Look { g0: U256::from(1u8) << 120, g1: U256::from(1u8) << 120, ..look(1, 0, 0) }];
         assert!((collected(&w, -10, 10, 256.0, false).0.1 - 1.0).abs() < 1e-9);
         // A leap of 20% of the value in one step is no fee income.
-        let c = collected(&[look(0, 0, 0), look(1, 0, 103), look(2, 0, 104)], -10, 10, 256.0, false);
-        assert_eq!((c.0.1, c.2), (1.0, 1));
+        let c = collected(&[look(0, 0, 0), look(1, 0, 1030), look(2, 0, 1040)], -10, 10, 409.6, false);
+        assert!((c.0.1 - 1.0).abs() < 1e-9 && c.2 == 1);
         let back = [look(0, 0, 5), look(1, 0, 4)];
         assert_eq!(collected(&back, -10, 10, 1.0, false).0.1, 0.0);
     }
@@ -706,7 +808,8 @@ mod tests {
     #[test]
     fn a_quiet_price_keeps_the_money_and_adds_the_fees() {
         let t = ((1600.0f64 * 1e-12).ln() / 1.0001f64.ln()) as i32;
-        let at = |s: i64, g: u64| Look { g1: U256::from(g) << 100, liquidity: 1e18, ..look(s, t, 0) };
+        // Fees in both coins, worth the same: 1,600 dollars a coin is 1.6e-9 in smallest units.
+        let at = |s: i64, g: u64| Look { g0: (U256::from(g) << 100) * U256::from(625_000_000u64), g1: U256::from(g) << 100, liquidity: 1e18, ..look(s, t, 0) };
         let p = Past { meta: meta(), looks: vec![at(0, 0), at(86_400, 100)], asked: 2, map: None };
         let (lo, hi) = ticks(&p.meta, 1440.0, 1760.0);
         let v = count(&p, 8453, 1000.0, &[Range { name: "x".into(), lo, hi }, Range { name: "off".into(), lo: hi, hi: hi + 100 }]);

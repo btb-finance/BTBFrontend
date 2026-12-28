@@ -1165,6 +1165,21 @@ fn aero_now(s: &Seen) -> Option<f64> {
     crate::prices::usd_of(std::slice::from_ref(&key)).get(&key).copied().or_else(|| s.aero.iter().rev().find(|x| x.is_finite()).map(|x| f64::from(*x)))
 }
 
+/// A range over the last 7 days only: the average of up to four openings, six hours apart, in the first day of them. None
+/// when a whole week was not read or when fewer than three openings have a certain figure.
+fn week(s: &Seen, k: &Kept, width: f64) -> Option<Value> {
+    let w = window(s, k, 7.0)?;
+    if !(6.9..7.1).contains(&((s.c.times[w.1] - s.c.times[w.0]) as f64 / 86_400.0)) {
+        return None;
+    }
+    let all: Vec<Value> = (0..4).filter_map(|j| (w.0 + j * APART..w.1).take(APART).find(|i| k.valid(*i))).filter_map(|i| figure(s, k, (i, w.1), width, 1000.0)).filter(|v| v["aprPct"].is_number() && v["netPct"].is_number()).collect();
+    if all.len() < 3 {
+        return None;
+    }
+    let mean = |f: &str| num(round2(all.iter().filter_map(|v| v[f].as_f64()).sum::<f64>() / all.len() as f64));
+    Some(json!({ "aprPct": mean("aprPct"), "netPct": mean("netPct"), "inRangePct": mean("inRangePct"), "days": 7 }))
+}
+
 /// The standard ranges of a pool for $1,000, as short as a list needs them.
 fn short(s: &Seen, k: &Kept) -> Option<Value> {
     // The hours the exact figures were read for, so both speak of the same days.
@@ -1176,6 +1191,10 @@ fn short(s: &Seen, k: &Kept) -> Option<Value> {
             let mut v = typical(s, k, w, x, 1000.0)?;
             v.as_object_mut()?.remove("forAmount");
             v["dayAprPct"] = day_apr(s, k, x, 1000.0).map_or(Value::Null, |x| num(round2(x)));
+            // Only for the two ranges that stand for a pool in a list.
+            if (x == 1.0 || x == 5.0) && let Some(w) = week(s, k, x) {
+                v["last7d"] = w;
+            }
             Some(v)
         })
         .collect();

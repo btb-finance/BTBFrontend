@@ -70,6 +70,9 @@ fn real_aprs_reach_the_list() {
     assert!(s.pools.len() == 1 && s.pools[0].measured.is_none());
     assert!(real_aprs(&mut s.pools, &real(8453)) && !real_aprs(&mut s.pools, &real(8453)));
     assert_eq!(s.pools[0].measured.as_ref().unwrap()[0]["aprPct"], 5.0);
+    // Measured again without a figure: the old number goes.
+    let none = std::collections::HashMap::from([(8453, std::collections::HashMap::from([("0xab".to_string(), serde_json::json!([]))]))]);
+    assert!(real_aprs(&mut s.pools, &none) && crate::realapr::headline(s.pools[0].measured.as_ref().unwrap(), false).is_none());
 }
 
 fn build_snapshot(rows: &[serde_json::Value], updated_ms: f64) -> Snapshot {

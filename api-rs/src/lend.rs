@@ -1,4 +1,4 @@
-//! Borrowing: where a token can be borrowed against (borrow_options), how safe a loan is (loan_health), and Aave V3
+//! Borrowing: where a token can be borrowed against (borrow_options, src/borrow.rs), how safe a loan is (loan_health), and Aave V3
 //! borrow and repay ready to sign (build_borrow, build_repay).
 //!
 //! Markets: BTB's own reads of the pooled lending markets (src/ownrates.rs: Aave, Compound, Spark, HyperLend, Fluid,
@@ -29,134 +29,11 @@ async fn cached(c: &Cached, f: impl std::future::Future<Output = Option<Vec<Valu
     v
 }
 
-async fn morpho_markets(http: &reqwest::Client) -> Arc<Vec<Value>> {
+pub(crate) async fn morpho_markets(http: &reqwest::Client) -> Arc<Vec<Value>> {
     cached(&MORPHO, crate::morpho_blue::markets(http)).await
 }
 
-/// Whether a market's symbol is the token asked for: exact, ETH and BTC families, and a stock's tokenized versions
-/// ("NVDA" finds NVDAx, NVDAon, NVDAb, NVDAc).
-fn token_match(sym: &str, addr: Option<&str>, q: &str) -> bool {
-    let s = sym.to_lowercase();
-    let q = q.trim().to_lowercase();
-    if q.starts_with("0x") {
-        return addr.is_some_and(|a| a.eq_ignore_ascii_case(&q));
-    }
-    if s == q {
-        return true;
-    }
-    match q.as_str() {
-        "eth" => s == "weth",
-        // Some vaults hold the coin itself (Fluid): the same loan as its wrapped form.
-        "weth" => s == "eth",
-        "hype" => s == "whype",
-        "btc" => matches!(s.as_str(), "wbtc" | "cbbtc" | "tbtc" | "lbtc" | "btcb" | "btc.b"),
-        "usd" | "stable" | "stablecoin" => crate::pools::is_usd_stable(sym),
-        _ => q.len() >= 2 && ["x", "on", "b", "c", ".m"].iter().any(|suf| s == format!("{q}{suf}")),
-    }
-}
-
-pub async fn borrow_options(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let coll = opt_str(a, "collateral")?.filter(|s| !s.trim().is_empty()).ok_or_else(|| bad("collateral is required (the token to borrow against, e.g. \"WETH\", \"cbBTC\", \"NVDA\")"))?;
-    let want = opt_str(a, "borrow")?.unwrap_or_else(|| "stable".into());
-    let chain = match opt_str(a, "chain")? {
-        Some(c) => Some(token_chain_id(&c).or_else(|| (c.to_lowercase() == "solana").then_some(-1)).ok_or_else(|| ToolError(format!("Unknown chain \"{c}\".")))?),
-        None => None,
-    };
-    let min_liq = opt_num(a, "minAvailableUsd")?.unwrap_or(1_000.0);
-    let n = opt_num(a, "limit")?.unwrap_or(15.0).clamp(1.0, 50.0) as usize;
-    let (pooled, morpho) = futures::join!(crate::ownrates::markets(ctx.http), morpho_markets(ctx.http));
-    let mut out: Vec<(f64, Value)> = Vec::new();
-    let mut thin = 0usize;
-    // Pooled lending markets: a collateral and a loan token inside the same market.
-    for m in pooled.iter() {
-        let cid = m["chainId"].as_i64().unwrap_or(0);
-        if chain.is_some_and(|c| c != cid) {
-            continue;
-        }
-        let project = m["project"].as_str().unwrap_or("");
-        let assets = || m["assets"].as_array().into_iter().flatten();
-        let fits = |a: &Value, q: &str| token_match(a["symbol"].as_str().unwrap_or(""), a["address"].as_str(), q);
-        for c in assets().filter(|a| a["ltv"].as_f64().unwrap_or(0.0) > 0.0 && fits(a, &coll)) {
-            for b in assets().filter(|a| a["borrowable"].as_bool() == Some(true) && fits(a, &want) && a["address"] != c["address"]) {
-                let avail = b["availableUsd"].as_f64().unwrap_or(0.0);
-                // A minted dollar (Felix feUSD) is made when it is borrowed: there is no pool to run empty.
-                let minted = b["minted"] == json!(true);
-                if !minted && avail < min_liq {
-                    thin += 1;
-                    continue;
-                }
-                let base = b["borrowApy"].as_f64().unwrap_or(0.0);
-                let reward = b["borrowReward"].as_f64().unwrap_or(0.0);
-                out.push((base - reward, json!({
-                    "protocol": crate::rates::project_label(project), "chain": m["chain"], "market": m["market"],
-                    "collateral": c["symbol"], "borrow": b["symbol"],
-                    "maxLtvPct": crate::pools::num((c["ltv"].as_f64().unwrap_or(0.0) * 1000.0).round() / 10.0),
-                    "borrowApyPct": crate::pools::num((base * 100.0).round() / 100.0),
-                    "borrowRewardApyPct": (reward > 0.0).then(|| crate::pools::num((reward * 100.0).round() / 100.0)),
-                    "availableToBorrowUsd": if minted { Value::Null } else { crate::pools::num(avail.round()) },
-                    "rateNote": minted.then_some("You choose your own rate; this is what borrowers pay on average. The dollar is minted for you, so no pool can run out. The lowest rates are redeemed first."),
-                    "debtCeilingUsd": Value::Null, "collateralSuppliedUsd": c["suppliedUsd"].as_f64().map(|x| crate::pools::num(x.round())),
-                    "howTo": if project == "aave-v3" && m["market"].is_null() { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
-                })));
-            }
-        }
-    }
-    // Morpho Blue: isolated markets, one collateral and one loan token each.
-    for m in morpho.iter() {
-        let c = &m["collateralAsset"];
-        if c.is_null() || !token_match(c["symbol"].as_str().unwrap_or(""), c["address"].as_str(), &coll) {
-            continue;
-        }
-        if !token_match(m["loanAsset"]["symbol"].as_str().unwrap_or(""), m["loanAsset"]["address"].as_str(), &want) {
-            continue;
-        }
-        let cid = m["chain"]["id"].as_i64();
-        if chain.is_some_and(|ch| cid != Some(ch)) {
-            continue;
-        }
-        let apy = m["state"]["netBorrowApy"].as_f64().or(m["state"]["borrowApy"].as_f64()).unwrap_or(0.0) * 100.0;
-        let liq = m["state"]["liquidityAssetsUsd"].as_f64().unwrap_or(0.0);
-        if !(0.0..300.0).contains(&apy) {
-            continue; // broken or abandoned market
-        }
-        if liq < min_liq {
-            thin += 1;
-            continue;
-        }
-        let lltv = m["lltv"].as_str().and_then(|x| x.parse::<f64>().ok()).unwrap_or(0.0) / 1e16;
-        out.push((apy, json!({
-            "protocol": "Morpho", "chain": cid.map(crate::tokens::chain_name), "market": m["marketId"],
-            "collateral": c["symbol"], "collateralName": c["name"], "collateralAddress": c["address"], "borrow": m["loanAsset"]["symbol"],
-            "maxLtvPct": crate::pools::num((lltv * 10.0).round() / 10.0), "ltvNote": "Morpho's LLTV is the liquidation line itself: borrow well under it.",
-            "borrowApyPct": crate::pools::num((apy * 100.0).round() / 100.0),
-            "availableToBorrowUsd": crate::pools::num(liq.round()),
-            "collateralSuppliedUsd": m["state"]["collateralAssetsUsd"],
-            "listed": m["listed"],
-            "howTo": "get_protocol(\"morpho\") for Morpho Blue's supplyCollateral and borrow calls with this market id, then build_tx",
-        })));
-    }
-    out.sort_by(|x, y| x.0.total_cmp(&y.0));
-    // One row per distinct offer (Fluid lists each vault on its own with the same terms).
-    let mut seen = std::collections::HashSet::new();
-    out.retain(|(_, v)| seen.insert(format!("{}|{}|{}|{}|{}|{}|{}", v["protocol"], v["chain"], v["collateral"], v["borrow"], v["maxLtvPct"], v["borrowApyPct"], v["availableToBorrowUsd"])));
-    let total = out.len();
-    let markets: Vec<Value> = out.into_iter().take(n).map(|(_, v)| v).collect();
-    let mut r = json!({
-        "collateral": coll, "borrow": want, "matches": total, "markets": markets,
-        "notes": [
-            "Cheapest borrow rate first. maxLtvPct is the most that can be borrowed against the collateral's value; liquidation comes a little above it. Borrow well under it: loan_health shows the liquidation price.",
-            "Rates are variable and rise when a market is busy. availableToBorrowUsd is what is not lent out right now.",
-            "Not financial advice.",
-        ],
-    });
-    if thin > 0 {
-        r["thinMarketsLeftOut"] = json!(format!("{thin} market(s) with less than ${} available to borrow were left out (set minAvailableUsd to 0 to see them).", crate::pools::num_text(min_liq)));
-    }
-    if total == 0 {
-        r["answer"] = json!(format!("No lending market with at least ${} to borrow takes {coll} as collateral for {want} right now{}. Options: lower minAvailableUsd to see tiny markets, use another version of the token (rwa_tokens lists them), or swap into a token with deep borrowing markets.", crate::pools::num_text(min_liq), chain.map(|c| if c == -1 { " on Solana".to_string() } else { format!(" on {}", crate::tokens::chain_name(c)) }).unwrap_or_default()));
-    }
-    Ok(r)
-}
+pub use crate::borrow::borrow_options;
 
 // ---- loan_health ----
 
@@ -285,7 +162,7 @@ pub async fn loan_health(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
     Ok(r)
 }
 
-fn summary(mut base: Value, coll: f64, debt: f64, lt: f64, ltv: f64, hf: f64, avail: Option<f64>) -> Value {
+pub(crate) fn summary(mut base: Value, coll: f64, debt: f64, lt: f64, ltv: f64, hf: f64, avail: Option<f64>) -> Value {
     let r2 = |x: f64| crate::pools::num((x * 100.0).round() / 100.0);
     let drop = if hf.is_finite() && hf > 0.0 { (1.0 - 1.0 / hf) * 100.0 } else { 100.0 };
     let max_borrow = coll * ltv / 100.0;
@@ -309,7 +186,16 @@ fn summary(mut base: Value, coll: f64, debt: f64, lt: f64, ltv: f64, hf: f64, av
 
 // ---- Aave V3 borrow and repay ----
 
+/// Whether build_borrow works on a chain: Aave's main pool is in the registry and there is a node to read it.
+pub(crate) fn aave_here(chain: i64) -> bool {
+    crate::lite::token_chain_id(&chain.to_string()).is_some() && crate::rpcpool::has_chain(chain) && registry_pool(chain).is_ok()
+}
+
 async fn aave_pool(chain: i64) -> Result<String, ToolError> {
+    registry_pool(chain)
+}
+
+fn registry_pool(chain: i64) -> Result<String, ToolError> {
     let mut a = Map::new();
     a.insert("protocol".into(), json!("aave-v3"));
     a.insert("chain".into(), json!(crate::tokens::chain_name(chain)));
@@ -526,15 +412,7 @@ pub async fn build_repay(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
 pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     let w = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     vec![
-        json!({ "name": "borrow_options", "title": "Where to borrow against a token",
-            "description": "Every lending market that takes a token as collateral and lends another (stablecoins by default): Aave, Compound, Spark, Euler, Fluid, Moonwell, Venus, Silo, Kamino, HyperLend, HypurrFi, Felix and every Morpho Blue market, with max LTV, variable borrow APY, what is left to borrow, cheapest first. Answers \"where can I borrow USDC against my ETH\", \"can I borrow against NVDA stock tokens\". \"NVDA\" also finds NVDAx, NVDAon, NVDAb and NVDAc.",
-            "inputSchema": { "type": "object", "properties": {
-                "collateral": { "type": "string", "description": "Token to borrow against: symbol (\"WETH\", \"cbBTC\", \"wstETH\", \"NVDA\") or address. \"ETH\" and \"BTC\" cover their wrapped versions." },
-                "borrow": { "type": "string", "description": "Token to borrow. Default \"stable\" (any US dollar stablecoin); or a symbol like \"USDC\", \"WETH\"." },
-                "chain": { "type": "string", "description": "Only this chain (name or id, or \"solana\")." },
-                "minAvailableUsd": { "type": "number", "description": "Leave out markets with less than this to borrow. Default 1000." },
-                "limit": { "type": "integer", "minimum": 1, "maximum": 50 }
-            }, "required": ["collateral"] }, "annotations": read }),
+        crate::borrow::definition(read),
         json!({ "name": "loan_health", "title": "Loan health and liquidation risk",
             "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains; for any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
             "inputSchema": { "type": "object", "properties": {
@@ -567,13 +445,6 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_coin_and_its_wrapped_form_are_one_loan() {
-        assert!(super::token_match("ETH", None, "WETH") && super::token_match("WETH", None, "eth"));
-        assert!(super::token_match("WHYPE", None, "HYPE") && !super::token_match("kHYPE", None, "HYPE"));
-        assert!(!super::token_match("wstETH", None, "WETH"));
-    }
-
     /// loan_health against the one plain call it used to be, for wallets that borrowed lately.
     /// cargo test loan_health_live -- --ignored --nocapture
     #[tokio::test(flavor = "multi_thread")]

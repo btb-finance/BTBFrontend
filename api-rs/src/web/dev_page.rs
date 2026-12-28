@@ -240,7 +240,7 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
                     "type": "object",
                     "required": ["kind"],
                     "properties": {
-                        "kind": { "type": "string", "enum": ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range", "lp_back_in_range", "lp_range_change"] },
+                        "kind": { "type": "string", "enum": ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range", "lp_back_in_range", "lp_range_change", "apr_spike"] },
                         "tokenId": { "type": "string" },
                         "positionManager": { "type": "string" },
                         "warnWithinPct": { "type": "number" },
@@ -249,6 +249,11 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
                         "token": { "type": "string" },
                         "pool": { "type": "string" },
                         "threshold": { "type": "number" },
+                        "minTvlUsd": { "type": "number" },
+                        "maxRisk": { "type": "string", "enum": ["A", "B", "C", "D", "E"] },
+                        "maxMessagesPerDay": { "type": "number" },
+                        "repeat": { "type": "string", "enum": ["hourly", "on_change"] },
+                        "telegramKey": { "type": "string" },
                         "webhookUrl": { "type": "string" }
                     }
                 }}}
@@ -263,6 +268,22 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
             "tags": ["Alerts"],
             "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
             "responses": { "200": { "description": "Deletion result" } }
+        }
+    }));
+    paths.insert("/api/v1/alerts/telegram".into(), json!({
+        "post": {
+            "operationId": "connect_telegram",
+            "summary": "A one time link that sends alerts to a Telegram chat, or whether Start was pressed",
+            "tags": ["Alerts"],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "properties": { "telegramKey": { "type": "string" }, "id": { "type": "string" }, "manageKey": { "type": "string" } } } } } },
+            "responses": { "200": { "description": "Link and state" } }
+        },
+        "delete": {
+            "operationId": "disconnect_telegram",
+            "summary": "Stop alerts in Telegram and delete the chat",
+            "tags": ["Alerts"],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["telegramKey"], "properties": { "telegramKey": { "type": "string" } } } } } },
+            "responses": { "200": { "description": "Result" } }
         }
     }));
     paths.insert("/api/v1/tools".into(), json!({

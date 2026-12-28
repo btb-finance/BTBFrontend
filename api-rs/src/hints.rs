@@ -1,6 +1,6 @@
 //! What a caller gets next to an error: what is wrong with the call, a call that works, and where to ask for help.
 //! REST puts them beside `error.message` as `hint`, `example` and `help`; MCP adds them to the error text. The message
-//! and the code of an error never change here.
+//! and the code of an error never change here. A good answer to a call with a word nobody knows gets `argumentNotes`.
 
 use crate::registry_tools::{self, ActionSpec};
 use serde_json::{json, Map, Value};
@@ -25,7 +25,16 @@ const ALSO: &[(&str, &[&str])] = &[
     ("pool", &["address", "poolid", "pooladdress", "id"]),
     ("amountUsd", &["amount", "usd", "value"]),
     ("amount", &["amountin", "value", "qty"]),
+    ("borrow", &["debt", "loan", "want", "borrowtoken", "debttoken", "loantoken", "loanasset", "debtasset"]),
+    ("debt", &["borrow", "loan", "borrowtoken", "debttoken", "loantoken"]),
+    ("collateral", &["supply", "give", "deposit", "against", "coll", "collateraltoken", "token", "asset"]),
+    ("collateralAmount", &["amount", "supplyamount", "depositamount"]),
+    ("borrowAmount", &["debtamount", "loanamount"]),
+    ("minAvailableUsd", &["minliquidity", "minliquidityusd", "minavailable", "available", "liquidity"]),
 ];
+
+/// Arguments some tools read without listing them, and what pages add to an address: never called unknown.
+const QUIET: &[&str] = &["safe", "sendTo", "pot", "secret", "pt", "function", "limits", "keepHealth", "manageKey", "api_key", "key", "schema", "action", "args", "format", "v", "t", "ts", "ref"];
 
 fn plain(s: &str) -> String {
     s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
@@ -118,6 +127,31 @@ pub fn rest(tool: &str, args: &Map<String, Value>, msg: &str) -> Option<Fix> {
     Some(Fix { hint: hint(spec, args, msg)?, example: Some(rest_example(spec)) })
 }
 
+/// Words in the call that the action does not take, each with the one probably meant.
+fn ignored(spec: &ActionSpec, args: &Map<String, Value>) -> Vec<String> {
+    // The names agents use for the same thing (chainId, address) are understood, so they are not unknown.
+    let args = crate::tools::normalize(spec.legacy, args);
+    let schema = registry_tools::legacy_schema(spec.legacy);
+    let Some(props) = schema["properties"].as_object() else { return vec![] };
+    let free: Vec<&str> = props.keys().map(|k| k.as_str()).filter(|p| !args.contains_key(*p)).collect();
+    args.iter().filter(|(k, v)| !v.is_null() && !props.contains_key(*k) && !QUIET.contains(&k.as_str()) && !k.starts_with('_') && !k.starts_with("utm_")).take(5).map(|(k, _)| {
+        let also = meant(k, &free).map(|p| format!(" Did you mean \"{p}\"?")).unwrap_or_default();
+        format!("\"{}\" is not an argument of {}, so it was ignored.{also}", quoted(k), spec.legacy)
+    }).collect()
+}
+
+/// Says so in a good answer when a word of the call was not understood (`argumentNotes`). Never an error, and an answer
+/// to a call without such a word stays exactly as it is. `name` is a tool, or a group with its action in `raw`.
+pub fn note(name: &str, raw: &Map<String, Value>, answer: &mut Value) {
+    let group = registry_tools::is_group(name);
+    let spec = if group { raw.get("action").and_then(|v| v.as_str()).and_then(|a| registry_tools::find_action(name, a.trim())) } else { registry_tools::find_by_legacy(name) };
+    let (Some(spec), Some(o)) = (spec, answer.as_object_mut()) else { return };
+    let l = if group { ignored(spec, &registry_tools::flatten_group_args(raw)) } else { ignored(spec, raw) };
+    if !l.is_empty() && !o.contains_key("argumentNotes") {
+        o.insert("argumentNotes".into(), json!(l));
+    }
+}
+
 /// A name without the marks and plural endings people get wrong: "wallets/token-prices" is "wallet_token_price".
 fn stem(s: &str) -> String {
     s.to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()).map(|p| if p.len() > 3 { p.trim_end_matches('s') } else { p }).collect::<Vec<_>>().join("_")
@@ -207,6 +241,38 @@ mod tests {
         assert_eq!(f.example.unwrap()["url"], "https://btb.finance/api/v1/token/onchain_price?chain=base&token=USDC");
         let f = rest("wallet_activity", &args(json!({ "address": "0x1" })), "Input validation error: wallet is required").unwrap();
         assert!(f.hint.contains("did you mean \"wallet\"?"), "{}", f.hint);
+    }
+
+    #[test]
+    fn an_unknown_word_is_said_in_the_answer() {
+        let noted = |name: &str, raw: Value| { let mut v = json!({ "matches": 1 }); note(name, &args(raw), &mut v); v };
+        let v = noted("borrow_options", json!({ "collateral": "BTC", "debt": "USDC" }));
+        assert_eq!(v["argumentNotes"], json!(["\"debt\" is not an argument of borrow_options, so it was ignored. Did you mean \"borrow\"?"]));
+        assert_eq!(v["matches"], 1);
+        // The same through a group, with the arguments inside or beside.
+        for raw in [json!({ "action": "borrow_options", "args": { "collateral": "BTC", "debt": "USDC" } }), json!({ "action": "borrow_options", "collateral": "BTC", "debt": "USDC" })] {
+            assert!(noted("lend", raw)["argumentNotes"][0].as_str().unwrap().contains("\"borrow\""));
+        }
+        assert!(noted("price", json!({ "symbol": "BTC", "zzzqq": 1 }))["argumentNotes"][0].as_str().unwrap().ends_with("ignored."));
+        // Only what is still free is offered.
+        assert!(!noted("borrow_options", json!({ "collateral": "BTC", "borrow": "USDC", "debt": "USDC" })).to_string().contains("\"borrow\\\""));
+    }
+
+    #[test]
+    fn a_right_call_is_answered_as_ever() {
+        let quiet = |name: &str, raw: Value| { let mut v = json!({ "matches": 1 }); note(name, &args(raw), &mut v); assert_eq!(v, json!({ "matches": 1 }), "{name}"); };
+        quiet("borrow_options", json!({ "collateral": "BTC", "borrow": "USDC", "chainId": 8453 }));
+        quiet("wallet_activity", json!({ "address": "0x1", "network": "base" }));
+        quiet("price", json!({ "symbol": "BTC", "utm_source": "x", "_": 1, "api_key": "k" }));
+        quiet("find_tool", json!({ "query": "x", "y": 1 }));
+        quiet("lend", json!({ "action": "nothing", "x": 1 }));
+        for s in registry_tools::ACTIONS {
+            quiet(s.legacy, Value::Object(example_args(s)));
+        }
+        // An answer that is a list has no room for a note and is left alone.
+        let mut l = json!([1]);
+        note("price", &args(json!({ "zzz": 1 })), &mut l);
+        assert_eq!(l, json!([1]));
     }
 
     #[test]

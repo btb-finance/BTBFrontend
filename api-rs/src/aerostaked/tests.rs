@@ -423,3 +423,28 @@ fn eight_openings_are_averaged_and_a_day_is_calmer_than_a_moment() {
     let (day, now) = (day_apr(&s, k, 5.0, 1000.0).unwrap(), now_apr(&s, k, &lately(&s, k).unwrap(), 5.0, 1000.0, 0.5).unwrap());
     assert!(day > 0.0 && now > 2.0 * day, "{day} {now}");
 }
+
+/// The last week beside the month: the same steady gauge gives the same rate, a rise in the last week shows only there.
+#[test]
+fn the_last_week_is_counted_alone() {
+    let run = |n: usize, rise: usize| {
+        let mut k = pool(false);
+        let (staked, per_hour) = (1e24, 100.0);
+        for i in 0..n {
+            let paid = if i + rise > n { 3.0 * per_hour } else { per_hour };
+            let g = if i == 0 { 0.0 } else { paid * 1e18 / staked };
+            // The price goes up and down by 4%, so the standard ranges are 5, 10 and 30%.
+            let root = 1.0 + 0.02 * (i % 48) as f64 / 48.0;
+            [root, staked, g, staked, 0.0, 0.0, paid].iter().zip(k.v.iter_mut()).for_each(|(x, v)| v.push(*x as f32));
+        }
+        hours(k, n)
+    };
+    let apr = |s: &Seen| week(s, &s.c.pools["0x01"], 5.0).map(|v| v["aprPct"].as_f64().unwrap());
+    let (steady, risen) = (run(721, 0), run(721, 168));
+    assert!((apr(&risen).unwrap() / apr(&steady).unwrap() - 3.0).abs() < 0.05);
+    let v = short(&steady, &steady.c.pools["0x01"]).unwrap();
+    let r = v["ranges"].as_array().unwrap();
+    assert!(r.iter().any(|x| x["last7d"]["days"] == 7) && r.iter().all(|x| x["last7d"].is_null() || x["range"] == "±5%"), "{v}");
+    // Five days read are not a week.
+    assert!(apr(&run(121, 0)).is_none());
+}

@@ -71,6 +71,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "pool", action: "details", legacy: "pool_details", summary: "Full details, APR breakdown and risk grade for one pool", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
     ActionSpec { group: "pool", action: "price", legacy: "pool_price", summary: "Live on-chain spot price of a specific pool", read_only: true, market_data: true, example: r#"{"chain":"base","pool":"0x6c561b446416e1a00e8e93e221854d6ea4171372"}"# },
     ActionSpec { group: "pool", action: "compare", legacy: "compare_pools", summary: "Side-by-side comparison of multiple pools", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372","base:0x4a7af46bc8abc00048c6c7920a1488daf568366c"]}"# },
+    ActionSpec { group: "pool", action: "by_key", legacy: "pools_by_key", summary: "The figures of many pools you name in one call, and what changed since", read_only: true, market_data: true, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372"]}"# },
     ActionSpec { group: "pool", action: "best_for", legacy: "best_pools_for", summary: "Highest APR pools that can take an amount", read_only: true, market_data: true, example: r#"{"amountUsd":1000,"chain":"base"}"# },
     ActionSpec { group: "pool", action: "where", legacy: "where_to_lp", summary: "Two tokens in, every pool that pairs them on every chain out, with an honest pick", read_only: true, market_data: true, example: r#"{"tokens":"ETH,USDC","amountUsd":1000}"# },
     ActionSpec { group: "pool", action: "range_sim", legacy: "lp_range_sim", summary: "Simulate concentrated LP range widths, IL and fee APR", read_only: true, market_data: true, example: r#"{"pool":"base:0x6c561b446416e1a00e8e93e221854d6ea4171372","amountUsd":1000}"# },
@@ -113,6 +114,8 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "perps", action: "history", legacy: "perp_history", summary: "Perpetual trade and funding history for a wallet", read_only: true, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "perps", action: "funding_rates", legacy: "funding_rates", summary: "Normalized 8h and simple APR funding rates across venues (list or matrix)", read_only: true, market_data: true, example: r#"{"view":"list","limit":20}"# },
     ActionSpec { group: "perps", action: "funding_arb", legacy: "funding_arb", summary: "Ranked perp-vs-perp and spot-vs-perp funding arbitrage opportunities", read_only: true, market_data: true, example: r#"{"mode":"perp_vs_perp","minAprPct":10,"minOpenInterestUsd":1000000,"maxPriceGapPct":1}"# },
+    ActionSpec { group: "perps", action: "funding_calc", legacy: "funding_calc", summary: "One funding pair in dollars: sizes, fees, result at rates really paid and now, liquidation prices", read_only: true, market_data: true, example: r#"{"symbol":"BTC","longVenue":"Gate","shortVenue":"Hyperliquid","amountUsd":2000,"leverage":2,"days":30}"# },
+    ActionSpec { group: "perps", action: "funding_past", legacy: "funding_past", summary: "What a funding pair really paid over up to 30 days, as chart bars", read_only: true, market_data: true, example: r#"{"symbol":"BTC","longVenue":"Gate","shortVenue":"Hyperliquid","days":30}"# },
     ActionSpec { group: "perps", action: "funding_basis", legacy: "funding_basis_scan", summary: "Funding and basis arbitrage scanner with gas, impact and risk fields", read_only: true, market_data: true, example: r#"{"tradeSizeUsd":10000}"# },
 
     // ---- stocks ----
@@ -192,11 +195,16 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "btb", action: "pairs", legacy: "btb_pairs", summary: "BTB token liquidity pairs across chains", read_only: true, market_data: true, example: r#"{}"# },
 
     // ---- manage (writes state, readOnlyHint: false) ----
-    ActionSpec { group: "manage", action: "create_alert", legacy: "create_alert", summary: "Create a webhook alert for price, APR or wallet conditions", read_only: false, market_data: false, example: r#"{"kind":"price_above","chain":"base","token":"0x...","threshold":2,"webhookUrl":"https://..."}"# },
+    ActionSpec { group: "manage", action: "create_alert", legacy: "create_alert", summary: "Create an alert for a price, a pool APR, APR spikes across pools or an LP range, told in Telegram or by webhook", read_only: false, market_data: false, example: r#"{"kind":"price_above","chain":"base","token":"0x...","threshold":2,"webhookUrl":"https://..."}"# },
     ActionSpec { group: "manage", action: "list_alerts", legacy: "list_alerts", summary: "List active alerts for a wallet", read_only: false, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "manage", action: "delete_alert", legacy: "delete_alert", summary: "Delete an existing alert by ID", read_only: false, market_data: false, example: r#"{"id":"...","manageKey":"..."}"# },
+    ActionSpec { group: "manage", action: "connect_telegram", legacy: "connect_telegram", summary: "Get alerts in Telegram: a one time link to BTB's bot, and whether Start was pressed", read_only: false, market_data: false, example: r#"{}"# },
+    ActionSpec { group: "manage", action: "disconnect_telegram", legacy: "disconnect_telegram", summary: "Stop alerts in Telegram and delete the chat from BTB's records", read_only: false, market_data: false, example: r#"{"telegramKey":"tk_..."}"# },
     ActionSpec { group: "manage", action: "auto_manage_setup", legacy: "auto_manage_setup", summary: "Configure automated LP range management for a wallet", read_only: false, market_data: false, example: r#"{"chain":"base"}"# },
     ActionSpec { group: "manage", action: "auto_manage_status", legacy: "auto_manage_status", summary: "Check automated LP management status for a wallet", read_only: false, market_data: false, example: r#"{"address":"0x..."}"# },
+    ActionSpec { group: "manage", action: "follow_pools", legacy: "follow_pools", summary: "Follow pools with your account (needs your key)", read_only: false, market_data: false, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372"]}"# },
+    ActionSpec { group: "manage", action: "unfollow_pools", legacy: "unfollow_pools", summary: "Stop following pools (needs your key)", read_only: false, market_data: false, example: r#"{"pools":["base:0x6c561b446416e1a00e8e93e221854d6ea4171372"]}"# },
+    ActionSpec { group: "manage", action: "followed_pools", legacy: "followed_pools", summary: "Pools your account follows, their figures now and what changed (needs your key)", read_only: false, market_data: false, example: r#"{}"# },
 ];
 
 static LEGACY_DEF_MAP: LazyLock<HashMap<String, Value>> = LazyLock::new(|| {

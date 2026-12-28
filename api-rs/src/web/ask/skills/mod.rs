@@ -23,7 +23,7 @@ const FILES: &[(&str, &str)] = &[
     ("token", include_str!("token.md")), ("wallet", include_str!("wallet.md")), ("swap", include_str!("swap.md")),
     ("deposit", include_str!("deposit.md")), ("lp_build", include_str!("lp_build.md")), ("stocks", include_str!("stocks.md")),
     ("market", include_str!("market.md")), ("contract", include_str!("contract.md")), ("aero", include_str!("aero.md")),
-    ("btb", include_str!("btb.md")), ("launch", include_str!("launch.md")), ("alerts", include_str!("alerts.md")),
+    ("btb", include_str!("btb.md")), ("launch", include_str!("launch.md")), ("alerts", include_str!("alerts.md")), ("followed", include_str!("followed.md")),
     ("psx", include_str!("psx.md")), ("page", include_str!("page.md")),
 ];
 

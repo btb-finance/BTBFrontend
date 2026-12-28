@@ -12,6 +12,7 @@ mod aero;
 mod aerostaked;
 mod pairwhere;
 mod alerts;
+mod telegram;
 mod lastrun;
 mod mcpmodern;
 mod feedgen;
@@ -23,6 +24,7 @@ mod autostart;
 mod btbbal;
 mod hints;
 mod inbox;
+mod borrow;
 mod builders;
 mod logos;
 mod pnl;
@@ -86,6 +88,7 @@ mod pendle_build;
 mod pt_loop;
 mod persist;
 mod pools;
+mod categories;
 mod preview;
 mod rangesim;
 mod rangeyield;
@@ -98,6 +101,7 @@ mod snapshot;
 mod split;
 mod store;
 mod rwa;
+mod follow;
 mod funding;
 mod scan;
 mod scanners;
@@ -375,6 +379,7 @@ async fn run() {
     walletcache::keep_warm(app.clone());
     memreport::step("wallets");
     accounts::init(&app.index.db).await;
+    follow::init(&app.index.db).await;
     stats::init(&app.index.db).await;
     signlink::init(&app.index.db).await;
     memreport::step("accounts, stats, links");
@@ -499,6 +504,8 @@ async fn run() {
         .route("/api/v1/logos/token", get(logos::api_token_logos))
         .route("/logo/token/{chain}/{address}", get(logos::token_logo_redirect))
         .route("/logo/chain/{chain}", get(logos::chain_logo_redirect))
+        .route("/logo/{kind}/{name}", get(logos::funding_logo))
+        .route("/logo/protocol/{slug}", get(logos::protocol_logo_redirect))
         .route("/api/v1/stats", get(|| async { json_response(StatusCode::OK, &stats::report()) }))
         .route("/api/v1/prices/stream", get(|Query(q): Query<HashMap<String, String>>| async move { prices::stream(q) }))
         .route("/api/v1/auth/message", get(accounts::http_message))
@@ -512,6 +519,7 @@ async fn run() {
         .route("/api/v1/account/key", axum::routing::post(accounts::http_new_key))
         .route("/api/v1/account/heard", axum::routing::post(accounts::http_heard))
         .route("/api/v1/account/key/{id}", axum::routing::delete(accounts::http_revoke_key))
+        .route("/api/v1/followed-pools", get(follow::http).post(follow::http).delete(follow::http))
         .route("/api/v1/account/topup", axum::routing::post(accounts::http_topup))
         .route("/api/v1/pricing", get(|State(app): State<App>| async move { json_response(StatusCode::OK, &x402::pricing_json(&app.http).await) }))
         // The old btb-mcp image answered at /mcp too; existing client URLs keep working.
@@ -743,6 +751,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
             m.insert(k.into(), v);
         }
         m.insert("tokenLogos".into(), logos::mem_stats());
+        m.insert("fundingPast".into(), funding::mem_stats());
         m.insert("vaults".into(), vaults::mem_stats());
         if let Some((_, rows)) = poolsync::rows() {
             m.insert("poolRows".into(), line(rows.len(), rows.iter().map(memreport::value_bytes).sum()));
@@ -908,7 +917,8 @@ async fn run_rest(app: &App, tool: &str, args: Map<String, Value>, meta: &ReqMet
     let result = run_tool(app, tool, &args).await;
     record(result.is_ok());
     match result {
-        Ok(v) => {
+        Ok(mut v) => {
+            hints::note(tool, &args, &mut v);
             if let Some((id, key)) = ready_key {
                 let b = Arc::new(ready_body(&v));
                 if let Ok(mut g) = READY.write() {
@@ -1066,7 +1076,7 @@ async fn rest_keyed(app: App, key: &str, tool: &str, rename: &'static [(&'static
         return r;
     }
     let meta = req_meta(headers, "key", Some(acct.wallet.clone()));
-    let mut r = rest_inner(app.clone(), tool, rename, path, q, body, &meta).await;
+    let mut r = follow::as_owner(&acct.wallet, rest_inner(app.clone(), tool, rename, path, q, body, &meta)).await;
     if r.status().is_success() {
         let charged = accounts::charge(&app.index.db, &acct.wallet, tool, if paid { cost } else { 0 }).await;
         if charged && paid && cost > 0 {
@@ -1258,6 +1268,7 @@ fn rest_routes(r: Router<App>) -> Router<App> {
         .route("/api/v1/bridge/chains", get(api_bridge_chains))
         .route("/api/v1/alerts", get(api_alerts_list).post(api_alerts_create))
         .route("/api/v1/alerts/{id}", axum::routing::delete(api_alerts_delete))
+        .route("/api/v1/alerts/telegram", post(api_alerts_telegram).delete(api_alerts_telegram_off))
         .route("/api/v1/tools", get(api_tools_list))
         .route("/api/v1/tools/{name}", get(api_tool_get).post(api_tool_post))
         .route("/api/x402/{name}", get(x402_tool_get).post(x402_tool_post))
@@ -1780,7 +1791,10 @@ async fn handle_rpc(app: &App, msg: Value) -> Option<Value> {
             if tools::has(&name) {
                 let args = msg["params"]["arguments"].as_object().cloned().unwrap_or_default();
                 match run_tool(app, &name, &args).await {
-                    Ok(v) => rpc_result(&id, text_content(&v, false)),
+                    Ok(mut v) => {
+                        hints::note(&name, &args, &mut v);
+                        rpc_result(&id, text_content(&v, false))
+                    }
                     Err(tools::ToolError(m)) => rpc_result(&id, text_content(&json!(hints::mcp(&name, &args, &m)), true)),
                 }
             } else {
@@ -1859,7 +1873,8 @@ async fn paid_rpc(app: &App, m: Value, client: &str, caller: &Caller, meta: &Req
             (None, false)
         }
     };
-    let r = counted_rpc(app, m, client, meta).await;
+    let run = counted_rpc(app, m, client, meta);
+    let r = match &wallet { Some(w) => follow::as_owner(w, run).await, None => run.await };
     if let Some(w) = wallet && stats::ok_of(&r) && accounts::charge(&app.index.db, &w, &tool, if paid { cost } else { 0 }).await && paid && cost > 0 {
         stats::record_paid(&tool, cost as f64 / 1e6, "key");
     }
@@ -2315,7 +2330,7 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
 
 async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {
     let mut a = Map::new();
-    for k in ["wallet", "id"] {
+    for k in ["wallet", "id", "ids"] {
         if let Some(v) = q.get(k) {
             a.insert(k.into(), json!(v));
         }
@@ -2331,6 +2346,23 @@ async fn api_alerts_create(State(app): State<App>, axum::Json(body): axum::Json<
     match run_tool_now(&app, "create_alert", &a).await {
         Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("access-control-allow-origin", "*")], v.to_string()).into_response(),
         Err(e) => rest_error_with(StatusCode::BAD_REQUEST, "invalid_request", &e.0, hints::rest("create_alert", &a, &e.0)),
+    }
+}
+
+/// POST /api/v1/alerts/telegram: connect_telegram. The keys come in the body, so they are in no address.
+async fn api_alerts_telegram(axum::Json(body): axum::Json<Value>) -> Response {
+    alert_answer("connect_telegram", telegram::connect(&body.as_object().cloned().unwrap_or_default()))
+}
+
+/// DELETE /api/v1/alerts/telegram {telegramKey}: disconnect_telegram.
+async fn api_alerts_telegram_off(axum::Json(body): axum::Json<Value>) -> Response {
+    alert_answer("disconnect_telegram", telegram::disconnect(&body.as_object().cloned().unwrap_or_default()))
+}
+
+fn alert_answer(tool: &str, r: Result<Value, tools::ToolError>) -> Response {
+    match r {
+        Ok(v) => (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response(),
+        Err(e) => rest_error_with(StatusCode::BAD_REQUEST, "invalid_request", &e.0, hints::rest(tool, &Map::new(), &e.0)),
     }
 }
 

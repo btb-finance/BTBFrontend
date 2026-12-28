@@ -2,7 +2,7 @@
 //! refresh does not count as asking. API caller records go 30 days after their last call.
 //!
 //! The last-asked times live in `wallet_seen`, so the 30 days survive restarts. Not covered here: what a person does in
-//! their own BTB account (balance, alerts, points, position labels), which stays until they ask for it to be deleted.
+//! their own BTB account (balance, alerts, points, position labels, followed pools), which stays until they ask for it to be deleted.
 //! The messages to an owner go after 90 days (src/inbox.rs).
 
 use sqlx::postgres::PgPool;

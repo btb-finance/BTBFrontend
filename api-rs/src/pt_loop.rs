@@ -225,7 +225,7 @@ pub fn loan_rows(l: &Value) -> Vec<Value> {
     if debt < 1e-6 { return vec![]; }
     let mut out = vec![row("Loan", format!("{} {}, {}% of the collateral", crate::pendle_build::exact(debt), l["debt"]["symbol"].as_str().unwrap_or("?"), l["ltvPct"]))];
     let p = &l["liquidationPrice"];
-    if let (Some(at), Some(now)) = (p["price"].as_f64(), p["now"].as_f64()) { out.push(row("Liquidated at", format!("1 PT = {at:.4} {}, now {now:.4} ({}% lower)", l["debt"]["symbol"].as_str().unwrap_or("?"), l["liquidatedIfCollateralFallsPct"]))); }
+    if let (Some(at), Some(now)) = (p["price"].as_f64(), p["now"].as_f64()) { out.push(row("Liquidated at", format!("1 {} = {at:.4} {}, now {now:.4} ({}% lower)", p["of"].as_str().unwrap_or("?"), l["debt"]["symbol"].as_str().unwrap_or("?"), l["liquidatedIfCollateralFallsPct"]))); }
     out.push(row("Borrow rate", l["borrowApyPct"].as_f64().map_or("not known".into(), |r| format!("{r:.2}% a year after this loan, it changes all the time"))));
     out
 }
@@ -393,6 +393,13 @@ pub fn definition(write: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_loan_row_names_the_coin_given() {
+        let l = json!({ "debt": { "amount": 100.0, "symbol": "USDC" }, "ltvPct": 40, "liquidatedIfCollateralFallsPct": 53.5, "liquidationPrice": { "of": "WETH", "in": "USDC", "price": 742.1, "now": 1595.0 } });
+        let rows = loan_rows(&l);
+        assert_eq!(rows[1]["value"], "1 WETH = 742.1000 USDC, now 1595.0000 (53.5% lower)");
+    }
 
     #[test]
     fn calls_are_encoded_as_morpho_reads_them() {

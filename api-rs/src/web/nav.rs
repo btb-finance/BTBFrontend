@@ -4,7 +4,7 @@
 /// Address, name, the page's id (its icon too), what a person gets there, the key after G, and other words it is searched by.
 pub struct Item(pub &'static str, pub &'static str, pub &'static str, pub &'static str, pub &'static str, pub &'static str);
 
-/// Ten pages in two quiet groups: your own money first, then what you look up. No headings, nothing folds.
+/// The pages in two quiet groups: your own money first, then what you look up. No headings, nothing folds.
 pub const GROUPS: [&[Item]; 2] = [
     &[
         Item("/pools", "Pools", "pools", "Earn trading fees", "P", "liquidity lp apr yield farm range"),
@@ -22,7 +22,7 @@ pub const GROUPS: [&[Item]; 2] = [
     ],
 ];
 
-/// A page inside one of the ten: address, name, the page's id, the menu entry it belongs to, words it is searched by.
+/// A page inside one of them: address, name, the page's id, the menu entry it belongs to, words it is searched by.
 pub struct Sub(pub &'static str, pub &'static str, pub &'static str, pub &'static str, pub &'static str);
 
 /// Pages that have no menu entry of their own. The menu marks the entry they belong to, and the search finds them by name.
@@ -30,12 +30,14 @@ pub const SUBS: &[Sub] = &[
     Sub("/aero-staking", "Aero staking", "aero-staking", "pools", "stake gauge aerodrome velodrome"),
     Sub("/dexes", "DEXes", "dexes", "pools", "exchanges uniswap pancake"),
     Sub("/smart-lps", "Smart LPs", "smart-lps", "pools", "best providers copy"),
+    Sub("/followed", "Followed", "followed", "pools", "followed pools watchlist follow following saved favorites"),
     Sub("/simulate", "Simulator", "simulate", "pools", "simulate backtest range"),
     Sub("/swap/bridge", "Bridge", "bridge", "swap", "chain move transfer cross"),
     Sub("/sell", "Sell many tokens", "sell", "swap", "dust batch"),
     Sub("/portfolio/auto", "Auto rebalance", "auto", "portfolio", "auto manage range move compound top up btb balance"),
     Sub("/earn/pendle", "Pendle fixed rates", "pendle", "earn", "pt fixed rate lock maturity"),
     Sub("/earn/staking", "Staking", "staking", "earn", "stake eth sol lst liquid"),
+    Sub("/borrow", "Borrow", "borrow", "earn", "borrow loan collateral debt credit cheapest against"),
     Sub("/loop", "Loops", "loop", "earn", "leverage borrow short wsteth loop"),
     Sub("/allocate", "Aero votes", "allocate", "earn", "votes voting allocate veaero saero"),
     Sub("/nft", "Bears", "bears", "mine", "bear nft mint stake btbb pixel"),
@@ -47,13 +49,14 @@ pub const SUBS: &[Sub] = &[
     Sub("/try", "Try it", "try", "developers", "playground test call"),
     Sub("/data", "Data", "data", "developers", "datasets protocols coverage"),
     Sub("/pricing", "Pricing", "pricing", "developers", "price cost plans free x402 limits"),
+    Sub("/alerts", "Alerts", "alerts", "developers", "alert notify notification telegram price range apr spike warn message remind"),
     Sub("/account", "API keys", "account", "developers", "api key balance usage top up alerts"),
 ];
 
 /// Sections whose pages sit side by side: the one row of pills on top of each of them (address, name, id).
 type View = (&'static str, &'static str, &'static str);
 const VIEWS: &[(&str, &[View])] = &[
-    ("Earn", &[("/earn", "All", "earn"), ("/earn/pendle", "Pendle", "pendle"), ("/earn/staking", "Staking", "staking"), ("/loop", "Loops", "loop"), ("/allocate", "Aero votes", "allocate")]),
+    ("Earn", &[("/earn", "All", "earn"), ("/earn/pendle", "Pendle", "pendle"), ("/earn/staking", "Staking", "staking"), ("/borrow", "Borrow", "borrow"), ("/loop", "Loops", "loop"), ("/allocate", "Aero votes", "allocate")]),
     ("Rewards", &[("/mine", "Weekly BTB", "mine"), ("/nft", "Bears", "bears")]),
     ("API", &[("/developers", "Connect", "developers"), ("/account", "Keys", "account"), ("/docs", "Docs", "docs"), ("/try", "Try it", "try"), ("/data", "Data", "data"), ("/pricing", "Pricing", "pricing")]),
 ];
@@ -86,7 +89,7 @@ pub fn pills(id: &str) -> String {
     format!(r#"<nav class="slc sect" aria-label="{section}">{links}</nav>"#)
 }
 
-/// Every place the search palette can go, as JavaScript: the ten first, then the pages inside them (`sub`).
+/// Every place the search palette can go, as JavaScript: the menu first, then the pages inside them (`sub`).
 pub fn goto_js(icon: impl Fn(&str) -> String) -> String {
     let main = items().map(|i| serde_json::json!({ "l": i.1, "d": i.3, "u": i.0, "w": i.5, "k": i.4, "s": icon(i.2) }));
     let subs = SUBS.iter().map(|s| serde_json::json!({ "l": s.1, "d": find(s.2).map_or("", |i| i.1), "u": s.0, "w": s.4, "k": "", "s": icon(s.3), "sub": 1 }));

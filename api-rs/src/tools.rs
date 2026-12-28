@@ -77,12 +77,14 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::btbpairs::definitions());
     more.push(crate::activity::definition(&read));
     more.extend(crate::alerts::definitions(&read, &write));
+    more.extend(crate::follow::definitions(&read));
+    more.extend(crate::telegram::definitions(&write));
     more.push(crate::pnl::definition(&read));
     more.push(json!({ "name": "btb_rewards", "title": "BTB Friday rewards",
         "description": "BTB's weekly payout: this week's pot (BTB and USD), when it pays (Friday 00:00 UTC), how it works, and past weeks; with a wallet, its XP this week, live share, estimated BTB, and shares waiting to be claimed.",
         "inputSchema": { "type": "object", "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" } } }, "annotations": read.clone() }));
     more.push(json!({ "name": "lp_range_sim", "title": "Compare LP range widths",
-        "description": "For one pool, what different range widths would do over a period: fee APR, time in range, expected rebalances, impermanent loss at a typical move and at -50% to +50%, and the net against holding. Answers \"should I use ±2% or ±20%\" and \"how much impermanent loss would I take\". An estimate from the pool's measured data.",
+        "description": "For one pool, what different range widths would do over a period: fee APR, time in range, expected rebalances, impermanent loss at a typical move and at -50% to +50%, and the net against holding. Answers \"should I use ±2% or ±20%\" and \"how much impermanent loss would I take\". An estimate from the pool's measured data. For the biggest pools it also carries what really happened over the last 30 days: measured (each range with earnedUsd, priceMovesUsd and vsHoldUsd for your amount) and priceHistory (how the price moved).",
         "inputSchema": { "type": "object", "properties": {
             "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\")." }, "chain": { "type": "string" },
             "amountUsd": { "type": "number", "description": "Default 1000." }, "days": { "type": "number", "description": "Default 30." },
@@ -202,10 +204,12 @@ fn build_definitions() -> Vec<Value> {
                 "minAprPct": { "type": "number", "minimum": 0, "description": "Minimum APR percentage, e.g. 20." },
                 "maxAprPct": { "type": "number", "minimum": 0, "description": "Maximum APR percentage, e.g. 500." },
                 "stableOnly": { "type": "boolean", "description": "Only pairs of two stablecoins." },
+                "category": { "type": "string", "enum": crate::categories::NAMES, "description": CATEGORY_DESC },
+                "knownCoinsOnly": { "type": "boolean", "description": "Only pools whose two coins BTB knows by contract address: large coins and their forms, other well known coins, tokens recorded in the protocol registry, and real world assets. This leaves out most meme coins, and also good coins that are not recorded yet. It is no safety check." },
                 "canAddOnBtb": { "type": "boolean", "description": "Only pools where BTB can build LP deposits directly." },
-                "sortBy": { "type": "string", "enum": ["apr", "realApr", "tvl", "volume", "fees"], "description": "Default apr (a ±5% range opened anew every day, before the cost of moving it). realApr: what a ±5% range opened once and left alone really earned in fees over up to 30 days, or staked in the pool's gauge where that was more, as a yearly rate; pools without one come last." },
+                "sortBy": { "type": "string", "enum": ["apr", "realApr", "realApr7d", "tvl", "volume", "fees"], "description": "Default apr (a ±5% range opened anew every day, before the cost of moving it). realApr: what a ±5% range opened once and left alone really earned in fees over up to 30 days, or staked in the pool's gauge where that was more, as a yearly rate; pools without one come last. realApr7d: the same over the last 7 days only; not known where a single leap of the fee counters made over a third of that week." },
                 "dex": { "type": "string", "description": "Only this DEX, e.g. \"aerodrome\", \"uniswap v3\", \"pancakeswap\"." },
-                "query": { "type": "string", "description": "Only pools matching these token symbols or a token address, e.g. \"ETH USDC\"." },
+                "query": { "type": "string", "description": "Only pools matching these token symbols or a token address, e.g. \"ETH USDC\". Three or more coins with commas (\"ETH, USDC, cbBTC\") give every pool whose coins are all from that list." },
                 "token": { "type": "string", "description": "Alias for query: filter pools containing this token symbol or address, e.g. \"USDC\" or \"WETH\"." },
                 "rwaOnly": { "type": "boolean", "description": "Only pools with a real world asset token on one side (tokenized stocks, pre-IPO shares, treasuries, gold). Each such pool says which asset, its type and issuer." },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10." },
@@ -226,10 +230,11 @@ fn build_definitions() -> Vec<Value> {
         json!({
             "name": "search_pools",
             "title": "Search pools",
-            "description": "Find pools by token symbols (\"ETH USDC\"), a token address, or a DEX name (\"aerodrome\"). Sorted by TVL.",
+            "description": "Find pools by token symbols (\"ETH USDC\"), a list of three or more coins (\"ETH, USDC, cbBTC\" gives every pool whose coins are all from the list), a token address, or a DEX name (\"aerodrome\"). Sorted by TVL.",
             "inputSchema": { "type": "object", "properties": {
                 "query": { "type": "string", "minLength": 1 },
                 "chain": { "type": "string", "description": CHAIN_DESC },
+                "category": { "type": "string", "enum": crate::categories::NAMES, "description": CATEGORY_DESC },
                 "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 10." }
             }, "required": ["query"] },
             "annotations": read,
@@ -630,8 +635,10 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "bridge_status" => on_heap(|| crate::lite::bridge_status(args, ctx.http)).await,
         "lending_rates" => on_heap(|| crate::rates::lending(args, ctx.rates, ctx.http)).await,
         "rwa_tokens" => crate::rwa::rwa_tokens(args, &crate::rwa::pool_money(ctx.snap)),
-        "funding_rates" => crate::funding::funding_rates(args),
-        "funding_arb" => crate::funding::funding_arb(args),
+        "funding_rates" => on_heap(|| crate::funding::funding_rates_tool(args)).await,
+        "funding_arb" => on_heap(|| crate::funding::funding_arb_tool(args)).await,
+        "funding_calc" => on_heap(|| crate::funding::funding_calc(args)).await,
+        "funding_past" => on_heap(|| crate::funding::funding_past(args)).await,
         "funding_basis_scan" => on_heap(|| crate::scanners::funding_basis_scan(args, ctx)).await,
         "market_now" => on_heap(|| crate::scanners::market_now(ctx)).await,
         "price_gap_scan" => on_heap(|| crate::scanners::price_gap_scan(args, ctx)).await,
@@ -865,7 +872,8 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "build_manage_position" => on_heap(|| crate::positions::manage::build(args, ctx)).await,
         "build_auto_manage" => on_heap(|| crate::autostart::build(args, ctx)).await,
         "build_bridge_and_zap" => on_heap(|| crate::autotools::bridge_and_zap(args, ctx)).await,
-        "create_alert" | "list_alerts" | "delete_alert" => on_heap(|| crate::alerts::dispatch(name, args, ctx)).await,
+        "pools_by_key" | "follow_pools" | "unfollow_pools" | "followed_pools" => on_heap(|| crate::follow::dispatch(name, args, ctx)).await,
+        "create_alert" | "list_alerts" | "delete_alert" | "connect_telegram" | "disconnect_telegram" => on_heap(|| crate::alerts::dispatch(name, args, ctx)).await,
         "wallet_pnl" => on_heap(|| crate::pnl::wallet_pnl(args, ctx)).await,
         "auto_manage_status" => on_heap(|| crate::autotools::status(args, ctx)).await,
         "auto_manage_setup" => crate::autotools::setup(args),
@@ -905,16 +913,19 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
     let key: fn(&Pool) -> f64 = match sort.as_str() {
         "apr" => headline_apr,
         "realApr" => crate::pools::real_apr_pct,
+        "realApr7d" => crate::pools::real_apr_7d_pct,
         "tvl" => |p| p.tvl(),
         "volume" => |p| p.volume_24h_usd.unwrap_or(0.0),
         "fees" => |p| p.fees_24h_usd.unwrap_or(0.0),
-        _ => return Err(bad("sortBy must be apr, realApr, tvl, volume or fees")),
+        _ => return Err(bad("sortBy must be apr, realApr, realApr7d, tvl, volume or fees")),
     };
     let n = limit(a, 50.0, 10)?;
     let offset = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
     let dex = opt_str(a, "dex")?.map(|d| d.to_lowercase().replace(['-', '_'], " ")).filter(|d| !d.trim().is_empty());
     let query = opt_str(a, "query")?.or(opt_str(a, "token")?).filter(|q| !q.trim().is_empty());
     let rwa_only = opt_bool(a, "rwaOnly")?.unwrap_or(false);
+    let (category, now) = (category(a)?, chrono::Utc::now().timestamp());
+    let known_only = opt_bool(a, "knownCoinsOnly")?.unwrap_or(false);
     let base: Vec<&Pool> = match &query {
         Some(q) => search(&snap.pools, q),
         None => snap.pools.iter().collect(),
@@ -929,13 +940,14 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
         .filter(|p| !addable_only || crate::pools::addable(p))
         .filter(|p| dex.as_ref().is_none_or(|d| dex_label(p).to_lowercase().replace('-', " ").contains(d.trim())))
         .filter(|p| !rwa_only || pool_rwa(p).is_some())
+        .filter(|p| category.is_none_or(|c| c.holds(p, now)) && (!known_only || crate::categories::known_coins(p)))
         .map(|p| (p, pool_risk_ref(p)))
         .filter(|(_, r)| LETTERS.iter().position(|l| *l == r.grade).unwrap_or(4) <= worst)
         .collect();
     // Ranking by volume, fees, or APR leaves out likely wash trading and spoofed-fee scam pools
     // (unless the user explicitly searched for a specific token via `query`).
     let before = rows.len();
-    if query.is_none() && matches!(sort.as_str(), "volume" | "fees" | "apr" | "realApr") {
+    if query.is_none() && matches!(sort.as_str(), "volume" | "fees" | "apr" | "realApr" | "realApr7d") {
         rows.retain(|(p, r)| !is_poisoned_pool(p, r));
     }
     let washed = before - rows.len();
@@ -948,20 +960,34 @@ fn top_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError
         b
     }).collect();
     let mut out = json!({ "updatedAt": updated(snap), "count": rows.len(), "total": total, "offset": offset, "pools": list });
+    if let Some(c) = category {
+        out["category"] = c.told();
+    }
     if washed > 0 {
         out["note"] = json!(format!("{washed} pool(s) with likely wash trading or abnormal 24h fees/fee tiers are left out of this {sort} ranking."));
     }
     Ok(out)
 }
 
+const CATEGORY_DESC: &str = "Only this kind of pool; the answer repeats what it means. stablecoins: two US dollar stablecoins (the same as stableOnly). blue_chip: both coins are BTC, ETH, SOL, BNB, USDC or USDT, or a well known wrapped or staked form, by contract address. correlated: both coins follow the same price (ETH with staked ETH, two BTC wraps, two stablecoins of one currency), by contract address. new: created in the last 30 days, where the date is known.";
+
+fn category(a: &Map<String, Value>) -> Result<Option<crate::categories::Category>, ToolError> {
+    opt_str(a, "category")?.filter(|c| !c.trim().is_empty()).map(|c| crate::categories::Category::parse(&c)).transpose()
+}
+
 fn search_pools(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, ToolError> {
     let query = opt_str(a, "query")?.filter(|q| !q.is_empty()).ok_or_else(|| bad("query is required"))?;
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
     let n = limit(a, 50.0, 10)?;
-    let mut hits: Vec<&Pool> = search(&snap.pools, &query).into_iter().filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c)).collect();
+    let (category, now) = (category(a)?, chrono::Utc::now().timestamp());
+    let mut hits: Vec<&Pool> = search(&snap.pools, &query).into_iter().filter(|p| chain.as_ref().is_none_or(|c| &chain_key(&p.chain) == c) && category.is_none_or(|c| c.holds(p, now))).collect();
     hits.sort_by(|x, y| by_desc(x.tvl(), y.tvl()));
     let matches = hits.len();
-    Ok(json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, pool_risk_ref(p))).collect::<Vec<_>>() }))
+    let mut out = json!({ "matches": matches, "pools": hits.iter().take(n).map(|p| brief(p, pool_risk_ref(p))).collect::<Vec<_>>() });
+    if let Some(c) = category {
+        out["category"] = c.told();
+    }
+    Ok(out)
 }
 
 /// The real world asset on one side of a pool, if any: { symbol, type, issuer }.
@@ -1162,6 +1188,7 @@ async fn details(p: &Pool, ctx: &Ctx<'_>) -> Value {
     m.insert("apyChange1dPct".into(), jnum(p.apy_change_1d));
     m.insert("statsUpdatedAt".into(), crate::pools::stats_time(p));
     m.insert("poolAddressOrId".into(), json!(p.id));
+    m.insert("liquidityModel".into(), json!(p.liquidity_model));
     m.insert("chainId".into(), chain_id.map(|c| json!(c)).unwrap_or(Value::Null));
     out
 }
@@ -1387,4 +1414,29 @@ fn add_liquidity_link(a: &Map<String, Value>, snap: &Snapshot) -> Result<Value, 
     }
     out["safety"] = json!("Nothing is signed or sent by this tool. Check the pool, the tokens and the amounts in your wallet before signing.");
     Ok(out)
+}
+
+#[cfg(test)]
+mod category_test {
+    use super::*;
+
+    #[test]
+    fn lists_by_category() {
+        let p = |id: &str, pair: &str, a: &str, b: &str, created: Option<f64>| Pool { id: id.into(), chain: "Ethereum".into(), pair: pair.into(), tvl_usd: Some(5e6), volume_24h_usd: Some(1e6), underlying_tokens: Some(vec![a.into(), b.into()]), created_at: created, ..Pool::default() };
+        let (eth, usdc, usdt, fake) = ("0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xdac17f958d2ee523a2206206994597c13d831ec7", "0x1111111111111111111111111111111111111111");
+        let snap = Snapshot { pools: vec![p("0x1", "WETH-USDC", eth, usdc, None), p("0x2", "USDC-USDT", usdc, usdt, None), p("0x3", "PEPE-WETH", fake, eth, Some(chrono::Utc::now().timestamp() as f64 - 86_400.0)), p("0x4", "WETH-USDC", fake, usdc, None)], updated_at: None, chains: vec![] };
+        let ask = |v: Value| top_pools(v.as_object().unwrap(), &snap);
+        let ids = |v: Value| { let r = ask(v).ok().unwrap(); let mut l: Vec<String> = r["pools"].as_array().unwrap().iter().map(|p| p["key"].as_str().unwrap().replace("ethereum:0x", "")).collect(); l.sort(); assert_eq!(r["total"], l.len()); l.join("") };
+        assert_eq!((ids(json!({})), ids(json!({ "category": "" }))), ("1234".into(), "1234".into()));
+        assert_eq!((ids(json!({ "category": "stablecoins" })), ids(json!({ "stableOnly": true }))), ("2".into(), "2".into()));
+        assert_eq!((ids(json!({ "category": "blue_chip" })), ids(json!({ "category": "correlated" })), ids(json!({ "category": "new" }))), ("12".into(), "2".into(), "3".into()));
+        assert_eq!((ids(json!({ "knownCoinsOnly": true })), ids(json!({ "category": "blue_chip", "query": "ETH" }))), ("12".into(), "1".into()));
+        assert_eq!(ask(json!({ "category": "new" })).ok().unwrap()["category"]["name"], "new");
+        assert!(ask(json!({})).ok().unwrap()["category"].is_null());
+        for wrong in [json!({ "category": "gems" }), json!({ "category": 5 }), json!({ "sortBy": "apr7d" })] {
+            assert!(ask(wrong).is_err());
+        }
+        let found = search_pools(json!({ "query": "USDC", "category": "correlated" }).as_object().unwrap(), &snap).ok().unwrap();
+        assert_eq!((found["matches"].as_i64(), &found["category"]["name"]), (Some(1), &json!("correlated")));
+    }
 }

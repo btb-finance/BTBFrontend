@@ -11,11 +11,6 @@ fn old_link(tokens: &str) -> String {
     if tokens.is_empty() { "/pools".into() } else { format!("/pools?{}", qs(&[("q", tokens.to_string())])) }
 }
 
-/// "+$79.40", "-$3.10".
-pub(super) fn money(x: f64) -> String {
-    format!("{}${}", if x < 0.0 { "-" } else { "+" }, if x.abs() >= 1000.0 { thousands(x.abs().round() as u64) } else { format!("{:.2}", x.abs()) })
-}
-
 /// Its few own rules, read by `web.rs` with the rest of the style.
 pub const CSS: &str = ".cmpf{margin:16px 0 12px}.cmpf .tb-q{flex:0 0 112px;min-width:0;color:var(--text);font-weight:600}.cmpf .tb-q input{font-weight:600}
 main .cmp{padding:24px}.cmp>h2{font-size:var(--t-title);letter-spacing:var(--tight)}.cmp>p{margin:6px 0 0;font-size:var(--t-sub)}.cmp ol{list-style:none;margin:12px 0 0;padding:0}
@@ -38,10 +33,5 @@ mod tests {
     fn old_addresses_open_the_list() {
         assert_eq!(old_link(""), "/pools");
         assert_eq!(old_link("ETH-USDC"), "/pools?q=ETH-USDC");
-    }
-
-    #[test]
-    fn a_loss_has_its_sign() {
-        assert_eq!([money(-1.0), money(79.4), money(1234.6)], ["-$1.00", "+$79.40", "+$1,235"]);
     }
 }

@@ -70,6 +70,39 @@ fn daily_vol(p: &Pool) -> (f64, &'static str) {
     }
 }
 
+/// Above this share of the pool an amount would have changed what the pool paid.
+const MOST_OF_POOL: f64 = 0.02;
+
+/// Whole dollars, and cents where a dollar is a big part of it.
+fn whole(x: f64) -> f64 {
+    if x.abs() < 20.0 { cents(x) } else { x.round() }
+}
+
+fn cents(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// A measured range in dollars for an amount: `earnedUsd` (staked rewards on a staked row, else trading fees),
+/// `priceMovesUsd` (what price moves took against holding) and `vsHoldUsd` (both together). A staked row also says what
+/// the fees would have been without staking. A figure that was not measured stays null.
+fn in_dollars(r: &mut Value, amount: f64) {
+    let year = |v: &Value, days: f64| v.as_f64().map(|a| amount * a / 100.0 * days / 365.0);
+    let Some(days) = r["days"].as_f64() else { return };
+    let earned = year(&r["aprPct"], days);
+    let net = r["netPct"].as_f64().map(|n| amount * n / 100.0);
+    let moves = earned.zip(net).map(|(e, n)| n - e);
+    let set = |x: Option<f64>| x.map_or(Value::Null, |x| num(cents(x)));
+    let fees = year(&r["unstakedFeeAprPct"], days);
+    if r.get("unstakedFeeAprPct").is_some() {
+        r["unstakedFeesUsd"] = set(fees);
+        r["unstakedVsHoldUsd"] = set(fees.zip(moves).map(|(f, m)| f + m));
+    }
+    // The three shown together add up to the cent.
+    r["earnedUsd"] = set(earned);
+    r["vsHoldUsd"] = set(net);
+    r["priceMovesUsd"] = set(earned.zip(net).map(|(e, n)| cents(n) - cents(e)));
+}
+
 pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
     let (vol, vol_src) = daily_vol(p);
     // The ±5% measured APR is the anchor; without it, the pool's fee APR as if full range.
@@ -115,17 +148,19 @@ pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
                 "range": if full { "full range".to_string() } else { format!("±{}%", num(r * 100.0)) },
                 "feeAprPct": num((apr * 10.0).round() / 10.0), "cappedAtPoolFees": capped,
                 "timeInRangePct": num((tir * 1000.0).round() / 10.0),
-                "feesUsd": num(earned.round()),
+                "feesUsd": num(whole(earned)),
                 "expectedRebalances": if full { json!(0) } else { json!(rebalances) },
                 "typicalMovePct": num((typical * 1000.0).round() / 10.0),
                 "impermanentLossAtTypicalMovePct": num((il_typ * 10.0).round() / 10.0),
-                "netVsHoldUsd": num((earned + amount * il_typ / 100.0).round()),
+                "lossFromPriceMovesUsd": num(whole(amount * il_typ / 100.0)),
+                "netVsHoldUsd": num(whole(earned + amount * il_typ / 100.0)),
                 "lossAtMoves": moves,
             })
         })
         .collect();
     let mut out = json!({
         "pool": crate::pools::pool_key(p), "pair": p.pair, "chain": p.chain, "amountUsd": amount, "days": days,
+        "liquidityModel": p.liquidity_model,
         "dailyVolatilityPct": num((vol * 10000.0).round() / 100.0), "volatilitySource": vol_src, "aprAnchor": anchor_src,
         "ranges": rows,
         "notes": [
@@ -134,16 +169,28 @@ pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
             "Estimates from recent data, not promises. Not financial advice.",
         ],
     });
-    // Beside the estimate: what fixed ranges really did.
+    // Beside the estimate: what fixed ranges really did, and what that was for this amount.
+    let fits = amount <= p.tvl() * MOST_OF_POOL;
     for (k, v) in [("measured", &p.measured), ("stakedMeasured", &p.staked_measured)] {
         if let Some(v) = v {
-            out[k] = v.clone();
+            let mut v = v.clone();
+            let rows = if k == "measured" { v.as_array_mut() } else { v["ranges"].as_array_mut() };
+            if fits {
+                rows.into_iter().flatten().for_each(|r| in_dollars(r, amount));
+            }
+            out[k] = v;
         }
+    }
+    if let Some(h) = crate::pools::chain_id_of(p).and_then(|c| crate::realapr::price_history(c, &p.id)) {
+        out["priceHistory"] = h;
+    }
+    if !fits && (p.measured.is_some() || p.staked_measured.is_some()) {
+        out["measuredTooBig"] = json!("This amount is a large part of the pool: with it inside, everyone's earnings would have been lower, so the measured past gives no dollar figures for it.");
     }
     if p.measured.is_some()
         && let Some(n) = out["notes"].as_array_mut()
     {
-        n.push(json!("measured: what ranges opened that many days ago and never moved really earned, from the pool's own fee counters (aprPct from fees, netPct the whole result against holding). lp_history does the same for any width and amount."));
+        n.push(json!("measured: what ranges opened that many days ago and never moved really earned, from the pool's own fee counters (aprPct from fees, netPct the whole result against holding). earnedUsd, priceMovesUsd and vsHoldUsd are that for this amount. lp_history does the same for any width and amount."));
     }
     out
 }
@@ -152,4 +199,40 @@ pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
 pub fn passive_apr(p: &Pool) -> f64 {
     let v = simulate(p, 1000.0, 365.0, &[0.2]);
     v["ranges"][0]["feeAprPct"].as_f64().unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_measured_past_in_dollars() {
+        let mut r = json!({ "aprPct": 36.5, "netPct": 0.5, "days": 30.0 });
+        in_dollars(&mut r, 1000.0);
+        assert_eq!((&r["earnedUsd"], &r["priceMovesUsd"], &r["vsHoldUsd"]), (&json!(30), &json!(-25), &json!(5)));
+        assert!(r.get("unstakedFeesUsd").is_none());
+        // Staked: both ways with the same price moves.
+        let mut r = json!({ "aprPct": 73.0, "unstakedFeeAprPct": 36.5, "netPct": 1.0, "days": 30.0 });
+        in_dollars(&mut r, 1000.0);
+        assert_eq!((&r["earnedUsd"], &r["unstakedFeesUsd"], &r["vsHoldUsd"], &r["unstakedVsHoldUsd"]), (&json!(60), &json!(30), &json!(10), &json!(-20)));
+        // Not measured is never zero.
+        let mut r = json!({ "aprPct": null, "unstakedFeeAprPct": 36.5, "netPct": null, "days": 30.0 });
+        in_dollars(&mut r, 1000.0);
+        assert_eq!((&r["earnedUsd"], &r["vsHoldUsd"], &r["unstakedVsHoldUsd"], &r["unstakedFeesUsd"]), (&Value::Null, &Value::Null, &Value::Null, &json!(30)));
+        let mut r = json!({ "aprPct": 5.0 });
+        in_dollars(&mut r, 1000.0);
+        assert!(r.get("earnedUsd").is_none());
+    }
+
+    #[test]
+    fn a_big_amount_gets_no_measured_dollars() {
+        let mut p: Pool = serde_json::from_value(json!({ "id": "0xa", "project": "uniswap", "chain": "Base", "chainId": 8453, "pair": "WETH-USDC", "tvlUsd": 100_000.0, "apy": 20.0 })).unwrap();
+        p.measured = Some(json!([{ "range": "±5%", "aprPct": 36.5, "netPct": 0.5, "days": 30.0 }]));
+        let v = simulate(&p, 1000.0, 30.0, &[0.05]);
+        assert!(v["measured"][0]["earnedUsd"] == 30 && v["measuredTooBig"].is_null(), "{v}");
+        let v = simulate(&p, 5000.0, 30.0, &[0.05]);
+        assert!(v["measured"][0]["earnedUsd"].is_null() && v["measured"][0]["aprPct"] == 36.5 && v["measuredTooBig"].is_string(), "{v}");
+        assert!(v["ranges"][0]["lossFromPriceMovesUsd"].as_f64().unwrap() < 0.0);
+        assert_eq!((whole(1.234), whole(123.4)), (1.23, 123.0));
+    }
 }

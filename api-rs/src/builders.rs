@@ -331,6 +331,10 @@ fn coin(chain: i64) -> &'static str {
         _ => "ETH",
     }
 }
+/// The chain's own coin, when Aave takes it in place of `asset`, its wrapped form.
+pub fn lends_coin(chain: i64, asset: &str) -> Option<&'static str> {
+    crate::tokens::wrapped_native(chain).filter(|w| w.eq_ignore_ascii_case(asset)).and_then(|_| aave_gateway(chain)).map(|_| coin(chain))
+}
 fn is_coin(token: &str, chain: i64) -> bool {
     token.eq_ignore_ascii_case("native") || token.eq_ignore_ascii_case(coin(chain))
 }

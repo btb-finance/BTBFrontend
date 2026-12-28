@@ -67,6 +67,7 @@ const GROUPS: &[&[&str]] = &[
     &["ask_chats", "ask_msgs", "ask_shares"],
     &["al_jobs", "al_txs", "al_outbox", "al_meta"],
     &["bal_accounts", "bal_log", "bal_meta"],
+    &["followed_pools"],
     &["inbox_msgs", "inbox_seen", "pos_labels", "pos_moved", "inbox_meta"],
 ];
 /// Tables whose id counts up by itself: it has to go on after the restored rows.

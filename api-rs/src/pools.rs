@@ -64,6 +64,8 @@ pub struct Pool {
     pub chain_logo: Option<String>,
     /// When a live source last confirmed this pool's TVL, volume and APR (unix seconds); None when unknown.
     pub stats_at: Option<f64>,
+    /// When the pool was created (unix seconds), where a source says it; None when unknown.
+    pub created_at: Option<f64>,
     /// The risk grade, computed once per pool on first use (a snapshot's pools never change). Not data: a copy of
     /// the pool starts empty, so an edited copy is graded again.
     #[serde(skip)]
@@ -204,6 +206,18 @@ pub fn headline_apr(p: &Pool) -> f64 {
     p.apy_base.unwrap_or(0.0) + p.apy_reward.unwrap_or(0.0)
 }
 
+/// How far to trust the headline APR: a range measured for less than two weeks is "low".
+pub fn apr_confidence(p: &Pool) -> &'static str {
+    if p.apr_range.is_none() {
+        return "medium";
+    }
+    match p.range_yield.as_ref().and_then(|r| r.days) {
+        Some(d) if d >= 30.0 => "high",
+        Some(d) if d >= 14.0 => "medium",
+        _ => "low",
+    }
+}
+
 /// What the fixed range that stands for the pool really earned, opened once and left alone (src/realapr.rs).
 fn real_apr(p: &Pool) -> Option<Value> {
     crate::realapr::headline(p.measured.as_ref()?, p.stable())
@@ -211,6 +225,16 @@ fn real_apr(p: &Pool) -> Option<Value> {
 /// The same range staked in the pool's gauge (src/aerostaked.rs): rewards in place of fees.
 fn real_staked_apr(p: &Pool) -> Option<Value> {
     crate::realapr::headline(&p.staked_measured.as_ref()?["ranges"], p.stable())
+}
+/// The same two over the last 7 days, where they were read.
+fn real_apr_7d(p: &Pool) -> Option<Value> {
+    crate::realapr::headline_7d(p.measured.as_ref()?, p.stable())
+}
+fn real_staked_apr_7d(p: &Pool) -> Option<Value> {
+    crate::realapr::headline_7d(&p.staked_measured.as_ref()?["ranges"], p.stable())
+}
+pub fn real_apr_7d_pct(p: &Pool) -> f64 {
+    [real_apr_7d(p), real_staked_apr_7d(p)].into_iter().flatten().filter_map(|r| r["aprPct"].as_f64()).fold(f64::NEG_INFINITY, f64::max)
 }
 /// The better of the two as a yearly rate, for ranking: a pool without one comes after all that have one.
 pub fn real_apr_pct(p: &Pool) -> f64 {
@@ -377,16 +401,6 @@ pub fn pool_risk_with(p: &Pool, grades: &[Option<TokenGrade>]) -> Risk {
 
 // ---- links ----
 
-fn norm_symbol(s: &str) -> String {
-    let s = s.to_lowercase();
-    if s == "weth" { "eth".into() } else { s }
-}
-
-/// src/lib/routes.ts pairSlug: "CASHCAT-WETH" → "cashcat-eth".
-pub fn pair_slug(pair: &str) -> String {
-    pair.split(['-', '/']).map(norm_symbol).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("-")
-}
-
 fn encode_uri_component(s: &str) -> String {
     let mut out = String::new();
     for b in s.bytes() {
@@ -400,8 +414,9 @@ fn encode_uri_component(s: &str) -> String {
     out
 }
 
+/// The pool's own page. Up to 2026-12 this was `/discover/<chain>/<pair>?id=<id>`, which still leads there.
 pub fn pool_link(p: &Pool) -> String {
-    format!("{SITE}/discover/{}/{}?id={}", chain_slug(&p.chain), pair_slug(&p.pair), encode_uri_component(&p.id))
+    format!("{SITE}/pools/{}/{}", chain_slug(&p.chain), encode_uri_component(&p.id))
 }
 
 /// Whether build_add_liquidity can build a deposit for this pool (a position manager BTB knows on its chain).
@@ -486,10 +501,45 @@ fn norm_word(s: &str) -> String {
     }
 }
 
-/// Pools whose pair, DEX or token addresses match every word of the query.
+fn words(q: &str) -> Vec<&str> {
+    q.split(|c: char| c.is_whitespace() || c == '/' || c == ',' || c == '-').filter(|w| !w.is_empty()).collect()
+}
+
+/// Pools whose pair, DEX or token addresses match every word of the query. A list of three or more coins ("ETH, USDC,
+/// cbBTC") gives the pools whose coins are all from the list: always with commas, else when nothing matches every word.
 pub fn search<'a>(pools: &'a [Pool], query: &str) -> Vec<&'a Pool> {
+    let every = every_word(pools, query);
+    if every.is_empty() || query.contains(',') { all_from(pools, query).unwrap_or(every) } else { every }
+}
+
+/// Pools whose coins are all from a list of coins. None when the words are not three or more coins of these pools, by
+/// symbol or address; one more word may name the DEX.
+fn all_from<'a>(pools: &'a [Pool], query: &str) -> Option<Vec<&'a Pool>> {
     let q = query.to_lowercase();
-    let words: Vec<&str> = q.split(|c: char| c.is_whitespace() || c == '/' || c == ',' || c == '-').filter(|w| !w.is_empty()).collect();
+    let syms = |p: &Pool| p.pair.split('-').map(norm_word).collect::<Vec<_>>();
+    let (mut coins, mut rest) = (Vec::new(), Vec::new());
+    for w in words(&q) {
+        let n = norm_word(w);
+        if coins.contains(&n) {
+            continue;
+        }
+        if pools.iter().any(|p| p.tokens().iter().any(|t| t.eq_ignore_ascii_case(w)) || syms(p).contains(&n)) { coins.push(n) } else { rest.push(w) }
+    }
+    if coins.len() < 3 {
+        return None;
+    }
+    let hit = |p: &&Pool| {
+        let (s, t) = (syms(p), p.tokens());
+        let from = s.len() > 1 && s.iter().enumerate().all(|(i, x)| coins.contains(x) || t.get(i).is_some_and(|a| s.len() == t.len() && coins.iter().any(|c| a.eq_ignore_ascii_case(c))));
+        let dex = format!("{} {} {}", p.project, p.dex.as_deref().unwrap_or(""), p.version.as_deref().unwrap_or("")).to_lowercase();
+        from && rest.iter().all(|w| dex.contains(w))
+    };
+    Some(pools.iter().filter(hit).collect())
+}
+
+fn every_word<'a>(pools: &'a [Pool], query: &str) -> Vec<&'a Pool> {
+    let q = query.to_lowercase();
+    let words = words(&q);
     pools
         .iter()
         .filter(|p| {
@@ -524,8 +574,11 @@ pub fn scan_link(chain_slug_name: &str, token: &str) -> String {
 /// The fields an agent needs to compare pools, as plain JSON (data.ts brief).
 /// When this pool's numbers were last read from a live source, as an ISO time; null when unknown.
 pub fn stats_time(p: &Pool) -> Value {
-    p.stats_at
-        .and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0))
+    iso(p.stats_at)
+}
+
+fn iso(at: Option<f64>) -> Value {
+    at.and_then(|s| chrono::DateTime::from_timestamp(s as i64, 0))
         .map(|d| json!(d.format("%Y-%m-%dT%H:%M:%SZ").to_string()))
         .unwrap_or(Value::Null)
 }
@@ -586,6 +639,10 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     if let Some(s) = real_staked_apr(p) {
         m.insert("realStakedApr".into(), s);
     }
+    m.insert("realApr7d".into(), json!(real_apr_7d(p)));
+    if let Some(s) = real_staked_apr_7d(p) {
+        m.insert("realStakedApr7d".into(), s);
+    }
     m.insert("aprPct".into(), num(round2(headline_apr(p))));
     m.insert("aprKind".into(), json!(apr_kind));
     m.insert("aprSource".into(), json!(if measured { "measured" } else { "estimated from volume" }));
@@ -594,6 +651,7 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     m.insert("volume24hUsd".into(), opt_num(p.volume_24h_usd.map(js_round)));
     m.insert("fees24hUsd".into(), opt_num(p.fees_24h_usd.map(js_round)));
     m.insert("statsUpdatedAt".into(), stats_time(p));
+    m.insert("createdAt".into(), iso(p.created_at));
     m.insert("stablePair".into(), json!(p.stable()));
     m.insert("inRangePct".into(), opt_num(ry.and_then(|r| r.in_range_pct)));
     m.insert("vsHoldPct".into(), opt_num(ry.and_then(|r| r.net_pct).map(round2)));
@@ -610,16 +668,7 @@ pub fn brief(p: &Pool, risk: &Risk) -> Value {
     // data.ts aprContext: how much to trust the APR.
     let apr = headline_apr(p);
     let days = ry.and_then(|r| r.days);
-    let confidence = if p.apr_range.is_some() {
-        match (ry.is_some(), days) {
-            (true, Some(d)) if d >= 30.0 => "high",
-            (true, Some(d)) if d >= 14.0 => "medium",
-            _ => "low",
-        }
-    } else {
-        "medium"
-    };
-    m.insert("aprConfidence".into(), json!(confidence));
+    m.insert("aprConfidence".into(), json!(apr_confidence(p)));
     m.insert(
         "aprNote".into(),
         if apr > 200.0 {
@@ -693,5 +742,37 @@ mod tests {
         // The daily measured range stays first where there is one.
         (p.apr_range, p.range_yield) = (Some(70.0), Some(RangeYield { days: Some(7.0), ..Default::default() }));
         assert_eq!(row(&p), (Some(70.0), "measured".into(), "low".into(), Some(40.0)));
+    }
+
+    #[test]
+    fn a_list_of_coins_finds_pools_between_them() {
+        let p = |pair: &str, dex: &str| Pool { pair: pair.into(), project: dex.into(), underlying_tokens: Some(pair.split('-').map(|x| format!("0x{x}")).collect()), ..Pool::default() };
+        let l = [p("WETH-USDC", "uniswap-v3"), p("cbBTC-WETH", "aero"), p("USDC-cbBTC", "aero"), p("WETH-PEPE", "aero"), p("UNI-USDC", "aero"), p("USDC", "aero")];
+        let f = |q: &str| search(&l, q).iter().map(|p| p.pair.clone()).collect::<Vec<_>>();
+        let three = ["WETH-USDC", "cbBTC-WETH", "USDC-cbBTC"];
+        for q in ["ETH, USDC, cbBTC", "ETH USDC cbBTC", "eth,usdc,cbbtc", "ETH/USDC/cbBTC", "0xWETH, USDC, cbBTC", "ETH, USDC, cbBTC, ETH"] {
+            assert_eq!(f(q), three, "{q}");
+        }
+        assert_eq!(f("ETH, USDC, cbBTC aero"), ["cbBTC-WETH", "USDC-cbBTC"]);
+        // As before: one coin, two coins in any writing, a DEX, a word nobody knows.
+        assert_eq!((f("ETH,USDC"), f("ETH USDC"), f("WETH-USDC")), (vec!["WETH-USDC".to_string()], vec!["WETH-USDC".to_string()], vec!["WETH-USDC".to_string()]));
+        assert_eq!((f("cbBTC").len(), f("aero").len(), f("").len()), (2, 5, 6));
+        assert!(f("ETH, USDC, NOPE").is_empty() && f("ETH USDC PEPE NOPE").is_empty() && f("ETH, PEPE, NOPE").is_empty());
+        // Without commas a third word that names the DEX still does; in a list with commas it is the coin.
+        assert_eq!((f("ETH USDC UNI"), f("ETH, USDC, UNI")), (vec!["WETH-USDC".to_string()], vec!["WETH-USDC".to_string(), "UNI-USDC".to_string()]));
+    }
+
+    #[test]
+    fn the_last_week_stands_beside_the_month() {
+        let mut p = pool(1e6, Some(1e6));
+        p.measured = Some(json!([{ "range": "±5%", "aprPct": 21.5, "days": 30.0 }]));
+        assert!(brief(&p, &pool_risk(&p))["realApr7d"].is_null() && real_apr_7d_pct(&p) < 0.0 && brief(&p, &pool_risk(&p))["createdAt"].is_null());
+        p.measured = Some(json!([{ "range": "±5%", "aprPct": 21.5, "days": 30.0, "last7d": { "aprPct": 9.0, "netPct": -0.5, "inRangePct": 80.0, "days": 7.0 } }]));
+        p.staked_measured = Some(json!({ "ranges": [{ "range": "±5%", "aprPct": 48.0, "days": 30.0, "last7d": { "aprPct": 11.0, "netPct": 0.1, "inRangePct": 80.0, "days": 7 } }] }));
+        p.created_at = Some(1_798_000_000.0);
+        let b = brief(&p, &pool_risk(&p));
+        assert_eq!(b["realApr7d"], json!({ "aprPct": 9.0, "range": "±5%", "inRangePct": 80.0, "vsHoldPct": -0.5, "days": 7.0 }));
+        assert_eq!((b["realApr"]["aprPct"].as_f64(), b["realStakedApr7d"]["aprPct"].as_f64(), real_apr_7d_pct(&p)), (Some(21.5), Some(11.0), 11.0));
+        assert_eq!(b["createdAt"], "2026-12-23T04:26:40Z");
     }
 }

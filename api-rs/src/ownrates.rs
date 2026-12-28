@@ -76,6 +76,8 @@ struct Asset<'a> {
     symbol: &'a str,
     address: &'a str,
     ltv: f64,
+    /// The loan's share of this collateral at which it is sold off (0.83), where the protocol says it.
+    liq: Option<f64>,
     borrowable: bool,
     borrow_apy: f64,
     borrow_reward: f64,
@@ -83,7 +85,7 @@ struct Asset<'a> {
     supplied: f64,
 }
 fn asset(a: Asset) -> Value {
-    json!({ "symbol": a.symbol, "address": a.address, "ltv": a.ltv, "borrowable": a.borrowable, "borrowApy": a.borrow_apy, "borrowReward": a.borrow_reward, "availableUsd": a.available, "suppliedUsd": a.supplied })
+    json!({ "symbol": a.symbol, "address": a.address, "ltv": a.ltv, "liqLtv": a.liq.filter(|x| a.ltv > 0.0 && (a.ltv..=1.0).contains(x)), "borrowable": a.borrowable, "borrowApy": a.borrow_apy, "borrowReward": a.borrow_reward, "availableUsd": a.available, "suppliedUsd": a.supplied })
 }
 fn market(project: &str, chain_id: i64, name: Option<&str>, assets: Vec<Value>) -> Value {
     json!({ "project": project, "chain": chain(chain_id), "chainId": chain_id, "market": name, "assets": assets })
@@ -144,10 +146,15 @@ async fn gql(http: &reqwest::Client, url: &str, query: &str) -> anyhow::Result<V
 
 // ---- Aave V3 and V4: Aave's own API ----
 
+/// What can still be borrowed: what lies there, or what is left under the cap. A cap of 0 is no cap.
+fn under_cap(free: f64, lent: f64, cap: f64) -> f64 {
+    if cap > 0.0 { free.min(cap - lent).max(0.0) } else { free }
+}
+
 async fn aave_v3(http: &reqwest::Client) -> Read {
     const URL: &str = "https://api.v3.aave.com/graphql";
     let ids: Vec<i64> = gql(http, URL, "{ chains { chainId } }").await?["chains"].as_array().into_iter().flatten().filter_map(|c| c["chainId"].as_i64()).filter(|c| *c != 84532).collect();
-    let q = format!("{{ markets(request: {{ chainIds: {ids:?} }}) {{ name address chain {{ chainId }} reserves {{ underlyingToken {{ address symbol }} isFrozen isPaused size {{ usd }} supplyInfo {{ apy {{ value }} maxLTV {{ value }} }} borrowInfo {{ apy {{ value }} total {{ usd }} availableLiquidity {{ usd }} borrowingState }} incentives {{ __typename ... on AaveSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on MeritSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on MerklSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on AaveBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} ... on MeritBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} ... on MerklBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} }} }} }} }}");
+    let q = format!("{{ markets(request: {{ chainIds: {ids:?} }}) {{ name address chain {{ chainId }} reserves {{ underlyingToken {{ address symbol }} isFrozen isPaused size {{ usd }} supplyInfo {{ apy {{ value }} maxLTV {{ value }} liquidationThreshold {{ value }} supplyCapReached }} borrowInfo {{ apy {{ value }} borrowCap {{ usd }} total {{ usd }} availableLiquidity {{ usd }} borrowingState }} incentives {{ __typename ... on AaveSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on MeritSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on MerklSupplyIncentive {{ s: extraSupplyApr {{ value }} }} ... on AaveBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} ... on MeritBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} ... on MerklBorrowIncentive {{ b: borrowAprDiscount {{ value }} }} }} }} }} }}");
     let d = gql(http, URL, &q).await?;
     let mut out = Out::default();
     for m in d["markets"].as_array().into_iter().flatten() {
@@ -167,10 +174,16 @@ async fn aave_v3(http: &reqwest::Client) -> Read {
                 base: n(&r["supplyInfo"]["apy"]["value"]) * 100.0, reward: extra("s"), underlying: addr, address: None,
                 probe: Some((pool.into(), with_addr("getReserveNormalizedIncome(address)", addr), 0)),
             }));
-            assets.push(asset(Asset {
-                symbol: sym, address: addr, ltv: n(&r["supplyInfo"]["maxLTV"]["value"]), borrowable: r["borrowInfo"]["borrowingState"] == "ENABLED",
-                borrow_apy: n(&r["borrowInfo"]["apy"]["value"]) * 100.0, borrow_reward: extra("b"), available: n(&r["borrowInfo"]["availableLiquidity"]["usd"]), supplied: size,
-            }));
+            // Aave lends up to a cap for each coin, often far less than what lies there.
+            let cap = n(&r["borrowInfo"]["borrowCap"]["usd"]);
+            let free = n(&r["borrowInfo"]["availableLiquidity"]["usd"]);
+            let mut a = asset(Asset {
+                symbol: sym, address: addr, ltv: n(&r["supplyInfo"]["maxLTV"]["value"]), liq: Some(n(&r["supplyInfo"]["liquidationThreshold"]["value"])), borrowable: r["borrowInfo"]["borrowingState"] == "ENABLED",
+                borrow_apy: n(&r["borrowInfo"]["apy"]["value"]) * 100.0, borrow_reward: extra("b"), available: under_cap(free, lent, cap), supplied: size,
+            });
+            // No more of this coin is taken in: it cannot become new collateral.
+            a["full"] = json!(r["supplyInfo"]["supplyCapReached"] == true);
+            assets.push(a);
         }
         out.markets.push(market("aave-v3", cid, special, assets));
     }
@@ -204,6 +217,8 @@ async fn aave_v4(http: &reqwest::Client) -> Read {
         }
         spokes.entry((cid, spoke.into(), name.into())).or_default().push(asset(Asset {
             symbol: sym, address: addr, ltv: if r["canUseAsCollateral"] == true { n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0 } else { 0.0 },
+            // One number is both: the most that can be borrowed and the line at which it is sold off.
+            liq: Some(n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0),
             borrowable: r["canBorrow"] == true, borrow_apy: n(&m["borrowApy"]["normalized"]), borrow_reward: 0.0,
             available: n(&m["borrowable"]["exchange"]["value"]), supplied: size,
         }));
@@ -249,11 +264,17 @@ async fn aave_copy(http: &reqwest::Client, project: &str, cid: i64, pool: &str, 
             project, chain: cid, key: a.clone(), symbol: name, meta: None, tvl: ((size - lent) * usd).max(0.0), base: apy_from_second(u256_f(b, 2) / 1e27 / YEAR), reward: 0.0,
             underlying: a, address: None, probe: Some((p.clone(), with_addr("getReserveNormalizedIncome(address)", a), 0)),
         }));
-        list.push(asset(Asset { symbol: name, address: a, ltv: (cfg & 0xffff) as f64 / 10_000.0, borrowable: bit(58), borrow_apy: apy_from_second(u256_f(b, 4) / 1e27 / YEAR), borrow_reward: 0.0, available: ((size - lent) * usd).max(0.0), supplied: size * usd }));
+        list.push(asset(Asset { symbol: name, address: a, ltv: (cfg & 0xffff) as f64 / 10_000.0, liq: Some(((cfg >> 16) & 0xffff) as f64 / 10_000.0), borrowable: bit(58), borrow_apy: apy_from_second(u256_f(b, 4) / 1e27 / YEAR), borrow_reward: 0.0, available: under_cap(((size - lent) * usd).max(0.0), lent * usd, borrow_cap(b) * price / 1e8), supplied: size * usd }));
     }
     anyhow::ensure!(!out.rows.is_empty(), "{project}: no reserve could be read");
     out.markets.push(market(project, cid, None, list));
     Ok(out)
+}
+
+/// The most a reserve lends in whole coins, from Aave's packed settings (bits 80 to 115). 0 is no cap.
+fn borrow_cap(reserve: &[u8]) -> f64 {
+    let low = reserve.get(16..32).map_or(0, |x| u128::from_be_bytes(x.try_into().unwrap()));
+    ((low >> 80) & 0xf_ffff_ffff) as f64
 }
 
 async fn aave_oracle(http: &reqwest::Client, cid: i64, pool: &str) -> Option<String> {
@@ -302,8 +323,8 @@ async fn felix(http: &reqwest::Client) -> Read {
         }
         let (debt, pool, rate, name) = (debt / 1e18, pool / 1e18, rate / 1e16, sym.get(coin).map(String::as_str).unwrap_or("?"));
         out.rows.extend(row(Row { project: "felix-cdp", chain: 999, key: parts[i].1.clone(), symbol: "feUSD", meta: Some(format!("Stability pool ({name})")), tvl: pool, base: if pool > 0.0 { rate * 0.75 * debt / pool } else { 0.0 }, reward: 0.0, underlying: FEUSD, address: Some(parts[i].1.clone()), probe: None }));
-        let coll = asset(Asset { symbol: name, address: coin, ltv: 1e18 / mcr, borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: coll / 10f64.powi(dec as i32) * price / 1e8 });
-        let mut usd = asset(Asset { symbol: "feUSD", address: FEUSD, ltv: 0.0, borrowable: true, borrow_apy: rate, borrow_reward: 0.0, available: 0.0, supplied: 0.0 });
+        let coll = asset(Asset { symbol: name, address: coin, ltv: 1e18 / mcr, liq: Some(1e18 / mcr), borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: coll / 10f64.powi(dec as i32) * price / 1e8 });
+        let mut usd = asset(Asset { symbol: "feUSD", address: FEUSD, ltv: 0.0, liq: None, borrowable: true, borrow_apy: rate, borrow_reward: 0.0, available: 0.0, supplied: 0.0 });
         usd["minted"] = json!(true);
         out.markets.push(market("felix-cdp", 999, Some(&format!("{name} collateral")), vec![coll, usd]));
     }
@@ -438,15 +459,15 @@ async fn comets_on(http: &reqwest::Client, cid: i64, comp_usd: f64, majors: &Has
         }
     }
     let r = mc(http, cid, &calls).await;
-    // AssetInfo: 1 asset, 2 price feed, 3 scale, 4 borrow collateral factor.
+    // AssetInfo: 1 asset, 2 price feed, 3 scale, 4 borrow collateral factor, 5 liquidate collateral factor.
     let mut calls = Vec::new();
-    let mut colls: Vec<Vec<(String, f64, f64, usize)>> = Vec::new();
+    let mut colls: Vec<Vec<(String, f64, [f64; 2], usize)>> = Vec::new();
     for (i, c) in list.iter().enumerate() {
         let mut v = Vec::new();
         for k in 0..g(i, 6).unwrap_or(0.0) as usize {
             let Some(b) = r[slot[i] + 3 + k].as_ref().filter(|b| b.len() >= 8 * 32) else { continue };
             let a = word_addr(b, 1);
-            v.push((a.clone(), u256_f(b, 3), u256_f(b, 4) / 1e18, calls.len()));
+            v.push((a.clone(), u256_f(b, 3), [u256_f(b, 4) / 1e18, u256_f(b, 5) / 1e18], calls.len()));
             calls.extend([(c.clone(), with_addr("totalsCollateral(address)", &a)), (c.clone(), with_addr("getPrice(address)", &word_addr(b, 2)))]);
         }
         colls.push(v);
@@ -472,10 +493,10 @@ async fn comets_on(http: &reqwest::Client, cid: i64, comp_usd: f64, majors: &Has
                 underlying: &base, address: Some(c.to_lowercase()), probe: Some((c.clone(), sel("totalsBasic()"), 0)),
             }));
         }
-        let mut assets = vec![asset(Asset { symbol: &bsym, address: &base, ltv: 0.0, borrowable: g(i, 11) != Some(1.0), borrow_apy: apy_from_second(br / 1e18), borrow_reward: comp(g(i, 8), lent * usd), available: ((size - lent) * usd).max(0.0), supplied: size * usd })];
+        let mut assets = vec![asset(Asset { symbol: &bsym, address: &base, ltv: 0.0, liq: None, borrowable: g(i, 11) != Some(1.0), borrow_apy: apy_from_second(br / 1e18), borrow_reward: comp(g(i, 8), lent * usd), available: ((size - lent) * usd).max(0.0), supplied: size * usd })];
         for (a, scale, cf, k) in &colls[i] {
             let (Some(total), Some(px)) = (at(&t, *k, 0), at(&t, k + 1, 0)) else { continue };
-            assets.push(asset(Asset { symbol: &name(a), address: a, ltv: *cf, borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: total / scale.max(1.0) * px / 1e8 * unit }));
+            assets.push(asset(Asset { symbol: &name(a), address: a, ltv: cf[0], liq: Some(cf[1]), borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: total / scale.max(1.0) * px / 1e8 * unit }));
         }
         out.markets.push(market("compound-v3", cid, Some(&market_name), assets));
     }
@@ -509,23 +530,25 @@ async fn ctokens(http: &reqwest::Client, project: &str, cid: i64, comptroller: &
     let calls: Vec<_> = ts.iter().flat_map(|t| [
         (t.clone(), sel("underlying()")), (t.clone(), sel(sr)), (t.clone(), sel(br)), (t.clone(), sel("getCash()")), (t.clone(), sel("totalBorrows()")),
         (oracle.clone(), with_addr("getUnderlyingPrice(address)", t)), (c.clone(), with_addr("markets(address)", t)),
-        (c.clone(), with_addr("mintGuardianPaused(address)", t)), (c.clone(), with_addr("borrowGuardianPaused(address)", t)),
+        (c.clone(), with_addr("mintGuardianPaused(address)", t)), (c.clone(), with_addr("borrowGuardianPaused(address)", t)), (c.clone(), with_addr("borrowCaps(address)", t)),
     ]).collect();
     let d = mc(http, cid, &calls).await;
-    let under: Vec<String> = (0..ts.len()).map(|i| addr_at(&d, i * 9).unwrap_or_else(|| "0x0000000000000000000000000000000000000000".into())).collect();
+    let under: Vec<String> = (0..ts.len()).map(|i| addr_at(&d, i * 10).unwrap_or_else(|| "0x0000000000000000000000000000000000000000".into())).collect();
     let sym = symbols(http, cid, &under).await;
     let apy = |r: f64| ((r / 1e18 * per_year).exp() - 1.0) * 100.0;
     let mut out = Out::default();
     let mut assets = Vec::new();
     for (i, t) in ts.iter().enumerate() {
-        let g = |k: usize| at(&d, i * 9 + k, 0);
+        let g = |k: usize| at(&d, i * 10 + k, 0);
         let (Some(s_rate), Some(b_rate), Some(cash), Some(lent), Some(px)) = (g(1), g(2), g(3), g(4), g(5)) else { continue };
-        let name = sym.get(&under[i]).map(String::as_str).unwrap_or(if d[i * 9].is_none() { "ETH" } else { "?" });
+        let name = sym.get(&under[i]).map(String::as_str).unwrap_or(if d[i * 10].is_none() { "ETH" } else { "?" });
         let usd = |x: f64| x * px / 1e36;
         if g(7) != Some(1.0) {
             out.rows.extend(row(Row { project, chain: cid, key: t.clone(), symbol: name, meta: None, tvl: usd(cash), base: apy(s_rate), reward: 0.0, underlying: &under[i], address: Some(t.clone()), probe: Some((t.clone(), sel("exchangeRateStored()"), 0)) }));
         }
-        assets.push(asset(Asset { symbol: name, address: &under[i], ltv: at(&d, i * 9 + 6, 1).unwrap_or(0.0) / 1e18, borrowable: g(8) != Some(1.0), borrow_apy: apy(b_rate), borrow_reward: 0.0, available: usd(cash), supplied: usd(cash + lent) }));
+        // Compound V2 and its copies have one number for both: the most to borrow and the line at which it is sold off.
+        let factor = at(&d, i * 10 + 6, 1).unwrap_or(0.0) / 1e18;
+        assets.push(asset(Asset { symbol: name, address: &under[i], ltv: factor, liq: Some(factor), borrowable: g(8) != Some(1.0), borrow_apy: apy(b_rate), borrow_reward: 0.0, available: under_cap(usd(cash), usd(lent), usd(g(9).unwrap_or(0.0))), supplied: usd(cash + lent) }));
     }
     anyhow::ensure!(!assets.is_empty(), "{project} on {cid}: nothing read");
     out.markets.push(market(project, cid, None, assets));
@@ -543,7 +566,7 @@ async fn venus(http: &reqwest::Client) -> Read {
             let (sym, addr, v) = (s(&m["underlyingSymbol"]), s(&m["underlyingAddress"]), s(&m["address"]));
             let (free, size) = (n(&m["liquidityCents"]) / 100.0, n(&m["totalSupplyUnderlyingCents"]) / 100.0);
             out.rows.extend(row(Row { project: "venus-core-pool", chain: cid, key: v.into(), symbol: sym, meta: None, tvl: free, base: n(&m["supplyApy"]), reward: n(&m["supplyXvsApy"]), underlying: addr, address: Some(v.to_lowercase()), probe: Some((v.into(), sel("exchangeRateStored()"), 0)) }));
-            assets.push(asset(Asset { symbol: sym, address: addr, ltv: if m["canBeCollateral"] == false { 0.0 } else { n(&m["collateralFactorMantissa"]) / 1e18 }, borrowable: m["isBorrowable"] != false, borrow_apy: n(&m["borrowApy"]), borrow_reward: n(&m["borrowXvsApy"]), available: free, supplied: size }));
+            assets.push(asset(Asset { symbol: sym, address: addr, ltv: if m["canBeCollateral"] == false { 0.0 } else { n(&m["collateralFactorMantissa"]) / 1e18 }, liq: m["liquidationThresholdMantissa"].as_str().and_then(|x| x.parse::<f64>().ok()).map(|x| x / 1e18), borrowable: m["isBorrowable"] != false, borrow_apy: n(&m["borrowApy"]), borrow_reward: n(&m["borrowXvsApy"]), available: under_cap(free, n(&m["totalBorrowCents"]) / 100.0, n(&m["borrowCapsMantissa"]) / 10f64.powf(n(&m["underlyingDecimal"])) * n(&m["tokenPriceCents"]) / 100.0), supplied: size }));
         }
         out.markets.push(market("venus-core-pool", cid, None, assets));
     }
@@ -576,8 +599,8 @@ fn fluid_vault(project: &str, cid: i64, v: &Value, ltv_unit: f64, sol: Option<(f
     let amount = |t: &Value, x: &Value| n(x) / 10f64.powf(n(&t["decimals"])) * n(&t["price"]);
     let name = |t: &Value| { let u = s(&t["uiSymbol"]); if u.is_empty() { s(&t["symbol"]).to_string() } else { u.to_string() } };
     market(project, cid, Some(&format!("{}/{} vault {}", name(a), name(b), v["id"].as_str().map(String::from).unwrap_or_else(|| v["id"].to_string()))), vec![
-        asset(Asset { symbol: &name(a), address: s(&a["address"]), ltv: n(&v["collateralFactor"]) / ltv_unit, borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: amount(a, &v["totalSupply"]) }),
-        asset(Asset { symbol: &name(b), address: s(&b["address"]), ltv: 0.0, borrowable: true, borrow_apy: rate, borrow_reward: 0.0, available: amount(b, &v["borrowable"]), supplied: 0.0 }),
+        asset(Asset { symbol: &name(a), address: s(&a["address"]), ltv: n(&v["collateralFactor"]) / ltv_unit, liq: Some(n(&v["liquidationThreshold"]) / ltv_unit), borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: amount(a, &v["totalSupply"]) }),
+        asset(Asset { symbol: &name(b), address: s(&b["address"]), ltv: 0.0, liq: None, borrowable: true, borrow_apy: rate, borrow_reward: 0.0, available: amount(b, &v["borrowable"]), supplied: 0.0 }),
     ])
 }
 
@@ -627,7 +650,7 @@ async fn kamino(http: &reqwest::Client) -> Read {
             names.insert(mint.to_string(), sym.to_string());
             let (size, lent) = (n(&r["totalSupplyUsd"]), n(&r["totalBorrowUsd"]));
             out.rows.extend(row(Row { project: "kamino-lend", chain: -1, key: format!("{id}:{}", s(&r["reserve"])), symbol: sym, meta: Some(name.clone()), tvl: (size - lent).max(0.0), base: n(&r["supplyApy"]) * 100.0, reward: 0.0, underlying: mint, address: None, probe: None }));
-            assets.push(asset(Asset { symbol: sym, address: mint, ltv: n(&r["maxLtv"]), borrowable: n(&r["borrowApy"]) > 0.0, borrow_apy: n(&r["borrowApy"]) * 100.0, borrow_reward: 0.0, available: (size - lent).max(0.0), supplied: size }));
+            assets.push(asset(Asset { symbol: sym, address: mint, ltv: n(&r["maxLtv"]), liq: None, borrowable: n(&r["borrowApy"]) > 0.0, borrow_apy: n(&r["borrowApy"]) * 100.0, borrow_reward: 0.0, available: (size - lent).max(0.0), supplied: size }));
         }
         out.markets.push(market("kamino-lend", -1, Some(name), assets));
     }
@@ -1220,6 +1243,26 @@ pub async fn markets(http: &reqwest::Client) -> Arc<Vec<Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cap_limits_what_can_be_borrowed() {
+        assert_eq!(under_cap(350e6, 90e6, 100e6), 10e6);
+        assert_eq!((under_cap(5e6, 90e6, 100e6), under_cap(5e6, 120e6, 100e6), under_cap(5e6, 90e6, 0.0)), (5e6, 0.0, 5e6));
+    }
+
+    #[test]
+    fn the_cap_is_read_from_the_packed_settings() {
+        let mut b = [0u8; 32];
+        b[16..].copy_from_slice(&((7u128 << 116) | (1_234_567u128 << 80) | 0xffff).to_be_bytes());
+        assert_eq!((borrow_cap(&b), borrow_cap(&[])), (1_234_567.0, 0.0));
+    }
+
+    #[test]
+    fn a_line_under_the_most_to_borrow_is_not_believed() {
+        let a = |ltv: f64, liq: Option<f64>| asset(Asset { symbol: "WETH", address: "0x1", ltv, liq, borrowable: false, borrow_apy: 0.0, borrow_reward: 0.0, available: 0.0, supplied: 0.0 })["liqLtv"].clone();
+        assert_eq!((a(0.8, Some(0.83)), a(0.8, Some(0.8))), (json!(0.83), json!(0.8)));
+        assert!(a(0.8, Some(0.0)).is_null() && a(0.8, Some(8.3)).is_null() && a(0.8, None).is_null() && a(0.0, Some(0.5)).is_null());
+    }
 
     #[test]
     fn absurd_rows_are_left_out() {

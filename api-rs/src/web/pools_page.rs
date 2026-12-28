@@ -7,6 +7,50 @@ use super::*;
 const PER_PAGE: usize = 100;
 
 const AERO_SORTS: [(&str, &str); 5] = [("size", "TVL"), ("gain", "Staking won by most"), ("loss", "Fees won by most"), ("apr", "Best staked APR"), ("aero", "Most AERO paid")];
+/// One view of the list. A new one is a line here; what it asks the tool for is `ask`.
+struct Kind {
+    /// In the address: `/pools?kind=...`. Empty: every pool.
+    key: &'static str,
+    label: &'static str,
+    /// The page's heading, and the words for search engines: "Top ... Liquidity Pools", "live ... liquidity pools".
+    h1: &'static str,
+    title: &'static str,
+    what: &'static str,
+    ask: Option<(&'static str, &'static str)>,
+}
+
+const KINDS: [Kind; 7] = [
+    Kind { key: "", label: "All types", h1: "Pools", title: "DeFi", what: "DeFi", ask: None },
+    Kind { key: "stable", label: "Stablecoins", h1: "Stablecoin pools", title: "Stablecoin", what: "stablecoin", ask: Some(("category", "stablecoins")) },
+    Kind { key: "blue_chip", label: "Large coins", h1: "Pools of large coins", title: "Large Coin", what: "large coin", ask: Some(("category", "blue_chip")) },
+    Kind { key: "correlated", label: "Same price", h1: "Pools of coins that follow the same price", title: "Correlated", what: "correlated", ask: Some(("category", "correlated")) },
+    Kind { key: "new", label: "New", h1: "New pools", title: "New", what: "new", ask: Some(("category", "new")) },
+    Kind { key: "rwa", label: "Real assets", h1: "Real world asset pools", title: "", what: "real world asset", ask: Some(("rwaOnly", "")) },
+    Kind { key: "aero", label: "Aero staking", h1: "Aero pools: stake or not", title: "", what: "", ask: None },
+];
+
+/// The view an address asks for. `stable=1` and `rwa=1` are from before there was one choice, `category` is the API's word.
+fn kind_of(q: &HashMap<String, String>) -> &'static Kind {
+    let g = |k: &str| q.get(k).map(|v| v.trim().to_lowercase()).unwrap_or_default();
+    let at = |key: &str| KINDS.iter().find(|k| !key.is_empty() && k.key == key);
+    let by_category = || { let c = g("category").replace('-', "_"); KINDS.iter().find(|k| k.ask == Some(("category", c.as_str()))) };
+    at(&g("kind")).or_else(by_category).or_else(|| at(if g("rwa") == "1" { "rwa" } else if g("stable") == "1" { "stable" } else { "" })).unwrap_or(&KINDS[0])
+}
+
+/// A row as the 7 day list shows it: that week in place of the 30 days.
+fn as_week(p: &Value) -> Value {
+    let mut p = p.clone();
+    p["realApr"] = p["realApr7d"].clone();
+    p["realStakedApr"] = p["realStakedApr7d"].clone();
+    p
+}
+
+/// "3d", its age, for the list of new pools.
+fn age(p: &Value, now: i64) -> Option<String> {
+    let t = chrono::DateTime::parse_from_rfc3339(p["createdAt"].as_str()?).ok()?.timestamp();
+    Some(match (now - t).max(0) / 86_400 { 0 => "today".into(), d => format!("{d}d") })
+}
+
 const AERO_CHAINS: [&str; 6] = ["Base", "Ethereum", "OP Mainnet", "Arbitrum", "Ink", "Arc"];
 
 /// The tool's answer in two words, with its color.
@@ -38,11 +82,17 @@ fn row(p: &Value, key: &str, note: &str, cells: [String; 5]) -> String {
     )
 }
 
-/// The rows of `top_pools`. The extra column is what the list is sorted by: fees, or volume.
-fn rows(pools: &[Value], volume: bool) -> String {
+/// The rows of `top_pools`. The extra column is what the list is sorted by: fees, or volume. Sorted by the last 7 days,
+/// both rates are of those days, and a pool without them says so.
+fn rows(pools: &[Value], sort: &str, new: bool) -> String {
+    let (volume, week, now) = (sort == "volume", sort == "apr7d", chrono::Utc::now().timestamp());
     pools.iter().map(|p| {
+        let seven = if week { as_week(p) } else { Value::Null };
+        let apr = if week && seven["realApr"].is_null() { UNSURE.to_string() } else { apr_cell(if week { &seven } else { p }) };
+        let staked = staked_cell(if week { &seven } else { p });
         let asset = [p["rwa"]["type"].as_str(), p["rwa"]["issuer"].as_str()].into_iter().flatten().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ").replace('-', " ");
-        row(p, s(p, "key"), &asset, [staked_cell(p), apr_cell(p), usd_v(&p["tvlUsd"]), usd_v(&p[if volume { "volume24hUsd" } else { "fees24hUsd" }]), risk_badge(s(p, "risk"))])
+        let asset = if new { age(p, now).unwrap_or(asset) } else { asset };
+        row(p, s(p, "key"), &asset, [staked, apr, usd_v(&p["tvlUsd"]), usd_v(&p[if volume { "volume24hUsd" } else { "fees24hUsd" }]), risk_badge(s(p, "risk"))])
     }).collect()
 }
 
@@ -58,10 +108,10 @@ fn aero_rows(pools: &[Value]) -> String {
     }).collect()
 }
 
-fn list(cols: &[Col], rows: String) -> String {
+fn list(cols: &[Col], rows: String, none: &str) -> String {
     let [stk, apr, tvl, extra, risk] = cols else { return String::new() };
     let h = |c: &Col| format!(r#"<span class="{} k">{}</span>"#, c.1, c.0);
-    format!(r#"<section class="panel plist{}"><div class="plh"><span></span>{}{}{}{}{}<span></span></div>{}</section>"#, if extra.0 == "Better" { " av" } else { "" }, h(stk), h(apr), h(extra), h(tvl), h(risk), if rows.is_empty() { r#"<p class="pad muted">No pools match. Try fewer filters.</p>"#.to_string() } else { format!("<ul data-fold>{rows}</ul>") })
+    format!(r#"<section class="panel plist{}"><div class="plh"><span></span>{}{}{}{}{}<span></span></div>{}</section>"#, if extra.0 == "Better" { " av" } else { "" }, h(stk), h(apr), h(extra), h(tvl), h(risk), if rows.is_empty() { format!(r#"<p class="pad muted">{none}</p>"#) } else { format!("<ul data-fold>{rows}</ul>") })
 }
 
 fn own(l: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -73,14 +123,10 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
         std::sync::LazyLock::new(|| std::sync::RwLock::new((0, HashMap::new())));
     let g = |k: &str| qm.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (chain, dex, query, sort, risk, min) = (g("chain"), g("dex"), g("q"), g("sort"), g("risk"), g("min"));
-    // `stable=1` and `rwa=1` are the addresses from before there was one choice for the kind.
-    let kind = match g("kind").as_str() {
-        k @ ("stable" | "rwa" | "aero") => k.to_string(),
-        _ if g("rwa") == "1" => "rwa".into(),
-        _ if g("stable") == "1" => "stable".into(),
-        _ => String::new(),
-    };
+    let view = kind_of(&qm);
+    let kind = view.key.to_string();
     let aero = kind == "aero";
+    let known = !aero && g("known") == "1";
     let sort = match sort.as_str() {
         x if aero => AERO_SORTS.iter().map(|x| x.0).find(|y| *y == x).unwrap_or("size").to_string(),
         "" | "size" | "gain" | "loss" | "aero" => "fees".into(),
@@ -88,7 +134,7 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     };
     let page: usize = g("page").parse().unwrap_or(1).clamp(1, 100_000);
     let snap_id = crate::snapshot_now(&app).await.map(|s| std::sync::Arc::as_ptr(&s) as usize ^ s.pools.len()).unwrap_or(0);
-    let cache_key = format!("{chain}|{dex}|{query}|{sort}|{risk}|{kind}|{min}|{page}");
+    let cache_key = format!("{chain}|{dex}|{query}|{sort}|{risk}|{kind}|{min}|{known}|{page}");
     if snap_id != 0 && !aero {
         if let Some(hit) = CACHE.read().ok().filter(|g| g.0 == snap_id).and_then(|g| g.1.get(&cache_key).cloned()) {
             return ok(hit, "public, max-age=60");
@@ -98,13 +144,13 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     let list_of = |half: usize| {
         let skip = (page - 1) * PER_PAGE + half * PER_PAGE / 2;
         // "APR" on this page is the one it shows.
-        let mut a = if aero { args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE / 2)), ("offset", json!(skip))]) } else { args(&[("sortBy", json!(if sort == "apr" { "realApr" } else { &sort })), ("limit", json!(PER_PAGE / 2)), ("offset", json!(skip)), ("minTvlUsd", json!(min.parse::<f64>().unwrap_or(100_000.0)))]) };
+        let mut a = if aero { args(&[("sortBy", json!(sort)), ("limit", json!(PER_PAGE / 2)), ("offset", json!(skip))]) } else { args(&[("sortBy", json!(match sort.as_str() { "apr" => "realApr", "apr7d" => "realApr7d", x => x })), ("limit", json!(PER_PAGE / 2)), ("offset", json!(skip)), ("minTvlUsd", json!(min.parse::<f64>().unwrap_or(100_000.0)))]) };
         let more: &[(&str, &String)] = if aero { &[("chain", &chain), ("query", &query)] } else { &[("chain", &chain), ("dex", &dex), ("query", &query), ("maxRisk", &risk)] };
         for (k, v) in more {
             if !v.is_empty() { a.insert(k.to_string(), json!(v)); }
         }
-        if kind == "stable" { a.insert("stableOnly".into(), json!(true)); }
-        if kind == "rwa" { a.insert("rwaOnly".into(), json!(true)); }
+        if let Some((k, v)) = view.ask { a.insert(k.into(), if v.is_empty() { json!(true) } else { json!(v) }); }
+        if known { a.insert("knownCoinsOnly".into(), json!(true)); }
         a
     };
     let tool = if aero { "staked_yield" } else { "top_pools" };
@@ -130,13 +176,13 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     let mut dex_opts = vec![(String::new(), "All DEXes".to_string())];
     dex_opts.extend(dex_rows.iter().map(|d| (s(d, "dex").to_string(), format!("{} ({})", shown_dex(s(d, "dex")), d["pools"]))));
     let dex_logos: Vec<String> = std::iter::once(String::new()).chain(dex_rows.iter().map(|d| s(d, "logo").to_string())).collect();
-    let kinds = own(&[("", "All pools"), ("aero", "Aero staking"), ("rwa", "Real assets"), ("stable", "Stablecoins")]);
     let risks = own(&[("", "Any risk"), ("A", "A only"), ("B", "B or better"), ("C", "C or better"), ("D", "D or better")]);
     let mins = own(&[("0", "Any"), ("10000", "$10K+"), ("100000", "$100K+"), ("1000000", "$1M+"), ("10000000", "$10M+")]);
-    let sorts = if aero { own(&AERO_SORTS) } else { own(&[("fees", "Fees 24h"), ("apr", "APR"), ("tvl", "TVL"), ("volume", "Volume 24h")]) };
+    let sorts = if aero { own(&AERO_SORTS) } else { own(&[("fees", "Fees 24h"), ("apr", "APR 30d"), ("apr7d", "APR 7d"), ("tvl", "TVL"), ("volume", "Volume")]) };
     let min_cur = if min.is_empty() { "100000".to_string() } else { min.clone() };
     let pick = |name, title, cur, none, opts, logos| ui::Pick { name, title, cur, none, opts, logos };
-    let mut filters = vec![pick("kind", "Kind", &kind, "", &kinds, &[]), pick("chain", "Network", &chain, "", &chain_opts, &chain_logos)];
+    let kinds: Vec<(String, String)> = KINDS.iter().map(|k| (k.key.to_string(), k.label.to_string())).collect();
+    let mut filters = vec![pick("kind", "Type", &kind, "", &kinds, &[]), pick("chain", "Network", &chain, "", &chain_opts, &chain_logos)];
     if !aero {
         filters.extend([pick("dex", "DEX", &dex, "", &dex_opts, &dex_logos), pick("risk", "Risk", &risk, "", &risks, &[]), pick("min", "TVL", &min_cur, "100000", &mins, &[])]);
     }
@@ -144,11 +190,14 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
         action: "/pools",
         search: Some((&query, "Token, pair or address")),
         filters,
+        toggles: if aero { vec![] } else { vec![("known", "Known coins only", known)] },
+        sheet: true,
         settings: vec![pick("sort", "Sort", &sort, if aero { "size" } else { "fees" }, &sorts, &[])],
         ..Default::default()
     }
     .html();
-    let mut body = format!(r#"<section class="bar"><h1 class="sr">{}</h1>{bar}</section>"#, match kind.as_str() { "rwa" => "Real world asset pools", "aero" => "Aero pools: stake or not", "stable" => "Stablecoin pools", _ => "Pools" });
+    let on_known = if known { "1" } else { "" }.to_string();
+    let mut body = format!(r#"<section class="bar"><h1 class="sr">{}</h1><div class="lean-top">{bar}</div></section>"#, view.h1);
     match list_a {
         Err(e) => body.push_str(&note(&e, true)),
         Ok(v) => {
@@ -157,22 +206,24 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
             if let Ok(r) = &list_b {
                 pools.extend(r["pools"].as_array().cloned().unwrap_or_default());
             }
-            let reset = if [&query, &kind, &chain, &dex, &risk, &min].iter().any(|x| !x.is_empty()) { r#"<a class="rs" href="/pools">Reset</a>"# } else { "" };
+            let reset = if [&query, &kind, &chain, &dex, &risk, &min, &on_known].iter().any(|x| !x.is_empty()) { r#"<a class="rs" href="/pools">Reset</a>"# } else { "" };
             let won = if aero { format!(". Staking won in {}, fees in {}", v["answers"]["stake"], v["answers"]["dontStake"]) } else { String::new() };
-            body.push_str(&format!(r#"<div class="pl-top"><span>{} pools{won}</span>{reset}<a href="/smart-lps">Smart LPs</a><a href="/dexes">DEXes</a></div>"#, thousands(total as u64)));
+            body.push_str(&format!(r#"<div class="pl-top"><span>{} pools{won}</span>{reset}{}<a href="/smart-lps">Smart LPs</a><a href="/dexes">DEXes</a></div>"#, thousands(total as u64), if aero { "" } else { r#"<a href="/followed">Followed</a>"# }));
             let mut cols = if aero { AERO } else { PLAIN };
             if !aero && sort == "volume" { cols[3].0 = "Volume 24h"; }
-            body.push_str(&list(&cols, if aero { aero_rows(&pools) } else { rows(&pools, sort == "volume") }));
-            let base = [("q", query.clone()), ("kind", kind.clone()), ("chain", chain.clone()), ("dex", dex.clone()), ("sort", sort.clone()), ("risk", risk.clone()), ("min", min.clone())];
-            let link = |p: usize| { let mut m = base.to_vec(); m.push(("page", p.to_string())); format!("/pools?{}", qs(&m)) };
+            if sort == "apr7d" { cols[1].0 = "APR 7d"; }
+            body.push_str(&list(&cols, if aero { aero_rows(&pools) } else { rows(&pools, &sort, kind == "new") }, if kind == "new" { "No pool here is known to be newer than 30 days. Creation dates come in with each new pool list." } else { "No pools match. Try fewer filters." }));
+            let base = [("q", query.clone()), ("kind", kind.clone()), ("chain", chain.clone()), ("dex", dex.clone()), ("sort", sort.clone()), ("risk", risk.clone()), ("min", min.clone()), ("known", on_known.clone())];
+            let link = |p: usize| { let mut m = base.to_vec(); if !known { m.pop(); } m.push(("page", p.to_string())); format!("/pools?{}", qs(&m)) };
             let pages = total.div_ceil(PER_PAGE);
             if page < pages {
                 body.push_str(&ui::more(&link(page + 1)));
             }
             let waiting = v["notReadYet"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ");
             body.push_str(&format!(
-                r#"<p class="muted plf">{} Not financial advice.{}{}</p>"#,
-                if aero { "What a range left alone paid in 30 days, as a yearly rate. ? is not certain." } else { "What a ±5% range left alone earned in 30 days, as a yearly rate (±1% for two dollars). ~ is an estimate, ? is not certain." },
+                r#"<p class="muted plf">{}{} Not financial advice.{}{}</p>"#,
+                v["category"]["definition"].as_str().map(|d| format!("{} ", esc(d))).unwrap_or_default(),
+                if sort == "apr7d" { "What a ±5% range left alone earned in the last 7 days, as a yearly rate (±1% for two dollars). A week says less than a month. ? is not known." } else if aero { "What a range left alone paid in 30 days, as a yearly rate. ? is not certain." } else { "What a ±5% range left alone earned in 30 days, as a yearly rate (±1% for two dollars). ~ is an estimate, ? is not certain." },
                 if waiting.is_empty() { String::new() } else { format!(" Not read yet: {}.", esc(&waiting)) },
                 v["updatedAt"].as_str().map(|t| format!(" Updated {}.", esc(&nice_time(t)))).unwrap_or_default()
             ));
@@ -183,14 +234,13 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
         ("aero", ..) => format!("Aero Staking{on}: Stake Your LP or Keep the Fees?"),
         ("rwa", ..) => format!("Tokenized Real World Asset (RWA) Liquidity Pools{on}"),
         (_, false, _) => format!("Top {} Liquidity Pools{on} (Live APR & TVL)", shown_dex(&dex)),
-        ("stable", ..) => format!("Top Stablecoin Liquidity Pools{on} (Live APR & TVL)"),
-        (_, true, false) => format!("Top DeFi Liquidity Pools{on} (Live APR & TVL)"),
+        (k, true, no_chain) if !(k.is_empty() && no_chain) => format!("Top {} Liquidity Pools{on} (Live APR & TVL)", view.title),
         _ => "Top DeFi Liquidity Pools (Live APR, TVL & Risk Grades)".into(),
     };
     let desc: String = if aero {
         "What Aero LP positions really earned over the last 30 days: staked for AERO, or not staked for trading fees, side by side for every measured pool.".into()
     } else {
-        let what = match (dex.is_empty(), kind.as_str()) { (false, _) => format!("{} liquidity pools", shown_dex(&dex)), (_, "rwa") => "real world asset liquidity pools".into(), (_, "stable") => "stablecoin liquidity pools".into(), _ => "DeFi liquidity pools".to_string() };
+        let what = if dex.is_empty() { format!("{} liquidity pools", view.what) } else { format!("{} liquidity pools", shown_dex(&dex)) };
         format!("Compare live {what}{} ranked by 24h fees, real 30 day APR, TVL, and risk grade. Simulate LP ranges and add liquidity in one click on BTB.", if chain.is_empty() { " across all chains" } else { &on })
     };
     // Each kind is a page of its own for search engines; other filters are views of the same list.
@@ -251,6 +301,9 @@ fn dex_table(v: &Value, chain: &str) -> String {
 
 /// The list's own rules, read by `web.rs` with the rest of the style: a line of columns on a computer, two lines on a phone.
 pub const CSS: &str = "
+main section.bar>.lean-top{margin-bottom:0}
+/* The row sits level with the first entry of the menu. */
+@media (min-width:1001px){main section.bar>.lean-top>.tb.tb{margin-top:0;margin-bottom:0}}
 .pl-top{display:flex;align-items:center;gap:16px;min-height:36px;margin-top:8px;font-size:var(--t-sub);color:var(--mute)}.pl-top span{flex:1;min-width:0}.pl-top a{display:inline-flex;align-items:center;min-height:36px;color:var(--soft)}.pl-top a:hover{color:var(--blue)}
 /* On a computer this line sits in the empty ends of the list's heading, not on a row of its own. */
 @media (min-width:761px){.pl-top .rs{display:none}.pl-top:has(+.plist:not(.nt) .plh){position:relative;z-index:1;margin:6px 0 -36px;pointer-events:none}.pl-top a{pointer-events:auto}}@media (min-width:1001px){.pl-top:has(+.plist:is(.nt,.dxl)){position:relative;z-index:1;margin:6px 0 -36px;justify-content:flex-start;pointer-events:none}.pl-top:has(+.plist:is(.nt,.dxl)) span{flex:none}main .dxt th{height:36px;padding-top:0;padding-bottom:0}main .dxt th:first-child{color:transparent}}
@@ -286,11 +339,34 @@ mod tests {
     #[test]
     fn one_calm_row() {
         let p = json!({ "key": "base:0xab", "pair": "WETH-<b>", "chain": "Base", "dex": "Aero", "feePct": 0.05, "canAddOnBtb": true, "tvlUsd": 5e6, "fees24hUsd": 1234.0, "volume24hUsd": 9e6, "risk": "A", "realApr": { "aprPct": 47.0, "days": 30.0 }, "realStakedApr": { "aprPct": 55.3 }, "rwa": { "symbol": "X", "type": "stock", "issuer": "Backed" } });
-        let h = rows(std::slice::from_ref(&p), false);
+        let h = rows(std::slice::from_ref(&p), "fees", false);
         for want in ["55.3%", "47.0%", "$5.00M", "$1,234", "stock, Backed", "/pools/base/0xab/add", "Add LP", "/pools/base/0xab#sim", "Simulate", "WETH-&lt;b&gt;"] {
             assert!(h.contains(want), "missing {want}: {h}");
         }
-        assert!(!h.contains("$9.00M") && rows(&[p], true).contains("$9.00M"), "volume only when the list is sorted by it");
+        assert!(!h.contains("$9.00M") && rows(std::slice::from_ref(&p), "volume", false).contains("$9.00M"), "volume only when the list is sorted by it");
+        // The last 7 days in place of the 30, and never the 30 under that title.
+        let h = rows(std::slice::from_ref(&p), "apr7d", false);
+        assert!(h.contains("unk") && !h.contains("47.0%") && !h.contains("55.3%"), "{h}");
+        let mut w = p.clone();
+        w["realApr7d"] = json!({ "aprPct": 12.5, "days": 7 });
+        w["createdAt"] = json!((chrono::Utc::now() - chrono::Duration::days(3)).to_rfc3339());
+        assert!(rows(std::slice::from_ref(&w), "apr7d", false).contains("12.5%"));
+        assert!(rows(std::slice::from_ref(&w), "fees", true).contains("3d") && !rows(&[w], "fees", false).contains("3d"));
+    }
+
+    #[test]
+    fn a_view_has_an_address() {
+        let k = |q: &[(&str, &str)]| kind_of(&q.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()).key;
+        assert_eq!((k(&[]), k(&[("kind", "aero")]), k(&[("kind", "nonsense")])), ("", "aero", ""));
+        // Old addresses and the API's own words.
+        assert_eq!((k(&[("stable", "1")]), k(&[("rwa", "1")]), k(&[("stable", "0")])), ("stable", "rwa", ""));
+        assert_eq!((k(&[("category", "blue-chip")]), k(&[("category", "stablecoins")]), k(&[("category", "x"), ("stable", "1")])), ("blue_chip", "stable", "stable"));
+        for v in KINDS.iter().filter_map(|x| x.ask).filter(|a| a.0 == "category") {
+            assert!(crate::categories::Category::parse(v.1).is_ok());
+        }
+        assert!(crate::categories::NAMES.iter().all(|n| KINDS.iter().any(|k| k.ask == Some(("category", *n)))));
+        // Every view is a choice of the Type filter, and the choice comes back in the address.
+        assert!(KINDS.iter().all(|x| kind_of(&HashMap::from([("kind".to_string(), x.key.to_string())])).key == x.key));
     }
 
     #[test]

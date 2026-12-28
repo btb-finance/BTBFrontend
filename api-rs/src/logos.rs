@@ -8,6 +8,7 @@
 //!   GET /api/v1/logos/token?chain=base&address=0xa,0xb   JSON: { chain, logos: { "0xa": "/logo/token/..." | null } }
 //!   GET /logo/token/{chain}/{address}                    compressed image bytes (few KB), 404 if none
 //!   GET /logo/chain/{chain}                              compressed chain icon bytes (few KB), 404 if none
+//!   GET /logo/protocol/{slug}                            the same for a lending protocol
 
 use super::*;
 use axum::extract::{Path, Query, State};
@@ -398,7 +399,36 @@ pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<Strin
     if let Some(hit) = load_cached(&key) {
         return img_response(hit);
     }
-    let url = format!("https://icons.llamao.fi/icons/chains/rsz_{k}?w=64&h=64");
+    icon(&app.http, &key, &format!("https://icons.llamao.fi/icons/chains/rsz_{k}?w=64&h=64")).await
+}
+
+/// `GET /logo/protocol/{slug}`: the logo of a lending protocol, only for those borrow_options names.
+pub async fn protocol_logo_redirect(State(app): State<App>, Path(slug): Path<String>) -> Response {
+    const KNOWN: [&str; 13] = ["aave-v3", "aave-v4", "compound-v3", "sparklend", "fluid", "moonwell", "venus", "kamino", "jupiter-lend", "hyperlend", "hypurrfi", "felix", "morpho"];
+    if !KNOWN.contains(&slug.as_str()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let key = format!("p_{slug}");
+    if let Some(hit) = load_cached(&key) {
+        return img_response(hit);
+    }
+    icon(&app.http, &key, &format!("https://icons.llamao.fi/icons/protocols/{slug}?w=64&h=64")).await
+}
+
+async fn icon(http: &reqwest::Client, key: &str, url: &str) -> Response {
+    match fetch_and_compress(http, key, url).await {
+        Some(img) => img_response(img),
+        None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),
+    }
+}
+
+/// `GET /logo/exchange/{name}` and `GET /logo/coin/{contract}`: pictures for the funding page, only for names the
+/// funding collector knows.
+pub async fn funding_logo(State(app): State<App>, Path((kind, name)): Path<(String, String)>) -> Response {
+    let ok = name.len() <= 40 && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    let key = format!("f_{kind}_{name}");
+    let url = if ok { crate::funding::picture(&kind, &name) } else { None };
+    let Some(url) = url else { return (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "No logo.").into_response() };
     match fetch_and_compress(&app.http, &key, &url).await {
         Some(img) => img_response(img),
         None => (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=300")], "Logo unavailable.").into_response(),

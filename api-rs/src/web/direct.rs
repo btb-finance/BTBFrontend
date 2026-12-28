@@ -10,7 +10,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.c
 if(!/(?:^|; )btb_wallet=0x/.test(document.cookie)){const w=document.getElementById('walletbtn');if(w)w.click();return}
 const t=b.textContent;b.disabled=true;b.textContent='Checking...';let j={};
 try{j=await(await fetch('/direct/sign',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:b.dataset.signStep})).json()}catch(_){}
-b.disabled=false;b.textContent=t;if(j.link)location.href=j.link;else window.toast&&toast(j.error||'Could not check this. Try again.','err')})})();"##;
+b.disabled=false;b.textContent=t;if(j.link){if(document.documentElement.classList.contains('embed')&&window.__leave)window.__leave(j.link);else location.href=j.link}else window.toast&&toast(j.error||'Could not check this. Try again.','err')})})();"##;
 
 /// A button for one step ({chain, recipe or actions, args}).
 pub(super) fn button(label: &str, class: &str, step: &Value) -> String {

@@ -133,40 +133,6 @@ fn stablecoins(v: &Value, pegs: &Value) -> String {
     h
 }
 
-fn funding(v: &Value, rates: &Value, coin: &str) -> String {
-    let leg = |name: &str, url: &str, apr: &Value| format!(r#"<a href="{}" target="_blank" rel="noopener">{}</a><small>{}</small>"#, esc(url), esc(&cap(name)), signed(apr));
-    let body: Vec<String> = rows(v, "opportunities").iter().map(|o| {
-        let spot = s(o, "kind") == "spot_vs_perp";
-        let days = o["breakEvenDays"].as_f64().map(|d| if d < 1.0 { ui::count((d * 24.0).ceil().max(1.0) as usize, "hour") } else { ui::count(d.ceil() as usize, "day") }).unwrap_or_else(|| "not known".into());
-        format!(r#"<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td class="n"><b>{}</b></td><td class="n xs">{days}</td></tr>"#, esc(s(o, "symbol")),
-            if spot { r#"The coin itself<small>pays nothing</small>"#.to_string() } else { leg(s(o, "longVenue"), s(o, "longTradeUrl"), &o["longAprPct"]) },
-            leg(s(o, "shortVenue"), s(o, "shortTradeUrl"), &o["shortAprPct"]), pct(&o["spreadAprPct"]))
-    }).collect();
-    let live = v["reporting"].as_u64().unwrap_or(0);
-    let mut h = if !body.is_empty() {
-        ui::lean(r#"<th>Coin</th><th>Go long</th><th>Go short</th><th class="n">Pays a year</th><th class="n xs">Fees back in</th>"#, &body, 12)
-    } else if live == 0 {
-        none("No exchange has been read yet. The first rates take a few minutes.")
-    } else if coin.is_empty() {
-        none("No difference worth a trade right now.")
-    } else {
-        none(&format!("No difference worth a trade for {coin}."))
-    };
-    if !body.is_empty() && coin.is_empty() {
-        h.push_str(&foot("Left out: coins whose two prices differ by more than 3%."));
-    }
-    let each: Vec<String> = rows(rates, "rates").iter().map(|r| format!(r#"<tr><td><a href="{}" target="_blank" rel="noopener">{}</a></td><td class="n"><b>{}</b></td><td class="n">{}</td><td class="n xs">{}</td></tr>"#, esc(s(r, "tradeUrl")), esc(&cap(s(r, "venue"))), signed(&r["aprPct"]), r["rate8hPct"].as_f64().map(|x| format!("{x:+.4}%")).unwrap_or_default(), known(&r["openInterestUsd"]))).collect();
-    if !each.is_empty() {
-        h.push_str(&format!("<h2>{} on each exchange</h2>", esc(coin)));
-        h.push_str(&ui::lean(r#"<th>Exchange</th><th class="n">Rate a year</th><th class="n">In 8 hours</th><th class="n xs">Open interest</th>"#, &each, 20));
-    }
-    let risks: String = rows(v, "risks").iter().filter_map(|r| r.as_str()).map(|r| format!("<li>{}</li>", esc(r))).collect();
-    if !risks.is_empty() {
-        h.push_str(&format!(r#"<details class="lean-d"><summary>What can go wrong</summary><ul>{risks}</ul></details>"#));
-    }
-    h
-}
-
 fn gaps(v: &Value, live: bool) -> String {
     let body: Vec<String> = rows(v, "opportunities").iter().filter(|g| g["kind"] == "chain_to_chain").map(|g| {
         let (b, e) = (&g["buy"], &g["sell"]);
@@ -195,61 +161,42 @@ fn sentence(x: &str) -> String {
     x.split_whitespace().enumerate().map(|(i, w)| if i > 0 && w.chars().skip(1).all(|c| !c.is_uppercase()) { w.to_lowercase() } else { w.to_string() }).collect::<Vec<_>>().join(" ")
 }
 
-/// "hyperliquid" to "Hyperliquid"; names with their own capitals stay.
-fn cap(n: &str) -> String {
-    let mut c = n.chars();
-    c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-}
-
 async fn render(State(app): State<App>, view: String, Query(qm): Q) -> Response {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, (std::time::Instant, String)>>> = std::sync::LazyLock::new(Default::default);
-    let (coin, mode) = if view == "funding" { (q(&qm, "q").to_uppercase(), q(&qm, "mode")) } else { (String::new(), "") };
-    let mode = if ["perp_vs_perp", "spot_vs_perp"].contains(&mode) { mode } else { "" };
-    let plain = coin.is_empty() && mode.is_empty();
+    let plain = view != "funding";
     if plain && let Some(hit) = CACHE.read().ok().and_then(|g| g.get(&view).filter(|(t, _)| t.elapsed().as_secs() < 60).map(|(_, h)| h.clone())) {
         return ok(hit, "public, max-age=60");
     }
     let one = |tool: &'static str, a: Map<String, Value>| { let app = &app; async move { api_uncounted(app, tool, a).await.unwrap_or_else(|_| json!({})) } };
+    let pills: String = VIEWS.iter().map(|(p, n, ..)| format!(r#"<a href="/market{}{p}"{}>{n}</a>"#, if p.is_empty() { "" } else { "/" }, if *p == view { r#" class="on" aria-current="page""# } else { "" })).collect();
     let list = async {
         match view.as_str() {
             "stablecoins" => {
                 let (v, p) = futures::join!(one("stablecoin_flows", args(&[("limit", json!(30))])), one("depeg_watch", Map::new()));
-                (stablecoins(&v, &p), vec!["stablecoin_flows", "depeg_watch"], None)
+                (stablecoins(&v, &p), vec!["stablecoin_flows", "depeg_watch"])
             }
-            "funding" => {
-                let mut a = args(&[("mode", json!(mode)), ("symbol", json!(coin)), ("limit", json!(40))]);
-                if coin.is_empty() { a.insert("maxPriceGapPct".into(), json!(3)); }
-                let rates = async { if coin.is_empty() { json!({}) } else { one("funding_rates", args(&[("symbol", json!(coin)), ("limit", json!(50))])).await } };
-                let (v, r) = futures::join!(one("funding_arb", a), rates);
-                let top = v["opportunities"][0].clone();
-                (funding(&v, &r, &coin), vec!["funding_arb", "funding_rates"], Some(top).filter(|t| plain && t.is_object()))
-            }
+            "funding" => (funding_page::list(&app, &qm, &pills).await, vec!["funding_arb", "funding_calc", "funding_past", "funding_rates"]),
             "price-gaps" => {
                 let (v, p) = futures::join!(one("price_gap_scan", args(&[("minGapPct", json!(1)), ("minNetProfitUsd", json!(1)), ("minPoolTvlUsd", json!(100_000)), ("limit", json!(40))])), one("depeg_watch", Map::new()));
-                (gaps(&v, p["reporting"].as_u64().unwrap_or(0) > 0), vec!["price_gap_scan"], None)
+                (gaps(&v, p["reporting"].as_u64().unwrap_or(0) > 0), vec!["price_gap_scan"])
             }
-            "hacks" => (hacks(&one("defi_hacks", args(&[("limit", json!(40))])).await), vec!["defi_hacks"], None),
-            _ => (gas(&one("gas_prices", Map::new()).await), vec!["gas_prices"], None),
+            "hacks" => (hacks(&one("defi_hacks", args(&[("limit", json!(40))])).await), vec!["defi_hacks"]),
+            _ => (gas(&one("gas_prices", Map::new()).await), vec!["gas_prices"]),
         }
     };
-    let (now, (list, tools, top)) = futures::join!(api_uncounted(&app, "market_now", Map::new()), list);
+    let (now, (list, tools)) = futures::join!(api_uncounted(&app, "market_now", Map::new()), list);
 
     let (_, name, title, desc) = VIEWS.iter().find(|x| x.0 == view).copied().unwrap_or(VIEWS[0]);
-    let pills: String = VIEWS.iter().map(|(p, n, ..)| format!(r#"<a href="/market{}{p}"{}>{n}</a>"#, if p.is_empty() { "" } else { "/" }, if *p == view { r#" class="on" aria-current="page""# } else { "" })).collect();
-    let bar = if view == "funding" {
-        let kinds: Vec<(String, String)> = [("", "All"), ("perp_vs_perp", "Perp and perp"), ("spot_vs_perp", "Coin and perp")].iter().map(|(k, l)| (k.to_string(), l.to_string())).collect();
-        ui::Bar { action: "/market/funding", search: Some((&coin, "Coin, like BTC")), filters: vec![ui::Pick { name: "mode", title: "Pair", cur: mode, none: "", opts: &kinds, logos: &[] }], ..Default::default() }.html()
-    } else {
-        String::new()
-    };
+    // Funding brings its own row of controls and holds these pills in it.
+    let top = if plain { format!(r#"<div class="lean-top"><nav class="picks" aria-label="Lists">{pills}</nav></div>"#) } else { String::new() };
     let body = format!(
-        r#"<h1 class="sr">Market: {name}</h1>{}<div class="lean-top"><nav class="picks" aria-label="Lists">{pills}</nav>{bar}</div>{list}<p class="lean-n"><a href="/try?tool={}">Get this by API</a></p>"#,
+        r#"<h1 class="sr">Market: {name}</h1>{}{top}{list}<p class="lean-n"><a href="/try?tool={}">Get this by API</a></p>"#,
         news(&now, view.is_empty()), if view.is_empty() { "market_now" } else { tools[0] }
     );
 
     let canon = if view.is_empty() { "/market".to_string() } else { format!("/market/{view}") };
-    let top_title = top.as_ref().and_then(|t| t["spreadAprPct"].as_f64()).map(|x| format!("Funding Rate Arbitrage Today: Up to {x:.0}% APR"));
-    let mut pg = Page::new(top_title.as_deref().unwrap_or(title), "market", None);
+    let (title, desc) = if plain { (title, desc) } else { funding_page::HEAD };
+    let mut pg = Page::new(title, "market", None);
     pg.desc = Some(desc);
     pg.canonical = Some(&canon);
     pg.tools.push("market_now");

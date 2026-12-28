@@ -40,7 +40,7 @@ const PRICES: &[(&str, f64)] = &[
 const DEFAULT_PRICE: f64 = 0.01;
 
 pub fn price(tool: &str) -> f64 {
-    if tool.starts_with("build_") || matches!(tool, "sign_status" | "price_list") {
+    if tool.starts_with("build_") || matches!(tool, "sign_status" | "price_list") || crate::follow::TOOLS.contains(&tool) {
         return 0.0;
     }
     PRICES.iter().find(|(t, _)| *t == tool).map(|(_, p)| *p).unwrap_or(DEFAULT_PRICE)
@@ -49,7 +49,7 @@ pub fn price(tool: &str) -> f64 {
 /// Tools offered at the always-paid route `/api/x402/{tool}` (for x402 marketplaces such as x402scan). Builders and
 /// sign_status are free everywhere; alert tools need the signed session. The free `/api/v1` routes are unchanged.
 pub fn paid_listed(tool: &str) -> bool {
-    price(tool) > 0.0 && !matches!(tool, "create_alert" | "delete_alert" | "list_alerts") && crate::tools::has(tool)
+    price(tool) > 0.0 && !matches!(tool, "create_alert" | "delete_alert" | "list_alerts" | "connect_telegram" | "disconnect_telegram") && crate::tools::has(tool)
 }
 
 /// Coinbase's facilitator (CDP), for payments on Base when CDP_API_KEY_ID and CDP_API_KEY_SECRET are set: what it

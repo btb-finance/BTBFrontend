@@ -17,6 +17,7 @@ pub fn get(name: &str) -> Option<String> {
         "SOLANA_RPC_URL" => "solana",
         "DEXPAPRIKA_API_KEY" => "dexpaprika",
         "OPENROUTER_API_KEY" => "openrouter",
+        "TELEGRAM_BOT_TOKEN" => "telegram",
         _ => return None,
     };
     // A setting named by the short name on its own (Flux turned "a=1;b=2" into separate entries named a and b).
@@ -40,10 +41,11 @@ mod tests {
     #[test]
     fn reads_combined() {
         // Edition 2024 marks set_var unsafe; only this test writes BTB_KEYS, before anything reads it.
-        unsafe { std::env::set_var("BTB_KEYS", "blockscout:abc|alchemy:alch_x|solana:https://x.io/?api-key=k1") };
+        unsafe { std::env::set_var("BTB_KEYS", "blockscout:abc|alchemy:alch_x|solana:https://x.io/?api-key=k1|telegram:12345:AAx_y-z") };
         assert_eq!(super::get("BLOCKSCOUT_API_KEY").as_deref(), Some("abc"));
         assert_eq!(super::get("ALCHEMY_KEY").as_deref(), Some("alch_x"));
         assert_eq!(super::get("SOLANA_RPC_URL").as_deref(), Some("https://x.io/?api-key=k1"));
+        assert_eq!(super::get("TELEGRAM_BOT_TOKEN").as_deref(), Some("12345:AAx_y-z"));
         assert_eq!(super::get("PINATA_JWT"), None);
     }
 }

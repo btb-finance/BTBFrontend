@@ -48,7 +48,7 @@ const PRIVACY: Doc = Doc {
     eyebrow: "Privacy",
     title: "What we store, and why",
     lead: "You can use BTB without an account, name or email: you are a wallet address. Here is what we keep, for how long, and who else sees it.",
-    updated: "22 December 2026",
+    updated: "27 December 2026",
     sections: &[
         ("What we store", &[B::L(&[
             "<strong>Your wallet address</strong> and public blockchain data about it (balances, positions, transactions). This data is public on the blockchain anyway.",
@@ -57,6 +57,8 @@ const PRIVACY: Doc = Doc {
             "<strong>Quest proofs:</strong> the links or handles you submit for a quest.",
             "<strong>Check-in protection:</strong> to stop one person from using many wallets, we keep a one-way hash of your IP address and network, a random id for your browser, and a hash of browser traits. We cannot turn these back into your IP address.",
             "<strong>Push alerts:</strong> if you turn them on, the browser's push address and its browser name.",
+            "<strong>Followed pools:</strong> without an account the list stays in your browser and we do not keep it. When you sign in, we keep the pools you follow, the day you followed them and their figures on that day in your account, until you unfollow them.",
+            "<strong>Telegram alerts:</strong> if you connect Telegram, the number of that chat, so our bot can write to it. We delete it when you send /stop, disconnect it, block the bot or delete your last alert there, and it is not in our backups.",
             "<strong>API accounts:</strong> if you sign in with Google, your email address. If you sign in with a wallet, its address. Also your keys (only as a hash), top-ups and usage.",
         ])]),
         ("Looking up a wallet, on the site or through the API", &[
@@ -67,7 +69,7 @@ const PRIVACY: Doc = Doc {
             ]),
             B::P("<strong>We delete this 30 days after the last request</strong> for that wallet, or the last call from that caller. The cleanup runs once a day. For the first 7 days after a request we refresh the wallet in the background so the next answer is quick. That refresh does not restart the 30 days."),
         ]),
-        ("Backups", &[B::P("Once a day we make an encrypted copy of BTB accounts, points, alerts, saved agent chats and PSX Lens accounts, so a server failure does not lose them. We keep the newest 30 copies. Something you delete stays in the older copies until newer ones replace them. Wallet lookups and API caller records are not in the copies.")]),
+        ("Backups", &[B::P("Once a day we make an encrypted copy of BTB accounts, points, alerts, followed pools, saved agent chats and PSX Lens accounts, so a server failure does not lose them. We keep the newest 30 copies. Something you delete stays in the older copies until newer ones replace them. Wallet lookups and API caller records are not in the copies.")]),
         ("What we do not do", &[B::L(&[
             "We do not ask for your name, email or phone number.",
             "We do not sell your data or use it for advertising.",
@@ -77,6 +79,7 @@ const PRIVACY: Doc = Doc {
             "Our backend host stores the data above.",
             "Cloudflare runs our website analytics (counts of visits, without cookies) and the check-in bot protection.",
             "Messages to the AI agent are sent to an AI model provider to write the answer.",
+            "If you connect Telegram, Telegram carries the alert messages and sees them.",
             "Blockchain nodes and data providers receive a wallet address when we read its balances, positions and history. These are public RPC nodes and, depending on the request, Alchemy, Blockscout, Krystal, Merkl, Safe and Jupiter.",
             "KyberSwap, LI.FI and Jupiter receive the wallet address when you ask for a swap or a bridge.",
             "Your wallet provider and the DEXes you use have their own privacy policies.",
@@ -248,6 +251,7 @@ Disallow: /api/v1/account\n\
 Disallow: /api/v1/admin\n\
 Disallow: /notifications\n\
 Disallow: /search/live\n\
+Disallow: /followed\n\
 Disallow: /try?\n\
 Disallow: /portfolio/0x\n\
 Disallow: /ask/send\n\
@@ -311,7 +315,7 @@ pub async fn llms_full() -> Response {
          - Wash-filtered liquidity pools, measured ±5% range APR, and impermanent loss simulation.\n\
          - Liquidity-ranked popular tokens and ultra-fast 1-5 KB compressed WebP/JPEG logos (`/logo/token/{chain}/{address}`).\n\
          - Live swaps (KyberSwap EVM, Jupiter Solana) and cross-chain bridging across all LI.FI mainnet EVM chains, plus 1-click cross-chain `build_bridge_and_zap`.\n\
-         - Live price, pool APR, and LP out-of-range webhook alerts (`POST /api/v1/alerts`).\n\
+         - Live price, pool APR, APR spike and LP out-of-range alerts, in Telegram or by webhook (`POST /api/v1/alerts`).\n\
          - Every MCP tool is also callable over REST at `GET/POST /api/v1/tools/{name}`.\n\n\
          ## All Tools (MCP + REST)\n\n"
     );
@@ -381,6 +385,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/scan", "weekly", "0.7"),
     ("/allocate", "daily", "0.7"),
     ("/earn/pendle", "daily", "0.7"),
+    ("/borrow", "hourly", "0.85"),
     ("/loop", "weekly", "0.5"),
     ("/btb-pairs", "daily", "0.7"),
     ("/ask", "weekly", "0.8"),

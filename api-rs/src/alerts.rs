@@ -1,6 +1,6 @@
-//! Live price, pool APR and LP range alerts, kept on disk (`btb-alerts.json.gz`) and checked every 5 minutes, with
-//! optional webhook delivery (Discord, Slack, Telegram Bot API or any HTTPS address). An alert only reads and tells: it
-//! never signs, sends or moves anything.
+//! Live price, pool APR, APR spike and LP range alerts, kept on disk (`btb-alerts.json.gz`) and checked every 5 minutes,
+//! told in Telegram through BTB's own bot (telegram.rs) and by webhook (Discord, Slack or any HTTPS address). An alert
+//! only reads and tells: it never signs, sends or moves anything.
 
 use crate::tools::{bad, opt_num, opt_str, Ctx, ToolError};
 use serde::{Deserialize, Serialize};
@@ -9,15 +9,27 @@ use serde_json::{json, Map, Value};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-const MAX_ALERTS: usize = 500;
+/// All alerts together, 2 to 5 KB each: under 10 MB.
+const MAX_ALERTS: usize = 2_000;
+/// LP alerts read a whole wallet at every check, spike alerts keep a list of pools: fewer of those.
+const MAX_LP: usize = 500;
+const MAX_SPIKE: usize = 500;
+/// Alerts that name one wallet. Generous, because anybody can name any wallet.
+const PER_WALLET: usize = 50;
 /// New alerts one address can make in a day, so one caller cannot fill the list for everyone.
 const PER_CALLER_DAY: u32 = 25;
 const COOLDOWN_SECS: i64 = 3600;
-const KINDS: [&str; 7] = ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range", "lp_back_in_range", "lp_range_change"];
+const KINDS: [&str; 8] = ["price_above", "price_below", "pool_apr_below", "pool_apr_above", "lp_out_of_range", "lp_back_in_range", "lp_range_change", "apr_spike"];
 /// Waits between tries of a message whose webhook failed, about a day in all; after the last one it is given up.
-const RETRY_SECS: [i64; 7] = [60, 300, 900, 3600, 3 * 3600, 6 * 3600, 12 * 3600];
+pub(crate) const RETRY_SECS: [i64; 7] = [60, 300, 900, 3600, 3 * 3600, 6 * 3600, 12 * 3600];
 /// An ended alert stays in list_alerts this long, so its last message can be read.
 const ENDED_KEPT_SECS: i64 = 7 * 86_400;
+/// Pools one spike alert remembers having told: 16 bytes each.
+const MAX_TOLD: usize = 500;
+/// A pool that is not in the list, or has no number we trust, keeps its place this many checks (a day).
+const GONE_CHECKS: u16 = 288;
+/// Pools named in one message.
+const NAMED: usize = 6;
 
 /// Where a position stood when it was last read.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,6 +67,24 @@ pub struct Note {
     pub position: Value,
     pub tries: usize,
     pub next: i64,
+}
+
+/// What an apr_spike alert looks for, and which pools it told about already.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Spike {
+    pub min_tvl: f64,
+    /// The worst risk grade that still counts, A to E.
+    pub max_risk: char,
+    pub per_day: u32,
+    /// (pool, checks in a row without a number for it). A pool leaves when its APR falls back.
+    #[serde(default)]
+    pub told: Vec<(u64, u16)>,
+    /// The first look only takes note of what is above already.
+    #[serde(default)]
+    pub begun: bool,
+    /// The day (UTC) and how many messages were sent in it.
+    #[serde(default)]
+    pub sent: (i64, u32),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -110,53 +140,132 @@ pub struct Alert {
     pub last_delivered_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivery_error: Option<String>,
+    /// "ETH on Base", "WETH/USDC on Base (Uniswap V3)": what the token or pool is called.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// The Telegram connection the messages go to (telegram.rs), never the chat itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tg_outbox: Vec<Note>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tg_error: Option<String>,
+    /// Price and pool APR alerts: told once when it is reached, and again only after it went back.
+    #[serde(default)]
+    pub on_change: bool,
+    #[serde(default)]
+    pub reached: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spike: Option<Spike>,
 }
 
 impl Alert {
     fn is_lp(&self) -> bool { self.kind.starts_with("lp_") }
 
     /// Keeps a message and, with a webhook, puts it in line to be sent.
-    fn tell(&mut self, event: &str, text: String, position: Value, now: i64) {
+    pub(crate) fn tell(&mut self, event: &str, text: String, position: Value, now: i64) {
         self.triggered_count += 1;
         self.last_triggered_at = Some(now);
         self.last_message = Some(text.clone());
         self.events.insert(0, (now, text.clone()));
         self.events.truncate(10);
-        if self.webhook_url.is_some() {
-            self.outbox.push(Note { id: format!("{}-{}", self.id, self.triggered_count), event: event.into(), text, at: now, position, tries: 0, next: now });
-            let over = self.outbox.len().saturating_sub(20);
-            self.outbox.drain(..over);
-        }
+        let note = Note { id: format!("{}-{}", self.id, self.triggered_count), event: event.into(), text, at: now, position, tries: 0, next: now };
+        if self.telegram.is_some() { line_up(&mut self.tg_outbox, note.clone()); }
+        if self.webhook_url.is_some() { line_up(&mut self.outbox, note); }
     }
 }
 
-/// What callers see: no manage key, and only whether a webhook is set (webhook URLs are private).
-fn public(a: &Alert) -> Value {
+fn line_up(outbox: &mut Vec<Note>, n: Note) {
+    outbox.push(n);
+    let over = outbox.len().saturating_sub(20);
+    outbox.drain(..over);
+}
+
+/// "$5,000", "$0.0000012": a price as a person writes it.
+fn dollars(x: f64) -> String {
+    if !x.is_finite() || x == 0.0 { return "$0".into(); }
+    let digits = if x.abs() >= 1.0 { 2 } else { (3 - x.abs().log10().floor() as i32).clamp(2, 18) as usize };
+    let t = format!("{:.digits$}", x.abs());
+    let (whole, part) = t.split_once('.').unwrap_or((&t, ""));
+    let mut w = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 { w.push(','); }
+        w.push(c);
+    }
+    let part = if x.abs() >= 1.0 && part != "00" { part } else { part.trim_end_matches('0') };
+    format!("{}${w}{}{part}", if x < 0.0 { "-" } else { "" }, if part.is_empty() { "" } else { "." })
+}
+
+fn percent(x: f64) -> String {
+    let k = if x.abs() < 1.0 { 1000.0 } else { 10.0 };
+    format!("{}%", crate::pools::num_text((x * k).round() / k))
+}
+
+/// What an alert waits for, in one line: "ETH on Base above $5,000".
+pub fn title(a: &Alert) -> String {
+    let x = a.threshold.unwrap_or(0.0);
+    let over = if a.kind.ends_with("_above") { "above" } else { "below" };
+    if a.is_lp() {
+        let w = a.wallet.as_deref().unwrap_or("");
+        let of = if w.len() > 12 && w.is_ascii() { format!(" of {}...{}", &w[..6], &w[w.len() - 4..]) } else { String::new() };
+        let what = match (&a.token_id, a.watch.first()) {
+            (Some(_), Some(p)) => format!("{}/{} position", p.tokens.0, p.tokens.1),
+            (Some(id), None) => format!("Position #{id}"),
+            _ => format!("Positions{of}"),
+        };
+        let s = if a.token_id.is_some() { "s" } else { "" };
+        return match a.kind.as_str() {
+            "lp_back_in_range" => format!("{what} come{s} back in range"),
+            "lp_range_change" => format!("{what} leave{s} or come{s} back in range"),
+            _ => format!("{what} leave{s} the range"),
+        };
+    }
+    if let Some(s) = &a.spike {
+        return format!("Pools above {} APR{}, at least {} in the pool, risk {}", percent(x), a.chain.as_deref().map(|c| format!(" on {}", chain_label(c))).unwrap_or_default(), dollars(s.min_tvl), match s.max_risk { 'A' => "A".into(), 'E' => "any".into(), g => format!("{g} or better") });
+    }
+    // Typed by whoever made the alert, so only plain words of it are shown in a chat.
+    let own = |t: &Option<String>| t.as_deref().filter(|t| t.len() <= 80 && t.chars().all(|c| c.is_ascii_alphanumeric() || "-+$_: ".contains(c))).unwrap_or("Your choice").to_string();
+    if a.kind.starts_with("pool_") {
+        return format!("{} APR {over} {}", a.label.clone().unwrap_or_else(|| own(&a.pool)), percent(x));
+    }
+    format!("{} {over} {}", a.label.clone().unwrap_or_else(|| own(&a.token)), dollars(x))
+}
+
+fn chain_label(c: &str) -> String {
+    crate::pools::chain_name_id(c).or_else(|| crate::lite::token_chain_id(c)).map(crate::portfolio::chain_label).unwrap_or_else(|| "one chain".into())
+}
+
+/// What callers see: no manage key, and only whether a webhook or Telegram is set (addresses and chats are private).
+pub(crate) fn public(a: &Alert) -> Value {
     let mut v = serde_json::to_value(a).unwrap_or(Value::Null);
     if let Some(o) = v.as_object_mut() {
         o.remove("manage_key");
         o.remove("webhook_url");
-        for k in ["watch", "known", "misses", "outbox", "events", "ended_at", "last_delivered_at", "delivery_error"] { o.remove(k); }
+        for k in ["watch", "known", "misses", "outbox", "events", "ended_at", "last_delivered_at", "delivery_error", "telegram", "tg_outbox", "tg_error", "on_change", "reached", "spike"] { o.remove(k); }
+        o.insert("title".into(), json!(title(a)));
+        o.insert("hasTelegram".into(), json!(a.telegram.is_some()));
+        if matches!(a.kind.as_str(), "price_above" | "price_below" | "pool_apr_above" | "pool_apr_below") { o.insert("repeat".into(), json!(if a.on_change { "on_change" } else { "hourly" })); }
+        if let Some(s) = &a.spike { o.insert("filter".into(), json!({ "minTvlUsd": s.min_tvl, "maxRisk": s.max_risk.to_string(), "maxMessagesPerDay": s.per_day, "poolsAbove": s.told.len() })); }
         o.insert("hasWebhook".into(), json!(a.webhook_url.is_some()));
         o.insert("status".into(), json!(if a.ended_at.is_some() { "ended" } else { "active" }));
         if a.is_lp() { o.insert("positions".into(), json!(a.watch.iter().map(shown).collect::<Vec<_>>())); }
         o.insert("messages".into(), json!(a.events.iter().map(|(at, text)| json!({ "at": at, "text": text })).collect::<Vec<_>>()));
-        o.insert("delivery".into(), json!({ "waiting": a.outbox.len(), "lastDeliveredAt": a.last_delivered_at, "lastError": a.delivery_error }));
+        o.insert("delivery".into(), json!({ "waiting": a.outbox.len(), "lastDeliveredAt": a.last_delivered_at, "lastError": a.delivery_error, "telegram": a.telegram.as_ref().map(|_| json!({ "waiting": a.tg_outbox.len(), "lastError": a.tg_error })) }));
     }
     v
 }
 
-fn store() -> &'static Mutex<Vec<Alert>> {
+pub(crate) fn store() -> &'static Mutex<Vec<Alert>> {
     static S: OnceLock<Mutex<Vec<Alert>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(crate::persist::load::<Vec<Alert>>("alerts").unwrap_or_default()))
 }
 
-fn save(list: &[Alert]) {
+pub(crate) fn save(list: &[Alert]) {
     crate::persist::save("alerts", &list.to_vec());
 }
 
-/// Counts one new alert for a caller (memory only, today's numbers); false when it had its share for the day.
-fn take_one(caller: &str, day: i64) -> bool {
+/// Counts one new alert (or Telegram link) for a caller (memory only, today's numbers); false when it had its share for the day.
+pub(crate) fn take_one(caller: &str, day: i64, most: u32) -> bool {
     static MADE: std::sync::LazyLock<Mutex<(i64, std::collections::HashMap<String, u32>)>> = std::sync::LazyLock::new(Default::default);
     let mut m = MADE.lock().unwrap_or_else(|e| e.into_inner());
     if m.0 != day {
@@ -164,7 +273,7 @@ fn take_one(caller: &str, day: i64) -> bool {
     }
     let n = m.1.entry(caller.to_string()).or_insert(0);
     *n += 1;
-    *n <= PER_CALLER_DAY
+    *n <= most
 }
 
 /// Every alert with its private parts, for the encrypted backup only.
@@ -182,7 +291,7 @@ pub fn import(v: &Value) {
     }
 }
 
-fn random_hex(prefix: &str, n: usize) -> String {
+pub(crate) fn random_hex(prefix: &str, n: usize) -> String {
     let mut b = vec![0u8; n];
     getrandom::fill(&mut b).expect("random bytes");
     format!("{prefix}{}", b.iter().map(|x| format!("{x:02x}")).collect::<String>())
@@ -210,11 +319,17 @@ fn webhook(url: &str) -> Result<String, ToolError> {
     Ok(u.into())
 }
 
-/// How the person will hear of it, said plainly.
-fn told_by(webhook: Option<&str>) -> String {
+/// How the person will hear of it, said plainly. `telegram` is whether Start was pressed already.
+fn told_by(webhook: Option<&str>, telegram: Option<bool>) -> String {
+    let tg = match telegram {
+        Some(true) => "Messages go to the connected Telegram chat. ",
+        Some(false) => "Messages go to Telegram as soon as Start is pressed there. ",
+        None => "",
+    };
     match webhook {
-        Some(u) => format!("Messages go to your webhook at {}. If it does not answer, they are tried again for about a day.", reqwest::Url::parse(u).ok().and_then(|p| p.host_str().map(String::from)).unwrap_or_default()),
-        None => "No webhook was given, so nobody is messaged. The alert is still checked: read its messages with list_alerts. To be messaged, create it with webhookUrl: a Discord or Slack webhook, or your own Telegram bot as https://api.telegram.org/bot<token>/sendMessage?chat_id=<your chat id>. BTB does not send emails.".into(),
+        Some(u) => format!("{tg}Messages go to your webhook at {}. If it does not answer, they are tried again for about a day.", reqwest::Url::parse(u).ok().and_then(|p| p.host_str().map(String::from)).unwrap_or_default()),
+        None if telegram.is_some() => tg.trim_end().into(),
+        None => format!("No webhook was given, so nobody is messaged. The alert is still checked: read its messages with list_alerts. To be messaged, {}create it with webhookUrl: a Discord or Slack webhook, or any https address. BTB does not send emails.", if crate::telegram::offered() { "connect Telegram with connect_telegram, or " } else { "" }),
     }
 }
 
@@ -239,6 +354,18 @@ pub async fn create(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
     let mut manager = opt_str(a, "positionManager")?.map(|m| m.trim().to_lowercase()).filter(|m| !m.is_empty());
     let warn_within_pct = opt_num(a, "warnWithinPct")?;
     let lp = kind.starts_with("lp_");
+    let telegram_key = opt_str(a, "telegramKey")?.filter(|k| !k.trim().is_empty());
+    let on_change = match opt_str(a, "repeat")?.as_deref() {
+        Some("on_change") => true,
+        Some("hourly") => false,
+        // A chat is for a person: once is enough.
+        None => telegram_key.is_some(),
+        Some(_) => return Err(bad("repeat must be hourly or on_change.")),
+    };
+    let spike = if kind == "apr_spike" { Some(spike_of(a, threshold)?) } else { None };
+    if spike.is_some() && let Some(c) = &chain && crate::pools::chain_name_id(c).is_none() && crate::pools::chain_key(c) != "solana" {
+        return Err(bad("chain is not one this server knows. Leave it out for all chains."));
+    }
 
     match kind.as_str() {
         "price_above" | "price_below" if token.is_none() || threshold.is_none() => {
@@ -260,15 +387,42 @@ pub async fn create(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
         return Err(bad("chain is not one this server knows."));
     }
     let now = chrono::Utc::now().timestamp();
-    if store().lock().unwrap().len() >= MAX_ALERTS {
-        return Err(bad("The alert list is full right now. Try again later."));
-    }
+    let channel = {
+        let l = store().lock().unwrap();
+        has_room(&l, wallet.as_deref(), lp, spike.is_some())?;
+        match &telegram_key {
+            Some(k) => {
+                let d = crate::telegram::desk().lock().unwrap();
+                let c = crate::telegram::channel(&d, k, now)?;
+                crate::telegram::room(&d, &l, &c.id)?;
+                Some(c)
+            }
+            None => None,
+        }
+    };
     let caller = crate::CALLER_IP.try_with(Clone::clone).unwrap_or_else(|_| "unknown".into());
-    if !take_one(&caller, now / 86_400) {
+    if !take_one(&caller, now / 86_400, PER_CALLER_DAY) {
         return Err(bad(&format!("Limit of {PER_CALLER_DAY} new alerts a day reached. Try again tomorrow.")));
     }
 
     let mut state = "Watching from the next check.".to_string();
+    let label = match kind.as_str() {
+        "price_above" | "price_below" => {
+            let id = chain.as_deref().and_then(crate::lite::token_chain_id).unwrap_or(8453);
+            // The first list of a chain can take long to download; the alert does not wait for it.
+            let list = tokio::time::timeout(Duration::from_secs(8), crate::tokens::token_list(ctx.http, id)).await.ok().filter(|l| !l.is_empty());
+            let hit = list.as_ref().and_then(|l| find_token(l, token.as_deref().unwrap_or("")));
+            if list.is_some() && hit.is_none() { state = "This token is not in our price list for that chain, so nothing can be told until it is.".into(); }
+            if let Some(p) = hit.and_then(|t| price_of(id, t)) { state = format!("It is at {} now.", dollars(p)); }
+            hit.map(|t| format!("{} on {}", clean(&t.symbol), crate::portfolio::chain_label(id)))
+        }
+        "pool_apr_above" | "pool_apr_below" => {
+            let p = find_pool(&ctx.snap.pools, pool.as_deref().unwrap_or(""));
+            if p.is_none() { state = "This pool is not in our list right now, so nothing can be told until it is.".into(); }
+            p.map(pool_name)
+        }
+        _ => None,
+    };
     let mut rows = Vec::new();
     if lp {
         match read(ctx, wallet.as_deref().unwrap_or(""), chain.as_deref(), 45).await {
@@ -297,7 +451,12 @@ pub async fn create(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
         created_at: now, last_triggered_at: None, last_message: None, triggered_count: 0,
         manage_key: Some(random_hex("ak_", 24)),
         position_manager: manager, warn_within_pct, watch: vec![], known: vec![], misses: 0, outbox: vec![], events: vec![], ended_at: None, last_delivered_at: None, delivery_error: None,
+        label, telegram: channel.as_ref().map(|c| c.id.clone()), tg_outbox: vec![], tg_error: None, on_change, reached: false, spike,
     };
+    if alert.spike.is_some() && !ctx.snap.pools.is_empty() {
+        let (high, seen) = survey(&ctx.snap.pools, alert.threshold.unwrap_or(0.0) * FALL_BACK, now);
+        state = begin_spike(&mut alert, &high, &seen)?;
+    }
     if !rows.is_empty() {
         begin(&mut alert, &rows);
         if !alert.watch.is_empty() { state = at_start(&alert, &rows); }
@@ -305,18 +464,182 @@ pub async fn create(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Tool
 
     {
         let mut list = store().lock().unwrap();
+        has_room(&list, alert.wallet.as_deref(), lp, alert.spike.is_some())?;
         list.push(alert.clone());
         save(&list);
     }
+    let started = channel.as_ref().map(|c| c.connected());
     Ok(json!({
         "created": true,
-        "summary": format!("{state} {}", if alert.webhook_url.is_some() { "You will be told by webhook." } else { "No webhook was given, so read its messages with list_alerts." }),
+        "summary": format!("{state} {}", match (started, alert.webhook_url.is_some()) {
+            (Some(true), _) => "You will be told in Telegram.",
+            (Some(false), _) => "You will be told in Telegram once you press Start there.",
+            (None, true) => "You will be told by webhook.",
+            _ => "No webhook was given, so read its messages with list_alerts.",
+        }),
         "alert": public(&alert),
-        "delivery": told_by(alert.webhook_url.as_deref()),
+        "delivery": told_by(alert.webhook_url.as_deref(), started),
         "manageKey": alert.manage_key,
         "manageKeyNote": "Keep this key: it is shown only once and is needed to delete the alert.",
-        "note": if lp { "Checked every 5 minutes. A change counts when two checks in a row see it, so a message comes 5 to 10 minutes after the price moved, once per change. The alert only tells: it never signs or moves anything." } else { "Checked every 5 minutes. While the condition stays true it is told again at most once an hour. If webhookUrl is set, a JSON POST { text, alert, triggeredAt } is sent." }
+        "note": if alert.spike.is_some() { "Checked every 5 minutes against BTB's pool list, which is built anew every few hours. Each pool is told once, and again only after its APR fell back. Pools whose APR rests on too few days of measuring are left out. A high APR rarely lasts." } else if alert.on_change { "Checked every 5 minutes. Told once when it is reached, and again only after it went back." } else if lp { "Checked every 5 minutes. A change counts when two checks in a row see it, so a message comes 5 to 10 minutes after the price moved, once per change. The alert only tells: it never signs or moves anything." } else { "Checked every 5 minutes. While the condition stays true it is told again at most once an hour. If webhookUrl is set, a JSON POST { text, alert, triggeredAt } is sent." }
     }))
+}
+
+fn has_room(list: &[Alert], wallet: Option<&str>, lp: bool, spike: bool) -> Result<(), ToolError> {
+    let live = || list.iter().filter(|a| a.ended_at.is_none());
+    if list.len() >= MAX_ALERTS || lp && live().filter(|a| a.is_lp()).count() >= MAX_LP || spike && live().filter(|a| a.spike.is_some()).count() >= MAX_SPIKE {
+        return Err(bad("The alert list is full right now. Try again later."));
+    }
+    if wallet.is_some_and(|w| live().filter(|a| a.wallet.as_deref() == Some(w)).count() >= PER_WALLET) {
+        return Err(bad(format!("This wallet already has {PER_WALLET} alerts. Delete one first.")));
+    }
+    Ok(())
+}
+
+// ---- names ----
+
+/// A token's symbol. It comes from a contract anybody can write and ends up in a chat, so anything but a plain ticker is
+/// dropped: a name with a web address in it would become a link there.
+fn clean(s: &str) -> String {
+    let s = s.trim().replace('\u{20ae}', "T");
+    let plain = |s: &str| !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_alphanumeric() || "-+$_".contains(c));
+    // Bridged coins: USDC.e, USDT.b
+    let base = s.strip_suffix(".e").or_else(|| s.strip_suffix(".b")).unwrap_or(&s);
+    if plain(base) { s } else { "token".into() }
+}
+
+/// "WETH/USDC on Base (Uniswap V3)".
+fn pool_name(p: &crate::pools::Pool) -> String {
+    let pair: Vec<String> = p.pair.split('-').map(clean).take(4).collect();
+    let dex: String = crate::tools::dex_label(p).chars().filter(|c| c.is_ascii_alphanumeric() || " ()+-".contains(*c)).take(40).collect();
+    let chain: String = p.chain.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(24).collect();
+    format!("{} on {chain} ({dex})", pair.join("/"))
+}
+
+fn find_token<'a>(list: &'a [crate::tokens::Tok], want: &str) -> Option<&'a crate::tokens::Tok> {
+    let w = want.trim().to_lowercase();
+    list.iter().find(|t| t.address == w || t.symbol.to_lowercase() == w)
+}
+
+fn find_pool<'a>(pools: &'a [crate::pools::Pool], want: &str) -> Option<&'a crate::pools::Pool> {
+    let key = want.trim().to_lowercase();
+    pools.iter().find(|p| crate::pools::pool_key(p).to_lowercase() == key || p.id.eq_ignore_ascii_case(&key))
+}
+
+// ---- APR spikes ----
+
+/// A pool has fallen back when its APR is under this part of the number asked for, so one that sits on it is told once.
+const FALL_BACK: f64 = 0.9;
+
+fn spike_of(a: &Map<String, Value>, threshold: Option<f64>) -> Result<Spike, ToolError> {
+    if !threshold.is_some_and(|t| (5.0..=100_000.0).contains(&t)) { return Err(bad("apr_spike requires threshold: an APR in %, at least 5.")); }
+    let min_tvl = opt_num(a, "minTvlUsd")?.unwrap_or(1_000_000.0);
+    if !(10_000.0..=1e12).contains(&min_tvl) { return Err(bad("minTvlUsd must be at least 10000.")); }
+    let risk = opt_str(a, "maxRisk")?.unwrap_or_else(|| "B".into()).trim().to_uppercase();
+    let max_risk = risk.chars().next().filter(|c| risk.len() == 1 && crate::pools::LETTERS.contains(c)).ok_or_else(|| bad("maxRisk must be A, B, C, D or E."))?;
+    let per_day = opt_num(a, "maxMessagesPerDay")?.unwrap_or(5.0);
+    if !(1.0..=20.0).contains(&per_day) { return Err(bad("maxMessagesPerDay must be between 1 and 20.")); }
+    Ok(Spike { min_tvl, max_risk, per_day: per_day as u32, told: vec![], begun: false, sent: (0, 0) })
+}
+
+/// A pool with a high APR, once for all alerts.
+struct High {
+    id: u64,
+    apr: f64,
+    tvl: f64,
+    risk: char,
+    chain: String,
+    name: String,
+    link: String,
+    measured: bool,
+    /// What a range nobody touched really earned over up to 30 days, as a yearly rate.
+    real: Option<f64>,
+}
+
+/// The same number for the same pool on every run (FNV-1a), so the told ones survive a restart.
+fn pool_id(key: &str) -> u64 {
+    key.bytes().fold(0xcbf29ce484222325, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
+}
+
+/// One pass over the pool list for all alerts together: the pools at or above `floor`, and every pool that has a number we
+/// trust. Left out: an APR of low confidence, and one last read more than a day ago.
+fn survey(pools: &[crate::pools::Pool], floor: f64, now: i64) -> (Vec<High>, std::collections::HashSet<u64>) {
+    let (mut high, mut seen) = (Vec::new(), std::collections::HashSet::new());
+    for p in pools {
+        let apr = crate::pools::headline_apr(p);
+        if !apr.is_finite() || crate::pools::apr_confidence(p) == "low" || p.stats_at.is_some_and(|t| now as f64 - t > 86_400.0) { continue; }
+        let key = crate::pools::pool_key(p);
+        let id = pool_id(&key);
+        seen.insert(id);
+        if apr < floor { continue; }
+        let link = if p.id.bytes().all(|b| b.is_ascii_alphanumeric()) { format!("{}/pools/{}/{}", crate::pools::SITE, crate::pools::chain_slug(&p.chain), p.id) } else { String::new() };
+        high.push(High { id, apr, tvl: p.tvl(), risk: crate::pools::pool_risk_ref(p).grade, chain: crate::pools::chain_key(&p.chain), name: pool_name(p), link, measured: p.apr_range.is_some(), real: Some(crate::pools::real_apr_pct(p)).filter(|r| r.is_finite()) });
+    }
+    (high, seen)
+}
+
+/// The pools of this alert that are above its number, biggest first.
+fn above<'a>(al: &Alert, s: &Spike, high: &'a [High]) -> Vec<&'a High> {
+    let (t, chain) = (al.threshold.unwrap_or(f64::INFINITY), al.chain.as_deref().map(crate::pools::chain_key));
+    let mut l: Vec<&High> = high.iter().filter(|h| h.apr > t && h.tvl >= s.min_tvl && h.risk <= s.max_risk && chain.as_ref().is_none_or(|c| *c == h.chain)).collect();
+    l.sort_by(|a, b| b.tvl.total_cmp(&a.tvl));
+    l
+}
+
+fn begin_spike(al: &mut Alert, high: &[High], seen: &std::collections::HashSet<u64>) -> Result<String, ToolError> {
+    let Some(mut s) = al.spike.clone() else { return Ok(String::new()) };
+    if seen.is_empty() { return Ok("Watching from the next check.".into()); }
+    let now = above(al, &s, high);
+    if now.len() >= MAX_TOLD { return Err(bad(format!("{} pools are above that already. Ask for a higher APR, a bigger pool or a better risk grade.", now.len()))); }
+    s.told = now.iter().map(|h| (h.id, 0)).collect();
+    s.begun = true;
+    al.spike = Some(s);
+    Ok(match now.len() {
+        0 => "No pool is above it now. You are told when one gets there.".into(),
+        1 => "1 pool is above it already. You are told when another one gets there.".into(),
+        n => format!("{n} pools are above it already. You are told when another one gets there."),
+    })
+}
+
+/// One check of a spike alert. Pools that wait because the day's messages are used up are told the next day if they are still
+/// above.
+fn step_spike(al: &mut Alert, high: &[High], seen: &std::collections::HashSet<u64>, now: i64) {
+    // No list, or one too old to trust: nothing is known, so nothing changes.
+    if seen.is_empty() { return; }
+    let Some(mut s) = al.spike.take() else { return };
+    let t = al.threshold.unwrap_or(f64::INFINITY);
+    if !s.begun {
+        s.told = above(al, &s, high).iter().take(MAX_TOLD).map(|h| (h.id, 0)).collect();
+        s.begun = true;
+        al.spike = Some(s);
+        return;
+    }
+    let aprs: std::collections::HashMap<u64, f64> = high.iter().map(|h| (h.id, h.apr)).collect();
+    s.told.retain_mut(|(id, gone)| {
+        if !seen.contains(id) { *gone += 1; return *gone < GONE_CHECKS; }
+        *gone = 0;
+        aprs.get(id).is_some_and(|x| *x >= t * FALL_BACK)
+    });
+    let day = now.div_euclid(86_400);
+    if s.sent.0 != day { s.sent = (day, 0); }
+    let told: std::collections::HashSet<u64> = s.told.iter().map(|x| x.0).collect();
+    let mut new = above(al, &s, high);
+    new.retain(|h| !told.contains(&h.id));
+    new.truncate(MAX_TOLD - s.told.len().min(MAX_TOLD));
+    if new.is_empty() || s.sent.1 >= s.per_day { al.spike = Some(s); return; }
+    s.sent.1 += 1;
+    s.told.extend(new.iter().map(|h| (h.id, 0)));
+    let mut text = if new.len() == 1 { format!("A pool went above your {} APR:", percent(t)) } else { format!("{} pools went above your {} APR:", new.len(), percent(t)) };
+    for h in new.iter().take(NAMED) {
+        text += &format!("\n\n{}\n{} APR, {} in the pool, risk {}", h.name, percent(h.apr), dollars(h.tvl.round()), h.risk);
+        if let Some(r) = h.real { text += &format!("\nMeasured over up to 30 days: {}", percent(r)); }
+        if !h.link.is_empty() { text += &format!("\n{}", h.link); }
+    }
+    if new.len() > NAMED { text += &format!("\n\nAnd {} smaller ones: {}/pools", new.len() - NAMED, crate::pools::SITE); }
+    text += if new.iter().take(NAMED).all(|h| h.measured) { "\n\nA high APR rarely lasts." } else { "\n\nWorked out from the last day of trading. A high APR rarely lasts." };
+    if s.sent.1 >= s.per_day { text += &format!(" This was message {} of {} for today.", s.sent.1, s.per_day); }
+    al.spike = Some(s);
+    al.tell("apr_spike", text, Value::Null, now);
 }
 
 // ---- LP range ----
@@ -506,10 +829,15 @@ fn step(al: &mut Alert, rows: &[Value], full: bool, now: i64) {
 
 // ---- delivery ----
 
+/// The words of a message, with the time when it comes late.
+pub(crate) fn note_text(n: &Note, now: i64) -> String {
+    let late = if now - n.at > 900 { format!(" (This happened at {} UTC.)", chrono::DateTime::from_timestamp(n.at, 0).map(|t| t.format("%b %-d, %H:%M").to_string()).unwrap_or_default()) } else { String::new() };
+    format!("{}{late}", n.text)
+}
+
 /// What is posted: Slack refuses fields it does not know, the others ignore them.
 fn body(url: &str, al: &Alert, n: &Note, now: i64) -> Value {
-    let late = if now - n.at > 900 { format!(" (This happened at {} UTC.)", chrono::DateTime::from_timestamp(n.at, 0).map(|t| t.format("%b %-d, %H:%M").to_string()).unwrap_or_default()) } else { String::new() };
-    let text = format!("{}{late}", n.text);
+    let text = note_text(n, now);
     if url.starts_with("https://hooks.slack.com/") { return json!({ "text": text }); }
     json!({ "text": text, "content": text, "allowed_mentions": { "parse": [] }, "event": n.event, "position": n.position, "deliveryId": n.id, "attempt": n.tries + 1, "triggeredAt": n.at, "alert": public(al) })
 }
@@ -564,8 +892,9 @@ async fn deliver(store: &Mutex<Vec<Alert>>, now: i64) -> bool {
 pub fn list(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let wallet = opt_str(a, "wallet")?.map(|w| w.trim().to_lowercase());
     let id = opt_str(a, "id")?;
-    if wallet.is_none() && id.is_none() {
-        return Err(bad("Pass wallet (0x...) or id to list alerts."));
+    let ids: Option<Vec<String>> = opt_str(a, "ids")?.map(|l| l.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).take(100).collect());
+    if wallet.is_none() && id.is_none() && ids.is_none() {
+        return Err(bad("Pass wallet (0x...), id or ids to list alerts."));
     }
     let rows: Vec<Value> = store()
         .lock()
@@ -573,9 +902,10 @@ pub fn list(a: &Map<String, Value>) -> Result<Value, ToolError> {
         .iter()
         .filter(|al| wallet.as_ref().is_none_or(|w| al.wallet.as_deref() == Some(w.as_str())))
         .filter(|al| id.as_ref().is_none_or(|i| &al.id == i))
+        .filter(|al| ids.as_ref().is_none_or(|l| l.contains(&al.id)))
         .map(public)
         .collect();
-    Ok(json!({ "count": rows.len(), "alerts": rows }))
+    Ok(json!({ "count": rows.len(), "alerts": rows, "telegramAvailable": crate::telegram::offered() }))
 }
 
 pub fn delete(id: &str, key: &str) -> Result<Value, ToolError> {
@@ -588,49 +918,79 @@ pub fn delete(id: &str, key: &str) -> Result<Value, ToolError> {
         Some(_) => {}
     }
     let before = list.len();
+    let chats: Vec<String> = list.iter().filter(|a| a.id == id).filter_map(|a| a.telegram.clone()).collect();
     list.retain(|a| a.id != id);
     let removed = list.len() < before;
     if removed {
+        crate::telegram::alert_gone(&mut crate::telegram::desk().lock().unwrap(), &mut list, &chats);
         save(&list);
     }
     Ok(json!({ "deleted": removed, "id": id }))
 }
 
-async fn check_one(app: &crate::App, snap: Option<&crate::snapshot::Snapshot>, al: &Alert) -> Option<String> {
-    let http = &app.http;
+/// How a price or pool APR stands to what the alert waits for.
+struct Reading {
+    reached: bool,
+    /// Back on the other side by a margin (1% of a price, 10% of an APR), so a number that sits on the edge is told once.
+    back: bool,
+    text: String,
+}
+
+fn reading(above: bool, x: f64, t: f64, margin: f64, text: String) -> Reading {
+    if above { Reading { reached: x >= t, back: x < t - t.abs() * margin, text } } else { Reading { reached: x <= t, back: x > t + t.abs() * margin, text } }
+}
+
+/// None when it could not be read: that says nothing either way.
+async fn check_one(app: &crate::App, snap: Option<&crate::snapshot::Snapshot>, al: &Alert) -> Option<Reading> {
+    let t = al.threshold?;
+    let above = al.kind.ends_with("_above");
     match al.kind.as_str() {
         "pool_apr_below" | "pool_apr_above" => {
-            let snap = snap?;
-            let key = al.pool.as_deref()?.to_lowercase();
-            let thresh = al.threshold?;
-            let p = snap.pools.iter().find(|p| crate::pools::pool_key(p).to_lowercase() == key || p.id.eq_ignore_ascii_case(&key))?;
+            let p = find_pool(&snap?.pools, al.pool.as_deref()?)?;
             let apr = crate::pools::headline_apr(p);
-            if al.kind == "pool_apr_below" && apr < thresh {
-                Some(format!("{} ({}) APR dropped to {:.1}% (below {:.1}%)", p.pair, p.chain, apr, thresh))
-            } else if al.kind == "pool_apr_above" && apr > thresh {
-                Some(format!("{} ({}) APR rose to {:.1}% (above {:.1}%)", p.pair, p.chain, apr, thresh))
-            } else {
-                None
-            }
+            if !apr.is_finite() { return None; }
+            Some(reading(above, apr, t, 0.1, format!("{} pays {} APR now, {} your {}.{}", pool_name(p), percent(apr), if above { "above" } else { "below" }, percent(t), if crate::pools::apr_confidence(p) == "low" { " It was measured for only a few days, so do not rely on it." } else { "" })))
         }
         "price_above" | "price_below" => {
-            let tok = al.token.as_deref()?;
-            let thresh = al.threshold?;
             let chain_id = al.chain.as_deref().and_then(crate::lite::token_chain_id).unwrap_or(8453);
-            let list = crate::tokens::token_list(http, chain_id).await;
-            let tl = tok.to_lowercase();
-            let hit = list.iter().find(|t| t.address == tl || t.symbol.to_lowercase() == tl)?;
-            let price = hit.price?;
-            if al.kind == "price_above" && price >= thresh {
-                Some(format!("{} hit ${:.4} (above ${:.4})", hit.symbol, price, thresh))
-            } else if al.kind == "price_below" && price <= thresh {
-                Some(format!("{} dropped to ${:.4} (below ${:.4})", hit.symbol, price, thresh))
-            } else {
-                None
-            }
+            let list = crate::tokens::token_list(&app.http, chain_id).await;
+            let hit = find_token(&list, al.token.as_deref()?)?;
+            let price = price_of(chain_id, hit)?;
+            Some(reading(above, price, t, 0.01, format!("{} is at {} on {}, {} your {}.", clean(&hit.symbol), dollars(price), crate::portfolio::chain_label(chain_id), if above { "above" } else { "below" }, dollars(t))))
         }
         _ => None,
     }
+}
+
+fn price_of(chain: i64, t: &crate::tokens::Tok) -> Option<f64> {
+    // Pools hold the chain's own coin wrapped.
+    let native = t.address == "0x0000000000000000000000000000000000000000";
+    let at = if native { crate::tokens::wrapped_native(chain).map(str::to_lowercase) } else { Some(t.address.clone()) };
+    Some(newest(t.price.filter(|p| *p > 0.0)?, at.and_then(|a| crate::prices::usd_of(&[(chain, a)]).into_values().next())))
+}
+
+/// The price an alert on this token would be checked against now.
+pub async fn price_now(http: &reqwest::Client, chain: i64, token: &str) -> Option<f64> {
+    price_of(chain, find_token(&crate::tokens::token_list(http, chain).await, token)?)
+}
+
+/// The list's price can be an hour old; the one read from the pools is seconds old. A pool that is far off the list says more
+/// about that pool than about the token.
+fn newest(listed: f64, live: Option<f64>) -> f64 {
+    live.filter(|l| l.is_finite() && *l > 0.0 && (l / listed - 1.0).abs() <= 0.3).unwrap_or(listed)
+}
+
+/// Whether a reading is told now, and what the alert remembers of it.
+fn decide(al: &mut Alert, r: &Reading, now: i64) -> bool {
+    let quiet = al.last_triggered_at.is_some_and(|t| now - t < COOLDOWN_SECS);
+    if !al.on_change { return r.reached && !quiet; }
+    if al.reached {
+        if r.back { al.reached = false; }
+        return false;
+    }
+    if !r.reached || quiet { return false; }
+    al.reached = true;
+    true
 }
 
 /// Reads each wallet once and checks its LP alerts against it.
@@ -646,6 +1006,7 @@ async fn check_lp(app: &crate::App, snap: &crate::snapshot::Snapshot, list: &[Al
 
 /// Starts the background check (every 5 minutes) and the sender of waiting messages (every 20 seconds).
 pub fn start(app: crate::App) {
+    crate::telegram::start();
     tokio::spawn(async {
         let mut tick = tokio::time::interval(Duration::from_secs(20));
         loop {
@@ -659,22 +1020,36 @@ pub fn start(app: crate::App) {
         tick.tick().await;
         loop {
             tick.tick().await;
+            let now = chrono::Utc::now().timestamp();
             let now_list: Vec<Alert> = store().lock().unwrap().clone();
             if now_list.is_empty() {
+                crate::telegram::sweep(&mut crate::telegram::desk().lock().unwrap(), &mut [], now);
                 continue;
             }
-            let now = chrono::Utc::now().timestamp();
             let snap = app.snap.read().await.clone();
-            let mut updates: Vec<(String, String)> = Vec::new();
-            for al in now_list.iter().filter(|a| !a.is_lp() && a.last_triggered_at.is_none_or(|t| now - t >= COOLDOWN_SECS)) {
-                if let Some(msg) = check_one(&app, snap.as_deref(), al).await { updates.push((al.id.clone(), msg)); }
+            let mut updates: Vec<(String, Reading)> = Vec::new();
+            for al in now_list.iter().filter(|a| !a.is_lp() && a.spike.is_none() && a.ended_at.is_none() && (a.on_change || a.last_triggered_at.is_none_or(|t| now - t >= COOLDOWN_SECS))) {
+                if let Some(r) = check_one(&app, snap.as_deref(), al).await { updates.push((al.id.clone(), r)); }
             }
+            // One pass over the pools for all spike alerts, down to the lowest number anyone waits for.
+            let floor = now_list.iter().filter(|a| a.spike.is_some()).filter_map(|a| a.threshold).reduce(f64::min).map(|t| t * FALL_BACK);
+            let spikes = floor.zip(snap.as_deref()).map(|(f, s)| survey(&s.pools, f, now));
             if let Some(s) = snap.as_deref() { check_lp(&app, s, &now_list).await; }
             let mut list = store().lock().unwrap();
-            for (id, msg) in updates {
-                if let Some(al) = list.iter_mut().find(|a| a.id == id) { let kind = al.kind.clone(); al.tell(&kind, msg, Value::Null, now); }
+            for (id, r) in updates {
+                if let Some(al) = list.iter_mut().find(|a| a.id == id) && decide(al, &r, now) { let kind = al.kind.clone(); al.tell(&kind, r.text, Value::Null, now); }
             }
+            if let Some((high, seen)) = &spikes {
+                // One made since the pass started may wait for a lower number than was looked for: its turn is the next check.
+                for al in list.iter_mut().filter(|a| a.spike.is_some() && now_list.iter().any(|n| n.id == a.id)) { step_spike(al, high, seen, now); }
+            }
+            let old: Vec<String> = list.iter().filter(|a| a.ended_at.is_some_and(|t| now - t >= ENDED_KEPT_SECS)).filter_map(|a| a.telegram.clone()).collect();
             list.retain(|a| a.ended_at.is_none_or(|t| now - t < ENDED_KEPT_SECS));
+            {
+                let mut desk = crate::telegram::desk().lock().unwrap();
+                crate::telegram::alert_gone(&mut desk, &mut list, &old);
+                crate::telegram::sweep(&mut desk, &mut list, now);
+            }
             save(&list);
         }
     });
@@ -684,6 +1059,8 @@ pub async fn dispatch(name: &str, a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resu
     match name {
         "create_alert" => create(a, ctx).await,
         "list_alerts" => list(a),
+        "connect_telegram" => crate::telegram::connect(a),
+        "disconnect_telegram" => crate::telegram::disconnect(a),
         "delete_alert" => {
             let id = opt_str(a, "id")?.ok_or_else(|| bad("id is required"))?;
             let key = opt_str(a, "manageKey")?.ok_or_else(|| bad("manageKey is required (create_alert returned it)"))?;
@@ -697,21 +1074,26 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     vec![
         json!({
             "name": "create_alert",
-            "title": "Create a price, APR, or LP range alert",
-            "description": "Subscribe to live alerts checked every 5 minutes: token price above/below a USD target, pool APR above/below a %, or an LP position leaving its range, coming back into it, or both (staked and Uniswap V4 positions too). An LP alert is told once per change, says at creation if the position is already out, follows a rebalanced position to its new tokenId and ends when it is closed. Messages go to webhookUrl (Discord, Slack, a Telegram bot or your own address) and are tried again when it fails; without one, nobody is messaged and they are read with list_alerts. Tell the person which of the two applies.",
+            "title": "Create a price, APR, APR spike or LP range alert",
+            "description": "Subscribe to live alerts checked every 5 minutes: token price above/below a USD target, pool APR above/below a %, or an LP position leaving its range, coming back into it, or both (staked and Uniswap V4 positions too), or any pool that matches a filter going above an APR (apr_spike). An LP alert is told once per change, says at creation if the position is already out, follows a rebalanced position to its new tokenId and ends when it is closed. Messages go to Telegram (telegramKey from connect_telegram), to webhookUrl (Discord, Slack or your own address), or both, and are tried again when one fails; without either, nobody is messaged and they are read with list_alerts. Tell the person which applies. Free.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "kind": { "type": "string", "enum": KINDS, "description": "lp_out_of_range: told when it leaves its range. lp_back_in_range: told when it comes back. lp_range_change: both." },
+                    "kind": { "type": "string", "enum": KINDS, "description": "lp_out_of_range: told when it leaves its range. lp_back_in_range: told when it comes back. lp_range_change: both. apr_spike: any pool of the filter whose APR goes above threshold, told once per pool until it falls back." },
                     "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Wallet address (required for LP alerts; optional owner filter for other alerts)." },
-                    "chain": { "type": "string", "description": "Chain name or ID: for price alerts (default base), and for LP alerts to say which position is meant." },
+                    "chain": { "type": "string", "description": "Chain name or ID: for price alerts (default base), for LP alerts to say which position is meant, and for apr_spike to look at one chain only." },
                     "token": { "type": "string", "description": "Token symbol or 0x address for price_above / price_below." },
                     "pool": { "type": "string", "description": "Pool key (e.g. base:0x...) for pool_apr_below / pool_apr_above." },
                     "tokenId": { "type": "string", "description": "LP alerts: only this position. Without it, every position of the wallet." },
                     "positionManager": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "LP alerts: the contract the tokenId belongs to, when the same tokenId exists on more than one." },
                     "warnWithinPct": { "type": "number", "minimum": 0.1, "maximum": 50, "description": "LP alerts: also warn once when the price is within this % of an end of the range, e.g. 2." },
                     "threshold": { "type": "number", "description": "Target USD price or APR %." },
-                    "webhookUrl": { "type": "string", "description": "https:// address to message. Telegram: https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>." }
+                    "minTvlUsd": { "type": "number", "minimum": 10000, "description": "apr_spike: smallest pool, default 1000000." },
+                    "maxRisk": { "type": "string", "enum": ["A", "B", "C", "D", "E"], "description": "apr_spike: the worst risk grade that counts, default B." },
+                    "maxMessagesPerDay": { "type": "number", "minimum": 1, "maximum": 20, "description": "apr_spike: default 5. Pools that become high together share one message." },
+                    "repeat": { "type": "string", "enum": ["hourly", "on_change"], "description": "Price and pool APR alerts. hourly: again every hour while it stays true. on_change: once, and again only after it went back. Default hourly, with telegramKey on_change." },
+                    "telegramKey": { "type": "string", "description": "Send the messages to the Telegram chat of this key (connect_telegram)." },
+                    "webhookUrl": { "type": "string", "description": "https:// address to message: Discord, Slack or your own. For Telegram use telegramKey; a bot of your own works too: https://api.telegram.org/bot<token>/sendMessage?chat_id=<id>." }
                 },
                 "required": ["kind"]
             },
@@ -719,13 +1101,14 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
         }),
         json!({
             "name": "list_alerts",
-            "title": "List active price and LP alerts",
-            "description": "List alerts for a wallet address or one alert id, including when each last triggered and its last message. Webhook URLs and manage keys are never shown.",
+            "title": "List active alerts and their last messages",
+            "description": "List alerts for a wallet address or one alert id, including when each last triggered and its last messages. Webhook URLs, Telegram chats and manage keys are never shown.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" },
-                    "id": { "type": "string", "description": "One alert id from create_alert." }
+                    "id": { "type": "string", "description": "One alert id from create_alert." },
+                    "ids": { "type": "string", "description": "Several alert ids, with commas between them." }
                 }
             },
             "annotations": read
@@ -888,8 +1271,152 @@ mod tests {
 
     #[test]
     fn one_caller_cannot_fill_the_list() {
-        let made = (0..100).filter(|_| take_one("test-caller", i64::MAX)).count();
+        let made = (0..100).filter(|_| take_one("test-caller", i64::MAX, PER_CALLER_DAY)).count();
         assert_eq!(made, PER_CALLER_DAY as usize);
-        assert!(take_one("another", i64::MAX));
+        assert!(take_one("another", i64::MAX, PER_CALLER_DAY));
+    }
+
+    /// A file written before Telegram, spikes and on_change (2026-12-27), as it stands on disk.
+    #[test]
+    fn a_saved_file_of_the_old_kind_loads_and_goes_on() {
+        let old = r#"[{"id":"al_old1","kind":"price_above","chain":"base","token":"ETH","threshold":5000.0,"webhook_url":"https://discord.com/api/webhooks/1/abc","created_at":1766000000,"last_triggered_at":1766000300,"last_message":"ETH hit $5001.0000 (above $5000.0000)","triggered_count":3,"manage_key":"ak_1","watch":[],"known":[],"misses":0,"outbox":[{"id":"al_old1-3","event":"price_above","text":"x","at":1766000300,"position":null,"tries":1,"next":1766000400}],"events":[[1766000300,"ETH hit"]]},
+            {"id":"al_old2","kind":"lp_out_of_range","wallet":"0xw","created_at":1,"triggered_count":0}]"#;
+        let l: Vec<Alert> = serde_json::from_str(old).unwrap();
+        assert!(l.len() == 2 && l[0].outbox.len() == 1 && !l[0].on_change && l[0].telegram.is_none() && l[0].spike.is_none());
+        assert_eq!(public(&l[0])["title"], "ETH above $5,000");
+        // What this version writes loads again, with everything in it.
+        let mut a = l[0].clone();
+        (a.telegram, a.on_change, a.reached) = (Some("tc_1".into()), true, true);
+        a.spike = Some(Spike { min_tvl: 1e6, max_risk: 'B', per_day: 3, told: vec![(u64::MAX, 2)], begun: true, sent: (5, 1) });
+        a.tell("x", "y".into(), Value::Null, 9);
+        let b: Vec<Alert> = serde_json::from_value(serde_json::to_value([&a]).unwrap()).unwrap();
+        assert_eq!((b[0].spike.as_ref().unwrap().told[0], b[0].tg_outbox.len(), b[0].outbox.len(), b[0].reached), ((u64::MAX, 2), 1, 2, true));
+        let shown = public(&a).to_string();
+        for private in ["tc_1", "ak_1", "discord.com", "told"] { assert!(!shown.contains(private), "{private}"); }
+    }
+
+    #[test]
+    fn once_until_it_goes_back_or_hourly_as_before() {
+        let mut a: Alert = serde_json::from_value(json!({ "id": "p", "kind": "price_above", "token": "ETH", "threshold": 100.0, "created_at": 0, "triggered_count": 0 })).unwrap();
+        let run = |a: &mut Alert, x: f64, now: i64| { let r = reading(true, x, 100.0, 0.01, "t".into()); let t = decide(a, &r, now); if t { a.last_triggered_at = Some(now); } t };
+        assert_eq!([run(&mut a, 99.0, 0), run(&mut a, 101.0, 300), run(&mut a, 101.0, 600), run(&mut a, 101.0, 3900)], [false, true, false, true]);
+        (a.on_change, a.last_triggered_at) = (true, None);
+        // On the edge: told once. Back by more than 1% and up again: told again.
+        let path = [101.0, 99.5, 101.0, 99.5, 120.0, 98.0, 101.0];
+        let told: Vec<bool> = path.iter().enumerate().map(|(i, x)| run(&mut a, *x, 10_000 + i as i64 * 4_000)).collect();
+        assert_eq!(told, [true, false, false, false, false, false, true]);
+        let r = reading(false, 5.0, 10.0, 0.1, String::new());
+        assert!(r.reached && !r.back && reading(false, 11.5, 10.0, 0.1, String::new()).back);
+        assert_eq!((newest(100.0, Some(104.0)), newest(100.0, Some(300.0)), newest(100.0, None), newest(100.0, Some(f64::NAN))), (104.0, 100.0, 100.0, 100.0));
+    }
+
+    fn pool(id: &str, apr: f64, tvl: f64) -> crate::pools::Pool {
+        crate::pools::Pool { id: id.into(), pair: "USDC-USDT".into(), chain: "Base".into(), project: "uniswap-v3".into(), dex: Some("Uniswap".into()), version: Some("V3".into()), tvl_usd: Some(tvl), volume_24h_usd: Some(tvl), apy: Some(apr), ..Default::default() }
+    }
+
+    fn spike(v: Value) -> Alert {
+        let a = v.as_object().unwrap();
+        let t = a["threshold"].as_f64();
+        let mut al: Alert = serde_json::from_value(json!({ "id": "s", "kind": "apr_spike", "threshold": t, "chain": a.get("chain"), "created_at": 0, "triggered_count": 0 })).unwrap();
+        al.spike = Some(spike_of(a, t).ok().unwrap());
+        al
+    }
+
+    fn look(al: &mut Alert, pools: &[crate::pools::Pool], now: i64) -> usize {
+        let n = al.triggered_count;
+        let (high, seen) = survey(pools, al.threshold.unwrap() * FALL_BACK, now);
+        step_spike(al, &high, &seen, now);
+        (al.triggered_count - n) as usize
+    }
+
+    #[test]
+    fn a_spike_is_told_once_until_it_falls_back() {
+        let mut a = spike(json!({ "threshold": 50, "maxRisk": "E" }));
+        // Above when it was made: only noted.
+        assert_eq!(look(&mut a, &[pool("0xa", 80.0, 5e6), pool("0xb", 10.0, 5e6)], 1), 0);
+        for _ in 0..5 { assert_eq!(look(&mut a, &[pool("0xa", 90.0, 5e6), pool("0xb", 10.0, 5e6)], 2), 0); }
+        assert_eq!(look(&mut a, &[pool("0xa", 90.0, 5e6), pool("0xb", 60.0, 5e6)], 3), 1);
+        let t = a.last_message.clone().unwrap();
+        assert!(t.starts_with("A pool went above your 50% APR:\n\nUSDC/USDT on Base (Uniswap V3)\n60% APR, $5,000,000 in the pool, risk ") && t.contains("https://btb.finance/pools/base/0xb") && t.contains("last day of trading"), "{t}");
+        // Swinging around the number, missing for a while, or no list at all: silent.
+        for x in [48.0, 60.0, 46.0, 55.0] { assert_eq!(look(&mut a, &[pool("0xa", 90.0, 5e6), pool("0xb", x, 5e6)], 4), 0); }
+        assert_eq!(look(&mut a, &[pool("0xa", 90.0, 5e6)], 5) + look(&mut a, &[], 5) + look(&mut a, &[pool("0xa", 90.0, 5e6), pool("0xb", 60.0, 5e6)], 5), 0);
+        assert_eq!(look(&mut a, &[pool("0xb", 30.0, 5e6)], 6) + look(&mut a, &[pool("0xb", 60.0, 5e6)], 7), 1);
+    }
+
+    #[test]
+    fn a_spike_keeps_to_its_filter_and_to_numbers_we_trust() {
+        let mut a = spike(json!({ "threshold": 50, "chain": "base", "minTvlUsd": 1e6, "maxRisk": "B" }));
+        look(&mut a, &[pool("0x0", 1.0, 5e6)], 1);
+        let day = 86_400.0;
+        let mut young = pool("0x1", 90.0, 2e7);
+        (young.apr_range, young.range_yield) = (Some(90.0), Some(crate::pools::RangeYield { days: Some(5.0), ..Default::default() }));
+        let mut other = pool("0x2", 90.0, 2e7);
+        other.chain = "Ethereum".into();
+        let mut stale = pool("0x3", 90.0, 2e7);
+        stale.stats_at = Some(1.0);
+        let mut risky = pool("0x4", 90.0, 2e7);
+        (risky.volume_24h_usd, risky.pair, risky.tvl_usd) = (Some(0.0), "AAA-BBB".into(), Some(2e6));
+        let odd = pool("0x5", f64::NAN, 2e7);
+        let l = [young, other, stale, risky, pool("0x6", 90.0, 5e5), odd];
+        assert_eq!(look(&mut a, &l, 3 * day as i64), 0, "{:?}", a.last_message);
+        let mut old = l[0].clone();
+        old.range_yield.as_mut().unwrap().days = Some(20.0);
+        assert_eq!(look(&mut a, &[old], 3 * day as i64), 1);
+        assert!(!a.last_message.as_ref().unwrap().contains("last day of trading"));
+        let mut real = pool("0x7", 300.0, 2e7);
+        real.pair = "AAA-BBB".into();
+        real.measured = Some(json!([{ "range": "±5%", "highPct": 5.0, "aprPct": 21.5, "netPct": -1.5, "inRangePct": 30.0, "days": 30.0 }]));
+        assert_eq!(look(&mut a, &[real], 3 * day as i64 + 1), 1);
+        assert!(a.last_message.as_ref().unwrap().contains("300% APR") && a.last_message.as_ref().unwrap().contains("Measured over up to 30 days: 21.5%"), "{:?}", a.last_message);
+        for bad in [json!({ "threshold": 1 }), json!({}), json!({ "threshold": 50, "maxRisk": "F" }), json!({ "threshold": 50, "maxRisk": "AB" }), json!({ "threshold": 50, "minTvlUsd": 5 }), json!({ "threshold": 50, "maxMessagesPerDay": 0 }), json!({ "threshold": 50, "maxMessagesPerDay": 21 })] {
+            assert!(spike_of(bad.as_object().unwrap(), bad["threshold"].as_f64()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn spikes_have_a_limit_a_day_and_share_a_message() {
+        let mut a = spike(json!({ "threshold": 50, "maxRisk": "E", "maxMessagesPerDay": 2 }));
+        let many = |n: usize| (0..n).map(|i| pool(&format!("0x{i}"), 90.0, 5e6)).collect::<Vec<_>>();
+        look(&mut a, &many(1), 10);
+        assert_eq!(look(&mut a, &many(20), 11), 1);
+        assert!(a.last_message.as_ref().unwrap().starts_with("19 pools") && a.last_message.as_ref().unwrap().contains("And 13 smaller ones"));
+        assert_eq!((look(&mut a, &many(21), 12), look(&mut a, &many(25), 13)), (1, 0));
+        assert!(a.last_message.as_ref().unwrap().ends_with("This was message 2 of 2 for today."));
+        // The next day the ones that waited are told.
+        assert_eq!(look(&mut a, &many(25), 86_400), 1);
+        assert!(a.last_message.as_ref().unwrap().starts_with("4 pools"));
+        // However many there are, what it remembers has an end.
+        look(&mut a, &many(3 * MAX_TOLD), 2 * 86_400);
+        assert_eq!(a.spike.as_ref().unwrap().told.len(), MAX_TOLD);
+        assert_eq!(look(&mut a, &many(3 * MAX_TOLD), 3 * 86_400), 0);
+        let mut b = spike(json!({ "threshold": 50, "maxRisk": "E" }));
+        let (high, seen) = survey(&many(MAX_TOLD), 45.0, 1);
+        assert!(begin_spike(&mut b, &high, &seen).is_err());
+    }
+
+    #[test]
+    fn names_from_contracts_cannot_carry_a_link() {
+        let mut p = pool("0xa/../b", 90.0, 5e6);
+        p.pair = "free-money.com/claim-USDC.e".into();
+        assert_eq!(pool_name(&p), "free/token/USDC.e on Base (Uniswap V3)");
+        assert!(survey(&[p], 10.0, 1).0[0].link.is_empty());
+        assert_eq!([clean("USD\u{20ae}0"), clean("t.me"), clean("a b"), clean(""), clean("x.e.e")], ["USDT0", "token", "token", "token", "token"]);
+        let mut a: Alert = serde_json::from_value(json!({ "id": "p", "kind": "price_below", "token": "visit evil.com", "threshold": 0.0000012, "created_at": 0, "triggered_count": 0 })).unwrap();
+        assert_eq!(title(&a), "Your choice below $0.0000012");
+        (a.token, a.threshold) = (Some("ETH".into()), Some(1234567.5));
+        assert_eq!(title(&a), "ETH below $1,234,567.50");
+    }
+
+    #[test]
+    fn the_list_has_room_for_everybody() {
+        let one = |w: Option<&str>| -> Alert { serde_json::from_value(json!({ "id": "x", "kind": "price_above", "wallet": w, "created_at": 0, "triggered_count": 0 })).unwrap() };
+        let mut l: Vec<Alert> = (0..PER_WALLET).map(|_| one(Some("0xa"))).collect();
+        assert!(has_room(&l, Some("0xa"), false, false).is_err() && has_room(&l, Some("0xb"), true, false).is_ok() && has_room(&l, None, false, false).is_ok());
+        l[0].ended_at = Some(1);
+        assert!(has_room(&l, Some("0xa"), false, false).is_ok());
+        let lp: Vec<Alert> = (0..MAX_LP).map(|_| { let mut a = one(None); a.kind = "lp_range_change".into(); a }).collect();
+        assert!(has_room(&lp, None, true, false).is_err() && has_room(&lp, None, false, false).is_ok());
+        assert!(has_room(&(0..MAX_ALERTS).map(|_| one(None)).collect::<Vec<_>>(), None, false, false).is_err());
     }
 }

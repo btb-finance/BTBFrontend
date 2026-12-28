@@ -18,7 +18,7 @@ pub(super) fn step_label_for(tool: &str, args: &Map<String, Value>) -> String {
 pub(super) fn step_label(tool: &str) -> String {
     match tool {
         "top_pools" => "Ranked top pools", "search_pools" => "Searched pools", "pool_details" => "Read pool details",
-        "compare_pools" => "Compared pools", "best_pools_for" => "Matched pools to your amount", "where_to_lp" => "Compared the pair on every chain", "chain_summary" => "Summarised chains",
+        "compare_pools" => "Compared pools", "pools_by_key" => "Read the pools", "best_pools_for" => "Matched pools to your amount", "where_to_lp" => "Compared the pair on every chain", "chain_summary" => "Summarised chains",
         "estimate_lp_earnings" => "Estimated earnings", "token_safety" => "Checked token safety", "lp_plan" => "Built an LP plan",
         "add_liquidity_link" => "Prepared the deposit", "wallet_positions" => "Read your positions", "auto_manage_status" => "Checked auto-management",
         "get_abi" => "Read the contract", "read_contract" => "Called the contract", "list_protocols" => "Searched protocols",

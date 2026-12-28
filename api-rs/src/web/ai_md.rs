@@ -202,8 +202,9 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
             format!(
                 "## Wash-Filtered Liquidity Pools & LP Range Simulator\n\
                  - **REST endpoint:** `GET {base}/api/v1/pools`\n\
-                 - **Supported filters:** `chain`, `dex`, `token`/`query`, `rwaOnly=true`, `stableOnly=true`, `canAddOnBtb=true`, `maxRisk` (`A`..`E`), `minTvlUsd`, `maxTvlUsd`, `minVolume24hUsd`, `minFees24hUsd`, `minAprPct`, `maxAprPct`, `sortBy` (`fees`, `apr`, `tvl`, `volume`), `limit`, `offset`.\n\
+                 - **Supported filters:** `chain`, `dex`, `token`/`query`, `category` (`stablecoins`, `blue_chip`, `correlated`, `new`), `knownCoinsOnly=true`, `rwaOnly=true`, `stableOnly=true`, `canAddOnBtb=true`, `maxRisk` (`A`..`E`), `minTvlUsd`, `maxTvlUsd`, `minVolume24hUsd`, `minFees24hUsd`, `minAprPct`, `maxAprPct`, `sortBy` (`fees`, `apr`, `realApr`, `realApr7d`, `tvl`, `volume`), `limit`, `offset`.\n\
                  - **Example: Base RWA pools:** `GET {base}/api/v1/pools?chain=base&rwaOnly=true`\n\
+                 - **Example: pools between any of these coins:** `GET {base}/api/v1/pools?query=ETH,USDC,cbBTC`\n\
                  - **Example: $1M+ daily volume pools:** `GET {base}/api/v1/pools?minVolume24hUsd=1000000&sortBy=fees`\n\
                  - **LP Range Simulator API:** `GET {base}/api/v1/simulate?pool={{chain:id}}&amountUsd=1000`\n\
                  - **Same-chain & Cross-chain Zap APIs:** `POST {base}/api/v1/build/zap-liquidity`, `POST {base}/api/v1/build/bridge-and-zap`\n\n\

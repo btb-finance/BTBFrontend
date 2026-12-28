@@ -19,12 +19,15 @@ use std::time::Duration;
 
 /// keccak256("Deposit(address,address,uint256,uint256)")
 const DEPOSIT: &str = "0xdcbc1c05240f31ff3ad067ef1ee35ce4997762752e3a095284754544f4c709d7";
+/// Ember's vaults have the standard shape and log a deposit of their own with the vault first (seen on Bitwise Premium+,
+/// 0xbc5d3722 on Ethereum, 2026-12-28: 183 of these in 14 days and not one standard one).
+const DEPOSIT_EMBER: &str = "0x2f319f08ae3fcb401c4325ba57ae57a5d38a443aca074042d7b0329c69dec991";
 
 /// (chain, blocks per search, nodes). Most nodes of the pool refuse a log search without an address, and a refusal there
 /// would rest a node that is good for everything else, so this list is separate. Checked on 2026-12-25.
 const LOGS: &[(i64, u64, &[&str])] = &[
     (8453, 9_000, &["https://base.gateway.tenderly.co", "https://gateway.tenderly.co/public/base"]),
-    (1, 900, &["https://gateway.tenderly.co/public/mainnet", "https://eth.api.pocket.network", "https://xrpc.cl/eth"]),
+    (1, 900, &["https://gateway.tenderly.co/public/mainnet", "https://eth.api.pocket.network"]),
     (42161, 9_900, &["https://arb1.arbitrum.io/rpc", "https://public-arb-mainnet.fastnode.io"]),
     (56, 4_900, &["https://bnb.api.onfinality.io/public", "https://bsc.api.pocket.network"]),
     (10, 4_900, &["https://mainnet.optimism.io", "https://optimism.gateway.tenderly.co"]),
@@ -49,6 +52,10 @@ const LOGS: &[(i64, u64, &[&str])] = &[
 const SAMPLES: u64 = 240;
 const PER_ROUND: usize = 40;
 const DAYS: u64 = 30;
+/// When the samples are read every block is, one window after the other: this many days back, or this many windows. A
+/// vault can hold millions and get no deposit for months.
+const DEEP_DAYS: u64 = 400;
+const DEEP: u64 = 3_200;
 const PAUSE: Duration = Duration::from_millis(1_500);
 const ROUND: Duration = Duration::from_mins(60);
 const FIRST: Duration = Duration::from_mins(5);
@@ -78,6 +85,9 @@ struct Chain {
     done: u64,
     #[serde(default)]
     missed: u64,
+    /// Windows read without a gap, back from `top`.
+    #[serde(default)]
+    deep: u64,
     #[serde(default)]
     block_secs: f64,
     /// When sizes were last read, a deposit last pretended and the past last asked for (seconds).
@@ -88,7 +98,8 @@ struct Chain {
     #[serde(default)]
     past_asked: i64,
     vaults: BTreeMap<String, Vault>,
-    /// Addresses that log the same event and are no vault, and when that was seen: asked again after a week.
+    /// Addresses that log the same event and are no vault, and when that was seen: asked again after a day,
+    /// because one bad answer must not hide a vault for long.
     others: BTreeMap<String, i64>,
     coins: BTreeMap<String, Coin>,
 }
@@ -160,7 +171,7 @@ async fn deposits(http: &reqwest::Client, chain: i64, from: u64, to: u64) -> Opt
         result: Option<Vec<Log>>,
     }
     let nodes = LOGS.iter().find(|c| c.0 == chain)?.2;
-    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{ "topics": [DEPOSIT], "fromBlock": format!("0x{from:x}"), "toBlock": format!("0x{to:x}") }] });
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getLogs", "params": [{ "topics": [[DEPOSIT, DEPOSIT_EMBER]], "fromBlock": format!("0x{from:x}"), "toBlock": format!("0x{to:x}") }] });
     for k in 0..nodes.len().max(2) {
         // The nodes take turns, so none gets all the searches.
         let url = nodes[(to as usize / 7 + k) % nodes.len()];
@@ -195,6 +206,12 @@ async fn block(http: &reqwest::Client, chain: i64, tag: String) -> Option<(u64, 
     let v = crate::rpcpool::post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBlockByNumber", "params": [tag, false] }), Duration::from_secs(12)).await.ok()?;
     let h = |k: &str| v["result"][k].as_str().and_then(|x| u64::from_str_radix(x.trim_start_matches("0x"), 16).ok());
     Some((h("number")?, h("timestamp")? as i64))
+}
+
+/// Vaults found by a long search on 2026-12-28 (every block of a month, and further back on slower chains), so a new
+/// server knows them at once: one line per chain, its id and then the addresses.
+fn seeds(chain: i64) -> impl Iterator<Item = String> {
+    include_str!("vault_seeds.txt").lines().filter_map(move |l| l.split_once(' ').filter(|x| x.0.parse() == Ok(chain))).flat_map(|x| x.1.split(' ')).map(String::from)
 }
 
 /// One round of log searches: the new blocks first, then some of the samples. Returns the addresses seen.
@@ -232,7 +249,23 @@ async fn search(http: &reqwest::Client, chain: i64, c: &mut Chain, head: u64, mo
         left -= 1;
         tokio::time::sleep(PAUSE).await;
     }
+    let all = deep_windows(c.block_secs, span);
+    let mut silent = 0;
+    while c.deep < all && left > 0 && silent < 3 {
+        let to = c.top.saturating_sub(c.deep * span);
+        match deposits(http, chain, to.saturating_sub(span - 1), to).await {
+            Some(l) => (c.deep, silent) = (c.deep + 1, { seen.extend(l); 0 }),
+            // Asked again in the next round, so there is no hole; the last one of a chain that is too young is passed.
+            None => silent += 1,
+        }
+        left -= 1;
+        tokio::time::sleep(PAUSE).await;
+    }
     seen
+}
+
+fn deep_windows(block_secs: f64, span: u64) -> u64 {
+    ((DEEP_DAYS as f64 * 86_400.0 / block_secs.max(0.01)) as u64 / span).min(DEEP)
 }
 
 // ---- reading them ----
@@ -265,6 +298,8 @@ fn ask_code(n: usize, asks: &[(&str, Option<String>)]) -> Vec<u8> {
     ))
 }
 const ASK_GAS: u64 = 2_500_000;
+/// Vaults of one round asked again without that limit.
+const MOST_HEAVY: usize = 120;
 
 /// HyperEVM vaults read prices and balances of HyperCore, which only some nodes can answer: the others make a good vault
 /// look closed. The first always answers with its newest state, whatever block is asked; the second keeps old state.
@@ -664,10 +699,11 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     let before = block(http, chain, format!("0x{:x}", head.0.saturating_sub(20_000))).await?;
     c.block_secs = (head.1 - before.1) as f64 / (head.0 - before.0).max(1) as f64;
     let t = now();
-    c.others.retain(|_, at| t - *at < 7 * DAY);
+    c.others.retain(|_, at| t - *at < DAY);
     let mut seen = search(http, chain, c, head.0, searches).await;
     seen.extend(known.keys().filter(|k| k.0 == chain).map(|k| k.1.clone()));
     seen.extend(crate::registry::vault_like(chain));
+    seen.extend(seeds(chain));
     seen.retain(|a| crate::poolsync::is_addr(a) && !c.vaults.contains_key(a) && !c.others.contains_key(a));
 
     // Size and price of every vault, old and new, in one program. The search took a while: a fresh block.
@@ -675,7 +711,13 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     let at = head.0.saturating_sub(1);
     let list: Vec<String> = c.vaults.keys().cloned().chain(seen.iter().cloned()).collect();
     let asks = [("asset()", None), ("totalAssets()", None), ("totalSupply()", None), ("decimals()", None), ("convertToAssets(uint256)", Some(SHARES.to_string()))];
-    let facts = ask_any(http, chain, &list, &asks, at).await?;
+    let mut facts = ask_any(http, chain, &list, &asks, at).await?;
+    // A vault over many markets can need more gas than one question gets in the program: asked again the usual way.
+    let heavy: Vec<usize> = facts.iter().enumerate().filter(|(_, w)| w[0].is_some() && (w[1].is_none() || w[4].is_none())).map(|x| x.0).take(MOST_HEAVY).collect();
+    let addrs: Vec<String> = heavy.iter().map(|i| list[*i].clone()).collect();
+    if !addrs.is_empty() && let Some(r) = ask_usual(http, chain, &addrs, &asks).await {
+        heavy.into_iter().zip(r).for_each(|(i, w)| facts[i] = w);
+    }
     let num = |w: &Option<[u8; 32]>| w.map(|w| u256_f(&w, 0));
     let coin_of = |w: &Words| w[0].filter(|w| w[..12] == [0; 12] && w[12..] != [0; 20]).map(|w| word_addr(&w, 0).to_lowercase());
 
@@ -1012,6 +1054,22 @@ mod tests {
     }
 
     /// Found by Roberto Fajardo (yield-checks), 2026-12-27: a price from 32 days ago was taken for the one from 30 days ago.
+    #[test]
+    fn the_search_goes_on_after_the_samples() {
+        // Base (0.2 s blocks): far more than the month in samples; a slow chain ends at 400 days.
+        assert_eq!((deep_windows(0.2, 9_000), deep_windows(12.0, 900)), (DEEP, 3_200));
+        assert_eq!(deep_windows(12.0, 9_900), 290);
+        // The vaults known from the start are addresses, in small letters, each once.
+        for c in LOGS.iter().map(|l| l.0) {
+            let l: Vec<String> = seeds(c).collect();
+            assert!(l.iter().all(|a| crate::poolsync::is_addr(a) && *a == a.to_lowercase()), "{c}");
+            assert_eq!(l.len(), l.iter().collect::<HashSet<_>>().len(), "{c}");
+        }
+        assert!(seeds(56).any(|a| a.starts_with("0xfa27f172")) && seeds(5).next().is_none());
+        // A list kept before this search existed starts it from the newest block.
+        assert_eq!(serde_json::from_str::<Chain>(r#"{"vaults":{},"others":{},"coins":{}}"#).unwrap().deep, 0);
+    }
+
     #[test]
     fn the_month_is_30_days_and_says_so() {
         let t = 100 * DAY;

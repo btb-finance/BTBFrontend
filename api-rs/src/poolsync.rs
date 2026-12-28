@@ -355,6 +355,34 @@ pub struct Raw {
     pub price_change: Option<f64>,
     pub tokens: Vec<String>,
     pub fee_pct: Option<f64>,
+    /// When the pool was created (unix seconds), where the source says it.
+    pub created: Option<i64>,
+}
+
+/// A time as the sources write it, in unix seconds: ISO text, seconds or milliseconds. None for a missing or empty one.
+fn born(v: &Value) -> Option<i64> {
+    let n = |x: i64| if x > 100_000_000_000 { x / 1000 } else { x };
+    let t = match v {
+        Value::String(s) => s.parse::<i64>().ok().map(n).or_else(|| chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp())),
+        _ => v.as_i64().map(n),
+    };
+    // Before the first pools with price ranges: not a date.
+    t.filter(|t| *t > 1_500_000_000)
+}
+
+/// Rows that say when a pool was created, for the rows of the same pool that do not.
+fn births(rows: &[Value], into: &mut HashMap<String, i64>) {
+    into.extend(rows.iter().filter_map(|p| Some((born_key(p), p["createdAt"].as_i64()?))));
+}
+fn born_key(p: &Value) -> String {
+    format!("{}:{}", p["chain"].as_str().unwrap_or(""), p["id"].as_str().unwrap_or("").to_lowercase())
+}
+fn with_births(rows: &mut [Value], known: &HashMap<String, i64>) {
+    for p in rows.iter_mut().filter(|p| p["createdAt"].is_null()) {
+        if let Some(t) = known.get(&born_key(p)) {
+            p["createdAt"] = json!(t);
+        }
+    }
 }
 
 /// DexPaprika: the network's top pools by 24h volume (pages of 100), and its DEX registry for brand labels.
@@ -383,6 +411,7 @@ async fn paprika_top(http: &reqwest::Client, network: &str, limit: usize) -> Vec
                 price_change: row["price_change_percentage_24h"].as_f64(),
                 tokens,
                 fee_pct: row["fee"].as_f64().filter(|x| *x > 0.0),
+                created: born(&row["created_at"]),
             });
         }
         match (body["has_next_page"].as_bool(), body["next_cursor"].as_str()) {
@@ -494,6 +523,7 @@ pub async fn finish_rows_with(http: &reqwest::Client, chain_id: i64, chain_name:
         });
         if let Some(v) = version { o["version"] = json!(v); }
         if let Some(c) = r.price_change { o["apyChange1d"] = json!(c); }
+        if let Some(t) = r.created { o["createdAt"] = json!(t); }
         Some(o)
     }).collect()
 }
@@ -558,13 +588,14 @@ pub async fn solana_pools(http: &reqwest::Client, notes: &mut Map<String, Value>
         for r in v["data"]["data"].as_array().into_iter().flatten() {
             let (a, b) = (&r["mintA"], &r["mintB"]);
             let reward: f64 = r["day"]["rewardApr"].as_array().into_iter().flatten().filter_map(|x| x.as_f64()).sum();
-            if let Some(row) = solana_row(
+            if let Some(mut row) = solana_row(
                 r["id"].as_str().unwrap_or(""), "raydium-clmm", "Raydium", "CLMM",
                 [a["address"].as_str().unwrap_or(""), b["address"].as_str().unwrap_or("")],
                 [a["symbol"].as_str().unwrap_or(""), b["symbol"].as_str().unwrap_or("")],
                 [a["logoURI"].as_str(), b["logoURI"].as_str()],
                 n(&r["feeRate"]).unwrap_or(0.0) * 1_000_000.0, n(&r["tvl"]).unwrap_or(0.0), n(&r["day"]["volume"]).unwrap_or(0.0), n(&r["day"]["volumeFee"]), reward,
             ) {
+                if let Some(t) = born(&r["openTime"]) { row["createdAt"] = json!(t); }
                 out.push(row);
                 ray += 1;
             }
@@ -609,13 +640,14 @@ pub async fn solana_pools(http: &reqwest::Client, notes: &mut Map<String, Value>
                 continue;
             }
             let (a, b) = (&r["token_x"], &r["token_y"]);
-            if let Some(row) = solana_row(
+            if let Some(mut row) = solana_row(
                 r["address"].as_str().unwrap_or(""), "meteora-dlmm", "Meteora", "DLMM",
                 [a["address"].as_str().unwrap_or(""), b["address"].as_str().unwrap_or("")],
                 [a["symbol"].as_str().unwrap_or(""), b["symbol"].as_str().unwrap_or("")],
                 [a["icon"].as_str(), b["icon"].as_str()],
                 n(&r["pool_config"]["base_fee_pct"]).unwrap_or(0.0) * 10_000.0, n(&r["tvl"]).unwrap_or(0.0), n(&r["volume"]["24h"]).unwrap_or(0.0), n(&r["fees"]["24h"]), 0.0,
             ) {
+                if let Some(t) = born(&r["created_at"]) { row["createdAt"] = json!(t); }
                 out.push(row);
                 met += 1;
             }
@@ -709,6 +741,7 @@ fn raw_pools(v: &Value, dex_id: &str) -> Vec<(Raw, String)> {
             price_change: num(&a["price_change_percentage"]["h24"]),
             tokens: vec![base, quote],
             fee_pct: fee_re.captures(&name).and_then(|c| c[1].parse().ok()),
+            created: born(&a["pool_created_at"]),
         }, name))
     }).collect()
 }
@@ -814,6 +847,7 @@ pub async fn aero_pools(http: &reqwest::Client) -> (Vec<Value>, HashSet<i64>) {
                 "underlyingTokens": r.tokens, "volume24hUsd": r.volume, "fees24hUsd": r.volume * fee, "stablecoin": stable, "ilRisk": if stable { "no" } else { "yes" },
                 "externalUrl": format!("https://www.geckoterminal.com/{g}/pools/{}", r.id), "source": "dexscreener",
             });
+            if let Some(t) = r.created { o["createdAt"] = json!(t); }
             // CLMM when tickSpacing() answers, AMM when it reverts, unknown when the read did not happen.
             if reads.len() > 2 * i { o["liquidityModel"] = json!(if spacing_ok.is_some() { "CLMM" } else { "AMM" }); }
             out.push(o);
@@ -1345,6 +1379,9 @@ pub async fn build(http: &reqwest::Client) -> (Vec<Value>, Value) {
         first_list(http).await;
     }
     let (top, robin) = futures::join!(top_pools(http, &mut notes), robinhood_pools(http));
+    let mut born_at = HashMap::new();
+    births(&prev, &mut born_at);
+    births(&top, &mut born_at);
     let mut pools: Vec<Value> = Vec::new();
     match robin {
         Ok(r) => { notes.insert("robinhood".into(), json!(r.len())); pools.extend(r); }
@@ -1422,6 +1459,7 @@ pub async fn build(http: &reqwest::Client) -> (Vec<Value>, Value) {
         Ok(_) => { notes.insert("metric".into(), json!(0)); }
         Err(e) => { notes.insert("metric".into(), json!(format!("failed: {e}"))); }
     }
+    with_births(&mut pools, &born_at);
     let mut pools = finalize(http, pools, &mut notes).await;
     // Extra DEXes per chain: slow (GeckoTerminal, one call every 2.5 s) and they rarely change, so once a day. In
     // between, the pools they found are carried and refreshed like any other. The list built so far is served first.
@@ -1578,6 +1616,7 @@ async fn refresh_carried(http: &reqwest::Client, mut rows: Vec<Value>, now: i64,
                 }
                 p["tvlUsd"] = json!(tvl);
                 p["volume24hUsd"] = json!(vol);
+                if let Some(t) = born(&a["pool_created_at"]) { p["createdAt"] = json!(t); }
                 fees_from_volume(p, tvl, vol, chain_of(p).and_then(|c| shares.get(&c)?.get(&id).copied()));
                 if let Some(o) = p.as_object_mut() {
                     o.insert("statsAt".into(), json!(now));
@@ -1911,5 +1950,22 @@ mod top_test {
         if let Ok(p) = std::env::var("TOP_OUT") {
             std::fs::write(p, serde_json::to_vec(&rows).unwrap()).unwrap();
         }
+    }
+}
+
+#[cfg(test)]
+mod created_test {
+    use super::*;
+
+    #[test]
+    fn a_creation_date_is_read_and_kept() {
+        assert_eq!(born(&json!("2026-10-22T02:50:24Z")), Some(1_792_637_424));
+        assert_eq!((born(&json!("1723037622")), born(&json!(1_708_121_407_000i64))), (Some(1_723_037_622), Some(1_708_121_407)));
+        assert!([json!("0"), json!(0), json!(""), json!("soon"), Value::Null].iter().all(|v| born(v).is_none()));
+        let mut known = HashMap::new();
+        births(&[json!({ "chain": "Base", "id": "0xAB", "createdAt": 5 }), json!({ "chain": "Base", "id": "0xCD" })], &mut known);
+        let mut rows = [json!({ "chain": "Base", "id": "0xab" }), json!({ "chain": "Ink", "id": "0xab" }), json!({ "chain": "Base", "id": "0xab", "createdAt": 7 })];
+        with_births(&mut rows, &known);
+        assert_eq!(rows.iter().map(|r| r["createdAt"].as_i64()).collect::<Vec<_>>(), [Some(5), None, Some(7)]);
     }
 }

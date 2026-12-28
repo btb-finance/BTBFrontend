@@ -101,6 +101,23 @@ if(!batched)for(var i=0;i<P.steps.length;i++){var st=await fresh(P.steps[i]);
  if(ui.sent)ui.sent(h);post('/api/v1/sign-status',{id:P.id,step:st.n,hash:h,safe:false});ui.go('Confirming on chain...',true);ui.say('Sent. Waiting for it to confirm.');
  var rc=await mined(h,P.steps[i+1]);if(!rc)throw new Error('Still not confirmed. Check your wallet for the result before you press again.');if(rc.status==='0x0')throw new Error('The transaction failed on chain. Nothing after it was sent.')}
 if(window.toast)window.toast('Confirmed on chain','ok');return true};
+/* Amounts and balances, the same on Swap and Bridge: what you get and long amounts are cut, never rounded up; a long one gets
+   smaller letters; the balance stands at the top right with quick parts of it under the amount. */
+if(!window.btbBal)window.btbBal=(function(){var $=function(i){return document.getElementById(i)};
+var fmt=function(x){var n=parseFloat(x);if(!(n>0))return '0';if(n>=1)return (Math.floor(n*100+1e-6)/100).toLocaleString('en-US',{maximumFractionDigits:2});if(n<1e-8)return '<0.00000001';return n.toLocaleString('en-US',{maximumSignificantDigits:4,maximumFractionDigits:12})};
+var money=function(x){var n=parseFloat(x)||0;return n>0&&n<.01?'<$0.01':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
+var got=function(x){var n=parseFloat(String(x).replace(/,/g,''));if(!(n>0))return '0';var d=n>=1000?2:n>=1?4:Math.min(18,5-Math.floor(Math.log10(n))),k=Math.pow(10,d);return (Math.floor(n*k+1e-6)/k).toLocaleString('en-US',{maximumFractionDigits:d})};
+var fit=function(id){var e=$(id);if(!e)return;e.style.fontSize='';var z=parseFloat(getComputedStyle(e).fontSize);while(e.scrollWidth>e.clientWidth+1&&z>15){z-=1;e.style.setProperty('font-size',z+'px','important')}};
+var bal=function(t,known){return t?'Balance '+fmt(t.balance):known?'Balance 0':''};
+var foot=function(t){if(!t)return '';return '<span class="fq">'+(t.parts?'<button type="button" data-part="0">25%</button><button type="button" data-part="1">50%</button>':'')+'<button type="button" data-part="max">Max</button></span>'};
+var part=function(t,k){return String(k!=='max'&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance)};
+var view=function(x){var m=String(x).match(/^(\d+)\.(\d+)$/);if(!m||String(x).length<10)return x;var k=/^0+$/.test(m[1])?m[2].match(/^0*/)[0].length+6:Math.max(2,8-m[1].length);return (m[1]+'.'+m[2].slice(0,k)).replace(/\.?0+$/,'')};
+return {fmt:fmt,money:money,got:got,fit:fit,bal:bal,foot:foot,part:part,view:view}})();
+/* The coins of the connected wallet. A wallet that is still being read is asked for again, every 1.5 seconds and then every 4, for a minute, until
+   every network answered. `use` gets the coins and whether that is all of them. A new call ends the one before it. */
+if(!window.btbTokens)(function(){var turn=0;window.btbTokens=function(el,url,use){var me=++turn,tries=0;
+var again=function(){if(tries++<20)setTimeout(look,tries<9?1500:4000)},look=function(){if(me!==turn||!document.contains(el))return;
+ fetch(url,{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){if(me!==turn||!document.contains(el))return;var part=d.state==='loading'||d.state==='partial',t=d.tokens||[];use(t,t.length>0&&!part);if(part)again()}).catch(again)};look()}})();
 /* Newest prices while a page is open and seen: one small answer every 12 seconds, none while the tab is hidden, and the end
    when the page is left. A server that does not answer is asked half as often. */
 if(!window.btbLive)window.btbLive=function(el,url,use){var t=0,busy=false;
@@ -435,25 +452,16 @@ pub(super) const FILL_JS: &str = r#"(function(){var el=document.getElementById('
 
 /// The live swap form: tokens from the wallet, a quote as you type, one button.
 const SWAP_JS: &str = r##"(function(){var root=document.getElementById('sw');if(!root||root.dataset.init)return;root.dataset.init='1';
+var U=window.btbBal,fmt=U.fmt,money=U.money,got=U.got,fit=U.fit,bal=U.bal,foot=U.foot,part=U.part,view=U.view;
 var $=function(i){return document.getElementById(i)};var QUICK=['ETH','USDC','USDT','WBTC','DAI'];
 var short=function(v){return /^0x[0-9a-fA-F]{40}$/.test(v)?v.slice(0,6)+'...'+v.slice(-4):v};
 var isNative=function(a){return !a||a==='native'||a==='SOL'||/^0x0{40}$/i.test(a)||/^0xe{40}$/i.test(a)};
 var onSol=function(){return String(s.chain).toLowerCase()==='solana'};var defTo=function(sym,ch){return String(ch).toLowerCase()==='solana'?(sym==='USDC'?'SOL':'USDC'):(sym==='USDC'?'ETH':'USDC')};
 var s={chain:root.dataset.chain,from:root.dataset.from,to:root.dataset.to,amount:root.dataset.amount||''};s.fromSym=short(s.from);s.toSym=short(s.to);
-var tokens=[],seen=false,tries=0,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
+var tokens=[],seen=false,ctl=null,timer=null,side='from',pkChain='all';var DEF=['base','ethereum','solana','arbitrum','optimism','polygon','bnb','avalanche','robinhood'];
 var cw=function(){var ck=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};var w=ck('btb_wallet');if(onSol()){var sw=ck('btb_sol');return sw||(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?w:'')}return /^0x/i.test(w)?w:''};
 var esc=function(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
 var sameChain=function(t){var c=String(s.chain).toLowerCase();return String(t.chainId)===c||String(t.chain).toLowerCase()===c||String(t.chain).toLowerCase().replace(/ chain$/,'')===c};
-var fmt=function(x){var n=parseFloat(x);if(!(n>0))return '0';if(n>=1)return (Math.floor(n*100+1e-6)/100).toLocaleString('en-US',{maximumFractionDigits:2});if(n<1e-8)return '<0.00000001';return n.toLocaleString('en-US',{maximumSignificantDigits:4,maximumFractionDigits:12})};
-var money=function(x){var n=parseFloat(x)||0;return n>0&&n<.01?'<$0.01':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
-/* What you get, cut and never rounded up: 2 decimals from 1,000, 4 from 1, then 6 digits. */
-var got=function(x){var n=parseFloat(String(x).replace(/,/g,''));if(!(n>0))return '0';var d=n>=1000?2:n>=1?4:Math.min(18,5-Math.floor(Math.log10(n))),k=Math.pow(10,d);return (Math.floor(n*k+1e-6)/k).toLocaleString('en-US',{maximumFractionDigits:d})};
-/* An amount stays on one line: a long one gets smaller letters. */
-var fit=function(id){var e=$(id);if(!e)return;e.style.fontSize='';var z=parseFloat(getComputedStyle(e).fontSize);while(e.scrollWidth>e.clientWidth+1&&z>15){z-=1;e.style.setProperty('font-size',z+'px','important')}};
-/* The balance stands at the top right; quick parts of it stand under the amount. */
-var bal=function(t,known){return t?'Balance '+fmt(t.balance):known?'Balance 0':''};
-var foot=function(t){if(!t)return '';return '<span class="fq">'+(t.parts?'<button type="button" data-part="0">25%</button><button type="button" data-part="1">50%</button>':'')+'<button type="button" data-part="max">Max</button></span>'};
-var part=function(t,k){return String(k!=='max'&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance)};
 var qs=function(){return 'chain='+encodeURIComponent(s.chain)+'&from='+encodeURIComponent(s.from)+'&to='+encodeURIComponent(s.to)+'&amount='+encodeURIComponent(s.amount)};
 /* "ETH" means the network's own coin; where that is another coin, the page says its name. */
 var NAT={polygon:'POL',137:'POL',bnb:'BNB',bsc:'BNB',56:'BNB',avalanche:'AVAX',43114:'AVAX',berachain:'BERA',80094:'BERA',monad:'MON',143:'MON',hyperevm:'HYPE',999:'HYPE',plasma:'XPL',9745:'XPL',ronin:'RON',2020:'RON'};
@@ -464,8 +472,6 @@ function chev(){return '<span class="chev"></span>'}
 function cname(){for(var i=0;i<tokens.length;i++)if(sameChain(tokens[i]))return tokens[i].chain;var c=String(s.chain);var m={'1':'ethereum','8453':'base','42161':'arbitrum','10':'optimism','137':'polygon','56':'bnb','43114':'avalanche'};return m[c]||c}
 function cap(x){x=String(x);if(/^(bnb|bsc)$/i.test(x))return 'BNB Chain';return x.charAt(0).toUpperCase()+x.slice(1)}
 function paintTk(){var a=nm(s.from,s.fromSym),b=nm(s.to,s.toSym);$('sw-from').innerHTML=ico(a,s.from)+esc(a)+chev();$('sw-to').innerHTML=ico(b,s.to)+esc(b)+chev()}
-/* A long amount is shown short and cut, never rounded up; the exact one is what gets swapped. */
-var view=function(x){var m=String(x).match(/^(\d+)\.(\d+)$/);if(!m||String(x).length<10)return x;var k=/^0+$/.test(m[1])?m[2].match(/^0*/)[0].length+6:Math.max(2,8-m[1].length);return (m[1]+'.'+m[2].slice(0,k)).replace(/\.?0+$/,'')};
 function paint(){if(document.activeElement!==$('sw-amount'))$('sw-amount').value=view(s.amount);fit('sw-amount');$('sw-cl').textContent='on '+cap(cname());paintTk();loadCat();
  var sel=$('sw-chain');if(sel&&sel.value!==s.chain){var has=false;for(var i=0;i<sel.options.length;i++)if(sel.options[i].value===s.chain)has=true;if(!has){var o=document.createElement('option');o.value=s.chain;o.textContent=s.chain;sel.appendChild(o)}sel.value=s.chain}
  paint2()}
@@ -490,7 +496,7 @@ function liveUse(d,u){if(typeof d==='string'){var q=$('sw-q'),n=document.createE
  var by={};(d.tokens||[]).forEach(function(t){by[t.chainId+':'+t.address]=t.usd});tokens.forEach(function(t){var k=t.chainId+':'+t.address;if(k in by)t.usd=by[k]});if(sheet.hidden)return;
  list.querySelectorAll('[data-k="m"]').forEach(function(b){var t=tokens[+b.dataset.i],i=b.querySelector('.tr i');if(t&&i)i.textContent=t.usd?money(t.usd):''});
  var c=document.createElement('div');c.innerHTML=chips();var now=c.querySelectorAll('button i');$('sw-chips').querySelectorAll('button i').forEach(function(x,i){if(now[i])x.textContent=now[i].textContent})}
-function loadTokens(){fetch('/swap/tokens',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];seen=tokens.length>0&&d.state!=='loading'&&d.state!=='partial';paint();if(!$('sw-sheet').hidden)render($('sw-search').value);if(d.state==='loading'||d.state==='partial'){if(tries++<15)setTimeout(loadTokens,4000)}}).catch(function(){})}
+function loadTokens(){window.btbTokens(root,'/swap/tokens',function(t,all){tokens=t;seen=all;paint();if(!$('sw-sheet').hidden)render($('sw-search').value)})}
 var amt=$('sw-amount');amt.addEventListener('input',function(){var v=amt.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');amt.value=v;s.amount=v;fit('sw-amount');quote();paint2()});
 function paint2(){var k=seen&&!!cw(),h=foot(mine());if($('sw-bal').innerHTML!==h)$('sw-bal').innerHTML=h;$('sw-tbal').textContent=bal(mine(),k);$('sw-gbal').textContent=bal(held(s.to),k)}
 root.addEventListener('click',function(e){var m=e.target.closest('#sw-bal [data-part]'),t=m&&mine();if(t){s.amount=part(t,m.dataset.part);paint();quote()}});
@@ -503,7 +509,7 @@ async function doSwap(){if(busy)return;busy=true;var done=false;say('');
  try{setGo('Preparing...',true);var P=await window.btbPlan(buildUrl());
   if(P.fallback){window.__leave(P.fallback);return}
   await window.btbRun(P,{go:setGo,say:say});
-  done=true;setGo('Swapped',true);say('Done. Your balances will refresh.','ok');fetch('/swap/done',{credentials:'same-origin'});tries=0;setTimeout(function(){s.amount='';paint();$('sw-q').innerHTML='';$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);loadTokens()},3500)
+  done=true;setGo('Swapped',true);say('Done. Your balances will refresh.','ok');fetch('/swap/done',{credentials:'same-origin'});setTimeout(function(){s.amount='';paint();$('sw-q').innerHTML='';$('sw-get').textContent='0';fit('sw-get');$('sw-get').className='big dim';$('sw-getusd').textContent='';setGo('Enter an amount',true);loadTokens()},3500)
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)run()}}
 $('sw-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}doSwap()});
@@ -607,6 +613,7 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
 <div class="fld"><div class="fh"><label>To</label>{}<span class="bl" id="br-gbal"></span></div><div class="rw"><span class="big dim" id="br-get">0</span><button type="button" class="tkb" id="br-to">{}<span class="chev"></span></button></div><div class="fb"><span id="br-getusd"></span></div></div>
 <div id="br-q"></div>
 <button type="button" class="btn go" id="br-go" disabled>Enter an amount</button>
+<div id="br-msg" class="swmsg" role="status" aria-live="polite"></div>
 </div>
 <div class="pick" id="sw-sheet" hidden><div class="pk"><div class="pkh"><b>Choose a token</b><button type="button" id="sw-close" class="pkx" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button><input id="sw-search" type="search" aria-label="Search tokens" placeholder="Token or address" autocomplete="off" spellcheck="false"></div><div id="sw-list"></div></div></div>
 <script id="br-init" type="application/json">{init}</script>"#,
@@ -634,24 +641,15 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
 
 const BRIDGE_JS: &str = r##"(function(){
 var $=function(id){return document.getElementById(id)};
+var U=window.btbBal,fmt=U.fmt,money=U.money,got=U.got,fit=U.fit,bal=U.bal,foot=U.foot,part=U.part,view=U.view;
 var s=JSON.parse($('br-init').textContent);
-var tokens=[],cat={},LG={},more={},side='from',pkTab='tokens',timer=null,ctl=null,signUrl='';
+var tokens=[],cat={},LG={},more={},side='from',pkTab='tokens',timer=null,ctl=null,signUrl='',seen=false;
 var sheet=$('sw-sheet'),list=$('sw-list'),search=$('sw-search');
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function cw(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''}
 function chev(){return ' <span class="chev"></span>'}
 function isNative(a){return !a||/^0x0+$|^0xeeee/i.test(a)||!/^0x/i.test(a)}
 function short(v){return v&&v.length>14?v.slice(0,6)+'...'+v.slice(-4):(v||'')}
-var fmt=function(x){var n=parseFloat(x);if(!(n>0))return '0';if(n>=1)return (Math.floor(n*100+1e-6)/100).toLocaleString('en-US',{maximumFractionDigits:2});if(n<1e-8)return '<0.00000001';return n.toLocaleString('en-US',{maximumSignificantDigits:4,maximumFractionDigits:12})};
-var money=function(x){var n=parseFloat(x)||0;return n>0&&n<.01?'<$0.01':'$'+n.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})};
-/* What you get, cut and never rounded up: 2 decimals from 1,000, 4 from 1, then 6 digits. */
-var got=function(x){var n=parseFloat(String(x).replace(/,/g,''));if(!(n>0))return '0';var d=n>=1000?2:n>=1?4:Math.min(18,5-Math.floor(Math.log10(n))),k=Math.pow(10,d);return (Math.floor(n*k+1e-6)/k).toLocaleString('en-US',{maximumFractionDigits:d})};
-/* An amount stays on one line: a long one gets smaller letters. */
-var fit=function(id){var e=$(id);if(!e)return;e.style.fontSize='';var z=parseFloat(getComputedStyle(e).fontSize);while(e.scrollWidth>e.clientWidth+1&&z>15){z-=1;e.style.setProperty('font-size',z+'px','important')}};
-/* The balance stands at the top right; quick parts of it stand under the amount. */
-var bal=function(t,known){return t?'Balance '+fmt(t.balance):known?'Balance 0':''};
-var foot=function(t){if(!t)return '';return '<span class="fq">'+(t.parts?'<button type="button" data-part="0">25%</button><button type="button" data-part="1">50%</button>':'')+'<button type="button" data-part="max">Max</button></span>'};
-var part=function(t,k){return String(k!=='max'&&t.parts?t.parts[k]:t.max!=null?t.max:t.balance)};
 function qs(){return 'fromChain='+encodeURIComponent(s.fromChain)+'&toChain='+encodeURIComponent(s.toChain)+'&tokenIn='+encodeURIComponent(s.from)+'&tokenOut='+encodeURIComponent(s.to)+'&amount='+encodeURIComponent(s.amount)}
 function logoOf(cid,sym,addr){return (addr&&LG[cid+':'+String(addr).toLowerCase()])||LG[cid+':s:'+String(sym).toLowerCase()]||LG[s.fromChain+':s:'+String(sym).toLowerCase()]||''}
 function ico(cid,sym,addr){var u=logoOf(cid,sym,addr),L=esc(String(sym).replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?');return '<span class="ti">'+(u?'<img src="'+esc(u)+'" alt="" loading="lazy" onerror="this.remove()">':'')+'<em>'+L+'</em></span>'}
@@ -659,12 +657,12 @@ function row(cid,sym,sub,right,rsub,attrs,addr){return '<button type="button" cl
 function loadCat(cid){if(cat[cid])return;cat[cid]={loading:true};fetch('/swap/catalog?chain='+encodeURIComponent(cid),{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){cat[cid]={tokens:d.tokens||[],rwa:d.rwa||[]};cat[cid].tokens.concat(cat[cid].rwa).forEach(function(t){if(t.logo){if(t.address)LG[cid+':'+String(t.address).toLowerCase()]=t.logo;var sk=cid+':s:'+String(t.symbol).toLowerCase();if(!LG[sk])LG[sk]=t.logo}});paintTk();if(!sheet.hidden&&curCid()===cid)render(search.value.trim())}).catch(function(){cat[cid]={tokens:[],rwa:[]}})}
 function curCid(){return side==='from'?s.fromChain:s.toChain}
 function mine(){return held(s.fromChain,s.from)}
-function held(c,a){return tokens.find(function(t){return String(t.chainId)===String(c)&&(String(t.address).toLowerCase()===String(a).toLowerCase()||(isNative(a)&&isNative(t.address))||String(t.symbol).toLowerCase()===String(a).toLowerCase())})}
+/* A coin by its address or its name; only `native` and the zero address mean the network's own coin. */
+function held(c,a){var f=String(a).toLowerCase(),own=/^native$|^0x0+$|^0xe{40}$/.test(f);return tokens.find(function(t){var x=String(t.address||'').toLowerCase();return String(t.chainId)===String(c)&&(x===f||String(t.symbol).toLowerCase()===f||own&&(!x||/^native$|^0x0+$|^0xe{40}$/.test(x)))})}
 function paintTk(){$('br-from').innerHTML=ico(s.fromChain,s.fromSym,s.from)+esc(s.fromSym)+chev();$('br-to').innerHTML=ico(s.toChain,s.toSym,s.to)+esc(s.toSym)+chev()}
-var view=function(x){var m=String(x).match(/^(\d+)\.(\d+)$/);if(!m||String(x).length<10)return x;var k=/^0+$/.test(m[1])?m[2].match(/^0*/)[0].length+6:Math.max(2,8-m[1].length);return (m[1]+'.'+m[2].slice(0,k)).replace(/\.?0+$/,'')};
-function paint(){if(document.activeElement!==$('br-amount'))$('br-amount').value=view(s.amount);fit('br-amount');$('br-fc').value=s.fromChain;$('br-tc').value=s.toChain;paintTk();loadCat(s.fromChain);loadCat(s.toChain);var k=tokens.length>0&&!!cw();$('br-bal').innerHTML=foot(mine());$('br-tbal').textContent=bal(mine(),k);$('br-gbal').textContent=bal(held(s.toChain,s.to),k)}
+function paint(){if(document.activeElement!==$('br-amount'))$('br-amount').value=view(s.amount);fit('br-amount');$('br-fc').value=s.fromChain;$('br-tc').value=s.toChain;paintTk();loadCat(s.fromChain);loadCat(s.toChain);var k=seen&&!!cw();$('br-bal').innerHTML=foot(mine());$('br-tbal').textContent=bal(mine(),k);$('br-gbal').textContent=bal(held(s.toChain,s.to),k)}
 function setGo(label,off){$('br-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('br-go');g.textContent=label;g.disabled=!!off}
-function quote(){clearTimeout(timer);timer=setTimeout(run,350)}
+function quote(){clearTimeout(timer);if(!busy)timer=setTimeout(run,350)}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap/bridge?'+qs())}catch(e){}
  signUrl='';var a=parseFloat(s.amount),q=$('br-q');
  if(s.fromChain===s.toChain){q.innerHTML='';$('br-get').textContent='0';fit('br-get');$('br-get').className='big dim';$('br-getusd').textContent='';setGo('Pick two different chains',true);return}
@@ -695,8 +693,20 @@ list.addEventListener('click',function(e){var tb=e.target.closest('button[data-t
  var b=e.target.closest('.trow');if(!b)return;var k=b.dataset.k;if(k==='more'){more[curCid()+':'+b.dataset.sec]=true;render(search.value.trim());return}
  var sym=b.dataset.sym,v=b.dataset.a||sym;if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
 $('br-bal').addEventListener('click',function(e){var m=e.target.closest('[data-part]'),t=m&&mine();if(t){s.amount=part(t,m.dataset.part);paint();quote()}});
-$('br-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}if(signUrl)location.href=signUrl});
-fetch('/swap/tokens?vm=evm',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.json()}).then(function(d){tokens=d.tokens||[];paint()}).catch(function(){});
+/* One press, as on Swap: the steps are built and dry run, and the wallet opens here. A Safe goes to the sign page. */
+var busy=false,buildUrl=function(){return '/pools/lp/bridge?'+qs()};
+function say(t,c){var m=$('br-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
+['pointerenter','pointerdown','focus'].forEach(function(n){$('br-go').addEventListener(n,function(){if(!busy&&signUrl&&cw()&&!$('br-go').disabled)window.btbReady(buildUrl())})});
+async function doBridge(){if(busy)return;busy=true;clearTimeout(timer);var done=false,hash='';say('');
+ try{setGo('Preparing...',true);var P=await window.btbPlan(buildUrl());if(P.fallback){window.__leave(P.fallback);return}
+  await window.btbRun(P,{go:setGo,say:say,sent:function(h){hash=h}});done=true;setGo('Sent',true);say('Sent. It arrives on the other network in a few minutes. ','ok');
+  if(hash){var a=document.createElement('a');a.href='/swap/bridge?track='+encodeURIComponent(hash);a.textContent='Follow it';$('br-msg').appendChild(a)}
+  fetch('/swap/done',{credentials:'same-origin'});setTimeout(function(){s.amount='';paint();run();loadTokens()},3500)
+ }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
+ finally{busy=false;if(!done)run()}}
+$('br-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}if(signUrl)doBridge()});
+function loadTokens(){window.btbTokens($('br-box'),'/swap/tokens?vm=evm',function(t,all){tokens=t;seen=all;paint();if(!sheet.hidden)render(search.value.trim())})}
+loadTokens();
 paint();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
 
 /// `/swap/bridge/quote`: the built bridge route as an HTML fragment (uses a preview wallet when none is connected).
@@ -756,6 +766,35 @@ fn status_card(r: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wallets_answer_is_never_kept_in_the_page() {
+        // "Still reading" was kept for 30 seconds, so every later look got it again and no balance came.
+        let site = include_str!("../web.rs");
+        assert!(site.contains("!(o&&o.cache==='no-store')&&u.origin===location.origin&&FRAG") && !site.contains(r"(catalog|tokens)"));
+        assert!(RUN_JS.contains("fetch(url,{credentials:'same-origin',cache:'no-store'})"));
+    }
+
+    #[test]
+    fn the_bridge_never_shows_another_coins_balance() {
+        // "USDC" counted as the network's own coin, so a wallet with more ETH than USDC saw its ETH as its USDC.
+        let held = BRIDGE_JS.split("function held(").nth(1).unwrap().split('\n').next().unwrap();
+        assert!(!held.contains("isNative("), "{held}");
+    }
+
+    #[test]
+    fn swap_and_bridge_read_balances_with_one_code() {
+        // The bridge asked once and showed no balance while a wallet was still being read.
+        for js in [SWAP_JS, BRIDGE_JS] {
+            assert!(js.contains("window.btbTokens(") && js.contains("U=window.btbBal") && !js.contains("fetch('/swap/tokens"));
+        }
+    }
+
+    #[test]
+    fn the_bridge_signs_on_its_own_page() {
+        // One press as on Swap: the button runs the steps here, and only a Safe leaves for the sign page.
+        assert!(BRIDGE_JS.contains("window.btbRun(P") && BRIDGE_JS.contains("/pools/lp/bridge?") && !BRIDGE_JS.contains("location.href=signUrl"));
+    }
 
     #[test]
     fn details_are_collapsed() {
