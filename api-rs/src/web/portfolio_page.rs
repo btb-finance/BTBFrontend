@@ -23,28 +23,32 @@ pub async fn entry(h: HeaderMap, Query(qm): Q) -> Response {
     }
     // A wallet this browser connected before goes straight to its page, unless the person asked to change it.
     if q(&qm, "change").is_empty() {
-        if cookie_wallet(&h).filter(|w| is_evm(w)).is_some() && cookie_sol(&h).is_some() {
-            return redirect("/portfolio/all");
-        }
-        if let Some(w) = cookie_wallet(&h).filter(|w| is_evm(w)).or_else(|| cookie_sol(&h)) {
-            return redirect(&format!("/portfolio/{w}"));
+        match connected(&h).as_slice() {
+            [] => {}
+            [(_, w)] => return redirect(&format!("/portfolio/{w}")),
+            _ => return redirect("/portfolio/all"),
         }
     }
     let pg = Page::new("Portfolio", "portfolio", None);
     let bad_input = !typed.is_empty();
     let body = format!(
         r#"<h1 class="sr">Portfolio</h1><div class="pfe"><button class="btn go" type="button" id="connect">Connect wallet</button><div class="pfe-or">or look up any address</div>
-<form method="get" action="/portfolio"><input name="wallet" aria-label="Wallet address" placeholder="0x... or a Solana address" value="{}" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" type="submit">Show</button></form>{}</div><p class="pfe-s"><a href="/portfolio/demo">See a sample</a></p>
+<form method="get" action="/portfolio"><input name="wallet" aria-label="Wallet address" placeholder="0x..., a Solana or a Sui address" value="{}" autocomplete="off" autocapitalize="off" spellcheck="false" required><button class="btn" type="submit">Show</button></form>{}</div><p class="pfe-s"><a href="/portfolio/demo">See a sample</a></p>
 <style>.pfe{{max-width:440px;margin:clamp(24px,10vh,96px) auto 0;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:var(--r)}}.pfe .btn{{height:var(--ctl-l);font-size:var(--t-head)}}.pfe>.btn{{width:100%}}.pfe-or{{display:flex;align-items:center;gap:12px;margin:16px 0;color:var(--mute);font-size:var(--t-sub)}}.pfe-or:before,.pfe-or:after{{content:"";flex:1;height:1px;background:var(--line)}}.pfe form{{display:flex;gap:8px}}.pfe input{{flex:1;min-width:0;height:48px}}.pfe form .btn{{flex:none;padding:0 18px}}.pfe .note{{margin:12px 0 0}}.pfe-s{{text-align:center;margin:16px 0;font-size:var(--t-sub)}}</style>
 "#,
         esc(typed),
-        if bad_input { note("That does not look like a wallet address. EVM addresses start with 0x and have 42 characters.", true) } else { String::new() }
+        if bad_input { note("That does not look like a wallet address. EVM addresses start with 0x and have 42 characters, Sui addresses 66.", true) } else { String::new() }
     );
     // The same wallet menu as the button on top, so Solana wallets work here too.
     let js = "document.getElementById('connect').onclick=function(){document.getElementById('walletbtn').click()};";
     let mut pg = pg;
     pg.extra_js = Some(js);
     ok(pg.render(&body), "no-store")
+}
+
+/// The wallets this browser connected, the main one first, with the name of their network.
+fn connected(h: &HeaderMap) -> Vec<(&'static str, String)> {
+    [("Ethereum", cookie_wallet(h).filter(|w| is_evm(w))), ("Solana", cookie_sol(h)), ("Sui", cookie_sui(h))].into_iter().filter_map(|(n, w)| Some((n, w?))).collect()
 }
 
 /// Dollars for a portfolio: cents below $1 ("$0.06"), the shared format above.
@@ -110,11 +114,11 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     let auto = if p["autoManaged"].as_bool() == Some(true) || p["autoManaged"]["active"] == true { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
-    let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if sol && t.len() > 10 { format!(" · {}..{}", esc(&t[..4]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
+    let id = p["tokenId"].as_str().filter(|t| !t.is_empty()).map(|t| if t.len() > 30 && t.is_ascii() { format!(" · {}..{}", esc(&t[..if sol { 4 } else { 6 }]), esc(&t[t.len() - 4..])) } else { format!(" · #{}", esc(t)) }).unwrap_or_default();
     // Both sit on the position's own row and open the side panel: Auto keeps it in range (or shows its settings), Manage
     // collects, removes or closes it (also one a BTB smart wallet or a gauge holds).
     let button = match s(p, "tokenId") {
-        t if manage && !sol && !t.is_empty() => {
+        t if manage && !t.is_empty() => {
             let (c, t, pm) = (esc(&urlenc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase())), esc(&urlenc(t)), esc(&urlenc(s(p, "positionManager"))));
             let can = !auto.is_empty() || p["chainId"].as_i64().is_some_and(|id| crate::autolp::plan::adapter_for(id, s(p, "positionManager")).is_some());
             let auto_btn = if can { format!(r#"<a class="btn" href="/portfolio/auto/start?chain={c}&id={t}&pm={pm}">{}</a>"#, if auto.is_empty() { "Auto" } else { "Auto on" }) } else { String::new() };
@@ -166,12 +170,6 @@ pub(super) fn lp_card(p: &Value, manage: bool) -> String {
     if p["staked"].is_object() && num(&p["staked"]["earned"]) > 0.0 {
         h.push_str(&format!(r#"<div class="tk m"><span>Staked · earned {} {}{}</span></div>"#, sig(num(&p["staked"]["earned"])), esc(s(&p["staked"], "reward")), p["staked"]["earnedUsd"].as_f64().map(|u| format!(" ({})", dollars(u))).unwrap_or_default()));
     }
-    if manage && sol {
-        // Withdrawing and collecting on Solana happen on the DEX for now; adding more opens the same Add page.
-        let site = if s(p, "dex") == "Orca" { "https://www.orca.so/portfolio" } else { "https://raydium.io/portfolio/?tab=Concentrated" };
-        let pool = s(p, "pool").trim_start_matches("solana:");
-        h.push_str(&format!(r#"<div class="tk go" style="justify-content:flex-end;gap:8px"><a class="btn" href="/pools/solana/{}/add">Add more</a><a class="btn" href="{site}" target="_blank" rel="noopener">Manage on {}</a></div>"#, esc(&urlenc(pool)), esc(s(p, "dex"))));
-    }
     h.push_str("</div>");
     h
 }
@@ -200,8 +198,13 @@ fn app_ico(g: &Value) -> String {
 
 /// The withdraw panel of a lent token or a vault share, where BTB builds the withdrawal.
 fn withdraw_href(protocol: &str, p: &Value) -> Option<String> {
+    if protocol == "Kamino" {
+        let kind = match s(p, "kind") { "aToken" => "unlend", "debt" => "repay", _ => return None };
+        return Some(format!("/earn/withdraw?kind={kind}&chain=solana&token={}", urlenc(p["underlying"]["address"].as_str().filter(|a| crate::solana::is_address(a))?)));
+    }
     let chain = p["chainId"].as_i64()?;
     match s(p, "kind") {
+        "aToken" if p["chainId"] == crate::sui::CHAIN_ID => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&token={}&vault={}", urlenc(p["address"].as_str()?), protocol.to_lowercase())),
         "aToken" if protocol == "Aave V3" => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&token={}", urlenc(p["underlying"]["address"].as_str().filter(|a| is_evm(a))?))),
         "vault" if p["underlying"].is_object() => Some(format!("/earn/withdraw?kind=unvault&chain={chain}&vault={}", urlenc(p["address"].as_str().filter(|a| is_evm(a))?))),
         _ => None,
@@ -255,15 +258,16 @@ fn proto_rows(g: &Value, demo: bool) -> String {
         .iter()
         .map(|(href, p)| {
             let u = &p["underlying"];
-            let name = if s(p, "kind") == "aToken" { s(u, "symbol") } else { s(p, "name") };
-            let held = format!("{} {}", u["amount"].as_f64().map(sig).unwrap_or_else(|| s(u, "amount").to_string()), s(u, "symbol"));
+            let name = if matches!(s(p, "kind"), "aToken" | "debt") { s(u, "symbol") } else { s(p, "name") };
+            let (more, act) = if s(p, "kind") == "debt" { (" borrowed", "Repay") } else { ("", "Withdraw") };
+            let held = format!("{} {}{more}", u["amount"].as_f64().map(sig).unwrap_or_else(|| s(u, "amount").to_string()), s(u, "symbol"));
             format!(
-                r#"<div class="prow ic has">{ico}<div class="a">{}</div><div class="v">{}</div><div class="b">{} · {}</div><div class="c">{}</div><div class="act"><a class="btn go" href="{}">Withdraw</a></div></div>"#,
+                r#"<div class="prow ic has">{ico}<div class="a">{}</div><div class="v">{}</div><div class="b">{} · {}</div><div class="c">{}</div><div class="act"><a class="btn go" href="{}">{act}</a></div></div>"#,
                 esc(name), live(&live_key("d", &p["chainId"].to_string(), s(p, "address")), &dollars(worth(p))), esc(s(g, "protocol")), esc(s(p, "chain")), esc(&held), esc(href)
             )
         })
         .collect();
-    let rest = num(&g["usd"]) - mine.iter().map(|(_, p)| worth(p)).sum::<f64>();
+    let rest = num(&g["usd"]) - mine.iter().filter(|(_, p)| s(p, "kind") != "debt").map(|(_, p)| worth(p)).sum::<f64>();
     if rest >= 1.0 {
         h.push_str(&prow(&ico, s(g, "protocol"), "Other positions", &live(&live_key("o", "", &s(g, "protocol").replace(' ', "")), &dollars(rest)), ""));
     }
@@ -304,16 +308,16 @@ fn current_view(app: &App, wallet: &str) -> (&'static str, String) {
 pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Path<String>) -> Response {
     let mut pg = Page::new("Portfolio", "portfolio", Some(&wallet));
     pg.noindex = true;
-    if wallet == "all" && !(cookie_wallet(&h).filter(|w| is_evm(w)).is_some() && cookie_sol(&h).is_some()) {
+    if wallet == "all" && connected(&h).len() < 2 {
         return redirect("/portfolio");
     }
     if !is_wallet(&wallet) && wallet != "all" {
-        return bad(pg.render(&format!(r#"<section class="bar"><h1>Not a wallet address</h1></section>{}<a class="btn" href="/portfolio?change=1">Try again</a>"#, note("Use an EVM address (0x, 42 characters) or a Solana address.", true))));
+        return bad(pg.render(&format!(r#"<section class="bar"><h1>Not a wallet address</h1></section>{}<a class="btn" href="/portfolio?change=1">Try again</a>"#, note("Use an EVM address (0x, 42 characters), a Solana address or a Sui address (0x, 66 characters).", true))));
     }
     pg.tools.push("wallet_overview");
     pg.tools.push("wallet_approvals");
     pg.tools.push("gas_prices");
-    let look = if wallet == "all" { cookie_wallet(&h).unwrap_or_default() } else { wallet.clone() };
+    let look = if wallet == "all" { connected(&h).swap_remove(0).1 } else { wallet.clone() };
     crate::walletcache::look_first(&app, &look).await;
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     let js = r#"(function(){
@@ -374,7 +378,7 @@ function hydrateExtras(){
 hydrateExtras();
 /* The three dots beside a token. */
 el.addEventListener('click',function(e){var b=e.target.closest('.tdot');if(!b)return;var D=b.dataset,evm=D.c!=='0'&&!/^sol/.test(D.ch),own=(document.cookie.match(/btb_wallet=(0x[0-9a-fA-F]{40})/)||[])[1]||'',mine=own&&(w==='all'||own.toLowerCase()===w.toLowerCase()),coin=!D.a||/^(native|0x0{40}|0xe{40})$/i.test(D.a),rows=[];
- if(evm&&mine)rows.push(['send','Send','','']);rows.push(['swap','Swap','','']);if(!coin)rows.push(['scan','Check this token','',''],['copy','Copy token address','','']);
+ var sui=D.ch==='sui';if(evm&&!sui&&mine)rows.push(['send','Send','','']);if(!sui)rows.push(['swap','Swap','','']);if(sui)rows.push(['copy','Copy coin type','','']);else if(!coin)rows.push(['scan','Check this token','',''],['copy','Copy token address','','']);
  window.__menu(b,D.s,rows,'',function(v){if(v==='copy'){navigator.clipboard.writeText(D.a).then(function(){window.toast('Copied','ok')},function(){window.toast('Could not copy','err')});return}
   var tok=encodeURIComponent(coin?(v==='send'?'native':D.s):D.a),u=v==='send'?'/send?chain='+D.c+'&token='+tok:v==='swap'?'/swap?chain='+encodeURIComponent(D.ch)+'&from='+tok:'/scan?chain='+encodeURIComponent(D.ch)+'&token='+tok;
   if(v==='swap')window.__go(u);else window.__drOpen(new URL(u,location.href))})});
@@ -398,16 +402,18 @@ setTimeout(poll,300);
     ok(pg.render(&format!(r#"{}<div id="safewait"></div><div id="pf" data-w="{}" data-state="{state}">{inner}</div>{KEPT}"#, wallet_switcher(&h, &wallet), esc(&wallet))), "no-store")
 }
 
-/// With an Ethereum and a Solana wallet both connected: tabs for All (the two together), Ethereum and Solana.
+/// With more than one wallet connected: tabs for All (together) and for each.
 fn wallet_switcher(h: &HeaderMap, current: &str) -> String {
-    let (Some(e), Some(sol)) = (cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)) else { return String::new() };
+    let mine = connected(h);
+    if mine.len() < 2 {
+        return String::new();
+    }
     let short = |w: &str| format!("{}...{}", &w[..6.min(w.len())], &w[w.len().saturating_sub(4)..]);
     let tab = |label: &str, href: &str, sub: &str, on: bool| format!(r#"<a class="wtab{}" href="{href}"><b>{label}</b><span>{}</span></a>"#, if on { " on" } else { "" }, esc(sub));
     format!(
-        r#"<style>.wsw{{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}}.wtab{{display:flex;align-items:baseline;gap:8px;padding:8px 16px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}}.wtab b{{font-weight:600}}.wtab span{{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}}.wtab.on{{background:var(--card2);color:var(--text)}}</style><div class="wsw">{}{}{}</div>"#,
-        tab("All", "/portfolio/all", "2 wallets", current == "all"),
-        tab("Ethereum", &format!("/portfolio/{e}"), &short(&e), current.eq_ignore_ascii_case(&e)),
-        tab("Solana", &format!("/portfolio/{sol}"), &short(&sol), current == sol)
+        r#"<style>.wsw{{display:flex;gap:8px;margin:12px 0 4px;flex-wrap:wrap}}.wtab{{display:flex;align-items:baseline;gap:8px;padding:8px 16px;border:1px solid var(--line2);border-radius:999px;color:var(--soft)}}.wtab b{{font-weight:600}}.wtab span{{font-family:var(--font);font-variant-numeric:tabular-nums;font-size:var(--t-foot);color:var(--mute)}}.wtab.on{{background:var(--card2);color:var(--text)}}</style><div class="wsw">{}{}</div>"#,
+        tab("All", "/portfolio/all", &format!("{} wallets", mine.len()), current == "all"),
+        mine.iter().map(|(n, w)| tab(n, &format!("/portfolio/{w}"), &short(w), current.eq_ignore_ascii_case(w))).collect::<String>()
     )
 }
 
@@ -424,20 +430,22 @@ fn merge_overviews(evm: &Value, sol: &Value) -> Value {
         v.sort_by(|a, b| num(&b["usd"]).total_cmp(&num(&a["usd"])));
         m["holdings"][k] = json!(v);
     }
+    // What either read missed is said for both.
+    m["notRead"] = json!([evm, sol].iter().flat_map(|o| o["notRead"].as_array().cloned().unwrap_or_default()).collect::<Vec<_>>());
     crate::overview::split(&mut m);
     m
 }
 
 /// Asks for a read of the wallet this browser connected, if there is none yet.
 pub(super) async fn look_first(app: &App, h: &HeaderMap) {
-    for w in [cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)].into_iter().flatten() {
+    for (_, w) in connected(h) {
         crate::walletcache::look_first(app, &w).await;
     }
 }
 
 /// The overview of whatever this browser connected, two wallets as one, and how far the read is: "none" without a wallet.
 pub(super) fn connected_overview(app: &App, h: &HeaderMap) -> (&'static str, Option<Value>) {
-    let wallets: Vec<String> = [cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)].into_iter().flatten().collect();
+    let wallets: Vec<String> = connected(h).into_iter().map(|w| w.1).collect();
     if wallets.is_empty() {
         return ("none", None);
     }
@@ -446,24 +454,24 @@ pub(super) fn connected_overview(app: &App, h: &HeaderMap) -> (&'static str, Opt
         _ => None,
     }).collect();
     let state = if wallets.iter().any(|w| crate::walletcache::updating(w)) { "partial" } else { "ready" };
-    match read.as_slice() {
-        [Some(a)] => (state, Some(a.clone())),
-        [Some(a), Some(b)] => (state, Some(merge_overviews(a, b))),
-        _ => ("loading", None),
+    match read.into_iter().collect::<Option<Vec<Value>>>() {
+        Some(all) => (state, all.into_iter().reduce(|a, b| merge_overviews(&a, &b))),
+        None => ("loading", None),
     }
 }
 
-/// The "All" tab: both wallets read from the wallet cache; a skeleton until both are in.
+/// The "All" tab: all wallets read from the wallet cache; a skeleton until all are in.
 fn combined_view(app: &App, h: &HeaderMap) -> (&'static str, String) {
-    let (Some(e), Some(sol)) = (cookie_wallet(h).filter(|w| is_evm(w)), cookie_sol(h)) else { return ("loading", render_partial("all", &Value::Null)) };
+    let mine = connected(h);
+    let Some((_, main)) = mine.first() else { return ("loading", render_partial("all", &Value::Null)) };
     let ready = |w: &str| match crate::walletcache::peek(app, "wallet_overview", &args(&[("wallet", json!(w))])) {
         crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(o),
         _ => None,
     };
-    match (ready(&e), ready(&sol)) {
-        // The links on "Could earn more" are for the Ethereum wallet; the Solana overview adds only its totals and holdings.
-        (Some(a), Some(b)) => (if crate::walletcache::updating(&e) { "partial" } else { "ready" }, render_overview(&e, &merge_overviews(&a, &b), false)),
-        _ => ("loading", render_partial("all", &Value::Null)),
+    match mine.iter().map(|(_, w)| ready(w)).collect::<Option<Vec<Value>>>().and_then(|l| l.into_iter().reduce(|a, b| merge_overviews(&a, &b))) {
+        // The links on "Could earn more" are for the main wallet; the others add only their totals and holdings.
+        Some(all) => (if crate::walletcache::updating(main) { "partial" } else { "ready" }, render_overview(main, &all, false)),
+        None => ("loading", render_partial("all", &Value::Null)),
     }
 }
 
@@ -479,7 +487,7 @@ pub async fn wallet_data(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
         parts["state"] = json!(state);
         return (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], parts.to_string()).into_response();
     }
-    let look = if wallet == "all" { cookie_wallet(&h).unwrap_or_default() } else { wallet.clone() };
+    let look = if wallet == "all" { connected(&h).into_iter().next().map(|w| w.1).unwrap_or_default() } else { wallet.clone() };
     crate::walletcache::look_first(&app, &look).await;
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store"), ("x-pf", state)], inner).into_response()
@@ -536,20 +544,17 @@ pub async fn notifications(State(app): State<App>, h: HeaderMap, Query(qm): Q) -
         let (n, html) = notifications_html(&sample_overview(), true);
         return respond(n as i64, html, Some(num(&sample_overview()["netWorthUsd"])));
     }
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)).or_else(|| cookie_sol(&h)) else { return respond(0, r#"<div class="empty">Connect a wallet to get alerts about your positions.</div>"#.into(), None) };
-    // With an Ethereum wallet as the main one, a connected Solana wallet adds its worth to the total.
-    let sol_worth = if is_evm(&wallet) {
-        cookie_sol(&h).and_then(|sw| match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(sw))])) {
-            crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(num(&o["netWorthUsd"])),
-            _ => None,
-        })
-    } else {
-        None
-    };
+    let mut mine = connected(&h).into_iter().map(|w| w.1);
+    let Some(wallet) = mine.next() else { return respond(0, r#"<div class="empty">Connect a wallet to get alerts about your positions.</div>"#.into(), None) };
+    // The other connected wallets add their worth to the total of the main one.
+    let others: f64 = mine.filter_map(|w| match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(w))])) {
+        crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => Some(num(&o["netWorthUsd"])),
+        _ => None,
+    }).sum();
     match crate::walletcache::peek(&app, "wallet_overview", &args(&[("wallet", json!(wallet))])) {
         crate::walletcache::Peek::Ready(o) if o["netWorthUsd"].is_number() => {
             let (n, html) = notifications_html(&o, false);
-            respond(n as i64, html, Some(num(&o["netWorthUsd"]) + sol_worth.unwrap_or(0.0)))
+            respond(n as i64, html, Some(num(&o["netWorthUsd"]) + others))
         }
         _ => respond(-1, r#"<div class="empty">Reading your wallet...</div>"#.into(), None),
     }
@@ -645,7 +650,7 @@ main table.lean.pf-htbl .dots{width:44px;padding:0 4px 0 0!important;text-align:
 .pf-apright{display:flex;align-items:center;gap:10px;flex:none}
 .pf-tray .rng.full span+span{display:none}.lp>span:has(>.rng){grid-column:1/-1;min-width:0}.lp>span>.rng{max-width:none}
 /* The rest of a long list opens with "Show all". */
-.pf-list.op:not(.open)>:nth-child(n+4),.pf-list.tks:not(.open):not(.filt)>:nth-child(n+9),.pf-list.po:not(.open)>:nth-child(n+6),.pf-list.ap:not(.open)>:nth-child(n+5){display:none}
+.pf-list.op:not(.open)>:nth-child(n+5),.pf-list.tks:not(.open):not(.filt)>:nth-child(n+9),.pf-list.po:not(.open)>:nth-child(n+6),.pf-list.ap:not(.open)>:nth-child(n+5){display:none}
 .pf-tray .opp{margin:0!important;border:0;border-bottom:1px solid var(--line);border-radius:0;background:none;padding:10px 16px}.pf-tray .opp:last-child{border-bottom:0}.pf-tray .opp>div:last-child{display:flex;align-items:center;gap:16px}.pf-tray .opp .gain{margin:0;white-space:nowrap}.pf-tray .opp .btn{width:auto;flex:1 0 auto}
 /* Titles stand on the page, their rows in one rounded card; lines are thin and start at the words. */
 #pf{--line:var(--sep)}#pf .pf-tray.pf-tray{margin:14px 0 0;padding:0;border:0;border-radius:0;background:none;overflow:visible}#pf .pf-in,#pf #pf-approvals,#pf .pf-tray>.pf-nw{border:0;border-radius:var(--r);background:var(--card);overflow:hidden}#pf .pf-trayhead{min-height:36px;margin-bottom:4px;padding:0 4px}#pf .pf-trayhead h2{font-size:var(--t-title3);letter-spacing:-.01em}#pf .pf-trayhead a.btn{height:auto;min-height:0;padding:6px 0;background:none;color:var(--blue);font-size:var(--t-body);font-weight:400}#pf .pf-trayfoot{margin:0;border:0;background:none}#pf #pf-approvals .pf-trayfoot{border-top:.5px solid var(--sep)}
@@ -654,7 +659,15 @@ main table.lean.pf-htbl .dots{width:44px;padding:0 4px 0 0!important;text-align:
 #pf .pf-top{padding-top:clamp(6px,2vh,18px)}#pf .pf-sum{text-align:center}#pf .pf-sum .mk{font-size:var(--t-sub);color:var(--mute)}#pf .pf-sum .skel{margin:2px auto}#pf .pfload{justify-content:center}
 @media (min-width:901px){#pf .pf-top{display:grid;grid-template-columns:minmax(270px,3fr) 7fr;align-items:center;margin-top:14px;padding:22px 0;border-radius:var(--r);background:var(--card)}#pf .pf-sum{padding:0 24px;text-align:left}#pf .pf-sum .skel{margin:2px 0}#pf :is(.pf-day,.pfload){justify-content:flex-start}#pf .pf-big{font-size:var(--t-large)}#pf .pf-top .pf-mgrid{margin:0;padding:0;border-radius:0;background:none}#pf .pf-top .pf-mcell{padding:2px 20px;border-left:.5px solid var(--sep)}}
 .pf-mcell .shr{margin-top:9px}.shr{height:4px;border-radius:2px;background:var(--fill);overflow:hidden}.shr i{display:block;height:100%;border-radius:2px;background:var(--mute)}
-@media (min-width:1101px){#pf .pf-cols{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:0 16px;align-items:start}}
+/* Wide: apps and networks at the left, tokens beside them, both halves equal. Narrow: one column, tokens right after the apps. */
+#pf .pf-cols{display:flex;flex-direction:column}#pf .pf-cols>div{display:contents}#pf .pf-cols .pf-side{order:2}#pf .pf-cols .pf-toks{order:1}
+@media (min-width:1240px){#pf .pf-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 16px;align-items:start}#pf .pf-cols>div{display:block;min-width:0}
+#pf .pf-cols table.lean.pf-htbl :is(th,td):nth-child(4){display:none}#pf .pf-cols .pf-htbl .us{display:block}
+#pf .pf-cols .pf-toks .pf-trayhead{flex-wrap:wrap}#pf .pf-cols .pf-toks .pf-htool{order:3;flex:1 1 100%;margin:0}#pf .pf-cols .pf-toks .pf-htool .tb-q{flex:1 1 0}#pf .pf-cols .pf-toks:not(:has(.tks.open,.tks.filt)) .pf-htool{display:none}
+#pf .prow .v,#pf .lp .v{font-size:var(--t-body)}#pf .pf-list.po:has(.act) .prow.ic{grid-template-columns:minmax(0,1fr) auto 92px}#pf .prow.has>.act .btn{width:100%;height:32px;min-height:32px;padding:0;font-size:var(--t-foot);box-sizing:border-box}
+#pf .prow>.a{grid-area:1/1}#pf .prow>.v{grid-area:1/2}#pf .prow>.b{grid-area:2/1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#pf .prow>.c{grid-area:2/2}
+#pf .op{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}#pf .op .opr:nth-child(2){border-top:0}#pf .op .opr:nth-child(even){border-left:.5px solid var(--sep)}}
+@media (min-width:1240px) and (max-width:1399px){#pf .pf-cols table.lean.pf-htbl :is(th,td):nth-child(3){display:none}}
 .pf-net{display:grid;grid-template-columns:30px minmax(0,1fr);gap:12px;align-items:center;min-height:56px;padding:8px 16px;box-sizing:border-box}.pf-net+.pf-net{border-top:.5px solid var(--sep)}.pf-net .r{display:flex;justify-content:space-between;gap:12px;margin-bottom:7px;font-size:var(--t-sub);font-variant-numeric:tabular-nums}.pf-net .r b{font-weight:400}.pf-list.nets:not(.open)>:nth-child(n+6){display:none}
 .pico{display:inline-flex;align-items:center}.pico.two .pf-ico+.pf-ico{margin-left:-8px}.pico.two .pf-ico{border-color:var(--card)}:is(.lp,.prow).ic{position:relative;padding-left:62px!important}.lp.ic{padding-left:74px!important}:is(.lp,.prow).ic>.pico{position:absolute;left:16px;top:16px}.prow.ic>.pico{top:0;bottom:0}.prow.ic{align-content:center}
 .skel{background:var(--card2);border-radius:var(--r-xs);animation:pfp 1.2s ease-in-out infinite}@keyframes pfp{0%,100%{opacity:.35}50%{opacity:.75}}.pfload{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--mute);font-size:var(--t-sub)}.pfload i{width:8px;height:8px;border-radius:50%;background:var(--blue);animation:pfp 1s ease-in-out infinite}.pf-bone{display:flex;align-items:center;gap:12px;height:64px;padding:0 16px}.pf-bone+.pf-bone{border-top:.5px solid var(--sep)}.pf-bone .skel{width:90px;height:16px}.pf-bone .skel:first-child{width:30px;height:30px;border-radius:50%}.pf-bone .skel:last-child{margin-left:auto}
@@ -677,7 +690,8 @@ button.pf-more{height:44px;min-height:44px;padding:0 12px;background:none;border
 .pf-tray .lp>.rng:not(.full),.pf-tray .lp>span:has(>.rng:not(.full)){grid-area:1/2/4/3;align-self:start}.pf-tray .lp>.rng.full,.pf-tray .lp>span:has(>.rng.full){grid-area:1/2}
 .pf-tray .lp .rng{margin:0;max-width:none}.pf-tray .rng .track{margin:7px 0}.pf-tray .rng .lbl{margin:2px 0 0;line-height:20px;flex-wrap:nowrap}.pf-tray .rng.full .lbl{margin:0}.pf-tray .rng .lbl b{display:inline;margin-left:5px;font-size:inherit}.pf-tray .rng .lbl em{display:none}.pf-tray .rng .lbl em+b{margin:0}.pf-tray .rng .lbl span{white-space:nowrap}.pf-tray .rng .lbl:has(+.hint) span{flex:none}
 .pf-tray .rng .hint{margin:2px 0 0;height:20px;line-height:20px;overflow:hidden}
-.pf-tray .lp>.tk{grid-column:3;margin:0;height:20px;line-height:20px;overflow:hidden;gap:0 14px}.pf-tray .lp>.tk.m span:nth-child(3){order:1}.pf-tray .lp>.tk.m span:nth-child(2):not(:last-child){order:2}.pf-tray .lp>.tk.go{grid-column:1/-1;height:auto}}
+.pf-tray .lp>.tk{grid-column:3;margin:0;height:20px;line-height:20px;overflow:hidden;gap:0 14px}.pf-tray .lp>.tk.m span:nth-child(3){order:1}.pf-tray .lp>.tk.m span:nth-child(2):not(:last-child){order:2}.pf-tray .lp>.tk.go{grid-column:1/-1;height:auto}
+.pf-tray .lp:has(>.rng.full,>span>.rng.full)>.act{grid-row:1/3}.pf-tray .po:not(:has(.rng:not(.full))) .lp.has{grid-template-columns:minmax(0,1.3fr) 90px minmax(0,1.3fr) 112px 92px}}
 .pfh{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:22px 0 8px}.pfh h2{margin:0;font-size:var(--t-head)}
 .alert,.opp{display:flex;gap:16px;align-items:center;justify-content:space-between;background:var(--card);border:1px solid var(--line);border-left:3px solid var(--line2);border-radius:var(--r-in);padding:12px 16px;margin:8px 0}
 .alert.danger{border-left-color:var(--red)}.alert.warn{border-left-color:var(--amber)}.alert.info{border-left-color:var(--blue)}.opp{border-left-color:var(--green)}
@@ -713,6 +727,8 @@ pub(super) fn token_ico(chain_id: i64, chain_name: &str, addr: &str, sym: &str, 
     let cls = if small { "pf-ico sm" } else { "pf-ico" };
     let tok_img = if chain_name.eq_ignore_ascii_case("solana") && addr.len() > 1 {
         format!(r#"<img src="/logo/token/solana/{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(addr))
+    } else if chain_id == crate::sui::CHAIN_ID && addr.contains("::") {
+        format!(r#"<img src="{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::sui::logo(addr)))
     } else if !addr.is_empty() && addr != "native" && chain_id > 0 {
         format!(r#"<img src="{}" alt="" width="28" height="28" loading="lazy" decoding="async" onerror="this.remove()">"#, esc(&crate::logos::token_logo_path(chain_id, addr)))
     } else if !chain_name.is_empty() && (addr == "native" || addr.is_empty()) {
@@ -800,7 +816,7 @@ fn tokens_card(toks: &[Value], demo: bool, sell: bool) -> String {
         ));
     }
     format!(
-        r#"<div class="pf-tray{}"><div class="pf-trayhead"><h2>Tokens{}</h2>{tools}{}</div>
+        r#"<div class="pf-tray pf-toks{}"><div class="pf-trayhead"><h2>Tokens{}</h2>{tools}{}</div>
 <div class="pf-in"><table class="lean pf-htbl" data-sort><thead><tr><th>Token</th><th class="n xs">Price</th><th class="n xs">24h</th><th class="n xs">Balance</th><th class="n">Value</th><th class="dots"></th></tr></thead><tbody class="pf-list tks" data-folded="1">{hrows}</tbody></table></div>{}</div>"#,
         if demo { " nod" } else { "" },
         how_many(toks.len()),
@@ -870,12 +886,15 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         let bar = share.map(|x| format!(r#"<div class="shr"><i data-w="s{key}" style="width:{:.1}%"></i></div>"#, x.clamp(0.0, 100.0))).unwrap_or_default();
         format!(r#"<div class="pf-mcell"><div class="mk">{k}</div><div class="mv">{}</div>{bar}</div>"#, live(key, v))
     }).collect();
+    let day = if o["change24hPct"].is_null() && o["change24hUsd"].is_null() {
+        r#"<span class="muted">Change today not known</span>"#.to_string()
+    } else {
+        format!(r#"{}<span class="muted">{} today</span>"#, live("day", &format!(r#"<i class="pf-delta {delta_cls}" style="font-style:normal">{}</i>"#, if chg_pct.abs() < 0.005 { "0.00%".to_string() } else { format!("{chg_pct:+.2}%") })), live("dayusd", &dollars(chg_usd)))
+    };
     let earns = if blended_apy >= 0.05 { format!(r#"<span class="muted">Earns {blended_apy:.1}% a year</span>"#) } else { String::new() };
     body.push_str(&format!(
-        r#"<div class="pf-top"><div class="pf-sum"><div class="mk">Net worth</div><div class="pf-big">{}</div><div class="pf-day">{}<span class="muted">{} today</span>{earns}</div></div><div class="pf-mgrid">{strip}</div></div>"#,
+        r#"<div class="pf-top"><div class="pf-sum"><div class="mk">Net worth</div><div class="pf-big">{}</div><div class="pf-day">{day}{earns}</div></div><div class="pf-mgrid">{strip}</div></div>"#,
         live("net", &hero_dollars(net_worth)),
-        live("day", &format!(r#"<i class="pf-delta {delta_cls}" style="font-style:normal">{}</i>"#, if chg_pct.abs() < 0.005 { "0.00%".to_string() } else { format!("{chg_pct:+.2}%") })),
-        live("dayusd", &dollars(chg_usd)),
     ));
 
     let tokens = if toks.is_empty() { String::new() } else { tokens_card(&toks, demo, !demo) };
@@ -888,10 +907,11 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             if let Some(hf) = p["healthFactor"].as_f64() {
                 let pct = ((hf / 3.0) * 100.0).clamp(10.0, 100.0);
                 let cls = if hf < 1.25 { " bad" } else if hf < 1.6 { " warn" } else { "" };
+                let tone = if hf < 1.25 { "red" } else if hf < 1.6 { "amber" } else { "green" };
                 let drop = p["liquidationDropPct"].as_f64().map(|d| format!("Buffer {d:.1}% &middot; safe above 1.5")).unwrap_or_else(|| "Safe above 1.5".into());
                 let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
                 defi_rows.push_str(&format!(
-                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Health factor</span><b class="mono" style="color:var(--green)">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:var(--t-foot)">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Health factor</span><b class="mono" style="color:var(--{tone})">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:var(--t-foot)">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
                     esc(proto),
                     esc(s(p, "chain")),
                     dollars(num(&p["suppliedUsd"]) - num(&p["borrowedUsd"])),
@@ -933,27 +953,29 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
         let rows = proto_rows.matches(r#"class="prow"#).count() + proto_rows.matches(r#"class="pf-posrow"#).count();
         left.push_str(&format!(r#"<div class="pf-tray"><div class="pf-trayhead"><h2>Apps{}</h2></div><div class="pf-in pf-list po">{proto_rows}</div>{}</div>"#, how_many(rows), show_all(rows, 5)));
     }
-    left.push_str(&tokens);
     if toks.is_empty() && lps.is_empty() && proto_rows.is_empty() {
         left.push_str(r#"<div class="pf-tray"><div class="pf-nw"><p style="margin:0 0 12px">Nothing in this wallet yet.</p><a class="btn" href="/pools">Look at pools</a></div></div>"#);
     }
 
     // Where idle money could earn more, with the action one tap away.
     let opps = o["opportunities"].as_array().cloned().unwrap_or_default();
-    let mut side = networks_card(o);
+    let side = networks_card(o).replacen("pf-tray", "pf-tray pf-side", 1);
+    let mut more = String::new();
     if !opps.is_empty() {
-        side.push_str(r#"<div class="pf-tray" id="earnmore"><div class="pf-trayhead"><h2>Could earn more</h2></div><div class="pf-in pf-list op">"#);
+        more.push_str(r#"<div class="pf-tray" id="earnmore"><div class="pf-trayhead"><h2>Could earn more</h2></div><div class="pf-in pf-list op">"#);
         for p in opps.iter().take(8) {
             let go = if demo { Some("/portfolio".to_string()) } else { do_link(wallet, &p["act"]) };
-            side.push_str(&opportunity(p, go));
+            more.push_str(&opportunity(p, go));
         }
-        side.push_str(&format!("</div>{}</div>", show_all(opps.len().min(8), 3)));
+        more.push_str(&format!("</div>{}</div>", show_all(opps.len().min(8), 4)));
     }
-    // On a wide screen what is owned stands at the left and what is worth knowing beside it.
-    body.push_str(&if side.is_empty() { left } else { format!(r#"<div class="pf-cols"><div>{left}</div><div>{side}</div></div>"#) });
+    // On a wide screen the tokens stand beside the apps and networks. With only one of the two, it takes the whole width.
+    left.push_str(&side);
+    body.push_str(&if left.is_empty() || tokens.is_empty() { left + &tokens } else { format!(r#"<div class="pf-cols"><div>{left}</div><div>{tokens}</div></div>"#) });
+    body.push_str(&more);
 
     // Who may spend the tokens: read only when it is opened.
-    if !demo && !wallet.is_empty() {
+    if !demo && !wallet.is_empty() && !crate::sui::is_address(wallet) {
         body.push_str(r#"<details class="more" id="pf-apd"><summary>Who can spend my tokens</summary><div class="pf-tray"><div id="pf-approvals"><div class="pad muted">Looking at every network...</div></div></div></details>"#);
     }
 
@@ -964,6 +986,7 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
             None => read,
         }
     }).unwrap_or_default();
+    let age = if !age.is_empty() && o["notRead"].as_array().is_some_and(|a| !a.is_empty()) { format!("{age}. Part of this wallet could not be read. It is tried again in a few minutes.") } else { age };
     if !age.is_empty() { body.push_str(&format!(r#"<p class="muted pf-age">{}</p>"#, live("age", &age))); }
     body
 }
@@ -1145,6 +1168,15 @@ mod tests {
         assert!(empty.contains("Nothing in this wallet yet"));
         assert!(notifications_html(&json!({ "warnings": [], "opportunities": [] }), false).1.contains("Nothing needs attention"));
         assert!(!notifications_html(&json!({ "warnings": [], "notRead": ["Ethereum Uniswap V4"] }), false).1.contains("Nothing needs attention"));
+    }
+
+    #[test]
+    fn a_missing_part_of_either_wallet_is_said() {
+        let b = json!({ "netWorthUsd": 1.0, "breakdown": {}, "holdings": {} });
+        let mut sol = b.clone();
+        sol["notRead"] = json!(["Orca and Raydium"]);
+        assert_eq!(merge_overviews(&b, &sol)["notRead"], json!(["Orca and Raydium"]));
+        assert_eq!(merge_overviews(&b, &b)["notRead"], json!([]));
     }
 
     #[test]

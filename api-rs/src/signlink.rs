@@ -217,12 +217,17 @@ pub fn seal_with_fee(title: &str, chain_id: i64, wallet: &str, steps: Vec<Value>
 /// A Solana sign link: each step names the BTB tool and arguments the page calls to build a fresh transaction when
 /// the person signs (Solana transactions expire about a minute after they are built, links last 15 minutes).
 pub fn seal_solana(title: &str, wallet: &str, steps: Vec<Value>) -> Option<(String, String)> {
+    seal_vm("solana", 0, title, wallet, steps)
+}
+
+/// A link for a chain that is not an EVM one: its steps are built fresh when they are signed.
+pub fn seal_vm(vm: &str, chain_id: i64, title: &str, wallet: &str, steps: Vec<Value>) -> Option<(String, String)> {
     let k = key()?;
     let mut idb = [0u8; 12];
     getrandom::fill(&mut idb).ok()?;
     let id: String = idb.iter().map(|b| format!("{b:02x}")).collect();
     let exp = chrono::Utc::now().timestamp_millis() + TTL_MS;
-    let plan = json!({ "v": 1, "title": title, "chainId": 0, "vm": "solana", "wallet": wallet, "steps": steps, "exp": exp, "id": id });
+    let plan = json!({ "v": 1, "title": title, "chainId": chain_id, "vm": vm, "wallet": wallet, "steps": steps, "exp": exp, "id": id });
     Some((link_of(&plan, &k)?, id))
 }
 
@@ -234,7 +239,12 @@ pub fn with_solana_sign_link(mut r: Value, title: &str, wallet: &str, label: &st
         return r;
     }
     let step = json!({ "label": label, "to": "", "data": "", "value": "0", "solana": { "tool": tool, "args": args } });
-    if let Some((url, _)) = seal_solana(title, wallet, vec![step]) {
+    with_solana_steps(r, title, wallet, vec![step])
+}
+
+/// The same for a build of one or more steps; the caller has checked the dry run.
+pub fn with_solana_steps(mut r: Value, title: &str, wallet: &str, steps: Vec<Value>) -> Value {
+    if let Some((url, _)) = seal_solana(title, wallet, steps) {
         r["webLink"] = json!(web_link(&url));
         r["signLink"] = json!(url);
         r["signQrUrl"] = json!(qr_url(token_of(&url)));
@@ -369,7 +379,8 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
     let bundle = plan["bundle"].is_array();
     let wallet = plan["wallet"].as_str().unwrap_or("").to_lowercase();
     let chain_id = plan["chainId"].as_i64().unwrap_or(0);
-    let solana = plan["vm"] == json!("solana");
+    let sui = plan["vm"] == json!("sui");
+    let solana = sui || plan["vm"] == json!("solana");
     // A Safe transaction (step 0: the whole link as one batch, or one per step): followed in the Safe's queue.
     let safe_all = reported.iter().find(|r| r.0 == 0 && r.1.starts_with("safe:")).map(|r| r.1.trim_start_matches("safe:").to_string());
     let mut steps = Vec::new();
@@ -404,6 +415,10 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
             steps.push(st);
             // One transaction carried all of them: what it moved and cost is told once.
             for k in ["tokenTransfers", "fee"] { b[k] = Value::Null; }
+            continue;
+        }
+        if sui {
+            steps.push(crate::sui::link::step_status(http, n, &label, &hash, &wallet).await);
             continue;
         }
         if solana {

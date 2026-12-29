@@ -453,6 +453,9 @@ async fn account(http: &reqwest::Client, chain: i64, pool: &str, wallet: &str) -
 }
 
 pub async fn build_lend(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if crate::kamino::asked(a) {
+        return crate::kamino::lend(ctx.http, a).await.map_err(ToolError);
+    }
     if opt_str(a, "protocol")?.map(|p| p.to_lowercase().replace([' ', '_'], "-")).as_deref().is_some_and(|p| p == "aave-v4" || p == "v4") {
         return build_lend_v4(a, ctx).await;
     }
@@ -570,6 +573,9 @@ async fn build_lend_v4(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
 }
 
 pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if crate::kamino::asked(a) {
+        return crate::kamino::withdraw(ctx.http, a).await.map_err(ToolError);
+    }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let token_in = opt_str(a, "token")?.ok_or_else(|| bad("token is required"))?;
@@ -1201,7 +1207,7 @@ pub fn definitions() -> Vec<Value> {
     let wallet = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
     vec![
         json!({ "name": "build_add_liquidity", "title": "Build an LP deposit (unsigned)",
-            "description": "The unsigned transactions to open a concentrated liquidity position in a pool: exact approvals if needed, then the mint, sized from an amount of one of its tokens with the matching amount of the other, for a range around the price, with wallet balances and a dry run. On Solana: Orca Whirlpools and Raydium concentrated pools, in one transaction with a Solana wallet (SOL is wrapped for you). On EVM: Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga) on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc, Aerodrome and Aero Slipstream, UP and Ramses; Uniswap V4 pools without hooks on Ethereum, Base, BNB Chain, Unichain, Robinhood Chain and Arc, by their 32-byte pool id (\"ethereum:0x...\" works even for pools not listed), with native ETH sent as value and Permit2 approvals. Pools listed by DefiLlama id are found through the DEX's factory. Returns a signLink for the person. Nothing is signed or sent.",
+            "description": "The unsigned transactions to open a concentrated liquidity position in a pool: exact approvals if needed, then the mint, sized from an amount of one of its tokens with the matching amount of the other, for a range around the price, with wallet balances and a dry run. On Solana: Orca Whirlpools, Raydium concentrated pools, Meteora DLMM and Meteora DAMM v2 (by pool address, one range for everybody), in one transaction with a Solana wallet (SOL is wrapped for you). Meteora ranges are rows of price bins with the value spread evenly: there is no full range, and pool_price gives widestRangePct, the widest range one deposit covers. On EVM: Uniswap V3 and its forks (PancakeSwap, SushiSwap, Giga) on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Unichain, Robinhood Chain and Arc, Aerodrome and Aero Slipstream, UP and Ramses; Uniswap V4 pools without hooks on Ethereum, Base, BNB Chain, Unichain, Robinhood Chain and Arc, by their 32-byte pool id (\"ethereum:0x...\" works even for pools not listed), with native ETH sent as value and Permit2 approvals. Pools listed by DefiLlama id are found through the DEX's factory. Returns a signLink for the person. Nothing is signed or sent.",
             "inputSchema": { "type": "object", "properties": {
                 "pool": { "type": "string", "description": "Pool key from top_pools or search_pools (\"base:0x...\"), or its address or id." },
                 "chain": { "type": "string", "description": "Chain, when pool is a bare address or id." },
@@ -1228,20 +1234,20 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": { "type": "string", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\" (swaps through Jupiter)." }, "recipient": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "Who receives tokenOut. Default: wallet." },
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (0.5%)." }
             }, "required": ["chain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
-        json!({ "name": "build_lend", "title": "Lend on Aave (ready to sign)",
-            "description": "Lend a token on Aave V3, or Aave V4 with protocol \"aave-v4\" (the Core markets on ethereum and avalanche): the exact approval only if needed, then the supply, as ONE signLink for the person, with the live supply APY, what the amount earns a year, the wallet's health factor (V3) and a dry run. Use this, not build_tx, for Aave deposits.",
+        json!({ "name": "build_lend", "title": "Lend on Aave or Kamino (ready to sign)",
+            "description": "Lend a token on Aave V3, or Aave V4 with protocol \"aave-v4\" (the Core markets on ethereum and avalanche): the exact approval only if needed, then the supply, as ONE signLink for the person, with the live supply APY, what the amount earns a year, the wallet's health factor (V3) and a dry run. Use this, not build_tx, for Aave deposits. With chain \"solana\" it lends on Kamino's main market.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb." },
-                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4"], "description": "Default aave-v3. aave-v4 lends in Aave V4's Core market (ethereum, avalanche)." },
+                "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb, or solana (Kamino)." },
+                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino. aave-v4 lends in Aave V4's Core market (ethereum, avalanche)." },
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". On V3 the chain's own coin (ETH, BNB, POL, AVAX) works too, in one transaction with nothing to wrap or approve." },
-                "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, e.g. \"10\", or \"max\" for the whole balance." }
+                "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\"." }, "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, e.g. \"10\", or \"max\" for the whole balance." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
-        json!({ "name": "build_withdraw", "title": "Withdraw from Aave (ready to sign)",
-            "description": "Take a lent token back from Aave V3, as a signLink for the person: how much is supplied, how much can be withdrawn right now, the health factor (if the wallet borrows) and a dry run. amount \"max\" takes everything including interest.",
+        json!({ "name": "build_withdraw", "title": "Withdraw from Aave or Kamino (ready to sign)",
+            "description": "Take a lent token back from Aave V3, or from Kamino's main market with chain \"solana\", as a signLink for the person: how much is supplied, how much can be withdrawn right now, the health factor (if the wallet borrows) and a dry run. amount \"max\" takes everything including interest.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb." },
+                "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb, or solana (Kamino)." },
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". Aave takes the wrapped coin, not native ETH." },
-                "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, or \"max\" for all of it." }
+                "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\"." }, "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, or \"max\" for all of it." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_vault_deposit", "title": "Deposit into a vault (ready to sign)",
             "description": "Deposit into a vault: Morpho (V1 or V2) or any other standard vault (ERC-4626). The exact approval only if needed, then the deposit, as ONE signLink, with the shares you get and a dry run. Before that a deposit and a withdrawal are pretended: a loss of more than 1% or money that cannot come back at once is said in the warnings. A vault whose maker BTB does not know carries a plain warning, show it first; one that fails the test is not built. Get the vault address from compare_yield or find_vaults.",
@@ -1627,10 +1633,18 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         }
     }
     if found.is_none() {
-        // Any Orca Whirlpool or Raydium CLMM pool by its address ("solana:<address>"), listed or not.
+        // Any Orca Whirlpool, Raydium CLMM, Meteora DLMM or DAMM v2 pool by its address ("solana:<address>"), listed or not.
         let (c, pid) = match id.split_once(':') { Some((c, i)) => (Some(c.to_string()), i.to_string()), None => (chain_arg.clone(), id.clone()) };
-        if c.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("solana")) && crate::solana::is_address(&pid) && crate::soldex::read_pool(http, &pid).await.is_ok() {
-            return crate::soldex::build_add(http, a, &pid, "").await.map_err(ToolError);
+        if c.as_deref().is_some_and(|c| c.eq_ignore_ascii_case("solana")) && crate::solana::is_address(&pid) {
+            if crate::meteora::read_pool(http, &pid).await.is_ok() {
+                return crate::meteora::build_add(http, a, &pid, "").await.map_err(ToolError);
+            }
+            if crate::soldex::read_pool(http, &pid).await.is_ok() {
+                return crate::soldex::build_add(http, a, &pid, "").await.map_err(ToolError);
+            }
+            if crate::damm::read_pool(http, &pid).await.is_ok() {
+                return crate::damm::build_add(http, a, &pid).await.map_err(ToolError);
+            }
         }
     }
     let mut other = None;
@@ -1642,8 +1656,11 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     }
     let p = found.or(other.as_ref()).ok_or_else(|| ToolError("Pool not found. Use search_pools or top_pools to get its key.".into()))?;
     if p.chain == "Solana" {
+        if p.project == "meteora-dlmm" {
+            return crate::meteora::build_add(http, a, &p.id, &p.pair).await.map_err(ToolError);
+        }
         if p.project != "orca-whirlpools" && p.project != "raydium-clmm" {
-            return Err(ToolError(format!("BTB builds Solana deposits on Orca and Raydium concentrated pools; {} is not built here yet.", p.dex.as_deref().unwrap_or(&p.project))));
+            return Err(ToolError(format!("BTB builds Solana deposits on Orca, Raydium and Meteora DLMM pools; {} is not built here yet.", p.dex.as_deref().unwrap_or(&p.project))));
         }
         return crate::soldex::build_add(http, a, &p.id, &p.pair).await.map_err(ToolError);
     }

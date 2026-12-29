@@ -35,6 +35,11 @@ mod indexers;
 mod overview;
 mod solana;
 mod soldex;
+mod soltx;
+mod meteora;
+mod kamino;
+mod damm;
+mod solpos;
 
 /// A Solana pool address from a tool's `pool` ("solana:ADDR") or `pool` plus `chain` "solana".
 pub fn soldex_key(a: &serde_json::Map<String, serde_json::Value>) -> Option<String> {
@@ -132,6 +137,7 @@ mod agentsearch;
 mod accounts;
 mod backup;
 mod web;
+mod sui;
 mod swap;
 mod sellmany;
 mod rewards;
@@ -259,7 +265,7 @@ fn send_ready(b: &ReadyBody) -> Response {
     r
 }
 
-const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. Every build result carries a preview (what will change with balances before and after, fees, timing, the dry run check): show the person that first, in that order, then give them the clickable signLink AND a scannable QR code so they can easily scan and sign on mobile (embed signQrUrl as `![Scan to sign](signQrUrl)`, or generate a QR code for signLink if your client blocks external images), and never paste calldata. This server never signs. Not financial advice.";
+const INSTRUCTIONS: &str = "BTB Finance: DeFi across Ethereum, Base, BNB Chain, Arbitrum, Robinhood Chain, Solana, Sui (Suilend, NAVI, Cetus) and more. Pools with a risk grade (A best .. E worst) and lp_range_sim for range widths; yields (compare_yield, lending_rates, staking_rates for ETH and SOL, pendle_markets for fixed rates, merkl_incentives for sponsored rewards); borrowing (borrow_options, loan_health, build_borrow, build_repay); wallets (wallet_overview, read in full once an hour and answered from that read in between; wallet_activity for what changed); tokens (find_token, quick_token_check, rwa_tokens for real world assets with who can buy them); swaps and bridges on EVM chains and on Solana through Jupiter; any contract (get_abi, read_contract, build_tx) and explain_tx to decode any sign link or transaction before signing. Every build is dry run step by step and comes back as a sign link; no link is made when a step would fail. Every build result carries a preview (what will change with balances before and after, fees, timing, the dry run check): show the person that first, in that order, then give them the clickable signLink AND a scannable QR code so they can easily scan and sign on mobile (embed signQrUrl as `![Scan to sign](signQrUrl)`, or generate a QR code for signLink if your client blocks external images), and never paste calldata. This server never signs. Not financial advice.";
 
 #[derive(Clone)]
 struct App {
@@ -1951,9 +1957,10 @@ async fn sign_report(State(app): State<App>, h: HeaderMap, body: Bytes) -> Respo
     let is_batch = v["batch"] == true;
     let hex = |s: &str, n: usize| s.len() == n + 2 && s.starts_with("0x") && s[2..].chars().all(|c| c.is_ascii_hexdigit());
     // EVM hashes are 0x + 64 hex; Solana signatures are base58 of 64 bytes (kept as they are: base58 is case sensitive).
-    let solana_sig = bs58::decode(hash).into_vec().map(|b| b.len() == 64).unwrap_or(false);
+    // Sui digests are base58 of 32 bytes.
+    let solana_sig = bs58::decode(hash).into_vec().map(|b| b.len() == 64 || b.len() == 32).unwrap_or(false);
     if !(16..=64).contains(&id.len()) || !id.chars().all(|c| c.is_ascii_hexdigit()) || !(hex(hash, 64) || solana_sig) || !(if is_safe { 0..=60 } else { 1..=60 }).contains(&step) {
-        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {id, step (1-60), hash (0x + 64 hex, or a Solana signature)}.");
+        return rest_error(StatusCode::BAD_REQUEST, "invalid_arguments", "Send {id, step (1-60), hash (0x + 64 hex, a Solana signature or a Sui digest)}.");
     }
     let hash = if solana_sig { hash.to_string() } else if is_safe { format!("safe:{}", hash.to_lowercase()) } else if is_batch { format!("batch:{}", hash.to_lowercase()) } else { hash.to_lowercase() };
     let now = chrono::Utc::now().timestamp();

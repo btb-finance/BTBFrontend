@@ -608,7 +608,7 @@ async fn suggest(http: &reqwest::Client, cat: &Catalog, query: &str, snap: &crat
     // The catalogs miss some large tokens (PEPE on Ethereum), so the tokens of our own pools are searched too.
     let mut pooled: HashMap<(i64, String), &str> = HashMap::new();
     for p in &snap.pools {
-        let Some(id) = crate::pools::chain_id_of(p) else { continue };
+        let Some(id) = crate::pools::chain_id_of(p).filter(|c| *c != crate::sui::CHAIN_ID) else { continue }; // no swaps on Sui here
         let mut names = p.pair.split(['-', '/']).map(str::trim);
         for t in p.underlying_tokens.as_deref().unwrap_or(&[]) {
             let key = (id, t.to_lowercase());

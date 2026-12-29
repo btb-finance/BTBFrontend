@@ -182,7 +182,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_positions",
         "title": "Wallet LP positions",
-        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. A Solana address reads its Orca Whirlpools and Raydium concentrated positions the same way (amounts, range, fees not yet collected). Public on-chain data, read-only.",
+        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. A Solana address reads its Orca Whirlpools, Raydium concentrated and Meteora DLMM positions the same way (amounts, range, fees not yet collected). Public on-chain data, read-only.",
         "inputSchema": { "type": "object", "properties": {
             "address": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet address: 0x, or a Solana address." },
             "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood, arc or unichain." }
@@ -351,6 +351,7 @@ fn build_definitions() -> Vec<Value> {
             a.entry("title").or_insert(json!(t));
         }
     }
+    crate::sui::tools::widen(&mut list);
     list
 }
 
@@ -540,6 +541,10 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
     }
     let args = &fixed;
     let snap = ctx.snap;
+    // Calls about Sui (its chain, a Sui wallet, pool or coin): src/sui/tools.rs.
+    if let Some(r) = on_heap(|| crate::sui::tools::tool(name, args, ctx)).await {
+        return r;
+    }
     // Solana in the core trading tools, through Jupiter.
     if opt_str(args, "chain")?.is_some_and(|c| crate::jup::is_solana(&c)) {
         let s = |k: &str| opt_str(args, k).ok().flatten().unwrap_or_default();
@@ -662,7 +667,13 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "price_list" => crate::worldprice::price_list(args),
         "token" => crate::assets::token(args),
         "pool_price" => match crate::soldex_key(args) {
-            Some(id) => crate::soldex::pool_price(ctx.http, &id).await.map_err(ToolError),
+            Some(id) => match crate::meteora::pool_price(ctx.http, &id).await {
+                Ok(v) => Ok(v),
+                Err(_) => match crate::soldex::pool_price(ctx.http, &id).await {
+                    Ok(v) => Ok(v),
+                    Err(e) => crate::damm::pool_price(ctx.http, &id).await.map_err(|_| ToolError(e)),
+                },
+            },
             None => crate::prices::pool_price(args),
         },
         "wallet_activity" => on_heap(|| crate::activity::wallet_activity(args, ctx.http)).await,

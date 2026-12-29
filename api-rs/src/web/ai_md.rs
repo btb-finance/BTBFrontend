@@ -60,6 +60,18 @@ fn is_ai_agent(headers: &HeaderMap) -> bool {
     detect_ai_bot(headers).is_some()
 }
 
+/// A person in a browser, also inside the app of an assistant whose name stands in the browser's name ("Grok", "Mistral"): they
+/// always get the real page. A crawler says "bot", "-user" or "compatible", and does not open a page the way a browser does.
+fn is_person(headers: &HeaderMap) -> bool {
+    let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
+    if !get("accept").contains("text/html") {
+        return false;
+    }
+    let ua = get("user-agent");
+    let crawler = ["bot", "-user", "compatible;", "crawler", "externalagent"].iter().any(|w| ua.contains(w));
+    !crawler && (get("sec-fetch-dest") == "document" || ["android", "iphone", "ipad", "mobile"].iter().any(|w| ua.contains(w)))
+}
+
 fn is_page_path(path: &str) -> bool {
     if path.starts_with("/api/")
         || path.starts_with("/assets/")
@@ -106,13 +118,15 @@ pub async fn middleware(State(app): State<App>, req: Request<Body>, next: Next) 
     if !is_page_path(&path) {
         return next.run(req).await;
     }
-    if let Some(bot) = detect_ai_bot(req.headers()) {
+    let person = is_person(req.headers());
+    if !person && let Some(bot) = detect_ai_bot(req.headers()) {
         crate::stats::record_ai_crawler(bot);
     }
     if let Some(src) = detect_ai_referral(req.headers()) {
         crate::stats::record_ai_referral(src);
     }
-    if !has_md_query(query.as_deref()) && !is_ai_agent(req.headers()) {
+    // Only the report has a button that shows its text to a person.
+    if person && path != "/report" || !has_md_query(query.as_deref()) && (person || !is_ai_agent(req.headers())) {
         return next.run(req).await;
     }
     let base = crate::base_url(req.headers());
@@ -142,7 +156,8 @@ pub async fn middleware(State(app): State<App>, req: Request<Body>, next: Next) 
         [
             ("content-type", "text/markdown; charset=utf-8"),
             ("vary", "Accept, User-Agent"),
-            ("cache-control", "public, max-age=300"),
+            // Never kept: a phone must not show the text again in place of the page.
+            ("cache-control", "no-store"),
             ("x-robots-tag", "all"),
             ("link", r#"</llms.txt>; rel="alternate"; type="text/plain", </openapi.json>; rel="service-desc"; type="application/json", </.well-known/mcp/server-card.json>; rel="mcp-server-card"; type="application/json""#),
         ],
@@ -499,6 +514,17 @@ mod tests {
         assert!(is_ai_agent(&mk("Claude-User/1.0", "*/*")));
         assert!(is_ai_agent(&mk("PerplexityBot/1.0", "*/*")));
         assert!(is_ai_agent(&mk("Mozilla/5.0 Chrome/130", "text/markdown")));
+        let phone = "Mozilla/5.0 (Linux; Android 14; wv) AppleWebKit/537.36 Version/4.0 Chrome/131.0 Mobile Safari/537.36";
+        for app in ["", " Grok/1.2", " Mistral/2", " xAI"] {
+            assert!(is_person(&mk(&format!("{phone}{app}"), "text/html,*/*;q=0.8")), "{app}");
+        }
+        let mut desk = mk("Mozilla/5.0 (Macintosh) Chrome/130.0 Grok/1", "text/html,*/*");
+        desk.insert("sec-fetch-dest", HeaderValue::from_static("document"));
+        assert!(is_person(&desk));
+        for bot in ["Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; ChatGPT-User/1.0; +https://openai.com/bot", "Mozilla/5.0 (Linux; Android 6.0.1) Mobile Safari/537.36 (compatible; GPTBot/1.1)", "Claude-User/1.0"] {
+            assert!(!is_person(&mk(bot, "text/html,*/*")), "{bot}");
+        }
+        assert!(!is_person(&mk(phone, "text/markdown")));
         // Googlebot, Bingbot, and normal browsers MUST get standard HTML
         assert!(!is_ai_agent(&mk("Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)", "text/html")));
         assert!(!is_ai_agent(&mk("Mozilla/5.0 (compatible; bingbot/2.0)", "text/html")));

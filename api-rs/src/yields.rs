@@ -25,9 +25,13 @@ fn steady(now: f64, short: Option<f64>, long: Option<f64>) -> Option<bool> {
 /// Whether a tool here builds the deposit into this market.
 pub fn builds(m: &Value) -> bool {
     let (chain, has) = (m["chainId"].as_i64(), |k: &str| m[k].as_str().is_some_and(|a| a.len() == 42));
+    if m["protocol"] == "Kamino" {
+        return m["canBuild"] == true;
+    }
     chain.is_some() && match (m["kind"].as_str(), m["protocol"].as_str()) {
         (Some("lend"), Some("Aave V3")) => m["source"] == "aave",
         (Some("lend"), Some("Aave V4")) => matches!(chain, Some(1 | 43114)),
+        (Some("lend"), Some("Suilend" | "NAVI")) => chain == Some(crate::sui::CHAIN_ID),
         (Some("vault" | "savings"), _) => has("address"),
         (Some("fixed"), _) => has("market"),
         _ => false,
@@ -45,7 +49,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     let skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
     let kinds: Option<Vec<String>> = a.get("kinds").and_then(|k| k.as_array()).map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect());
     let want_kind = |k: &str| kinds.as_ref().is_none_or(|ks| ks.iter().any(|x| x == k));
-    let by_address = token.starts_with("0x") && token.len() == 42;
+    let by_address = token.starts_with("0x") && (token.len() == 42 || token.contains("::"));
 
     let mut rows: Vec<(f64, Value)> = Vec::new();
     // Filter matching index markets first so Postgres history_avg only queries the handful of relevant IDs.
@@ -75,7 +79,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         .filter(|m| m.apy_7d.is_none() && m.apy_30d.is_none())
         .map(|m| m.id.clone())
         .collect();
-    let need_solana_lend = want_kind("lend") && !by_address && chain.as_ref().is_none_or(|c| c == "solana");
+    let need_solana_lend = want_kind("lend") && (!by_address || crate::sui::coin_type(&token).is_some()) && chain.as_ref().is_none_or(|c| c == "solana" || c == "sui");
     let need_yearn = !by_address && want_kind("vault");
     let need_pendle = !by_address && want_kind("fixed");
     let mut pa = Map::new();
@@ -165,14 +169,15 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "source": m.source,
         })));
     }
-    // Solana lending (Kamino, Jupiter Lend): from BTB's own rates feed (ownrates.rs).
+    // Lending on Solana (Kamino, Jupiter Lend) and Sui (Suilend, NAVI): from BTB's own rates feed (ownrates.rs).
     if need_solana_lend && let Some(feed) = &rates_feed {
         for p in feed.iter() {
             let project = p["project"].as_str().unwrap_or("");
-            if !matches!(project, "kamino-lend" | "jupiter-lend") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl {
+            if !matches!(project, "kamino-lend" | "jupiter-lend" | "suilend" | "navi-lending") || p["tvlUsd"].as_f64().unwrap_or(0.0) < min_tvl {
                 continue;
             }
-            if !same_token(p["symbol"].as_str().unwrap_or(""), &token) {
+            let sui = p["chain"] == "Sui";
+            if chain.as_ref().is_some_and(|c| (c == "sui") != sui) || !(if by_address { crate::sui::coin_type(&token).is_some_and(|t| p["underlyingTokens"][0].as_str().is_some_and(|u| u.eq_ignore_ascii_case(&t))) } else { same_token(p["symbol"].as_str().unwrap_or(""), &token) }) {
                 continue;
             }
             let base = p["apyBase"].as_f64().unwrap_or(0.0);
@@ -180,12 +185,13 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             if stable_only && steady_now == Some(false) {
                 continue;
             }
+            let here = crate::kamino::builds(p["pool"].as_str().unwrap_or(""));
             rows.push((base, json!({
-                "kind": "lend", "protocol": crate::rates::project_label(project), "name": p["poolMeta"].as_str().unwrap_or(p["symbol"].as_str().unwrap_or("")), "chain": "Solana",
+                "kind": "lend", "protocol": crate::rates::project_label(project), "canBuild": here || sui, "chainId": sui.then_some(crate::sui::CHAIN_ID), "tokenAddress": p["underlyingTokens"][0], "name": p["poolMeta"].as_str().unwrap_or(p["symbol"].as_str().unwrap_or("")), "chain": p["chain"],
                 "token": p["symbol"], "baseApyPct": num(round2(base)), "rewardApyPct": num(round2(p["apyReward"].as_f64().unwrap_or(0.0))),
                 "totalApyPct": num(round2(p["apy"].as_f64().unwrap_or(base))), "apy30dPct": p["apyMean30d"].as_f64().map(|x| num(round2(x))),
                 "steady": steady_now, "tvlUsd": num(p["tvlUsd"].as_f64().unwrap_or(0.0).round()),
-                "howToDeposit": format!("On {}'s own app; BTB does not build Solana lending deposits yet.", crate::rates::project_label(project)), "source": "BTB",
+                "howToDeposit": if sui { format!("build_lend with chain sui and protocol {} (and build_withdraw later)", crate::sui::lend::Project::parse(project).map_or("", |p| p.slug())) } else if here { "build_lend with chain solana.".to_string() } else { format!("On {}'s own app; BTB does not build deposits there yet.", crate::rates::project_label(project)) }, "source": "BTB",
             })));
         }
     }

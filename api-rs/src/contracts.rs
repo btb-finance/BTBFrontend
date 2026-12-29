@@ -791,6 +791,9 @@ pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
                 title = p["title"].clone();
                 link_wallet = p["wallet"].clone();
                 let chain = p["chainId"].as_i64().unwrap_or(0);
+                if p["vm"] == "sui" {
+                    return Ok(json!({ "title": p["title"], "vm": "sui", "chain": crate::sui::CHAIN, "wallet": p["wallet"], "steps": p["steps"], "note": "A Sui link: BTB builds the transaction fresh when it is signed, dry runs it on a public node, and the wallet shows it before signing." }));
+                }
                 if p["vm"] == "solana" {
                     return Ok(json!({ "title": p["title"], "vm": "solana", "steps": p["steps"], "note": "A Solana link: BTB builds the transaction fresh when it is signed, from the tool and arguments shown." }));
                 }

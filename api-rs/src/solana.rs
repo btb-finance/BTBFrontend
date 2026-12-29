@@ -327,7 +327,7 @@ async fn holdings_rpc(http: &reqwest::Client, wallet: &str) -> Result<Value, Str
 }
 
 pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, String> {
-    let (holdings, fees, lps) = futures::join!(get_json(http, format!("https://lite-api.jup.ag/ultra/v1/holdings/{wallet}")), creator_fees(http, wallet), crate::soldex::positions(http, wallet));
+    let (holdings, fees, lps, loans) = futures::join!(get_json(http, format!("https://lite-api.jup.ag/ultra/v1/holdings/{wallet}")), creator_fees(http, wallet), crate::soldex::all_positions(http, wallet), crate::kamino::loans(http, wallet));
     // Jupiter's free API throttles quickly; the Solana RPC gives the same balances in three calls.
     let holdings = match holdings {
         Ok(h) => h,
@@ -408,18 +408,32 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
             wallet_tokens.push(row);
         }
     }
-    // Orca and Raydium positions: the tokens in each range plus fees not yet collected.
-    let lps = lps.unwrap_or_default();
+    // Orca, Raydium and Meteora positions: the tokens in each range plus fees not yet collected.
+    let (lps, not_read) = lps.unwrap_or_else(|_| (vec![], vec!["Orca, Raydium and Meteora positions".into()]));
     for r in &lps {
         let usd = r["valueUsd"].as_f64().unwrap_or(0.0) + r["uncollectedFeesUsd"].as_f64().unwrap_or(0.0);
-        let dex: &'static str = if r["dex"] == "Orca" { "Orca" } else { "Raydium" };
-        let g = groups.entry(dex).or_insert((if dex == "Orca" { "orca" } else { "raydium" }, "Dexs", 0.0, vec![]));
+        let (dex, slug) = match r["dex"].as_str() { Some("Orca") => ("Orca", "orca"), Some("Meteora") => ("Meteora", "meteora"), _ => ("Raydium", "raydium") };
+        let g = groups.entry(dex).or_insert((slug, "Dexs", 0.0, vec![]));
         g.2 += usd;
         let state = if r["inRange"] == true { "in range" } else { "out of range" };
         g.3.push(json!({ "chain": "Solana", "chainId": "solana", "kind": "lp", "name": format!("{} position ({state})", r["pair"].as_str().unwrap_or("")), "symbol": r["pair"], "usd": r2(usd), "detail": r }));
         total_protocols += usd;
         add_kind("lp", usd);
     }
+    // Kamino loans: each position once, with its health; what is lent and can leave has its own row.
+    let (loans, no_loans) = loans.map(|l| (l, false)).unwrap_or((vec![], true));
+    let mut debt = 0.0;
+    for r in &loans {
+        let (sup, bor) = (r["suppliedUsd"].as_f64().unwrap_or(0.0), r["borrowedUsd"].as_f64().unwrap_or(0.0));
+        let g = groups.entry("Kamino").or_insert(("kamino-lend", "Lending", 0.0, vec![]));
+        g.2 += sup - bor;
+        g.3.push(r.clone());
+        g.3.extend(crate::kamino::receipts(r));
+        total_protocols += sup;
+        debt += bor;
+        add_kind("lent", sup);
+    }
+    let not_read: Vec<String> = not_read.into_iter().chain(no_loans.then(|| "Kamino loans".to_string())).collect();
     let (curve_fees, amm_fees) = fees.unwrap_or((0.0, 0.0));
     let fees_sol = curve_fees + amm_fees;
     if fees_sol > 0.0 {
@@ -441,13 +455,15 @@ pub async fn portfolio(http: &reqwest::Client, wallet: &str) -> Result<Value, St
     wallet_tokens.sort_by(|a, b| b["usd"].as_f64().unwrap_or(0.0).total_cmp(&a["usd"].as_f64().unwrap_or(0.0)));
     Ok(json!({
         "wallet": wallet, "chain": "Solana",
-        "totalUsd": r2(total_protocols), "debtUsd": 0, "walletUsd": r2(total_wallet), "netUsd": r2(total_protocols + total_wallet),
+        "totalUsd": r2(total_protocols), "debtUsd": r2(debt), "walletUsd": r2(total_wallet), "netUsd": r2(total_protocols + total_wallet - debt),
         "byKind": by_kind,
         "protocols": protocols,
         "walletTokens": wallet_tokens,
         "notCounted": unpriced,
+        // Named like every other wallet read does: such an answer is read again in two minutes, not in an hour.
+        "notRead": not_read,
         "pumpCreatorFees": { "sol": r2(fees_sol), "usd": r2(fees_sol * sol_px), "bondingCurveSol": r2(curve_fees), "pumpSwapSol": r2(amm_fees), "claim": "Claim with build_pump_claim (free). One transaction covers your own vaults and up to four shared coins; it says what is left for the next one." },
-        "coverage": { "chain": "Solana", "protocols": ["Orca positions", "Raydium positions", "Jupiter (JUP)", "Meteora (MET)", "Pump (coins and creator fees)", "STKESOL"], "hiddenTokens": hidden, "notReadHereYet": ["Meteora liquidity positions"] },
+        "coverage": { "chain": "Solana", "protocols": ["Orca positions", "Raydium positions", "Meteora DLMM and DAMM v2 positions", "Kamino Lend (all markets)", "Jupiter (JUP)", "Meteora (MET)", "Pump (coins and creator fees)", "STKESOL"], "hiddenTokens": hidden, "notReadNow": not_read, "notReadHereYet": ["Kamino vaults", "Jupiter Lend, MarginFi and other lenders"] },
         "notes": ["Public on-chain data, read-only. Balances from Jupiter's holdings API, prices from Jupiter; tokens without a price or worth under a cent are hidden (often spam)."],
     }))
 }

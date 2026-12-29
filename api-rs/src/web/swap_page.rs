@@ -255,6 +255,10 @@ pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Respons
         let why = r["signLinkWithheld"].as_str().unwrap_or("No transaction could be made here: this server has no signing secret set (SIGN_LINK_SECRET).");
         return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
     };
+    // Sui is signed on the sign page, which builds the transaction fresh.
+    if r["chainId"] == crate::sui::CHAIN_ID {
+        return reply(StatusCode::OK, json!({ "fallback": link }));
+    }
     // Only when no node answered: a dry run that failed never gets this far, it has no link.
     if r["simulation"]["status"] == "unknown" && r["simulation"]["reason"].is_string() {
         return reply(StatusCode::BAD_GATEWAY, json!({ "error": "The safety test got no answer from the network, so nothing was sent to your wallet. Try again in a moment." }));

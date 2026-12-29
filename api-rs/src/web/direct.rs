@@ -7,7 +7,7 @@ use super::*;
 /// `<button data-sign>`: part of the site's own script, so it works on every page.
 pub(super) const JS: &str = r##"(()=>{if(window.__direct)return;window.__direct=1;
 document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-sign-step]');if(!b||b.disabled)return;e.preventDefault();
-if(!/(?:^|; )btb_wallet=0x/.test(document.cookie)){const w=document.getElementById('walletbtn');if(w)w.click();return}
+if(!(/"chain":"solana"/.test(b.dataset.signStep)?/(?:^|; )(btb_sol=|btb_wallet=[1-9A-HJ-NP-Za-km-z]{32})/:/"chain":"sui"/.test(b.dataset.signStep)?/(?:^|; )btb_sui=0x/:/(?:^|; )btb_wallet=0x/).test(document.cookie)){const w=document.getElementById('walletbtn');if(w)w.click();return}
 const t=b.textContent;b.disabled=true;b.textContent='Checking...';let j={};
 try{j=await(await fetch('/direct/sign',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'content-type':'application/json'},body:b.dataset.signStep})).json()}catch(_){}
 b.disabled=false;b.textContent=t;if(j.link){if(document.documentElement.classList.contains('embed')&&window.__leave)window.__leave(j.link);else location.href=j.link}else window.toast&&toast(j.error||'Could not check this. Try again.','err')})})();"##;
@@ -71,6 +71,21 @@ fn reply(v: Value) -> Response {
 
 /// `POST /direct/sign` with one step: the page that signs it, for the connected wallet, or why it cannot be done.
 pub async fn sign(State(app): State<App>, h: HeaderMap, body: String) -> Response {
+    // On Solana and Sui one tool builds the whole transaction, so there is no bundle around it.
+    if let Some(v) = serde_json::from_str::<Value>(&body).ok().filter(|v| body.len() < 50_000 && (v["chain"] == "solana" || v["chain"] == "sui")) {
+        let sui = v["chain"] == "sui";
+        let Some(wallet) = (if sui { cookie_sui(&h) } else { cookie_sol(&h) }) else { return reply(json!({ "error": if sui { "Connect a Sui wallet first." } else { "Connect a Solana wallet first." } })) };
+        let one = if sui { (s(&v["actions"][0], "do") == "borrow").then(|| &v["actions"][0]["args"]) } else { (v["tool"] == "build_borrow").then(|| &v["args"]) };
+        let Some(mut a) = one.and_then(|x| x.as_object().cloned()) else { return reply(json!({ "error": "This could not be read. Reload the page and try again." })) };
+        a.insert("wallet".into(), json!(wallet));
+        return match api_uncounted(&app, "build_borrow", a).await {
+            Ok(r) => match r["signLink"].as_str() {
+                Some(l) => reply(json!({ "link": format!("/sign/{}", crate::signlink::token_of(l)) })),
+                None => reply(json!({ "error": r["signLinkWithheld"].as_str().or(r["warning"].as_str()).or(r["warnings"][0].as_str()).unwrap_or("The check before signing did not pass.") })),
+            },
+            Err(e) => reply(json!({ "error": e })),
+        };
+    }
     let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(json!({ "error": "Connect your wallet first." })) };
     let Some(step) = serde_json::from_str::<Value>(&body).ok().filter(|v| body.len() < 50_000 && v["chain"].is_string()) else { return reply(json!({ "error": "This could not be read. Reload the page and try again." })) };
     match api_uncounted(&app, "build_bundle", args(&[("chain", step["chain"].clone()), ("wallet", json!(wallet)), ("steps", json!([step]))])).await {

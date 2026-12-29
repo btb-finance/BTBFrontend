@@ -181,6 +181,7 @@ pub fn chain_name_id(name: &str) -> Option<i64> {
         "optimism" => Some(10),
         "polygon" => Some(137),
         "unichain" => Some(130),
+        "sui" => Some(crate::sui::CHAIN_ID),
         _ => None,
     }
 }
@@ -421,11 +422,14 @@ pub fn pool_link(p: &Pool) -> String {
 
 /// Whether build_add_liquidity can build a deposit for this pool (a position manager BTB knows on its chain).
 pub fn addable(p: &Pool) -> bool {
+    if p.chain == crate::sui::CHAIN {
+        return p.project == crate::sui::cetus::PROJECT;
+    }
     // Pancake Infinity pools have a 32 byte id like Uniswap V4 but another manager, which is not built here.
     if p.id.len() == 66 && !p.project.to_lowercase().contains("uniswap") {
         return false;
     }
-    (p.chain == "Solana" && (p.project == "orca-whirlpools" || p.project == "raydium-clmm")) || mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
+    (p.chain == "Solana" && matches!(p.project.as_str(), "orca-whirlpools" | "raydium-clmm" | "meteora-dlmm")) || mint_dex(p).is_some() || !crate::builders::lp_candidates(p).is_empty()
 }
 
 /// The DEX btb.finance would add liquidity with (src/lib/pools.ts mintTarget), or None.
@@ -585,6 +589,9 @@ fn iso(at: Option<f64>) -> Value {
 
 /// The logos of a pool's tokens, served by us where the token address is known.
 pub fn token_logos(p: &Pool) -> Option<Value> {
+    if p.chain == crate::sui::CHAIN {
+        return p.underlying_tokens.as_ref().filter(|_| p.project == crate::sui::cetus::PROJECT).map(|l| json!(l.iter().map(|a| crate::sui::logo(a)).collect::<Vec<_>>()));
+    }
     let l = p.token_logos.as_ref().filter(|l| l.iter().any(|x| x.is_some()))?;
     let cid = p.chain_id.map(|x| x as i64).or_else(|| crate::lite::token_chain_id(&p.chain));
     let one = |(i, u): (usize, &Option<String>)| {

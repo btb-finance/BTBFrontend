@@ -166,7 +166,9 @@ fn gaps(portfolio: &Value, tokens: &Value, positions: &Value) -> [Vec<String>; 3
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let words = |v: &Value| v.as_str().map(String::from).unwrap_or_else(|| list(v).iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", "));
     [
-        list(&portfolio["coverage"]["chainsFailed"]).iter().map(|c| format!("{} protocols ({})", c["chain"].as_str().unwrap_or("A chain's"), words(&c["notRead"]))).collect(),
+        list(&portfolio["coverage"]["chainsFailed"]).iter().map(|c| format!("{} protocols ({})", c["chain"].as_str().unwrap_or("A chain's"), words(&c["notRead"])))
+            // A Solana wallet names them in one list; what the pool list says too is said once.
+            .chain(list(&portfolio["notRead"]).iter().filter(|x| !list(&positions["notRead"]).contains(x)).filter_map(|x| x.as_str().map(String::from))).collect(),
         list(&tokens["chainsRead"]).iter().filter(|c| !c["partial"].is_null()).map(|c| format!("{} wallet tokens ({})", c["chain"].as_str().unwrap_or("A chain's"), words(&c["partial"]))).collect(),
         list(&positions["notRead"]).iter().filter_map(|x| x.as_str().map(String::from)).collect(),
     ]
@@ -620,12 +622,13 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     })]
 }
 
-/// A Solana wallet: net worth, Pump creator fees to claim, and idle stablecoins (no Solana build tools yet).
+/// A Solana wallet: net worth, Pump creator fees to claim, loans, and idle stablecoins.
 async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError> {
     let p = crate::solana::portfolio(ctx.http, wallet).await.map_err(ToolError)?;
     let protocols = f(&p["totalUsd"]);
     let wallet_usd = f(&p["walletUsd"]);
-    let net = protocols + wallet_usd;
+    let debt = f(&p["debtUsd"]);
+    let net = protocols + wallet_usd - debt;
     let mut opportunities = Vec::new();
     let fees = &p["pumpCreatorFees"];
     if f(&fees["usd"]) >= 0.5 {
@@ -642,7 +645,7 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
             opportunities.push(json!({
                 "type": "idle_stablecoin", "chain": "Solana", "token": sym, "amount": t["amount"], "usd": t["usd"],
                 "message": format!("{} {} on Solana earns nothing in the wallet.", t["amount"].as_str().unwrap_or(""), sym),
-                "act": [], "howToAct": "compare_yield with chain solana lists where it can earn; build_add_liquidity opens an Orca or Raydium position with it.",
+                "act": [{ "tool": "build_lend", "arguments": { "chain": "solana", "token": t["address"], "wallet": wallet, "amount": "max" } }], "howToAct": "build_lend lends it on Kamino; compare_yield with chain solana lists other places; build_add_liquidity opens an Orca, Raydium or Meteora position with it.",
             }));
         }
     }
@@ -650,6 +653,15 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
     let mut warnings = Vec::new();
     let mut lp_usd = 0.0;
     for g in p["protocols"].as_array().into_iter().flatten() {
+        for x in g["positions"].as_array().into_iter().flatten() {
+            if let Some(h) = x["healthFactor"].as_f64().filter(|h| *h < HF_WARN) {
+                warnings.push(json!({
+                    "severity": if h < HF_DANGER { "danger" } else { "warning" }, "type": "loan_health", "protocol": g["protocol"], "chain": "Solana", "position": x["position"],
+                    "message": format!("{} ({}): health factor {h:.2}. Below 1 the loan can be liquidated. Repay some of the {} borrowed or add collateral.", g["protocol"].as_str().unwrap_or(""), x["name"].as_str().unwrap_or(""), money(f(&x["borrowedUsd"]))),
+                    "borrowedUsd": x["borrowedUsd"], "suppliedUsd": x["suppliedUsd"], "healthFactor": h,
+                }));
+            }
+        }
         for pos in g["positions"].as_array().into_iter().flatten().filter(|x| x["kind"] == "lp") {
             lp_usd += f(&pos["usd"]);
             let d = &pos["detail"];
@@ -657,7 +669,7 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
                 warnings.push(json!({
                     "type": "lp_out_of_range", "chain": "Solana", "dex": d["dex"], "pair": d["pair"], "tokenId": d["tokenId"], "usd": d["valueUsd"],
                     "message": format!("{} {} position ({}) is out of range and earns no fees.", d["dex"].as_str().unwrap_or(""), d["pair"].as_str().unwrap_or(""), money(f(&d["valueUsd"]))),
-                    "howToAct": "Withdraw it on the DEX and open a new range around the price with build_add_liquidity.",
+                    "act": [{ "tool": "build_manage_position", "arguments": { "chain": "solana", "wallet": wallet, "tokenId": d["tokenId"], "action": "close" } }], "howToAct": "Close it with build_manage_position and open a new range around the price with build_add_liquidity.",
                 }));
             }
         }
@@ -668,15 +680,15 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
         "wallet": wallet, "chain": "Solana", "headline": "", "netWorthUsd": r2(net),
         "change24hUsd": 0.0, "change24hPct": 0.0, "blendedApyPct": 0.0, "movedMostToday": Value::Null,
         // As on EVM: pool positions are counted on their own line only, and `defiUsd` is both together.
-        "breakdown": { "protocolsUsd": r2((protocols - lp_usd).max(0.0)), "debtUsd": 0, "liquidityPoolsUsd": r2(lp_usd), "defiUsd": r2(protocols), "walletUsd": r2(wallet_usd), "walletSharePct": share(wallet_usd), "defiSharePct": share(protocols), "borrowedSharePct": 0.0 },
+        "breakdown": { "protocolsUsd": r2((protocols - lp_usd).max(0.0)), "debtUsd": r2(debt), "liquidityPoolsUsd": r2(lp_usd), "defiUsd": r2(protocols), "walletUsd": r2(wallet_usd), "walletSharePct": share(wallet_usd), "defiSharePct": share(protocols), "borrowedSharePct": share(debt) },
         "warnings": warnings, "opportunities": opportunities,
         "holdings": {
             "liquidityPools": p["protocols"].as_array().into_iter().flatten().flat_map(|g| g["positions"].as_array().cloned().unwrap_or_default()).filter(|x| x["kind"] == "lp").map(|x| x["detail"].clone()).collect::<Vec<_>>(),
             "protocols": p["protocols"].as_array().into_iter().flatten().filter(|g| !g["positions"].as_array().is_some_and(|ps| !ps.is_empty() && ps.iter().all(|x| x["kind"] == "lp"))).cloned().collect::<Vec<_>>(),
             "walletTokens": p["walletTokens"],
         },
-        "sources": { "solana": "ok" },
-        "howToAct": "On Solana BTB builds swaps (build_swap), Orca and Raydium deposits (build_add_liquidity), Pump launches and fee claims. Not financial advice.",
+        "sources": { "solana": if p["notRead"].as_array().is_some_and(|a| !a.is_empty()) { "partial" } else { "ok" } }, "notRead": p["notRead"],
+        "howToAct": "On Solana BTB builds swaps (build_swap), Orca, Raydium and Meteora deposits (build_add_liquidity), Kamino loans (build_lend, build_withdraw, build_borrow, build_repay), Pump launches and fee claims. Not financial advice.",
     });
     split(&mut out);
     out["headline"] = json!(headline(&out));
@@ -730,6 +742,8 @@ mod tests {
         assert_eq!(p, ["Base protocols (Aave V3, vaults)"]);
         assert_eq!(t, ["polygon wallet tokens (chain timed out)"]);
         assert_eq!(l, ["Ethereum Uniswap V4"]);
+        let sol = gaps(&json!({ "notRead": ["Kamino loans", "Orca and Raydium"] }), &json!({}), &json!({ "notRead": ["Orca and Raydium"] }));
+        assert_eq!((sol[0].as_slice(), sol[2].as_slice()), (["Kamino loans".to_string()].as_slice(), ["Orca and Raydium".to_string()].as_slice()));
         assert!(gaps(&json!({}), &json!({ "chainsRead": [{ "chain": "base" }] }), &json!({ "notRead": [] })).iter().all(|g| g.is_empty()));
     }
 

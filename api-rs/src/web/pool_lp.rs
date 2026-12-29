@@ -29,6 +29,26 @@ fn offered(stable: bool) -> [&'static str; 4] {
     if stable { ["tick", "0.1", "0.5", "full"] } else { ["1", "5", "10", "full"] }
 }
 
+/// The ranges for a pool that says how wide one deposit can be (Meteora's price bins): the widest four that fit, with the
+/// tightest first for pairs that barely move. Any other pool: the usual ones.
+fn offers_for(stable: bool, widest: Option<f64>) -> [&'static str; 4] {
+    let Some(w) = widest else { return offered(stable) };
+    let w = if stable { w.min(1.0) } else { w };
+    let fit: Vec<&'static str> = ["tick", "0.1", "0.25", "0.5", "1", "2", "5", "10", "20", "50"].into_iter().filter(|r| r.parse::<f64>().map_or(true, |r| r <= w)).collect();
+    let last = fit.len().saturating_sub(if stable { 3 } else { 4 });
+    let mut l: Vec<&'static str> = fit[last..].to_vec();
+    if stable && l.first() != Some(&"tick") {
+        l.insert(0, "tick");
+    }
+    std::array::from_fn(|i| l.get(i).copied().unwrap_or("tick"))
+}
+
+/// The range a page opens with: the tightest for stable pairs, else 5% or the widest offered below it.
+fn opens_with(stable: bool, widest: Option<f64>) -> &'static str {
+    if stable { return "tick"; }
+    if widest.is_none_or(|w| w >= 5.0) { "5" } else { offers_for(false, widest)[3] }
+}
+
 /// Half the width of a range in percent (0 is full range); one tick is half a step each way.
 fn half_pct(range: &str, spacing: f64) -> f64 {
     match range {
@@ -72,14 +92,14 @@ fn one_side(qm: &HashMap<String, String>) -> Option<&str> {
 const PREVIEW: &str = "0x000000000000000000000000000000000000dEaD";
 /// A Solana address that holds nothing, for building previews before a wallet is connected.
 const PREVIEW_SOL: &str = "11111111111111111111111111111111";
+const PREVIEW_SUI: &str = "0x000000000000000000000000000000000000000000000000000000000000dead";
 
 /// The live price of a pool (cached 15s so range tweaks & typing don't re-run on-chain RPCs).
 /// Pools listed by a DefiLlama id have none under that id, so they are found through the
 /// builder (which reads the DEX's factory), and priced by their pool address.
 /// The plan the page opens with, inside the page itself, so price, range and APRs are there at once; the wallet's part
 /// follows. Empty when the price is not known quickly.
-async fn first_plan(app: &App, key: &str, stable: bool) -> String {
-    let range = if stable { "tick" } else { "5" };
+async fn first_plan(app: &App, key: &str, stable: bool, range: &str) -> String {
     let qm = [("pool", key), ("quick", "1"), ("range", range), ("stable", if stable { "1" } else { "" })].map(|(k, v)| (k.to_string(), v.to_string())).into();
     // On its own task: a price that takes longer is still kept for the page's own request a moment later.
     let read = tokio::spawn(lp_plan(State(app.clone()), HeaderMap::new(), Query(qm)));
@@ -166,7 +186,8 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let mut custom = if q(&qm, "mode") == "custom" { fnum(&qm, "min").zip(fnum(&qm, "max")).filter(|(lo, hi)| hi > lo) } else { None };
     let mut range = half_pct(q(&qm, "range"), 1.0);
     let sol = crate::soldex_key(&args(&[("pool", json!(pool))])).is_some();
-    let wallet = if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
+    let sui = pool.starts_with("sui:");
+    let wallet = if sui { cookie_sui(&h) } else if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
     let price = match live_price(&app, &pool).await {
         Ok(p) => p,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
@@ -181,8 +202,10 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let token = syms[side].clone();
     // `quick`: only what is known without the wallet, for the page to open with.
     let quick = q(&qm, "quick") == "1";
-    let usd = if sol && quick {
+    let usd = if (sol || sui) && quick {
         [0.0, 0.0]
+    } else if sui {
+        crate::sui::usd_of(&app.http, [s(&price["token0"], "address"), s(&price["token1"], "address")]).await
     } else if sol {
         let mints = [s(&price["token0"], "address").to_string(), s(&price["token1"], "address").to_string()];
         let px = crate::solana::prices(&app.http, &mints).await;
@@ -197,7 +220,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     let p = price["price1Per0"].as_f64().unwrap_or(0.0);
     // A build needs an amount; without one it still runs on 1 unit (for balances), and its amounts are not shown.
     let probe = amount <= 0.0;
-    let bw = wallet.clone().unwrap_or_else(|| if sol { PREVIEW_SOL } else { PREVIEW }.to_string());
+    let bw = wallet.clone().unwrap_or_else(|| if sui { PREVIEW_SUI } else if sol { PREVIEW_SOL } else { PREVIEW }.to_string());
     let mut a = args(&[("pool", json!(pool)), ("wallet", json!(bw)), ("token", json!(token)), ("amount", json!(if probe { "1".to_string() } else { q(&qm, "amount").to_string() }))]);
     put_range(&mut a, &qm, custom);
     if !sol {
@@ -208,7 +231,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     if q(&qm, "range") == "tick" {
         range = half_pct("tick", spacing);
     }
-    let offers = offered(stable);
+    let offers = offers_for(stable, price["widestRangePct"].as_f64());
     let widths = offers.map(|r| half_pct(r, spacing));
     // What to simulate: the deposit's value when known, else the typed USD amount.
     let dep_usd = built.as_ref().ok().filter(|_| !probe).map(|b| (0..2).map(|i| num(&b["deposit"][&syms[i]]["amount"]) * usd[i]).sum::<f64>()).filter(|x| *x > 0.0);
@@ -225,6 +248,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     })).collect();
     let idx = widths.len() + custom.is_some() as usize;
     let (low, high, in_range) = match built.as_ref().ok().map(|b| &b["range"]) {
+        Some(r) if r["binLower"].is_i64() => (r["priceLow"].as_f64(), r["priceHigh"].as_f64(), r["inRangeNow"].as_bool()),
         Some(r) if r["tickLower"].is_i64() => {
             let (tl, tu, tc) = (r["tickLower"].as_f64().unwrap_or(0.0), r["tickUpper"].as_f64().unwrap_or(0.0), r["currentTick"].as_f64().unwrap_or(0.0));
             let at = |k: &str, t: f64| r[k].as_f64().unwrap_or(p * 1.0001f64.powf(t - tc));
@@ -259,6 +283,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
             let to_open = b["solToOpen"]["sol"].as_f64().filter(|_| chain.eq_ignore_ascii_case("solana"));
             let is_sol = |k: &str| s(&b["deposit"][k], "address") == crate::solana::SOL_MINT;
             let mx = |k: &str| match coin(k) {
+                None if sui && s(&b["deposit"][k], "address") == crate::sui::SUI => crate::builders::keep_back(num(&b["deposit"][k]["walletBalance"]), crate::sui::SUI_KEEP as f64 / 1e9),
                 None if is_sol(k) && to_open.is_some() => crate::builders::keep_back(num(&b["deposit"][k]["walletBalance"]), to_open.unwrap_or(0.0)),
                 Some((_, x)) => crate::builders::spend_max(&chain.to_lowercase(), "native", &x),
                 None => crate::builders::spend_max(&chain.to_lowercase(), s(&b["deposit"][k], "address"), s(&b["deposit"][k], "walletBalance")),
@@ -273,6 +298,9 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
                     let other = syms[1 - side].clone();
                     if missing.iter().any(|m| m.eq_ignore_ascii_case(&token)) {
                         out["short"] = json!({ "symbol": token, "have": trunc(num(&have(&token)), 8), "as": coin(&token).map(|c| c.0), "need": b["deposit"][&token]["amount"], "toOpen": to_open.filter(|_| is_sol(&token) && num(&have(&token)) >= num(&b["deposit"][&token]["amount"])).map(|x| (x * 1e4).ceil() / 1e4), "keptByPool": (num(&b["solToOpen"]["newPriceRangeSol"]) * 1e4).ceil() / 1e4, "max": mx(&token) });
+                    } else if sui {
+                        // No swap on Sui here: both coins have to be in the wallet.
+                        out["short"] = json!({ "symbol": other, "have": trunc(num(&have(&other)), 8), "need": b["deposit"][&other]["amount"], "max": mx(&other) });
                     } else if missing.iter().any(|m| m.eq_ignore_ascii_case(&other)) {
                         // Convert the required amount of the other token into units of the budget token.
                         let m_amt = num(&b["deposit"][&other]["amount"]);
@@ -306,7 +334,7 @@ pub async fn lp_plan(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
 /// `/pools/lp/build`: the deposit's steps for the connected wallet, for the page to send to the wallet itself.
 pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let sol = crate::soldex_key(&args(&[("pool", json!(q(&qm, "pool")))])).is_some();
-    let wallet = if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
+    let wallet = if q(&qm, "pool").starts_with("sui:") { cookie_sui(&h) } else if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
     let Some(wallet) = wallet else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     if !swap_page::valid_amount(q(&qm, "amount")) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
@@ -339,6 +367,9 @@ pub async fn lp_build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
 
 /// `/pools/lp/zap`: zap from any single token on the pool's chain (including 3rd tokens) directly into the LP position.
 pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    if q(&qm, "pool").starts_with("sui:") {
+        return reply(StatusCode::BAD_REQUEST, json!({ "error": "On Sui both coins of the pool have to be in the wallet: BTB does not swap there yet." }));
+    }
     if let Some(pool_id) = crate::soldex_key(&args(&[("pool", json!(q(&qm, "pool")))])) {
         // Solana: Jupiter swaps into the pool's tokens, then the deposit, as one multi-step sign link.
         let Some(wallet) = cookie_sol(&h) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a Solana wallet first." })) };
@@ -392,7 +423,7 @@ pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Re
 }
 
 /// The range a link asks the page to open with: `low` and `high` in percent from today's price, or `range` each way.
-fn start_range(qm: &HashMap<String, String>, stable: bool) -> String {
+fn start_range(qm: &HashMap<String, String>, stable: bool, usual: &str) -> String {
     let kept = if stable { r#" data-stable="1""# } else { "" };
     let range = match rel_range(q(qm, "low"), q(qm, "high")) {
         Some((lo, _)) if lo <= -99.0 => "full".to_string(),
@@ -400,7 +431,7 @@ fn start_range(qm: &HashMap<String, String>, stable: bool) -> String {
         None => match q(qm, "range") {
             "0" | "full" => "full".into(),
             "tick" => "tick".into(),
-            r => r.parse::<f64>().ok().filter(|r| (0.1..=500.0).contains(r)).map(|r| r.to_string()).unwrap_or_else(|| if stable { "tick" } else { "5" }.into()),
+            r => r.parse::<f64>().ok().filter(|r| (0.1..=500.0).contains(r)).map(|r| r.to_string()).unwrap_or_else(|| usual.into()),
         },
     };
     format!(r#"{kept} data-range="{range}""#)
@@ -467,13 +498,19 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     };
     let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label class="sr" for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span><span class="seg2" id="al-pay{i}" role="group" aria-label="Pay with" hidden></span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
     let stable = p.stable();
-    let first = first_plan(&app, &key, stable).await;
+    // A Meteora position is a row of price bins: how wide one can be depends on the pool's step. Not known in time: the tightest pool's.
+    let widest = if p.project == "meteora-dlmm" {
+        let read = crate::meteora::read_pool(&app.http, &p.id);
+        Some(tokio::time::timeout(std::time::Duration::from_millis(1500), read).await.ok().and_then(|r| r.ok()).map_or(0.7, |x| x.widest_pct()))
+    } else { None };
+    let usual = opens_with(stable, widest);
+    let first = first_plan(&app, &key, stable, usual).await;
     let chip = |v: &str| {
-        let label = match v { "full" => "Full".to_string(), "tick" => "1 tick".into(), x => format!("&plusmn;{x}%") };
+        let label = match v { "full" => "Full".to_string(), "tick" => if widest.is_some() { "1 bin" } else { "1 tick" }.into(), x => format!("&plusmn;{x}%") };
         format!(r#"<button type="button" class="alr" data-r="{v}"><b>{label}</b><i></i></button>"#)
     };
     let only = |one: &str, sym: &str, note: &str| format!(r#"<button type="button" class="als {one}" data-one="{one}" aria-pressed="false" title="All in one token, {note}"><b>Only <span>{}</span></b></button>"#, esc(sym));
-    let [c1, c2, c3, c4] = offered(stable).map(chip);
+    let [c1, c2, c3, c4] = offers_for(stable, widest).map(chip);
     let chips = format!(r#"<div class="alchips" role="group" aria-label="Range">{c1}{c2}{c3}{c4}</div><div class="alchips one" role="group" aria-label="One token only">{}{}</div>"#, only("below", &s1, "below the price"), only("above", &s0, "above the price"));
     let bound = |k: &str, label: &str| format!(r#"<div class="bnd"><div class="bh"><span>{label}</span><em id="al-{k}d"></em></div><div class="bi"><input id="al-{k}" inputmode="decimal" autocomplete="off" aria-label="{label}"><span class="stpr"><button type="button" class="stp" data-n="{k}" data-d="-1" aria-label="{label} down"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button><button type="button" class="stp" data-n="{k}" data-d="1" aria-label="{label} up"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button></span></div></div>"#);
     let body = format!(r#"{}<style>{STYLE}</style>{first}
@@ -490,7 +527,7 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
 <div class="col"><section class="acard">{}{}<div id="al-zap" class="zapnote"></div>
 <button type="button" id="al-bring" class="bgbtn">Pay with any token</button><button type="button" id="al-go" class="btn go" style="height:var(--ctl-l);width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
 <div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b><span class="sr">Add to {} / {}. </span>Pay with any token</b><button type="button" id="bg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl" for="bg-amt"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount to pay"><button type="button" id="bg-tok" class="tkb" aria-label="Choose another token"></button></div></div><div class="bgto" id="bg-to"></div><button type="button" id="bg-go" class="btn go" style="height:var(--ctl-l)" disabled>Enter an amount</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
-        swap_page::STYLE, tlogo(&a0, &s0), tlogo(&a1, &s1), esc(&s0), esc(&s1), esc(&dex_lbl), esc(&cname), esc(&fee), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), start_range(&qm, stable), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
+        swap_page::STYLE, tlogo(&a0, &s0), tlogo(&a1, &s1), esc(&s0), esc(&s1), esc(&dex_lbl), esc(&cname), esc(&fee), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), start_range(&qm, stable, usual), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
     ok(pg.render(&body), "public, max-age=30")
 }
 
@@ -561,8 +598,8 @@ const STYLE: &str = r#".addgrid{display:grid;grid-template-columns:minmax(0,1fr)
 pub const JS: &str = r##"(function(){var r=document.getElementById('lp');if(!r||r.dataset.init)return;r.dataset.init='1';
 var $=function(i){return document.getElementById(i)},enc=encodeURIComponent,POOL=r.dataset.pool;
 var wasN=false,st={side:0,amt:['',''],mode:'range',range:'5',min:'',max:'',usd:'1000'},plan=null,ctl=null,timer=null,busy=false,seq=0,rel=r.dataset.low?'&lowPct='+enc(r.dataset.low)+'&highPct='+enc(r.dataset.high):'',one='',payAs='',stale=false,refit=true,W=0,STB=r.dataset.stable?'&stable=1':'';if(r.dataset.range)st.range=r.dataset.range;
-var SOL=String(r.dataset.chain).toLowerCase()==='solana';
-var cw=function(){var g=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};if(!SOL)return g('btb_wallet');var s=g('btb_sol')||g('btb_wallet');return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)?s:''};
+var CHN=String(r.dataset.chain).toLowerCase(),SOL=CHN==='solana',SUI=CHN==='sui';
+var cw=function(){var g=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};if(SUI){var u=g('btb_sui');return /^0x[0-9a-fA-F]{64}$/.test(u)?u:''}if(!SOL)return g('btb_wallet');var s=g('btb_sol')||g('btb_wallet');return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)?s:''};
 var px=function(x){x=+x;if(!isFinite(x))return '-';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(5)))};
 var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(6)))};
 var usd=function(x){x=+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<0?'-':'')+'$'+(a>=100?Math.round(a).toLocaleString('en-US'):a.toFixed(2))};
@@ -583,7 +620,7 @@ function paint(){var P=plan;if(!P)return;sides(P);var s0=P.syms[0],s1=P.syms[1],
  $('al-state').hidden=!!one||rg.full||rg.inRange!==false;
  if(document.activeElement!==$('al-min')&&document.activeElement!==$('al-max')){if(st.mode==='range'||one){$('al-min').value=rg.low==null?'0':px(rg.low).replace(/,/g,'');$('al-max').value=rg.high==null?'':px(rg.high).replace(/,/g,'');if(rg.high==null)$('al-max').value='∞'}}
  $('al-mind').textContent=V.minDistancePct==null?'':dp(V.minDistancePct);$('al-maxd').textContent=V.maxDistancePct==null?'':dp(V.maxDistancePct);
- var chips=r.querySelectorAll('.alr');for(var i=0;i<chips.length;i++){var pp=P.presets[i];chips[i].querySelector('i').textContent=pp&&pp.feeAprPct!=null?pc(pp.feeAprPct):'';chips[i].classList.toggle('on',!one&&st.mode==='range'&&chips[i].dataset.r===st.range)}
+ var chips=r.querySelectorAll('.alr');for(var i=0;i<chips.length;i++){var pp=P.presets.filter(function(z){return z.range===chips[i].dataset.r})[0];chips[i].querySelector('i').textContent=pp&&pp.feeAprPct!=null?pc(pp.feeAprPct):'';chips[i].classList.toggle('on',!one&&st.mode==='range'&&chips[i].dataset.r===st.range)}
  for(var k=0;k<2;k++){var other=k!==st.side||!st.amt[st.side];var d=P.deposit;
   if(k!==st.side){$('al-amt'+k).value=d&&d[P.syms[k]]&&parseFloat(st.amt[st.side])>0?amt(d[P.syms[k]].amount).replace(/,/g,''):''}
   $('al-usd'+k).textContent=V.amountsUsd[k]>0?usd(V.amountsUsd[k]):'';
@@ -666,7 +703,7 @@ async function add(){if(busy)return;busy=true;var done=false,pay=payAs?'&pay='+p
 var prep=null;function ready(){if(busy||stale||!plan||!cw()||$('al-go').disabled||!(parseFloat(st.amt[st.side])>0))return;var s=plan.syms[st.side],a=st.amt[st.side],z=plan.zap,tail='&amount='+enc(a);
  if(z&&SOL)return window.btbReady('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(s)+tail+rangeQ());
  if(z)return window.btbCan(plan.chainId).then(function(c){if(c&&!busy&&!stale)window.btbReady('/pools/lp/zap?pool='+enc(POOL)+'&token='+enc(z.from)+tail+rangeQ())});
- if(!SOL)window.btbCan(plan.chainId);window.btbReady('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(s)+tail+(payAs?'&pay='+payAs:'')+rangeQ())}
+ if(!SOL&&!SUI)window.btbCan(plan.chainId);window.btbReady('/pools/lp/build?pool='+enc(POOL)+'&token='+enc(s)+tail+(payAs?'&pay='+payAs:'')+rangeQ())}
 ['pointerenter','pointerdown','focus'].forEach(function(n){$('al-go').addEventListener(n,ready)});
 $('al-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}add()});
 try{var f0=$('lp0');if(f0){plan=JSON.parse(f0.textContent);var L0=parseFloat(r.dataset.low),H0=parseFloat(r.dataset.high),m0=st.mode;if(L0<H0){st.mode='custom';st.min=String(plan.price1Per0*(1+L0/100));st.max=String(plan.price1Per0*(1+H0/100))}guess();st.mode=m0}}catch(e){plan=null}
@@ -692,7 +729,7 @@ var soon=0;function planUrl(){var t=/^0x0+$/.test(sel.address)?sel.symbol:sel.ad
 /* One close button at a time: the panel's own goes while this sheet is open. */
 function outer(v){try{var x=window.parent!==window&&window.parent.document.getElementById('drx');if(x)x.style.visibility=v}catch(_){}}
 function close(){$('bg').hidden=true;outer('')}
-var SOLP=CH==='solana';if(SOLP){var bb=$('al-bring');if(bb)bb.textContent='Pay with any Solana token'}
+var SOLP=CH==='solana';if(SOLP){var bb=$('al-bring');if(bb)bb.textContent='Pay with any Solana token'}if(CH==='sui'&&$('al-bring'))$('al-bring').style.display='none';
 var tries=0;$('al-bring').addEventListener('click',async function(){if(!document.cookie.match(SOLP?/btb_sol=|btb_wallet=[1-9A-HJ-NP-Za-km-z]{32}/:/btb_wallet=0x/)){var w=$('walletbtn');if(w)w.click();return}
  $('bg').hidden=false;outer('hidden');$('bg-form').hidden=true;say('');$('bg-list').innerHTML='<div class="ph2">Your tokens</div><div class="skel" style="height:48px;margin:6px"></div><div class="skel" style="height:48px;margin:6px"></div>';
  try{var x=await fetch('/swap/tokens?minUsd=0.05'+(SOLP?'&vm=solana':'&vm=evm'),{credentials:'same-origin',cache:'no-store'});var j=await x.json();var list=j.tokens||[];
@@ -736,8 +773,8 @@ mod tests {
 
     #[test]
     fn a_link_can_set_the_range() {
-        let m = |l: &[(&str, &str)]| start_range(&l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), false);
-        assert_eq!(start_range(&HashMap::new(), true), r#" data-stable="1" data-range="tick""#);
+        let m = |l: &[(&str, &str)]| start_range(&l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), false, "5");
+        assert_eq!(start_range(&HashMap::new(), true, "tick"), r#" data-stable="1" data-range="tick""#);
         assert_eq!(m(&[("low", "-16.25"), ("high", "24.94")]), r#" data-low="-16.25" data-high="24.94""#);
         assert_eq!([m(&[("low", "-100"), ("high", "900000")]), m(&[("range", "0")])], [r#" data-range="full""#; 2]);
         assert_eq!(m(&[("range", "20.6")]), r#" data-range="20.6""#);
@@ -757,6 +794,9 @@ mod tests {
     #[test]
     fn offers_and_range_args() {
         assert_eq!([offered(false)[1], offered(true)[0]], ["5", "tick"]);
+        assert_eq!(offers_for(false, None), offered(false));
+        assert_eq!([offers_for(false, Some(14.7)), offers_for(false, Some(0.7)), offers_for(true, Some(3.1))], [["1", "2", "5", "10"], ["tick", "0.1", "0.25", "0.5"], ["tick", "0.25", "0.5", "1"]]);
+        assert_eq!([opens_with(false, Some(7.6)), opens_with(false, Some(3.1)), opens_with(false, None), opens_with(true, Some(0.7))], ["5", "2", "5", "tick"]);
         assert!((half_pct("tick", 1.0) - 0.005).abs() < 1e-4 && half_pct("full", 1.0) == 0.0 && half_pct("x", 1.0) == 5.0);
         let m = |l: &[(&str, &str)], c| { let mut a = Map::new(); put_range(&mut a, &l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), c); Value::Object(a) };
         assert_eq!(m(&[("range", "tick"), ("one", "above")], None), json!({ "rangeTicks": 1, "oneSide": "above" }));

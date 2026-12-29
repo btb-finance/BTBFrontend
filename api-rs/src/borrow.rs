@@ -86,6 +86,9 @@ fn chain_of(c: &str, pooled: &[Value]) -> Option<i64> {
     if c.eq_ignore_ascii_case("solana") {
         return Some(-1);
     }
+    if crate::sui::is_sui(c) {
+        return Some(crate::sui::CHAIN_ID);
+    }
     crate::lite::token_chain_id(c)
         .or_else(|| pooled.iter().find(|m| text(&m["chain"]).eq_ignore_ascii_case(c)).and_then(|m| m["chainId"].as_i64()))
         .or_else(|| crate::lite::rpc_chain_id(c))
@@ -101,6 +104,7 @@ fn logo_token(chain: i64, addr: &str) -> Value {
     match (chain, addr) {
         (_, "") => Value::Null,
         (-1, a) => json!(format!("/logo/token/solana/{a}")),
+        (crate::sui::CHAIN_ID, a) => json!(crate::sui::logo(a)),
         (c, a) if a.len() == 42 => json!(crate::logos::token_logo_path(c, a)),
         _ => Value::Null,
     }
@@ -125,6 +129,8 @@ fn home(project: &str, chain: i64, market: &str) -> (String, &'static str) {
         "hyperlend-pooled" => ("https://app.hyperlend.finance/", "hyperlend"),
         "hypurrfi-pooled" => ("https://app.hypurrfi.com/", "hypurrfi"),
         "felix-cdp" => ("https://www.usefelix.xyz/", "felix"),
+        "suilend" => (crate::sui::lend::Project::Suilend.app(), "suilend"),
+        "navi-lending" => (crate::sui::lend::Project::Navi.app(), "navi-lending"),
         "morpho-blue" => match chain {
             1 => return (format!("https://app.morpho.org/ethereum/market/{market}"), "morpho"),
             8453 => return (format!("https://app.morpho.org/base/market/{market}"), "morpho"),
@@ -193,25 +199,31 @@ fn select(pooled: &[Value], morpho: &[Value], q: &Ask) -> (Vec<Place>, usize) {
                 } else {
                     None
                 };
+                // Kamino counts some borrowed tokens for more than their value, so less can be borrowed against the same.
+                let weight = b["borrowFactor"].as_f64().filter(|f| *f > 1.0).unwrap_or(1.0);
                 let mut row = json!({
                     "protocol": label, "chain": m["chain"], "market": m["market"],
                     "collateral": c["symbol"], "borrow": b["symbol"],
-                    "maxLtvPct": num((c["ltv"].as_f64().unwrap_or(0.0) * 1000.0).round() / 10.0),
-                    "liquidationLtvPct": c["liqLtv"].as_f64().map(|x| num((x * 1000.0).round() / 10.0)),
+                    "maxLtvPct": num((c["ltv"].as_f64().unwrap_or(0.0) / weight * 1000.0).round() / 10.0),
+                    "liquidationLtvPct": c["liqLtv"].as_f64().map(|x| num((x / weight * 1000.0).round() / 10.0)),
                     "borrowApyPct": num(r2(base)),
                     "borrowRewardApyPct": (reward > 0.0).then(|| num(r2(reward))),
                     "availableToBorrowUsd": if minted { Value::Null } else { num(avail.round()) },
                     "rateNote": note,
                     "debtCeilingUsd": Value::Null, "collateralSuppliedUsd": c["suppliedUsd"].as_f64().map(|x| num(x.round())),
-                    "howTo": if project == "aave-v3" && m["market"].is_null() { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
+                    "howTo": if crate::sui::lend::builds(project) { "build_borrow with chain sui and this protocol: supply the collateral and borrow in one transaction" } else if project == "aave-v3" && m["market"].is_null() { "build_borrow (Aave V3): supply the collateral and borrow in one link" } else { "get_protocol for its contracts, then build_tx" },
                 });
                 place(&mut row, project, cid, text(&m["chain"]), text(&c["address"]), text(&b["address"]));
                 if c["full"] == true {
                     row["collateralFull"] = json!(true);
                 }
-                let here = project == "aave-v3" && m["market"].is_null() && c["full"] != true && crate::lend::aave_here(cid);
+                let kamino = m["id"] == crate::kamino::MAIN && c["full"] != true;
+                let here = kamino || c["full"] != true && (crate::sui::lend::builds(project) || project == "aave-v3" && m["market"].is_null() && crate::lend::aave_here(cid));
                 row["canBuild"] = json!(here);
                 // Aave takes the chain's own coin too, so nobody has to wrap it first.
+                if kamino {
+                    row["howTo"] = json!("build_borrow with chain solana: collateral and borrow in one transaction");
+                }
                 if here && let Some(coin) = crate::builders::lends_coin(cid, text(&c["address"])) {
                     row["payWith"] = json!([coin, c["symbol"]]);
                 }
@@ -353,7 +365,13 @@ impl Loan {
     /// The step of `build_bundle` that opens this loan, where BTB can build it.
     /// `asked`: the collateral as it was asked for; the chain's own coin is lent as it is.
     fn build(&self, row: &Value, asked: &str) -> Value {
+        if row["protocol"] == "Kamino" && row["canBuild"] == true && let (Some(give), Some(take)) = (self.coll_coins(), self.debt_coins()) {
+            return json!({ "tool": "build_borrow", "args": { "chain": "solana", "token": row["borrowAddress"], "amount": take, "supplyToken": row["collateralAddress"], "supplyAmount": give } });
+        }
         let (true, Some(cid), Some(give), Some(take)) = (row["canBuild"] == true, row["chainId"].as_i64(), self.coll_coins(), self.debt_coins()) else { return Value::Null };
+        if cid == crate::sui::CHAIN_ID {
+            return crate::sui::lend::borrow_step(row, &give, &take);
+        }
         let actions = if text(&row["protocol"]) == "Morpho" {
             let one = |act: &str, amount: &str| json!({ "do": "morpho_loan", "args": { "action": act, "marketId": row["market"], "amount": amount } });
             json!([one("supply", &give), one("borrow", &take)])
@@ -388,6 +406,11 @@ async fn prices(http: &reqwest::Client, rows: &[Place], q: &Ask) -> (Option<f64>
     let evm: Vec<(i64, String)> = all.iter().filter(|x| x.0 != -1).cloned().collect();
     let sol: Vec<String> = all.iter().filter(|x| x.0 == -1).map(|x| x.1.clone()).collect();
     let (e, s) = futures::join!(async { if evm.is_empty() { HashMap::new() } else { crate::portfolio::prices(http, &evm).await } }, async { if sol.is_empty() { HashMap::new() } else { crate::solana::prices(http, &sol).await } });
+    let on_sui: Vec<String> = all.iter().filter(|x| x.0 == crate::sui::CHAIN_ID).map(|x| x.1.clone()).collect();
+    let mut e = e;
+    if !on_sui.is_empty() {
+        e.extend(crate::sui::prices(http, &on_sui).await.into_iter().map(|(k, p)| ((crate::sui::CHAIN_ID, k.to_lowercase()), p)));
+    }
     let px = |l: &[(i64, String)]| median(l.iter().filter_map(|(c, a)| if *c == -1 { s.get(a).copied() } else { e.get(&(*c, a.to_lowercase())).copied() }).collect());
     // Any dollar coin: a loan of so many dollars.
     let dollar = matches!(q.want.to_lowercase().as_str(), "usd" | "stable" | "stablecoin");
@@ -480,7 +503,7 @@ fn coin_list(pooled: &[Value], morpho: &[Value], min_usd: f64) -> Value {
     let listed = |id: i64| pooled.iter().find(|m| m["chainId"] == id).map_or("", |m| text(&m["chain"]));
     let chains: Vec<Value> = chains.into_iter().map(|(id, n)| {
         let name = chain_name(id, listed(id));
-        json!({ "chain": if id == -1 { "solana".to_string() } else { id.to_string() }, "name": name, "markets": n, "logo": chain_logo(id, &name) })
+        json!({ "chain": if id == -1 { "solana".to_string() } else if id == crate::sui::CHAIN_ID { "sui".to_string() } else { id.to_string() }, "name": name, "markets": n, "logo": chain_logo(id, &name) })
     }).filter(|c| !text(&c["name"]).starts_with("chain ")).collect();
     let list = |m: HashMap<String, Coin>, all: Value| {
         let mut l: Vec<Coin> = m.into_values().collect();

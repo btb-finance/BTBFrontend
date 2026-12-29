@@ -10,7 +10,7 @@ const PROJECTS: &[(&str, &str)] = &[
     ("aave-v3", "Aave V3"), ("aave-v4", "Aave V4"), ("compound-v3", "Compound V3"), ("compound-v2", "Compound V2"), ("morpho-blue", "Morpho"),
     ("sparklend", "SparkLend"), ("spark-savings", "Spark Savings"), ("euler-v2", "Euler"), ("fluid-lending", "Fluid"), ("moonwell-lending", "Moonwell"),
     ("venus-core-pool", "Venus"), ("silo-v2", "Silo"), ("kamino-lend", "Kamino"), ("jupiter-lend", "Jupiter Lend"), ("hyperlend-pooled", "HyperLend"),
-    ("hypurrfi-pooled", "HypurrFi"), ("felix-cdp", "Felix"),
+    ("hypurrfi-pooled", "HypurrFi"), ("felix-cdp", "Felix"), ("suilend", "Suilend"), ("navi-lending", "NAVI"),
 ];
 /// project → (name, token, aliases), in the TypeScript file's order.
 const STAKING: &[(&str, &str, &str, &[&str])] = &[
@@ -151,7 +151,7 @@ pub async fn lending(a: &Map<String, Value>, feed: &Feed, http: &reqwest::Client
         "count": markets.len(), "markets": markets,
         "notes": [
             "Supply APY: what lending the token earns now, variable. Rewards (if any) are paid in another token and can stop.",
-            "To lend for a person: get_protocol(registry) for the official contract on that chain, then build_tx with steps [approve on the token, the supply call] and give them the signLink.",
+            "To lend for a person: get_protocol(registry) for the official contract on that chain, then build_tx with steps [approve on the token, the supply call] and give them the signLink. On Sui: build_lend with chain sui and protocol suilend or navi.",
             "Source: BTB, read from each protocol's contracts or its own API every 30 minutes. Markets under the TVL floor are left out (minTvlUsd, default 1000000). Not financial advice.",
         ],
     }))
@@ -186,7 +186,7 @@ pub async fn staking_rates(a: &Map<String, Value>, feed: &Feed, http: &reqwest::
             "protocol": s.1, "token": s.2,
             "alsoTradesAs": s.3.iter().filter(|x| **x != s.2.to_lowercase()).collect::<Vec<_>>(),
             "stakingApyPct": r2(&p["apy"]), "avg30dApyPct": r2(&p["apyMean30d"]), "tvlUsd": num(js_round(p["tvlUsd"].as_f64().unwrap_or(0.0))),
-            "supply": p["supply"].as_f64().map(|x| num(js_round(x))), "worthInStakedCoin": p["worth"], "asOf": p["asOf"],
+            "supply": p["supply"].as_f64().map(|x| num(js_round(x))), "worthInStakedCoin": p["worth"], "mint": p["mint"], "asOf": p["asOf"],
             "chain": p["chain"],
             "howTo": if p["chainId"] == json!(999) { format!("build_swap with chain hyperevm from HYPE to {} (1% BTB fee; the protocol's own staking page has none)", s.2) } else if p["chain"].as_str() == Some("Solana") { format!("build_swap with chain solana from SOL to {} (1% BTB fee; the stake pool's own deposit has none)", s.2) } else { format!("build_swap from ETH to {} (1% BTB fee: about {} months of staking yield; the protocol's own staking page has no fee)", s.2, if p["apy"].as_f64().unwrap_or(0.0) > 0.0 { format!("{:.0}", 12.0 / p["apy"].as_f64().unwrap_or(1.0)) } else { "several".into() }) },
         }))

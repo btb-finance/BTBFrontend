@@ -596,8 +596,24 @@ fn arg_position(a: &Map<String, Value>) -> Result<(i64, String, u128, Option<Str
     Ok((chain, wallet, id, npm))
 }
 
+/// The wallet and position address of a request about Solana.
+fn on_solana(a: &Map<String, Value>) -> Result<Option<(String, String)>, ToolError> {
+    if !opt_str(a, "chain")?.is_some_and(|c| c.trim().eq_ignore_ascii_case("solana")) {
+        return Ok(None);
+    }
+    let one = |k: &str| Ok::<_, ToolError>(opt_str(a, k)?.unwrap_or_default().trim().to_string());
+    let (wallet, id) = (one("wallet")?, one("tokenId")?);
+    if !crate::solana::is_address(&wallet) || !crate::solana::is_address(&id) {
+        return Err(bad("on Solana, wallet and tokenId must be Solana addresses (tokenId from wallet_positions)"));
+    }
+    Ok(Some((wallet, id)))
+}
+
 /// One position with its numbers and what can be done with it.
 pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if let Some((wallet, id)) = on_solana(a)? {
+        return crate::soldex::details(ctx.http, &wallet, &id).await.map_err(ToolError);
+    }
     let (chain, wallet, id, npm) = arg_position(a)?;
     let (f, jobs) = futures::join!(locate(ctx.http, chain, &wallet, id, npm.as_deref()), async { crate::autolp::jobs_of(&wallet).await.unwrap_or_default() });
     let f = f?;
@@ -624,6 +640,14 @@ pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
 }
 
 pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if let Some((wallet, id)) = on_solana(a)? {
+        let action = opt_str(a, "action")?.ok_or_else(|| bad("action is required"))?;
+        let pct = a.get("percent").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).unwrap_or(100.0);
+        if action == "remove" && !(pct >= 0.01 && pct <= 100.0) {
+            return Err(bad("percent must be above 0 and at most 100"));
+        }
+        return crate::soldex::manage(ctx.http, a, &wallet, &id, &action, pct).await.map_err(ToolError);
+    }
     let (chain, wallet, id, npm) = arg_position(a)?;
     let action = opt_str(a, "action")?.ok_or_else(|| bad("action is required"))?;
     if !ACTIONS.contains(&action.as_str()) {
@@ -756,22 +780,25 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
 
 pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     let base = json!({
-        "chain": { "type": "string", "description": "ethereum, base, bnb, robinhood, arc or unichain." },
-        "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The owner's own wallet, also when a BTB smart wallet or a gauge holds the position." },
-        "tokenId": { "type": "string", "description": "The position's number (tokenId from wallet_positions)." },
-        "positionManager": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The contract the position lives in (positionManager from wallet_positions). Optional: without it every DEX on the chain is asked." }
+        "chain": { "type": "string", "description": "ethereum, base, bnb, robinhood, arc, unichain or solana." },
+        "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The owner's own wallet, also when a BTB smart wallet or a gauge holds the position." },
+        "tokenId": { "type": "string", "description": "The position's number, on Solana its address or its NFT (tokenId from wallet_positions)." },
+        "positionManager": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The contract the position lives in (positionManager from wallet_positions). Optional: without it every DEX on the chain is asked." }
     });
     let mut b = base.clone();
     b["action"] = json!({ "type": "string", "enum": ACTIONS, "description": "collect: fees to the wallet. remove: take percent out (what is left goes back to its gauge or auto management). close: take everything out and close it. stake, unstake, claim: its gauge or farm (Aero, UP, Giga). withdraw: take it out of the BTB smart wallet, which ends auto management." });
     b["percent"] = json!({ "type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "For remove: how much of the liquidity. Default 100." });
     b["receiveAs"] = json!({ "type": "string", "enum": ["native", "wrapped"], "description": "For collect, remove and close: native pays the wrapped side out as the chain's own coin (ETH instead of WETH), unwrapped in the same transaction. Default: the wrapped token. The result's receiveAs says which it became." });
     b["slippageBps"] = json!({ "type": "integer", "minimum": 1, "maximum": 3000, "description": "How far the price may move before the removal is refused, in bps. Default 100 (300 on Robinhood Chain)." });
+    for k in ["fromBin", "toBin"] {
+        b[k] = json!({ "type": "integer", "description": "Solana, Meteora only: the price bins this transaction works on, for a position too long for one. The steps of the sign link set it." });
+    }
     vec![
         json!({ "name": "position_details", "title": "One LP position, live",
             "description": "One concentrated liquidity position read live from the chain, much faster than wallet_positions: pair, amounts, USD value, range, fees to collect, who holds it (the wallet, its BTB smart wallet, a gauge or a farm), rewards earned, whether it can be staked, and the actions that can be built for it now. Read-only, public data.",
             "inputSchema": { "type": "object", "properties": base, "required": ["chain", "wallet", "tokenId"] }, "annotations": read.clone() }),
         json!({ "name": "build_manage_position", "title": "Manage an LP position (unsigned)",
-            "description": "Collect fees from, take liquidity out of, close, stake, unstake or claim the rewards of one LP position, as one list of steps with one sign link. Works wherever the position is: in the wallet, staked in an Aero or UP gauge or Giga's farm, or in the wallet's BTB smart wallet; unstaking and putting the rest back are included. Uniswap V3 and V4, PancakeSwap, SushiSwap, Aero, Aerodrome, UP, Ramses, Giga and Alandale. Every step is dry run; nothing is signed or sent.",
+            "description": "Collect fees from, take liquidity out of, close, stake, unstake or claim the rewards of one LP position, as one list of steps with one sign link. Works wherever the position is: in the wallet, staked in an Aero or UP gauge or Giga's farm, or in the wallet's BTB smart wallet; unstaking and putting the rest back are included. Uniswap V3 and V4, PancakeSwap, SushiSwap, Aero, Aerodrome, UP, Ramses, Giga and Alandale; on Solana, Orca, Raydium, Meteora DLMM and Meteora DAMM v2 positions (collect, remove, close). Every step is dry run; nothing is signed or sent.",
             "inputSchema": { "type": "object", "properties": b, "required": ["chain", "wallet", "tokenId", "action"] }, "annotations": write.clone() }),
     ]
 }

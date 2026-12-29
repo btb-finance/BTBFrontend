@@ -33,7 +33,7 @@ const YEAR: f64 = 31_536_000.0;
 /// Chain names as the lending tools have always answered them.
 fn chain(id: i64) -> String {
     match id {
-        -1 => "Solana", 1 => "Ethereum", 10 => "OP Mainnet", 56 => "BSC", 100 => "Gnosis", 130 => "Unichain", 137 => "Polygon", 143 => "Monad",
+        -2 => "Sui", -1 => "Solana", 1 => "Ethereum", 10 => "OP Mainnet", 56 => "BSC", 100 => "Gnosis", 130 => "Unichain", 137 => "Polygon", 143 => "Monad",
         146 => "Sonic", 196 => "Xlayer", 324 => "ZKsync Era", 988 => "Stable", 999 => "Hyperliquid L1", 1088 => "Metis", 1868 => "Soneium",
         4217 => "Tempo", 4326 => "MegaETH", 4663 => "Robinhood Chain", 5000 => "Mantle", 5042 => "Arc", 8453 => "Base", 9745 => "Plasma",
         42161 => "Arbitrum", 42220 => "Celo", 43114 => "Avalanche", 57073 => "Ink", 59144 => "Linea", 534352 => "Scroll", 747474 => "Katana",
@@ -622,6 +622,25 @@ async fn jupiter(http: &reqwest::Client) -> Read {
 
 // ---- Kamino: its own API ----
 
+/// Suilend and NAVI on Sui, from their contracts (src/sui/). A coin that is closed for deposits and loans, or has no
+/// price, is left out.
+async fn sui_lending(http: &reqwest::Client, p: crate::sui::lend::Project) -> Read {
+    let (mut out, mut assets) = (Out::default(), Vec::new());
+    for m in crate::sui::lend::markets(http, p).await.map_err(anyhow::Error::msg)?.iter().filter(|m| m.open || m.lends) {
+        let Some(usd) = m.price else { continue };
+        let (project, sym, kind) = (p.rates_slug(), m.coin.symbol.as_str(), m.coin.kind.as_str());
+        if m.open {
+            out.rows.extend(row(Row { project, chain: crate::sui::CHAIN_ID, key: kind.into(), symbol: sym, meta: None, tvl: (m.supplied - m.borrowed).max(0.0) * usd, base: m.supply_apy, reward: m.supply_reward, underlying: kind, address: None, probe: None }));
+        }
+        let mut a = asset(Asset { symbol: sym, address: kind, ltv: if m.open { m.ltv } else { 0.0 }, liq: Some(m.liq), borrowable: m.lends, borrow_apy: m.borrow_apy, borrow_reward: m.borrow_reward, available: m.available * usd, supplied: m.supplied * usd });
+        a["full"] = json!(m.room <= 0.0);
+        assets.push(a);
+    }
+    anyhow::ensure!(!out.rows.is_empty(), "{}: no market has a price", p.name());
+    out.markets.push(market(p.rates_slug(), crate::sui::CHAIN_ID, None, assets));
+    Ok(out)
+}
+
 async fn kamino(http: &reqwest::Client) -> Read {
     let list = get(http, "https://api.kamino.finance/v2/kamino-market").await?;
     let markets: Vec<(String, String)> = list.as_array().into_iter().flatten().map(|m| (s(&m["lendingMarket"]).to_string(), s(&m["name"]).to_string())).collect();
@@ -643,16 +662,29 @@ async fn kamino(http: &reqwest::Client) -> Read {
     anyhow::ensure!(missed * 5 <= read.len(), "kamino: {missed} of {} markets did not answer", read.len());
     let mut out = Out::default();
     let mut names: HashMap<String, String> = HashMap::new();
+    // Its API leaves out where a loan is sold off; the main market says it on chain.
+    let limits = crate::kamino::limits(http).await;
     for (id, name, v) in &read {
         let mut assets = Vec::new();
         for r in v.iter().filter_map(Value::as_array).flatten() {
+            let limit = limits.get(s(&r["reserve"])).copied();
+            if limit.is_some_and(|l| !l.open) {
+                continue;
+            }
             let (sym, mint) = (s(&r["liquidityToken"]), s(&r["liquidityTokenMint"]));
             names.insert(mint.to_string(), sym.to_string());
             let (size, lent) = (n(&r["totalSupplyUsd"]), n(&r["totalBorrowUsd"]));
             out.rows.extend(row(Row { project: "kamino-lend", chain: -1, key: format!("{id}:{}", s(&r["reserve"])), symbol: sym, meta: Some(name.clone()), tvl: (size - lent).max(0.0), base: n(&r["supplyApy"]) * 100.0, reward: 0.0, underlying: mint, address: None, probe: None }));
-            assets.push(asset(Asset { symbol: sym, address: mint, ltv: n(&r["maxLtv"]), liq: None, borrowable: n(&r["borrowApy"]) > 0.0, borrow_apy: n(&r["borrowApy"]) * 100.0, borrow_reward: 0.0, available: (size - lent).max(0.0), supplied: size }));
+            assets.push(asset(Asset { symbol: sym, address: mint, ltv: n(&r["maxLtv"]), liq: limit.and_then(|l| l.line), borrowable: n(&r["borrowApy"]) > 0.0, borrow_apy: n(&r["borrowApy"]) * 100.0, borrow_reward: 0.0, available: (size - lent).max(0.0), supplied: size }));
         }
-        out.markets.push(market("kamino-lend", -1, Some(name), assets));
+        // Some tokens count for more than their value when they are borrowed.
+        for a in &mut assets {
+            let of = v.iter().filter_map(Value::as_array).flatten().find(|r| r["liquidityTokenMint"] == a["address"] && limits.get(s(&r["reserve"])).is_some_and(|l| l.open));
+            if let Some(l) = of.and_then(|r| limits.get(s(&r["reserve"]))) { a["borrowFactor"] = json!(l.factor); }
+        }
+        let mut m = market("kamino-lend", -1, Some(name), assets);
+        m["id"] = json!(id);
+        out.markets.push(m);
     }
     // Its curated vaults, which spread one coin over those markets. Without them the markets still stand.
     match kamino_vaults(http, &names).await {
@@ -890,6 +922,11 @@ fn stake_pool(b: &[u8]) -> Option<(f64, f64, f64, f64)> {
     (sup > 0.0 && sup0 > 0.0 && lam0 > 0.0).then_some((lam, sup, lam0, sup0))
 }
 
+/// The token a stake pool gives out, as the pool account itself names it.
+fn pool_mint(b: &[u8]) -> Option<String> {
+    b.get(162..194).filter(|x| x.iter().any(|c| *c != 0)).map(|x| bs58::encode(x).into_string())
+}
+
 async fn sol_staking(http: &reqwest::Client) -> Read {
     use base64::Engine;
     let keys: Vec<&str> = SOL_POOLS.iter().map(|p| p.2).chain([INF_POOL, INF_MINT, MSOL_MINT]).collect();
@@ -910,12 +947,16 @@ async fn sol_staking(http: &reqwest::Client) -> Read {
         if let Some(r) = out.rows.last_mut().filter(|r| r["project"] == p.0) {
             r["supply"] = json!(sup / 1e9);
             r["worth"] = json!(lam / sup);
+            r["mint"] = json!(pool_mint(b));
             r["apyMean30d"] = json!(month_growth(p.1, lam / sup));
         }
     }
     if let Ok(m) = marinade {
         let supply = u64_at(&accounts[SOL_POOLS.len() + 2], 36).unwrap_or(0.0) / 1e9;
         add(&mut out, "marinade-liquid-staking", "MSOL", "msol", supply * n(&m["end_price"]) * sol, n(&m["value"]) * 100.0);
+        if let Some(r) = out.rows.last_mut().filter(|r| r["symbol"] == "MSOL") {
+            r["mint"] = json!(MSOL_MINT);
+        }
         if let (Some(r), Some(x)) = (out.rows.last_mut().filter(|r| r["symbol"] == "MSOL"), month.ok().and_then(|v| v["value"].as_f64())) {
             r["apyMean30d"] = json!(x * 100.0);
         }
@@ -924,6 +965,9 @@ async fn sol_staking(http: &reqwest::Client) -> Read {
     let (pool, mint) = (&accounts[SOL_POOLS.len()], &accounts[SOL_POOLS.len() + 1]);
     if let (Some(lam), Some(sup)) = (u64_at(pool, 0), u64_at(mint, 36).filter(|x| *x > 0.0)) && let Some(apy) = own_growth("inf", lam / sup) {
         add(&mut out, "sanctum-infinity", "INF", INF_MINT, lam / 1e9 * sol, apy);
+        if let Some(r) = out.rows.last_mut().filter(|r| r["symbol"] == "INF") {
+            r["mint"] = json!(INF_MINT);
+        }
     }
     anyhow::ensure!(out.rows.len() >= 6, "only {} Solana staking rates read", out.rows.len());
     Ok(out)
@@ -1187,6 +1231,8 @@ pub async fn refresh(http: &reqwest::Client) -> Map<String, Value> {
         ("jupiter", Box::pin(jupiter(http))),
         ("kamino", Box::pin(kamino(http))),
         ("euler", Box::pin(euler(http))),
+        ("suilend", Box::pin(sui_lending(http, crate::sui::lend::Project::Suilend))),
+        ("navi", Box::pin(sui_lending(http, crate::sui::lend::Project::Navi))),
         ("yearn", Box::pin(yearn(http))),
         ("eth-staking", Box::pin(eth_staking(http))),
         ("sol-staking", Box::pin(sol_staking(http))),
@@ -1301,6 +1347,12 @@ mod tests {
         b[end + 8..end + 16].copy_from_slice(&1_090u64.to_le_bytes());
         assert_eq!(stake_pool(&b), Some((1_100.0, 1_000.0, 1_090.0, 1_000.0)));
         assert_eq!(stake_pool(&b[..200]), None);
+        // The pool names its own token; an empty or cut account names none.
+        let jup = "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v";
+        let mut named = vec![0u8; 400];
+        assert_eq!(pool_mint(&named), None);
+        named[162..194].copy_from_slice(&bs58::decode(jup).into_vec().unwrap());
+        assert_eq!((pool_mint(&named).as_deref(), pool_mint(&named[..190])), (Some(jup), None));
     }
 
     /// Live: reads every source and writes the rows to OWNRATES_OUT for the comparison script.

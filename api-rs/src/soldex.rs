@@ -9,7 +9,7 @@
 //! - `pool_price`: a pool's live price both ways, read from the pool account.
 //!
 //! Both programs keep Uniswap V3's design (ticks, sqrt price in Q64.64, fee growth inside a range).
-//! Meteora DLMM (price bins) is not built here yet.
+//! Meteora DLMM (price bins) is in `meteora`.
 
 use crate::rangeyield::sol::{array_address, array_start, decode_ticks, Kind, ORCA, RAYDIUM};
 use crate::solana::{ata, key, m, pda, rpc, Ix, ATA_PROGRAM, SOL_MINT, SYSTEM_PROGRAM, TOKEN_2022, TOKEN_PROGRAM};
@@ -67,7 +67,7 @@ fn open_cost(kind: Kind, rent: u64, new_tokens: usize, wrap: bool, new_arrays: u
 }
 
 /// Lamports of rent per byte, which Solana lowered in 2026: read once an hour, the old higher price when it cannot be.
-async fn rent_per_byte(http: &reqwest::Client) -> u64 {
+pub(crate) async fn rent_per_byte(http: &reqwest::Client) -> u64 {
     static SEEN: std::sync::Mutex<Option<(std::time::Instant, u64)>> = std::sync::Mutex::new(None);
     if let Some((at, v)) = *SEEN.lock().unwrap() && at.elapsed().as_secs() < 3600 {
         return v;
@@ -82,27 +82,27 @@ async fn rent_per_byte(http: &reqwest::Client) -> u64 {
 }
 
 /// Anchor's instruction tag: the first 8 bytes of sha256("global:<name>").
-fn disc(name: &str) -> Vec<u8> {
+pub(crate) fn disc(name: &str) -> Vec<u8> {
     Sha256::digest(format!("global:{name}").as_bytes())[..8].to_vec()
 }
 
-fn b64(d: &str) -> Option<Vec<u8>> {
+pub(crate) fn b64(d: &str) -> Option<Vec<u8>> {
     base64::Engine::decode(&base64::engine::general_purpose::STANDARD, d).ok()
 }
 
-fn pk(d: &[u8], o: usize) -> Option<String> {
+pub(crate) fn pk(d: &[u8], o: usize) -> Option<String> {
     d.get(o..o + 32).map(|b| bs58::encode(b).into_string())
 }
-fn u128_at(d: &[u8], o: usize) -> Option<u128> {
+pub(crate) fn u128_at(d: &[u8], o: usize) -> Option<u128> {
     Some(u128::from_le_bytes(d.get(o..o + 16)?.try_into().ok()?))
 }
-fn u64_at(d: &[u8], o: usize) -> Option<u64> {
+pub(crate) fn u64_at(d: &[u8], o: usize) -> Option<u64> {
     Some(u64::from_le_bytes(d.get(o..o + 8)?.try_into().ok()?))
 }
-fn i32_at(d: &[u8], o: usize) -> Option<i32> {
+pub(crate) fn i32_at(d: &[u8], o: usize) -> Option<i32> {
     Some(i32::from_le_bytes(d.get(o..o + 4)?.try_into().ok()?))
 }
-fn u16_at(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn u16_at(d: &[u8], o: usize) -> Option<u16> {
     Some(u16::from_le_bytes(d.get(o..o + 2)?.try_into().ok()?))
 }
 
@@ -128,14 +128,14 @@ fn kind_of(owner: &str) -> Option<Kind> {
     }
 }
 
-fn program(kind: Kind) -> &'static str {
+pub(crate) fn program(kind: Kind) -> &'static str {
     match kind {
         Kind::Orca => ORCA,
         Kind::Raydium => RAYDIUM,
     }
 }
 
-fn dex_name(kind: Kind) -> &'static str {
+pub(crate) fn dex_name(kind: Kind) -> &'static str {
     match kind {
         Kind::Orca => "Orca",
         Kind::Raydium => "Raydium",
@@ -196,13 +196,13 @@ fn decode_pool(kind: Kind, id: &str, d: &[u8]) -> Option<Pool> {
 }
 
 /// Pools by address, with each mint's token program and decimals filled in.
-pub async fn read_pools(http: &reqwest::Client, ids: &[String]) -> HashMap<String, Pool> {
-    let accts = accounts(http, ids).await;
+pub async fn read_pools(http: &reqwest::Client, ids: &[String]) -> Result<HashMap<String, Pool>, String> {
+    let accts = crate::soltx::read(http, ids).await?;
     let mut pools: Vec<Pool> = ids.iter().zip(accts).filter_map(|(id, a)| a.and_then(|(owner, d)| decode_pool(kind_of(&owner)?, id, &d))).collect();
     let mut mints: Vec<String> = pools.iter().flat_map(|p| p.mint.clone()).collect();
     mints.sort();
     mints.dedup();
-    let ma = accounts(http, &mints).await;
+    let ma = crate::soltx::read(http, &mints).await?;
     let info: HashMap<String, (String, u32)> = mints.into_iter().zip(ma).filter_map(|(k, a)| a.map(|(owner, d)| (k, (owner, d.get(44).copied().unwrap_or(0) as u32)))).collect();
     for p in pools.iter_mut() {
         for i in 0..2 {
@@ -227,7 +227,7 @@ pub async fn read_pools(http: &reqwest::Client, ids: &[String]) -> HashMap<Strin
             }
         }
     }
-    pools.into_iter().filter(|p| !p.prog[0].is_empty() && !p.prog[1].is_empty()).map(|p| (p.id.clone(), p)).collect()
+    Ok(pools.into_iter().filter(|p| !p.prog[0].is_empty() && !p.prog[1].is_empty()).map(|p| (p.id.clone(), p)).collect())
 }
 
 pub async fn read_pool(http: &reqwest::Client, id: &str) -> Result<Pool, String> {
@@ -238,7 +238,7 @@ pub async fn read_pool(http: &reqwest::Client, id: &str) -> Result<Pool, String>
             return Ok(p.clone());
         }
     }
-    let p = read_pools(http, &[id.to_string()]).await.remove(id);
+    let p = read_pools(http, &[id.to_string()]).await?.remove(id);
     if let Some(p) = &p {
         let mut c = CACHE.lock().unwrap();
         if c.len() > 500 {
@@ -251,12 +251,12 @@ pub async fn read_pool(http: &reqwest::Client, id: &str) -> Result<Pool, String>
 
 // ---- liquidity math (Uniswap V3, prices as real sqrt of raw token1 per raw token0) ----
 
-fn sqrt_at(t: i32) -> f64 {
+pub(crate) fn sqrt_at(t: i32) -> f64 {
     1.0001f64.powf(t as f64 / 2.0)
 }
 
 /// Token amounts (raw) for liquidity `l` at sqrt price `p` in the range [a, b].
-fn amounts(l: f64, p: f64, a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn amounts(l: f64, p: f64, a: f64, b: f64) -> (f64, f64) {
     if p <= a {
         (l * (b - a) / (a * b), 0.0)
     } else if p >= b {
@@ -292,14 +292,14 @@ fn range_ticks(tick: i32, spacing: i32, pct: Option<f64>) -> (i32, i32) {
     (lower, upper)
 }
 
-fn fmt_amt(raw: f64, dec: u32) -> String {
+pub(crate) fn fmt_amt(raw: f64, dec: u32) -> String {
     let x = raw / 10f64.powi(dec as i32);
     let dp = dec.min(9) as usize;
     let s = format!("{x:.dp$}");
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
-fn sig(x: f64) -> Value {
+pub(crate) fn sig(x: f64) -> Value {
     if !x.is_finite() || x == 0.0 {
         return json!(0);
     }
@@ -311,7 +311,7 @@ fn sig(x: f64) -> Value {
 // ---- symbols and prices ----
 
 /// Token symbols, remembered once read (they do not change).
-async fn symbols(http: &reqwest::Client, mints: &[String]) -> HashMap<String, String> {
+pub(crate) async fn symbols(http: &reqwest::Client, mints: &[String]) -> HashMap<String, String> {
     static KNOWN: std::sync::LazyLock<std::sync::Mutex<HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
     let have: HashMap<String, String> = { let k = KNOWN.lock().unwrap(); mints.iter().filter_map(|m| k.get(m).map(|s| (m.clone(), s.clone()))).collect() };
     if have.len() == mints.len() {
@@ -328,7 +328,7 @@ async fn symbols(http: &reqwest::Client, mints: &[String]) -> HashMap<String, St
     sym
 }
 
-async fn symbols_prices(http: &reqwest::Client, mints: &[String]) -> (HashMap<String, String>, HashMap<String, f64>) {
+pub(crate) async fn symbols_prices(http: &reqwest::Client, mints: &[String]) -> (HashMap<String, String>, HashMap<String, f64>) {
     let (mut px, info) = crate::solana::llama(http, mints).await;
     let mut sym: HashMap<String, String> = info.iter().filter_map(|(k, v)| v["symbol"].as_str().map(|s| (k.clone(), s.to_string()))).collect();
     let missing: Vec<String> = mints.iter().filter(|m| !px.contains_key(*m) || !sym.contains_key(*m)).cloned().collect();
@@ -351,7 +351,7 @@ async fn symbols_prices(http: &reqwest::Client, mints: &[String]) -> (HashMap<St
     (sym, px)
 }
 
-fn short(m: &str) -> String {
+pub(crate) fn short(m: &str) -> String {
     format!("{}..{}", &m[..4.min(m.len())], &m[m.len().saturating_sub(4)..])
 }
 
@@ -408,7 +408,7 @@ fn range_of(a: &Map<String, Value>, p: &Pool) -> Result<(i32, i32, Option<f64>, 
 
 
 /// A wallet's balance (raw) of a mint: native SOL for the SOL mint, else the token account.
-async fn balance(http: &reqwest::Client, wallet: &str, mint: &str, prog: &str) -> f64 {
+pub(crate) async fn balance(http: &reqwest::Client, wallet: &str, mint: &str, prog: &str) -> f64 {
     if mint == SOL_MINT {
         return rpc(http, "getBalance", json!([wallet])).await.ok().and_then(|v| v["value"].as_u64()).unwrap_or(0) as f64;
     }
@@ -678,21 +678,28 @@ pub async fn zap_link(http: &reqwest::Client, a: &Map<String, Value>, pool_id: &
     if !(amount.is_finite() && amount > 0.0) {
         return Err("Enter an amount.".into());
     }
-    let p = read_pool(http, pool_id).await?;
-    let (tl, tu, _, _) = range_of(a, &p)?;
-    let mut mints = vec![p.mint[0].clone(), p.mint[1].clone()];
+    // What a deposit of any size takes of each token in this range now, in whole tokens.
+    let (pmint, pdec, mix, dex) = match crate::meteora::read_pool(http, pool_id).await {
+        Ok(p) => (p.mint.clone(), p.dec, crate::meteora::mix(a, &p)?, "Meteora"),
+        Err(_) => {
+            let p = read_pool(http, pool_id).await?;
+            let (tl, tu, _, _) = range_of(a, &p)?;
+            let (r0, r1) = amounts(1e12, p.sqrt as f64 / 2f64.powi(64), sqrt_at(tl), sqrt_at(tu));
+            (p.mint.clone(), p.dec, [r0 / 10f64.powi(p.dec[0] as i32), r1 / 10f64.powi(p.dec[1] as i32)], dex_name(p.kind))
+        }
+    };
+    let mut mints = vec![pmint[0].clone(), pmint[1].clone()];
     if !mints.contains(&from.to_string()) {
         mints.push(from.to_string());
     }
     let (sym, px) = symbols_prices(http, &mints).await;
     let price = |m: &str| px.get(m).copied().filter(|x| *x > 0.0);
-    let (p0, p1, pf) = (price(&p.mint[0]).ok_or("No price for the pool's first token.")?, price(&p.mint[1]).ok_or("No price for the pool's second token.")?, price(from).ok_or("No price for the token to zap from.")?);
-    // The value share of token0 a deposit needs in this range now.
-    let (r0, r1) = amounts(1e12, p.sqrt as f64 / 2f64.powi(64), sqrt_at(tl), sqrt_at(tu));
-    let (v0, v1) = (r0 / 10f64.powi(p.dec[0] as i32) * p0, r1 / 10f64.powi(p.dec[1] as i32) * p1);
+    let (p0, p1, pf) = (price(&pmint[0]).ok_or("No price for the pool's first token.")?, price(&pmint[1]).ok_or("No price for the pool's second token.")?, price(from).ok_or("No price for the token to zap from.")?);
+    // The value share of token0 it needs.
+    let (v0, v1) = (mix[0] * p0, mix[1] * p1);
     let share0 = if v0 + v1 > 0.0 { v0 / (v0 + v1) } else { 0.5 };
     let s = |m: &str| sym.get(m).cloned().unwrap_or_else(|| short(m));
-    let from_dec = if from == p.mint[0] { p.dec[0] } else if from == p.mint[1] { p.dec[1] } else {
+    let from_dec = if from == pmint[0] { pdec[0] } else if from == pmint[1] { pdec[1] } else {
         accounts(http, &[from.to_string()]).await.first().cloned().flatten().and_then(|(_, d)| d.get(44).copied()).unwrap_or(6) as u32
     };
     let mut steps = Vec::new();
@@ -708,10 +715,10 @@ pub async fn zap_link(http: &reqwest::Client, a: &Map<String, Value>, pool_id: &
         if amt * pf < 0.01 {
             continue;
         }
-        if from == p.mint[i] {
+        if from == pmint[i] {
             have[i] = amt;
         } else {
-            steps.push(swap_step(&p.mint[i], amt));
+            steps.push(swap_step(&pmint[i], amt));
             have[i] = amt * pf / [p0, p1][i];
         }
     }
@@ -722,12 +729,12 @@ pub async fn zap_link(http: &reqwest::Client, a: &Map<String, Value>, pool_id: &
         return Err("That amount is too small to zap.".into());
     }
     let mut dargs = a.clone();
-    dargs.insert("pool".into(), json!(format!("solana:{}", p.id)));
-    dargs.insert("token".into(), json!(p.mint[side]));
-    dargs.insert("amount".into(), json!(amount_str(dep, p.dec[side])));
+    dargs.insert("pool".into(), json!(format!("solana:{pool_id}")));
+    dargs.insert("token".into(), json!(pmint[side]));
+    dargs.insert("amount".into(), json!(amount_str(dep, pdec[side])));
     dargs.remove("from");
-    let pair = format!("{}-{}", s(&p.mint[0]), s(&p.mint[1]));
-    steps.push(json!({ "label": format!("Open the {pair} position on {} with what the swaps returned", dex_name(p.kind)), "to": "", "data": "", "value": "0", "solana": { "tool": "build_add_liquidity", "args": Value::Object(dargs) } }));
+    let pair = format!("{}-{}", s(&pmint[0]), s(&pmint[1]));
+    steps.push(json!({ "label": format!("Open the {pair} position on {} with what the swaps returned", dex), "to": "", "data": "", "value": "0", "solana": { "tool": "build_add_liquidity", "args": Value::Object(dargs) } }));
     let (link, _) = crate::signlink::seal_solana(&format!("Zap {} {} into {pair}", amount_str(amount, from_dec), s(from)), &wallet, steps.clone()).ok_or("No sign link could be made on this server.")?;
     Ok(json!({ "signLink": link, "steps": steps.iter().map(|x| x["label"].clone()).collect::<Vec<_>>(), "share0": share0 }))
 }
@@ -735,13 +742,13 @@ pub async fn zap_link(http: &reqwest::Client, a: &Map<String, Value>, pool_id: &
 // ---- reading a wallet's positions ----
 
 /// One position as both programs keep it.
-struct Pos {
-    kind: Kind,
-    nft: String,
+pub(crate) struct Pos {
+    pub kind: Kind,
+    pub nft: String,
     pool: String,
-    lower: i32,
-    upper: i32,
-    liquidity: u128,
+    pub lower: i32,
+    pub upper: i32,
+    pub liquidity: u128,
     checkpoint: [u128; 2],
     owed: [u64; 2],
 }
@@ -773,9 +780,9 @@ async fn nfts(http: &reqwest::Client, wallet: &str) -> Result<Vec<String>, Strin
         rpc(http, "getTokenAccountsByOwner", json!([wallet, { "programId": TOKEN_PROGRAM }, { "encoding": "jsonParsed" }])),
         rpc(http, "getTokenAccountsByOwner", json!([wallet, { "programId": TOKEN_2022 }, { "encoding": "jsonParsed" }])),
     );
-    let a = a?;
+    let (a, b) = (a?, b?);
     let mut out = Vec::new();
-    for acct in a["value"].as_array().into_iter().flatten().chain(b.unwrap_or(Value::Null)["value"].as_array().into_iter().flatten()) {
+    for acct in a["value"].as_array().into_iter().flatten().chain(b["value"].as_array().into_iter().flatten()) {
         let info = &acct["account"]["data"]["parsed"]["info"];
         if info["tokenAmount"]["amount"] == "1" && info["tokenAmount"]["decimals"] == 0 {
             if let Some(mint) = info["mint"].as_str() {
@@ -787,14 +794,23 @@ async fn nfts(http: &reqwest::Client, wallet: &str) -> Result<Vec<String>, Strin
     Ok(out)
 }
 
-/// A wallet's Orca and Raydium positions, as rows shaped like the EVM `wallet_positions` rows.
-pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value>, String> {
-    let mints = nfts(http, wallet).await?;
+/// A position with its pool: what it holds and has earned (smallest units), the tokens' names, and its row.
+pub struct Found {
+    pub(crate) pos: Pos,
+    pub(crate) pool: Pool,
+    pub(crate) held: [f64; 2],
+    pub(crate) fees: [f64; 2],
+    pub(crate) sym: [String; 2],
+    pub(crate) row: Value,
+}
+
+/// The Orca and Raydium positions among these NFTs, as rows shaped like the EVM `wallet_positions` rows.
+async fn find_positions(http: &reqwest::Client, wallet: &str, mints: &[String]) -> Result<Vec<Found>, String> {
     if mints.is_empty() {
         return Ok(vec![]);
     }
     let keys: Vec<String> = mints.iter().flat_map(|mi| [pda(&[b"position", &key(mi)], ORCA), pda(&[b"position", &key(mi)], RAYDIUM)]).collect();
-    let accts = accounts(http, &keys).await;
+    let accts = crate::soltx::read(http, &keys).await?;
     let mut list: Vec<Pos> = Vec::new();
     for (i, a) in accts.into_iter().enumerate() {
         let Some((owner, d)) = a else { continue };
@@ -810,7 +826,7 @@ pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value
     let mut ids: Vec<String> = list.iter().map(|p| p.pool.clone()).collect();
     ids.sort();
     ids.dedup();
-    let pools = read_pools(http, &ids).await;
+    let pools = read_pools(http, &ids).await?;
     // The tick arrays holding each position's two edges, for the fee growth outside them.
     let mut arrays: Vec<String> = Vec::new();
     for p in &list {
@@ -824,14 +840,14 @@ pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value
             }
         }
     }
-    let arr_data: HashMap<String, Vec<u8>> = arrays.iter().cloned().zip(accounts(http, &arrays).await).filter_map(|(k, a)| a.map(|(_, d)| (k, d))).collect();
+    let arr_data: HashMap<String, Vec<u8>> = arrays.iter().cloned().zip(crate::soltx::read(http, &arrays).await?).filter_map(|(k, a)| a.map(|(_, d)| (k, d))).collect();
     let mut all_mints: Vec<String> = pools.values().flat_map(|p| p.mint.clone()).collect();
     all_mints.sort();
     all_mints.dedup();
     let (sym, px) = symbols_prices(http, &all_mints).await;
 
-    let mut rows = Vec::new();
-    for p in &list {
+    let mut rows: Vec<Found> = Vec::new();
+    for p in list {
         let Some(pl) = pools.get(&p.pool) else { continue };
         let outside = |t: i32| -> Option<(u128, u128)> {
             let addr = array_address(p.kind, &p.pool, array_start(p.kind, t as i64, pl.spacing as i64))?;
@@ -871,7 +887,7 @@ pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value
         let mut fees = Map::new();
         fees.insert(s0.clone(), sig(f0));
         fees.insert(s1.clone(), sig(f1));
-        rows.push(json!({
+        let row = json!({
             "chain": "Solana", "chainId": "solana", "dex": dex_name(p.kind), "pair": format!("{s0}-{s1}"), "pool": format!("solana:{}", p.pool),
             "feePct": pl.fee_ppm.map(|f| f as f64 / 10_000.0), "tokenId": p.nft, "positionManager": program(p.kind), "heldBy": "wallet", "owner": wallet,
             "inRange": p.liquidity > 0 && pl.tick >= p.lower && pl.tick < p.upper,
@@ -879,17 +895,88 @@ pub async fn positions(http: &reqwest::Client, wallet: &str) -> Result<Vec<Value
             "amounts": amts, "uncollectedFees": fees,
             "valueUsd": vu.map(|v| (v * 100.0).round() / 100.0), "uncollectedFeesUsd": fu.map(|v| (v * 100.0).round() / 100.0),
             "closed": p.liquidity == 0,
-        }));
+        });
+        rows.push(Found { held: [a0, a1], fees: fees_raw, sym: [s0, s1], pool: pl.clone(), pos: p, row });
     }
+    Ok(rows)
+}
+
+/// The Orca and Raydium positions among a wallet's NFTs, largest first.
+async fn positions(http: &reqwest::Client, wallet: &str, mints: &[String]) -> Result<Vec<Value>, String> {
+    let mut rows: Vec<Value> = find_positions(http, wallet, mints).await?.into_iter().map(|f| f.row).collect();
     // Dust (left over from ranges long gone) is not worth a row; unpriced ones stay so nothing real is hidden.
     rows.retain(|r| r["valueUsd"].is_null() || r["valueUsd"].as_f64().unwrap_or(0.0) + r["uncollectedFeesUsd"].as_f64().unwrap_or(0.0) >= 0.01);
     rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
     Ok(rows)
 }
 
+/// Every position BTB reads on Solana: Orca, Raydium and Meteora, largest first. An error only when none of them answers.
+pub async fn all_positions(http: &reqwest::Client, wallet: &str) -> Result<(Vec<Value>, Vec<String>), String> {
+    let nft = async {
+        match nfts(http, wallet).await {
+            Ok(l) => futures::join!(positions(http, wallet, &l), crate::damm::positions(http, wallet, &l)),
+            Err(e) => (Err(e.clone()), Err(e)),
+        }
+    };
+    let ((a, c), b) = futures::join!(nft, crate::meteora::positions(http, wallet));
+    let mut missed = Vec::new();
+    if c.is_err() { missed.push("Meteora DAMM v2".to_string()); }
+    if a.is_err() { missed.push("Orca and Raydium".to_string()); }
+    if b.is_err() { missed.push("Meteora DLMM".to_string()); }
+    if let (Err(e), Err(_)) = (&a, &b) {
+        return Err(e.clone());
+    }
+    let (b, more) = b.unwrap_or_default();
+    if more > 0 { missed.push(format!("{more} more Meteora positions")); }
+    let mut rows: Vec<Value> = a.unwrap_or_default().into_iter().chain(b).chain(c.unwrap_or_default()).collect();
+    rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
+    Ok((rows, missed))
+}
+
+/// Which exchange a position is on: its own address (Meteora's price bins), or its NFT.
+async fn where_is(http: &reqwest::Client, id: &str) -> Result<&'static str, String> {
+    let keys = [id.to_string(), pda(&[b"position", &key(id)], ORCA), pda(&[b"position", &key(id)], RAYDIUM), pda(&[b"position", &key(id)], crate::damm::DAMM)];
+    let l = crate::soltx::read(http, &keys).await?;
+    let is = |i: usize, p: &str| l[i].as_ref().is_some_and(|x| x.0 == p);
+    Ok(if is(1, ORCA) || is(2, RAYDIUM) { "range" } else if is(3, crate::damm::DAMM) { "damm" } else { "bins" })
+}
+
+async fn one(http: &reqwest::Client, wallet: &str, id: &str) -> Result<Found, String> {
+    find_positions(http, wallet, &[id.to_string()]).await?.into_iter().next().ok_or("Could not read this position's pool right now. Try again in a moment.".into())
+}
+
+/// One position with what can be done with it.
+pub async fn details(http: &reqwest::Client, wallet: &str, id: &str) -> Result<Value, String> {
+    match where_is(http, id).await? {
+        "bins" => crate::meteora::details(http, wallet, id).await,
+        "damm" => crate::damm::details(http, wallet, id).await,
+        _ => {
+            let (f, own) = futures::join!(one(http, wallet, id), crate::solpos::nft_account(http, wallet, id));
+            let f = f?;
+            let mut v = f.row.clone();
+            match own {
+                Ok(_) => v["actions"] = json!(crate::solpos::actions(f.pos.liquidity, f.fees)),
+                Err(e) if e.contains("locked") => { v["actions"] = json!([]); v["warnings"] = json!([e]); }
+                Err(e) => return Err(e),
+            }
+            v["note"] = json!("Read live from Solana. Build an action with build_manage_position.");
+            Ok(v)
+        }
+    }
+}
+
+/// One action on a position.
+pub async fn manage(http: &reqwest::Client, a: &Map<String, Value>, wallet: &str, id: &str, action: &str, pct: f64) -> Result<Value, String> {
+    match where_is(http, id).await? {
+        "bins" => crate::meteora::manage(http, a, wallet, id, action, pct).await,
+        "damm" => crate::damm::manage(http, a, wallet, id, action, pct).await,
+        _ => crate::solpos::manage(http, a, wallet, one(http, wallet, id).await?, action, pct).await,
+    }
+}
+
 /// `wallet_positions` for a Solana wallet.
 pub async fn positions_tool(http: &reqwest::Client, wallet: &str) -> Result<Value, String> {
-    let rows = positions(http, wallet).await?;
+    let (rows, missed) = all_positions(http, wallet).await?;
     let n = rows.len();
     let priced: Vec<&Value> = rows.iter().filter(|r| r["valueUsd"].is_number()).collect();
     let value: f64 = priced.iter().filter_map(|r| r["valueUsd"].as_f64()).sum();
@@ -897,8 +984,8 @@ pub async fn positions_tool(http: &reqwest::Client, wallet: &str) -> Result<Valu
     Ok(json!({
         "address": wallet, "chain": "Solana",
         "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": (value * 100.0).round() / 100.0, "uncollectedFeesUsd": (fees * 100.0).round() / 100.0, "unpriced": n - priced.len() },
-        "positions": rows,
-        "sources": ["On-chain reads of the wallet's position NFTs on Orca Whirlpools and Raydium CLMM. Fees not yet collected come from the pools' fee growth counters. Meteora positions are not read here yet."],
+        "positions": rows, "notRead": missed,
+        "sources": ["On-chain reads of the wallet's positions on Orca Whirlpools, Raydium CLMM, Meteora DLMM and Meteora DAMM v2. Fees not yet collected come from the pools' own counters."],
     }))
 }
 
@@ -943,7 +1030,7 @@ mod tests {
                 let tx = match rpc(&http, "getTransaction", json!([sg, { "encoding": "json", "maxSupportedTransactionVersion": 0 }])).await { Ok(v) => v, Err(e) => { println!("tx: {e}"); continue } };
                 let Some(owner) = tx["transaction"]["message"]["accountKeys"][0].as_str() else { continue };
                 let n = nfts(&http, owner).await.map(|v| v.len());
-                let rows = positions(&http, owner).await;
+                let rows = async { positions(&http, owner, &nfts(&http, owner).await?).await }.await;
                 println!("mint {mint} owner {owner} nfts {n:?} rows {:?}", rows.as_ref().map(|r| r.len()));
                 let rows = rows.unwrap_or_default();
                 if rows.iter().any(|r| r["closed"] == false) {

@@ -333,6 +333,13 @@ async fn lifi_logo(http: &reqwest::Client, chain: i64, addr: &str) -> Option<Str
 
 /// `GET /logo/token/{chain}/{address}`: resized & compressed token logo (few KB).
 pub async fn token_logo_redirect(State(app): State<App>, Path((chain, address)): Path<(String, String)>) -> Response {
+    if chain.eq_ignore_ascii_case("sui") {
+        // Only coins of the markets and pools BTB shows: anyone can make a coin with any picture address in it.
+        let Some((key, url)) = crate::sui::tools::picture(&app.http, &address).await else {
+            return (StatusCode::NOT_FOUND, [("cache-control", "public, max-age=3600")], "No logo.").into_response();
+        };
+        return match load_cached(&key) { Some(hit) => img_response(hit), None => icon(&app.http, &key, &url).await };
+    }
     if chain.eq_ignore_ascii_case("solana") {
         // Solana mints are case sensitive; "SOL" is native SOL. Icons come from Jupiter's token list.
         let mint = if address.eq_ignore_ascii_case("SOL") { crate::solana::SOL_MINT.to_string() } else { address.clone() };
@@ -404,7 +411,7 @@ pub async fn chain_logo_redirect(State(app): State<App>, Path(chain): Path<Strin
 
 /// A protocol whose picture is served: the lending ones borrow_options names, and every one a wallet can hold (the registry).
 fn has_picture(slug: &str) -> bool {
-    const KNOWN: [&str; 13] = ["aave-v3", "aave-v4", "compound-v3", "sparklend", "fluid", "moonwell", "venus", "kamino", "jupiter-lend", "hyperlend", "hypurrfi", "felix", "morpho"];
+    const KNOWN: [&str; 15] = ["aave-v3", "aave-v4", "compound-v3", "sparklend", "fluid", "moonwell", "venus", "kamino", "jupiter-lend", "hyperlend", "hypurrfi", "felix", "morpho", "suilend", "navi-lending"];
     let plain = !slug.is_empty() && slug.len() <= 60 && !slug.contains("..") && slug.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_'));
     plain && (KNOWN.contains(&slug) || crate::registry::protocols().iter().any(|p| p["slug"] == slug))
 }

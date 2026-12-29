@@ -7,9 +7,9 @@
 use super::*;
 
 const TOKENS: [&str; 8] = ["USDC", "USDT", "USDe", "DAI", "ETH", "WBTC", "SOL", "Staking"];
-const CHAINS: [(&str, &str); 9] = [("", "All chains"), ("ethereum", "Ethereum"), ("base", "Base"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("bnb", "BNB"), ("polygon", "Polygon"), ("avalanche", "Avalanche"), ("solana", "Solana")];
+const CHAINS: [(&str, &str); 10] = [("", "All chains"), ("ethereum", "Ethereum"), ("base", "Base"), ("arbitrum", "Arbitrum"), ("optimism", "Optimism"), ("bnb", "BNB"), ("polygon", "Polygon"), ("avalanche", "Avalanche"), ("solana", "Solana"), ("sui", "Sui")];
 const KINDS: [(&str, &str); 5] = [("", "All types"), ("lend", "Lending"), ("vault", "Vaults"), ("fixed", "Fixed rate"), ("savings", "Savings")];
-const PROTOCOLS: [(&str, &str); 13] = [("", "All protocols"), ("aave", "Aave"), ("morpho", "Morpho"), ("compound", "Compound"), ("fluid", "Fluid"), ("euler", "Euler"), ("spark", "Spark"), ("moonwell", "Moonwell"), ("venus", "Venus"), ("kamino", "Kamino"), ("jupiter", "Jupiter Lend"), ("pendle", "Pendle"), ("yearn", "Yearn")];
+const PROTOCOLS: [(&str, &str); 15] = [("", "All protocols"), ("aave", "Aave"), ("morpho", "Morpho"), ("compound", "Compound"), ("fluid", "Fluid"), ("euler", "Euler"), ("spark", "Spark"), ("moonwell", "Moonwell"), ("venus", "Venus"), ("kamino", "Kamino"), ("jupiter", "Jupiter Lend"), ("pendle", "Pendle"), ("yearn", "Yearn"), ("suilend", "Suilend"), ("navi", "NAVI")];
 const SORTS: [(&str, &str); 2] = [("tvl", "Size"), ("totalApy", "APY")];
 const APPS: [(&str, &str); 2] = [("", "On BTB"), ("all", "All apps")];
 /// Smaller places are left out: their rates jump and little money can leave at once.
@@ -46,6 +46,9 @@ fn slug(chain_name: &str) -> String {
 
 /// How one market can be deposited here, if it can: (kind, chain id or name, protocol, vault address).
 fn deposit_of(m: &Value) -> Option<(&'static str, String, &'static str, String)> {
+    if s(m, "protocol") == "Kamino" {
+        return (m["canBuild"] == true).then(|| ("lend", "solana".into(), "kamino", String::new()));
+    }
     let chain = m["chainId"].as_i64().map(|c| c.to_string()).unwrap_or_default();
     if chain.is_empty() {
         return None;
@@ -53,6 +56,8 @@ fn deposit_of(m: &Value) -> Option<(&'static str, String, &'static str, String)>
     match (s(m, "kind"), s(m, "protocol"), s(m, "source")) {
         ("lend", "Aave V3", "aave") => Some(("lend", chain, "aave-v3", String::new())),
         ("lend", "Aave V4", _) if matches!(chain.as_str(), "1" | "43114") => Some(("lend", chain, "aave-v4", String::new())),
+        // On Sui two coins can have one name: the coin type says which.
+        ("lend", p @ ("Suilend" | "NAVI"), _) if m["chainId"] == crate::sui::CHAIN_ID => m["tokenAddress"].as_str().map(|t| ("lend", chain, if p == "NAVI" { "navi" } else { "suilend" }, t.to_string())),
         ("vault", _, _) | ("savings", _, _) => m["address"].as_str().filter(|a| a.len() == 42).map(|a| ("vault", chain, "", a.to_string())),
         _ => None,
     }
@@ -131,7 +136,7 @@ fn row(m: &Value) -> String {
         _ if num(&m["rewardApyPct"]) >= 0.01 => format!("<small>{} in rewards</small>", pc(num(&m["rewardApyPct"]))),
         _ => String::new(),
     };
-    let logo = m["chainId"].as_i64().zip(m["tokenAddress"].as_str()).map(|(c, a)| crate::logos::token_logo_path(c, a)).unwrap_or_else(|| known_logo(s(m, "token")));
+    let logo = m["chainId"].as_i64().zip(m["tokenAddress"].as_str()).map(|(c, a)| if c == crate::sui::CHAIN_ID { crate::sui::logo(a) } else { crate::logos::token_logo_path(c, a) }).or_else(|| m["tokenAddress"].as_str().filter(|a| s(m, "chain") == "Solana" && crate::solana::is_address(a)).map(|a| format!("/logo/token/solana/{a}"))).unwrap_or_else(|| known_logo(s(m, "token")));
     let fixed = super::fixed_page::href(m).filter(|_| s(m, "kind") == "fixed");
     let act = match (deposit_href(m).or(fixed), app_url(m)) {
         (Some(h), _) => format!(r#"<a class="btn" href="{}">{}</a>"#, esc(&h), if s(m, "kind") == "fixed" { "Lock rate" } else { "Deposit" }),
@@ -351,12 +356,13 @@ pub async fn deposit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
     pg.tools.extend(["compare_yield", "build_lend", "build_vault_deposit"]);
     let (kind, chain, token) = (q(&qm, "kind"), q(&qm, "chain"), q(&qm, "token"));
     let missing = |pg: &Page| (StatusCode::NOT_FOUND, [("content-type", "text/html; charset=utf-8"), ("cache-control", "no-store")], pg.render(&format!(r#"<section class="bar"><h1>Market not found</h1></section>{}<a class="btn" href="/earn">All rates</a>"#, note("This market is not in the live list right now.", true)))).into_response();
-    let Some(id) = chain.parse::<i64>().ok().filter(|_| matches!(kind, "lend" | "vault")) else { return missing(&pg) };
+    let sol = chain == "solana" && kind == "lend";
+    let Some(id) = chain.parse::<i64>().ok().or(sol.then_some(-1)).filter(|_| matches!(kind, "lend" | "vault")) else { return missing(&pg) };
     let kinds = if kind == "lend" { json!(["lend"]) } else { json!(["vault", "savings"]) };
     let same = |m: &&Value| deposit_of(m).is_some_and(|(k, c, p, v)| k == kind && c == chain && p == q(&qm, "protocol") && v.eq_ignore_ascii_case(q(&qm, "vault")) && s(m, "token").eq_ignore_ascii_case(token));
     let mut found = None;
     for skip in [0, 50, 100, 150] {
-        let r = api_uncounted(&app, "compare_yield", args(&[("token", json!(token)), ("chain", json!(chain)), ("limit", json!(50)), ("offset", json!(skip)), ("sortBy", json!("tvl")), ("minTvlUsd", json!(0)), ("kinds", kinds.clone())])).await;
+        let r = api_uncounted(&app, "compare_yield", args(&[("token", json!(token)), ("chain", json!(if id == crate::sui::CHAIN_ID { "sui" } else { chain })), ("limit", json!(50)), ("offset", json!(skip)), ("sortBy", json!("tvl")), ("minTvlUsd", json!(0)), ("kinds", kinds.clone())])).await;
         let l = r.ok().and_then(|v| v["markets"].as_array().cloned()).unwrap_or_default();
         found = l.iter().find(same).cloned();
         if found.is_some() || l.len() < 50 {
@@ -364,8 +370,11 @@ pub async fn deposit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
         }
     }
     let Some(m) = found else { return missing(&pg) };
-    let wallet = cookie_wallet(&h).filter(|w| is_evm(w));
+    let sui = id == crate::sui::CHAIN_ID;
+    let wallet = signer(&h, &qm);
     let mut pay = match (&wallet, m["tokenAddress"].as_str()) {
+        (Some(w), Some(a)) if sol => crate::kamino::payable(&app.http, a, s(&m, "token"), w).await,
+        (Some(w), Some(a)) if sui => crate::sui::wallet::spendable(&app.http, w, a).await.map(|(all, max)| (s(&m, "token").to_string(), all, max)).into_iter().collect(),
         (Some(w), Some(a)) => crate::builders::payable(&app.http, id, a, s(&m, "token"), w).await,
         _ => vec![],
     };
@@ -404,26 +413,30 @@ pub async fn deposit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
 pub async fn withdraw(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Withdraw", "portfolio", None);
     pg.noindex = true;
-    pg.tools.extend(["build_withdraw", "build_vault_withdraw"]);
+    pg.tools.extend(["build_withdraw", "build_vault_withdraw", "build_repay"]);
     let fail = |pg: &Page, m: &str| bad(pg.render(&format!(r#"<section class="bar"><h1>Withdraw</h1></section>{}<a class="btn" href="/portfolio">Portfolio</a>"#, note(m, true))));
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return fail(&pg, "Connect your wallet first.") };
-    let r = match take_back(&app, &qm, &wallet, "max").await {
+    let sui = crate::sui::is_sui(q(&qm, "chain"));
+    let Some(wallet) = signer(&h, &qm) else { return fail(&pg, "Connect your wallet first.") };
+    let read = if sui && q(&qm, "kind") != "repay" { crate::sui::wallet::deposit(&app.http, &wallet, q(&qm, "vault"), q(&qm, "token")).await.map_err(|e| e.0) } else { take_back(&app, &qm, &wallet, "max").await };
+    let r = match read {
         Ok(r) => r,
         Err(e) => return fail(&pg, &e),
     };
     let (p, sym) = (&r["position"], s(&r["token"], "symbol"));
-    let have = p["suppliedNow"].as_str().or(p["worthNow"].as_str()).unwrap_or("0");
-    let now = p["withdrawableNow"].as_str().filter(|x| x.parse::<f64>().is_ok()).unwrap_or(have);
-    let name = if s(&r, "vaultName").is_empty() { format!("{sym} on Aave") } else { s(&r, "vaultName").to_string() };
+    let repay = q(&qm, "kind") == "repay";
+    let have = p["suppliedNow"].as_str().or(p["worthNow"].as_str()).or(p["owedNow"].as_str()).unwrap_or("0");
+    let now = p["withdrawableNow"].as_str().or(p["canRepayNow"].as_str()).filter(|x| x.parse::<f64>().is_ok()).unwrap_or(have);
+    let name = if repay { format!("Repay {sym} on Kamino") } else if q(&qm, "chain") == "solana" { format!("{sym} on Kamino") } else if s(&r, "vaultName").is_empty() { format!("{sym} on Aave") } else { s(&r, "vaultName").to_string() };
     let query = format!("kind={}&chain={}&token={}&vault={}", urlenc(q(&qm, "kind")), urlenc(q(&qm, "chain")), urlenc(q(&qm, "token")), urlenc(q(&qm, "vault")));
     let amount = |x: &str| x.parse::<f64>().unwrap_or(0.0);
     // All of it can leave: "All" then takes the interest of the last seconds too.
-    let whole = amount(now) >= amount(have);
+    let whole = if repay { p["coversAll"] == true } else { amount(now) >= amount(have) };
+    let (word, held, left) = if repay { ("Repay", "You owe", "You can pay") } else { ("Withdraw", "You have", "Available") };
     let parts: String = [25u32, 50, 75].iter().map(|c| format!(r#"<button type="button" data-part="{}">{c}%</button>"#, esc(&short_amount(&format!("{:.8}", amount(now) * *c as f64 / 100.0))))).collect();
     let warn: String = r["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).map(|w| note(w, false)).collect();
     let body = format!(
-        r#"{}{PANEL_STYLE}<section class="bar"><h1 style="margin:0;font-size:var(--t-title2)">{}</h1><p class="muted" style="margin:4px 0 0">You have {} {}</p></section>
-<div class="edep" id="ed" data-q="{}" data-pay="{}" data-do="Withdraw"><section class="ecard"><div class="ehd"><b>Withdraw</b></div><div class="ein"><div class="l"><label for="ed-amt">Amount</label><span><i id="ed-bal" style="font-style:normal">Available {}</i><button type="button" id="ed-max" data-max="{}" data-all="{}">Max</button></span></div><div class="w"><input id="ed-amt" inputmode="decimal" autocomplete="off" placeholder="0"><b id="ed-sym">{}</b></div></div>
+        r#"{}{PANEL_STYLE}<section class="bar"><h1 style="margin:0;font-size:var(--t-title2)">{}</h1><p class="muted" style="margin:4px 0 0">{held} {} {}</p></section>
+<div class="edep" id="ed" data-q="{}" data-pay="{}" data-do="{word}"><section class="ecard"><div class="ehd"><b>{word}</b></div><div class="ein"><div class="l"><label for="ed-amt">Amount</label><span><i id="ed-bal" style="font-style:normal">{left} {}</i><button type="button" id="ed-max" data-max="{}" data-all="{}">Max</button></span></div><div class="w"><input id="ed-amt" inputmode="decimal" autocomplete="off" placeholder="0"><b id="ed-sym">{}</b></div></div>
 <div class="epay">{parts}<button type="button" data-part="all">All</button></div>
 <button type="button" id="ed-go" class="btn go" style="height:52px;width:100%" disabled>Enter an amount</button><div id="ed-msg" class="swmsg" role="status" aria-live="polite"></div></section>{warn}</div>"#,
         super::swap_page::STYLE, esc(&name), esc(&short_amount(have)), esc(sym), esc(&query), esc(sym), esc(&short_amount(now)), esc(now), if whole { "1" } else { "" }, esc(sym)
@@ -432,12 +445,23 @@ pub async fn withdraw(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
     ok(pg.render(&body), "no-store")
 }
 
-/// The withdrawal of a lent token or a vault share, built for the wallet.
+/// The wallet that signs on the chain of this panel.
+fn signer(h: &HeaderMap, qm: &HashMap<String, String>) -> Option<String> {
+    if q(qm, "chain") == "solana" { cookie_sol(h) } else if crate::sui::is_sui(q(qm, "chain")) { cookie_sui(h) } else { cookie_wallet(h).filter(|w| is_evm(w)) }
+}
+
+/// The withdrawal of a lent token or a vault share, or the repayment of a Kamino loan, built for the wallet.
 async fn take_back(app: &App, qm: &HashMap<String, String>, wallet: &str, amount: &str) -> Result<Value, String> {
     let base = [("chain", json!(q(qm, "chain"))), ("wallet", json!(wallet)), ("amount", json!(amount))];
     let mut a = args(&base);
-    if q(qm, "kind") == "unlend" {
+    if q(qm, "kind") == "repay" {
         a.insert("token".into(), json!(q(qm, "token")));
+        api_uncounted(app, "build_repay", a).await
+    } else if q(qm, "kind") == "unlend" {
+        a.insert("token".into(), json!(q(qm, "token")));
+        if crate::sui::is_sui(q(qm, "chain")) {
+            a.insert("protocol".into(), json!(q(qm, "vault")));
+        }
         api_uncounted(app, "build_withdraw", a).await
     } else {
         a.insert("vault".into(), json!(q(qm, "vault")));
@@ -457,22 +481,27 @@ fn short_amount(x: &str) -> String {
 /// `/earn/build`: the deposit's steps for the connected wallet, for the page to send to the wallet itself.
 pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let reply = |status: StatusCode, v: Value| (status, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response();
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
+    let Some(wallet) = signer(&h, &qm) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     let amount = q(&qm, "amount");
     if !super::swap_page::valid_amount(amount) && amount != "max" {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
     }
     let chain = q(&qm, "chain");
-    let pay = if q(&qm, "pay").is_empty() { q(&qm, "token") } else { q(&qm, "pay") };
+    let pay = if crate::sui::is_sui(q(&qm, "chain")) { q(&qm, "vault") } else if q(&qm, "pay").is_empty() { q(&qm, "token") } else { q(&qm, "pay") };
     let r = match q(&qm, "kind") {
         "lend" => api_uncounted(&app, "build_lend", args(&[("chain", json!(chain)), ("token", json!(pay)), ("protocol", json!(q(&qm, "protocol"))), ("wallet", json!(wallet)), ("amount", json!(amount))])).await,
         "vault" => api_uncounted(&app, "build_vault_deposit", args(&[("chain", json!(chain)), ("vault", json!(q(&qm, "vault"))), ("wallet", json!(wallet)), ("amount", json!(amount)), ("payWith", json!(pay))])).await,
-        "unlend" | "unvault" => take_back(&app, &qm, &wallet, amount).await,
+        "unlend" | "unvault" | "repay" => take_back(&app, &qm, &wallet, amount).await,
         _ => Err("Unknown deposit.".to_string()),
     };
     match r {
         // Too little in the wallet: say so here, before any wallet popup.
         Ok(r) if r["warnings"][0].as_str().is_some_and(|w| w.starts_with("Not enough")) => reply(StatusCode::BAD_REQUEST, json!({ "error": r["warnings"][0] })),
+        // Solana is signed on the sign page, which builds the transaction fresh when the wallet signs.
+        Ok(r) if chain == "solana" => match r["signLink"].as_str() {
+            Some(l) => reply(StatusCode::OK, json!({ "fallback": l })),
+            None => reply(StatusCode::BAD_REQUEST, json!({ "error": r["warning"].as_str().or(r["signLinkWithheld"].as_str()).unwrap_or("The check before signing did not pass.") })),
+        },
         Ok(r) => super::swap_page::plan_response(&app, &wallet, &r).await,
         Err(e) => reply(StatusCode::BAD_REQUEST, json!({ "error": e })),
     }
@@ -490,7 +519,7 @@ r.addEventListener('click',function(e){var c=e.target.closest('[data-part]');if(
 btn.addEventListener('click',async function(){if(busy)return;if(!max){var w=$('walletbtn');if(w)w.click();return}busy=true;var done=false;say('');
  try{go('Preparing...',true);var x=await fetch('/earn/build?'+r.dataset.q+'&pay='+encodeURIComponent(pay)+'&amount='+(all?'max':encodeURIComponent(inp.value)),{credentials:'same-origin',cache:'no-store'});var P=await x.json();if(!x.ok)throw new Error(P.error||'Could not build it');
   if(P.fallback){window.__leave(P.fallback);return}
-  await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go(DO==='Deposit'?'Deposited':'Withdrawn',true);say(DO==='Deposit'?'Done. It will show in Portfolio.':'Done. It is in your wallet.','ok');fetch('/swap/done',{credentials:'same-origin'})
+  await window.btbRun(P,{go:go,say:say});done=true;try{window.parent.__drDirty=1}catch(_){}go(DO==='Deposit'?'Deposited':DO==='Repay'?'Repaid':'Withdrawn',true);say(DO==='Withdraw'?'Done. It is in your wallet.':'Done. It will show in Portfolio.','ok');fetch('/swap/done',{credentials:'same-origin'})
  }catch(err){say(err&&err.code===4001?'Cancelled in your wallet. Nothing more was sent.':((err&&(err.shortMessage||err.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)ready()}});ready()})();
 "##;
@@ -520,6 +549,11 @@ mod tests {
     fn other_apps_get_a_link() {
         let kamino = json!({ "kind": "lend", "protocol": "Kamino", "name": "Main", "chain": "Solana", "token": "USDC", "totalApyPct": 3.0, "tvlUsd": 4e7 });
         assert!(row(&kamino).contains("https://kamino.com/earn/lend") && row(&kamino).contains("Open app"));
+        // Its main market is lent into here, with the token's own picture.
+        let main = json!({ "kind": "lend", "protocol": "Kamino", "name": "SOL/BTC Market", "chain": "Solana", "token": "USDC", "tokenAddress": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "canBuild": true, "totalApyPct": 3.0, "tvlUsd": 4e7 });
+        assert!(row(&main).contains("/earn/deposit?kind=lend&amp;chain=solana&amp;token=USDC&amp;protocol=kamino") && row(&main).contains("/logo/token/solana/EPjF"), "{}", row(&main));
+        assert!(crate::yields::builds(&main) && !crate::yields::builds(&kamino));
+        assert!(crate::kamino::builds("kamino-lend:-1:7u3hehxydlhncoerrtycnokbqybwgzls6jsdqgav5pff:d6q6") && !crate::kamino::builds("kamino-lend:-1:vault:7u3hehxydlhncoerrtycnokbqybwgzls6jsdqgav5pff"));
         let pendle = json!({ "kind": "fixed", "protocol": "Pendle", "name": "sUSDe fixed until 2027-03-26", "maturity": "2027-03-26", "chain": "Ethereum", "token": "USDE", "totalApyPct": 9.1, "url": "https://app.pendle.finance/trade/markets/0xabc/swap?chain=ethereum" });
         let h = row(&pendle);
         assert!(h.contains("Fixed rate") && h.contains("Until 26 Mar 2027, Pendle, Ethereum") && h.contains("9.10%") && h.contains("app.pendle.finance") && !h.contains("Deposit"));

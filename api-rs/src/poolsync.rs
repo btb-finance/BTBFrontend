@@ -140,7 +140,7 @@ const STABLES: &[&str] = &["USDC", "USDT", "DAI", "USDS", "USDE", "FRAX", "GHO",
 const DYNAMIC_FEE_FLAG: u64 = 0x80_0000;
 const MAX_PLAUSIBLE_FEE: u64 = 100_000;
 
-fn stable_pair(a: &str, b: &str) -> bool {
+pub(crate) fn stable_pair(a: &str, b: &str) -> bool {
     STABLES.contains(&a.to_uppercase().as_str()) && STABLES.contains(&b.to_uppercase().as_str())
 }
 pub(crate) fn word_u(b: &[u8], i: usize) -> u64 {
@@ -726,7 +726,11 @@ fn raw_pools(v: &Value, dex_id: &str) -> Vec<(Raw, String)> {
         let a = &row["attributes"];
         let address = a["address"].as_str()?.to_lowercase();
         // "network_0xaddress"; a Sui coin's own name can hold an underscore, so the cut is at the address.
-        let tok = |k: &str| row["relationships"][k]["data"]["id"].as_str().map(|x| x.find("_0x").map_or_else(|| x.split('_').next_back().unwrap_or(x), |i| &x[i + 1..]).to_lowercase());
+        let tok = |k: &str| row["relationships"][k]["data"]["id"].as_str().map(|x| {
+            let a = x.find("_0x").map_or_else(|| x.split('_').next_back().unwrap_or(x), |i| &x[i + 1..]);
+            // A Sui coin type is case sensitive.
+            if a.contains("::") { a.to_string() } else { a.to_lowercase() }
+        });
         let (base, quote) = (tok("base_token")?, tok("quote_token")?);
         let name = a["name"].as_str().unwrap_or("").to_string();
         let tx = &a["transactions"]["h24"];
@@ -919,9 +923,10 @@ async fn first_list(http: &reqwest::Client) {
     let t0 = std::time::Instant::now();
     let mut notes = Map::new();
     let chains = futures::future::join_all(DISCOVERY_CHAINS.iter().map(|(id, network, chain)| discover_chain(http, *id, network, chain, 400)));
-    let (solana, robin, aero, metric, found) = futures::join!(solana_pools(http, &mut notes), robinhood_pools(http), aero_pools(http), metric_pools(http), chains);
+    let mut on_sui = Map::new();
+    let (solana, robin, aero, metric, found, sui) = futures::join!(solana_pools(http, &mut notes), robinhood_pools(http), aero_pools(http), metric_pools(http), chains, crate::sui::cetus::pools(http, &mut on_sui, MIN_TVL, MIN_TURNOVER));
     let mut pools: Vec<Value> = robin.unwrap_or_default();
-    pools.extend(found.into_iter().flatten().chain(solana));
+    pools.extend(found.into_iter().flatten().chain(solana).chain(sui));
     pools.retain(is_concentrated);
     pools.extend(aero.0.into_iter().chain(metric.unwrap_or_default()));
     let mut seen = HashSet::new();
@@ -1406,6 +1411,11 @@ pub async fn build(http: &reqwest::Client) -> (Vec<Value>, Value) {
     let fresh_sol: HashSet<String> = solana.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
     pools.retain(|p| !fresh_sol.contains(p["id"].as_str().unwrap_or("")));
     pools.extend(solana);
+    // Sui: the pools read now replace the same ones; the rest is carried like every other pool.
+    let sui = crate::sui::cetus::pools(http, &mut notes, MIN_TVL, MIN_TURNOVER).await;
+    let fresh_sui: HashSet<String> = sui.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+    pools.retain(|p| !fresh_sui.contains(p["id"].as_str().unwrap_or("")));
+    pools.extend(sui);
     // Tokenized stock pools from the token registry (src/assets.rs): every pool of every stock token, not only the
     // top-100 lists, with a lighter floor since stock pools trade little. Later passes (Aero, Metric) replace a row
     // for the same pool.

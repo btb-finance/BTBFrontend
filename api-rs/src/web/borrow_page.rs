@@ -246,6 +246,14 @@ fn closest(v: &Value, qm: &HashMap<String, String>) -> Option<Value> {
 
 /// What the wallet holds of the coin that is given: (coin, balance).
 async fn held(app: &App, h: &HeaderMap, m: &Value) -> Vec<(String, f64)> {
+    if m["canBuild"] == true && s(m, "protocol") == "Kamino" {
+        let Some(w) = cookie_sol(h) else { return vec![] };
+        return crate::kamino::payable(&app.http, s(m, "collateralAddress"), s(m, "collateral"), &w).await.into_iter().filter_map(|(sym, bal, _)| Some((sym, bal.parse().ok()?))).collect();
+    }
+    if m["chainId"] == crate::sui::CHAIN_ID {
+        let Some(w) = cookie_sui(h) else { return vec![] };
+        return crate::sui::wallet::spendable(&app.http, &w, s(m, "collateralAddress")).await.into_iter().filter_map(|(_, max)| Some((s(m, "collateral").to_string(), max.parse().ok()?))).collect();
+    }
     let (Some(w), Some(chain)) = (cookie_wallet(h).filter(|w| is_evm(w)), m["chainId"].as_i64()) else { return vec![] };
     if m["canBuild"] != true { return vec![]; }
     crate::builders::payable(&app.http, chain, s(m, "collateralAddress"), s(m, "collateral"), &w).await.into_iter().filter_map(|(sym, bal, _)| Some((sym, bal.parse().ok()?))).collect()
@@ -284,7 +292,9 @@ fn result(w: &Want, v: &Value, m: &Value, fits: bool, have: &[(String, f64)]) ->
     }
     out += &words("At that price part or all of what you gave is sold to pay the loan back, with a penalty. The price is an estimate: interest adds up, so it moves closer with time.".to_string());
     let app = m["app"].as_str().filter(|u| u.starts_with("https://"));
-    let step = &m["build"]["step"];
+    // On Solana the borrow tool itself is the step.
+    let sol = m["build"]["args"].is_object().then(|| json!({ "chain": "solana", "tool": m["build"]["tool"], "args": m["build"]["args"] }));
+    let step = sol.as_ref().unwrap_or(&m["build"]["step"]);
     if !step.is_object() {
         if m["canBuild"] == true { return out + &words("The price of this coin is not known right now. Type both amounts to go on.".into()); }
         return out + &match app {

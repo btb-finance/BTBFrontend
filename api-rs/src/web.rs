@@ -345,6 +345,10 @@ async fn resolve_address(State(app): State<App>, Path(addr): Path<String>, h: He
             return redirect_perm(&format!("/scan?token={}&chain={}", urlenc(&addr), urlenc(&p.chain.to_lowercase())));
         }
     }
+    // 64 digits are also a transaction or a pool on other chains: only one that holds something on Sui is a wallet there.
+    if let Some(w) = crate::sui::address(&addr) && !crate::sui::balances(&app.http, &w).await.is_ok_and(|b| !b.is_empty()) {
+        return if lost_page::wants_page(&h) { lost_page::page() } else { StatusCode::NOT_FOUND.into_response() };
+    }
     redirect(&format!("/portfolio/{}", urlenc(&addr)))
 }
 
@@ -378,7 +382,12 @@ fn q<'a>(q: &'a HashMap<String, String>, k: &str) -> &'a str {
 fn cookie_wallet(h: &HeaderMap) -> Option<String> {
     let c = h.get("cookie")?.to_str().ok()?;
     let w = c.split(';').filter_map(|p| p.trim().strip_prefix("btb_wallet=")).next()?.to_string();
-    is_wallet(&w).then_some(w)
+    (is_evm(&w) || crate::solana::is_address(&w)).then_some(w)
+}
+/// The Sui wallet this browser connected (cookie `btb_sui`).
+fn cookie_sui(h: &HeaderMap) -> Option<String> {
+    let c = h.get("cookie")?.to_str().ok()?;
+    c.split(';').filter_map(|p| p.trim().strip_prefix("btb_sui=")).find_map(crate::sui::address)
 }
 /// The Solana wallet this browser connected (cookie `btb_sol`), or a Solana address saved in the single wallet cookie from
 /// before two wallets could be connected.
@@ -391,7 +400,7 @@ fn is_evm(w: &str) -> bool {
     w.len() == 42 && w.starts_with("0x") && w[2..].chars().all(|c| c.is_ascii_hexdigit())
 }
 fn is_wallet(w: &str) -> bool {
-    is_evm(w) || crate::solana::is_address(w)
+    is_evm(w) || crate::solana::is_address(w) || crate::sui::is_address(w)
 }
 
 /// Brands renamed in late 2026. PancakeSwap became Pancake (November): shown as Pancake. Aerodrome and Velodrome
@@ -1175,8 +1184,8 @@ if(PN(new URL(location.href))&&matchMedia('(max-width:760px)').matches){home=loc
 const GOTO=window.__goto.map(g=>Object.assign(g,{k:g.k?['G',g.k]:[]}));
 const ic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
 const esc=x=>String(x==null?'':x).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
-const isAddr=q=>/^0x[0-9a-fA-F]{40}$/.test(q)||/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
-const paintGoto=(q,hasPools)=>{const lq=(q||'').toLowerCase();/* The menu while nothing is typed; then a name that starts with it, a name that holds it, and other words for the page. */const rank=g=>{const l=g.l.toLowerCase();return l.startsWith(lq)?0:l.includes(lq)?1:(' '+g.w).includes(' '+lq)?2:g.u.slice(1).startsWith(lq)?3:9},items=lq?GOTO.filter(g=>rank(g)<9).sort((a,b)=>rank(a)-rank(b)).slice(0,6):GOTO.filter(g=>!g.sub);let h='';if(isAddr(q)){const sh=esc(q.slice(0,8)+'...'+q.slice(-4)),eq=encodeURIComponent(q);const scan='<a'+(hasPools?' class="on"':'')+' href="/scan?token='+eq+'"><span class="cmd-l">'+ic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Scan token safety &amp; pools for <b class="mono">'+sh+'</b></span></span></a>';const port='<a'+(!hasPools?' class="on"':'')+' href="/portfolio/'+eq+'"><span class="cmd-l">'+ic('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>')+'<span>Open wallet portfolio <b class="mono">'+sh+'</b></span></span></a>';const swap='<a href="/swap?tokenOut='+eq+'"><span class="cmd-l">'+ic('<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>')+'<span>Swap token <b class="mono">'+sh+'</b></span></span></a>';const ask='<a href="/ask?q='+encodeURIComponent('Analyze '+q)+'"><span class="cmd-l">'+ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>')+'<span>Ask BTB about <b class="mono">'+sh+'</b></span></span></a>';h+='<div class="cmd-sec">'+(hasPools?'Token &amp; address':'Address')+'</div>'+(hasPools?scan+swap+port+ask:port+scan+ask)}if(items.length){h+='<div class="cmd-sec">Go to</div>'+items.map((g,idx)=>'<a'+(idx===0&&!h?' class="on"':'')+' href="'+g.u+'"><span class="cmd-l">'+ic(g.s)+'<span>'+esc(g.l)+'<i class="cmd-d">'+(g.sub?'In ':'')+esc(g.d)+'</i></span></span><span class="cmd-keys">'+g.k.map(x=>'<kbd>'+x+'</kbd>').join('')+'</span></a>').join('')}r.innerHTML=h;r.hidden=false;cur=0};
+const isSui=q=>/^0x[0-9a-fA-F]{64}$/.test(q),isAddr=q=>isSui(q)||/^0x[0-9a-fA-F]{40}$/.test(q)||/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(q);
+const paintGoto=(q,hasPools)=>{const lq=(q||'').toLowerCase();/* The menu while nothing is typed; then a name that starts with it, a name that holds it, and other words for the page. */const rank=g=>{const l=g.l.toLowerCase();return l.startsWith(lq)?0:l.includes(lq)?1:(' '+g.w).includes(' '+lq)?2:g.u.slice(1).startsWith(lq)?3:9},items=lq?GOTO.filter(g=>rank(g)<9).sort((a,b)=>rank(a)-rank(b)).slice(0,6):GOTO.filter(g=>!g.sub);let h='';if(isAddr(q)){const sh=esc(q.slice(0,8)+'...'+q.slice(-4)),eq=encodeURIComponent(q);const scan='<a'+(hasPools?' class="on"':'')+' href="/scan?token='+eq+'"><span class="cmd-l">'+ic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Scan token safety &amp; pools for <b class="mono">'+sh+'</b></span></span></a>';const port='<a'+(!hasPools?' class="on"':'')+' href="/portfolio/'+eq+'"><span class="cmd-l">'+ic('<circle cx="12" cy="8" r="4"/><path d="M4 20a8 8 0 0 1 16 0"/>')+'<span>Open wallet portfolio <b class="mono">'+sh+'</b></span></span></a>';const swap='<a href="/swap?tokenOut='+eq+'"><span class="cmd-l">'+ic('<path d="M16 3l4 4-4 4"/><path d="M20 7H4"/><path d="M8 21l-4-4 4-4"/><path d="M4 17h16"/>')+'<span>Swap token <b class="mono">'+sh+'</b></span></span></a>';const ask='<a href="/ask?q='+encodeURIComponent('Analyze '+q)+'"><span class="cmd-l">'+ic('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>')+'<span>Ask BTB about <b class="mono">'+sh+'</b></span></span></a>';h+='<div class="cmd-sec">'+(hasPools?'Token &amp; address':'Address')+'</div>'+(isSui(q)?(hasPools?ask:port+ask):hasPools?scan+swap+port+ask:port+scan+ask)}if(items.length){h+='<div class="cmd-sec">Go to</div>'+items.map((g,idx)=>'<a'+(idx===0&&!h?' class="on"':'')+' href="'+g.u+'"><span class="cmd-l">'+ic(g.s)+'<span>'+esc(g.l)+'<i class="cmd-d">'+(g.sub?'In ':'')+esc(g.d)+'</i></span></span><span class="cmd-keys">'+g.k.map(x=>'<kbd>'+x+'</kbd>').join('')+'</span></a>').join('')}r.innerHTML=h;r.hidden=false;cur=0};
 const openP=()=>{for(const id of ['walletmenu','notifs']){const e=document.getElementById(id);if(e)e.hidden=true}P.hidden=false;paintGoto(i.value.trim());i.focus();i.select();if(i.value.trim())run()},closeP=()=>{P.hidden=true};
 B.addEventListener('click',e=>{e.stopPropagation();P.hidden?openP():closeP()});
 if(E)E.addEventListener('click',()=>closeP());
@@ -1221,15 +1230,16 @@ const isSol=a=>/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a);
 {const l=ck('btb_wallet');if(isSol(l)){document.cookie='btb_sol='+l+'; path=/; max-age=31536000; SameSite=Lax';document.cookie='btb_wallet=; path=/; max-age=0'}}
 const cw=()=>{const m=ck('btb_wallet');return /^0x[0-9a-fA-F]{40}$/.test(m)?m:''};
 const cs=()=>{const m=ck('btb_sol');return isSol(m)?m:''};
+const isSui=a=>/^0x[0-9a-fA-F]{64}$/.test(a),cu=()=>{const m=ck('btb_sui');return isSui(m)?m.toLowerCase():''};
 const sh=a=>a.length>12?a.slice(0,6)+'...'+a.slice(-4):a;
 const BEAR=(n=>'url(/bears.webp) '+(n%8)/7*100+'% '+(n>>3)/7*100+'%/800% 800%')(Math.random()*64|0);
-const prim=()=>cw()||cs();
+const prim=()=>cw()||cs()||cu();
 /* A Safe is chosen here, but a wallet of one of its owners signs: both are shown. */
 let safeIs='',signer='';try{safeIs=localStorage.getItem('btb-safe')||''}catch(_){}
 const isSafe=()=>!!cw()&&safeIs===cw().toLowerCase();
 const other=()=>isSafe()&&signer&&signer.toLowerCase()!==safeIs?signer:'';
 const askSigner=async()=>{const e=window.__eth();let a='';if(e&&isSafe())try{a=((await e.request({method:'eth_accounts'}))||[])[0]||''}catch(_){}if(a!==signer){signer=a;paintW()}};
-function paintW(){const w=prim();if(w&&isSafe()){wb.title='Safe '+w+(other()?', signs with '+other():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono wb2"><b>Safe '+sh(w)+'</b>'+(other()?'<small>Signs with '+sh(other())+'</small>':'')+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono" style="font-size:var(--t-sub);font-weight:400">'+sh(w)+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
+function paintW(){const w=prim();if(w&&isSafe()){wb.title='Safe '+w+(other()?', signs with '+other():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono wb2"><b>Safe '+sh(w)+'</b>'+(other()?'<small>Signs with '+sh(other())+'</small>':'')+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else if(w){wb.title=(cw()?'Ethereum '+cw():'')+(cw()&&cs()?' · ':'')+(cs()?'Solana '+cs():'')+(cu()?((cw()||cs())?' · ':'')+'Sui '+cu():'');wb.innerHTML='<span class="av" style="background:'+BEAR+'"></span><span class="mono" style="font-size:var(--t-sub);font-weight:400">'+sh(w)+'</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'}else{wb.title='';wb.textContent='Connect'}wb.classList.toggle('off',!w)}
 const go=p=>window.__go?window.__go(p):(location.href=p);
 /* After connecting, the person stays where they are; the wallet is read behind and Portfolio is ready when they open it. */
 const landed=()=>{window.__drop&&window.__drop();sw={count:0};paintW();bell();window.__waiting();const p=location.pathname;if(p==='/')go('/pools');else if(/^\/portfolio/.test(p))go('/portfolio');else if(!/^\/pools/.test(p))go(p+location.search)};
@@ -1239,15 +1249,21 @@ const notOpen=x=>{const c=x&&x.code;window.toast&&window.toast(c===4001?'Cancell
 async function connectEth(){try{const e=window.__eth();if(!e){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Ethereum wallet found in this browser. Open BTB in your wallet app, or paste an address on the Portfolio page.</div><a href="/portfolio?change=1">Paste an address</a></div>';wm.hidden=false;return}const a=(await opening(e.request({method:'eth_requestAccounts'})))[0];if(!a)return;document.cookie='btb_wallet='+a+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
 function solProvider(){return window.__from(w=>(w.phantom&&w.phantom.solana)||w.solflare||(w.backpack&&w.backpack.solana)||w.solana)}
 async function connectSol(){try{const p=solProvider();if(!p){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Solana wallet found in this browser. Install Phantom, Solflare or Backpack, then try again.</div><a href="https://phantom.app/download" target="_blank" rel="noopener noreferrer">Get Phantom</a></div>';wm.hidden=false;return}const r=await opening(p.connect());const pk=String((r&&r.publicKey)||p.publicKey||'');if(!isSol(pk))return;document.cookie='btb_sol='+pk+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
+/* Sui wallets announce themselves to the page (Wallet Standard). */
+const SW=[],swAdd=(...l)=>{for(const w of l)try{if(w.chains.includes('sui:mainnet')&&w.features['standard:connect']&&!SW.some(x=>x.name===w.name))SW.push(w)}catch(_){}return()=>{}},swApi={register:swAdd};
+addEventListener('wallet-standard:register-wallet',e=>{try{e.detail(swApi)}catch(_){}});try{dispatchEvent(new CustomEvent('wallet-standard:app-ready',{detail:swApi}))}catch(_){}
+async function connectSui(n){if(!SW.length){wm.innerHTML='<div class="wm-sec"><div class="wnote">No Sui wallet found in this browser. Install Slush, Phantom or another Sui wallet, then try again.</div><a href="https://slush.app" target="_blank" rel="noopener noreferrer">Get Slush</a></div>';wm.hidden=false;return}
+if(SW.length>1&&n===undefined){wm.innerHTML='<div class="wm-sec">'+SW.map((w,i)=>'<button type="button" data-a="sui-'+i+'"><span class="wm-l"><span>'+String(w.name).replace(/[&<>"]/g,'')+'</span></span></button>').join('')+'</div>';wm.hidden=false;return}
+try{const w=SW[n||0],r=await opening(w.features['standard:connect'].connect()),a=((r&&r.accounts)||w.accounts||[]).find(x=>isSui(x.address)&&(!x.chains||!x.chains.length||x.chains.includes('sui:mainnet')));if(!a){window.toast&&window.toast('That wallet gave no Sui account.','err');return}document.cookie='btb_sui='+a.address.toLowerCase()+'; path=/; max-age=31536000; SameSite=Lax';landed()}catch(x){notOpen(x)}}
 const wic=p=>'<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'+p+'</svg>';
-function menu(){const e=cw(),s=cs(),w=prim();
+function menu(){const e=cw(),s=cs(),u=cu(),w=prim();
  /* The theme button leaves the bar on small phones; then the menu has it. */
  const theme=getComputedStyle(tb).display==='none'?'<div class="wm-sec"><button type="button" data-a="theme"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2"/>')+'<span>Appearance</span></span></button></div>':'';
  let h='';
  if(w){
-  const exp=e?'https://etherscan.io/address/'+e:'https://solscan.io/account/'+s;
-  const expName=e?'View on Etherscan':'View on Solscan';
-  h+='<div class="wm-head"><span class="wm-av" style="background:'+BEAR+'"></span><div class="wm-id"><b>'+(e&&s?'2 wallets':(isSafe()?'Safe':e?'Ethereum':'Solana'))+'</b><span>'+sh(w)+'</span>'+(isSafe()?'<span>'+(other()?'Signs with '+sh(other()):'Connect an owner to sign')+'</span>':'')+'</div></div>'
+  const exp=e?'https://etherscan.io/address/'+e:s?'https://solscan.io/account/'+s:'https://suiscan.xyz/mainnet/account/'+u;
+  const expName=e?'View on Etherscan':s?'View on Solscan':'View on Suiscan';
+  h+='<div class="wm-head"><span class="wm-av" style="background:'+BEAR+'"></span><div class="wm-id"><b>'+([e,s,u].filter(Boolean).length>1?[e,s,u].filter(Boolean).length+' wallets':(isSafe()?'Safe':e?'Ethereum':s?'Solana':'Sui'))+'</b><span>'+sh(w)+'</span>'+(isSafe()?'<span>'+(other()?'Signs with '+sh(other()):'Connect an owner to sign')+'</span>':'')+'</div></div>'
    +'<div class="wm-sec">'
    +'<button type="button" data-a="copy"><span class="wm-l">'+wic('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')+'<span>Copy address</span></span></button>'
    +'<a href="'+exp+'" target="_blank" rel="noopener noreferrer"><span class="wm-l">'+wic('<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>')+'<span>'+expName+'</span></span></a>'
@@ -1255,6 +1271,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
    +'<div class="wm-sec">'
    +(e?'<button type="button" data-a="eth-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Ethereum wallet</span></span></button>':'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum</span></span></button>')
    +(s?'<button type="button" data-a="sol-change"><span class="wm-l">'+wic('<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>')+'<span>Switch Solana wallet</span></span></button>':'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana</span></span></button>')
+   +'<button type="button" data-a="sui-connect"><span class="wm-l">'+wic(u?'<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>':'<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>'+(u?'Switch Sui wallet':'Connect Sui')+'</span></span></button>'
    +'<a href="/safe"><span class="wm-l">'+wic('<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/>')+'<span>Use a Safe</span></span></a>'
    +'<a href="/account"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>')+'<span>Account</span></span></a>'
    +'</div>'
@@ -1266,6 +1283,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
   h+='<div class="wm-sec">'
    +'<button type="button" data-a="eth-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Ethereum wallet</span></span></button>'
    +'<button type="button" data-a="sol-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Solana wallet</span></span></button>'
+   +'<button type="button" data-a="sui-connect"><span class="wm-l">'+wic('<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>')+'<span>Connect Sui wallet</span></span></button>'
    +'<a href="/safe"><span class="wm-l">'+wic('<path d="M12 3 4 6v6c0 5 3.4 8 8 9 4.6-1 8-4 8-9V6z"/>')+'<span>Use a Safe</span></span></a>'
    +'<a href="/portfolio?change=1"><span class="wm-l">'+wic('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>')+'<span>Paste an address</span></span></a>'
    +'</div>'
@@ -1273,7 +1291,7 @@ function menu(){const e=cw(),s=cs(),w=prim();
  }
  wm.innerHTML=h;wm.hidden=!wm.hidden;nf.hidden=true}
 wb.onclick=()=>{menu();askSigner()};
-wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w).then(()=>window.toast('Address copied','ok'),()=>window.toast('Could not copy','err'))}wm.hidden=true;return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='theme')tb.click();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';try{Object.keys(localStorage).filter(k=>k.startsWith('btb-pf:')).forEach(k=>localStorage.removeItem(k))}catch(_){}try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
+wm.onclick=e=>{const a=e.target.closest('[data-a]');if(a){const k=a.dataset.a;if(k==='copy'){const w=prim();if(w&&navigator.clipboard){navigator.clipboard.writeText(w).then(()=>window.toast('Address copied','ok'),()=>window.toast('Could not copy','err'))}wm.hidden=true;return}wm.hidden=true;if(k==='eth-connect'||k==='eth-change')connectEth();else if(k==='sol-connect'||k==='sol-change')connectSol();else if(k==='sui-connect')connectSui();else if(/^sui-\d+$/.test(k))connectSui(+k.slice(4));else if(k==='theme')tb.click();else if(k==='disconnect'){document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';document.cookie='btb_sui=; path=/; max-age=0';try{Object.keys(localStorage).filter(k=>k.startsWith('btb-pf:')).forEach(k=>localStorage.removeItem(k))}catch(_){}try{const p=solProvider();p&&p.disconnect&&p.disconnect()}catch(_){}paintW();bell();go('/portfolio?change=1')}}else if(e.target.closest('a'))wm.hidden=true};
 tb.onclick=()=>window.__menu(tb,'Appearance',[['light','Light','',''],['dark','Dark','',''],['auto','Automatic','','']],window.__look(),v=>window.__look(v));
 /* What waits in the Safe, above the other notices and on the pages with a place for it. */
 let sw={count:0},nfs='',nfc=0,wt=0;
@@ -1650,7 +1668,9 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         }
     }
     let chain_id = plan["chainId"].as_i64().unwrap_or(0);
-    let solana = plan["vm"] == "solana";
+    // Solana and Sui: no calldata in the plan, each step is built when it is signed.
+    let sui = plan["vm"] == "sui";
+    let solana = sui || plan["vm"] == "solana";
     let w = s(&plan, "wallet").to_string();
     let steps: Vec<Value> = plan["steps"].as_array().cloned().unwrap_or_default();
     // In parallel: what was signed, the Safe (if the wallet is one), the decoded calls, and a dry run now.
@@ -1737,7 +1757,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         let sent = sent.into_iter().map(|x| { let u = px.get(&coin_key(s(&x, "token"))).zip(x["amount"].as_f64()).map(|(p, a)| p * a); (x, u) }).collect::<Vec<_>>();
         (rows, sent, px.get(&wrapped_key).copied())
     };
-    let chain = if solana { "Solana".to_string() } else { crate::portfolio::chain_label(chain_id) };
+    let chain = if sui { crate::sui::CHAIN.to_string() } else if solana { "Solana".to_string() } else { crate::portfolio::chain_label(chain_id) };
     let native = crate::txstatus::native_symbol(chain_id).unwrap_or("ETH");
     let st: Vec<Value> = status.as_ref().and_then(|s| s["steps"].as_array().cloned()).unwrap_or_default();
     let done = status.as_ref().is_some_and(|s| s["done"] == true);
@@ -1900,7 +1920,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         };
         body.push_str(&format!(r#"<tr><td class="n">{n}</td><td class="wrap">{}</td><td class="wrap">{what}</td><td class="n">{}</td>{dry}<td>{status}</td></tr>"#, esc(s(x, "label")), if value > 0 { format!("{} {native}", amount(&format!("{}", value as f64 / 1e18))) } else { "0".into() }));
         let is_done = matches!(state, "confirmed" | "pending" | "unknown" | "queued" | "ready_to_execute");
-        js_steps.push(if solana { json!({ "n": n, "tool": x["solana"]["tool"], "args": x["solana"]["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
+        js_steps.push(if solana { let b = if sui { &x["sui"] } else { &x["solana"] }; json!({ "n": n, "tool": b["tool"], "args": b["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
     }
     body.push_str("</tbody></table></div></details>");
     if let Some(alerts) = explained.as_ref().and_then(|e| e["alerts"].as_array()).filter(|a| !a.is_empty()) {
@@ -1921,8 +1941,11 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     } else if queued {
         body.push_str(&note("Queued in the Safe. Other owners sign it in the Safe app; this page updates on its own.", false));
         pg.refresh = Some(15);
+    } else if sui {
+        body.push_str(&crate::sui::link::sign_bar(&plan, &w, &esc(&short(&w)), &js_steps));
+        pg.extra_js = Some(crate::sui::link::SIGN_JS);
     } else if solana {
-        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap", "build_add_liquidity": "/api/v1/build/add-liquidity" });
+        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap", "build_add_liquidity": "/api/v1/build/add-liquidity", "build_manage_position": "/api/v1/build/manage-position", "build_lend": "/api/v1/build/lend", "build_withdraw": "/api/v1/build/withdraw", "build_borrow": "/api/v1/build/borrow", "build_repay": "/api/v1/build/repay" });
         let plan_js = json!({ "id": plan["id"], "wallet": w, "steps": js_steps, "routes": routes }).to_string().replace('<', "\\u003c");
         body.push_str(&format!(r#"<div class="signbar"><div id="wallets" style="display:flex;flex-wrap:wrap;gap:8px"></div><div><button id="sign" class="go big" hidden>Sign</button></div><span id="msg" class="muted" role="status" aria-live="polite">Connect the Solana wallet {} to sign. Each step is built fresh and checked when you sign.</span></div><script type="application/json" id="plan">{plan_js}</script>"#, esc(&short(&w))));
         pg.extra_js = Some(SOL_JS);
@@ -2598,6 +2621,8 @@ pub(crate) fn token_links(chain: &str, token: &str, symbol: &str, here: &str) ->
     let address = token.starts_with("0x") || crate::solana::is_address(token);
     let name = if symbol.is_empty() { token } else { symbol };
     let mut links = Vec::new();
+    // No swap and no token check on Sui yet.
+    let (address, here) = if crate::sui::is_sui(chain) { (false, "swap") } else { (address, here) };
     if here != "swap" { links.push(format!(r#"<a href="/swap?chain={}&amp;to={}">Swap</a>"#, urlenc(chain), urlenc(token))); }
     links.push(format!(r#"<a href="/pools?q={}">{} pools</a>"#, urlenc(name), esc(name)));
     if address { links.push(format!(r#"<a href="/scan?chain={}&amp;token={}">Check {}</a>"#, urlenc(chain), urlenc(token), esc(name))); }

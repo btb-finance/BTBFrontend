@@ -42,9 +42,9 @@ function lazy(){var id=location.hash.slice(1),e=id&&document.getElementById(id);
 fetch(b.dataset.load,{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){b.innerHTML=t}).catch(function(){b.dataset.on='';b.innerHTML='<p class="note">Could not load. Go back and try again.</p>'})}
 addEventListener('hashchange',function(){lazy();scrollTo(0,0)});
 document.addEventListener('visibilitychange',function(){if(!document.hidden&&a.dataset.state==='ready'&&Date.now()-at>60000)get()});
-document.addEventListener('submit',function(e){var f=e.target.closest('#wf');if(!f)return;e.preventDefault();var w=f.w.value.trim(),k=/^0x[0-9a-fA-F]{40}$/.test(w)?'btb_wallet':/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?'btb_sol':'';
+document.addEventListener('submit',function(e){var f=e.target.closest('#wf');if(!f)return;e.preventDefault();var w=f.w.value.trim(),k=/^0x[0-9a-fA-F]{40}$/.test(w)?'btb_wallet':/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(w)?'btb_sol':/^0x[0-9a-fA-F]{64}$/.test(w)?'btb_sui':'';
 if(!k){document.getElementById('wm').textContent='That is not a wallet address. Check it and try again.';return}
-document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';document.cookie=k+'='+w+'; path=/; max-age=31536000; SameSite=Lax';location.href='/watch'});
+document.cookie='btb_wallet=; path=/; max-age=0';document.cookie='btb_sol=; path=/; max-age=0';document.cookie='btb_sui=; path=/; max-age=0';document.cookie=k+'='+w+'; path=/; max-age=31536000; SameSite=Lax';location.href='/watch'});
 lazy();if(a.dataset.state!=='ready')setTimeout(get,1200)})();</script>"#;
 
 fn shell(state: &str, demo: bool, inner: &str) -> String {

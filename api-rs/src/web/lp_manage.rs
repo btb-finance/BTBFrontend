@@ -13,8 +13,18 @@ fn reply(status: StatusCode, v: Value) -> Response {
     (status, [("content-type", "application/json"), ("cache-control", "no-store")], v.to_string()).into_response()
 }
 
+fn on_solana(qm: &HashMap<String, String>) -> bool {
+    q(qm, "chain") == "solana"
+}
+
 fn call_args(h: &HeaderMap, qm: &HashMap<String, String>) -> Result<(String, Map<String, Value>), String> {
-    let wallet = cookie_wallet(h).filter(|w| is_evm(w)).ok_or("Connect your wallet first.")?;
+    let wallet = if on_solana(qm) {
+        cookie_sol(h).ok_or("Connect a Solana wallet first.")?
+    } else if crate::sui::is_sui(q(qm, "chain")) {
+        cookie_sui(h).ok_or("Connect your Sui wallet first.")?
+    } else {
+        cookie_wallet(h).filter(|w| is_evm(w)).ok_or("Connect your wallet first.")?
+    };
     let a = args(&[("chain", json!(q(qm, "chain"))), ("wallet", json!(wallet)), ("tokenId", json!(q(qm, "id"))), ("positionManager", json!(q(qm, "pm")))]);
     Ok((wallet, a))
 }
@@ -27,7 +37,9 @@ pub async fn page(Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Re
     pg.tools.push("build_manage_position");
     static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     pg.extra_js = Some(J.get_or_init(|| format!("{}{}{JS}", super::auto_page::SIGN_JS, super::auto_page::NAMES_JS)));
-    if id.is_empty() || !id.chars().all(|c| c.is_ascii_digit()) || !chain.chars().all(|c| c.is_ascii_alphanumeric()) {
+    let digits = !id.is_empty() && id.chars().all(|c| c.is_ascii_digit());
+    let known = if chain == "solana" { crate::solana::is_address(&id) } else { digits || crate::sui::is_sui(&chain) && crate::sui::is_address(&id) };
+    if !known || !chain.chars().all(|c| c.is_ascii_alphanumeric()) {
         return bad(pg.render(&note("That position link is not valid.", true)));
     }
     let u = format!("chain={}&id={}&pm={}", urlenc(&chain), urlenc(&id), urlenc(q(&qm, "pm")));
@@ -57,7 +69,8 @@ fn group(rows: &str) -> String {
 fn actions(p: &Value) -> String {
     let has = |a: &str| p["actions"].as_array().is_some_and(|l| l.iter().any(|x| x == a));
     let chain = p["chainId"].as_i64().unwrap_or(0);
-    let qs = |action: &str, pct: u32| format!("chain={chain}&id={}&pm={}&action={action}&pct={pct}", urlenc(s(p, "tokenId")), urlenc(s(p, "positionManager")));
+    let net = p["chainId"].as_str().map_or_else(|| chain.to_string(), str::to_string);
+    let qs = |action: &str, pct: u32| format!("chain={net}&id={}&pm={}&action={action}&pct={pct}", urlenc(s(p, "tokenId")), urlenc(s(p, "positionManager")));
     let (value, fees) = (num(&p["valueUsd"]), num(&p["uncollectedFeesUsd"]));
     let staked = &p["staked"];
     let receive = match p["payout"]["native"].as_str() {
@@ -98,8 +111,9 @@ fn actions(p: &Value) -> String {
     }
     let mut more = String::new();
     let place = esc(&s(p, "chain").split_whitespace().next().unwrap_or("").to_lowercase()).to_string();
-    if let Some(pool) = p["pool"].as_str() {
-        more.push_str(&link(&format!("/pools/{place}/{}/add", esc(pool)), "Add liquidity", ""));
+    // DAMM v2 pools have no page here yet.
+    if let Some(pool) = p["pool"].as_str().filter(|_| p["poolKind"].is_null()) {
+        more.push_str(&link(&format!("/pools/{place}/{}/add", esc(pool.trim_start_matches("solana:"))), "Add liquidity", ""));
     }
     // Moving the range by itself: in the same panel, with what it costs or its settings.
     let on = p["autoManaged"].is_object();
@@ -123,9 +137,11 @@ pub async fn view(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respons
     let r = match call_args(&h, &qm) {
         Ok((wallet, a)) => {
             // What the first button press needs to know about the wallet is looked up while the person reads.
-            let chain = crate::lite::token_chain_id(q(&qm, "chain")).unwrap_or(0);
-            let (http, w) = (app.http.clone(), wallet);
-            tokio::spawn(async move { crate::safe::is_safe(&http, chain, &w).await });
+            if !on_solana(&qm) {
+                let chain = crate::lite::token_chain_id(q(&qm, "chain")).unwrap_or(0);
+                let (http, w) = (app.http.clone(), wallet);
+                tokio::spawn(async move { crate::safe::is_safe(&http, chain, &w).await });
+            }
             api_uncounted(&app, "position_details", a).await
         }
         Err(e) => Err(e),
@@ -147,10 +163,15 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
     if q(&qm, "action") == "remove" {
         a.insert("percent".into(), json!(q(&qm, "pct").parse::<f64>().unwrap_or(0.0)));
     }
-    if ["collect", "remove", "close"].contains(&q(&qm, "action")) {
+    if !on_solana(&qm) && ["collect", "remove", "close"].contains(&q(&qm, "action")) {
         a.insert("receiveAs".into(), json!(if q(&qm, "as") == "wrapped" { "wrapped" } else { "native" }));
     }
     match api_uncounted(&app, "build_manage_position", a).await {
+        // Solana is signed on the sign page, which builds each step fresh when the wallet signs.
+        Ok(r) if on_solana(&qm) => match r["signLink"].as_str() {
+            Some(link) => reply(StatusCode::OK, json!({ "fallback": link })),
+            None => fail(r["signLinkWithheld"].as_str().unwrap_or("The transaction could not be prepared.")),
+        },
         Ok(r) => super::swap_page::plan_response(&app, &wallet, &r).await,
         Err(e) => fail(&e),
     }

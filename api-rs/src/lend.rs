@@ -135,6 +135,9 @@ async fn live(w: &str, chain_in: Option<String>, http: &reqwest::Client) -> Resu
 
 pub async fn loan_health(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     if let Some(w) = opt_str(a, "wallet")? {
+        if crate::solana::is_address(w.trim()) {
+            return crate::kamino::health(ctx.http, w.trim()).await.map_err(ToolError);
+        }
         return live(&w, opt_str(a, "chain")?, ctx.http).await;
     }
     // A loan described by numbers.
@@ -278,6 +281,9 @@ pub async fn owed_usd(http: &reqwest::Client, chain: i64, wallet: &str) -> Optio
 pub const MUST_REPAY: &str = "You must repay this with interest.";
 
 pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if crate::kamino::asked(a) {
+        return crate::kamino::borrow(ctx.http, a).await.map_err(ToolError);
+    }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -367,6 +373,9 @@ pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
 }
 
 pub async fn build_repay(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    if crate::kamino::asked(a) {
+        return crate::kamino::repay(ctx.http, a).await.map_err(ToolError);
+    }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -410,11 +419,11 @@ pub async fn build_repay(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
 }
 
 pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
-    let w = json!({ "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$" });
+    let w = json!({ "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "0x address, or a Solana address for Kamino." });
     vec![
         crate::borrow::definition(read),
         json!({ "name": "loan_health", "title": "Loan health and liquidation risk",
-            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains; for any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
+            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains. A Solana wallet gives its Kamino loans in all Kamino markets. For any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
             "inputSchema": { "type": "object", "properties": {
                 "wallet": w.clone(), "chain": { "type": "string", "description": "Leave out to read all main lending chains." },
                 "collateralUsd": { "type": "number" }, "debtUsd": { "type": "number" },
@@ -423,20 +432,20 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                 "borrowApyPct": { "type": "number", "description": "For loops: the borrow rate." }
             } }, "annotations": read }),
         crate::crashtest::definition(read),
-        json!({ "name": "build_borrow", "title": "Build an Aave borrow (unsigned)",
-            "description": "Borrow on Aave V3, optionally supplying collateral in the same link (supplyToken, supplyAmount): exact approval, supply, then the borrow, with the health factor after it. Refuses a borrow that would leave the health factor under minHealthFactor (default 1.3) and says how much would fit. Every step is dry run in order. Returns a signLink.",
+        json!({ "name": "build_borrow", "title": "Build an Aave or Kamino borrow (unsigned)",
+            "description": "Borrow on Aave V3, optionally supplying collateral in the same link (supplyToken, supplyAmount): exact approval, supply, then the borrow, with the health factor after it. Refuses a borrow that would leave the health factor under minHealthFactor (default 1.3) and says how much would fit. Every step is dry run in order. Returns a signLink. With chain \"solana\" it borrows on Kamino's main market, collateral and borrow in one transaction.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string" }, "wallet": w.clone(),
+                "chain": { "type": "string", "description": "Chain name or id; \"solana\" for Kamino." }, "wallet": w.clone(),
                 "token": { "type": "string", "description": "What to borrow: symbol or address, e.g. \"USDC\"." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$" },
                 "supplyToken": { "type": "string", "description": "Collateral to supply first, e.g. \"WETH\"." },
                 "supplyAmount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$" },
                 "minHealthFactor": { "type": "number", "minimum": 1.05, "description": "Default 1.3." }
             }, "required": ["chain", "wallet", "token", "amount"] }, "annotations": write.clone() }),
-        json!({ "name": "build_repay", "title": "Build an Aave repay (unsigned)",
-            "description": "Repay an Aave V3 loan: reads the live debt, approves what is needed and repays an amount or all of it (\"max\", the default), with a dry run. Refuses when there is no debt or the wallet holds too little. Returns a signLink.",
+        json!({ "name": "build_repay", "title": "Build an Aave or Kamino repay (unsigned)",
+            "description": "Repay an Aave V3 loan: reads the live debt, approves what is needed and repays an amount or all of it (\"max\", the default), with a dry run. Refuses when there is no debt or the wallet holds too little. Returns a signLink. With chain \"solana\" it repays a Kamino loan on the main market.",
             "inputSchema": { "type": "object", "properties": {
-                "chain": { "type": "string" }, "wallet": w,
+                "chain": { "type": "string", "description": "Chain name or id; \"solana\" for Kamino." }, "wallet": w,
                 "token": { "type": "string", "description": "The borrowed token, e.g. \"USDC\"." },
                 "amount": { "type": "string", "description": "Whole units, or \"max\" for all of it (default)." }
             }, "required": ["chain", "wallet", "token"] }, "annotations": write.clone() }),
