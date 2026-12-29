@@ -37,6 +37,7 @@ form{display:grid;gap:6px;margin-top:8px}input{width:100%;height:42px;border:0;b
 /// Fills the page in while the wallet is still being read, and again when the watch is raised after a minute or more.
 const JS: &str = r#"<script>(function(){
 var a=document.getElementById('app'),at=Date.now();
+document.addEventListener('btb:checkedin',function(e){var m=document.getElementById('ckmsg'),b=m&&m.closest('[data-load]');if(!b)return;e.preventDefault();fetch(b.dataset.load,{cache:'no-store'}).then(function(r){return r.ok?r.text():''}).then(function(t){if(t)b.innerHTML=t}).catch(function(){})});
 function get(){fetch('/watch/data'+(a.dataset.demo?'?demo=1':''),{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;var st=r.headers.get('x-pf');return r.text().then(function(t){at=Date.now();var y=scrollY,h=location.hash;a.innerHTML=t;a.dataset.state=st;if(h){location.replace('#');location.replace(h)}scrollTo(0,y);lazy();if(st!=='ready')setTimeout(get,3000)})}).catch(function(){setTimeout(get,8000)})}
 function lazy(){var id=location.hash.slice(1),e=id&&document.getElementById(id);document.body.classList.toggle('in',!!e&&id!=='home');var b=e&&e.querySelector('[data-load]');if(!b||b.dataset.on)return;b.dataset.on=1;
 fetch(b.dataset.load,{cache:'no-store'}).then(function(r){if(!r.ok)throw 0;return r.text()}).then(function(t){b.innerHTML=t}).catch(function(){b.dataset.on='';b.innerHTML='<p class="note">Could not load. Go back and try again.</p>'})}
