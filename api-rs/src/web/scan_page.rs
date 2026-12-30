@@ -415,7 +415,8 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
             title_s = format!("Is {sym} safe to buy? Token check on {network}");
             desc_s = format!("{sym} on {network} ({token}): warnings, grade, price, holders, liquidity and the pools that trade it, checked live.");
             // A Solana address is case sensitive.
-            canon_s = format!("/scan?token={}&chain={chain}", urlenc(&if chain == "solana" { token.to_string() } else { token.to_lowercase() }));
+            // The same order as every link to this page: another order is another page to a search engine.
+            canon_s = format!("/scan?chain={chain}&token={}", urlenc(&if chain == "solana" { token.to_string() } else { token.to_lowercase() }));
             pg.canonical = Some(&canon_s);
         }
         pg.title = &title_s;

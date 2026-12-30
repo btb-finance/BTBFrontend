@@ -1342,6 +1342,9 @@ fn rest_routes(r: Router<App>) -> Router<App> {
 
 /// Any path with no route.
 async fn no_route(uri: axum::http::Uri, h: HeaderMap) -> Response {
+    if let Some(to) = web::without_last_slash(&uri) {
+        return (StatusCode::MOVED_PERMANENTLY, [("location", to)]).into_response();
+    }
     if !uri.path().starts_with("/api") && web::lost_page::wants_page(&h) {
         return web::lost_page::page();
     }

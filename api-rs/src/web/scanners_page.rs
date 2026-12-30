@@ -101,7 +101,7 @@ pub async fn page(State(app): State<App>) -> Response {
             let dev = a["deviationPct"].as_f64().unwrap_or(0.0);
             let dir = s(a, "direction");
             let pcls = if dev.abs() >= 2.0 { "spill bad" } else { "spill warn" };
-            let scan_href = format!("/scan?token={}&chain={}", urlenc(addr), urlenc(&ch.to_lowercase()));
+            let scan_href = format!("/scan?chain={}&token={}", urlenc(&ch.to_lowercase()), urlenc(addr));
             desk.push_str(&format!(
                 r#"<tr><td><b>{}</b></td><td><span class="spill">{}</span></td><td>{}</td><td class="num">${px:.4}</td><td class="num"><span class="{pcls}">{dev:+.2}%</span></td><td>{}</td><td class="num"><a class="btn" href="{scan_href}">Scan</a></td></tr>"#,
                 esc(sym), esc(cat), esc(ch), esc(dir)
@@ -132,7 +132,7 @@ pub async fn page(State(app): State<App>) -> Response {
             let sch = s(&g["sell"], "chain");
             let btvl = g["buy"]["poolTvlUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
             let baddr = s(&g["buy"], "address");
-            let scan_href = format!("/scan?token={}&chain={}", urlenc(baddr), urlenc(&bch.to_lowercase()));
+            let scan_href = format!("/scan?chain={}&token={}", urlenc(&bch.to_lowercase()), urlenc(baddr));
             desk.push_str(&format!(
                 r#"<tr><td><b>{}</b></td><td>{}</td><td>{}</td><td class="num"><span class="spill up">{gap:.2}%</span></td><td class="num">{btvl}</td><td class="num"><a class="btn" href="{scan_href}">Inspect</a></td></tr>"#,
                 esc(sym), esc(bch), esc(sch)

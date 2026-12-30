@@ -343,7 +343,7 @@ async fn resolve_address(State(app): State<App>, Path(addr): Path<String>, h: He
             .collect();
         tok_hits.sort_by(|a, b| b.tvl_usd.unwrap_or(0.0).partial_cmp(&a.tvl_usd.unwrap_or(0.0)).unwrap_or(std::cmp::Ordering::Equal));
         if let Some(p) = tok_hits.first() {
-            return redirect_perm(&format!("/scan?token={}&chain={}", urlenc(&addr), urlenc(&p.chain.to_lowercase())));
+            return redirect_perm(&format!("/scan?chain={}&token={}", urlenc(&p.chain.to_lowercase()), urlenc(&addr)));
         }
     }
     // 64 digits are also a transaction or a pool on other chains: only one that holds something on Sui is a wallet there.
@@ -417,6 +417,13 @@ pub(crate) fn shown_dex(name: &str) -> String {
         return format!("{name} (old)");
     }
     name.to_string()
+}
+
+/// `/pools/` is `/pools`: where a page's address with an extra slash at its end goes. Never to another site ("//site/").
+pub(crate) fn without_last_slash(uri: &axum::http::Uri) -> Option<String> {
+    let path = uri.path();
+    let short = path.strip_suffix('/').filter(|p| p.len() > 1 && !p.contains("//") && !p.contains('\\') && !p.ends_with('/') && !p.starts_with("/api"))?;
+    Some(uri.query().map_or(short.to_string(), |q| format!("{short}?{q}")))
 }
 
 fn redirect(to: &str) -> Response {
@@ -2674,6 +2681,16 @@ mod scenario_tests {
 #[cfg(test)]
 mod shell_tests {
     use super::*;
+
+    #[test]
+    fn an_extra_slash_goes_to_the_page() {
+        let to = |u: &str| without_last_slash(&u.parse().unwrap());
+        assert_eq!(to("/pools/").as_deref(), Some("/pools"));
+        assert_eq!(to("/pools/?q=NVDA").as_deref(), Some("/pools?q=NVDA"));
+        for u in ["/", "/pools", "//evil.example/", "/x//", "/api/v1/pools/"] {
+            assert_eq!(to(u), None, "{u}");
+        }
+    }
 
     #[test]
     fn titles_fit_a_search_result() {
