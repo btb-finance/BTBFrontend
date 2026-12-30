@@ -382,7 +382,8 @@ pub fn spawn_indexnow_ping(http: reqwest::Client) {
         tokio::time::sleep(std::time::Duration::from_secs(30)).await;
         let urls: Vec<String> = [
             "/", "/pools", "/earn", "/swap", "/swap/bridge", "/developers",
-            "/report", "/alternatives", "/vs", "/vs/coingecko", "/vs/metrix-finance",
+            "/report", "/alternatives", "/vs", "/vs/zapper", "/vs/dune-sim", "/vs/onebalance", "/vs/mobula",
+            "/vs/debank", "/vs/moralis", "/vs/goldrush", "/vs/allium", "/vs/coingecko", "/vs/metrix-finance",
             "/use-cases/wallet-portfolio-api", "/use-cases/liquidity-pool-api",
             "/use-cases/token-logo-api", "/use-cases/defi-mcp-server",
         ]

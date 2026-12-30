@@ -57,6 +57,7 @@ mod smartlps_page;
 mod dev_page;
 mod guides;
 mod seo_pages;
+mod api_vs;
 mod bears_page;
 mod api_pages;
 mod sim_nft_page;

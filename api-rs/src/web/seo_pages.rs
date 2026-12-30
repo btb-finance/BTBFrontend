@@ -239,6 +239,9 @@ pub fn render_lp_competitor(slug: &str) -> Option<Response> {
 
 pub async fn vs_slug_page(Path(slug): Path<String>) -> Response {
     let clean = slug.strip_suffix("-alternative").unwrap_or(&slug);
+    if let Some(html) = api_vs::render(clean) {
+        return ok(html, "public, max-age=3600");
+    }
     match render_lp_competitor(clean) {
         Some(r) => r,
         None => redirect("/vs"),
@@ -267,6 +270,14 @@ const LINKS: &str = r#"<h2>Compare BTB Finance &amp; API Guides</h2>
 <a class="btn" href="/vs/defillama-yields">DefiLlama Yields API</a>
 <a class="btn" href="/vs/yield-migration">Yield Migration &amp; veAERO</a>
 <a class="btn" href="/alternatives">DeBank / Moralis / Zerion API</a>
+<a class="btn" href="/vs/zapper">Zapper API</a>
+<a class="btn" href="/vs/dune-sim">Dune SIM</a>
+<a class="btn" href="/vs/onebalance">OneBalance</a>
+<a class="btn" href="/vs/mobula">Mobula</a>
+<a class="btn" href="/vs/debank">DeBank API</a>
+<a class="btn" href="/vs/moralis">Moralis API</a>
+<a class="btn" href="/vs/goldrush">GoldRush (Covalent)</a>
+<a class="btn" href="/vs/allium">Allium</a>
 <a class="btn" href="/guides/lp-management-tools">LP Management Tools</a>
 <a class="btn" href="/guides/auto-rebalance-platforms">Auto-Rebalance Costs</a>
 <a class="btn" href="/guides/free-lp-position-tracker">Free LP Trackers</a>
@@ -291,6 +302,9 @@ pub async fn vs_hub_page() -> Response {
 <p class="lede">BTB Finance replaces paid LP simulators, percentage-cut auto-rebalancers, yield migration tools, veAERO optimizers, and $149+/mo DeFi APIs, with $0 subscriptions and Friday revenue sharing.</p>
 <h2>LP Simulators &amp; Auto-Rebalancers</h2>
 <div class="grid">{cards}</div>
+<h2>Wallet &amp; Portfolio APIs</h2>
+<p>Zapper, Dune SIM and OneBalance closed their APIs in 2026. Their pages show what each call becomes here.</p>
+<div class="grid">{}</div>
 <h2>DeFi APIs, Yield Migration &amp; MCP</h2>
 <div class="grid">
 <div class="card"><b><a href="/alternatives">BTB vs DeBank, Moralis, Zerion &amp; Alchemy &rarr;</a></b><span>Permanent free 120 req/min REST + MCP API vs $149+/mo plans.</span></div>
@@ -301,7 +315,7 @@ pub async fn vs_hub_page() -> Response {
 </div>
 {}
 </div>"#,
-        seo_links("/vs")
+        api_vs::cards(), seo_links("/vs")
     );
     ok(pg.render(&body), "public, max-age=3600")
 }
@@ -483,14 +497,14 @@ pub async fn alternatives_page() -> Response {
 <div class="tbl"><table>
 <thead><tr><th>Feature</th><th class="hi">BTB Finance</th><th>DeBank Cloud</th><th>Moralis</th><th>Zerion API</th><th>Alchemy</th></tr></thead>
 <tbody>
-<tr><td><b>Permanent free tier</b></td><td class="hi">Yes (120 req/min key, 20 req/min anon)</td><td>14-day trial only</td><td>Legacy free tier deprecated</td><td>~2,000 calls / month</td><td>Generous RPC free tier</td></tr>
+<tr><td><b>Permanent free tier</b></td><td class="hi">Yes (120 req/min key, 20 req/min anon)</td><td>14-day trial only</td><td>No self-serve free plan</td><td>~2,000 calls / month</td><td>Generous RPC free tier</td></tr>
 <tr><td><b>Entry paid plan</b></td><td class="hi">$0 subscription (pay-as-you-go $0.01/call overflow)</td><td>Compute Units (dashboard)</td><td>~$149 / month</td><td>~$149 / month</td><td>~$49 / month</td></tr>
 <tr><td><b>Multi-chain wallet portfolio</b></td><td class="hi">Yes (EVM + Solana)</td><td>Yes (EVM)</td><td>Yes</td><td>Yes</td><td>Basic balances only</td></tr>
 <tr><td><b>Decoded LP positions &amp; P&amp;L</b></td><td class="hi">Yes (V3/V4, unclaimed fees, range status)</td><td>Yes</td><td>Limited</td><td>Yes</td><td>No</td></tr>
 <tr><td><b>Liquidity pools &amp; fee APR</b></td><td class="hi">Yes (wash-filtered, ±5% range sim)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
 <tr><td><b>Token list &amp; compressed logos</b></td><td class="hi">Yes (liquidity-ranked + 1 to 5 KB WebP/JPEG proxy)</td><td>Raw URLs</td><td>Raw URLs</td><td>Raw URLs</td><td>No</td></tr>
-<tr><td><b>Swaps &amp; LI.FI bridge builders</b></td><td class="hi">Yes (KyberSwap, Jupiter, LI.FI)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
-<tr><td><b>MCP Server (AI agents)</b></td><td class="hi">Yes (tools, prompts, resources, 2026-07-28 spec)</td><td>No</td><td>No</td><td>No</td><td>No</td></tr>
+<tr><td><b>Swaps &amp; LI.FI bridge builders</b></td><td class="hi">Yes (KyberSwap, Jupiter, LI.FI)</td><td>No</td><td>No</td><td>Swap and bridge quotes</td><td>No</td></tr>
+<tr><td><b>MCP Server (AI agents)</b></td><td class="hi">Yes (tools, prompts, resources, 2026-07-28 spec)</td><td>None found</td><td>Yes, with a paid key</td><td>Yes, with its key</td><td>Yes, with its key</td></tr>
 </tbody>
 </table></div>
 

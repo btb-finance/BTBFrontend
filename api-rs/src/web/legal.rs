@@ -350,6 +350,14 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/vs/coingecko", "weekly", "0.95"),
     ("/vs/defillama-yields", "weekly", "0.95"),
     ("/vs/yield-migration", "weekly", "0.95"),
+    ("/vs/zapper", "weekly", "0.95"),
+    ("/vs/dune-sim", "weekly", "0.95"),
+    ("/vs/onebalance", "weekly", "0.95"),
+    ("/vs/mobula", "weekly", "0.95"),
+    ("/vs/debank", "weekly", "0.95"),
+    ("/vs/moralis", "weekly", "0.95"),
+    ("/vs/goldrush", "weekly", "0.95"),
+    ("/vs/allium", "weekly", "0.95"),
     ("/alternatives", "weekly", "0.95"),
     ("/use-cases/wallet-portfolio-api", "weekly", "0.9"),
     ("/use-cases/liquidity-pool-api", "weekly", "0.9"),
@@ -404,11 +412,11 @@ const WRITTEN: &[(&str, &str)] = &[
     ("/guides/lp-management-tools", "2026-12-24"),
     ("/guides/auto-rebalance-platforms", "2026-12-24"),
     ("/guides/free-lp-position-tracker", "2026-12-24"),
-    ("/vs", "2026-12-24"),
+    ("/vs", "2026-12-30"),
     ("/vs/coingecko", "2026-12-24"),
     ("/vs/defillama-yields", "2026-12-24"),
     ("/vs/yield-migration", "2026-12-24"),
-    ("/alternatives", "2026-12-24"),
+    ("/alternatives", "2026-12-30"),
     ("/use-cases/wallet-portfolio-api", "2026-12-24"),
     ("/use-cases/liquidity-pool-api", "2026-12-24"),
     ("/use-cases/token-logo-api", "2026-12-24"),
@@ -422,6 +430,9 @@ pub(super) fn changed(path: &str) -> Option<String> {
     }
     if let Some(c) = path.strip_prefix("/vs/").and_then(|s| super::seo_pages::LP_COMPETITORS.iter().find(|c| c.slug == s)) {
         return Some(c.checked_on.into());
+    }
+    if let Some(c) = path.strip_prefix("/vs/").and_then(|s| super::api_vs::API_COMPETITORS.iter().find(|c| c.slug == s)) {
+        return Some(c.checked.into());
     }
     SITEMAP.iter().any(|(p, f, _)| *p == path && *f == "hourly").then(|| chrono::Utc::now().format("%Y-%m-%dT%H:00:00Z").to_string())
 }
