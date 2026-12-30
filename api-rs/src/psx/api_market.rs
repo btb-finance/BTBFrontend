@@ -16,6 +16,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value};
 
 use super::calendar::{self, is_trading_day, next_trading_day, previous_trading_day};
+use super::eodcheck;
 use super::explain::{self, WrapBar, WrapIndex, WrapMeta};
 use super::metrics::{self, date10, js_round, num, round2, text};
 use super::render::{self, ApiErrorCode, LiveCtx};
@@ -1562,6 +1563,47 @@ fn symbols_by_listing(scope: &str, listed: bool) -> Vec<(String, String)> {
     v
 }
 
+/// The scanner's shares, and the ones of the same kinds that are suspended now.
+pub fn scanner_and_suspended() -> Vec<String> {
+    let suspended = symbols_by_listing("scanner", false).into_iter().filter(|(s, _)| store::get("companies", s).is_some_and(|c| text(&c, "listing_status") == Some("suspended")));
+    scan_symbols("scanner").into_iter().chain(suspended).map(|(s, _)| s).collect()
+}
+
+/// Marks each row of the scanner's day and says why every other share has no usable candle.
+fn add_statuses(out: &mut Value, d: &str, is_final: bool) {
+    let mut missing: Vec<Value> = Vec::new();
+    let mut have = std::collections::HashSet::new();
+    for r in out["data"].as_array_mut().into_iter().flatten() {
+        let sym = text(r, "symbol").unwrap_or("").to_string();
+        if r["complete"] == json!(true) {
+            r["status"] = json!("TRADED");
+        } else if num(r, "volume") == Some(0.0) {
+            r["status"] = json!("UNKNOWN_UNVERIFIED");
+            missing.push(json!({"symbol": sym, "date": d, "status": "UNKNOWN_UNVERIFIED", "reason": "An older record without volume: it does not show whether the share traded.", "evidence": {"source": r["source"]}}));
+        } else {
+            let gone: Vec<&str> = ["open", "high", "low", "close", "volume"].into_iter().filter(|k| num(r, k).is_none()).collect();
+            let why = if gone.is_empty() { "The source's prices do not fit together (high and low must hold the open and the close).".to_string() } else { format!("The source has no {} for this session.", gone.join(", ")) };
+            r["status"] = json!("INCOMPLETE_DATA");
+            missing.push(json!({"symbol": sym, "date": d, "status": "INCOMPLETE_DATA", "reason": why, "evidence": {"source": r["source"]}}));
+        }
+        have.insert(sym);
+    }
+    let no_bar: Vec<String> = out["no_bar"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
+    for s in scanner_and_suspended().into_iter().filter(|s| !have.contains(s)) {
+        let mut st = eodcheck::status(&s, d, is_final);
+        // Suspended shares are outside `expected`, so count + no_bar still adds up.
+        st["in_expected"] = json!(no_bar.binary_search(&s).is_ok());
+        missing.push(st);
+    }
+    missing.sort_by(|a, b| text(a, "symbol").cmp(&text(b, "symbol")));
+    let mut counts = std::collections::BTreeMap::from([("TRADED", have.len() - missing.iter().filter(|m| m.get("in_expected").is_none()).count())]);
+    for k in ["VERIFIED_NO_TRADE", "SUSPENDED_HALTED", "MISSING_SOURCE_DATA", "INCOMPLETE_DATA", "UNKNOWN_UNVERIFIED"] {
+        counts.insert(k, missing.iter().filter(|m| text(m, "status") == Some(k)).count());
+    }
+    out["status_counts"] = json!(counts);
+    out["symbol_status"] = json!(missing);
+}
+
 /// A candle a scanner can use: every field present, prices above zero, high and low really bounding the open and close
 /// (or PSX retained the previous close `ldcp` under Chapter 19, Clause 19.1(a) while `open` is inside `[low, high]`).
 /// When a historical row has no stored `ldcp`, falls back to `prev_close` (the prior trading session's close).
@@ -1615,7 +1657,7 @@ pub fn eod_status() -> Res {
         "scanner_with_bar": scanner_with_bar,
         "last_final_session": if loaded_through.is_empty() { Value::Null } else { json!(loaded_through) },
         "expected_final_after": "16:30 Asia/Karachi on trading days (the market closes at 15:30; PSX publishes its end of day file after that)",
-        "final_means": "PSX's end of day file for this session was loaded completely. It lists every symbol that traded; a symbol that did not trade has no bar. Before final=true any bar for the session is provisional (from the company pages) and must not be used for indicators.",
+        "final_means": "PSX's end of day file for this session was loaded completely. A few shares that trade are not in that file, so their bars come from PSX's company pages soon after. Before final=true any bar for the session is provisional (from the company pages) and must not be used for indicators.",
     }))
 }
 
@@ -1657,7 +1699,11 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
     }
     let st = eod_status().unwrap_or(Value::Null);
     let is_final = d.as_str() < st["session"].as_str().unwrap_or("") || (st["session"] == json!(d) && st["final"] == json!(true));
-    Ok(json!({ "date": d, "universe": scope, "count": rows.len(), "expected": expected, "no_bar": no_bar, "final": is_final, "data": rows }))
+    let mut out = json!({ "date": d, "universe": scope, "count": rows.len(), "expected": expected, "no_bar": no_bar, "final": is_final, "data": rows });
+    if matches!(scope, "scanner" | "tradeable") {
+        add_statuses(&mut out, &d, is_final);
+    }
+    Ok(out)
 }
 
 /// Finished bulk answers, kept as text only: the same answer as a JSON tree takes over ten times the memory (250 MB for a
@@ -2082,6 +2128,28 @@ mod tests {
             let r = eod_day("2026-09-16", scope).unwrap();
             assert!(!r["data"].as_array().unwrap().iter().any(|x| x["symbol"] == "ZZNC3") && !r["no_bar"].as_array().unwrap().contains(&json!("ZZNC3")), "{scope}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_scanner_day_says_why_a_share_has_no_candle() {
+        let co = |s: &str, status: &str| json!({"symbol": s, "name": "Status Co", "listing_status": status, "instrument_kind": "ordinary", "eligible": status == "listed"});
+        store::put("companies", vec![co("ZZST1", "listed"), co("ZZST2", "listed"), co("ZZST3", "listed"), co("ZZST4", "listed"), co("ZZST5", "suspended")]).await;
+        let bar = |s: &str, h: Value| json!({"symbol": s, "trade_date": "2026-09-10", "open": 5, "high": h, "low": 4, "close": 5, "volume": 1, "source": "psx-mkt-summary"});
+        store::put("daily_prices", vec![bar("ZZST1", json!(6)), bar("ZZST2", Value::Null)]).await;
+        let page = |status: Option<&str>| crate::psx::parse::ParsedCompany { as_of: Some("2026-09-08T15:00:00+05:00".into()), volume: Some(7.0), listing_status: status.map(String::from), ..Default::default() };
+        eodcheck::record("ZZST3", &page(None), "2026-09-10").await;
+        eodcheck::record("ZZST5", &page(Some("suspended")), "2026-09-10").await;
+        let r = eod_day("2026-09-10", "scanner").unwrap();
+        let of = |s: &str| r["symbol_status"].as_array().unwrap().iter().find(|x| x["symbol"] == s).cloned();
+        assert!(of("ZZST1").is_none(), "a usable candle needs no reason");
+        assert!(r["data"].as_array().unwrap().iter().any(|x| x["symbol"] == "ZZST1" && x["status"] == "TRADED"));
+        for (s, want) in [("ZZST2", "INCOMPLETE_DATA"), ("ZZST3", "VERIFIED_NO_TRADE"), ("ZZST4", "UNKNOWN_UNVERIFIED"), ("ZZST5", "SUSPENDED_HALTED")] {
+            assert_eq!(of(s).unwrap()["status"], want, "{s}");
+        }
+        assert_eq!(of("ZZST5").unwrap()["in_expected"], false);
+        assert_eq!(r["expected"].as_u64().unwrap(), r["count"].as_u64().unwrap() + r["no_bar"].as_array().unwrap().len() as u64);
+        let listed = eod_day("2026-09-10", "listed").unwrap();
+        assert!(listed.get("symbol_status").is_none() && listed["data"][0].get("status").is_none(), "the other scopes stay as they were");
     }
 
     /// cargo test --release bulk_memory -- --ignored --nocapture

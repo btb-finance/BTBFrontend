@@ -685,12 +685,15 @@ fn classify(symbol: &str, name: Option<&str>, status: &str) -> (&'static str, bo
         "etf"
     } else if DEBT_SYMBOL.is_match(symbol) || DEBT_NAME.is_match(nm) {
         "debt"
-    } else if RIGHT_SYMBOL.is_match(symbol) || RIGHT_NAME.is_match(nm) {
+    } else if RIGHT_SYMBOL.is_match(symbol) {
         "right"
     } else if GEM_SYMBOL.is_match(symbol) {
         "gem"
+    // Before the name: a preference share sold as a right issue (ASLCPS, "Convt (Pref) Right") is still a share.
     } else if PREF_SYMBOL.is_match(symbol) {
         "preference"
+    } else if RIGHT_NAME.is_match(nm) {
+        "right"
     } else if placeholder {
         "other"
     } else {
@@ -1412,6 +1415,20 @@ pub async fn screener_quotes_refresh(http: &reqwest::Client, force: bool) -> Val
     json!({"stored": stored, "rejected": rejected, "rows": rows.len(), "indices": indices, "at": stamp})
 }
 
+/// Reads the page of every scanner share that has no candle for the last session, once PSX's file is in: a share that traded
+/// gets its candle, the others get dated proof that they did not (see eodcheck).
+pub async fn eod_gaps_check(http: &reqwest::Client, limit: Option<usize>) -> Value {
+    let session = settled_session(calendar::pkt_now());
+    let mut gaps = super::eodcheck::to_read(&session);
+    let total = gaps.len();
+    gaps.truncate(limit.unwrap_or(150).clamp(1, 200));
+    if gaps.is_empty() {
+        return json!({"session": session, "gaps": 0});
+    }
+    let res = company_quotes_refresh(http, Some(gaps.clone()), Some(gaps.len()), Some(1000)).await;
+    json!({"session": session, "gaps": total, "read": gaps.len(), "result": res})
+}
+
 pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<String>>, chunk: Option<usize>, delay_ms: Option<u64>) -> Value {
     let started = now_iso();
     let chunk = chunk.unwrap_or(50).clamp(1, 200);
@@ -1429,6 +1446,8 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
             sleep_ms(delay).await;
         }
         crate::watchdog::note(format!("companyQuotesRefresh {symbol}: fetch"));
+        // Taken before the request: the page can only prove sessions that were over by then.
+        let read_at = calendar::pkt_now();
         let html = match get_text(http, &format!("/company/{symbol}")).await {
             Ok(h) => h,
             Err(e) => {
@@ -1463,7 +1482,9 @@ pub async fn company_quotes_refresh(http: &reqwest::Client, symbols: Option<Vec<
         apply_face_value(&symbol, parsed.face_value).await;
         crate::watchdog::note(format!("companyQuotesRefresh {symbol}: quote"));
         let (quote, bar) = quote_from_company_page(&symbol, &parsed, parsed.sector.as_deref());
+        let through = settled_session(read_at);
         let r = apply_company_quote(&quote, bar.as_ref()).await;
+        super::eodcheck::record(&symbol, &parsed, &through).await;
         crate::watchdog::note(format!("companyQuotesRefresh {symbol}: announcements"));
         if r["quote"].as_bool() == Some(true) {
             quotes += 1;
@@ -2253,6 +2274,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "marketRefresh" => market_refresh(http, arg_bool(args, "force")).await,
         "newsRefresh" => news_refresh(http).await,
         "dedupeDividends" => dedupe_dividends().await,
+        "eodGapsCheck" => eod_gaps_check(http, arg_u64(args, "limit").map(|x| x as usize)).await,
         "classifyCompanies" => classify_companies().await,
         "normalizeQuoteUnits" => normalize_quote_units().await,
         "recomputeScreenerBatch" => recompute_screener_batch().await,
@@ -2298,6 +2320,7 @@ const JOBS: &[Job] = &[
     Job { name: "face values (dividends at the right face value)", func: "faceValueSweep", sched: Sched::Every(30), args: r#"{"limit":120}"#, psx: true },
     Job { name: "prices from company pages (catch-up)", func: "companyQuotesCatchUp", sched: Sched::Every(15), args: r#"{"limit":60}"#, psx: true },
     Job { name: "market summary bars (after close)", func: "marketSummaryDay", sched: Sched::At { hour: 11, minute: 30, days: WEEKDAYS }, args: r#"{"recompute":true}"#, psx: true },
+    Job { name: "shares without a candle (their PSX pages)", func: "eodGapsCheck", sched: Sched::Every(10), args: "{}", psx: true },
     Job { name: "market summary history rebuild", func: "marketSummaryCatchUp", sched: Sched::Every(20), args: r#"{"days":2200,"max":150}"#, psx: true },
     Job { name: "market summary catch-up", func: "marketSummaryCatchUp", sched: Sched::At { hour: 12, minute: 0, days: WEEKDAYS }, args: r#"{"days":45}"#, psx: true },
     Job { name: "sector list", func: "sectorsRefresh", sched: Sched::At { hour: 12, minute: 15, days: WEEKDAYS }, args: "{}", psx: false },
@@ -2520,6 +2543,10 @@ mod tests {
         assert_eq!((store::get("companies", "GCWLPRS").unwrap()["instrument_kind"].as_str(), store::get("companies", "GCWLPRS").unwrap()["eligible"].as_bool()), (Some("preference"), Some(false)));
         upsert_company(&base("CLCPS", "Chenab Limited Preference")).await;
         assert_eq!(store::get("companies", "CLCPS").unwrap()["instrument_kind"], "preference");
+        upsert_company(&base("ASLCPS", "Aisha Steel Convt (Pref) Right")).await;
+        assert_eq!(store::get("companies", "ASLCPS").unwrap()["instrument_kind"], "preference");
+        upsert_company(&base("ZZC8", "Some Co Right")).await;
+        assert_eq!(store::get("companies", "ZZC8").unwrap()["instrument_kind"], "right");
         upsert_company(&base("AMBLR4", "Apna Microfinance Right 4")).await;
         assert_eq!(store::get("companies", "AMBLR4").unwrap()["instrument_kind"], "right");
         // A later write without a name keeps the stored one and the kse100 flag.
@@ -2537,6 +2564,28 @@ mod tests {
         for s in ["ZZC6", "ZZC7"] {
             let c = store::get("companies", s).unwrap();
             assert_eq!((c["listing_status"].as_str(), c["market_classification"].as_str(), c["eligible"].as_bool()), (Some("listed"), Some("non-compliant"), Some(true)), "{s}");
+        }
+    }
+
+    /// Today's real file and real pages: cargo test eod_gaps_live -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn eod_gaps_live() {
+        let session = settled_session(calendar::pkt_now());
+        let http = reqwest::Client::new();
+        for s in ["SUHJ", "CJPL", "ACPL", "ARM", "CHWC", "SML", "GEMNETS", "ASRL", "LUCK", "TPLI"] {
+            upsert_company(&json!({"symbol": s, "name": format!("{s} Limited"), "retrieved_at": now_iso()})).await;
+        }
+        println!("file {}", market_summary_day(&http, Some(session.clone()), false).await);
+        println!("check {}", eod_gaps_check(&http, None).await);
+        println!("again {}", eod_gaps_check(&http, None).await);
+        let r = super::super::api_market::eod_day(&session, "scanner").unwrap();
+        println!("count {} expected {} {}", r["count"], r["expected"], r["status_counts"]);
+        for x in r["data"].as_array().unwrap().iter().filter(|x| x["source"] != OFFICIAL || x["symbol"] == "LUCK") {
+            println!("bar {x}");
+        }
+        for x in r["symbol_status"].as_array().unwrap() {
+            println!("{x}");
         }
     }
 

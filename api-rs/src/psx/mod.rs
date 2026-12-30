@@ -17,6 +17,7 @@ pub mod accounts;
 pub mod api_market;
 pub mod api_stocks;
 pub mod ingest;
+pub mod eodcheck;
 pub mod web;
 pub mod edge;
 pub mod widget;

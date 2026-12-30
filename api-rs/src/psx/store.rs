@@ -15,6 +15,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 pub const TABLES: &[&str] = &[
     "sectors", "companies", "quotes", "daily_prices", "dividends", "corporate_actions", "financials", "announcements", "news",
     "market_indices", "index_quotes", "sector_stats", "dataset_freshness", "screener_stats", "ingest_runs", "benchmark_snapshots",
+    "eod_checks",
 ];
 
 /// The natural key of a document in a table: what makes it unique in PSX Lens (its unique indexes).
@@ -23,7 +24,7 @@ pub fn key_of(table: &str, d: &Value) -> Option<String> {
     let j = |parts: &[Option<String>]| -> Option<String> { Some(parts.iter().map(|p| p.clone().unwrap_or_default()).collect::<Vec<_>>().join("|")) };
     match table {
         "sectors" => s("slug"),
-        "companies" | "quotes" | "screener_stats" => s("symbol"),
+        "companies" | "quotes" | "screener_stats" | "eod_checks" => s("symbol"),
         "daily_prices" => j(&[s("symbol"), s("trade_date")]),
         "dividends" => j(&[s("symbol"), s("ann_key")]),
         "corporate_actions" => j(&[s("symbol"), s("action_key")]),
@@ -69,7 +70,7 @@ fn bump() {
 }
 
 /// Bookkeeping tables: written on every run, never shown as market data.
-const UNWATCHED: &[&str] = &["ingest_runs", "dataset_freshness"];
+const UNWATCHED: &[&str] = &["ingest_runs", "dataset_freshness", "eod_checks"];
 
 /// Fields that record when something was fetched or computed, not what it says.
 const STAMPS: &[&str] = &["retrieved_at", "computed_at", "updated_at", "started_at", "finished_at", "ran_at", "loaded_at", "timestamp", "ts", "at"];
