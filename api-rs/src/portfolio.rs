@@ -60,7 +60,6 @@ const NOT_YET: &[(&str, &str)] = &[
     ("uniswap", "LP positions: see wallet_positions"),
     ("curve-dex", "LP positions: see wallet_positions"),
     ("liquity-v2", "troves (coming next)"),
-    ("hyperliquid", "perp account (coming next)"),
     ("polymarket", "prediction shares (coming next)"),
     ("ens", "names (coming next)"),
 ];
@@ -784,7 +783,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             continue;
         }
         // A chain that gained a lending market is read in full again.
-        let list = list_hash(&cands).wrapping_add(pools.iter().filter(|(c, ..)| *c == chain).count() as u64);
+        let list = list_hash(&cands).wrapping_add(pools.iter().filter(|(c, ..)| *c == chain).count() as u64 + crate::outside::has_loans(chain) as u64);
         let known = mem.get(&chain).filter(|m| {
             !fresh && !crate::walletcheck::stale(&wallet, chain, m.scanned_at * 1000) && m.list == list && now - m.scanned_at < FULL_EVERY_SECS && nonces.get(&chain).copied().flatten() == Some(m.nonce)
         });
@@ -819,9 +818,21 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     );
     // EigenLayer is one cheap read on Ethereum (getDeposits), so it always runs.
     // Locked positions, every Yield Basis market, and tokens no registry entry names (pairs, vaults): src/extra.rs.
-    let (scans, loans, late, eigen, extra) = futures::join!(scans, loans, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known));
+    // Loans and deposits that no token shows (Compound V3, Morpho), Pendle and the Hyperliquid account: src/outside.rs.
+    let hidden_loans = join_all(
+        live.iter().copied().filter(|c| crate::outside::has_loans(*c) && (full_chains.contains(c) || mem.get(c).map(|m| m.aave).unwrap_or(false))).map(|c| {
+            let (w, known) = (wallet.clone(), nonces.get(&c).copied().flatten());
+            async move {
+                let n = match known { Some(n) => Some(n), None => nonce(http, c, &w).await };
+                (c, crate::outside::loans(http, c, &w, n).await)
+            }
+        }),
+    );
+    let pendle = crate::outside::pendle(http, &wallet, only.as_ref());
+    let hyper = async { if only.is_none() { crate::outside::hyperliquid(http, &wallet).await } else { Default::default() } };
+    let (hidden_loans, pendle, hyper, (scans, loans, late, eigen, extra)) = futures::join!(hidden_loans, pendle, hyper, async { futures::join!(scans, loans, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known)) });
     nonces.extend(late);
-    let loan_on: HashSet<i64> = loans.iter().filter(|(.., x)| x.is_some()).map(|(c, ..)| *c).collect();
+    let loan_on: HashSet<i64> = loans.iter().filter(|(.., x)| x.is_some()).map(|(c, ..)| *c).chain(hidden_loans.iter().filter(|(_, f)| !f.groups.is_empty() || !f.not_counted.is_empty()).map(|(c, _)| *c)).collect();
 
     let mut holdings = Vec::new();
     let mut scanned = Vec::new();
@@ -914,6 +925,22 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         g.2 += usd;
         g.3.extend(eigen);
     }
+    let mut not_counted: Vec<Value> = Vec::new();
+    for f in hidden_loans.into_iter().map(|(_, f)| f).chain([pendle, hyper]) {
+        debt += f.debt;
+        total += f.debt; // the rows below are net of what is owed; the total is what is held
+        not_counted.extend(f.not_counted);
+        for g in f.groups {
+            total += g.usd;
+            let e = groups.entry(g.protocol).or_insert_with(|| (g.slug, g.category, 0.0, vec![]));
+            e.2 += g.usd;
+            for p in &g.positions {
+                let kind = match p["kind"].as_str() { Some("fixed") => "fixed", Some("yield") => "yield", Some("lp") => "lp", Some("perps") => "perps", Some("spot") => "spot", Some("staked") => "staked", Some("vault") => "vault", _ => "lent" };
+                *by_kind.entry(kind).or_default() += p["suppliedUsd"].as_f64().or(p["usd"].as_f64()).unwrap_or(0.0).max(0.0);
+            }
+            e.3.extend(g.positions);
+        }
+    }
     for g in extra.groups {
         for p in &g.positions {
             let u = p["usd"].as_f64().unwrap_or(0.0);
@@ -966,8 +993,9 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "vaultsChecked": markets.iter().filter(|m| m.kind != "lend" && m.address.as_deref().map(|a| a.len() == 42).unwrap_or(false)).count(),
             "otherBlockchains": non_evm,
             "notReadHereYet": pending,
+            "notCounted": not_counted,
         },
-        "kinds": { "locked": "locked or vote escrowed (sAERO with its votes, veYB)", "rewards": "coins earned and ready to claim (sAERO voting rewards), with the tool that claims them", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
+        "kinds": { "fixed": "Pendle PT: a fixed yield until its date, at today's value", "yield": "Pendle YT: the yield until its date", "perps": "a Hyperliquid perps account, with its open positions", "spot": "coins on Hyperliquid", "locked": "locked or vote escrowed (sAERO with its votes, veYB)", "rewards": "coins earned and ready to claim (sAERO voting rewards), with the tool that claims them", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
@@ -981,7 +1009,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "wallet_portfolio",
         "title": "Everything a wallet holds in DeFi",
-        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave, SparkLend, HyperLend and Venus supplied and borrowed with the health factor, Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), staked AERO with its votes, daily earnings and every coin to claim, Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
+        "description": "What a wallet holds across the protocols BTB supports, on every EVM chain they run on (about 36), or on Solana for a Solana address (SOL, tokens, Jupiter, Meteora, STKESOL, Pump coins and Pump creator fees to claim): Aave, SparkLend, HyperLend and Venus supplied and borrowed with the health factor, Compound V3 and Morpho loans and deposits, Pendle PT, YT and LP, a Hyperliquid account (perps, spot, staked HYPE, vaults), Morpho and other vault shares with the underlying, liquid staking and restaking (Lido, Rocket Pool, Renzo, Origin, StakeStone), staked AERO with its votes, daily earnings and every coin to claim, Ethena, Sky, Usual, Maple, Falcon, Inverse, Olympus and more, stablecoins and protocol tokens. Grouped by protocol with USD values, totals by kind, and which chains were scanned. LP positions are in wallet_positions. Remembers which protocols each wallet uses, so later looks are fast. Public on-chain data, read-only; cached a minute.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "An EVM address (0x...) or a Solana address." },
             "fresh": { "type": "boolean", "description": "Scan every protocol on every chain now instead of only what the wallet used (default false)." },

@@ -13,8 +13,8 @@ use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
 /// (chain, position manager). Unichain's nodes answer a wallet's whole transfer history at once; of Robinhood Chain's
-/// only one does, and not always. About 44 MB in all, four bytes for each position.
-const MANAGERS: [(i64, &str); 5] = [(4663, "0x58daec3116aae6d93017baaea7749052e8a04fa7"), (5042, "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b"), (1, "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e"), (56, "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b"), (8453, "0x7c5f5a4bbd8fd63184577525326123b519429bdc")];
+/// only one does, and not always. About 48 MB in all, four bytes for each position.
+const MANAGERS: [(i64, &str); 9] = [(42161, "0xd88f38f930b7952f2db2432cb002e7abbf3dd869"), (10, "0x3c3ea4b57a46241e54610e5f022e5c45859a1017"), (137, "0x1ec2ebf4f37e7363fdfe3551602425af0b3ceef9"), (43114, "0xb74b1f14d2754acfcbbe1a221023a5cf50ab8acd"), (4663, "0x58daec3116aae6d93017baaea7749052e8a04fa7"), (5042, "0x6049c9a0e26405c0985f9e3685c87d0ae917f82b"), (1, "0xbd216513d74c8cf14cf4747e6aaa6420ff64ee9e"), (56, "0x7a4a5c919ae2541aed11041a1aeee68f1287f95b"), (8453, "0x7c5f5a4bbd8fd63184577525326123b519429bdc")];
 const STEP: usize = 2_000;
 /// Where every position manager keeps its owners, how many each wallet holds, and the next number (checked against
 /// ownerOf, balanceOf and nextTokenId on all six chains).
@@ -450,7 +450,7 @@ mod tests {
     }
 
     /// Every chain with Uniswap V4: (chain, position manager).
-    const ALL: [(i64, &str); 6] = [MANAGERS[0], MANAGERS[1], MANAGERS[2], MANAGERS[3], MANAGERS[4], (130, "0x4529a01c7a0410167c5740c487a8de60232617bf")];
+    const ALL: [(i64, &str); 10] = [MANAGERS[0], MANAGERS[1], MANAGERS[2], MANAGERS[3], MANAGERS[4], MANAGERS[5], MANAGERS[6], MANAGERS[7], MANAGERS[8], (130, "0x4529a01c7a0410167c5740c487a8de60232617bf")];
 
     #[test]
     fn the_programs_build() {

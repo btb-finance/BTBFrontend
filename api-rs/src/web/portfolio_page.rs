@@ -249,6 +249,29 @@ fn proto_rows(g: &Value, demo: bool) -> String {
     if !demo && s(g, "slug") == "aero" && let Some(h) = aero_rows(g) {
         return h;
     }
+    // Loans, fixed yields and accounts that no token shows (src/outside.rs): a row each, saying what is owed.
+    // The ones with a health bar or an end date have their card above, so they are left out here, money and all.
+    if !demo && all.iter().any(|p| own_row(p) && has_card(p)) {
+        let (cards, rest): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|p| own_row(p) && has_card(p));
+        let mut g = g.clone();
+        g["usd"] = json!(num(&g["usd"]) - cards.iter().map(|p| num(&p["usd"])).sum::<f64>());
+        g["positions"] = json!(rest);
+        return proto_rows(&g, demo);
+    }
+    let told: Vec<&Value> = all.iter().filter(|p| !demo && own_row(p) && worth(p).abs() >= 1.0).collect();
+    if !told.is_empty() {
+        let name = s(g, "protocol");
+        let mut h: String = told.iter().map(|p| prow(&ico, s(p, "name"), &if s(p, "chain") == name { name.to_string() } else { format!("{name} · {}", s(p, "chain")) }, &money_cell(&json!(worth(p))), &row_status(p))).collect();
+        let rest: Vec<Value> = all.iter().filter(|p| !own_row(p)).cloned().collect(); // pennies are left out
+        if !rest.is_empty() {
+            let usd: f64 = rest.iter().map(|p| num(&p["usd"])).sum();
+            let mut g = g.clone();
+            g["positions"] = json!(rest);
+            g["usd"] = json!(usd);
+            h.push_str(&proto_rows(&g, demo));
+        }
+        return h;
+    }
     let mine: Vec<(String, &Value)> = all.iter().filter(|p| !demo && worth(p) >= 0.01).filter_map(|p| Some((withdraw_href(s(g, "protocol"), p)?, p))).collect();
     if mine.is_empty() {
         let n = count(&g["positions"]);
@@ -272,6 +295,32 @@ fn proto_rows(g: &Value, demo: bool) -> String {
         h.push_str(&prow(&ico, s(g, "protocol"), "Other positions", &live(&live_key("o", "", &s(g, "protocol").replace(' ', "")), &dollars(rest)), ""));
     }
     h
+}
+
+/// Positions that say more by themselves than as a count: a Morpho or Compound market, a Pendle part, a Hyperliquid balance.
+fn own_row(p: &Value) -> bool {
+    matches!(s(p, "kind"), "fixed" | "yield" | "perps" | "spot" | "staked") || p["market"].is_string() || p["chainId"] == "hyperliquid" || s(p, "kind") == "lent" && (p["collateral"].is_array() || p["collateral"].is_object() || p["lent"].is_object())
+}
+
+fn has_card(p: &Value) -> bool {
+    p["healthFactor"].is_number() || p["maturity"].is_string()
+}
+
+fn row_status(p: &Value) -> String {
+    if num(&p["usd"]) < 0.0 {
+        return String::new(); // the name says borrowed and the value how much
+    }
+    let owed = num(&p["borrowedUsd"]);
+    if owed >= 0.01 {
+        return format!("Owes {}", dollars(owed));
+    }
+    if let Some(n) = p["open"].as_array().map(Vec::len).filter(|n| *n > 0) {
+        return format!("{n} open");
+    }
+    match (&p["amount"], s(p, "symbol")) {
+        (a, sym) if a.is_number() && !sym.is_empty() => format!("{} {sym}", sig(num(a))),
+        _ => String::new(),
+    }
 }
 
 /// The kind of a protocol in plain words.
@@ -908,23 +957,32 @@ fn render_overview(wallet: &str, o: &Value, demo: bool) -> String {
     for g in &protos {
         let (proto, ico) = (s(g, "protocol"), app_ico(g).replace("pico", ""));
         for p in g["positions"].as_array().into_iter().flatten() {
+            // Pennies left in a market are in the total, not on a card.
+            if own_row(p) && num(&p["usd"]).abs().max(num(&p["borrowedUsd"])) < 1.0 {
+                continue;
+            }
             if let Some(hf) = p["healthFactor"].as_f64() {
                 let pct = ((hf / 3.0) * 100.0).clamp(10.0, 100.0);
                 let cls = if hf < 1.25 { " bad" } else if hf < 1.6 { " warn" } else { "" };
                 let tone = if hf < 1.25 { "red" } else if hf < 1.6 { "amber" } else { "green" };
                 let drop = p["liquidationDropPct"].as_f64().map(|d| format!("Buffer {d:.1}% &middot; safe above 1.5")).unwrap_or_else(|| "Safe above 1.5".into());
+                // One market of many (Morpho, Compound) says which one and what is owed.
+                let (place, drop) = if own_row(p) { (format!("{} &middot; {}", esc(s(p, "name")), esc(s(p, "chain"))), format!("Owes {} &middot; safe above 1.5", dollars(num(&p["borrowedUsd"])))) } else { (format!("{} &middot; Lending", esc(s(p, "chain"))), drop) };
                 let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
                 defi_rows.push_str(&format!(
-                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Lending</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Health factor</span><b class="mono" style="color:var(--{tone})">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:var(--t-foot)">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{}</b><div class="muted" style="font-size:var(--t-foot)">{place}</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Health factor</span><b class="mono" style="color:var(--{tone})">{hf:.2}</b></div><div class="hfbar{cls}"><i style="width:{pct:.0}%"></i></div><div class="muted" style="font-size:var(--t-foot)">{drop}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
                     esc(proto),
-                    esc(s(p, "chain")),
                     dollars(num(&p["suppliedUsd"]) - num(&p["borrowedUsd"])),
                 ));
             } else if let Some(mat) = p["maturity"].as_str() {
                 let apy_pill = p["apyPct"].as_f64().map(|a| format!(r#"<div class="pf-apy">{a:.1}% APY</div>"#)).unwrap_or_default();
+                // How far along it is needs the start date, which a real position does not give: no bar then.
+                let bar = if demo { r#"<div class="hfbar"><i class="hatch-gray" style="width:45%"></i></div>"# } else { "" };
                 defi_rows.push_str(&format!(
-                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{proto}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; Fixed yield</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">Matures {mat}</span></div><div class="hfbar"><i class="hatch-gray" style="width:45%"></i></div><div class="muted" style="font-size:var(--t-foot)">{}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
+                    r#"<div class="pf-posrow"><div style="display:flex;align-items:center;gap:12px">{ico}<div><b>{proto}</b><div class="muted" style="font-size:var(--t-foot)">{} &middot; {}</div></div></div><div><div style="display:flex;justify-content:space-between;font-size:var(--t-foot)"><span class="muted">{} {mat}</span></div>{bar}<div class="muted" style="font-size:var(--t-foot)">{}</div></div><div style="text-align:right"><div class="mono" style="font-weight:600">{}</div>{apy_pill}</div></div>"#,
                     esc(s(p, "chain")),
+                    match s(p, "kind") { "yield" => "Yield only", "lp" => "Liquidity", _ => "Fixed yield" },
+                    if p["matured"] == true { "Ended, ready to redeem since" } else { "Matures" },
                     esc(s(p, "symbol")),
                     dollars(num(&p["usd"])),
                 ));
@@ -1078,6 +1136,19 @@ pub async fn do_action(State(app): State<App>, Path(wallet): Path<String>, Query
 #[cfg(test)]
 mod tests {
     /// Auto stands beside Manage only where auto rebalance works, and says when it is on.
+    #[test]
+    fn loans_and_accounts_say_what_is_owed() {
+        let g = json!({ "protocol": "Morpho", "slug": "morpho", "category": "Vault", "usd": 60.0, "positions": [
+            { "chainId": 1, "chain": "Ethereum", "kind": "lent", "name": "WBTC / USDT", "suppliedUsd": 100.0, "borrowedUsd": 60.0, "healthFactor": 1.4, "usd": 40.0, "collateral": { "symbol": "WBTC" } },
+            { "chainId": 1, "chain": "Ethereum", "kind": "vault", "name": "Steakhouse USDC", "usd": 20.0, "address": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "underlying": { "symbol": "USDC", "amount": "20" } }] });
+        let h = proto_rows(&g, false);
+        assert!(!h.contains("WBTC / USDT") && h.contains("kind=unvault") && !h.contains("Other positions"), "{h}");
+        let g = json!({ "protocol": "Hyperliquid", "slug": "hyperliquid", "usd": 65.0, "positions": [
+            { "chainId": "hyperliquid", "chain": "Hyperliquid", "kind": "staked", "name": "HYPE staked", "symbol": "HYPE", "amount": 1.0, "usd": 65.0 }] });
+        let h = proto_rows(&g, false);
+        assert!(h.contains("1 HYPE") && !h.contains("Hyperliquid · Hyperliquid"), "{h}");
+    }
+
     #[test]
     fn a_position_offers_auto_where_it_works() {
         let mut p = json!({ "chain": "Base", "chainId": 8453, "tokenId": "7", "positionManager": crate::autolp::plan::AERO_PM, "pair": "A-B", "dex": "Aero", "valueUsd": 5.0 });

@@ -763,6 +763,40 @@ pub async fn rows(http: &reqwest::Client, chain: i64, l: &Loans) -> (Vec<Row>, V
     (out, unpriced)
 }
 
+/// Money lent out: a deposit of the coin a market lends, not used as collateral.
+pub struct Lent {
+    pub protocol: &'static str,
+    pub market: String,
+    /// Compound's market is itself the token the lender holds; Morpho gives none.
+    pub receipt: Option<String>,
+    pub token: String,
+    pub symbol: String,
+    pub amount: Value,
+    pub usd: f64,
+}
+
+pub async fn lent(http: &reqwest::Client, chain: i64, l: &Loans) -> Vec<Lent> {
+    let mut raw: Vec<(&'static str, String, Option<String>, String, f64)> = Vec::new();
+    for c in l.comets.iter().flatten().filter(|c| !c.supplied.is_zero()) {
+        raw.push(("Compound V3", c.comet.clone(), Some(c.comet.clone()), c.base.clone(), f(c.supplied)));
+    }
+    for m in l.morpho.iter().flatten().filter(|m| !m.supply_shares.is_zero()) {
+        // Morpho's own way: one virtual token to a million virtual shares.
+        raw.push(("Morpho", m.id.clone(), None, m.loan_token.clone(), f(m.supply_shares) * (f(m.totals[0]) + 1.0) / (f(m.totals[1]) + 1e6)));
+    }
+    if raw.is_empty() {
+        return vec![];
+    }
+    let toks: Vec<String> = raw.iter().map(|r| r.3.clone()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let keys: Vec<(i64, String)> = toks.iter().map(|t| (chain, t.clone())).collect();
+    let (names, usd) = futures::join!(names(http, chain, &toks), crate::portfolio::prices(http, &keys));
+    raw.into_iter().filter_map(|(protocol, market, receipt, token, x)| {
+        let ((symbol, dec), px) = (names.get(&token)?.clone(), usd.get(&(chain, token.clone()))?);
+        let n = x / 10f64.powi(dec as i32);
+        (n * px >= 0.01).then(|| Lent { protocol, market, receipt, token, symbol, amount: crate::pools::num((n * 1e8).round() / 1e8), usd: n * px })
+    }).collect()
+}
+
 /// Kept 20 seconds, so a crash test right after a health check does not read again. At most 200 wallets.
 pub async fn recent(http: &reqwest::Client, chain: i64, wallet: &str) -> (Places, Loans) {
     type Kept = HashMap<(i64, String), (Instant, Places, Loans)>;

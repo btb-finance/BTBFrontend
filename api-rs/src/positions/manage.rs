@@ -578,7 +578,7 @@ fn remember(chain: i64, wallet: &str, id: u128, npm: &Option<String>, f: &Found)
 
 fn arg_position(a: &Map<String, Value>) -> Result<(i64, String, u128, Option<String>), ToolError> {
     let c = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
-    let chain = crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc, unichain or elysium"))?;
+    let chain = crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad(WHICH))?;
     let wallet = opt_str(a, "wallet")?.unwrap_or_default().trim().to_lowercase();
     if !crate::launchpads::is_addr(&wallet) {
         return Err(bad("wallet must be a 0x address"));

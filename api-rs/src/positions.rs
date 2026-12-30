@@ -26,7 +26,9 @@ const ZERO: &str = "0x0000000000000000000000000000000000000000";
 pub(crate) const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
 /// Most position NFTs read of one wallet on one manager, open or closed; what is left out is named in notRead.
 const MOST: usize = 2_000;
-const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901];
+const CHAINS: &[i64] = &[1, 8453, 56, 4663, 5042, 130, 99901, 42161, 10, 137, 43114, 42220];
+/// The same chains, for an error.
+const WHICH: &str = "chain must be ethereum, base, bnb, robinhood, arc, unichain, elysium, arbitrum, optimism, polygon, avalanche or celo";
 
 fn chain_name(id: i64) -> &'static str {
     match id {
@@ -37,6 +39,11 @@ fn chain_name(id: i64) -> &'static str {
         5042 => "Arc",
         130 => "Unichain",
         99901 => "Elysium",
+        42161 => "Arbitrum",
+        10 => "Optimism",
+        137 => "Polygon",
+        43114 => "Avalanche",
+        42220 => "Celo",
         _ => "?",
     }
 }
@@ -64,6 +71,16 @@ pub(crate) struct Dex {
 
 /// The same deployments src/protocols/lpChains.ts reads, generated from it on 2026-11-28 (full addresses, not typed).
 pub(crate) const DEXES: &[Dex] = &[
+    // Each manager's factory was read from it on chain 2026-12-30. Pancake V3 has nothing at its usual address on Polygon.
+    Dex { chain: 42161, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
+    Dex { chain: 10, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
+    Dex { chain: 137, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
+    Dex { chain: 43114, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x655C406EBFa14EE2006250925e54ec43AD184f8B", factory: "0x740b1c1de25031C31FF4fC9A62f554A55cdC1baD", layout: Layout::V3 },
+    Dex { chain: 42220, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0x3d79EdAaBC0EaB6F08ED885C05Fc0B014290D95A", factory: "0xAfE208a311B21f13EF87E33A90049fC17A7acDEc", layout: Layout::V3 },
+    Dex { chain: 42161, label: "Pancake V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
+    Dex { chain: 42161, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xF0cBce1942A68BEB3d1b73F0dd86C8DCc363eF49", factory: "0x1af415a1EbA07a4986a52B6f2e7dE7003D82231e", layout: Layout::V3 },
+    Dex { chain: 137, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xb7402ee99F0A008e461098AC3A27F4957Df89a40", factory: "0x917933899c6a5F8E37F31E19f92CdBFF7e8FF0e2", layout: Layout::V3 },
+    Dex { chain: 56, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xF70c086618dcf2b1A461311275e00D6B722ef914", factory: "0x126555dd55a39328F69400d6aE4F782Bd4C34ABb", layout: Layout::V3 },
     // Elysium (Kinetiq, chain 99901): Aero's position manager at its usual address, "Slipstream V3 Deposit", factory
     // read from it on chain 2026-11-28 (not in Aero's public deployment files).
     Dex { chain: 99901, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xefd7a089d3057f05189b05f74ffcf30610c42891", layout: Layout::Slip },
@@ -107,6 +124,11 @@ pub(crate) fn v4_of(chain: i64) -> Option<(&'static str, &'static str)> {
 }
 
 const V4S: &[V4] = &[
+    // Each manager and its StateView name the same PoolManager (read on chain 2026-12-30).
+    V4 { chain: 42161, posm: "0xd88F38F930b7952f2DB2432Cb002E7abbF3dD869", state_view: "0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990", deploy_block: 0 },
+    V4 { chain: 10, posm: "0x3C3Ea4B57a46241e54610e5f022E5c45859A1017", state_view: "0xc18a3169788F4F75A170290584ECA6395C75Ecdb", deploy_block: 0 },
+    V4 { chain: 137, posm: "0x1Ec2eBf4F37E7363FDfe3551602425af0B3ceef9", state_view: "0x5eA1bD7974c8A611cBAB0bDCAFcB1D9CC9b3BA5a", deploy_block: 0 },
+    V4 { chain: 43114, posm: "0xB74b1F14d2754AcfcbBe1a221023a5cf50Ab8ACD", state_view: "0xc3c9e198c735a4b97e3e683f391ccbdd60b69286", deploy_block: 0 },
     // Unichain: PositionManager and StateView, both pointing at PoolManager 0x1f98...0004 (checked 2026-11-28).
     V4 { chain: 130, posm: "0x4529A01c7A0410167c5740C487A8DE60232617bf", state_view: "0x86e8631A016F9068C3f085fAF484Ee3F5fDee8f2", deploy_block: 0 },
     V4 { chain: 1, posm: "0xbD216513d74C8cf14cf4747E6AaA6420FF64ee9e", state_view: "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227", deploy_block: 21680000 },
@@ -1179,7 +1201,10 @@ async fn rows(http: &reqwest::Client, wallet: &str, all: &[Pos], jobs: &[Value],
             8453 => "0x4200000000000000000000000000000000000006".into(),
             56 => "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c".into(),
             1 => "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into(),
-            130 => "0x4200000000000000000000000000000000000006".into(),
+            130 | 10 => "0x4200000000000000000000000000000000000006".into(),
+            42161 => "0x82af49447d8a07e3bd95bd0d56f35241523fbab1".into(),
+            137 => "0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270".into(),
+            43114 => "0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7".into(),
             99901 => "0xba876237b0f021a6c6d852d6c26e107997cc5e81".into(),
             _ => t.to_string(),
         }
@@ -1280,7 +1305,7 @@ async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client) -> Result<V
         return Err(bad("address must be a 0x wallet address"));
     }
     let only = match opt_str(a, "chain")? {
-        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad("chain must be ethereum, base, bnb, robinhood, arc, unichain or elysium"))?),
+        Some(c) => Some(crate::lite::token_chain_id(&c).filter(|id| CHAINS.contains(id)).ok_or_else(|| bad(WHICH))?),
         None => None,
     };
     let chains: Vec<i64> = CHAINS.iter().copied().filter(|c| only.is_none_or(|o| o == *c)).collect();

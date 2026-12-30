@@ -377,20 +377,13 @@ pub(super) async fn staked(http: &reqwest::Client, d: &Dex, wallets: &[String], 
 mod tests {
     use super::*;
 
-    /// Not among the chains wallet_positions reads yet; here to compare on one more chain.
-    const ARBITRUM: [Dex; 3] = [
-        Dex { chain: 42161, label: "Uniswap V3", protocol: "uniswap-v3", npm: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88", factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984", layout: Layout::V3 },
-        Dex { chain: 42161, label: "Pancake V3", protocol: "pancakeswap-v3", npm: "0x46A15B0b27311cedF172AB29E4f4766fbE7F4364", factory: "0x0BFbCF9fa4f9C56B0F40a671Ad40E0805A091865", layout: Layout::V3 },
-        Dex { chain: 42161, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xF0cBce1942A68BEB3d1b73F0dd86C8DCc363eF49", factory: "0x1af415a1EbA07a4986a52B6f2e7dE7003D82231e", layout: Layout::V3 },
-    ];
-
     fn dexes(chain: i64) -> Vec<&'static Dex> {
-        if chain == 42161 { ARBITRUM.iter().collect() } else { DEXES.iter().filter(|d| d.chain == chain).collect() }
+        DEXES.iter().filter(|d| d.chain == chain).collect()
     }
 
     #[test]
     fn every_program_builds() {
-        for c in CHAINS.iter().copied().chain([42161]) {
+        for c in CHAINS.iter().copied() {
             let l = dexes(c);
             for from in 0..l.len() {
                 let code = held_code(&l, 3, (from, 1, 7), 60_000_000);

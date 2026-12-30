@@ -79,7 +79,7 @@ pub const GUIDES: &[Guide] = &[
         slug: "free-lp-position-tracker",
         title: "Free LP Position Trackers That Cover Many DEXes",
         desc: "Free ways to track liquidity positions across several decentralized exchanges: BTB Finance, trackdefi and Zerion. Chains, staked positions, uncollected fees and API access compared.",
-        answer: "Three trackers are free and need only a wallet address. BTB Finance shows LP positions on Ethereum, Base, BNB Chain, Robinhood Chain, Arc, Unichain and Solana, with range, uncollected fees and staked positions, and gives the same data through a free API. trackdefi covers more networks for LP positions. Zerion is the widest for a whole portfolio.",
+        answer: "Three trackers are free and need only a wallet address. BTB Finance shows LP positions on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Celo, Robinhood Chain, Arc, Unichain and Solana, with range, uncollected fees and staked positions, and gives the same data through a free API. trackdefi covers more networks for LP positions. Zerion is the widest for a whole portfolio.",
         head: &["Tracker", "LP networks and DEXes", "Staked positions", "Free API", "Best for"],
         rows: &[
             &["BTB Finance", "6 EVM chains and Solana: Uniswap V3 and V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Ramses, Orca, Raydium and more", "Yes, gauges and farms", "Yes, no key needed", "Tracking and managing in one place, and AI agents"],

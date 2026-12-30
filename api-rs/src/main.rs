@@ -31,6 +31,7 @@ mod logos;
 mod pnl;
 mod contracts;
 mod extra;
+mod outside;
 mod indexers;
 mod overview;
 mod solana;
