@@ -276,7 +276,7 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
             format!("Best Place to Earn {named} Yield Today (Up to {} APY)", pc(*apy)),
             format!("Compare {count} live {named} DeFi yields across Aave, Morpho, Compound, Pendle, Euler, and Kamino. Top live {named} rate today is {} on {proto} ({ch}, {tvl} TVL). Deposit directly on BTB.", pc(*apy)),
             format!("Best place to earn {named} yield today"),
-            format!("The best {} rate now is {} on {} ({}, {} in it), of {count} places.", if token.is_empty() { "" } else { token }, pc(*apy), esc(proto), esc(ch), esc(tvl)).replace("best  rate", "best rate"),
+            format!("The best {} rate now is {} on {} ({}, {} in it), of {}.", if token.is_empty() { "" } else { token }, pc(*apy), esc(proto), esc(ch), esc(tvl), ui::count(count, "place")).replace("best  rate", "best rate"),
         ),
         None if is_staking => (
             "Best Crypto Staking Yields Today (ETH, SOL & Liquid Staking)".to_string(),

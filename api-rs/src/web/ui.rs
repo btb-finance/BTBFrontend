@@ -186,6 +186,8 @@ main .copybox>button{position:absolute;top:0;right:4px;height:44px!important;min
 .ql>div:target{background:var(--blue-soft)}.da b a{color:var(--text)}main .tr-lk{height:36px;min-height:0;padding:0 8px;border:0;background:none;color:var(--blue);font-size:var(--t-sub);font-weight:600}main .tr-lk:hover{background:none;opacity:.7}.tr-keyin.tr-keyin{height:var(--ctl);border:0;border-radius:999px;padding:0 16px;background:var(--fill);font-family:var(--font)}.da .v{margin:0;font-size:var(--t-title3)}@media (min-width:641px){.da .r:not(:last-child){min-width:150px}}@media (max-width:640px){.da>div{flex-wrap:wrap}.da span:first-child{flex:1 1 100%}.da .r{text-align:left;max-width:none;flex:1}.da .r:last-child{flex:none;margin-left:auto}}
 /* The rest of a page, behind one button. */
 main details.more{margin:16px 0 0}main details.more>summary{display:flex;align-items:center;justify-content:center;width:max-content;min-height:var(--ctl);margin:0 auto;padding:0 18px;border:0;border-radius:999px;background:var(--fill);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.more>summary::-webkit-details-marker{display:none}main details.more[open]>summary{display:none}main details.more h2{font-size:var(--t-head);margin:16px 0 6px}
+/* Questions about what the page shows, answered in full sentences: closed for people, read whole by search engines. */
+main details.qa{margin:16px 0}main details.qa>summary{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--ctl);padding:0 18px;border-radius:999px;background:var(--fill);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.qa>summary::-webkit-details-marker{display:none}.qa>div{margin-top:12px;padding:18px 20px;border-radius:var(--r);background:var(--card)}.qa h3{margin:16px 0 4px;font-size:var(--t-body);overflow-wrap:anywhere}.qa h3:first-child{margin-top:0}.qa p{margin:0;color:var(--soft);font-size:var(--t-body);overflow-wrap:anywhere}
 main>.sect.sect{margin-top:16px;margin-bottom:16px}
 /* What needs attention: the first one leads, the rest follow quietly. A dot says how bad. */
 .now{margin:8px 0 14px}.now>a,.now details>a{position:relative;display:block;padding:9px 0 9px 22px;color:var(--text)}.now a::before,.now-s::before{content:"";position:absolute;left:0;top:1.05em;width:9px;height:9px;border-radius:50%;background:var(--line2)}.now a.bad::before,.now-s.bad::before{background:var(--red)}.now a.careful::before,.now-s.careful::before{background:var(--amber)}
@@ -462,6 +464,17 @@ const sth=t=>t.closest&&t.closest('table[data-sort] th');
 document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.lean-b');if(b){b.previousElementSibling.classList.add('all');b.remove();return}const o=e.target.closest&&e.target.closest('.lean-t');if(o){o.setAttribute('aria-expanded',String(o.closest('tr').nextElementSibling.classList.toggle('open')))}});
 document.addEventListener('click',e=>{const t=sth(e.target);if(t)sortBy(t)});document.addEventListener('keydown',e=>{const t=sth(e.target);if(t&&(e.key==='Enter'||e.key===' ')){e.preventDefault();sortBy(t)}});
 window.__uiInit=()=>{document.querySelectorAll('main :is(.dtabs,.slc,.wsw,.alchips,.picks)>.on').forEach(o=>{const t=o.parentNode;if(t.scrollWidth>t.clientWidth)t.scrollLeft=o.offsetLeft-(t.clientWidth-o.offsetWidth)/2});window.__watchMore&&window.__watchMore();document.querySelectorAll('table[data-sort] th').forEach(t=>{t.tabIndex=0});document.querySelectorAll('form.tb').forEach(f=>{const b=f.querySelector('.tb-f');if(!b)return;f.classList.add('shut');b.setAttribute('aria-expanded','false');b.setAttribute('aria-haspopup','dialog')})};window.__uiInit();window.__word()})();"##;
+
+/// Questions and answers about what the page shows, in full sentences made from its own numbers: for people behind one
+/// button, for search engines and assistants also as data. Only what is on the page or was read for it may stand here.
+pub fn answers(title: &str, list: &[(String, String)]) -> String {
+    if list.is_empty() {
+        return String::new();
+    }
+    let ld = serde_json::json!({ "@context": "https://schema.org", "@type": "FAQPage", "mainEntity": list.iter().map(|(q, a)| serde_json::json!({ "@type": "Question", "name": q, "acceptedAnswer": { "@type": "Answer", "text": a } })).collect::<Vec<_>>() });
+    let body: String = list.iter().map(|(q, a)| format!("<h3>{}</h3><p>{}</p>", super::esc(q), super::esc(a))).collect();
+    format!(r#"<script type="application/ld+json">{}</script><details class="qa"><summary>{}</summary><div>{body}</div></details>"#, ld.to_string().replace('<', "\\u003c"), super::esc(title))
+}
 
 /// A plain list: the header cells, whole `<tr>` rows, and how many show before "Show all". A column of class `xs` is left out on a phone.
 /// The end of a list that goes on: the next part comes in by itself while scrolling (`more` in JS below). Without scripts,

@@ -25,8 +25,49 @@ pub async fn view(app: State<App>, Path(v): Path<String>, Query(qm): Q) -> Respo
             let rest = qs(&[("chain", q(&qm, "chain").to_string())]);
             redirect_perm(&format!("/tokenized-stocks{}{rest}", if rest.is_empty() { "" } else { "?" }))
         }
-        _ => StatusCode::NOT_FOUND.into_response(),
+        t => stock(app, t).await,
     }
+}
+
+/// The page of one stock, fund or metal with a ticker.
+pub(super) fn path_of(ticker: &str) -> String {
+    format!("/tokenized-stocks/{}", urlenc(&ticker.to_lowercase()))
+}
+
+/// `/tokenized-stocks/nvda`: every issuer's version of one stock, who may buy it, and its perps.
+async fn stock(State(app): State<App>, t: &str) -> Response {
+    let sym = t.to_uppercase();
+    if t.len() > 12 || !t.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if t != t.to_lowercase() {
+        return redirect_perm(&path_of(t));
+    }
+    let (v, r) = futures::join!(
+        api(&app, "rwa_tokens", args(&[("query", json!(sym)), ("groupBy", json!("asset")), ("sortBy", json!("pools")), ("limit", json!(100))])),
+        funding_page::rates_of(&sym),
+    );
+    let Some(a) = v.ok().and_then(|v| v["assets"].as_array().and_then(|l| l.iter().find(|a| s(a, "ticker").eq_ignore_ascii_case(&sym)).cloned())) else { return StatusCode::NOT_FOUND.into_response() };
+    let name = s(&a, "plainName");
+    let versions: Vec<&Value> = a["versions"].as_array().into_iter().flatten().collect();
+    let price = a["priceUsd"].as_f64().filter(|x| *x > 0.0).map(usd);
+    let title = format!("{name} ({sym}) as a token: {}where to buy", price.as_ref().map(|p| format!("{p}, ")).unwrap_or_default());
+    let desc = format!("{name} ({sym}) as a crypto token: {}{}, contract addresses, money in pools, who may buy, and funding of {sym} perps.", price.as_ref().map(|p| format!("{p} now, ")).unwrap_or_default(), ui::count(versions.len(), "version"));
+    let rows: Vec<String> = versions.iter().map(|v| version_row(v, true)).collect();
+    let head = r#"<th>Issuer</th><th class="n">Price</th><th class="n xs">In pools</th><th class="xs">Chain</th><th class="xs">Who may buy</th><th></th>"#;
+    let mut perps: Vec<&Value> = r["rates"].as_array().into_iter().flatten().filter(|x| s(x, "symbol").eq_ignore_ascii_case(&sym)).collect();
+    perps.sort_by(|a, b| b["openInterestUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["openInterestUsd"].as_f64().unwrap_or(0.0)));
+    let perp = if perps.is_empty() { String::new() } else { format!("<h2>{sym} perps</h2>{}", funding_page::rate_table(&perps)) };
+    let path = path_of(&sym);
+    let body = format!(
+        r#"<h1>{} <span class="muted">{sym}</span></h1>{}{perp}<p class="lean-n">Rules differ per country. Read the issuer's terms before you buy. <a href="/tokenized-stocks">All stocks, gold and bonds</a></p>{}"#,
+        esc(name), ui::lean(head, &rows, 99), ui::answers(&format!("About {name} tokens"), &answers::stock(&a, &r, &sym))
+    );
+    let mut pg = Page::new(&title, "tokenized-stocks", None);
+    pg.desc = Some(&desc);
+    pg.canonical = Some(&path);
+    pg.tools.extend(["rwa_tokens", "funding_rates"]);
+    ok(pg.render(&body), "public, max-age=60")
 }
 /// `/rwa` with its type, chain and search.
 pub async fn from_rwa(Query(qm): Q) -> Response {
@@ -120,6 +161,7 @@ fn asset_row(a: &Value, bonds: bool) -> String {
         (ui::count(versions.len(), "version"), ui::lean(&head, &rows, 99))
     };
     let name = s(a, "plainName");
+    let det = if s(a, "ticker").is_empty() { det } else { format!(r#"{det}<div class="tkn"><a href="{}">All about {}</a></div>"#, esc(&path_of(s(a, "ticker"))), esc(name)) };
     let pays = first["yieldFromPrice30dPct"].as_f64().filter(|y| *y > 0.0).map(pct_short).unwrap_or_default();
     format!(
         r#"<tr><td><button type="button" class="lean-t" aria-expanded="false">{}<span><b>{}</b><small>{small}</small><small class="us">{}</small></span></button></td><td class="n"><b>{}</b>{}</td>{}<td class="n xs">{}</td><td class="xs">{}</td><td class="xs">{}</td><td class="n">{}</td></tr><tr class="det"><td colspan="{}">{det}</td></tr>"#,
@@ -141,6 +183,7 @@ async fn assets(State(app): State<App>, view: &str, qm: HashMap<String, String>)
     let logos: Vec<String> = chains.iter().map(|c| if c.0.is_empty() { String::new() } else { format!("/logo/chain/{}", urlenc(&c.0)) }).collect();
     let bar = ui::Bar { action: &path, search: Some((query, "NVDA, Apple, gold")), filters: vec![ui::Pick { name: "chain", title: "Chain", cur: &chain, none: "", opts: &chains, logos: &logos }], ..Default::default() }.html();
     let bonds = view == "bonds";
+    let words = v.as_ref().map(|v| ui::answers("Questions and answers", &if query.is_empty() && chain.is_empty() { answers::assets(v, view) } else { vec![] })).unwrap_or_default();
     let list = match &v {
         Err(_) => r#"<p class="lean-0">The list is still being built. Look again in a few minutes.</p>"#.to_string(),
         Ok(v) => {
@@ -155,7 +198,7 @@ async fn assets(State(app): State<App>, view: &str, qm: HashMap<String, String>)
             }
         }
     };
-    let body = format!(r#"<h1 class="sr">{}</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">Rules differ per country. Read the issuer's terms before you buy. <a href="/try?tool=rwa_tokens">Get this by API</a></p>"#, if view.is_empty() { "Stocks, gold, bonds and funds" } else { name }, pills(view));
+    let body = format!(r#"<h1 class="sr">{}</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">Rules differ per country. Read the issuer's terms before you buy. <a href="/try?tool=rwa_tokens">Get this by API</a></p>{words}"#, if view.is_empty() { "Stocks, gold, bonds and funds" } else { name }, pills(view));
     let mut pg = Page::new(title, "tokenized-stocks", None);
     pg.desc = Some(desc);
     pg.canonical = Some(&path);
@@ -192,7 +235,7 @@ async fn perps(State(app): State<App>, find: String) -> Response {
         r#"<p class="lean-0">Nothing matches.</p>"#.into()
     };
     let bar = ui::Bar { action: "/tokenized-stocks/perpetuals", search: Some((&find, "NVDA, SPY")), ..Default::default() }.html();
-    let body = format!(r#"<h1 class="sr">Stock perps</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">A perp is a bet on the price. You do not own the stock. <a href="/try?tool=stock_markets">Get this by API</a></p>"#, pills("perpetuals"));
+    let body = format!(r#"<h1 class="sr">Stock perps</h1><div class="lean-top"><nav class="picks" aria-label="Kinds">{}</nav>{bar}</div>{list}<p class="lean-n">A perp is a bet on the price. You do not own the stock. <a href="/try?tool=stock_markets">Get this by API</a></p>{}"#, pills("perpetuals"), ui::answers("Questions and answers", &if find.is_empty() { answers::stock_perps(p) } else { vec![] }));
     let (_, _, _, title, desc) = VIEWS[4];
     let mut pg = Page::new(title, "tokenized-stocks", None);
     pg.desc = Some(desc);

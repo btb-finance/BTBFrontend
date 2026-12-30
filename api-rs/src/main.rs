@@ -410,7 +410,7 @@ async fn run() {
     autolp::start(http.clone(), app.convex.clone());
     btbpairs::start(http.clone());
     memreport::step("rewards, auto");
-    indexnow::start(app.http.clone());
+    indexnow::start(app.clone());
     // Pre-warm the LI.FI chain list in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
     tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });
@@ -436,7 +436,7 @@ async fn run() {
         indexers::every("rates", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::rates(&i, &h).await } });
         // The Discover pool pipeline (src/poolsync.rs): built hourly.
         let h = http.clone();
-        indexers::every("rwa", Duration::from_hours(12), { let h = http.clone(); move || { let h = h.clone(); async move { rwa::refresh(&h).await } } });
+        rwa::start(http.clone());
         // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
         indexers::every("poolsync", Duration::from_hours(3), move || { let h = h.clone(); async move { poolsync::refresh(&h).await } });
         // What fixed ranges of the biggest pools earned over 30 days (src/realapr.rs), a few pools at a time.

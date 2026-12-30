@@ -173,18 +173,22 @@ async fn render(State(app): State<App>, view: String, Query(qm): Q) -> Response 
         match view.as_str() {
             "stablecoins" => {
                 let (v, p) = futures::join!(one("stablecoin_flows", args(&[("limit", json!(30))])), one("depeg_watch", Map::new()));
-                (stablecoins(&v, &p), vec!["stablecoin_flows", "depeg_watch"])
+                (stablecoins(&v, &p), vec!["stablecoin_flows", "depeg_watch"], answers::stablecoins(&v, &p))
             }
-            "funding" => (funding_page::list(&app, &qm, &pills).await, vec!["funding_arb", "funding_calc", "funding_past", "funding_rates"]),
+            "funding" => {
+                let coin = |c: &'static str| { let one = &one; async move { answers::funding(&one("funding_rates", args(&[("symbol", json!(c)), ("limit", json!(200))])).await, c) } };
+                let (h, b, e, s) = futures::join!(funding_page::list(&app, &qm, &pills), coin("BTC"), coin("ETH"), coin("SOL"));
+                (h, vec!["funding_arb", "funding_calc", "funding_past", "funding_rates"], [b, e, s].into_iter().flatten().collect())
+            }
             "price-gaps" => {
                 let (v, p) = futures::join!(one("price_gap_scan", args(&[("minGapPct", json!(1)), ("minNetProfitUsd", json!(1)), ("minPoolTvlUsd", json!(100_000)), ("limit", json!(40))])), one("depeg_watch", Map::new()));
-                (gaps(&v, p["reporting"].as_u64().unwrap_or(0) > 0), vec!["price_gap_scan"])
+                (gaps(&v, p["reporting"].as_u64().unwrap_or(0) > 0), vec!["price_gap_scan"], answers::gaps(&v))
             }
-            "hacks" => (hacks(&one("defi_hacks", args(&[("limit", json!(40))])).await), vec!["defi_hacks"]),
-            _ => (gas(&one("gas_prices", Map::new()).await), vec!["gas_prices"]),
+            "hacks" => { let v = one("defi_hacks", args(&[("limit", json!(40))])).await; (hacks(&v), vec!["defi_hacks"], answers::hacks(&v)) }
+            _ => { let v = one("gas_prices", Map::new()).await; (gas(&v), vec!["gas_prices"], answers::gas(&v)) }
         }
     };
-    let (now, (list, tools)) = futures::join!(api_uncounted(&app, "market_now", Map::new()), list);
+    let (now, (list, tools, words)) = futures::join!(api_uncounted(&app, "market_now", Map::new()), list);
 
     let (_, name, title, desc) = VIEWS.iter().find(|x| x.0 == view).copied().unwrap_or(VIEWS[0]);
     // Funding brings its own row of controls and holds these pills in it.
@@ -192,7 +196,7 @@ async fn render(State(app): State<App>, view: String, Query(qm): Q) -> Response 
     let body = format!(
         r#"<h1 class="sr">Market: {name}</h1>{}{top}{list}<p class="lean-n"><a href="/try?tool={}">Get this by API</a></p>"#,
         news(&now, view.is_empty()), if view.is_empty() { "market_now" } else { tools[0] }
-    );
+    ) + &ui::answers("Questions and answers", &words);
 
     let canon = if view.is_empty() { "/market".to_string() } else { format!("/market/{view}") };
     let (title, desc) = if plain { (title, desc) } else { funding_page::HEAD };

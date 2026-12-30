@@ -62,7 +62,7 @@ fn is_ai_agent(headers: &HeaderMap) -> bool {
 
 /// A person in a browser, also inside the app of an assistant whose name stands in the browser's name ("Grok", "Mistral"): they
 /// always get the real page. A crawler says "bot", "-user" or "compatible", and does not open a page the way a browser does.
-fn is_person(headers: &HeaderMap) -> bool {
+pub(super) fn is_person(headers: &HeaderMap) -> bool {
     let get = |k: &str| headers.get(k).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     if !get("accept").contains("text/html") {
         return false;

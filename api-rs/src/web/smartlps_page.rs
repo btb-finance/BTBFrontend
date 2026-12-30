@@ -96,7 +96,7 @@ pub async fn smart_lps(State(app): State<App>, Query(qm): Q) -> Response {
         r#"<section class="bar"><h1 class="sr">Smart LPs</h1><div class="lean-top">{bar}</div></section>{list}<p class="muted plf">They stayed in range and beat just holding. The past is no promise. Not financial advice.{}{}</p>"#,
         v["updatedAt"].as_str().map(|t| format!(" Updated {}.", esc(&nice_time(t)))).unwrap_or_default(),
         older(v)
-    );
+    ) + &ui::answers("About smart LPs", &if page > 1 { vec![] } else { answers::smart(v) });
     ok(pg.render(&body), if r.is_ok() { "public, max-age=60" } else { "no-store" })
 }
 

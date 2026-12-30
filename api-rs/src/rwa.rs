@@ -452,10 +452,11 @@ pub async fn refresh_coinbase(http: &reqwest::Client) -> usize {
 /// Builds the catalog: every coin in the RWA type and issuer categories, plus Coinbase tokenized stocks on Base.
 pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
     let mut by_id: HashMap<String, Token> = HashMap::new();
+    let mut failed: Vec<&str> = vec![];
     let pace = || tokio::time::sleep(Duration::from_millis(2_500));
     for (cat, ty) in TYPES {
         for page in 1..=4 {
-            let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}&price_change_percentage=30d")).await else { break };
+            let Some(v) = cg(http, &format!("coins/markets?vs_currency=usd&category={cat}&per_page=250&page={page}&price_change_percentage=30d")).await else { failed.push(ty); break };
             let rows = v.as_array().cloned().unwrap_or_default();
             for c in &rows {
                 let Some(id) = c["id"].as_str() else { continue };
@@ -610,6 +611,9 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
     if by_id.is_empty() {
         anyhow::bail!("Both CoinGecko and Coinbase answered nothing");
     }
+    if let Some(old) = CATALOG.read().unwrap().as_ref() {
+        keep_unread(&mut by_id, &old.tokens, &failed);
+    }
     let mut tokens: Vec<Token> = by_id.into_values().collect();
     tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
     let n = tokens.len();
@@ -618,7 +622,56 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
         let _ = std::fs::write(cache_file(), text);
     }
     *CATALOG.write().unwrap() = Some(cat);
+    if !failed.is_empty() {
+        failed.dedup();
+        anyhow::bail!("not read: {}", failed.join(", "));
+    }
     Ok(n)
+}
+
+/// The list again every 12 hours; sooner while a part of it could not be read.
+pub fn start(http: reqwest::Client) {
+    tokio::spawn(async move {
+        loop {
+            crate::lastrun::job("rwa", "start");
+            let r = refresh(&http).await;
+            crate::lastrun::job("rwa", "done");
+            let hours = match r {
+                Ok(n) => {
+                    crate::feedgen::bump();
+                    tracing::info!(job = "rwa", markets = n, "indexed");
+                    12.0
+                }
+                Err(e) => {
+                    tracing::warn!(job = "rwa", error = %e, "index job not complete; what was not read stays as it was");
+                    0.5
+                }
+            };
+            tokio::time::sleep(Duration::from_secs_f64(hours * 3600.0)).await;
+        }
+    });
+}
+
+/// A kind that could not be read keeps its tokens from the last list. Without this a restart at a busy moment left the
+/// pages for gold and bonds empty (2026-12-30).
+fn keep_unread(new: &mut HashMap<String, Token>, old: &[Token], failed: &[&str]) {
+    for t in old.iter().filter(|t| t.types.iter().any(|x| failed.contains(&x.as_str()))) {
+        new.entry(t.id.clone()).or_insert_with(|| t.clone());
+    }
+}
+
+#[cfg(test)]
+mod keep_test {
+    use super::*;
+
+    #[test]
+    fn a_kind_that_was_not_read_stays() {
+        let t = |id: &str, ty: &str| Token { id: id.into(), name: id.into(), symbol: id.into(), types: vec![ty.into()], issuer: None, market_cap: 1.0, price: None, nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new() };
+        let old = [t("xaut", "gold"), t("gone", "stock"), t("nvda", "stock")];
+        let mut new = HashMap::from([("nvda".to_string(), t("nvda", "stock"))]);
+        keep_unread(&mut new, &old, &["gold"]);
+        assert!(new.contains_key("xaut") && !new.contains_key("gone") && new.len() == 2);
+    }
 }
 
 /// Annualised from the 30-day price change, for tokens whose price grows with the yield (USDY, OUSG, USYC...).

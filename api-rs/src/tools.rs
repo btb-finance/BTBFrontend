@@ -677,7 +677,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
             None => crate::prices::pool_price(args),
         },
         "wallet_activity" => on_heap(|| crate::activity::wallet_activity(args, ctx.http)).await,
-        "btb_pairs" => Ok(crate::btbpairs::btb_pairs(ctx.http).await),
+        "btb_pairs" => crate::btbpairs::btb_pairs(ctx.http).await.map_err(ToolError),
         "build_btb_pair_seed" => on_heap(|| crate::btbpairs::build_seed(args, ctx.http)).await,
         "staked_yield" => on_heap(|| crate::aerostaked::staked_yield(args, ctx.http, &ctx.snap.pools)).await,
         "aero_positions" => on_heap(|| crate::aero::manage::positions(args, ctx.http)).await.map(|mut v| { crate::aero::with_pools(&mut v, &ctx.snap.pools); v }),

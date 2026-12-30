@@ -278,6 +278,10 @@ const LINKS: &str = r#"<h2>Compare BTB Finance &amp; API Guides</h2>
 <a class="btn" href="/vs/moralis">Moralis API</a>
 <a class="btn" href="/vs/goldrush">GoldRush (Covalent)</a>
 <a class="btn" href="/vs/allium">Allium</a>
+<a class="btn" href="/vs/zerion">Zerion</a>
+<a class="btn" href="/vs/octav">Octav</a>
+<a class="btn" href="/vs/codex">Codex</a>
+<a class="btn" href="/vs/bitquery">Bitquery</a>
 <a class="btn" href="/guides/lp-management-tools">LP Management Tools</a>
 <a class="btn" href="/guides/auto-rebalance-platforms">Auto-Rebalance Costs</a>
 <a class="btn" href="/guides/free-lp-position-tracker">Free LP Trackers</a>

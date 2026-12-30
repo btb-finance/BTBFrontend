@@ -47,8 +47,10 @@ async fn send(http: &reqwest::Client, url: &str, host: &str, key: &str, list: &[
     if r.status().is_success() { Ok(()) } else { Err(r.status().to_string()) }
 }
 
-async fn round(http: &reqwest::Client, told: &mut Told) {
-    for (host, key, xml) in [("btb.finance", BTB_KEY, crate::web::legal::sitemap_xml()), ("psxlens.com", PSX_KEY, crate::psx::web::sitemap_xml().await)] {
+async fn round(app: &crate::App, told: &mut Told) {
+    let http = &app.http;
+    let btb = crate::web::legal::sitemap_xml() + &crate::web::live_sitemap_xml(app).await;
+    for (host, key, xml) in [("btb.finance", BTB_KEY, btb), ("psxlens.com", PSX_KEY, crate::psx::web::sitemap_xml().await)] {
         let now = pages(&xml);
         for (engine, url) in ENGINES {
             let id = format!("{engine} {host}");
@@ -69,7 +71,7 @@ async fn round(http: &reqwest::Client, told: &mut Told) {
     }
 }
 
-pub fn start(http: reqwest::Client) {
+pub fn start(app: crate::App) {
     tokio::spawn(async move {
         // The stock pages are in the list only once the market data is read.
         tokio::time::sleep(Duration::from_mins(5)).await;
@@ -78,7 +80,7 @@ pub fn start(http: reqwest::Client) {
         }
         let mut told: Told = crate::persist::load("indexnow").unwrap_or_default();
         loop {
-            round(&http, &mut told).await;
+            round(&app, &mut told).await;
             crate::persist::save("indexnow", &told);
             tokio::time::sleep(DAY).await;
         }

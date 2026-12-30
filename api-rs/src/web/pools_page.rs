@@ -163,6 +163,7 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     pg.tools.extend([tool, "chain_summary", "dex_summary"]);
 
     let chain_rows = chains.as_ref().ok().and_then(|c| c["chains"].as_array().cloned()).unwrap_or_default();
+    let words = if aero || page > 1 { vec![] } else { answers::pools(list_a.as_ref().ok().and_then(|v| v["pools"].as_array()).map_or(&[][..], |v| v.as_slice()), &chain_rows, list_a.as_ref().ok().and_then(|v| v["total"].as_u64()).unwrap_or(0)) };
     let mut chain_opts = vec![(String::new(), "All chains".to_string())];
     let mut chain_logos = vec![String::new()];
     if aero {
@@ -248,6 +249,7 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
     pg.canonical = Some(&canon);
     pg.title = &title;
     pg.desc = Some(&desc);
+    let body = body + &ui::answers("About these pools", &words);
     let rendered = pg.render(&body);
     if aero {
         return ok(rendered, "public, max-age=120");
@@ -280,11 +282,12 @@ pub async fn dexes(State(app): State<App>, Query(qm): Q) -> Response {
     let opts: Vec<(String, String)> = std::iter::once((String::new(), "All chains".to_string())).chain(chain_rows.iter().map(|c| (s(c, "chain").to_string(), s(c, "chain").to_string()))).collect();
     let logos: Vec<String> = std::iter::once(String::new()).chain(chain_rows.iter().map(|c| s(c, "logo").to_string())).collect();
     let bar = ui::Bar { action: "/dexes", filters: vec![ui::Pick { name: "chain", title: "Network", cur: &chain, none: "", opts: &opts, logos: &logos }], ..Default::default() }.html();
+    let words = v.as_ref().map(|v| ui::answers("About these DEXes", &answers::dexes(v, &chain))).unwrap_or_default();
     let list = match v {
         Err(e) => note(&e, true),
         Ok(v) => format!(r#"<div class="pl-top"><span>{} DEXes</span><a href="/pools">All pools</a><a href="/smart-lps">Smart LPs</a></div>{}<p class="muted plf">One day of fees against all the money in its pools, as a yearly rate. Tiny pools and fake volume are left out.</p>"#, v["count"], dex_table(&v, &chain)),
     };
-    ok(pg.render(&format!(r#"<section class="bar"><h1 class="sr">What each DEX pays</h1><div class="lean-top">{bar}</div></section>{list}"#)), "public, max-age=120")
+    ok(pg.render(&format!(r#"<section class="bar"><h1 class="sr">What each DEX pays</h1><div class="lean-top">{bar}</div></section>{list}{words}"#)), "public, max-age=120")
 }
 
 fn dex_table(v: &Value, chain: &str) -> String {

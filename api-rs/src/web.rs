@@ -17,6 +17,7 @@ use std::time::Instant;
 type Q = Query<HashMap<String, String>>;
 
 mod portfolio_page;
+mod answers;
 mod funding_page;
 mod market_page;
 mod stocks_page;
@@ -157,6 +158,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/market/funding/calc", get(funding_page::calc))
         .route("/market/funding/chart", get(funding_page::chart))
         .route("/funding", get(market_page::from_funding))
+        .route("/funding/{coin}", get(funding_page::coin))
         .route("/scanners", get(market_page::from_intel))
         .route("/intel", get(market_page::from_intel))
         .route("/tokenized-stocks", get(stocks_page::index))
@@ -198,6 +200,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/followed/rows", post(follow_page::rows))
         .route("/followed/state", get(follow_page::state))
         .route("/scan", get(scan_page::scan))
+        .route("/sitemap-live.xml", get(scan_page::live_sitemap))
+        .route("/token/{chain}/{token}", get(scan_page::by_path))
         .route("/scan/data", get(scan_page::data))
         .route("/scan/find", get(scan_page::find))
         .route("/widgets", get(widgets_page::widgets))
@@ -425,6 +429,8 @@ pub(crate) fn without_last_slash(uri: &axum::http::Uri) -> Option<String> {
     let short = path.strip_suffix('/').filter(|p| p.len() > 1 && !p.contains("//") && !p.contains('\\') && !p.ends_with('/') && !p.starts_with("/api"))?;
     Some(uri.query().map_or(short.to_string(), |q| format!("{short}?{q}")))
 }
+
+pub(crate) use scan_page::live_sitemap_xml;
 
 fn redirect(to: &str) -> Response {
     (StatusCode::SEE_OTHER, [("location", to.to_string())]).into_response()

@@ -292,7 +292,7 @@ Disallow: /btb-pairs/data\n";
          User-agent: Google-Extended\nAllow: /\n{disallow}\n\
          User-agent: Applebot-Extended\nAllow: /\n{disallow}\n\
          User-agent: *\nContent-Signal: search=yes, ai-input=yes, ai-train=yes\nAllow: /\n{disallow}\n\
-         Sitemap: {}/sitemap.xml\n",
+         Sitemap: {0}/sitemap.xml\nSitemap: {0}/sitemap-live.xml\n",
         super::SITE
     );
     text(body, "text/plain; charset=utf-8")
@@ -358,6 +358,10 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/vs/moralis", "weekly", "0.95"),
     ("/vs/goldrush", "weekly", "0.95"),
     ("/vs/allium", "weekly", "0.95"),
+    ("/vs/zerion", "weekly", "0.95"),
+    ("/vs/octav", "weekly", "0.95"),
+    ("/vs/codex", "weekly", "0.95"),
+    ("/vs/bitquery", "weekly", "0.95"),
     ("/alternatives", "weekly", "0.95"),
     ("/use-cases/wallet-portfolio-api", "weekly", "0.9"),
     ("/use-cases/liquidity-pool-api", "weekly", "0.9"),

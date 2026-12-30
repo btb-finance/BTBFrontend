@@ -205,7 +205,7 @@ fn facts(d: &Value, chain: &str) -> String {
 }
 
 /// The reasons come as "-5: TVL under $10M"; the points are for programs, and the words are made simple here.
-fn reasons(d: &Value) -> Vec<String> {
+pub(super) fn reasons(d: &Value) -> Vec<String> {
     d["riskReasons"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).filter(|r| *r != "no deductions").map(|r| {
         let words = r.split_once(": ").filter(|(n, _)| n.chars().any(|c| c.is_ascii_digit()) && n.chars().count() < 6).map_or(r, |x| x.1);
         let words = if let Some(x) = words.strip_prefix("TVL under ") { format!("less than {} in the pool", x.replace("100k", "100K")) }
@@ -374,6 +374,7 @@ pub async fn page(State(app): State<App>, Path((chain, id)): Path<(String, Strin
         facts(&d, &chain), more(&d, sim.as_ref().ok(), days, &chain, &key, &own_part, asked),
         add.map(|(u, w)| format!(r#"<div class="sadd onlyembed"><a class="btn go" href="{}">{}</a></div>"#, esc(&u), esc(&w))).unwrap_or_default(),
     );
+    let body = body + &ui::answers(&format!("About {pair}"), &answers::pool(&d));
     ok(pg.render(&body), "public, max-age=60")
 }
 

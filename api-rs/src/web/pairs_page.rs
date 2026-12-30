@@ -26,15 +26,18 @@ fn whole(x: f64) -> String {
     out
 }
 
-pub async fn page() -> Response {
+pub async fn page(State(app): State<App>, h: HeaderMap) -> Response {
     let mut pg = Page::new("BTB pairs", "mine", None);
     pg.canonical = Some("/btb-pairs");
     pg.desc = Some("Every BTB pool pair on Ethereum: liquidity, fees earned, LP ownership and the tax that funds the Friday BTB payout.");
     pg.tools.push("btb_pairs");
     pg.extra_js = Some(super::swap_page::FILL_JS);
+    // Who does not run scripts gets the list in the page.
+    let ready = if super::ai_md::is_person(&h) { None } else { api_uncounted(&app, "btb_pairs", Map::new()).await.ok() };
+    let list = ready.map(|r| render(&r)).unwrap_or_else(|| super::swap_page::pending("/btb-pairs/data"));
     let body = format!(
         r#"{STYLE}<h1>BTB pairs</h1><p class="sub">Every BTB pool pair on Ethereum. The 1% tax on each trade becomes BTB for the weekly payout.</p>{}"#,
-        super::swap_page::pending("/btb-pairs/data")
+        list
     );
     ok(pg.render(&body), "no-store")
 }
@@ -55,7 +58,10 @@ fn render(r: &Value) -> String {
     h.push_str(&tile("Pairs", whole(n(&r["pairs"])), String::new()));
     h.push_str(&tile("Liquidity", format!("{} BTB", whole(n(&t["valueBtb"]))), usd(&t["valueUsd"])));
     h.push_str(&tile("Fees, last day", t["fees24hBtb"].as_f64().map(|f| format!("{} BTB", whole(f))).unwrap_or_else(|| "n/a".into()), format!("{} BTB all time", whole(n(&t["feesBtb"])))));
-    h.push_str(&tile("Tax, last week", format!("{} BTB", whole(n(&x["lastWeekBtb"]))), format!("{} BTB all time", whole(n(&x["allTimeBtb"])))));
+    // Not read yet is not zero.
+    if x.is_object() {
+        h.push_str(&tile("Tax, last week", format!("{} BTB", whole(n(&x["lastWeekBtb"]))), format!("{} BTB all time", whole(n(&x["allTimeBtb"])))));
+    }
     h.push_str(r#"</div><div class="pwrap"><table class="ptable"><thead><tr><th>Pair</th><th>Liquidity</th><th class="opt">Fees, day</th><th>Fees, all</th><th class="opt">LP: Safe</th><th class="opt">Burned</th></tr></thead><tbody>"#);
     for p in r["list"].as_array().cloned().unwrap_or_default() {
         h.push_str(&format!(
@@ -67,7 +73,7 @@ fn render(r: &Value) -> String {
         ));
     }
     h.push_str("</tbody></table></div>");
-    h
+    h + &ui::answers("About BTB pairs", &answers::btb_pairs(r))
 }
 
 #[cfg(test)]

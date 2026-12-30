@@ -152,7 +152,7 @@ pub fn start(http: reqwest::Client) {
 }
 
 /// The whole answer, kept 10 minutes. Callers that arrive while it is being read wait for that one read.
-pub async fn btb_pairs(http: &reqwest::Client) -> Value {
+pub async fn btb_pairs(http: &reqwest::Client) -> Result<Value, String> {
     static C: std::sync::LazyLock<std::sync::Mutex<Option<(Instant, Value)>>> = std::sync::LazyLock::new(Default::default);
     static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let fresh = || {
@@ -163,20 +163,34 @@ pub async fn btb_pairs(http: &reqwest::Client) -> Value {
         })
     };
     if let Some(v) = fresh() {
-        return v;
+        return Ok(v);
     }
     let _guard = ONE.lock().await;
     if let Some(v) = fresh() {
-        return v;
+        return Ok(v);
     }
     let mut out = read_pairs(http).await;
+    // Nothing found means nothing could be read: the last answer stays, or it is said.
+    if out["pairs"] == 0 {
+        return C.lock().unwrap().clone().map(|x| x.1).ok_or_else(|| "The BTB pairs could not be read right now. Try again in a minute.".into());
+    }
     out["tax"] = TAX.lock().unwrap().clone().map(|x| x.1).unwrap_or(Value::Null);
     *C.lock().unwrap() = Some((Instant::now(), out.clone()));
-    out
+    Ok(out)
+}
+
+/// The pairs the DEX itself names for the coins BTB was paired with. The holder list of the explorer only adds to it: it
+/// refused our reads from 2026-12-30 on, and the page then said there were no pairs.
+async fn factory_pairs(http: &reqwest::Client) -> Vec<String> {
+    let list: Vec<(String, String)> = include_str!("../data/btb-paired.txt").lines().filter(|l| l.starts_with("0x")).map(|t| (V2_FACTORY.to_string(), format!("{}{}{}", sel("getPair(address,address)"), arg(OPOS), arg(t)))).collect();
+    calls(http, &list, "latest").await.iter().flatten().map(|p| addr(p)).filter(|p| p != ZERO).collect()
 }
 
 async fn read_pairs(http: &reqwest::Client) -> Value {
-    let (holders, price) = futures::join!(holder_contracts(http), crate::btb::btb_price(http));
+    let (mut holders, found, price) = futures::join!(holder_contracts(http), factory_pairs(http), crate::btb::btb_price(http));
+    holders.extend(found);
+    holders.sort();
+    holders.dedup();
     let per = ["getReserves()", "token0()", "token1()", "factory()", "totalSupply()"];
     let mut list = Vec::new();
     for h in &holders {

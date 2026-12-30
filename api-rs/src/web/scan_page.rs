@@ -61,7 +61,7 @@ fn short_addr(a: &str) -> String {
 }
 
 /// Four digits that count, however small the price.
-fn fmt_price(p: f64) -> String {
+pub(super) fn fmt_price(p: f64) -> String {
     if p >= 1000.0 {
         usd(p)
     } else if p >= 1.0 {
@@ -200,6 +200,57 @@ fn more(d: &Value) -> String {
     format!(r#"<details class="scmore"><summary class="btn">Show more</summary><div class="scg">{}</div></details>"#, parts.concat())
 }
 
+/// The questions people paste an address with, answered in full sentences from the check. Shown on the page and given to
+/// search engines in the same words; a number nobody could read is left out.
+fn questions(d: &Value) -> Vec<(String, String)> {
+    let (sym, token, net) = (s(d, "symbol"), s(d, "token"), s(d, "chain"));
+    let name = Some(s(d, "name")).filter(|n| !n.is_empty()).unwrap_or(sym);
+    let full = if name.eq_ignore_ascii_case(sym) { sym.to_string() } else { format!("{name} ({sym})") };
+    let at = d["scannedAt"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|t| t.format(" on %B %-d, %Y at %H:%M UTC").to_string()).unwrap_or_default();
+    let mut out = vec![];
+    let id = d["chainId"].as_i64().filter(|i| *i > 0).map(|i| format!(" (chain ID {i})")).unwrap_or_default();
+    let born = d["meta"]["createdAt"].as_i64().and_then(chrono::DateTime::from_timestamp_millis).map(|t| format!(" Its first pool opened on {}.", t.format("%B %-d, %Y"))).unwrap_or_default();
+    out.push((format!("What is {token}?"), format!("It is the contract address of {full}, a token on {net}{id}.{born}")));
+    let pools_read = d["read"]["pools"] != false;
+    if let Some(p) = d["priceUsd"].as_f64().filter(|p| *p > 0.0) {
+        let mut a = format!("{sym} was {}{at}", fmt_price(p));
+        if let Some(c) = d["change"]["h24"].as_f64() {
+            a.push_str(&if c.abs() < 0.05 { ", the same as a day before".to_string() } else { format!(", {} {:.1}% in 24 hours", if c > 0.0 { "up" } else { "down" }, c.abs()) });
+        }
+        a.push('.');
+        if let Some(m) = d["marketCapUsd"].as_f64().filter(|m| *m > 0.0 && d["marketCapReliable"] != false) {
+            a.push_str(&format!(" Its market cap is {}.", usd(m)));
+        }
+        if let Some(v) = d["volume24hUsd"].as_f64().filter(|v| pools_read && *v > 0.0) {
+            a.push_str(&format!(" People traded {} of it in 24 hours.", usd(v)));
+        }
+        out.push((format!("What is the price of {sym}?"), a));
+    }
+    if d["answer"]["level"].as_str().is_some_and(|l| l != "unknown") {
+        let found: Vec<&str> = d["points"].as_array().into_iter().flatten().map(|p| s(p, "text")).filter(|t| !t.is_empty()).take(6).collect();
+        let grade = d["grade"]["letter"].as_str().map(|l| format!(" BTB grades it {l}, where A is best and F is worst.")).unwrap_or_default();
+        out.push((format!("Is {sym} safe to buy?"), format!("{}.{grade}{} A check finds known risks; it cannot promise that a token is safe.", s(&d["answer"], "text").trim_end_matches('.'), if found.is_empty() { String::new() } else { format!(" What the check found: {}.", found.join("; ")) })));
+    }
+    if let Some(h) = d["holders"].as_u64().filter(|h| *h > 0) {
+        let top = d["top10Share"].as_f64().map(|t| format!(" The ten biggest wallets hold {:.0}% of the supply.", t * 100.0)).unwrap_or_default();
+        out.push((format!("How many people hold {sym}?"), format!("{} wallets hold {sym}.{top}", thousands(h))));
+    }
+    if let Some(l) = d["liquidityUsd"].as_f64().filter(|l| pools_read && *l > 0.0) {
+        let n = d["poolCount"].as_u64().unwrap_or(0) as usize;
+        let mut dexes: Vec<String> = vec![];
+        for p in d["lp"]["pools"].as_array().into_iter().flatten() {
+            let dex = shown_dex(s(p, "dex"));
+            let dex = dex.chars().next().map(|c| c.to_uppercase().collect::<String>() + &dex[c.len_utf8()..]).unwrap_or_default();
+            let x = format!("{dex} {} against {}", s(p, "version"), s(p, "quote")).replace("  ", " ");
+            if !dexes.contains(&x) && dexes.len() < 3 {
+                dexes.push(x);
+            }
+        }
+        out.push((format!("Where can I trade {sym}?"), format!("On {net}, {} is in {}{} with {sym}.{}", usd(l), ui::count(n.max(1), "pool"), if n >= 30 { " or more" } else { "" }, if dexes.is_empty() { String::new() } else { format!(" The biggest: {}.", dexes.join(", ")) })));
+    }
+    out
+}
+
 /// The whole answer of `token_scan` as a page part (unit-tested). `pools`: the pools with the token, or an empty place
 /// (`#scslot`) that the page's own list moves into.
 pub fn render_scan(d: &Value, refresh_href: &str, pools: &str) -> String {
@@ -271,7 +322,7 @@ pub fn render_scan(d: &Value, refresh_href: &str, pools: &str) -> String {
     } else if !range.is_empty() {
         h.push_str(&format!(r#"<p class="scrg alone">{range}</p>"#));
     }
-    h.push_str(&format!(r#"<div id="scslot">{pools}</div>{}<p class="scft">Not financial advice.</p>"#, more(d)));
+    h.push_str(&format!(r#"<div id="scslot">{pools}</div>{}{}<p class="scft">Not financial advice.</p>"#, more(d), ui::answers(&format!("About {sym}"), &questions(d))));
     h
 }
 
@@ -382,8 +433,58 @@ async fn popular(app: &App) -> String {
     if rows.is_empty() { rows } else { format!(r#"<h2>Traded most today</h2><div class="schits">{rows}</div>"#) }
 }
 
-/// `/scan`: the search and the token's pools at once; the check itself comes from `/scan/data`.
-pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
+fn slug_of(p: &crate::pools::Pool) -> Option<&'static str> {
+    CHAINS.iter().find(|c| crate::pools::chain_key(c.0) == crate::pools::chain_key(&p.chain)).map(|c| c.0)
+}
+
+/// The one address of a token's page. A Solana address is case sensitive. The same order as every link to this page:
+/// another order is another page to a search engine.
+fn canon_of(chain: &str, token: &str) -> String {
+    format!("/scan?chain={chain}&token={}", urlenc(&if chain == "solana" { token.to_string() } else { token.to_lowercase() }))
+}
+
+/// `/token/{chain}/{address}`, as people and assistants write it, goes to the token's page.
+pub async fn by_path(axum::extract::Path((chain, token)): axum::extract::Path<(String, String)>) -> Response {
+    let chain = chain_of(&HashMap::from([("chain".to_string(), chain)]));
+    if chain.is_empty() || !is_wallet(&token) {
+        return super::redirect("/scan");
+    }
+    super::redirect_perm(&canon_of(chain, &token))
+}
+
+/// The pages made from live data that are worth a place in a search engine: tokens and pools with real money in them,
+/// biggest first, and every tokenized stock.
+pub(crate) async fn live_sitemap_xml(app: &App) -> String {
+    let mut by: HashMap<String, f64> = HashMap::new();
+    let mut pools: Vec<(String, f64)> = vec![];
+    if let Some(sn) = crate::snapshot_now(app).await {
+        for p in &sn.pools {
+            if p.tvl() >= 500_000.0 {
+                pools.push((pool_href(&crate::pools::pool_key(p)), p.tvl()));
+            }
+            let Some(chain) = slug_of(p) else { continue };
+            for t in p.tokens().iter().filter(|t| is_wallet(t)) {
+                *by.entry(canon_of(chain, t)).or_default() += p.tvl();
+            }
+        }
+    }
+    let mut all: Vec<_> = by.into_iter().filter(|(_, tvl)| *tvl >= 250_000.0).collect();
+    for l in [&mut all, &mut pools] {
+        l.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    }
+    let stocks = crate::rwa::stock_tickers().into_iter().filter(|t| t.3 >= 100_000.0).map(|t| stocks_page::path_of(&t.0));
+    let list: Vec<String> = all.into_iter().take(1000).chain(pools.into_iter().take(2000)).map(|x| x.0).chain(stocks).chain(funding_page::COINS.iter().map(|c| format!("/funding/{}", c.to_lowercase()))).collect();
+    let rows: String = list.iter().map(|u| format!("<url><loc>{}{}</loc><changefreq>daily</changefreq></url>", super::SITE, esc(u))).collect();
+    format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
+}
+
+pub async fn live_sitemap(State(app): State<App>) -> Response {
+    ([("content-type", "application/xml; charset=utf-8"), ("cache-control", "public, max-age=3600")], live_sitemap_xml(&app).await).into_response()
+}
+
+/// `/scan`: the search and the token's pools at once. A person gets the page at once and the check from `/scan/data` when
+/// it is not ready; a search engine or an assistant does not wait for scripts, so its page is sent with the check in it.
+pub async fn scan(State(app): State<App>, headers: HeaderMap, Query(qm): Q) -> Response {
     let mut chain = chain_of(&qm);
     let token = q(&qm, "token");
     let refresh = q(&qm, "refresh") == "1";
@@ -394,12 +495,21 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     // An address of our own pools: its name and network are known before the check is done.
     let mut sym = String::new();
     if is_wallet(token) && let Some(sn) = crate::snapshot_now(&app).await {
-        let slug = |p: &crate::pools::Pool| CHAINS.iter().find(|c| crate::pools::chain_key(c.0) == crate::pools::chain_key(&p.chain)).map(|c| c.0);
-        let known = sn.pools.iter().filter(|p| p.tokens().iter().any(|t| t.eq_ignore_ascii_case(token)) && slug(p).is_some_and(|c| chain.is_empty() || c == chain)).max_by(|a, b| a.tvl().total_cmp(&b.tvl()));
+        let known = sn.pools.iter().filter(|p| p.tokens().iter().any(|t| t.eq_ignore_ascii_case(token)) && slug_of(p).is_some_and(|c| chain.is_empty() || c == chain)).max_by(|a, b| a.tvl().total_cmp(&b.tvl()));
         if let Some(p) = known {
-            chain = slug(p).unwrap_or(chain);
+            chain = slug_of(p).unwrap_or(chain);
             sym = p.tokens().iter().position(|t| t.eq_ignore_ascii_case(token)).and_then(|i| p.pair.split(['-', '/']).nth(i)).unwrap_or("").trim().to_string();
         }
+    }
+    let mut ready = if refresh || chain.is_empty() { None } else { crate::scan::recent(chain, token) };
+    if ready.is_none() && !refresh && is_wallet(token) && !super::ai_md::is_person(&headers) {
+        let ask = api_uncounted(&app, "token_scan", args(&[("chain", json!(chain)), ("token", json!(token))]));
+        ready = tokio::time::timeout(std::time::Duration::from_secs(12), ask).await.ok().and_then(Result::ok);
+    }
+    // A token of none of our pools has a page of its own when real money trades it.
+    if let Some(d) = &ready && sym.is_empty() && d["liquidityUsd"].as_f64().is_some_and(|l| l >= 10_000.0) {
+        chain = CHAINS.iter().map(|c| c.0).find(|c| *c == s(d, "chainSlug")).unwrap_or(chain);
+        sym = s(d, "symbol").to_string();
     }
     let network = CHAINS.iter().find(|c| c.0 == chain).map_or("", |c| c.1);
     let short_tok = short_addr(token);
@@ -412,11 +522,13 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
             pg.canonical = Some("/scan");
             pg.noindex = true;
         } else {
-            title_s = format!("Is {sym} safe to buy? Token check on {network}");
+            title_s = format!("{sym} on {network}: price, holders and safety check");
             desc_s = format!("{sym} on {network} ({token}): warnings, grade, price, holders, liquidity and the pools that trade it, checked live.");
-            // A Solana address is case sensitive.
-            // The same order as every link to this page: another order is another page to a search engine.
-            canon_s = format!("/scan?chain={chain}&token={}", urlenc(&if chain == "solana" { token.to_string() } else { token.to_lowercase() }));
+            if let Some(d) = &ready && let Some(p) = d["priceUsd"].as_f64().filter(|p| *p > 0.0) {
+                let name = Some(s(d, "name")).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&sym)).map(|n| format!(" ({n})")).unwrap_or_default();
+                desc_s = format!("{token} is {sym}{name} on {network}. Price {}{}. {}.", fmt_price(p), d["holders"].as_u64().map(|h| format!(", {} holders", thousands(h))).unwrap_or_default(), s(&d["answer"], "text"));
+            }
+            canon_s = canon_of(chain, token);
             pg.canonical = Some(&canon_s);
         }
         pg.title = &title_s;
@@ -428,7 +540,10 @@ pub async fn scan(State(app): State<App>, Query(qm): Q) -> Response {
     app.tokens.warm(&app.http);
     let pools = if sym.is_empty() { String::new() } else { pools_with(&app, chain, token, &sym).await };
     let first = if token.is_empty() { popular(&app).await } else { String::new() };
-    let result = if token.is_empty() { String::new() } else {
+    let result = if token.is_empty() { String::new() } else if let Some(d) = &ready {
+        let again = format!("/scan?chain={}&token={}&refresh=1", urlenc(s(d, "chainSlug")), urlenc(s(d, "token")));
+        format!("<div>{}</div>", render_scan(d, &again, &if pools.is_empty() { other_pools(d) } else { pools }))
+    } else {
         let url = format!("/scan/data?chain={chain}&token={}{}{}", urlenc(token), if refresh { "&refresh=1" } else { "" }, if pools.is_empty() { "&pools=1" } else { "" });
         format!(r#"<div id="scres" data-u="{}" aria-live="polite"><section class="panel scp"><p class="muted" style="margin:0 0 14px">Checking {}...</p><div class="skel" style="height:150px"></div></section></div><div id="scwait">{pools}</div>"#, esc(&url), esc(if sym.is_empty() { &short_tok } else { &sym }))
     };
@@ -491,6 +606,27 @@ mod tests {
         h.split(r#"<details class="scmore">"#).next().unwrap()
     }
 
+    /// Someone pastes an address into a search engine or an assistant: the page says in words what it is, and never says a
+    /// number that was not read.
+    #[test]
+    fn the_page_answers_an_address_in_words() {
+        let mut d = sample();
+        let all = |d: &Value| questions(d).iter().map(|(q, a)| format!("{q} {a}\n")).collect::<String>();
+        let t = all(&d);
+        for want in ["What is 0xed664536023d8e4b1640c394777d34abaff1df8f? It is the contract address of Dolphin (POD), a token on Base.", "down 4.2% in 24 hours", "Its market cap is $84.20M.", "1,453 wallets hold POD.", "BTB grades it C", "$2.50M is in 4 pools with POD. The biggest: Uniswap v3 against WETH."] {
+            assert!(t.contains(want), "{want} in {t}");
+        }
+        assert!(render_scan(&d, "/scan", "").contains("<summary>About POD</summary>"));
+        d["priceUsd"] = Value::Null;
+        d["holders"] = Value::Null;
+        d["read"]["pools"] = json!(false);
+        d["answer"]["level"] = json!("unknown");
+        let t = all(&d);
+        assert_eq!(t.lines().count(), 1, "{t}");
+        assert_eq!(canon_of("base", "0xAB"), "/scan?chain=base&token=0xab");
+        assert_eq!(canon_of("solana", "AbC"), "/scan?chain=solana&token=AbC");
+    }
+
     #[test]
     fn the_answer_leads_and_a_number_stands_once() {
         let d = sample();
@@ -498,8 +634,10 @@ mod tests {
         let at = |t: &str| h.find(t).unwrap_or_else(|| panic!("missing {t}"));
         let order = ["Be careful with this token", "Ten wallets hold a large part", "Its code is public", "Market cap", "Last 30 days", "Pools with POD", "Show more", "Against 287 other tokens", "Who has the supply", "Biggest wallets", "Biggest trades lately", "Earlier checks"];
         assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "order: {:?}", order.map(at));
+        // Said again in words only in the closed part at the end.
+        let (page, words) = h.split_once(r#"<script type="application/ld+json">"#).unwrap();
         for once in ["$2.50M", "$84.20M", "1,453", "44%"] {
-            assert_eq!(h.matches(once).count(), 1, "{once}");
+            assert_eq!((page.matches(once).count(), words.matches(once).count()), (1, 2), "{once}");
         }
         assert!(h.contains("24 of the last 30 days") && h.contains("<em>new</em>"));
         let mut few = d.clone();

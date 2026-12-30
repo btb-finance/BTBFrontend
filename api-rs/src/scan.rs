@@ -646,6 +646,12 @@ pub(crate) fn answer_of(points: &[Value], read: &Value, score: f64) -> Value {
 }
 
 /// Entry point for `token_scan` tool and `/scan/data` page.
+/// A check done in the last minutes, without starting one.
+pub fn recent(slug: &str, token: &str) -> Option<Value> {
+    let token = if slug == "solana" { token.to_string() } else { token.to_lowercase() };
+    SCAN_CACHE.read().ok()?.get(&format!("{slug}:{token}")).filter(|h| h.at.elapsed() < CACHE_TTL).map(|h| h.data.clone())
+}
+
 pub async fn token_scan(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let raw_tok = opt_str(a, "token")?.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| bad("token is required"))?;
     let (spec, raw_tok) = match opt_str(a, "chain")?.filter(|c| !c.trim().is_empty()) {

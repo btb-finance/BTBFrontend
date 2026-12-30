@@ -197,7 +197,7 @@ pub async fn page(State(app): State<App>, Query(qm): Q) -> Response {
     pg.canonical = Some("/borrow");
     pg.tools.extend(["borrow_options", "loan_health", "build_bundle"]);
     pg.extra_js = Some(JS);
-    ok(pg.render(&format!(r#"<style>{CSS}</style><h1 class="sr">{}</h1><div class="lean-top">{}</div>{}{err}{}"#, esc(&title), nav::pills("borrow"), form(&w, &v), list(&w, &v))), "public, max-age=30")
+    ok(pg.render(&format!(r#"<style>{CSS}</style><h1 class="sr">{}</h1><div class="lean-top">{}</div>{}{err}{}{}"#, esc(&title), nav::pills("borrow"), form(&w, &v), list(&w, &v), ui::answers("About borrowing", &answers::borrow(w.coll, said(w.borrow), &v)))), "public, max-age=30")
 }
 
 fn list(w: &Want, v: &Value) -> String {

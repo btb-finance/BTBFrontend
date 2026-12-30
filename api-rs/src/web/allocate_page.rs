@@ -345,8 +345,9 @@ window.__avFill=fill;fill()})();"##;
 static PAGE_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{}{VOTE_JS}", super::swap_page::FILL_JS));
 
 /// `/allocate`: the filters answer at once; the ranking fills in.
-pub async fn allocate(Query(qm): Q) -> Response {
-    let mut pg = Page::new("Aero votes", "allocate", None);
+pub async fn allocate(app: State<App>, h: HeaderMap, Query(qm): Q) -> Response {
+    let mut pg = Page::new("Aero votes: which pools pay the most for sAERO votes", "allocate", None);
+    pg.desc = Some("Every Aero pool that pays for votes: what it pays a day, the APR that lasted, how steady it is and the best split for your sAERO.");
     pg.tools.extend(["aero_positions", "aero_allocate", "build_aero_allocate", "build_aero_claim"]);
     pg.extra_js = Some(PAGE_JS.as_str());
     let opts = |l: &[(&str, &str)]| -> Vec<(String, String)> { l.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect() };
@@ -361,9 +362,15 @@ pub async fn allocate(Query(qm): Q) -> Response {
         ..Default::default()
     }
     .html();
+    // Who does not run scripts gets the ranking in the page.
+    let list = if super::ai_md::is_person(&h) {
+        format!(r#"<div id="qf" data-u="/allocate/data?{}"><div class="skel" style="height:420px;margin:8px 0"></div></div>"#, esc(&query(&qm, page_of(&qm))))
+    } else {
+        ranking(&app, &h, &qm).await
+    };
     let body = format!(
-        r#"{STYLE}<h1 class="sr">Aero votes</h1><div class="lean-top">{}{bar}</div><div id="av" data-id="{}"><div class="skel" style="height:64px;margin:0 0 12px"></div></div><div id="av-msg" class="swmsg" role="status"></div><div id="qf" data-u="/allocate/data?{}"><div class="skel" style="height:420px;margin:8px 0"></div></div>"#,
-        super::nav::pills("allocate"), id_of(&qm).unwrap_or_default(), esc(&query(&qm, page_of(&qm)))
+        r#"{STYLE}<h1 class="sr">Aero votes</h1><div class="lean-top">{}{bar}</div><div id="av" data-id="{}"><div class="skel" style="height:64px;margin:0 0 12px"></div></div><div id="av-msg" class="swmsg" role="status"></div>{list}"#,
+        super::nav::pills("allocate"), id_of(&qm).unwrap_or_default()
     );
     ok(pg.render(&body), "no-store")
 }
@@ -380,21 +387,25 @@ pub async fn claim(Query(qm): Q) -> Response {
 
 /// `/allocate/data`: the ranking as a fragment.
 pub async fn data(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let page = page_of(&qm);
-    let mut a = args(&[("chain", json!(if chain_of(&qm) == "all" { "" } else { chain_of(&qm) })), ("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("sortBy", json!(sort_of(&qm))), ("minPoolSaero", json!(min_of(&qm).parse::<f64>().unwrap_or(100_000.0)))]);
-    if q(&qm, "steady") == "1" {
+    super::swap_page::fragment(ranking(&app, &h, &qm).await)
+}
+
+async fn ranking(app: &App, h: &HeaderMap, qm: &HashMap<String, String>) -> String {
+    let page = page_of(qm);
+    let mut a = args(&[("chain", json!(if chain_of(qm) == "all" { "" } else { chain_of(qm) })), ("limit", json!(PER_PAGE)), ("offset", json!((page - 1) * PER_PAGE)), ("sortBy", json!(sort_of(qm))), ("minPoolSaero", json!(min_of(qm).parse::<f64>().unwrap_or(100_000.0)))]);
+    if q(qm, "steady") == "1" {
         a.insert("steadyOnly".into(), json!(true));
     }
-    if let Some(x) = amount_of(&qm) {
+    if let Some(x) = amount_of(qm) {
         a.insert("amountSaero".into(), json!(x));
     } else {
         // A wallet with no votes gets the tool's example amount, so the pools always show.
-        a.insert("wallet".into(), json!(cookie_wallet(&h).filter(|w| is_evm(w)).unwrap_or_else(|| "0x0000000000000000000000000000000000000001".into())));
+        a.insert("wallet".into(), json!(cookie_wallet(h).filter(|w| is_evm(w)).unwrap_or_else(|| "0x0000000000000000000000000000000000000001".into())));
     }
-    match api(&app, "aero_allocate", a).await {
-        Ok(v) => super::swap_page::fragment(render(&v, page, |p| format!("/allocate?{}", query(&qm, p)))),
-        Err(e) if e.contains("No pools pass") => super::swap_page::fragment(panel(r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#, 0, "")),
-        Err(e) => super::swap_page::fragment(note(&e, true)),
+    match api(app, "aero_allocate", a).await {
+        Ok(v) => render(&v, page, |p| format!("/allocate?{}", query(qm, p))) + &ui::answers("About these votes", &if page > 1 { vec![] } else { answers::votes(&v) }),
+        Err(e) if e.contains("No pools pass") => panel(r#"<tr><td colspan="8" class="muted">No pools match. Try fewer filters.</td></tr>"#, 0, ""),
+        Err(e) => note(&e, true),
     }
 }
 

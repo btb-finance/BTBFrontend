@@ -1,5 +1,5 @@
-//! `/vs/{slug}` for wallet and portfolio data APIs: Zapper, Dune SIM, OneBalance, Mobula, DeBank, Moralis, GoldRush and
-//! Allium. Each page says what the other one does that BTB does not, in as many words as the reverse. A service that has
+//! `/vs/{slug}` for wallet and portfolio data APIs: Zapper, Dune SIM, OneBalance, Mobula, DeBank, Moralis, GoldRush, Allium,
+//! Zerion, Octav, Codex and Bitquery. Each page says what the other one does that BTB does not, in as many words as the reverse. A service that has
 //! closed gets a table of what each call becomes here, with "Not here" where nothing does.
 
 use super::seo_pages::{seo_links, STYLE};
@@ -18,6 +18,8 @@ pub struct ApiComp {
     rows: &'static [(&'static str, &'static str, &'static str)],
     /// For people moving an app: what they called, what to call here. Empty when there is nothing to map.
     map: &'static [(&'static str, &'static str)],
+    /// The same job in code: what it does, their call, our call. Empty when nobody has to move.
+    code: &'static [(&'static str, &'static str, &'static str)],
     /// What they have and BTB does not.
     gaps: &'static [&'static str],
     faq: &'static [(&'static str, &'static str)],
@@ -64,6 +66,39 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("priceData.priceTicks (charts)", NONE),
             ("portfolioV2.nftBalances", NONE),
         ],
+        code: &[
+            (
+                "Token balances",
+                r#"query ($addresses: [Address!]!) {
+  portfolioV2(addresses: $addresses) {
+    tokenBalances {
+      totalBalanceUSD
+      byToken(first: 25) {
+        edges { node { symbol balance balanceUSD network { name } } }
+      }
+    }
+  }
+}"#,
+                r#"const wallet = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+const url = `https://btb.finance/api/v1/wallets/${wallet}/tokens`;
+const { totalUsd, tokens } = await (await fetch(url)).json();
+
+for (const t of tokens)
+  console.log(t.symbol, t.balance, t.usd, t.chain);"#,
+            ),
+            (
+                "Token price",
+                r#"query ($address: Address!, $chainId: Int!) {
+  fungibleTokenV2(address: $address, chainId: $chainId) {
+    symbol
+    priceData { price }
+  }
+}"#,
+                r#"const token = "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2";
+const url = `https://btb.finance/api/v1/prices/ethereum/${token}`;
+const { symbol, priceUsd, confidence } = await (await fetch(url)).json();"#,
+            ),
+        ],
         gaps: &["NFT holdings and collections", "Price charts for a token", "Transaction history in plain words"],
         faq: &[
             ("Is the Zapper API still working?", "No. Zapper closed its website, phone apps and API on August 3, 2026. It announced this on July 8, 2026."),
@@ -97,6 +132,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("Token info and price", "GET /api/v1/prices/{chain}/{token}"),
             ("Collectibles", NONE),
         ],
+        code: &[],
         gaps: &["NFT holdings (collectibles)", "Activity decoded into swaps, approvals and contract calls", "About 20 of the smaller EVM chains"],
         faq: &[
             ("Is Dune SIM shut down?", "Yes. Dune stopped new signups on May 18, 2026 and closed SIM on August 1, 2026. Dune's own SQL platform goes on."),
@@ -129,6 +165,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("Quote and execute across chains", "POST /api/v1/build/bridge, then GET /api/v1/bridge/status/{hash}"),
             ("Resource locks", NONE),
         ],
+        code: &[],
         gaps: &["Resource locks, so an app could spend from any chain at once", "One balance per asset already summed over chains"],
         faq: &[
             ("Is the OneBalance API still available?", "No. OneBalance's documentation says the Toolkit API was deprecated on May 18, 2026. The company now builds a different product for institutions."),
@@ -165,6 +202,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("wallet/history, token/price-history", NONE),
             ("wallet/nfts", NONE),
         ],
+        code: &[],
         gaps: &["PnL for each token a wallet traded", "Price history and candles", "Every trade, live over WebSocket", "NFT holdings"],
         faq: &[
             ("Is the Mobula API shutting down?", "We found no such notice on 2026-12-30. The app fomo bought Mobula's software on August 31, 2026, and part of the team moved there. Ask Mobula before you start something new on it."),
@@ -200,6 +238,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("user/token_authorized_list", "GET /api/v1/wallet/approvals/{chain}/{address}"),
             ("user/nft_list", NONE),
         ],
+        code: &[],
         gaps: &["More EVM chains and many more protocols", "NFT holdings", "Decoded transaction history", "Up to 100 calls a second on a paid plan"],
         faq: &[
             ("How much does the DeBank API cost?", "DeBank Cloud sells 1 million units for 200 USDC, and each call uses some units (checked 2026-12-30)."),
@@ -231,6 +270,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("Ready to sign transactions", "No, it is a data API", BUILD),
         ],
         map: &[],
+        code: &[],
         gaps: &["NFT data", "Streams that watch any address or contract", "Full decoded wallet history", "PnL for each token a wallet traded", "RPC nodes"],
         faq: &[
             ("Does Moralis still have a free plan?", "No. Its documentation says there is no self-serve free plan; you can ask the team for a trial (checked 2026-12-30)."),
@@ -259,6 +299,7 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("Ready to sign transactions", "No, it is a data API", BUILD),
         ],
         map: &[],
+        code: &[],
         gaps: &["More than twice as many chains", "The full transaction history of a wallet", "NFT ownership"],
         faq: &[
             ("Is GoldRush the same as Covalent?", "Yes. GoldRush is the name of Covalent's data API."),
@@ -288,12 +329,152 @@ pub const API_COMPETITORS: &[ApiComp] = &[
             ("Ready to sign transactions", "No, it is a data API", BUILD),
         ],
         map: &[],
+        code: &[],
         gaps: &["SQL over years of chain history", "PnL for each token, now and in the past", "Price history", "Data feeds into your own warehouse", "Support contracts for companies"],
         faq: &[
             ("How much does Allium cost?", "Allium's site lists 20,000 free credits and paid plans from $200 a month (checked 2026-12-30)."),
             ("What is a free alternative to Allium?", "For live wallet balances, DeFi positions, pools and yields, BTB Finance is free over REST and MCP. It does not replace Allium's SQL or its history."),
         ],
         source: "allium.so and docs.allium.so",
+        checked: DAY,
+    },
+    ApiComp {
+        slug: "zerion",
+        name: "Zerion API",
+        title: "Free Zerion API Alternative",
+        desc: "Zerion API is free for 2,000 calls a day, then from $149 a month. How it compares with the free BTB Finance API for wallets, DeFi and LP positions, PnL, NFTs, pools and yields.",
+        card: "2,000 free calls a day, then from $149 a month. Strong on history and PnL.",
+        answer: "Zerion is the better choice for a wallet app: decoded history, PnL, charts, NFTs and webhooks for any wallet. BTB Finance is the better choice for DeFi: pools with their APR, yields, LP ranges and lending health, next to the wallet's balances. Both have a free plan; Zerion's paid plans start at $149 a month.",
+        rows: &[
+            ("Free plan", "2,000 calls a day at 3 a second; DeFi positions, charts and PnL may use a quarter of that", FREE),
+            ("Paid plans", "$149 a month (250,000 calls), $499 a month (1 million calls); less when billed yearly", "No subscription; $0.01 for most calls past the free limit"),
+            ("Token balances", "39 chains, with Solana", TOKENS),
+            ("DeFi positions", "Yes, in the same call as tokens", DEFI),
+            ("PnL", "Per wallet and per token", PNL),
+            ("Transaction history", "Yes, decoded", ACTIVITY),
+            ("NFTs", "Yes", "No"),
+            ("Webhooks", "Yes, for the transactions of any wallet", LIVE),
+            ("Pool APR, range simulation, yield comparison", "Not in its API reference", "Yes"),
+            ("MCP server for AI agents", "For its documentation; a command line tool for wallet data", MCP),
+            ("Ready to sign transactions", "Swaps and bridges", BUILD),
+        ],
+        map: &[
+            ("wallets/{address}/positions, only_simple", "GET /api/v1/wallets/{address}/tokens"),
+            ("wallets/{address}/positions, only_complex", "GET /api/v1/wallets/{address}/portfolio for lending, vaults and staking; /positions for LP"),
+            ("wallets/{address}/portfolio", "GET /api/v1/wallets/{address}/overview"),
+            ("wallets/{address}/transactions", "GET /api/v1/wallets/{address}/activity (transfers only)"),
+            ("wallets/{address}/pnl", NONE),
+            ("wallets/{address}/charts", NONE),
+            ("wallets/{address}/nft-positions", NONE),
+        ],
+        code: &[],
+        gaps: &["PnL for a wallet and for each token", "Charts of a wallet's value and of token prices", "Decoded transaction history", "NFT holdings", "Webhooks for any wallet, and Kafka streams"],
+        faq: &[
+            ("Is the Zerion API free?", "It has a free Developer plan with 2,000 calls a day at 3 calls a second. Paid plans are $149 and $499 a month, or $119 and $399 billed yearly (checked 2026-12-30)."),
+            ("What is a free alternative to the Zerion API?", "For token balances, DeFi positions, LP positions, pools and yields, BTB Finance is free over REST and MCP with no monthly cap. For PnL, NFTs, charts and decoded history, Zerion does more."),
+        ],
+        source: "zerion.io/api and developers.zerion.io",
+        checked: DAY,
+    },
+    ApiComp {
+        slug: "octav",
+        name: "Octav",
+        title: "Free Octav API Alternative",
+        desc: "Octav sells API credits from $10 for 400 calls. How it compares with the free BTB Finance API for DeFi positions, net worth history, transactions, pools and yields.",
+        card: "$0.025 for most calls. Built for funds, reports and accounting.",
+        answer: "Octav is built for funds and accountants: net worth on past days, labelled transactions, and positions in options and perpetuals. BTB Finance is a free API for live DeFi: wallet positions, pools, yields and ready to sign transactions. Most Octav calls cost one credit, which is $0.020 to $0.025.",
+        rows: &[
+            ("Free plan", "The app is free to look up a wallet; the API needs credits", FREE),
+            ("Paid plans", "$10 for 400 credits, up to $20,000 for 1 million; credits do not expire", "No subscription; $0.01 for most calls past the free limit"),
+            ("Pay for each call without an account", "0.025 USDC (x402), on nine of its calls", "$0.01 for most calls, past the free limit (x402)"),
+            ("Speed limit", "360 calls a minute", "120 calls a minute with a free key"),
+            ("Chains", "75+, with Solana", TOKENS),
+            ("DeFi positions", "Its main strength, with options and perpetuals", DEFI),
+            ("Transaction history", "Yes, labelled by type and protocol", ACTIVITY),
+            ("Net worth on past days", "Yes, from daily snapshots", "No"),
+            ("Pool APR, range simulation, yield comparison", "Not in its API reference", "Yes"),
+            ("MCP server for AI agents", "Yes", MCP),
+            ("Ready to sign transactions", "No, its data calls are read only", BUILD),
+        ],
+        map: &[
+            ("/v1/portfolio", "GET /api/v1/wallets/{address}/portfolio for tokens, lending, vaults and staking; /positions for LP"),
+            ("/v1/nav", "GET /api/v1/wallets/{address}/overview"),
+            ("/v1/transactions", "GET /api/v1/wallets/{address}/activity (transfers only)"),
+            ("/v1/historical", NONE),
+        ],
+        code: &[],
+        gaps: &["Net worth and holdings on past days", "Labelled transactions for accounting", "Positions in options", "More chains", "SOC 2 reports for companies"],
+        faq: &[
+            ("How much does the Octav API cost?", "Credits cost $0.025 each, or $0.020 when you buy 1 million. Most calls use one credit, and the smallest pack is $10 (checked 2026-12-30)."),
+            ("What is a free alternative to the Octav API?", "For live balances, DeFi positions, LP positions, pools and yields, BTB Finance is free over REST and MCP. It does not keep past net worth and does not label transactions for accounting."),
+        ],
+        source: "docs.octav.fi and octav.fi",
+        checked: DAY,
+    },
+    ApiComp {
+        slug: "codex",
+        name: "Codex",
+        title: "Free Codex.io API Alternative for DeFi",
+        desc: "Codex (codex.io) sells token prices, charts and trades from $360 a month. How it compares with the free BTB Finance API for prices, pools, yields and wallet positions.",
+        card: "Token charts and trades on 80+ networks, from $360 a month.",
+        answer: "Codex (codex.io, not OpenAI Codex) is the better choice for a trading app: live charts, trades, new launches and trader PnL on 80+ networks. BTB Finance is the better choice for DeFi: lending, vaults, LP positions, pool APR and yields, free. Many apps need both kinds of data.",
+        rows: &[
+            ("Free plan", "10,000 compute units a month at 5 calls a second, after paying $1 once", FREE),
+            ("Paid plans", "From $360 a month (3 million compute units)", "No subscription; $0.01 for most calls past the free limit"),
+            ("API style", "GraphQL and WebSocket", "REST and MCP"),
+            ("Token prices", "Yes, with charts and every trade", "Current prices from on-chain pools, no charts"),
+            ("Token balances", "Yes", TOKENS),
+            ("Lending, vault and LP positions", "Not in its API reference", DEFI),
+            ("Trader PnL", "Yes, for any wallet", PNL),
+            ("Prediction markets", "Polymarket and Kalshi", "No"),
+            ("Pool APR, range simulation, yield comparison", "Not in its API reference", "Yes"),
+            ("MCP server for AI agents", "For its documentation", MCP),
+            ("Ready to sign transactions", "Not in its API reference", BUILD),
+        ],
+        map: &[
+            ("getTokenPrices", "GET /api/v1/prices/{chain}/{token}"),
+            ("balances", "GET /api/v1/wallets/{address}/tokens"),
+            ("filterTokens with a phrase", "GET /api/v1/tokens/find?query={text}"),
+            ("getBars (charts)", NONE),
+        ],
+        code: &[],
+        gaps: &["Candles and every trade, live over WebSocket", "PnL and rankings of traders", "New launches as they happen", "Prediction markets", "More networks"],
+        faq: &[
+            ("How much does the Codex API cost?", "The smallest plan is free after a one time $1, with 10,000 compute units a month. The Growth plan starts at $360 a month for 3 million (checked 2026-12-30)."),
+            ("Is Codex.io the same as OpenAI Codex?", "No. Codex.io is an API for token and trading data. OpenAI Codex is a coding agent."),
+            ("What is a free alternative to Codex.io?", "For current prices, wallet balances, DeFi positions, pools and yields, BTB Finance is free. For candles, trades and trader PnL, stay with Codex or another trading data provider."),
+        ],
+        source: "codex.io/pricing and docs.codex.io",
+        checked: DAY,
+    },
+    ApiComp {
+        slug: "bitquery",
+        name: "Bitquery",
+        title: "Free Bitquery API Alternative for DeFi",
+        desc: "Bitquery sells raw blockchain data over GraphQL after a 7 day trial. How it compares with the free BTB Finance API for wallet positions, pools, yields and prices.",
+        card: "Raw trades and transfers over GraphQL. 7 day trial, then paid.",
+        answer: "Bitquery is the better choice for raw data: every trade, transfer and event, live or in the past, that you query yourself with GraphQL. BTB Finance gives ready answers about DeFi: what a wallet holds in lending, vaults and pools, what a pool pays, and where a coin earns most. It is free; Bitquery is paid after a 7 day trial.",
+        rows: &[
+            ("Free plan", "7 day trial with 1,000 points", FREE),
+            ("Paid plans", "Personal $29, Pro $69 and Scale $199 a month, billed yearly", "No subscription; $0.01 for most calls past the free limit"),
+            ("Speed limit", "30 calls a minute on Personal, 90 on Pro, 240 on Scale", "120 calls a minute with a free key"),
+            ("API style", "GraphQL, WebSocket and Kafka", "REST and MCP"),
+            ("Chains", "28, with Bitcoin; 10 of them in the normal plans", TOKENS),
+            ("Trades and transfers", "All of them, live", ACTIVITY),
+            ("Older history", "Yes, a paid extra for each chain", "No"),
+            ("Lending, vault and LP positions with values", "Write your own queries", DEFI),
+            ("Pool APR, range simulation, yield comparison", "Write your own queries", "Yes, ready made"),
+            ("MCP server for AI agents", "Yes, paid with its own credits", MCP),
+            ("Ready to sign transactions", "No, it is a data API", BUILD),
+        ],
+        map: &[],
+        code: &[],
+        gaps: &["Every trade, transfer and event, live over WebSocket", "Raw history, also as files to download", "Token candles", "Bitcoin and other chains without smart contracts", "Prediction market data"],
+        faq: &[
+            ("Is the Bitquery API free?", "Only for a 7 day trial with 1,000 points. After that, plans start at $29 a month billed yearly, and older history costs extra (checked 2026-12-30)."),
+            ("What is a free alternative to Bitquery?", "For wallet balances, DeFi positions, pools, yields and current prices, BTB Finance is free over REST and MCP. For raw trades and history, Bitquery does more."),
+        ],
+        source: "bitquery.io/pricing and docs.bitquery.io",
         checked: DAY,
     },
 ];
@@ -312,6 +493,8 @@ pub fn render(slug: &str) -> Option<String> {
         let rows: String = c.map.iter().map(|(from, to)| format!("<tr><td>{}</td><td>{}</td></tr>", esc(from), esc(to))).collect();
         format!(r#"<h2>Move from {name} to BTB</h2><div class="tbl"><table><thead><tr><th>{name}</th><th>BTB Finance</th></tr></thead><tbody>{rows}</tbody></table></div>"#)
     };
+    let code: String = c.code.iter().map(|(what, from, to)| format!("<h3>{}</h3><p>{name}</p><pre>{}</pre><p>BTB Finance</p><pre>{}</pre>", esc(what), esc(from), esc(to))).collect();
+    let code = if code.is_empty() { code } else { format!("<h2>The same call, before and after</h2>{code}") };
     let has = if ["Closed", "ended"].iter().any(|w| c.rows[0].1.contains(w)) { "had" } else { "has" };
     let gaps: String = c.gaps.iter().map(|g| format!("<li>{}</li>", esc(g))).collect();
     let qs: String = c.faq.iter().map(|(q, a)| format!("<h3>{}</h3><p>{}</p>", esc(q), esc(a))).collect();
@@ -324,6 +507,7 @@ pub fn render(slug: &str) -> Option<String> {
 <h2>{name} vs BTB Finance</h2>
 <div class="tbl"><table><thead><tr><th>Feature</th><th>{name}</th><th class="hi">BTB Finance</th></tr></thead><tbody>{rows}</tbody></table></div>
 {map}
+{code}
 <h2>Try it without a key</h2>
 <pre># Tokens in a wallet, EVM or Solana
 curl -s "https://btb.finance/api/v1/wallets/0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045/tokens"

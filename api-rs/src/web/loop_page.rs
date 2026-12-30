@@ -15,13 +15,24 @@ fn kind_of(id: &str) -> &'static Kind { KINDS.iter().find(|k| k.id == id).unwrap
 fn chain_of(id: &str) -> &'static str { NETS.iter().find(|n| n.0.eq_ignore_ascii_case(id)).map_or("ethereum", |n| n.0) }
 
 /// `/loop?kind=short`.
-pub async fn page(h: HeaderMap, Query(qm): Q) -> Response {
+pub async fn page(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Loops", "loop", None);
     pg.canonical = Some("/loop");
     pg.desc = Some("Loop staked ETH or short ETH on Aave and Compound: see the liquidation price, every fee and the yearly result before you sign.");
     pg.tools.push("loop_preview");
     pg.extra_js = Some(JS);
     let body = format!(r#"<h1 class="sr">Loops</h1>{}"#, block("/loop", q(&qm, "kind"), q(&qm, "chain"), cookie_wallet(&h).is_some_and(|w| is_evm(&w))));
+    // Who cannot type an amount gets an example.
+    let body = if ai_md::is_person(&h) { body } else {
+        let k = kind_of(q(&qm, "kind"));
+        let amount = if k.id == "short" { 2000 } else { 1 };
+        let mut a = ask(&h, &qm);
+        for (key, v) in [("amount", json!(amount.to_string())), ("rounds", json!(1)), ("ltvPct", json!(50.0))] { a.insert(key.into(), v); }
+        match tokio::time::timeout(std::time::Duration::from_secs(8), api_uncounted(&app, "loop_preview", a)).await {
+            Ok(Ok(v)) => body.replace(EMPTY, &format!("<p>Example with {amount} {}, one round, borrowing half of it.</p>{}", esc(k.coll), result(&v))) + &ui::answers("About loops", &answers::looped(&v, &amount.to_string())),
+            _ => body,
+        }
+    };
     ok(pg.render(&body), "no-store")
 }
 

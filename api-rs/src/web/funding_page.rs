@@ -104,6 +104,59 @@ fn risks(v: &Value) -> String {
     if l.is_empty() { String::new() } else { format!(r#"<details class="lean-d"><summary>What can go wrong</summary><ul>{l}</ul></details>"#) }
 }
 
+/// `funding_rates` of one coin. What it paid before takes seconds the first time: a page waits a moment for it, and the
+/// reading goes on for the next visit.
+pub(super) async fn rates_of(sym: &str) -> Value {
+    let a = args(&[("symbol", json!(sym)), ("limit", json!(200))]);
+    let b = a.clone();
+    let read = tokio::spawn(async move { crate::funding::funding_rates_tool(&b).await });
+    match tokio::time::timeout(std::time::Duration::from_millis(900), read).await {
+        Ok(Ok(Ok(v))) => v,
+        _ => crate::funding::funding_rates(&a).unwrap_or_default(),
+    }
+}
+
+/// One market a row: exchange, price, what it pays now and what it paid.
+pub(super) fn rate_table(l: &[&Value]) -> String {
+    let rate = |v: &Value, d: usize| v.as_f64().map_or("not known".to_string(), |x| format!("{x:+.d$}%"));
+    let rows: Vec<String> = l.iter().map(|x| format!(
+        r#"<tr><td><a href="{}" target="_blank" rel="noopener nofollow">{}</a><small class="muted"> {}</small></td><td class="n">{}</td><td class="n">{}</td><td class="n xs">{}</td><td class="n xs">{}</td></tr>"#,
+        esc(s(x, "tradeUrl")), esc(s(x, "venue")), esc(s(x, "market")), x["markPrice"].as_f64().map_or("not known".into(), |p| esc(&scan_page::fmt_price(p))), rate(&x["aprPct"], 1), rate(&x["earned30dPct"], 2), x["openInterestUsd"].as_f64().map_or("not known".into(), usd)
+    )).collect();
+    ui::lean(r#"<th>Exchange</th><th class="n">Price</th><th class="n">Funding a year</th><th class="n xs">Paid in 30 days</th><th class="n xs">Open interest</th>"#, &rows, 99)
+}
+
+/// Coins with a page of their own in the sitemap: the most money in perps.
+pub(super) const COINS: [&str; 24] = ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "HYPE", "SUI", "ADA", "LINK", "AVAX", "LTC", "ZEC", "TAO", "AAVE", "UNI", "ENA", "NEAR", "DOT", "TON", "TRX", "PEPE", "WLD", "ARB"];
+
+/// `/funding/btc`: the funding of one coin on every exchange.
+pub async fn coin(Path(c): Path<String>) -> Response {
+    if c.len() > 20 || !c.chars().all(|x| x.is_ascii_alphanumeric()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if c != c.to_lowercase() {
+        return redirect_perm(&format!("/funding/{}", c.to_lowercase()));
+    }
+    let sym = c.to_uppercase();
+    let r = rates_of(&sym).await;
+    let mut l: Vec<&Value> = items(&r, "rates").iter().filter(|x| s(x, "symbol").eq_ignore_ascii_case(&sym)).collect();
+    if l.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    l.sort_by(|a, b| b["openInterestUsd"].as_f64().unwrap_or(0.0).total_cmp(&a["openInterestUsd"].as_f64().unwrap_or(0.0)));
+    let main = l[0]["aprPct"].as_f64().map(|x| format!("{x:.1}% a year on {}", s(l[0], "venue"))).unwrap_or_default();
+    let title = format!("{sym} funding rate now: {main}");
+    let desc = format!("{sym} perp funding on {}: now {main}. Price, open interest and what each market paid in 30 days.", ui::count(l.len(), "market"));
+    let path = format!("/funding/{c}");
+    let words: Vec<(String, String)> = answers::funding(&r, &sym).into_iter().collect();
+    let body = format!(r#"<h1>{sym} funding rates</h1>{}<p class="lean-n">Above zero, buyers (long) pay sellers (short). <a href="/market/funding?q={sym}">Best pairs for {sym}</a> <a href="/try?tool=funding_rates">Get this by API</a></p>{}"#, rate_table(&l), ui::answers(&format!("About {sym} funding"), &words));
+    let mut pg = Page::new(&title, "market", None);
+    pg.desc = Some(&desc);
+    pg.canonical = Some(&path);
+    pg.tools.push("funding_rates");
+    ok(pg.render(&body), "public, max-age=60")
+}
+
 /// The list under the pills of /market. `pills`: the switch between the lists of that page.
 pub(super) async fn list(app: &App, qm: &HashMap<String, String>, pills: &str) -> String {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, String)>>> = std::sync::LazyLock::new(Default::default);
