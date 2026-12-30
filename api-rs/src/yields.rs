@@ -7,6 +7,11 @@ use serde_json::{json, Map, Value};
 
 const ETH_STAKED: &[&str] = &["steth", "wsteth", "weeth", "eeth", "reth", "cbeth", "wbeth", "rseth", "lseth", "meth", "oseth", "ezeth", "sfrxeth", "frxeth", "sweth", "ethx"];
 
+/// "aave-v4", "Aave_V4" and "Aave V4" are the same protocol.
+fn plain_name(p: &str) -> String {
+    p.trim().to_lowercase().replace(['-', '_'], " ")
+}
+
 fn same_token(symbol: &str, want: &str) -> bool {
     let s = symbol.to_lowercase();
     s == want || want == "all" || (want == "eth" && (s == "weth" || s == "eth")) || (want == "weth" && s == "eth") || (want == "btc" && (s == "wbtc" || s == "cbbtc" || s == "tbtc"))
@@ -41,7 +46,7 @@ pub fn builds(m: &Value) -> bool {
 pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     let token = opt_str(a, "token")?.filter(|t| !t.trim().is_empty()).ok_or_else(|| bad("token is required"))?.trim().to_lowercase();
     let chain = opt_str(a, "chain")?.map(|c| chain_key(&c));
-    let protocol_filter = opt_str(a, "protocol")?.map(|p| p.trim().to_lowercase()).filter(|p| !p.is_empty());
+    let protocol_filter = opt_str(a, "protocol")?.map(|p| plain_name(&p)).filter(|p| !p.is_empty());
     let sort_by = opt_str(a, "sortBy")?.unwrap_or_else(|| "apy".to_string());
     let min_tvl = opt_num(a, "minTvlUsd")?.unwrap_or(1_000_000.0);
     let stable_only = opt_bool(a, "stableOnly")?.unwrap_or(false);
@@ -276,7 +281,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     }
     if let Some(ref pf) = protocol_filter {
         rows.retain(|(_, v)| {
-            v["protocol"].as_str().is_some_and(|p| p.to_lowercase().contains(pf))
+            v["protocol"].as_str().is_some_and(|p| plain_name(p).contains(pf))
                 || v["name"].as_str().is_some_and(|nm| nm.to_lowercase().contains(pf))
         });
     }
@@ -310,4 +315,17 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         ],
         "index": { "markets": indexed },
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_name;
+
+    #[test]
+    fn a_protocol_can_be_named_with_dashes() {
+        for asked in [" aave-v4 ", "aave_v4", "Aave V4", "aave"] {
+            assert!(plain_name("Aave V4").contains(&plain_name(asked)), "{asked}");
+        }
+        assert!(!plain_name("Aave V3").contains(&plain_name("aave-v4")));
+    }
 }

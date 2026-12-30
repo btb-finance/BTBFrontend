@@ -195,10 +195,21 @@ async fn aave_v3(http: &reqwest::Client) -> Read {
     Ok(out)
 }
 
+/// Aave V4 rewards that run now and that everyone gets for supplying ("s") or borrowing ("b") alone, in percent.
+/// One with a further condition (a health factor, a date, a second coin) is left out: most people would not get it.
+fn v4_reward(rewards: &Value, side: &str, now: &str) -> f64 {
+    let open = |r: &&Value| {
+        let c = r["criteria"].as_array().map_or(&[][..], |c| c);
+        c.len() == 1 && !s(&c[0]["text"]).trim_end_matches('.').contains(". ") && s(&r["startDate"]) <= now && now < s(&r["endDate"])
+    };
+    rewards.as_array().into_iter().flatten().filter(open).map(|r| n(&r[side]["normalized"])).sum()
+}
+
 async fn aave_v4(http: &reqwest::Client) -> Read {
     const URL: &str = "https://api.aave.com/graphql";
     let ids: Vec<i64> = gql(http, URL, "{ chains(request: { query: { filter: ALL } }) { chainId } }").await.ok().map(|d| d["chains"].as_array().into_iter().flatten().filter_map(|c| c["chainId"].as_i64()).collect::<Vec<_>>()).filter(|v| !v.is_empty()).unwrap_or_else(|| vec![1, 8453, 43114, 5042]);
-    let d = gql(http, URL, &format!("{{ reserves(request: {{ query: {{ chainIds: {ids:?} }} }}) {{ chain {{ chainId }} canBorrow canSupply canUseAsCollateral spoke {{ name address }} asset {{ underlying {{ address info {{ symbol }} }} }} settings {{ collateralFactor {{ normalized }} }} status {{ frozen paused }} summary {{ supplied {{ exchange {{ value }} }} borrowed {{ exchange {{ value }} }} borrowable {{ exchange {{ value }} }} supplyApy {{ normalized }} borrowApy {{ normalized }} }} }} }}")).await?;
+    let d = gql(http, URL, &format!("{{ reserves(request: {{ query: {{ chainIds: {ids:?} }} }}) {{ chain {{ chainId }} canBorrow canSupply canUseAsCollateral spoke {{ name address }} asset {{ underlying {{ address info {{ symbol }} }} }} settings {{ collateralFactor {{ normalized }} }} status {{ frozen paused }} summary {{ supplied {{ exchange {{ value }} }} borrowed {{ exchange {{ value }} }} borrowable {{ exchange {{ value }} }} supplyApy {{ normalized }} borrowApy {{ normalized }} rewards {{ __typename ... on MerklSupplyReward {{ startDate endDate s: extraApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} ... on MerklBorrowReward {{ startDate endDate b: discountApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} }} }} }} }}")).await?;
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let mut out = Out::default();
     let mut spokes: indexmap::IndexMap<(i64, String, String), Vec<Value>> = indexmap::IndexMap::new();
     for r in d["reserves"].as_array().into_iter().flatten() {
@@ -212,14 +223,14 @@ async fn aave_v4(http: &reqwest::Client) -> Read {
         if r["canSupply"] == true {
             out.rows.extend(row(Row {
                 project: "aave-v4", chain: cid, key: format!("{spoke}:{addr}"), symbol: sym, meta: Some(name.into()), tvl: (size - lent).max(0.0),
-                base: n(&m["supplyApy"]["normalized"]), reward: 0.0, underlying: addr, address: None, probe: None,
+                base: n(&m["supplyApy"]["normalized"]), reward: v4_reward(&m["rewards"], "s", &now), underlying: addr, address: None, probe: None,
             }));
         }
         spokes.entry((cid, spoke.into(), name.into())).or_default().push(asset(Asset {
             symbol: sym, address: addr, ltv: if r["canUseAsCollateral"] == true { n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0 } else { 0.0 },
             // One number is both: the most that can be borrowed and the line at which it is sold off.
             liq: Some(n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0),
-            borrowable: r["canBorrow"] == true, borrow_apy: n(&m["borrowApy"]["normalized"]), borrow_reward: 0.0,
+            borrowable: r["canBorrow"] == true, borrow_apy: n(&m["borrowApy"]["normalized"]), borrow_reward: v4_reward(&m["rewards"], "b", &now),
             available: n(&m["borrowable"]["exchange"]["value"]), supplied: size,
         }));
     }
@@ -1294,6 +1305,23 @@ mod tests {
     fn a_cap_limits_what_can_be_borrowed() {
         assert_eq!(under_cap(350e6, 90e6, 100e6), 10e6);
         assert_eq!((under_cap(5e6, 90e6, 100e6), under_cap(5e6, 120e6, 100e6), under_cap(5e6, 90e6, 0.0)), (5e6, 0.0, 5e6));
+    }
+
+    #[test]
+    fn a_v4_reward_counts_only_when_everyone_gets_it() {
+        let w = |side: &str, pct: &str, texts: &[&str], end: &str| json!({ "startDate": "2026-12-01T00:00:00Z", "endDate": end, side: { "normalized": pct }, "criteria": texts.iter().map(|t| json!({ "text": t })).collect::<Vec<_>>() });
+        let (now, end) = ("2026-12-30T04:00:00Z", "2026-12-31T19:00:00Z");
+        let base_usdc = json!([
+            w("s", "1.5135", &["Supply USDC on Coinbase Stocks Hub"], end),
+            w("b", "0.86", &["Borrow USDC on Coinbase Stocks Hub"], end),
+            w("b", "1.11", &["Borrow USDC on the Coinbase Stocks Spoke. Only positions opened after October 20, 2026, at 19:00 UTC are eligible."], end),
+            w("b", "0.7", &["Borrow USDC on Coinbase Stocks Hub"], end),
+        ]);
+        assert!((v4_reward(&base_usdc, "s", now) - 1.5135).abs() < 1e-9);
+        assert!((v4_reward(&base_usdc, "b", now) - 1.56).abs() < 1e-9);
+        assert_eq!(v4_reward(&json!([w("s", "5.38", &["Supply USDe on Plus Hub", "Keep health factor below 2 on the Ethena Ecosystem Spoke."], end)]), "s", now), 0.0);
+        assert_eq!(v4_reward(&json!([w("s", "2.5", &["Supply AAPLc on Coinbase Stocks Hub"], "2026-12-29T00:00:00Z")]), "s", now), 0.0);
+        assert_eq!((v4_reward(&json!([]), "s", now), v4_reward(&Value::Null, "s", now)), (0.0, 0.0));
     }
 
     #[test]
