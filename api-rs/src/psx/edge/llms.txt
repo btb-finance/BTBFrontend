@@ -35,7 +35,10 @@ Live data age: https://api.psxlens.com/v1/freshness (check this first)
   daily bars, returned OLDEST FIRST; limit keeps the most recent N sessions
 - GET /v1/eod/status - whether the latest session's official PSX end-of-day file is final
 - GET /v1/eod/day/{YYYY-MM-DD}?scope=scanner|equities|listed - every traded symbol's bar
-  for one session with kind, previous_close, change_pct, complete, and source
+  for one session with kind, previous_close, change_pct, complete, source, and
+  market_classification (non-compliant shares are included and marked). Shares suspended or
+  delisted since are kept on the days they traded; listing_status is their status now. expected counts the scope's
+  symbols; no_bar lists those without a bar (once final=true: no trade in PSX's file)
 - GET /v1/eod/bulk?scope=scanner|equities|listed&limit=250&complete=true - whole-market
   OHLCV history in one call as parallel arrays per symbol (up to 1500 bars/symbol, oldest first).
   scope=scanner covers listed ordinary shares, ETFs, GEM Board, and preference shares while

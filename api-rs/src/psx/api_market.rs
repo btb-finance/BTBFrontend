@@ -1541,11 +1541,17 @@ fn respond(h: &HeaderMap, cache: Cache, r: Res) -> Response {
 /// - `scanner` (alias `tradeable`): ordinary shares, ETFs, GEM Board companies, and preference shares
 ///   (excludes debt/Sukuk/TFCs/T-Bills, rights, placeholder shells, and delisted/suspended listings).
 fn scan_symbols(scope: &str) -> Vec<(String, String)> {
+    symbols_by_listing(scope, true)
+}
+
+/// The scope's symbols that are listed now, or (`listed` false) the ones that are suspended, delisted or renamed now.
+fn symbols_by_listing(scope: &str, listed: bool) -> Vec<(String, String)> {
     let mut v: Vec<(String, String)> = store::all("companies")
         .iter()
-        .filter(|c| text(c, "listing_status") == Some("listed"))
+        .filter(|c| (text(c, "listing_status") == Some("listed")) == listed)
         .filter(|c| match scope {
-            "equities" => c.get("eligible").and_then(|x| x.as_bool()) == Some(true),
+            "equities" if listed => c.get("eligible").and_then(|x| x.as_bool()) == Some(true),
+            "equities" => text(c, "instrument_kind").unwrap_or("ordinary") == "ordinary",
             "scanner" | "tradeable" => matches!(text(c, "instrument_kind").unwrap_or("ordinary"), "ordinary" | "etf" | "gem" | "preference"),
             _ => true,
         })
@@ -1613,7 +1619,9 @@ pub fn eod_status() -> Res {
     }))
 }
 
-/// `/v1/eod/day/{date}`: every symbol's bar for one session in one call, with its previous close and change.
+/// `/v1/eod/day/{date}`: every symbol's bar for one session in one call, with its previous close and change. `expected` counts
+/// the symbols of the scope and `no_bar` names the ones without a bar, so count + no_bar always adds up to expected. A share that
+/// traded that day but is suspended, delisted or renamed now is included (its `listing_status` says so), so past days stay whole.
 pub fn eod_day(date: &str, scope: &str) -> Res {
     static ISO_DATE_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").unwrap());
     let d = date10(date);
@@ -1622,8 +1630,19 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
     }
     let prev_d = previous_trading_day(&d);
     let mut rows: Vec<Value> = Vec::new();
-    for (sym, kind) in scan_symbols(scope) {
-        let Some(b) = store::get("daily_prices", &format!("{sym}|{d}")) else { continue };
+    let mut no_bar: Vec<String> = Vec::new();
+    let mut symbols = scan_symbols(scope);
+    // Dead shares carry old filler rows without volume: only real trades bring one back.
+    symbols.extend(symbols_by_listing(scope, false).into_iter().filter(|(s, _)| store::get("daily_prices", &format!("{s}|{d}")).is_some_and(|b| num(&b, "volume").is_some_and(|v| v > 0.0))));
+    symbols.sort();
+    let expected = symbols.len();
+    for (sym, kind) in symbols {
+        let Some(b) = store::get("daily_prices", &format!("{sym}|{d}")) else {
+            no_bar.push(sym);
+            continue;
+        };
+        let company = store::get("companies", &sym);
+        let of_company = |k: &str| company.as_ref().map(|c| g(c, k)).unwrap_or(Value::Null);
         // The exchange's own previous close when the file carried it, else the previous session's close.
         let ldcp = num(&b, "ldcp")
             .filter(|l| *l > 0.0)
@@ -1633,12 +1652,12 @@ pub fn eod_day(date: &str, scope: &str) -> Res {
             "symbol": sym, "kind": kind, "date": d, "open": g(&b, "open"), "high": g(&b, "high"), "low": g(&b, "low"), "close": g(&b, "close"), "volume": g(&b, "volume"),
             "previous_close": ldcp.map(jn).unwrap_or(Value::Null),
             "change_pct": match (close, ldcp) { (Some(c), Some(l)) => jn(js_round((c / l - 1.0) * 10000.0) / 100.0), _ => Value::Null },
-            "complete": candle_ok(&b, ldcp), "source": g(&b, "source"),
+            "complete": candle_ok(&b, ldcp), "source": g(&b, "source"), "listing_status": of_company("listing_status"), "market_classification": of_company("market_classification"),
         }));
     }
     let st = eod_status().unwrap_or(Value::Null);
     let is_final = d.as_str() < st["session"].as_str().unwrap_or("") || (st["session"] == json!(d) && st["final"] == json!(true));
-    Ok(json!({ "date": d, "universe": scope, "count": rows.len(), "final": is_final, "data": rows }))
+    Ok(json!({ "date": d, "universe": scope, "count": rows.len(), "expected": expected, "no_bar": no_bar, "final": is_final, "data": rows }))
 }
 
 /// Finished bulk answers, kept as text only: the same answer as a JSON tree takes over ten times the memory (250 MB for a
@@ -2037,6 +2056,31 @@ mod tests {
         }
         for drop in ["ZZSCDBT", "ZZSCRGT", "ZZSCDEL"] {
             assert!(!scanner_syms.contains(drop), "scope=scanner should exclude {drop}");
+        }
+    }
+
+    /// Non-compliant shares trade like any other: the day's answer must carry them, and name every symbol without a bar.
+    #[tokio::test]
+    async fn eod_day_has_non_compliant_shares_and_names_the_rest() {
+        for (s, name) in [("ZZNC1", "Fuel Co LimitedNON-COMPLIANT"), ("ZZNC2", "Quiet Co Limited")] {
+            crate::psx::ingest::upsert_company(&json!({"symbol": s, "name": name, "retrieved_at": "2026-12-04T00:00:00.000Z"})).await;
+        }
+        store::put("daily_prices", vec![json!({"symbol": "ZZNC1", "trade_date": "2026-09-15", "open": 13.84, "high": 13.93, "low": 13.28, "close": 13.36, "volume": 1750940, "source": "psx-mkt-summary"})]).await;
+        for scope in ["scanner", "equities", "listed"] {
+            let r = eod_day("2026-09-15", scope).unwrap();
+            let row = r["data"].as_array().unwrap().iter().find(|x| x["symbol"] == "ZZNC1").unwrap_or_else(|| panic!("missing from {scope}"));
+            assert_eq!((row["market_classification"].as_str(), row["complete"].as_bool()), (Some("non-compliant"), Some(true)));
+            assert!(r["no_bar"].as_array().unwrap().contains(&json!("ZZNC2")));
+        }
+        // Suspended since: still there on a day it traded, not on a day with only a filler row, and never counted as expected then.
+        crate::psx::ingest::upsert_company(&json!({"symbol": "ZZNC3", "name": "Gone Co LimitedSUSPENDED", "retrieved_at": "2026-12-04T00:00:00.000Z"})).await;
+        let bar = |d: &str, v: u64| json!({"symbol": "ZZNC3", "trade_date": d, "open": 5.0, "high": 5.0, "low": 5.0, "close": 5.0, "volume": v, "source": "psx-mkt-summary"});
+        store::put("daily_prices", vec![bar("2026-09-15", 100), bar("2026-09-16", 0)]).await;
+        for scope in ["scanner", "equities", "listed"] {
+            let r = eod_day("2026-09-15", scope).unwrap();
+            assert!(r["data"].as_array().unwrap().iter().any(|x| x["symbol"] == "ZZNC3" && x["listing_status"] == "suspended"), "{scope}");
+            let r = eod_day("2026-09-16", scope).unwrap();
+            assert!(!r["data"].as_array().unwrap().iter().any(|x| x["symbol"] == "ZZNC3") && !r["no_bar"].as_array().unwrap().contains(&json!("ZZNC3")), "{scope}");
         }
     }
 

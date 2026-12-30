@@ -361,9 +361,13 @@ async fn record_ex_marker(quote: &Value, bar_date: Option<&str>, prev_marker: Op
 // Prices, dividends, announcements, corporate actions
 // ---------------------------------------------------------------------------
 
-/// Bars are stored under symbol and trade date; the version counts rewrites.
+/// The `source` of a bar from PSX's own end of day file.
+const OFFICIAL: &str = "psx-mkt-summary";
+
+/// Bars are stored under symbol and trade date; the version counts rewrites. A bar from PSX's end of day file is only ever
+/// replaced by that file: a company page read later must not change a session already called final.
 pub async fn push_daily_prices(rows: &[Value]) -> Value {
-    let (mut stored, mut rejected) = (0, 0);
+    let (mut stored, mut rejected, mut kept_official) = (0, 0, 0);
     let mut docs: HashMap<String, Value> = HashMap::new();
     for row in rows {
         let symbol = sym_of(row, "symbol");
@@ -376,6 +380,10 @@ pub async fn push_daily_prices(rows: &[Value]) -> Value {
         let key = format!("{symbol}|{date}");
         let existing: Option<Value> = docs.get(&key).cloned().or_else(|| store::get("daily_prices", &key).map(|a| (*a).clone()));
         let ex = existing.as_ref();
+        if ex.and_then(|e| fstr(e, "source")) == Some(OFFICIAL) && fstr(row, "source") != Some(OFFICIAL) {
+            kept_official += 1;
+            continue;
+        }
         let doc = json!({
             "symbol": symbol,
             "trade_date": date,
@@ -395,7 +403,7 @@ pub async fn push_daily_prices(rows: &[Value]) -> Value {
         stored += 1;
     }
     store::put("daily_prices", docs.into_values().collect()).await;
-    json!({"stored": stored, "rejected": rejected})
+    json!({"stored": stored, "rejected": rejected, "kept_official": kept_official})
 }
 
 /// A company's face value per share (Rs 10 when unknown, the usual value).
@@ -658,6 +666,16 @@ fn split_status(name: Option<String>, status: String) -> (Option<String>, String
     (name, status)
 }
 
+/// "Non-compliant" is a PSX market segment, not a listing status: those shares are still listed and trade every day. Older rows
+/// (and names with the marker glued on) carry it as the status, which hid 13 traded shares from every end of day scope.
+/// Returns (listing_status, market_classification).
+fn split_segment(status: String, classification: Value) -> (String, Value) {
+    if status != "non-compliant" {
+        return (status, classification);
+    }
+    ("listed".to_string(), if classification.is_null() { json!("non-compliant") } else { classification })
+}
+
 /// (instrument_kind, eligible): classifies ETFs, debt/Sukuk/TFCs/T-Bills, rights, GEM board, preference shares,
 /// placeholder shells, and ordinary shares. `eligible` is true only for listed ordinary shares.
 fn classify(symbol: &str, name: Option<&str>, status: &str) -> (&'static str, bool) {
@@ -696,6 +714,7 @@ pub async fn upsert_company(a: &Value) -> Value {
         _ => "listed".to_string(),
     };
     let (name, status) = split_status(name_in, status_in);
+    let (status, classification) = split_segment(status, keep(&field(a, "market_classification"), exf("market_classification")));
     let (kind, eligible) = classify(&symbol, name.as_deref(), &status);
     let k = |name: &str| keep(&field(a, name), exf(name));
     let mut doc = json!({
@@ -704,7 +723,7 @@ pub async fn upsert_company(a: &Value) -> Value {
         "listing_status": status,
         "sector_id": k("sector_id"), "sector_name": k("sector_name"),
         "listing_date": k("listing_date"), "delisting_date": k("delisting_date"),
-        "market_classification": k("market_classification"),
+        "market_classification": classification,
         "kse100": exf("kse100").and_then(|x| x.as_bool()).unwrap_or(false),
         "index_memberships": exf("index_memberships").cloned().unwrap_or(json!([])),
         "instrument_kind": kind,
@@ -733,12 +752,14 @@ pub async fn classify_companies() -> Value {
         let symbol = fstr(&c, "symbol").unwrap_or("").to_string();
         let status0 = fstr(&c, "listing_status").unwrap_or("listed").to_string();
         let (name, status) = split_status(fstr(&c, "name").map(String::from), status0);
+        let (status, classification) = split_segment(status, field(&c, "market_classification"));
         let (kind, eligible) = classify(&symbol, name.as_deref(), &status);
-        let changed = fstr(&c, "name") != name.as_deref() || fstr(&c, "listing_status") != Some(status.as_str()) || fstr(&c, "instrument_kind") != Some(kind) || c.get("eligible").and_then(|x| x.as_bool()) != Some(eligible);
+        let changed = fstr(&c, "name") != name.as_deref() || fstr(&c, "listing_status") != Some(status.as_str()) || field(&c, "market_classification") != classification || fstr(&c, "instrument_kind") != Some(kind) || c.get("eligible").and_then(|x| x.as_bool()) != Some(eligible);
         if changed {
             let mut d = (*c).clone();
             d["name"] = sv(name.as_deref());
             d["listing_status"] = json!(status);
+            d["market_classification"] = classification;
             d["instrument_kind"] = json!(kind);
             d["eligible"] = json!(eligible);
             docs.push(d);
@@ -1905,6 +1926,29 @@ pub async fn market_summary_backfill(http: &reqwest::Client, from: &str, to: &st
     json!({"days": days.len(), "from": days.first(), "to": days.last()})
 }
 
+/// One time: loads the official files again for every session since `from`, because company pages could replace their bars
+/// until 2026-12-30. Marked done only when no file failed, else the next start tries again.
+async fn official_bars_restore(http: &reqwest::Client, from: &str) -> Value {
+    let today = calendar::today();
+    let mut d = if calendar::is_trading_day(from) { from.to_string() } else { calendar::next_trading_day(from) };
+    let (mut loaded, mut failed) = (0, Vec::new());
+    while d < today {
+        let r = market_summary_day(http, Some(d.clone()), false).await;
+        if r.get("bars").is_some() {
+            loaded += 1;
+        } else if r.get("missing").is_none() {
+            failed.push(d.clone());
+        }
+        sleep_ms(1000).await;
+        d = calendar::next_trading_day(&d);
+    }
+    recompute_screener_batch().await;
+    if failed.is_empty() {
+        set_freshness("official_bars_restored", "fresh", Some(&today), Some(&now_iso())).await;
+    }
+    json!({"loaded": loaded, "failed": failed})
+}
+
 async fn members_job(http: &reqwest::Client, page: &str, index_id: &str, min: usize, dataset: &str) -> Value {
     let html = match get_text(http, page).await {
         Ok(h) => h,
@@ -2197,6 +2241,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "financialsRefresh" => financials_refresh(http, arg_strs(args, "symbols"), usize_arg("limit")).await,
         "marketSummaryDay" => market_summary_day(http, arg_str(args, "date"), arg_bool(args, "recompute")).await,
         "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45), arg_u64(args, "max").map(|m| m as usize).unwrap_or(120)).await,
+        "officialBarsRestore" => official_bars_restore(http, &arg_str(args, "from").unwrap_or_else(|| calendar::add_days(&calendar::today(), -60))).await,
         "marketSummaryBackfill" => {
             let (Some(from), Some(to)) = (arg_str(args, "from"), arg_str(args, "to")) else { return Err("marketSummaryBackfill needs from and to".into()) };
             market_summary_backfill(http, &from, &to).await
@@ -2275,6 +2320,7 @@ const ONCE: &[(&str, &str, &str)] = &[
     ("small_index_members", "smallIndexMembersRefresh", "{}"),
     ("screener_rebuilt", "recomputeScreenerBatch", "{}"),
     ("mkt_summary_backfill", "marketSummaryBackfill", r#"{"from":"2026-08-28","to":"2026-11-06"}"#),
+    ("official_bars_restored", "officialBarsRestore", r#"{"from":"2026-11-09"}"#),
 ];
 
 /// Whether an At schedule fires in the minute of `t` (UTC).
@@ -2484,6 +2530,14 @@ mod tests {
         classify_companies().await;
         let c = store::get("companies", "ZZC5").unwrap();
         assert_eq!((c["name"].as_str(), c["listing_status"].as_str(), c["eligible"].as_bool()), (Some("Old Mills Limited"), Some("suspended"), Some(false)));
+        // A non-compliant share is still listed: the marker becomes its classification, on stored rows and on new writes.
+        store::put("companies", vec![json!({"symbol": "ZZC6", "name": "Fuel Co Limited", "listing_status": "non-compliant", "eligible": false})]).await;
+        classify_companies().await;
+        upsert_company(&base("ZZC7", "Meat Co LimitedNON-COMPLIANT")).await;
+        for s in ["ZZC6", "ZZC7"] {
+            let c = store::get("companies", s).unwrap();
+            assert_eq!((c["listing_status"].as_str(), c["market_classification"].as_str(), c["eligible"].as_bool()), (Some("listed"), Some("non-compliant"), Some(true)), "{s}");
+        }
     }
 
     #[tokio::test]
@@ -2524,6 +2578,19 @@ mod tests {
         let d = store::get("daily_prices", "ZZP1|2026-12-01").unwrap();
         assert_eq!((d["close"].as_f64(), d["version"].as_f64()), (Some(11.0), Some(2.0)));
         assert_eq!(push_daily_prices(&[bar(-1.0)]).await["rejected"], 1);
+    }
+
+    #[tokio::test]
+    async fn official_bars_are_replaced_only_by_the_official_file() {
+        let bar = |c: f64, source: &str| json!({"symbol": "ZZP2", "trade_date": "2026-12-01", "open": c, "high": c, "low": c, "close": c, "volume": 100, "source": source});
+        let close = || store::get("daily_prices", "ZZP2|2026-12-01").unwrap()["close"].as_f64();
+        push_daily_prices(&[bar(10.0, "psx-company-page")]).await;
+        push_daily_prices(&[bar(11.0, OFFICIAL)]).await;
+        assert_eq!(close(), Some(11.0), "the file replaces a provisional bar");
+        assert_eq!(push_daily_prices(&[bar(12.0, "psx-company-page")]).await["kept_official"], 1);
+        assert_eq!(close(), Some(11.0), "a company page never replaces the file");
+        push_daily_prices(&[bar(13.0, OFFICIAL)]).await;
+        assert_eq!(close(), Some(13.0), "a corrected file does");
     }
 
     #[tokio::test]

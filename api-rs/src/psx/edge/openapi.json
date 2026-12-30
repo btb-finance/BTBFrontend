@@ -1237,7 +1237,7 @@
     "/v1/eod/day/{date}": {
       "get": {
         "operationId": "get_eod_day",
-        "summary": "Every traded symbol's EOD OHLCV bar for one session with kind, previous_close, change_pct, and complete flag.",
+        "summary": "Every traded symbol's EOD OHLCV bar for one session with kind, previous_close, change_pct, complete flag and market_classification (non-compliant shares included and marked). Shares suspended or delisted since are kept on days they traded; listing_status is their status now. Also returns the expected symbol count and the no_bar list of symbols without a bar.",
         "parameters": [
           {
             "name": "date",
