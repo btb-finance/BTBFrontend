@@ -816,7 +816,7 @@ pub async fn build_vault_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Resu
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
 
-// ---- build_bridge (LI.FI — all mainnet EVM chains) ----
+// ---- build_bridge (LI.FI: all mainnet EVM chains here, Solana and Sui in crosschain.rs) ----
 
 #[derive(Clone, Debug)]
 pub struct LifiChain {
@@ -1043,30 +1043,167 @@ async fn lifi_resolve_token(
     Err(ToolError(format!("Could not find token \"{t}\" on {}.", chain.name)))
 }
 
+pub(crate) struct BridgeAsk<'a> {
+    pub from: &'a LifiChain,
+    pub to: &'a LifiChain,
+    pub token_in: &'a str,
+    pub token_out: &'a str,
+    pub raw: u128,
+    pub wallet: &'a str,
+    pub payee: &'a str,
+    pub slippage: f64,
+}
+
+/// What an answer says about a route, whoever signs it.
+pub(crate) struct BridgeTold {
+    pub quote: Value,
+    pub warnings: Vec<String>,
+    pub sym_in: String,
+    pub sym_out: String,
+    pub out: String,
+    pub min: String,
+    pub out_decimals: u32,
+}
+
+pub(crate) fn bridge_slippage(a: &Map<String, Value>) -> f64 {
+    a.get("slippageBps").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(100.0).clamp(10.0, 3000.0)
+}
+
+fn bridge_integrator() -> String {
+    std::env::var("LIFI_INTEGRATOR").ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).unwrap_or_else(|| "btb-finance".into())
+}
+
+fn bridge_fee() -> Option<f64> {
+    std::env::var("LIFI_FEE").ok().and_then(|f| f.parse::<f64>().ok()).filter(|f| *f > 0.0 && *f < 1.0)
+}
+
+fn no_route(msg: &str) -> ToolError {
+    let l = msg.to_lowercase();
+    let hint = if l.contains("amount") || l.contains("too low") { " A bigger amount may find one." } else { "" };
+    ToolError(format!("No bridge route from LI.FI: {msg}.{hint}"))
+}
+
+/// LI.FI's best route with its transaction.
+pub(crate) async fn bridge_quote(http: &reqwest::Client, k: &BridgeAsk<'_>) -> Result<Value, ToolError> {
+    let mut url = format!("https://li.quest/v1/quote?fromChain={}&toChain={}&fromToken={}&toToken={}&fromAmount={}&fromAddress={}&toAddress={}&slippage={}&order=FASTEST&integrator={}", k.from.id, k.to.id, swap::urlencode(k.token_in), swap::urlencode(k.token_out), k.raw, k.wallet, k.payee, k.slippage / 10_000.0, bridge_integrator());
+    if let Some(fee) = bridge_fee() {
+        url.push_str(&format!("&fee={fee}"));
+    }
+    let r = http.get(&url).timeout(Duration::from_secs(20)).send().await.map_err(|e| ToolError(e.without_url().to_string()))?;
+    let (ok, status) = (r.status().is_success(), r.status().as_u16());
+    let q: Value = r.json().await.unwrap_or(Value::Null);
+    if !ok || !q["transactionRequest"].is_object() {
+        return Err(no_route(&q["message"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {status}"))));
+    }
+    // The money must go where it was asked to go.
+    if q["action"]["toAddress"].as_str().is_some_and(|x| !x.eq_ignore_ascii_case(k.payee)) {
+        return Err(ToolError("The bridge answered with another recipient, so nothing was built.".into()));
+    }
+    Ok(q)
+}
+
+/// The same route without a transaction, in the shape of a quote: for a wallet that cannot pay, where LI.FI builds nothing.
+pub(crate) async fn bridge_price(http: &reqwest::Client, k: &BridgeAsk<'_>) -> Result<Value, ToolError> {
+    let mut options = json!({ "order": "FASTEST", "slippage": k.slippage / 10_000.0, "integrator": bridge_integrator() });
+    if let Some(fee) = bridge_fee() { options["fee"] = json!(fee); }
+    let body = json!({ "fromChainId": k.from.id, "toChainId": k.to.id, "fromTokenAddress": k.token_in, "toTokenAddress": k.token_out, "fromAmount": k.raw.to_string(), "options": options });
+    let r = http.post("https://li.quest/v1/advanced/routes").json(&body).timeout(Duration::from_secs(20)).send().await.map_err(|e| ToolError(e.without_url().to_string()))?;
+    let v: Value = r.json().await.unwrap_or(Value::Null);
+    let route = v["routes"].as_array().and_then(|l| l.iter().find(|x| x["steps"].as_array().is_some_and(|s| s.len() == 1))).ok_or_else(|| no_route(v["message"].as_str().unwrap_or("no route for these two tokens and this amount")))?;
+    Ok(route["steps"][0].clone())
+}
+
+pub(crate) fn bridge_told(q: &Value, ask: &BridgeAsk<'_>, human: &str) -> BridgeTold {
+    let from_sym = q["action"]["fromToken"]["symbol"].as_str().unwrap_or("").to_string();
+    let to_sym = q["action"]["toToken"]["symbol"].as_str().unwrap_or("").to_string();
+    let to_dec = q["action"]["toToken"]["decimals"].as_u64().unwrap_or(18) as usize;
+    let out = format_units(q["estimate"]["toAmount"].as_str().unwrap_or("0"), to_dec);
+    let min = format_units(q["estimate"]["toAmountMin"].as_str().unwrap_or("0"), to_dec);
+    let btb_fee = bridge_fee();
+    let usd = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).map(|x| js_round(x * 100.0) / 100.0);
+    let in_usd = usd(&q["estimate"]["fromAmountUSD"]);
+    let out_usd = usd(&q["estimate"]["toAmountUSD"]);
+    let sum = |k: &str| q["estimate"][k].as_array().into_iter().flatten().map(|f| f["amountUSD"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)).sum::<f64>();
+    let (fees, gas) = (sum("feeCosts"), sum("gasCosts"));
+    let mut warnings = Vec::new();
+    if let (Some(i), Some(o)) = (in_usd, out_usd) && i != 0.0 && o != 0.0 && o < i * 0.95 {
+        warnings.push(format!("You receive about ${} for ${} sent ({}% less, after fees and price impact). A bigger amount or another route may lose less.", crate::pools::num_text(o), crate::pools::num_text(i), js_round((1.0 - o / i) * 100.0)));
+    }
+    if let Some(i) = in_usd.filter(|i| *i != 0.0) && gas + fees > i * 0.1 {
+        warnings.push(format!("Fees and gas (about ${}) are more than 10% of what you send.", crate::pools::num_text(js_round((gas + fees) * 100.0) / 100.0)));
+    }
+    let quote = json!({
+            "send": format!("{human} {from_sym} on {}", ask.from.name), "receive": format!("{out} {to_sym}"), "receiveAtLeast": format!("{min} {to_sym}"),
+            "onChain": ask.to.name, "route": q["tool"], "sendUsd": in_usd.map(num), "receiveUsd": out_usd.map(num),
+            "feesUsd": num(js_round(fees * 100.0) / 100.0), "gasUsd": num(js_round(gas * 100.0) / 100.0),
+            "estimatedSeconds": q["estimate"]["executionDuration"].clone(),
+            "eta": match q["estimate"]["executionDuration"].as_f64().unwrap_or(0.0) { d if d < 60.0 => "under a minute once the source transaction confirms".to_string(), d if d < 3600.0 => format!("about {} minutes", (d / 60.0).round()), d => format!("about {} hours", (d / 3600.0).round()) },
+            "slippageBps": ask.slippage as u32,
+            "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
+            "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
+        });
+    BridgeTold { quote, warnings, sym_in: from_sym, sym_out: to_sym, out, min, out_decimals: to_dec as u32 }
+}
+
+/// A token where the money arrives, as LI.FI wants it, with its decimals.
+pub(crate) async fn bridge_token(ctx: &Ctx<'_>, chain: &LifiChain, token: &str) -> Result<(String, u32), ToolError> {
+    match crate::crosschain::kind(chain.id) {
+        crate::crosschain::Kind::Evm => lifi_resolve_token(ctx.http, ctx.tokens, chain, token).await,
+        k => crate::crosschain::token(ctx.http, k, token).await.map(|t| (t.at, t.decimals)),
+    }
+}
+
+/// How much of a token (LI.FI's address of it) somebody holds on a chain.
+pub(crate) async fn bridge_held(http: &reqwest::Client, chain: &LifiChain, token: &str, who: &str) -> Option<u128> {
+    use crate::crosschain as cc;
+    let k = cc::kind(chain.id);
+    if k != cc::Kind::Evm {
+        let t = cc::Token { at: token.into(), decimals: 0, native: token == crate::solana::SYSTEM_PROGRAM };
+        return cc::held(http, k, who, &t).await.ok().map(|x| x.0);
+    }
+    if token == "0x0000000000000000000000000000000000000000" {
+        return bridge_rpc_post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [who, "latest"] })).await.ok().and_then(|v| v["result"].as_str().map(hex_u128));
+    }
+    bridge_eth_call(http, chain, token, &format!("0x70a08231{}", pad_addr(who))).await.ok().map(|h| hex_u128(&h))
+}
+
+/// The code at an address, "0x" for a plain wallet. None when no node answered.
+pub(crate) async fn bridge_code(http: &reqwest::Client, chain: &LifiChain, who: &str) -> Option<String> {
+    let v = bridge_rpc_post(http, chain, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getCode", "params": [who, "latest"] })).await.ok()?;
+    v["result"].as_str().map(String::from)
+}
+
 pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
+    use crate::crosschain as cc;
     let http = ctx.http;
     let from_in = opt_str(a, "fromChain")?.ok_or_else(|| bad("fromChain is required"))?;
     let to_in = opt_str(a, "toChain")?.ok_or_else(|| bad("toChain is required"))?;
-    let tin = opt_str(a, "tokenIn")?.ok_or_else(|| bad("tokenIn is required"))?;
-    let tout = opt_str(a, "tokenOut")?.ok_or_else(|| bad("tokenOut is required"))?;
-    let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
-    let wallet = wallet_arg(a)?;
-    let (from_c, to_c) = futures::join!(resolve_lifi_chain(http, &from_in), resolve_lifi_chain(http, &to_in));
+    let (from_c, to_c) = futures::join!(cc::chain(http, &from_in), cc::chain(http, &to_in));
     let (Some(from_c), Some(to_c)) = (from_c, to_c) else {
-        return Err(ToolError("Unknown chain. Use any LI.FI EVM chain name, key, or numeric chain ID (e.g. base, ethereum, arbitrum, scroll, zksync, mantle, sonic, berachain).".into()));
+        return Err(ToolError("Unknown chain. Use solana, sui, or any LI.FI EVM chain name, key, or numeric chain ID (e.g. base, ethereum, arbitrum, scroll, zksync, mantle, sonic, berachain).".into()));
     };
     let (from, to) = (from_c.id, to_c.id);
     if from == to {
         return Err(ToolError("Same chain: use build_swap instead.".into()));
     }
+    // From Solana or Sui: one ready-made transaction (src/crosschain.rs).
+    if cc::kind(from) != cc::Kind::Evm {
+        return cc::build(a, ctx, from_c, to_c).await;
+    }
+    let tin = opt_str(a, "tokenIn")?.ok_or_else(|| bad("tokenIn is required"))?;
+    let tout = opt_str(a, "tokenOut")?.ok_or_else(|| bad("tokenOut is required"))?;
+    let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
+    let wallet = wallet_arg(a)?;
     const ZERO: &str = "0x0000000000000000000000000000000000000000";
-    let (rin, rout) = futures::join!(
+    let (rin, rout, get) = futures::join!(
         lifi_resolve_token(http, ctx.tokens, &from_c, &tin),
-        lifi_resolve_token(http, ctx.tokens, &to_c, &tout)
+        bridge_token(ctx, &to_c, &tout),
+        cc::receiver(http, a, &wallet, cc::Kind::Evm, &to_c)
     );
+    let get = get?;
     let (token_in, dec) = rin.map_err(|e| ToolError(format!("tokenIn on {}: {}", from_c.name, e.0)))?;
     let (token_out, _) = rout.map_err(|e| ToolError(format!("tokenOut on {}: {}", to_c.name, e.0)))?;
-    let slippage = a.get("slippageBps").and_then(|v| v.as_f64()).unwrap_or(100.0).clamp(10.0, 3000.0);
+    let slippage = bridge_slippage(a);
     let raw = if amount_in == "max" {
         if token_in == ZERO {
             return Err(ToolError("\"max\" is for tokens: the native coin also pays gas, so give an amount.".into()));
@@ -1085,25 +1222,12 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
         }
         parse_units(&amount_in, dec)?
     };
-    let integrator = std::env::var("LIFI_INTEGRATOR").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "btb-finance".into());
-    let mut url = format!("https://li.quest/v1/quote?fromChain={from}&toChain={to}&fromToken={token_in}&toToken={token_out}&fromAmount={raw}&fromAddress={wallet}&toAddress={wallet}&slippage={}&order=FASTEST&integrator={}", slippage / 10_000.0, integrator.trim());
-    let btb_fee = std::env::var("LIFI_FEE").ok().and_then(|f| f.parse::<f64>().ok()).filter(|f| *f > 0.0 && *f < 1.0);
-    if let Some(fee) = btb_fee {
-        url.push_str(&format!("&fee={fee}"));
-    }
-    let r = http.get(&url).timeout(Duration::from_secs(20)).send().await.map_err(|e| ToolError(e.to_string()))?;
-    let ok = r.status().is_success();
-    let status = r.status().as_u16();
-    let q: Value = r.json().await.unwrap_or(Value::Null);
-    if !ok || !q["transactionRequest"].is_object() {
-        let msg = q["message"].as_str().map(String::from).unwrap_or_else(|| format!("HTTP {status}"));
-        let hint = if msg.to_lowercase().contains("amount") || msg.to_lowercase().contains("too low") { " A bigger amount may find one." } else { "" };
-        return Err(ToolError(format!("No bridge route from LI.FI: {msg}.{hint}")));
-    }
-    let from_sym = q["action"]["fromToken"]["symbol"].as_str().unwrap_or("").to_string();
-    let to_sym = q["action"]["toToken"]["symbol"].as_str().unwrap_or("").to_string();
-    let to_dec = q["action"]["toToken"]["decimals"].as_u64().unwrap_or(18) as usize;
+    let payee = get.as_ref().map_or(cc::kind(to).nobody(), |r| &r.to);
+    let ask = BridgeAsk { from: &from_c, to: &to_c, token_in: &token_in, token_out: &token_out, raw, wallet: &wallet, payee, slippage };
+    let q = bridge_quote(http, &ask).await?;
     let human = units(raw, dec);
+    let BridgeTold { quote, mut warnings, sym_in: from_sym, sym_out: to_sym, out, min, out_decimals } = bridge_told(&q, &ask, &human);
+    if let Some(r) = &get { warnings.extend(r.warnings.clone()); }
     let approval = q["estimate"]["approvalAddress"].as_str().unwrap_or("").to_string();
     let mut calls = Vec::new();
     let mut balance_ok = true;
@@ -1131,8 +1255,6 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
             balance_ok = b >= raw;
         }
     }
-    let out = format_units(q["estimate"]["toAmount"].as_str().unwrap_or("0"), to_dec);
-    let min = format_units(q["estimate"]["toAmountMin"].as_str().unwrap_or("0"), to_dec);
     let tr = &q["transactionRequest"];
     let tx_to = tr["to"].as_str().unwrap_or("").to_string();
     let tx_data = tr["data"].as_str().unwrap_or("0x").to_string();
@@ -1151,50 +1273,36 @@ pub async fn build_bridge(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     } else {
         json!({ "status": "skipped", "reason": format!("Dry run simulation is not configured for {}.", from_c.name) })
     };
-    let usd = |v: &Value| v.as_str().and_then(|s| s.parse::<f64>().ok()).map(|x| js_round(x * 100.0) / 100.0);
-    let in_usd = usd(&q["estimate"]["fromAmountUSD"]);
-    let out_usd = usd(&q["estimate"]["toAmountUSD"]);
-    let sum = |k: &str| q["estimate"][k].as_array().into_iter().flatten().map(|f| f["amountUSD"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0)).sum::<f64>();
-    let (fees, gas) = (sum("feeCosts"), sum("gasCosts"));
-    let mut warnings = Vec::new();
-    if let (Some(i), Some(o)) = (in_usd, out_usd) && i != 0.0 && o != 0.0 && o < i * 0.95 {
-        warnings.push(format!("You receive about ${} for ${} sent ({}% less, after fees and price impact). A bigger amount or another route may lose less.", crate::pools::num_text(o), crate::pools::num_text(i), js_round((1.0 - o / i) * 100.0)));
-    }
-    if let Some(i) = in_usd.filter(|i| *i != 0.0) && gas + fees > i * 0.1 {
-        warnings.push(format!("Fees and gas (about ${}) are more than 10% of what you send.", crate::pools::num_text(js_round((gas + fees) * 100.0) / 100.0)));
-    }
     let n = calls.len();
-    // What the wallet already holds of it where it arrives.
-    let bal_out = if token_out == ZERO {
-        bridge_rpc_post(http, &to_c, &json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_getBalance", "params": [wallet, "latest"] })).await.ok().and_then(|v| v["result"].as_str().map(hex_u128))
-    } else {
-        bridge_eth_call(http, &to_c, &token_out, &format!("0x70a08231{}", pad_addr(&wallet))).await.ok().map(|h| hex_u128(&h))
-    };
-    let r = json!({
-        "chainId": from, "toChainId": to, "wallet": wallet,
-        "quote": {
-            "send": format!("{human} {from_sym} on {}", from_c.name), "receive": format!("{out} {to_sym}"), "receiveAtLeast": format!("{min} {to_sym}"),
-            "onChain": to_c.name, "route": q["tool"], "sendUsd": in_usd.map(num), "receiveUsd": out_usd.map(num),
-            "feesUsd": num(js_round(fees * 100.0) / 100.0), "gasUsd": num(js_round(gas * 100.0) / 100.0),
-            "estimatedSeconds": q["estimate"]["executionDuration"].clone(),
-            "eta": match q["estimate"]["executionDuration"].as_f64().unwrap_or(0.0) { d if d < 60.0 => "under a minute once the source transaction confirms".to_string(), d if d < 3600.0 => format!("about {} minutes", (d / 60.0).round()), d => format!("about {} hours", (d / 3600.0).round()) },
-            "slippageBps": slippage as u32,
-            "btbFeePct": num(btb_fee.map(|f| f * 100.0).unwrap_or(0.0)),
-            "feeNote": match btb_fee { Some(f) => format!("feesUsd includes the bridge's own fees and a {}% BTB fee.", crate::pools::num_text(f * 100.0)), None => "feesUsd is the bridge's own fees; BTB takes nothing on bridges.".to_string() },
-        },
-        "balanceOk": balance_ok, "balanceIn": bal_in.map(|b| units(b, dec)), "balanceOut": bal_out.map(|b| units(b, to_dec as u32)), "simulation": sim, "warnings": warnings,
+    // What the receiver already holds of it where it arrives.
+    let bal_out = match &get { Some(r) => bridge_held(http, &to_c, &token_out, &r.to).await, None => None };
+    let mut r = json!({
+        "chainId": from, "toChainId": cc::our_id(to), "wallet": wallet, "recipient": get.as_ref().map(|r| &r.to),
+        "quote": quote,
+        "balanceOk": balance_ok, "balanceIn": bal_in.map(|b| units(b, dec)), "balanceOut": bal_out.map(|b| units(b, out_decimals)), "simulation": sim, "warnings": warnings,
         "transactions": tx_out(&calls, from, &wallet),
         "notes": [
-            "Sign on the source chain; the tokens arrive in the same wallet on the destination chain, usually within the estimated time.",
+            if get.as_ref().is_some_and(|r| !r.other) { "Sign on the source chain; the tokens arrive in the same wallet on the destination chain, usually within the estimated time." } else { "Sign on the source chain; the tokens arrive at the recipient on the destination chain, usually within the estimated time." },
             "sign_status follows the delivery too (or bridge_status with the source transaction hash). The sign page asks for a fresh quote right before the signature, and stops if it got worse.",
             "Nothing was signed or sent. Not financial advice.",
         ],
     });
     let title = format!("Send {human} {from_sym} on {} to {} as {to_sym}", from_c.name, to_c.name);
+    if get.is_none() {
+        // A price only: without an address there is nothing that may be signed.
+        r["preview"] = crate::preview::build(&r, &title);
+        r["signLinkWithheld"] = json!(cc::no_recipient(&to_c));
+        r["transactions"] = json!([]);
+        return Ok(r);
+    }
     let sims = last_sim(n, &r["simulation"]);
     let mut again = bridge_info(&r);
     for (k, v) in [("kind", json!("bridge")), ("fromChain", json!(from.to_string())), ("toChain", json!(to.to_string())), ("tokenIn", json!(tin)), ("tokenOut", json!(tout)), ("amount", json!(human)), ("slippageBps", json!(slippage as u32)), ("minReceived", json!(min)), ("symbolOut", json!(to_sym))] { again[k] = v; }
-    Ok(with_sign_link(r, &title, &wallet, &sims, Some(again)))
+    let other = get.as_ref().filter(|g| g.other);
+    if let Some(g) = other { again["recipient"] = json!(g.to); }
+    let mut r = with_sign_link(r, &title, &wallet, &sims, Some(again));
+    if other.is_some() { cc::follow(&mut r, other); }
+    Ok(r)
 }
 
 /// What a link needs to follow a bridge: where it goes and what should arrive.
@@ -1263,14 +1371,15 @@ pub fn definitions() -> Vec<Value> {
                 "wallet": wallet.clone(), "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of the token, or \"max\" for everything." }
             }, "required": ["chain", "vault", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_bridge", "title": "Swap across chains (ready to sign)",
-            "description": "Sell a token on one chain and receive any token on another chain across all ~60 EVM chains LI.FI supports (e.g. Base, Ethereum, Arbitrum, Optimism, Polygon, BNB, Avalanche, Scroll, zkSync, Mantle, Sonic, Berachain, Monad, Ink, Robinhood Chain, etc.): an exact approval if needed, then the bridge transaction, as ONE signLink, with what arrives (and the minimum), fees, gas, the estimated time and a dry run. Tokens arrive in the same wallet.",
+            "description": "Sell a token on one chain and receive any token on another chain across Solana, Sui and all EVM chains LI.FI supports (e.g. Base, Ethereum, Arbitrum, Optimism, Polygon, BNB, Avalanche, Scroll, zkSync, Mantle, Sonic, Berachain, Monad, Ink, Robinhood Chain, etc.): an exact approval if needed, then the bridge transaction, as ONE signLink, with what arrives (and the minimum), fees, gas, the estimated time and a dry run. Tokens arrive in the same wallet; between networks with different addresses (EVM, Solana, Sui) give recipient, the address there. Without it you get a price and no link. From Solana or Sui it is one transaction without approvals.",
             "inputSchema": { "type": "object", "properties": {
-                "fromChain": { "type": "string", "description": "Any LI.FI EVM chain name, key, or chain ID (e.g. \"base\", \"scroll\", \"zksync\", \"5000\")." }, "toChain": { "type": "string", "description": "Any LI.FI EVM chain name, key, or chain ID (e.g. \"ethereum\", \"mantle\", \"sonic\")." },
-                "tokenIn": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on fromChain (\"USDC\"), or the token address there." },
-                "tokenOut": { "type": "string", "description": "\"ETH\" for the native coin, a symbol on toChain (\"USDC\", \"USDG\" on Robinhood Chain), or the token address there." },
+                "fromChain": { "type": "string", "description": "solana, sui, or any LI.FI EVM chain name, key, or chain ID (e.g. \"base\", \"scroll\", \"5000\")." }, "toChain": { "type": "string", "description": "solana, sui, or any LI.FI EVM chain name, key, or chain ID (e.g. \"ethereum\", \"sonic\")." },
+                "tokenIn": { "type": "string", "description": "\"ETH\" (SOL, SUI) for the native coin, a symbol on fromChain (\"USDC\"), or the token address there." },
+                "tokenOut": { "type": "string", "description": "\"ETH\" (SOL, SUI) for the native coin, a symbol on toChain (\"USDC\", \"USDG\" on Robinhood Chain), or the token address there." },
                 "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units of tokenIn, or \"max\" for the whole balance of a token." },
                 "slippageBps": { "type": "integer", "minimum": 10, "maximum": 3000, "description": "Slippage tolerance in bps. Default 100 (1%)." },
-                "wallet": wallet
+                "wallet": { "type": "string", "pattern": "^(0x([0-9a-fA-F]{40}|[0-9a-fA-F]{64})|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs on fromChain: a 0x address, a Solana address, or a Sui address (0x and 64 digits)." },
+                "recipient": { "type": "string", "pattern": "^(0x([0-9a-fA-F]{40}|[0-9a-fA-F]{64})|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "Who receives on toChain. Needed when that network has another kind of address than wallet; else the default is wallet. Read it back to the person." }
             }, "required": ["fromChain", "toChain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
     ]
 }
@@ -1907,11 +2016,12 @@ pub fn spend_max(chain: &str, token: &str, balance: &str) -> String {
     let Ok(b) = balance.trim().parse::<f64>() else { return balance.to_string() };
     let t = token.trim().to_lowercase();
     let c = chain.trim().to_lowercase();
-    let native = t.is_empty() || t == "native" || t == "sol" || t == crate::solana::SOL_MINT.to_lowercase() || t.trim_start_matches("0x").chars().all(|x| x == '0') || t == "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+    let native = t.is_empty() || t == "native" || t == "sol" || t == crate::solana::SOL_MINT.to_lowercase() || t == crate::sui::SUI.to_lowercase() || t.trim_start_matches("0x").chars().all(|x| x == '0') || t == "0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     if !native {
         return balance.trim().to_string();
     }
     let keep = match c.as_str() {
+        "sui" => 0.1,
         "solana" => crate::soldex::SOL_RESERVE,
         "ethereum" | "1" => 0.002,
         _ => 0.0003,

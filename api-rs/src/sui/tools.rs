@@ -151,8 +151,8 @@ pub fn widen(defs: &mut [Value]) {
 }
 
 /// Tools that have no Sui side yet, with what they would do.
-const NOT_YET: [(&str, &str); 14] = [
-    ("quote_swap", "swaps"), ("build_swap", "swaps"), ("build_bridge", "bridges"), ("quote_bridge", "bridges"), ("build_zap_liquidity", "deposits from another coin"), ("build_bridge_and_zap", "bridges"),
+const NOT_YET: [(&str, &str); 13] = [
+    ("quote_swap", "swaps"), ("build_swap", "swaps"), ("quote_bridge", "bridges"), ("build_zap_liquidity", "deposits from another coin"), ("build_bridge_and_zap", "bridges"),
     ("build_send", "sending"), ("build_bundle", "several actions in one"), ("build_auto_manage", "auto rebalance"), ("wallet_activity", "a wallet's history"), ("wallet_pnl", "profit and loss"),
     ("wallet_approvals", "approvals (Sui has none)"), ("quick_token_check", "coin safety checks"), ("token_safety", "coin safety checks"),
 ];

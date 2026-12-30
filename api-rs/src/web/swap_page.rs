@@ -210,7 +210,8 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     let vm = q(&qm, "vm");
     let evm_w = if vm == "solana" { None } else { cookie_wallet(&h).filter(|w| is_evm(w)) };
     let sol_w = if vm == "evm" { None } else { cookie_sol(&h) };
-    if evm_w.is_none() && sol_w.is_none() {
+    let sui_w = if vm == "all" { cookie_sui(&h) } else { None };
+    if evm_w.is_none() && sol_w.is_none() && sui_w.is_none() {
         return json_resp("none", vec![]);
     }
     let pick = |v: &Value, bal: &str| -> Vec<Value> {
@@ -227,7 +228,7 @@ pub async fn swap_tokens(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> 
     // Each connected wallet from the same cached read the portfolio uses; the list is ready when every one is.
     let mut all: Vec<Value> = Vec::new();
     let mut state = "ready";
-    for (w, sol) in [(evm_w, false), (sol_w, true)] {
+    for (w, sol) in [(evm_w, false), (sol_w, true), (sui_w, true)] {
         let Some(w) = w else { continue };
         if !live {
             crate::walletcache::look_first(&app, &w).await;
@@ -255,8 +256,8 @@ pub(super) async fn plan_response(app: &App, wallet: &str, r: &Value) -> Respons
         let why = r["signLinkWithheld"].as_str().unwrap_or("No transaction could be made here: this server has no signing secret set (SIGN_LINK_SECRET).");
         return reply(StatusCode::BAD_REQUEST, json!({ "error": why }));
     };
-    // Sui is signed on the sign page, which builds the transaction fresh.
-    if r["chainId"] == crate::sui::CHAIN_ID {
+    // Solana and Sui are signed on the sign page, which builds the transaction fresh.
+    if r["chainId"] == crate::sui::CHAIN_ID || r["chainId"] == "solana" {
         return reply(StatusCode::OK, json!({ "fallback": link }));
     }
     // Only when no node answered: a dry run that failed never gets this far, it has no link.
@@ -355,6 +356,10 @@ pub async fn swap_catalog(State(app): State<App>, Query(qm): Q) -> Response {
         let rows: Vec<Value> = POPULAR.iter().map(|(sym, name, m)| json!({
             "symbol": sym, "name": name, "address": if *sym == "SOL" { "SOL" } else { m }, "priceUsd": px.get(*m), "logo": format!("/logo/token/solana/{m}"),
         })).collect();
+        return reply(json!({ "popular": rows.iter().take(6).cloned().collect::<Vec<_>>(), "tokens": rows, "rwa": [] }));
+    }
+    if crate::sui::is_sui(chain) {
+        let rows = crate::crosschain::sui_coins(&app.http).await;
         return reply(json!({ "popular": rows.iter().take(6).cloned().collect::<Vec<_>>(), "tokens": rows, "rwa": [] }));
     }
     let id = match crate::lite::token_chain_id(chain) {
@@ -589,16 +594,16 @@ fn sym_label(v: &str) -> String {
     }
 }
 
-/// `/swap/bridge`: move a token across any of LI.FI's supported EVM chains, with interactive token picker and live quotes.
+/// `/swap/bridge`: move a token between Solana, Sui and any of LI.FI's supported EVM chains, with interactive token picker and live quotes.
 pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) -> Response {
     let mut pg = Page::new("Bridge", "swap", None);
     pg.canonical = Some("/swap/bridge");
     let from_raw = if q(&qm, "fromChain").is_empty() { "base" } else { q(&qm, "fromChain") };
     let to_raw = if q(&qm, "toChain").is_empty() { "ethereum" } else { q(&qm, "toChain") };
-    let lifi = crate::builders::lifi_chains(&app.http).await;
-    let chain_opts: Vec<(String, String)> = lifi.iter().map(|c| (c.id.to_string(), c.name.clone())).collect();
-    let from_id = crate::builders::resolve_lifi_chain(&app.http, from_raw).await.map(|c| c.id.to_string()).unwrap_or_else(|| "8453".into());
-    let to_id = crate::builders::resolve_lifi_chain(&app.http, to_raw).await.map(|c| c.id.to_string()).unwrap_or_else(|| "1".into());
+    let lifi = crate::crosschain::all(&app.http).await;
+    let chain_opts: Vec<(String, String)> = lifi.iter().map(|c| (crate::crosschain::page_id(c.id), c.name.clone())).collect();
+    let from_id = crate::crosschain::chain(&app.http, from_raw).await.map(|c| crate::crosschain::page_id(c.id)).unwrap_or_else(|| "8453".into());
+    let to_id = crate::crosschain::chain(&app.http, to_raw).await.map(|c| crate::crosschain::page_id(c.id)).unwrap_or_else(|| "1".into());
     let token_in = if q(&qm, "tokenIn").is_empty() { "USDC" } else { q(&qm, "tokenIn") };
     let token_out = if q(&qm, "tokenOut").is_empty() { token_in } else { q(&qm, "tokenOut") };
     let amount = q(&qm, "amount");
@@ -615,6 +620,7 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
 <div class="fld"><div class="fh"><label>From</label>{}<span class="bl" id="br-tbal"></span></div><div class="rw"><input class="big" id="br-amount" inputmode="decimal" placeholder="0" value="{}" autocomplete="off"><button type="button" class="tkb" id="br-from">{}<span class="chev"></span></button></div><div class="fb" id="br-bal"></div></div>
 <button type="button" class="flip" id="br-flip" aria-label="Swap sides"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 5v14m0 0-4-4m4 4 4-4M16 19V5m0 0-4 4m4-4 4 4"/></svg></button>
 <div class="fld"><div class="fh"><label>To</label>{}<span class="bl" id="br-gbal"></span></div><div class="rw"><span class="big dim" id="br-get">0</span><button type="button" class="tkb" id="br-to">{}<span class="chev"></span></button></div><div class="fb"><span id="br-getusd"></span></div></div>
+<div class="fld" id="br-to2" hidden><label for="br-rec" id="br-recl">Receiving address</label><input id="br-rec" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="fb" id="br-recn"></div></div>
 <div id="br-q"></div>
 <button type="button" class="btn go" id="br-go" disabled>Enter an amount</button>
 <div id="br-msg" class="swmsg" role="status" aria-live="polite"></div>
@@ -630,7 +636,7 @@ pub async fn bridge_page(State(app): State<App>, _h: HeaderMap, Query(qm): Q) ->
     );
     // Follow a transfer by its source transaction.
     let hash = q(&qm, "track");
-    body.push_str(&format!(r#"<details class="more"{}><summary>Find a transfer</summary><form class="trk" action="/swap/bridge" method="get"><input name="track" aria-label="Transaction hash" placeholder="Transaction hash, 0x..." value="{}" autocomplete="off" spellcheck="false"><button class="btn" type="submit">Find</button></form></details>"#, if hash.is_empty() { "" } else { " open" }, esc(hash)));
+    body.push_str(&format!(r#"<details class="more"{}><summary>Find a transfer</summary><form class="trk" action="/swap/bridge" method="get"><input name="track" aria-label="Transaction hash" placeholder="Transaction hash" value="{}" autocomplete="off" spellcheck="false"><button class="btn" type="submit">Find</button></form></details>"#, if hash.is_empty() { "" } else { " open" }, esc(hash)));
     if !hash.is_empty() {
         pg.tools.push("bridge_status");
         match api(&app, "bridge_status", args(&[("hash", json!(hash))])).await {
@@ -650,11 +656,26 @@ var s=JSON.parse($('br-init').textContent);
 var tokens=[],cat={},LG={},more={},side='from',pkTab='tokens',timer=null,ctl=null,signUrl='',seen=false;
 var sheet=$('sw-sheet'),list=$('sw-list'),search=$('sw-search');
 function esc(v){return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
-function cw(){var m=document.cookie.match(/(?:^|; )btb_wallet=([^;]+)/);return m?decodeURIComponent(m[1]):''}
+function ck(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''}
+/* Three kinds of networks, each with its own wallet and its own kind of address. */
+var KIND={evm:{n:'EVM',re:/^0x[0-9a-f]{40}$/i,hint:'0x...'},solana:{n:'Solana',re:/^[1-9A-HJ-NP-Za-km-z]{32,44}$/,hint:'Solana address'},sui:{n:'Sui',re:/^0x[0-9a-f]{64}$/i,hint:'0x and 64 digits'}};
+function an(k){return (k==='evm'?'an ':'a ')+KIND[k].n}
+function kd(c){return c==='solana'||c==='sui'?c:'evm'}
+function wal(k){var w=k==='solana'?ck('btb_sol')||ck('btb_wallet'):k==='sui'?ck('btb_sui'):ck('btb_wallet');return KIND[k].re.test(w)?w:''}
+function cw(){return wal(kd(s.fromChain))}
+function other(){return kd(s.fromChain)!==kd(s.toChain)}
+var typed={};
+/* Who receives on a network with another kind of address: what was typed, or the wallet of that kind connected here. */
+function rec(){var k=kd(s.toChain);return k in typed?typed[k]:wal(k)}
+function recOk(){return !other()||KIND[kd(s.toChain)].re.test(rec())}
+function paintRec(){var b=$('br-to2'),k=kd(s.toChain),i=$('br-rec'),own=wal(k),r=rec();b.hidden=!other();if(b.hidden)return;$('br-recl').textContent='Receiving '+KIND[k].n+' address';i.placeholder=KIND[k].hint;if(document.activeElement!==i)i.value=r;
+ var bad=r&&!KIND[k].re.test(r);i.setAttribute('aria-invalid',!!bad);$('br-recn').textContent=bad?'This is not '+an(k)+' address.':own&&r===own?'Your connected '+KIND[k].n+' wallet.':r?'Check every character. This cannot be undone.':'Paste your address, or connect '+an(k)+' wallet.'}
 function chev(){return ' <span class="chev"></span>'}
-function isNative(a){return !a||/^0x0+$|^0xeeee/i.test(a)||!/^0x/i.test(a)}
+function isAddr(a){return /^0x[0-9a-f]{40}$|::/i.test(a)||KIND.solana.re.test(a)}
+function isNative(a){return !isAddr(a)||/^0x0+$|^0xe{40}$|^0x0*2::sui::sui$/i.test(a)}
 function short(v){return v&&v.length>14?v.slice(0,6)+'...'+v.slice(-4):(v||'')}
 function qs(){return 'fromChain='+encodeURIComponent(s.fromChain)+'&toChain='+encodeURIComponent(s.toChain)+'&tokenIn='+encodeURIComponent(s.from)+'&tokenOut='+encodeURIComponent(s.to)+'&amount='+encodeURIComponent(s.amount)}
+function ask(){return qs()+(other()&&recOk()?'&recipient='+encodeURIComponent(rec()):'')}
 function logoOf(cid,sym,addr){return (addr&&LG[cid+':'+String(addr).toLowerCase()])||LG[cid+':s:'+String(sym).toLowerCase()]||LG[s.fromChain+':s:'+String(sym).toLowerCase()]||''}
 function ico(cid,sym,addr){var u=logoOf(cid,sym,addr),L=esc(String(sym).replace(/[^A-Za-z0-9]/g,'').slice(0,2).toUpperCase()||'?');return '<span class="ti">'+(u?'<img src="'+esc(u)+'" alt="" loading="lazy" onerror="this.remove()">':'')+'<em>'+L+'</em></span>'}
 function row(cid,sym,sub,right,rsub,attrs,addr){return '<button type="button" class="trow" '+attrs+'>'+ico(cid,sym,addr)+'<span class="tl"><b>'+esc(sym)+'</b><i>'+esc(sub)+'</i></span><span class="tr"><b>'+esc(right)+'</b><i>'+esc(rsub)+'</i></span></button>'}
@@ -662,9 +683,9 @@ function loadCat(cid){if(cat[cid])return;cat[cid]={loading:true};fetch('/swap/ca
 function curCid(){return side==='from'?s.fromChain:s.toChain}
 function mine(){return held(s.fromChain,s.from)}
 /* A coin by its address or its name; only `native` and the zero address mean the network's own coin. */
-function held(c,a){var f=String(a).toLowerCase(),own=/^native$|^0x0+$|^0xe{40}$/.test(f);return tokens.find(function(t){var x=String(t.address||'').toLowerCase();return String(t.chainId)===String(c)&&(x===f||String(t.symbol).toLowerCase()===f||own&&(!x||/^native$|^0x0+$|^0xe{40}$/.test(x)))})}
+function held(c,a){var f=String(a).toLowerCase(),own=/^native$|^0x0+$|^0xe{40}$|^0x0*2::sui::sui$/.test(f)||c==='solana'&&f==='sol'||c==='sui'&&f==='sui';return tokens.find(function(t){var x=String(t.address||'').toLowerCase();return (t.chainId===-2?'sui':String(t.chainId))===String(c)&&(x===f||String(t.symbol).toLowerCase()===f||own&&(!x||/^native$|^0x0+$|^0xe{40}$|^0x0*2::sui::sui$/.test(x)||x==='sol'))})}
 function paintTk(){$('br-from').innerHTML=ico(s.fromChain,s.fromSym,s.from)+esc(s.fromSym)+chev();$('br-to').innerHTML=ico(s.toChain,s.toSym,s.to)+esc(s.toSym)+chev()}
-function paint(){if(document.activeElement!==$('br-amount'))$('br-amount').value=view(s.amount);fit('br-amount');$('br-fc').value=s.fromChain;$('br-tc').value=s.toChain;paintTk();loadCat(s.fromChain);loadCat(s.toChain);var k=seen&&!!cw();$('br-bal').innerHTML=foot(mine());$('br-tbal').textContent=bal(mine(),k);$('br-gbal').textContent=bal(held(s.toChain,s.to),k)}
+function paint(){if(document.activeElement!==$('br-amount'))$('br-amount').value=view(s.amount);fit('br-amount');$('br-fc').value=s.fromChain;$('br-tc').value=s.toChain;paintTk();paintRec();loadCat(s.fromChain);loadCat(s.toChain);var k=seen&&!!cw();$('br-bal').innerHTML=foot(mine());$('br-tbal').textContent=bal(mine(),k);$('br-gbal').textContent=bal(held(s.toChain,s.to),seen&&!!wal(kd(s.toChain)))}
 function setGo(label,off){$('br-amount').setAttribute('aria-invalid',/^Not enough/.test(label));var g=$('br-go');g.textContent=label;g.disabled=!!off}
 function quote(){clearTimeout(timer);if(!busy)timer=setTimeout(run,350)}
 function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap/bridge?'+qs())}catch(e){}
@@ -672,9 +693,9 @@ function run(){if(ctl)ctl.abort();try{history.replaceState({},'','/swap/bridge?'
  if(s.fromChain===s.toChain){q.innerHTML='';$('br-get').textContent='0';fit('br-get');$('br-get').className='big dim';$('br-getusd').textContent='';setGo('Pick two different chains',true);return}
  if(!(a>0)){q.innerHTML='';$('br-get').textContent='0';fit('br-get');$('br-get').className='big dim';$('br-getusd').textContent='';setGo('Enter an amount',true);return}
  q.innerHTML='<div class="qcard"><div class="skel" style="height:120px;margin:8px 0"></div></div>';setGo('Finding route...',true);ctl=new AbortController();
- fetch('/swap/bridge/quote?'+qs(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){q.innerHTML=h;var w=q.querySelector('.bwrap');
+ fetch('/swap/bridge/quote?'+ask(),{signal:ctl.signal,credentials:'same-origin',cache:'no-store'}).then(function(r){return r.text()}).then(function(h){q.innerHTML=h;var w=q.querySelector('.bwrap');
   if(w&&w.dataset.ok){$('br-get').textContent=got(w.dataset.getamt);$('br-get').className='big';fit('br-get');$('br-getusd').textContent=w.dataset.getusd;signUrl=w.dataset.sign||'';
-   if(!cw()){setGo('Connect wallet',false)}else if(w.dataset.balok==='0'){setGo('Not enough balance',true)}else if(signUrl){setGo('Bridge',false)}else{setGo('Unavailable',true)}}
+   if(!cw()){setGo(kd(s.fromChain)==='evm'?'Connect wallet':'Connect '+an(kd(s.fromChain))+' wallet',false)}else if(w.dataset.balok==='0'){setGo('Not enough balance',true)}else if(!recOk()){setGo('Enter the receiving address',true)}else if(signUrl){setGo('Bridge',false)}else{setGo('Unavailable',true)}}
   else{$('br-get').textContent='0';fit('br-get');$('br-get').className='big dim';$('br-getusd').textContent='';setGo('No route',true)}}).catch(function(e){if(e.name!=='AbortError'){q.innerHTML='';setGo('Try again',true)}})}
 function sec(cid,title,rows,id,sub,cap){if(!rows.length)return '';var lim=more[cid+':'+id]?rows.length:(cap||40),h='<div class="ph2">'+title+' <span class="cnt">'+rows.length.toLocaleString('en-US')+'</span></div><div class="tg">';rows.slice(0,lim).forEach(function(t){h+=row(cid,t.symbol,sub(t),'','','data-k="f" data-sym="'+esc(t.symbol)+'" data-a="'+esc(t.address)+'"',t.address)});if(rows.length>lim)h+='<button type="button" class="trow" data-k="more" data-sec="'+id+'"><span class="tl"><b>Show '+(rows.length-lim)+' more</b></span></button>';return h+'</div>'}
 function open(sd){side=sd;pkTab='tokens';sheet.hidden=false;search.value='';list.scrollTop=0;loadCat(curCid());render('')}
@@ -683,12 +704,15 @@ function render(q){var cid=curCid(),ql=q.toLowerCase(),h='';var c=cat[cid];if(!c
  if(hasRwa){h+='<div class="pktabs"><button type="button" data-tab="tokens" class="'+(pkTab==='tokens'?'on':'')+'">Tokens</button><button type="button" data-tab="stocks" class="'+(pkTab==='stocks'?'on':'')+'">Stocks &amp; RWA <span class="cnt">'+c.rwa.length+'</span></button></div>'}
  var f=function(t){return !ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0||String(t.address).toLowerCase()===ql};
  if(pkTab==='stocks'){h+=sec(cid,'Stocks & RWA',c.rwa.filter(f),'rwa',function(t){return (t.name||'')+(t.type?' · '+t.type:'')},50)}
- else{if(side==='from'){var ml=tokens.filter(function(t){return String(t.chainId)===String(cid)&&(!ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0)});if(ml.length){h+='<div class="ph2">Your tokens</div><div class="tg">';ml.forEach(function(t){h+=row(cid,t.symbol,t.name||short(t.address),fmt(t.balance),t.usd?money(t.usd):'','data-k="m" data-sym="'+esc(t.symbol)+'" data-a="'+esc(isNative(t.address)?t.symbol:t.address)+'"',t.address)});h+='</div>'}}
-  if(c.loading)h+='<div class="ph2">Loading tokens...</div>';else{var fl=c.tokens.filter(f);if(!fl.length&&/^0x[0-9a-f]{40}$/i.test(ql)){h+=row(cid,short(q),q,'','','data-k="f" data-sym="'+esc(short(q))+'" data-a="'+esc(q)+'"',q)}else h+=sec(cid,'Tokens',fl,'all',function(t){return t.name||short(t.address)},40)}}
+ else{if(side==='from'){var ml=tokens.filter(function(t){return (t.chainId===-2?'sui':String(t.chainId))===String(cid)&&(!ql||String(t.symbol).toLowerCase().indexOf(ql)>=0||String(t.name||'').toLowerCase().indexOf(ql)>=0)});if(ml.length){h+='<div class="ph2">Your tokens</div><div class="tg">';ml.forEach(function(t){h+=row(cid,t.symbol,t.name||short(t.address),fmt(t.balance),t.usd?money(t.usd):'','data-k="m" data-sym="'+esc(t.symbol)+'" data-a="'+esc(isNative(t.address)?t.symbol:t.address)+'"',t.address)});h+='</div>'}}
+  if(c.loading)h+='<div class="ph2">Loading tokens...</div>';else{var fl=c.tokens.filter(f);if(!fl.length&&(cid==='sui'?/^0x[0-9a-f]{1,64}::\w+::\w+$/i:KIND[kd(cid)].re).test(q)){h+=row(cid,short(q),q,'','','data-k="f" data-sym="'+esc(short(q))+'" data-a="'+esc(q)+'"',q)}else h+=sec(cid,'Tokens',fl,'all',function(t){return t.name||short(t.address)},40)}}
  list.innerHTML=h}
 $('br-amount').addEventListener('input',function(e){var v=e.target.value.replace(/,/g,'.').replace(/[^0-9.]/g,'');var p=v.split('.');if(p.length>2)v=p[0]+'.'+p.slice(1).join('');e.target.value=v;s.amount=v;fit('br-amount');quote()});
-$('br-fc').addEventListener('change',function(e){s.fromChain=e.target.value;if(!isNative(s.from)&&/^0x/i.test(s.from)){s.from='USDC';s.fromSym='USDC'}paint();quote()});
-$('br-tc').addEventListener('change',function(e){s.toChain=e.target.value;if(!isNative(s.to)&&/^0x/i.test(s.to)){s.to='USDC';s.toSym='USDC'}paint();quote()});
+/* SOL and SUI are names of coins on their own networks only. */
+function home(t){return /^(sol|sui)$/i.test(t)}
+$('br-rec').addEventListener('input',function(e){typed[kd(s.toChain)]=e.target.value.trim();paintRec();quote()});
+$('br-fc').addEventListener('change',function(e){s.fromChain=e.target.value;if(isAddr(s.from)||home(s.from)){s.from='USDC';s.fromSym='USDC'}paint();quote()});
+$('br-tc').addEventListener('change',function(e){s.toChain=e.target.value;if(isAddr(s.to)||home(s.to)){s.to='USDC';s.toSym='USDC'}paint();quote()});
 $('br-flip').addEventListener('click',function(){var fc=s.fromChain,ft=s.from,fs=s.fromSym;s.fromChain=s.toChain;s.from=s.to;s.fromSym=s.toSym;s.toChain=fc;s.to=ft;s.toSym=fs;paint();quote()});
 $('br-from').addEventListener('click',function(){open('from')});$('br-to').addEventListener('click',function(){open('to')});
 $('sw-close').addEventListener('click',function(){sheet.hidden=true});sheet.addEventListener('click',function(e){if(e.target===sheet)sheet.hidden=true});
@@ -698,7 +722,7 @@ list.addEventListener('click',function(e){var tb=e.target.closest('button[data-t
  var sym=b.dataset.sym,v=b.dataset.a||sym;if(side==='from'){s.from=v;s.fromSym=sym}else{s.to=v;s.toSym=sym}sheet.hidden=true;paint();quote()});
 $('br-bal').addEventListener('click',function(e){var m=e.target.closest('[data-part]'),t=m&&mine();if(t){s.amount=part(t,m.dataset.part);paint();quote()}});
 /* One press, as on Swap: the steps are built and dry run, and the wallet opens here. A Safe goes to the sign page. */
-var busy=false,buildUrl=function(){return '/pools/lp/bridge?'+qs()};
+var busy=false,buildUrl=function(){return '/pools/lp/bridge?'+ask()};
 function say(t,c){var m=$('br-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 ['pointerenter','pointerdown','focus'].forEach(function(n){$('br-go').addEventListener(n,function(){if(!busy&&signUrl&&cw()&&!$('br-go').disabled)window.btbReady(buildUrl())})});
 async function doBridge(){if(busy)return;busy=true;clearTimeout(timer);var done=false,hash='';say('');
@@ -709,18 +733,32 @@ async function doBridge(){if(busy)return;busy=true;clearTimeout(timer);var done=
  }catch(e){say(e&&e.code===4001?'Cancelled in your wallet. Nothing was sent.':((e&&(e.shortMessage||e.message))||'Stopped'),'err')}
  finally{busy=false;if(!done)run()}}
 $('br-go').addEventListener('click',function(){if(!cw()){var w=$('walletbtn');if(w)w.click();return}if(signUrl)doBridge()});
-function loadTokens(){window.btbTokens($('br-box'),'/swap/tokens?vm=evm',function(t,all){tokens=t;seen=all;paint();if(!sheet.hidden)render(search.value.trim())})}
+function loadTokens(){window.btbTokens($('br-box'),'/swap/tokens?vm=all',function(t,all){tokens=t;seen=all;paint();if(!sheet.hidden)render(search.value.trim())})}
 loadTokens();
 paint();if(parseFloat(s.amount)>0)run();else setGo('Enter an amount',true)})();"##;
+
+/// The bridge the page asks for, and the wallet connected here that would sign it. Each side's network has its own kind of
+/// wallet; with none connected the arguments hold an address that is only good for a price.
+pub(super) fn bridge_args(h: &HeaderMap, qm: &HashMap<String, String>) -> (Map<String, Value>, Option<String>) {
+    use crate::crosschain::{kind_of, Kind};
+    let own = |k: Kind| match k { Kind::Evm => cookie_wallet(h).filter(|w| is_evm(w)), Kind::Sol => cookie_sol(h), Kind::Sui => cookie_sui(h) };
+    let (from, to) = (kind_of(q(qm, "fromChain")), kind_of(q(qm, "toChain")));
+    let wallet = own(from);
+    let mut a = args(&["fromChain", "toChain", "tokenIn", "tokenOut", "amount"].map(|k| (k, json!(q(qm, k)))));
+    a.insert("wallet".into(), json!(wallet.as_deref().unwrap_or(from.nobody())));
+    // The page always says who receives when the kinds differ; nothing is guessed here.
+    if from != to && !q(qm, "recipient").is_empty() {
+        a.insert("recipient".into(), json!(q(qm, "recipient")));
+    }
+    (a, wallet)
+}
 
 /// `/swap/bridge/quote`: the built bridge route as an HTML fragment (uses a preview wallet when none is connected).
 pub async fn bridge_quote(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     if !valid_amount(q(&qm, "amount")) {
         return fragment(String::new());
     }
-    let connected = cookie_wallet(&h);
-    let wallet = connected.clone().unwrap_or_else(|| "0x000000000000000000000000000000000000dEaD".into());
-    let a = args(&[("fromChain", json!(q(&qm, "fromChain"))), ("toChain", json!(q(&qm, "toChain"))), ("tokenIn", json!(q(&qm, "tokenIn"))), ("tokenOut", json!(q(&qm, "tokenOut"))), ("amount", json!(q(&qm, "amount"))), ("wallet", json!(wallet))]);
+    let (a, connected) = bridge_args(&h, &qm);
     match api_uncounted(&app, "build_bridge", a).await {
         Ok(r) => fragment(bridge_card(&r, connected.is_some())),
         Err(e) => fragment(trouble(&e)),
@@ -745,7 +783,8 @@ fn bridge_card(r: &Value, has_wallet: bool) -> String {
     h.push_str(&row("Time", s(qd, "eta").to_string()));
     h.push_str(&row("Route", s(qd, "route").to_string()));
     h.push_str("</details>");
-    for w in r["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str()) {
+    // Who receives stands in its own field right above.
+    for w in r["warnings"].as_array().into_iter().flatten().filter_map(|w| w.as_str()).filter(|w| !w.starts_with("The money goes to ")) {
         h.push_str(&format!(r#"<div class="warnbox">{}</div>"#, note(w, true)));
     }
     h.push_str("</div>");
@@ -754,8 +793,8 @@ fn bridge_card(r: &Value, has_wallet: bool) -> String {
 
 fn status_card(r: &Value) -> String {
     let mut h = String::from(r#"<div class="qcard">"#);
-    for (k, label) in [("status", "Status"), ("substatus", "Detail"), ("fromChain", "From"), ("toChain", "To"), ("receivedAmount", "Received"), ("receivingTx", "Arrival transaction")] {
-        let v = plain(&r[k]);
+    for (k, label) in [("status", "Status"), ("detail", "Detail"), ("sent", "Sent"), ("received", "Received"), ("receivingTx", "Arrival transaction"), ("note", "Note")] {
+        let v = match (k, r[k].as_str()) { ("status", Some("DONE")) => "Delivered".into(), ("status", Some("PENDING")) => "On its way".into(), ("status", Some("FAILED")) => "Not delivered".into(), ("status", Some("NOT_FOUND")) => "Not found yet".into(), ("note", _) if r["status"] != "NOT_FOUND" => String::new(), _ => plain(&r[k]) };
         if !v.is_empty() {
             h.push_str(&format!(r#"<div class="qr"><span>{label}</span><b>{}</b></div>"#, esc(&v)));
         }
@@ -798,6 +837,26 @@ mod tests {
     fn the_bridge_signs_on_its_own_page() {
         // One press as on Swap: the button runs the steps here, and only a Safe leaves for the sign page.
         assert!(BRIDGE_JS.contains("window.btbRun(P") && BRIDGE_JS.contains("/pools/lp/bridge?") && !BRIDGE_JS.contains("location.href=signUrl"));
+    }
+
+    #[test]
+    fn the_bridge_page_uses_the_wallet_of_each_side() {
+        // The receiving address goes with the quote and with the build, and only between networks with other addresses.
+        for want in ["function ask(){return qs()+(other()&&recOk()", "'/swap/bridge/quote?'+ask()", "'/pools/lp/bridge?'+ask()"] {
+            assert!(BRIDGE_JS.contains(want), "{want}");
+        }
+        assert!(!SWAP_JS.contains("function ask(){return qs()"));
+        let (s, e) = ("H8sMJSCQxfKiFTCfDR3DUMLPwcRbM61LGFJ8N4dK3WjS", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+        let mut h = HeaderMap::new();
+        h.insert("cookie", format!("btb_wallet={e}; btb_sol={s}").parse().unwrap());
+        let qm = |f: &str, t: &str, r: &str| HashMap::from([("fromChain".to_string(), f.to_string()), ("toChain".into(), t.into()), ("recipient".into(), r.into())]);
+        let (a, w) = bridge_args(&h, &qm("solana", "8453", e));
+        assert!(w.as_deref() == Some(s) && a["wallet"] == s && a["recipient"] == e);
+        let (a, w) = bridge_args(&h, &qm("8453", "1", s));
+        assert!(w.as_deref() == Some(e) && a.get("recipient").is_none());
+        // No Sui wallet connected: a price only.
+        let (a, w) = bridge_args(&h, &qm("sui", "8453", e));
+        assert!(w.is_none() && crate::sui::is_address(a["wallet"].as_str().unwrap()));
     }
 
     #[test]

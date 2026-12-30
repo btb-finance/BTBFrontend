@@ -1633,6 +1633,7 @@ const r=await fetch(P.routes[s.tool],{method:'POST',headers:{'content-type':'app
 if(!r.ok||!j.transaction){say((j.error&&j.error.message)||j.signLinkWithheld||'BTB could not build this step.');return}
 if(j.simulation&&j.simulation.status==='reverted'){say('The dry run failed on Solana, so nothing was sent.'+(j.simulation.logs?' Last log: '+j.simulation.logs.slice(-1)[0]:''));return}
 if(j.simulation&&j.simulation.status==='skipped'){say(j.simulation.reason||'The dry run could not run, so nothing was sent.');return}
+if(j.changed){s.args.minReceived=j.quote.minReceived;say(j.changed+' Press Sign again to accept it.');return}
 say('Step '+s.n+': confirm in '+wallet.name+'.');let sig;
 if(fk){const[o]=await wallet.features['solana:signTransaction'].signTransaction({account:acct,chain:'solana:mainnet',transaction:fromB64(j.transaction.data)});
 const t=new Uint8Array(o.signedTransaction);if(!await addSig(t,fk)){say('The wallet changed the transaction in a way BTB cannot finish. Nothing was sent.');return}
@@ -1945,7 +1946,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         body.push_str(&crate::sui::link::sign_bar(&plan, &w, &esc(&short(&w)), &js_steps));
         pg.extra_js = Some(crate::sui::link::SIGN_JS);
     } else if solana {
-        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap", "build_add_liquidity": "/api/v1/build/add-liquidity", "build_manage_position": "/api/v1/build/manage-position", "build_lend": "/api/v1/build/lend", "build_withdraw": "/api/v1/build/withdraw", "build_borrow": "/api/v1/build/borrow", "build_repay": "/api/v1/build/repay" });
+        let routes = json!({ "build_pump_claim": "/api/v1/solana/pump/claim", "build_pump_launch": "/api/v1/solana/pump/launch", "build_swap": "/api/v1/solana/swap", "build_add_liquidity": "/api/v1/build/add-liquidity", "build_manage_position": "/api/v1/build/manage-position", "build_lend": "/api/v1/build/lend", "build_withdraw": "/api/v1/build/withdraw", "build_borrow": "/api/v1/build/borrow", "build_repay": "/api/v1/build/repay", "build_bridge": "/api/v1/build/bridge" });
         let plan_js = json!({ "id": plan["id"], "wallet": w, "steps": js_steps, "routes": routes }).to_string().replace('<', "\\u003c");
         body.push_str(&format!(r#"<div class="signbar"><div id="wallets" style="display:flex;flex-wrap:wrap;gap:8px"></div><div><button id="sign" class="go big" hidden>Sign</button></div><span id="msg" class="muted" role="status" aria-live="polite">Connect the Solana wallet {} to sign. Each step is built fresh and checked when you sign.</span></div><script type="application/json" id="plan">{plan_js}</script>"#, esc(&short(&w))));
         pg.extra_js = Some(SOL_JS);

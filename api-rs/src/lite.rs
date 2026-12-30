@@ -147,14 +147,15 @@ async fn quick_token_check_uncached(a: &Map<String, Value>, http: &reqwest::Clie
 
 pub async fn bridge_status(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
     let hash = opt_str(a, "hash")?.ok_or_else(|| bad("hash is required"))?;
-    if !is_hex(&hash, 64) {
-        return Err(bad("hash must be the source transaction hash."));
+    let hash = hash.trim().to_string();
+    if !crate::crosschain::is_tx(&hash) {
+        return Err(bad("hash must be the source transaction hash (on Solana the signature, on Sui the digest)."));
     }
     let mut url = format!("https://li.quest/v1/status?txHash={hash}");
-    if let Some(id) = opt_str(a, "fromChain")?.and_then(|c| token_chain_id(&c)) {
+    if let Some(id) = opt_str(a, "fromChain")?.and_then(|c| crate::crosschain::lifi_id(&c)) {
         url.push_str(&format!("&fromChain={id}"));
     }
-    if let Some(id) = opt_str(a, "toChain")?.and_then(|c| token_chain_id(&c)) {
+    if let Some(id) = opt_str(a, "toChain")?.and_then(|c| crate::crosschain::lifi_id(&c)) {
         url.push_str(&format!("&toChain={id}"));
     }
     let s: Value = match http.get(&url).timeout(Duration::from_secs(15)).send().await {
@@ -166,10 +167,8 @@ pub async fn bridge_status(a: &Map<String, Value>, http: &reqwest::Client) -> Re
         return Ok(json!({ "hash": hash, "status": "NOT_FOUND", "note": note }));
     }
     // LI.FI can answer with a different transfer (e.g. for a made-up hash): only trust it when the hashes match.
-    let src = s["sending"]["txHash"].as_str().unwrap_or("").to_lowercase();
-    let dst = s["receiving"]["txHash"].as_str().unwrap_or("").to_lowercase();
-    let want = hash.to_lowercase();
-    if src != want && dst != want {
+    let is = |side: &str| s[side]["txHash"].as_str().is_some_and(|t| crate::crosschain::same_tx(&hash, t));
+    if !is("sending") && !is("receiving") {
         return Ok(json!({ "hash": hash, "status": "NOT_FOUND", "note": "No cross-chain transfer with this source hash is known to the bridge. If it was just sent, check again in a minute; check it is the source chain hash." }));
     }
     let amt = |x: &Value| -> Value {
@@ -185,7 +184,7 @@ pub async fn bridge_status(a: &Map<String, Value>, http: &reqwest::Client) -> Re
         "detail": s["substatusMessage"].as_str().or(s["substatus"].as_str()).map(|x| json!(x)).unwrap_or(Value::Null),
         "route": or_null(&s["tool"]),
         "sent": amt(&s["sending"]), "sourceLink": or_null(&s["sending"]["txLink"]),
-        "received": amt(&s["receiving"]), "receivingChainId": or_null(&s["receiving"]["chainId"]),
+        "received": amt(&s["receiving"]), "receivingChainId": s["receiving"]["chainId"].as_i64().map(crate::crosschain::our_id),
         "receivingTx": or_null(&s["receiving"]["txHash"]), "receivingLink": or_null(&s["receiving"]["txLink"]),
         "note": match status {
             "DONE" => "Delivered.",
@@ -212,7 +211,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
             "title": "Cross-chain transfer status",
             "description": "Whether a cross-chain transfer (from build_bridge or any LI.FI route) arrived: pending, done with the receiving transaction and amount, or failed. Give the source transaction hash (sign_status shows it).",
             "inputSchema": { "type": "object", "properties": {
-                "hash": { "type": "string", "pattern": "^0x[0-9a-fA-F]{64}$", "description": "Source chain transaction hash." },
+                "hash": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{64}|[1-9A-HJ-NP-Za-km-z]{43,88})$", "description": "Source chain transaction hash: 0x..., a Solana signature or a Sui digest." },
                 "fromChain": { "type": "string" }, "toChain": { "type": "string" }
             }, "required": ["hash"] },
             "annotations": read,

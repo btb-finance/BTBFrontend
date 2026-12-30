@@ -530,7 +530,9 @@ pub async fn sign_status(a: &Map<String, Value>, http: &reqwest::Client, catalog
     if done && let Some(b) = bridge_of(&plan) && let Some(h) = steps.last().and_then(|s| s["hash"].as_str().map(String::from)) {
         delivery = if plan["delivered"].is_object() { plan["delivered"].clone() } else {
             let mut m = Map::new();
-            for (k, v) in [("hash", h), ("fromChain", chain_id.to_string()), ("toChain", b["toChainId"].to_string())] { m.insert(k.into(), json!(v)); }
+            let here = if sui { "sui".to_string() } else if solana { "solana".into() } else { chain_id.to_string() };
+            let there = b["toChainId"].as_str().map_or_else(|| b["toChainId"].to_string(), String::from);
+            for (k, v) in [("hash", h), ("fromChain", here), ("toChain", there)] { m.insert(k.into(), json!(v)); }
             let v = crate::lite::bridge_status(&m, http).await.unwrap_or(Value::Null);
             if v["status"] == "DONE" { change(&link, |p| p["delivered"] = v.clone()); }
             v
@@ -661,7 +663,7 @@ pub fn bridge_of(plan: &Value) -> Option<&Value> {
 }
 
 /// "0.000797362028513857 ETH" as a person says it.
-fn say_amount(t: &str) -> Option<String> {
+pub(crate) fn say_amount(t: &str) -> Option<String> {
     let (n, sym) = t.split_once(' ')?;
     (!sym.is_empty() && sym.len() <= 24 && sym.chars().all(|c| c.is_ascii_alphanumeric() || ".-+$".contains(c))).then_some(())?;
     Some(format!("{} {sym}", crate::outcome::say(n.replace(',', "").parse().ok()?)))

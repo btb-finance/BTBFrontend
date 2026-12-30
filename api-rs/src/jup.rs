@@ -139,7 +139,7 @@ pub async fn find_token(q: &str, http: &reqwest::Client) -> Result<Value, ToolEr
 }
 
 /// One token by symbol or mint: the best match.
-async fn token(http: &reqwest::Client, q: &str) -> Result<Value, ToolError> {
+pub(crate) async fn token(http: &reqwest::Client, q: &str) -> Result<Value, ToolError> {
     let trimmed = q.trim().trim_start_matches('$');
     let ql = trimmed.to_lowercase();
     let is_sol = matches!(ql.as_str(), "sol" | "native" | "wsol") || trimmed == SOL;

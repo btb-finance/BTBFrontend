@@ -84,6 +84,7 @@ mod loans;
 mod loops;
 mod loop_preview;
 mod crashtest;
+mod crosschain;
 mod jup;
 mod lite;
 mod merkl;
@@ -1500,8 +1501,8 @@ async fn mcp_resource_read(app: &App, uri: &str) -> Option<Value> {
             ("application/json", pretty(&v))
         }
         "btb://bridge/chains" => {
-            let list = builders::lifi_chains(&app.http).await;
-            let chains: Vec<Value> = list.iter().map(|c| json!({ "id": c.id, "key": c.key, "name": c.name, "nativeSymbol": c.native_symbol })).collect();
+            let list = crosschain::all(&app.http).await;
+            let chains: Vec<Value> = list.iter().map(|c| json!({ "id": c.id, "type": crosschain::kind(c.id).vm(), "key": c.key, "name": c.name, "nativeSymbol": c.native_symbol })).collect();
             ("application/json", pretty(&json!({ "count": chains.len(), "chains": chains })))
         }
         "btb://protocols" => {
@@ -2128,14 +2129,15 @@ async fn api_tokens_catalog(State(app): State<App>, Query(q): Query<HashMap<Stri
         .into_response()
 }
 
-/// GET /api/v1/bridge/chains: every mainnet EVM chain supported by LI.FI bridging.
+/// GET /api/v1/bridge/chains: every chain bridges reach: Solana, Sui and LI.FI's mainnet EVM chains. `id` works as fromChain and toChain.
 async fn api_bridge_chains(State(app): State<App>) -> Response {
-    let list = builders::lifi_chains(&app.http).await;
+    let list = crosschain::all(&app.http).await;
     let chains: Vec<Value> = list
         .iter()
         .map(|c| {
             json!({
                 "id": c.id,
+                "type": crosschain::kind(c.id).vm(),
                 "key": c.key,
                 "name": c.name,
                 "nativeSymbol": c.native_symbol,
@@ -2395,7 +2397,7 @@ async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, u
     let Some(st) = plan["steps"].get(step.saturating_sub(1)) else { return rest_error(StatusCode::NOT_FOUND, "not_found", "No such step.") };
     let Some(sw) = st["swap"].as_object() else { return json_response(StatusCode::OK, &json!({ "to": st["to"], "data": st["data"], "value": st["value"], "fresh": false })) };
     let mut a = Map::new();
-    for k in ["chainId", "tokenIn", "tokenOut", "amount", "slippageBps"] {
+    for k in ["chainId", "tokenIn", "tokenOut", "amount", "slippageBps", "recipient"] {
         if let Some(v) = sw.get(k) { a.insert(if k == "chainId" { "chain".into() } else { k.into() }, if k == "chainId" { json!(v.to_string()) } else { v.clone() }); }
     }
     a.insert("wallet".into(), plan["wallet"].clone());

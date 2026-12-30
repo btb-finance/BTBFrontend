@@ -410,11 +410,11 @@ pub async fn lp_zap(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respo
 
 /// `/pools/lp/bridge`: bring a token from another chain to this pool's chain, as steps for the page to send to the wallet.
 pub async fn lp_bridge(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let Some(wallet) = cookie_wallet(&h).filter(|w| is_evm(w)) else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
+    let (a, wallet) = swap_page::bridge_args(&h, &qm);
+    let Some(wallet) = wallet else { return reply(StatusCode::BAD_REQUEST, json!({ "error": "Connect a wallet first." })) };
     if !swap_page::valid_amount(q(&qm, "amount")) {
         return reply(StatusCode::BAD_REQUEST, json!({ "error": "Enter an amount." }));
     }
-    let a = args(&[("fromChain", json!(q(&qm, "fromChain"))), ("toChain", json!(q(&qm, "toChain"))), ("tokenIn", json!(q(&qm, "tokenIn"))), ("tokenOut", json!(q(&qm, "tokenOut"))), ("amount", json!(q(&qm, "amount"))), ("wallet", json!(wallet))]);
     let r = match api_uncounted(&app, "build_bridge", a).await {
         Ok(r) => r,
         Err(e) => return reply(StatusCode::BAD_REQUEST, json!({ "error": e })),

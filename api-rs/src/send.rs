@@ -11,7 +11,7 @@ fn keep_for_gas(chain: i64) -> u128 {
 }
 
 /// What the recipient is, from its code: a plain wallet has none, or only a delegation (EIP-7702).
-fn is_contract(code: &str) -> bool {
+pub(crate) fn is_contract(code: &str) -> bool {
     let c = code.trim_start_matches("0x");
     !c.is_empty() && !c.starts_with("ef0100")
 }
