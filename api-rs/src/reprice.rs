@@ -163,11 +163,15 @@ async fn feed(http: reqwest::Client, evm: Vec<Key>, mints: Vec<String>) -> HashM
 struct Now {
     tokens: HashMap<Key, Px>,
     pools: HashMap<Key, (f64, u64)>,
+    /// Balances read after the answer was (walletcheck.rs), in the token's smallest unit.
+    held: HashMap<Key, u128>,
 }
 
 /// What was done to one answer.
 #[derive(Default, Debug, PartialEq)]
 pub struct Done {
+    /// Balances that were not the ones of the read any more.
+    pub balances: usize,
     pub tokens: usize,
     pub positions: usize,
     tokens_kept: usize,
@@ -249,6 +253,29 @@ fn believable(new: f64, old: f64) -> bool {
 
 /// One token at its price now; how much its value moved. A token without a value keeps none (too thin a market).
 fn token(t: &mut Value, now: &Now, done: &mut Done) -> f64 {
+    let by = balance(t, now, done);
+    by + price(t, now, done)
+}
+
+/// The balance the token has now, at the price it already had; how much its value moved.
+fn balance(t: &mut Value, now: &Now, done: &mut Done) -> f64 {
+    let (Some(chain), Some(a), Some(dec)) = (t["chainId"].as_i64(), t["address"].as_str(), t["decimals"].as_u64()) else { return 0.0 };
+    let Some(raw) = now.held.get(&(chain, a.to_lowercase())) else { return 0.0 };
+    let new = crate::lite::format_units(&raw.to_string(), dec as usize);
+    let field = if t["balance"].is_string() { "balance" } else { "amount" };
+    if t[field].as_str().is_none_or(|old| old == new) {
+        return 0.0;
+    }
+    done.balances += 1;
+    let px = t["priceUsd"].as_f64();
+    t[field] = json!(new);
+    let (Some(usd), Some(px)) = (t["usd"].as_f64(), px) else { return 0.0 };
+    let worth = cents(new.parse::<f64>().unwrap_or(0.0) * px);
+    t["usd"] = crate::pools::num(worth);
+    worth - usd
+}
+
+fn price(t: &mut Value, now: &Now, done: &mut Done) -> f64 {
     let Some(usd) = t["usd"].as_f64() else { return 0.0 };
     let amount = number(&t["balance"]).or_else(|| number(&t["amount"]));
     let (Some(amount), Some(&px)) = (amount, key(&t["chainId"], &t["address"]).and_then(|k| now.tokens.get(&k))) else {
@@ -529,7 +556,7 @@ fn needs(v: &Value) -> (HashSet<Key>, HashSet<Key>) {
 }
 
 /// Puts the newest prices into a wallet answer read at `read_at`, and says what it did.
-pub fn refresh(http: &reqwest::Client, v: &mut Value, read_at: Instant) -> Done {
+pub fn refresh(http: &reqwest::Client, v: &mut Value, read_at: Instant, held: HashMap<Key, u128>) -> Done {
     let (coins, pools) = needs(v);
     let coins: Vec<Key> = coins.into_iter().collect();
     let pools = pools
@@ -541,7 +568,7 @@ pub fn refresh(http: &reqwest::Client, v: &mut Value, read_at: Instant) -> Done 
             Some((k, (p["price1Per0"].as_f64()?, age)))
         })
         .collect();
-    with(v, &Now { tokens: known(Some(http), &coins, Some(read_at)), pools })
+    with(v, &Now { tokens: known(Some(http), &coins, Some(read_at)), pools, held })
 }
 
 #[cfg(test)]
@@ -557,7 +584,7 @@ mod tests {
 
     fn now(eth: f64) -> Now {
         let k = |a: &str| (1, crate::tokens::wrapped_for_price(1, a));
-        Now { tokens: HashMap::from([(k(ETH), px(eth, 4)), (k(USDC), px(1.0, 7))]), pools: HashMap::from([((1, "0xpool".into()), (eth, 5))]) }
+        Now { tokens: HashMap::from([(k(ETH), px(eth, 4)), (k(USDC), px(1.0, 7))]), pools: HashMap::from([((1, "0xpool".into()), (eth, 5))]), ..Default::default() }
     }
 
     #[test]
@@ -634,6 +661,37 @@ mod tests {
         assert_eq!((v["movedMostToday"]["change24hPct"].as_f64(), v["change24hUsd"].as_f64()), (Some(33.33), Some(799.94)));
         let note = d.report().unwrap();
         assert!(note["note"].as_str().unwrap().contains("the totals mix both"), "{note}");
+    }
+
+    #[test]
+    fn a_new_balance_moves_the_totals_without_a_price() {
+        let mut v = json!({ "totalUsd": 3010.0, "tokens": [
+            { "chainId": 1, "address": ETH, "symbol": "ETH", "decimals": 18, "balance": "2", "priceUsd": 1500.0, "usd": 3000.0 },
+            { "chainId": 1, "address": "0xABC", "symbol": "ABC", "decimals": 6, "balance": "10", "priceUsd": 1.0, "usd": 10.0 },
+            { "chainId": 1, "address": "0xdef", "symbol": "DEF", "decimals": 6, "balance": "5", "priceUsd": null, "usd": null } ] });
+        let k = |a: &str| (1, a.to_string());
+        let mut n = now(1600.0);
+        n.held = HashMap::from([(k(&ETH.to_lowercase()), 3 * 10u128.pow(18)), (k("0xabc"), 0), (k("0xdef"), 7_000_000)]);
+        let d = with(&mut v, &n);
+        // 3 ETH at the new price, no ABC left, and DEF has its amount without a value.
+        assert_eq!((v["totalUsd"].as_f64(), d.balances), (Some(4800.0), 3));
+        assert_eq!((v["tokens"][0]["balance"].as_str(), v["tokens"][1]["usd"].as_f64(), v["tokens"][2]["balance"].as_str()), (Some("3"), Some(0.0), Some("7")));
+        // Put in once: the same balances again change nothing.
+        assert_eq!((with(&mut v, &n).balances, v["totalUsd"].as_f64()), (0, Some(4800.0)));
+    }
+
+    #[test]
+    fn an_overview_takes_new_balances() {
+        let mut v = sample();
+        v["holdings"]["walletTokens"][0]["decimals"] = json!(18);
+        v["swappable"][0]["decimals"] = json!(18);
+        let mut n = now(1500.0);
+        n.held = HashMap::from([((1, ETH.to_lowercase()), 10u128.pow(18))]);
+        let before = v["netWorthUsd"].as_f64().unwrap();
+        with(&mut v, &n);
+        adds_up(&v);
+        assert_eq!(v["holdings"]["walletTokens"][0]["amount"], "1");
+        assert!((v["netWorthUsd"].as_f64().unwrap() - (before - 1500.0)).abs() < 2.0, "counted once: {}", v["netWorthUsd"]);
     }
 
     #[test]

@@ -14,6 +14,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
+const ZERO: &str = "0x0000000000000000000000000000000000000000";
 const MULTICALL3: &str = "0xcA11bde05977b3631167028862bE2a173976CA11";
 /// How long requests wait for each other before one is sent for all of them.
 const GATHER: Duration = Duration::from_millis(40);
@@ -34,11 +35,11 @@ pub struct Reading {
     pub tokens: HashMap<String, u128>,
 }
 
-/// A token to watch; `grows` marks balances that rise by themselves (aTokens, stETH).
+/// A token to watch; `position` marks the receipt of a deposit (an aToken, a vault share): when it moves, the deposit did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Watch {
     pub address: String,
-    pub grows: bool,
+    pub position: bool,
 }
 
 struct Ask {
@@ -52,6 +53,8 @@ struct State {
     base: HashMap<(String, i64), Reading>,
     /// When a change was last seen, in ms.
     changed: HashMap<(String, i64), i64>,
+    /// The newest reading and when it was asked for (ms): what saved answers get their balances from.
+    now: HashMap<(String, i64), (i64, Reading)>,
 }
 
 static S: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -102,37 +105,63 @@ pub fn stale_chains(wallet: &str, started: i64) -> Vec<i64> {
     v
 }
 
-/// Compares a new reading with the last one. None: the node is behind, the reading says nothing.
-fn moved(old: &Reading, new: &Reading, grows: &dyn Fn(&str) -> bool) -> Option<bool> {
+/// The balances read after `started` (ms), by chain and token (the gas coin under the zero address), and the seconds
+/// since the oldest of them.
+pub fn newest(wallet: &str, started: i64) -> (HashMap<(i64, String), u128>, Option<u64>) {
+    let w = wallet.to_lowercase();
+    let (mut out, mut oldest) = (HashMap::new(), None::<i64>);
+    for ((_, c), (at, r)) in S.lock().unwrap().now.iter().filter(|((x, _), (at, _))| *x == w && *at > started) {
+        out.insert((*c, ZERO.to_string()), r.gas);
+        out.extend(r.tokens.iter().map(|(t, n)| ((*c, t.clone()), *n)));
+        oldest = Some(oldest.map_or(*at, |o| o.min(*at)));
+    }
+    (out, oldest.map(|o| (now_ms() - o).max(0) as u64 / 1000))
+}
+
+/// Compares a new reading with the last one: must the chain be read again? None: the node is behind, the reading says
+/// nothing. Balances themselves go into the saved answer from `newest`, so what only rose does not need a read:
+/// - spending gas means the wallet did something, and a token going down means something took it: read again;
+/// - a rise under a hundredth of a percent is a token that grows by itself (measured from the last change, so it adds up);
+/// - a bigger rise was received. Only where the wallet has a deposit (`busy`) may it have come out of that.
+fn moved(old: &Reading, new: &Reading, position: &dyn Fn(&str) -> bool, busy: bool) -> Option<bool> {
     if new.time < old.time {
         return None;
     }
-    if new.gas != old.gas {
+    if new.gas < old.gas || new.gas > old.gas && busy {
         return Some(true);
     }
     Some(new.tokens.iter().any(|(t, n)| match old.tokens.get(t) {
         None => false,
-        Some(o) if grows(t) => n < o || n - o > o / 10_000,
-        Some(o) => n != o,
+        // Its first coin of a kind has no row in the saved answer yet.
+        Some(0) => *n > 0,
+        Some(o) => n < o || n - o > o / 10_000 && (busy || position(t)),
     }))
 }
 
 /// Keeps a reading as what the next one is compared with. True when the wallet changed; None when the node was behind.
-fn note(wallet: &str, chain: i64, new: Reading, grows: &dyn Fn(&str) -> bool) -> Option<bool> {
+fn note(wallet: &str, chain: i64, asked: i64, new: Reading, position: &dyn Fn(&str) -> bool, busy: bool) -> Option<bool> {
     let mut s = S.lock().unwrap();
     let k = (wallet.to_string(), chain);
+    if s.now.get(&k).is_none_or(|(_, r)| r.time <= new.time) {
+        s.now.insert(k.clone(), (asked, new.clone()));
+    }
     let Some(old) = s.base.get_mut(&k) else {
         s.base.insert(k, new);
         return Some(false);
     };
-    let changed = moved(old, &new, grows)?;
+    let changed = moved(old, &new, position, busy)?;
     if changed {
         old.tokens.extend(new.tokens);
         old.gas = new.gas;
     } else {
-        // Growth is measured from the last change, so many small steps still add up to one.
+        // Growth is measured from the last change, so many small steps still add up to one. What was received counts from
+        // now on, or spending a part of it later would still look like a rise.
+        old.gas = new.gas;
         for (t, n) in new.tokens {
-            old.tokens.entry(t).or_insert(n);
+            let o = old.tokens.entry(t).or_insert(n);
+            if n > *o && n - *o > *o / 10_000 {
+                *o = n;
+            }
         }
     }
     old.time = new.time;
@@ -142,21 +171,15 @@ fn note(wallet: &str, chain: i64, new: Reading, grows: &dyn Fn(&str) -> bool) ->
     Some(changed)
 }
 
-fn grows_symbol(sym: &str) -> bool {
-    let l = sym.to_lowercase();
-    let mut c = sym.chars();
-    (c.next() == Some('a') && c.next().is_some_and(|x| x.is_ascii_uppercase())) || ["steth", "eeth", "oeth", "ousd", "usdm", "ampl", "superoethb"].contains(&l.as_str())
-}
-
 /// What to watch per chain, from a saved wallet answer of any of the wallet tools.
 pub fn watch_list(v: &Value) -> HashMap<i64, Vec<Watch>> {
     let mut out: HashMap<i64, Vec<Watch>> = HashMap::new();
-    let mut add = |row: &Value, field: &str, grows: bool| {
+    let mut add = |row: &Value, field: &str, position: bool| {
         let Some(c) = row["chainId"].as_i64().or_else(|| row["chain"].as_str().and_then(crate::lite::token_chain_id)) else { return };
         let list = out.entry(c).or_default();
         let Some(a) = row[field].as_str().map(str::to_lowercase) else { return };
         if a.len() == 42 && a.starts_with("0x") && a != "0x0000000000000000000000000000000000000000" && !list.iter().any(|w| w.address == a) {
-            list.push(Watch { address: a, grows });
+            list.push(Watch { address: a, position });
         }
     };
     for root in [v, &v["holdings"]] {
@@ -172,15 +195,22 @@ pub fn watch_list(v: &Value) -> HashMap<i64, Vec<Watch>> {
         }
         for k in ["tokens", "swappable", "walletTokens"] {
             for t in root[k].as_array().into_iter().flatten() {
-                add(t, "address", grows_symbol(t["symbol"].as_str().unwrap_or("")));
+                add(t, "address", false);
             }
         }
     }
     out
 }
 
+/// The chains where a saved answer shows a deposit or a pool position. None when that answer does not show them all.
+pub fn busy_chains(v: &Value) -> Option<BTreeSet<i64>> {
+    let h = v.get("holdings")?;
+    let deposits = h["protocols"].as_array()?.iter().flat_map(|g| g["positions"].as_array().into_iter().flatten());
+    Some(deposits.chain(h["liquidityPools"].as_array()?).filter_map(|r| r["chainId"].as_i64().or_else(|| r["chain"].as_str().and_then(crate::lite::token_chain_id))).collect())
+}
+
 /// Reads the wallet on each chain and compares. Returns the chains that did not answer.
-pub async fn check(http: &reqwest::Client, wallet: &str, watch: &HashMap<i64, Vec<Watch>>) -> Vec<i64> {
+pub async fn check(http: &reqwest::Client, wallet: &str, watch: &HashMap<i64, Vec<Watch>>, busy: Option<&BTreeSet<i64>>) -> Vec<i64> {
     let w = wallet.to_lowercase();
     let mut chains: BTreeSet<i64> = crate::tokens::MAIN_CHAINS.iter().copied().collect();
     chains.extend(watch.keys());
@@ -198,8 +228,9 @@ pub async fn check(http: &reqwest::Client, wallet: &str, watch: &HashMap<i64, Ve
         tokens.truncate(MAX_TOKENS_EACH);
         let w = w.clone();
         async move {
+            let asked = now_ms();
             let ok = match tokio::time::timeout(ANSWER_WITHIN, ask(http, c, w.clone(), tokens)).await.ok().flatten() {
-                Some(r) => note(&w, c, r, &|t| mine.iter().any(|x| x.grows && x.address == t)).is_some(),
+                Some(r) => note(&w, c, asked, r, &|t| mine.iter().any(|x| x.position && x.address == t), busy.is_none_or(|b| b.contains(&c))).is_some(),
                 None => false,
             };
             (c, ok)
@@ -318,11 +349,12 @@ pub fn forget(keep: &dyn Fn(&str) -> bool) {
     let mut s = S.lock().unwrap();
     s.base.retain(|(w, _), _| keep(w));
     s.changed.retain(|(w, _), _| keep(w));
+    s.now.retain(|(w, _), _| keep(w));
 }
 
 pub fn mem_stats() -> (usize, usize) {
     let s = S.lock().unwrap();
-    (s.base.len(), s.base.values().map(|r| 160 + r.tokens.len() * 90).sum())
+    (s.base.len(), s.base.values().chain(s.now.values().map(|x| &x.1)).map(|r| 160 + r.tokens.len() * 90).sum())
 }
 
 #[cfg(test)]
@@ -336,16 +368,52 @@ mod tests {
 
     #[test]
     fn sees_what_moved() {
-        let old = r(10, 5, &[("usdc", 1_000_000), ("ausdc", 1_000_000)]);
-        let m = |new: Reading| moved(&old, &new, &|t| t == "ausdc");
-        assert_eq!(m(old.clone()), Some(false));
-        assert_eq!(m(r(11, 6, &[])), Some(true));
-        assert_eq!(m(r(11, 5, &[("usdc", 1_000_001)])), Some(true), "a small transfer in");
-        assert_eq!(m(r(11, 5, &[("usdc", 0)])), Some(true), "taken by an approved app");
-        assert_eq!(m(r(11, 5, &[("ausdc", 1_000_050)])), Some(false), "interest");
-        assert_eq!(m(r(11, 5, &[("ausdc", 1_000_500)])), Some(true), "a deposit");
-        assert_eq!(m(r(11, 5, &[("new", 7)])), Some(false), "first time watched");
-        assert_eq!(m(r(9, 6, &[])), None, "a node that is behind");
+        let old = r(10, 5_000, &[("usdc", 1_000_000), ("ausdc", 1_000_000), ("dai", 0)]);
+        let m = |new: Reading, busy: bool| moved(&old, &new, &|t| t == "ausdc", busy);
+        for busy in [false, true] {
+            assert_eq!(m(old.clone(), busy), Some(false));
+            assert_eq!(m(r(11, 4_999, &[]), busy), Some(true), "paid gas");
+            assert_eq!(m(r(11, 5_000, &[("usdc", 0)]), busy), Some(true), "taken by an approved app");
+            assert_eq!(m(r(11, 5_000, &[("usdc", 1_000_001)]), busy), Some(false), "a token that grows by itself, on no list");
+            assert_eq!(m(r(11, 5_000, &[("ausdc", 1_000_050)]), busy), Some(false), "interest");
+            assert_eq!(m(r(11, 5_000, &[("ausdc", 1_000_500)]), busy), Some(true), "a deposit");
+            assert_eq!(m(r(11, 5_000, &[("dai", 7)]), busy), Some(true), "its first DAI has no row yet");
+            assert_eq!(m(r(11, 5_000, &[("new", 7)]), busy), Some(false), "first time watched");
+            assert_eq!(m(r(9, 4_000, &[]), busy), None, "a node that is behind");
+            // Received: the balance alone moves, unless it may have come out of a deposit.
+            assert_eq!(m(r(11, 5_000, &[("usdc", 2_000_000)]), busy), Some(busy));
+            assert_eq!(m(r(11, 6_000, &[]), busy), Some(busy));
+        }
+    }
+
+    #[test]
+    fn the_newest_balances_are_kept_but_not_older_than_the_read() {
+        let w = "0xnewest";
+        note(w, 1, 100, r(10, 5, &[("usdc", 7)]), &|_| false, false);
+        note(w, 1, 200, r(12, 6, &[("usdc", 9)]), &|_| false, false);
+        note(w, 1, 300, r(11, 1, &[("usdc", 1)]), &|_| false, false);
+        let (m, age) = newest("0xNewest", 150);
+        assert_eq!((m[&(1, "usdc".to_string())], m[&(1, ZERO.to_string())]), (9, 6));
+        assert!(age.is_some());
+        assert!(newest(w, 200).0.is_empty(), "the read began after it");
+    }
+
+    #[test]
+    fn spending_what_was_just_received_is_seen() {
+        let w = "0xreceived";
+        let at = |time: u128, gas: u128, usdc: u128| note(w, 1, 1, r(time, gas, &[("usdc", usdc)]), &|_| false, false);
+        assert_eq!(at(10, 5, 1_000), Some(false));
+        assert_eq!(at(11, 500, 2_000), Some(false), "received ETH and USDC");
+        assert_eq!(at(12, 500, 1_500), Some(true), "an app took some of it");
+        assert_eq!(at(13, 900, 1_500), Some(false));
+        assert_eq!(at(14, 899, 1_500), Some(true), "paid gas from it");
+    }
+
+    #[test]
+    fn knows_where_a_wallet_has_deposits() {
+        let v = json!({ "holdings": { "protocols": [{ "positions": [{ "chainId": 1 }] }], "liquidityPools": [{ "chain": "base" }] } });
+        assert_eq!(busy_chains(&v), Some(BTreeSet::from([1, 8453])));
+        assert_eq!(busy_chains(&json!({ "tokens": [] })), None);
     }
 
     #[test]
@@ -367,7 +435,7 @@ mod tests {
     fn finds_chains_that_hold_only_a_position() {
         let v = json!({ "holdings": { "protocols": [{ "protocol": "Aave V3", "positions": [{ "chainId": 42161, "address": "0x00000000000000000000000000000000000000AA" }] }], "liquidityPools": [{ "chain": "base" }] } });
         let w = watch_list(&v);
-        assert_eq!(w[&42161], vec![Watch { address: "0x00000000000000000000000000000000000000aa".into(), grows: true }]);
+        assert_eq!(w[&42161], vec![Watch { address: "0x00000000000000000000000000000000000000aa".into(), position: true }]);
         assert!(w.contains_key(&8453));
     }
 
@@ -404,7 +472,7 @@ mod tests {
             let before = crate::walletcheck::S.lock().unwrap().base.len();
             let ws: Vec<String> = (0..100).map(|i| format!("0x{:040x}", 0xd8da6bf26964af9d7eed9e03e53415d3u128 + i)).collect();
             let none = HashMap::new();
-            let bad = futures::future::join_all(ws.iter().map(|w| check(&http, w, &none))).await;
+            let bad = futures::future::join_all(ws.iter().map(|w| check(&http, w, &none, None))).await;
             println!("round {round}: 100 wallets x {} chains in {:?}, unread {:?}, saved {} -> {}", crate::tokens::MAIN_CHAINS.len(), t.elapsed(), bad.iter().flatten().collect::<BTreeSet<_>>(), before, S.lock().unwrap().base.len());
         }
         println!("changed: {}", S.lock().unwrap().changed.len());

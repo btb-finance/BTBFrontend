@@ -386,7 +386,6 @@ async fn run() {
         });
     }
     snapshot::keep_fresh(app.snap.clone(), http.clone(), Duration::from_mins(5));
-    walletcache::keep_warm(app.clone());
     memreport::step("wallets");
     accounts::init(&app.index.db).await;
     follow::init(&app.index.db).await;
