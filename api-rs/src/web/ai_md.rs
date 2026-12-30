@@ -361,50 +361,6 @@ async fn usdc_yields_md(app: &App) -> String {
     out
 }
 
-/// IndexNow key (Bing + ChatGPT Search instant indexing).
-pub fn indexnow_key() -> String {
-    std::env::var("INDEXNOW_KEY").ok().filter(|s| s.len() >= 8).unwrap_or_else(|| "btbfinanceindexnow2026a9f3c7e1b4".into())
-}
-
-/// `GET /btbfinanceindexnow2026a9f3c7e1b4.txt` (or custom `INDEXNOW_KEY` verification file).
-pub async fn indexnow_txt() -> Response {
-    (StatusCode::OK, [("content-type", "text/plain; charset=utf-8"), ("cache-control", "public, max-age=86400")], indexnow_key()).into_response()
-}
-
-/// Background IndexNow ping on startup when `INDEXNOW_ENABLE=1` (notifies Bing / ChatGPT Search of updated URLs).
-pub fn spawn_indexnow_ping(http: reqwest::Client) {
-    if std::env::var("INDEXNOW_ENABLE").ok().as_deref() != Some("1") {
-        return;
-    }
-    let host = std::env::var("BTB_PUBLIC_HOST").unwrap_or_else(|_| "btb.finance".into());
-    let key = indexnow_key();
-    tokio::spawn(async move {
-        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-        let urls: Vec<String> = [
-            "/", "/pools", "/earn", "/swap", "/swap/bridge", "/developers",
-            "/report", "/alternatives", "/vs", "/vs/zapper", "/vs/dune-sim", "/vs/onebalance", "/vs/mobula",
-            "/vs/debank", "/vs/moralis", "/vs/goldrush", "/vs/allium", "/vs/coingecko", "/vs/metrix-finance",
-            "/use-cases/wallet-portfolio-api", "/use-cases/liquidity-pool-api",
-            "/use-cases/token-logo-api", "/use-cases/defi-mcp-server",
-        ]
-        .iter()
-        .map(|p| format!("https://{host}{p}"))
-        .collect();
-        let body = json!({
-            "host": host,
-            "key": key,
-            "keyLocation": format!("https://{host}/{key}.txt"),
-            "urlList": urls,
-        });
-        let _ = http
-            .post("https://api.indexnow.org/indexnow")
-            .json(&body)
-            .timeout(std::time::Duration::from_secs(15))
-            .send()
-            .await;
-    });
-}
-
 /// `GET /report`: live original-data DeFi liquidity, wash-trading & yield benchmark page (cached 5 min).
 pub async fn report_page(State(app): State<App>) -> Response {
     static CACHE: std::sync::LazyLock<std::sync::RwLock<Option<(std::time::Instant, String)>>> =

@@ -681,6 +681,10 @@ async fn ads_txt() -> Response {
 }
 
 async fn sitemap() -> Response {
+    text("application/xml; charset=utf-8", "public, max-age=3600", sitemap_xml().await)
+}
+
+pub async fn sitemap_xml() -> String {
     let mut urls: Vec<(String, &'static str, &'static str)> = Vec::new();
     let st = [("/", "hourly", "1.0"), ("/market-summary", "daily", "0.9"), ("/screener", "daily", "0.9"), ("/dividends", "daily", "0.9"), ("/dividends/this-week", "daily", "0.8"), ("/sectors", "daily", "0.8"), ("/compare", "weekly", "0.7"), ("/ask", "weekly", "0.7"), ("/widgets", "monthly", "0.7"), ("/api-access", "monthly", "0.6"), ("/learn", "weekly", "0.8")];
     for (p, c, pr) in st {
@@ -741,7 +745,7 @@ async fn sitemap() -> Response {
         x.push_str(&format!("<url><loc>{}</loc><changefreq>{c}</changefreq><priority>{pr}</priority></url>", esc(&format!("{SITE}{p}"))));
     }
     x.push_str("</urlset>");
-    text("application/xml; charset=utf-8", "public, max-age=3600", x)
+    x
 }
 
 fn minify_css(src: &str) -> String {
@@ -974,6 +978,7 @@ pub fn routes() -> Router<crate::App> {
         .route("/api/oauth/approve", post(account::approve))
         .route("/robots.txt", get(robots))
         .route("/sitemap.xml", get(sitemap))
+        .route(&format!("/{}.txt", crate::indexnow::PSX_KEY), get(|| crate::indexnow::key_file(crate::indexnow::PSX_KEY)))
         .route("/manifest.webmanifest", get(manifest))
         .route("/.well-known/ard.json", get(ard_json))
         .route("/llms.txt", get(llms))

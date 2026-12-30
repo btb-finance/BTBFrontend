@@ -62,7 +62,7 @@ mod bears_page;
 mod api_pages;
 mod sim_nft_page;
 pub(crate) mod ai_md;
-mod legal;
+pub(crate) mod legal;
 
 pub fn routes(r: Router<App>) -> Router<App> {
     // The root is also an MCP address: MCP clients POST to it, browsers GET the home page.
@@ -119,7 +119,7 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/use-cases/token-logo-api", get(seo_pages::token_logo_api_page))
         .route("/use-cases/defi-mcp-server", get(seo_pages::defi_mcp_server_page))
         .route("/report", get(ai_md::report_page))
-        .route(&format!("/{}.txt", ai_md::indexnow_key()), get(ai_md::indexnow_txt))
+        .route(&format!("/{}.txt", crate::indexnow::BTB_KEY), get(|| crate::indexnow::key_file(crate::indexnow::BTB_KEY)))
         .route("/home-infra-3d.webp", get(|| async { webp(HOME_INFRA_3D) }))
         .route("/data", get(api_pages::data))
         .route("/try", get(try_it))

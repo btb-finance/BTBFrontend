@@ -146,6 +146,7 @@ mod rewards;
 mod tools;
 mod txstatus;
 mod yields;
+mod indexnow;
 
 use axum::{
     body::Bytes,
@@ -410,7 +411,7 @@ async fn run() {
     autolp::start(http.clone(), app.convex.clone());
     btbpairs::start(http.clone());
     memreport::step("rewards, auto");
-    web::ai_md::spawn_indexnow_ping(app.http.clone());
+    indexnow::start(app.http.clone());
     // Pre-warm the LI.FI chain list in the background so the very first /swap/bridge load is instant.
     let lifi_http = app.http.clone();
     tokio::spawn(async move { let _ = builders::lifi_chains(&lifi_http).await; });

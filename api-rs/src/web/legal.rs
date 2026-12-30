@@ -442,7 +442,7 @@ pub(crate) fn paths() -> impl Iterator<Item = &'static str> {
     SITEMAP.iter().map(|p| p.0)
 }
 
-fn sitemap_xml() -> String {
+pub(crate) fn sitemap_xml() -> String {
     let site = super::SITE;
     let rows: String = SITEMAP.iter().map(|(p, f, pr)| format!("<url><loc>{site}{p}</loc>{}<changefreq>{f}</changefreq><priority>{pr}</priority></url>", changed(p).map(|d| format!("<lastmod>{d}</lastmod>")).unwrap_or_default())).collect();
     format!(r#"<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{rows}</urlset>"#)
