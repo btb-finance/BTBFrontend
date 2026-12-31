@@ -66,7 +66,7 @@ pub fn start() {
         let thread = std::thread::current().name().unwrap_or("?").to_string();
         if let Ok(mut s) = state().lock() {
             if let Some(arr) = s["panics"].as_array_mut() {
-                arr.push(json!({ "at": now(), "message": msg, "place": place, "thread": thread }));
+                arr.push(json!({ "at": now(), "message": crate::keys::clean(msg.as_str()), "place": place, "thread": thread }));
                 if arr.len() > 5 {
                     arr.remove(0);
                 }

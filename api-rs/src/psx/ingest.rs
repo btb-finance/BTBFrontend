@@ -129,7 +129,7 @@ async fn fetch_once(http: &reqwest::Client, url: &str, form: Option<&str>) -> Re
         None => http.get(url),
     };
     req = req.header("user-agent", USER_AGENT).timeout(Duration::from_secs(30));
-    let r = req.send().await.map_err(|e| e.to_string())?;
+    let r = req.send().await.map_err(|e| e.without_url().to_string())?;
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }

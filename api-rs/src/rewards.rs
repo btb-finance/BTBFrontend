@@ -1330,7 +1330,7 @@ pub(crate) async fn award_once(c: &mut sqlx::PgConnection, wallet: &str, key: &s
 
 async fn convex_page(http: &reqwest::Client, convex: &str, secret: &str, table: &str, cursor: Option<String>) -> Result<(Vec<Value>, Option<String>), String> {
     let body = json!({ "path": "rewardsExport:page", "args": { "secret": secret, "table": table, "cursor": cursor }, "format": "json" });
-    let v: Value = http.post(format!("{}/api/query", convex.trim_end_matches('/'))).json(&body).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+    let v: Value = http.post(format!("{}/api/query", convex.trim_end_matches('/'))).json(&body).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.without_url().to_string())?.json().await.map_err(|e| e.without_url().to_string())?;
     if v["status"] != "success" {
         return Err(v["errorMessage"].as_str().unwrap_or("Convex export failed").to_string());
     }

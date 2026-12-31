@@ -11,10 +11,12 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install mcp-publisher
         run: |
-          curl -fsSL https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz | tar -xz mcp-publisher
+          curl -fsSLo p.tgz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.63/mcp-publisher_linux_amd64.tar.gz
+          echo "f941fe70294f400d98705b584c889d68172409eca22b392cc1e0a59eaf2ae043  p.tgz" | sha256sum -c -
+          tar -xzf p.tgz mcp-publisher
           sudo mv mcp-publisher /usr/local/bin/mcp-publisher
           mcp-publisher --version
       - name: Validate & Publish io.github.btb-finance/defi

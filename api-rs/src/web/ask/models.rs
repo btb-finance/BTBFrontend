@@ -156,7 +156,7 @@ pub(super) async fn chat_once(app: &App, key: &str, models: &[String], messages:
     let t0 = std::time::Instant::now();
     let res = app.http.post(format!("{}/chat/completions", base()))
         .bearer_auth(key).header("HTTP-Referer", "https://btb.finance").header("X-Title", "BTB Finance")
-        .timeout(std::time::Duration::from_secs(timeout)).json(&body).send().await.map_err(|e| format!("{NO_ANSWER} ({e})"))?;
+        .timeout(std::time::Duration::from_secs(timeout)).json(&body).send().await.map_err(|e| format!("{NO_ANSWER} ({})", e.without_url()))?;
     let status = res.status();
     // The time runs out while the body is read: the status is fine by then, the answer never came.
     let v: Value = res.json().await.map_err(|e| format!("{NO_ANSWER} ({e})"))?;

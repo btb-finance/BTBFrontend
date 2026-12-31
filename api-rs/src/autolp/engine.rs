@@ -265,7 +265,7 @@ impl Engine {
 
     /// Asks one of the chain's own endpoints, which take transactions and see new blocks first.
     async fn direct(&self, url: &str, method: &str, params: &Value) -> Result<Value, String> {
-        let v: Value = self.http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).timeout(Duration::from_secs(10)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())?;
+        let v: Value = self.http.post(url).json(&json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params })).timeout(Duration::from_secs(10)).send().await.map_err(|e| e.without_url().to_string())?.json().await.map_err(|e| e.without_url().to_string())?;
         if v["error"].is_object() { Err(v["error"]["message"].as_str().unwrap_or("error").to_string()) } else { Ok(v["result"].clone()) }
     }
 
@@ -722,7 +722,7 @@ impl Engine {
 
     /// Alandale signs each wallet's running LUTE total; the rewarder pays it only to that wallet. Then it goes to the owner.
     async fn claim_lute(&self, j: &Job, adapter: &str) -> Result<f64, String> {
-        let r = self.http.get(format!("https://app.alandale.xyz/api/claim?address={}", j.wallet)).timeout(Duration::from_secs(10)).send().await.map_err(|e| e.to_string())?;
+        let r = self.http.get(format!("https://app.alandale.xyz/api/claim?address={}", j.wallet)).timeout(Duration::from_secs(10)).send().await.map_err(|e| e.without_url().to_string())?;
         if !r.status().is_success() {
             return Ok(0.0);
         }

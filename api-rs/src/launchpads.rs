@@ -448,14 +448,14 @@ const FLAP_PARAMS: &str = "(string,string,string,uint8,bytes32,uint8,address,uin
 
 /// Pins the picture and metadata with Flap's own upload API (its indexers read only Flap-pinned files). Returns the CID.
 async fn flap_upload(http: &reqwest::Client, m: &crate::pumpmeta::Meta, wallet: &str) -> Result<String, String> {
-    let (bytes, ct) = crate::pumpmeta::image_bytes(http, m).await?;
+    let (bytes, ct) = crate::pumpmeta::image_bytes(m).await?;
     let ops = json!({
         "query": "mutation Create($file: Upload!, $meta: MetadataInput!) { create(file: $file, meta: $meta) }",
         "variables": { "file": null, "meta": { "description": m.description, "website": m.website.clone().unwrap_or_default(), "twitter": m.twitter.clone().unwrap_or_default(), "telegram": m.telegram.clone().unwrap_or_default(), "creator": wallet } },
     });
     let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("image.{}", ct.trim_prefix("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
     let form = reqwest::multipart::Form::new().text("operations", ops.to_string()).text("map", r#"{"0":["variables.file"]}"#).part("0", part);
-    let r = http.post("https://funcs.flap.sh/api/upload").multipart(form).timeout(Duration::from_secs(45)).send().await.map_err(|e| format!("Flap upload is not reachable: {e}"))?;
+    let r = http.post("https://funcs.flap.sh/api/upload").multipart(form).timeout(Duration::from_secs(45)).send().await.map_err(|e| format!("Flap upload is not reachable: {}", e.without_url()))?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     v["data"]["create"].as_str().map(String::from).ok_or_else(|| format!("Flap did not store the coin picture ({status}): {}", v["errors"]))
@@ -518,7 +518,7 @@ const ZORA_FACTORY: &str = "0x777777751622c0d3258f214F9DF38E35BF45baF3";
 pub async fn build_zora_launch(http: &reqwest::Client, l: Launch) -> Result<Value, String> {
     let btb = treasury();
     let body = json!({ "currency": "ETH", "chainId": 8453, "metadata": { "type": "RAW_URI", "uri": l.uri }, "creator": l.wallet, "name": l.name, "symbol": l.symbol, "platformReferrer": btb });
-    let r = http.post("https://api-sdk.zora.engineering/create/content").json(&body).timeout(Duration::from_secs(30)).send().await.map_err(|e| format!("Zora is not reachable: {e}"))?;
+    let r = http.post("https://api-sdk.zora.engineering/create/content").json(&body).timeout(Duration::from_secs(30)).send().await.map_err(|e| format!("Zora is not reachable: {}", e.without_url()))?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     let c = v["calls"].get(0).filter(|_| v["calls"].as_array().map(|a| a.len()) == Some(1)).ok_or_else(|| format!("Zora did not build the coin ({status}): {}", v.to_string().chars().take(200).collect::<String>()))?;

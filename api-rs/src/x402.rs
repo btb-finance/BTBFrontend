@@ -88,7 +88,7 @@ async fn facilitate(http: &reqwest::Client, network: &Value, op: &str, body: &Va
         }
         None => http.post(format!("{}/{op}", facilitator())),
     };
-    req.json(body).timeout(Duration::from_secs(secs)).send().await.map_err(|e| e.to_string())?.json().await.map_err(|e| e.to_string())
+    req.json(body).timeout(Duration::from_secs(secs)).send().await.map_err(|e| e.without_url().to_string())?.json().await.map_err(|e| e.without_url().to_string())
 }
 
 /// Whether Base payments settle through Coinbase's facilitator (listed in the Bazaar).

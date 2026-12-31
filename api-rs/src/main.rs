@@ -663,13 +663,19 @@ fn json_response(status: StatusCode, v: &Value) -> Response {
     (status, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store")], body).into_response()
 }
 
+/// A report that carries error texts from inside the server, with every secret blanked.
+fn cleaned(v: &Value) -> Response {
+    let body = keys::clean(serde_json::to_string(v).expect("json"));
+    (StatusCode::OK, [("content-type", "application/json; charset=utf-8"), ("cache-control", "no-store")], body).into_response()
+}
+
 fn rest_error(status: StatusCode, code: &str, message: &str) -> Response {
     rest_error_with(status, code, message, None)
 }
 
 /// An error with how to fix the call (hints.rs) next to the message.
 fn rest_error_with(status: StatusCode, code: &str, message: &str, fix: Option<hints::Fix>) -> Response {
-    let mut e = json!({ "code": code, "message": message });
+    let mut e = json!({ "code": code, "message": keys::clean(message) });
     if let Some(f) = fix {
         e["hint"] = json!(f.hint);
         if let Some(x) = f.example {
@@ -690,13 +696,13 @@ async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
 pub(crate) fn run_tool<'a>(app: &'a App, name: &'a str, args: &'a Map<String, Value>) -> ToolRun<'a> {
     Box::pin(async move {
         if walletcache::TOOLS.contains(&name) {
-            let r = walletcache::get(app, name, args).await;
+            let r = walletcache::get(app, name, args).await.map_err(|e| tools::ToolError(keys::clean(e.0)));
             if let Ok(v) = &r {
                 rewards::tool_answered(name, args, v);
             }
             return r;
         }
-        run_tool_now(app, name, args).await
+        run_tool_now(app, name, args).await.map_err(|e| tools::ToolError(keys::clean(e.0)))
     })
 }
 
@@ -786,7 +792,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
 
 async fn health(State(app): State<App>) -> Response {
     match snapshot_now(&app).await {
-        Some(s) => json_response(StatusCode::OK, &json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "balances": btbbal::health().await, "inbox": inbox::health().await, "lastRun": lastrun::report() })),
+        Some(s) => cleaned(&json!({ "memory": memory_report(&app, &s).await, "ok": true, "pools": s.pools.len(), "updatedAt": s.updated_at, "database": app.index.db.is_some(), "ipfs": crate::pumpmeta::pinata_auth().is_some(), "keys": { "blockscout": crate::keys::get("BLOCKSCOUT_API_KEY").is_some(), "alchemy": crate::keys::get("ALCHEMY_KEY").is_some(), "solana": crate::keys::get("SOLANA_RPC_URL").is_some(), "cdp": x402::cdp_on(), "rewards": crate::keys::get("REWARDS_PRIVATE_KEY").is_some() }, "rpc": rpcpool::summary(), "oneCall": onecall::status(), "rewards": rewards::health().await, "autoManage": autolp::health().await, "balances": btbbal::health().await, "inbox": inbox::health().await, "lastRun": lastrun::report() })),
         None => json_response(StatusCode::SERVICE_UNAVAILABLE, &json!({ "ok": false, "note": "pool snapshot still loading" })),
     }
 }

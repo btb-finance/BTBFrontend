@@ -56,12 +56,17 @@ pub struct Meta {
 }
 
 /// The coin's picture as bytes: decoded from imageBase64, or downloaded from imageUrl. PNG, JPEG, GIF or WebP.
-pub async fn image_bytes(http: &reqwest::Client, m: &Meta) -> Result<(Vec<u8>, &'static str), String> {
+pub async fn image_bytes(m: &Meta) -> Result<(Vec<u8>, &'static str), String> {
     let bytes = if let Some(b64) = m.image_base64.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         let raw = b64.split_once("base64,").map(|(_, r)| r).unwrap_or(b64);
         base64::Engine::decode(&base64::engine::general_purpose::STANDARD, raw.trim()).map_err(|_| "imageBase64 is not valid base64.".to_string())?
     } else if let Some(url) = m.image_url.as_deref().map(str::trim).filter(|s| s.starts_with("https://")) {
-        let r = http.get(url).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|e| format!("Could not download the image: {e}"))?;
+        if !crate::alerts::public_host(url).await {
+            return Err("Could not download the image: its address is not a public one.".into());
+        }
+        // Without redirects: one could lead to a private address.
+        static PLAIN: std::sync::LazyLock<reqwest::Client> = std::sync::LazyLock::new(|| reqwest::Client::builder().user_agent("btb-api").redirect(reqwest::redirect::Policy::none()).build().unwrap_or_default());
+        let r = PLAIN.get(url).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|e| format!("Could not download the image: {}", e.without_url()))?;
         if !r.status().is_success() {
             return Err(format!("Could not download the image ({}).", r.status()));
         }
@@ -110,17 +115,17 @@ async fn pinata(http: &reqwest::Client, auth: &PinataAuth, m: &Meta) -> Result<(
     let image = if let Some(url) = m.image_url.as_deref().map(str::trim).filter(|u| u.starts_with("ipfs://") && m.image_base64.is_none()) {
         url.to_string()
     } else {
-        let (bytes, ct) = image_bytes(http, m).await?;
+        let (bytes, ct) = image_bytes(m).await?;
         let part = reqwest::multipart::Part::bytes(bytes).file_name(format!("{}.{}", m.symbol, ct.trim_prefix("image/"))).mime_str(ct).map_err(|e| e.to_string())?;
         let form = reqwest::multipart::Form::new().part("file", part).text("pinataMetadata", json!({ "name": format!("{} image", m.symbol) }).to_string());
-        let r = authed(http.post("https://api.pinata.cloud/pinning/pinFileToIPFS"), auth).multipart(form).timeout(std::time::Duration::from_secs(45)).send().await.map_err(|e| format!("Pinata is not reachable: {e}"))?;
+        let r = authed(http.post("https://api.pinata.cloud/pinning/pinFileToIPFS"), auth).multipart(form).timeout(std::time::Duration::from_secs(45)).send().await.map_err(|e| format!("Pinata is not reachable: {}", e.without_url()))?;
         let status = r.status();
         let v: Value = r.json().await.unwrap_or(Value::Null);
         let cid = v["IpfsHash"].as_str().ok_or_else(|| format!("Pinata did not pin the image ({status}): {}", v["error"]))?;
         format!("https://ipfs.io/ipfs/{cid}")
     };
     let body = json!({ "pinataContent": metadata_json(m, &image), "pinataMetadata": { "name": format!("{} metadata", m.symbol) } });
-    let r = authed(http.post("https://api.pinata.cloud/pinning/pinJSONToIPFS"), auth).json(&body).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| format!("Pinata is not reachable: {e}"))?;
+    let r = authed(http.post("https://api.pinata.cloud/pinning/pinJSONToIPFS"), auth).json(&body).timeout(std::time::Duration::from_secs(30)).send().await.map_err(|e| format!("Pinata is not reachable: {}", e.without_url()))?;
     let status = r.status();
     let v: Value = r.json().await.unwrap_or(Value::Null);
     let cid = v["IpfsHash"].as_str().ok_or_else(|| format!("Pinata did not pin the metadata ({status}): {}", v["error"]))?;

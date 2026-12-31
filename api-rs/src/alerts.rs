@@ -843,7 +843,7 @@ fn body(url: &str, al: &Alert, n: &Note, now: i64) -> Value {
 }
 
 /// True when every address of the host is a public one.
-async fn public_host(url: &str) -> bool {
+pub(crate) async fn public_host(url: &str) -> bool {
     if cfg!(debug_assertions) && url.starts_with("http://127.0.0.1") { return true; }
     let Some(host) = reqwest::Url::parse(url).ok().and_then(|u| u.host_str().map(String::from)) else { return false };
     let Ok(l) = tokio::net::lookup_host((host.as_str(), 443)).await else { return false };

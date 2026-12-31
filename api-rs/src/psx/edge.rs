@@ -512,7 +512,7 @@ async fn call_tool(http: &reqwest::Client, name: &str, args: &Value, auth: Optio
         payload.remove("api_key");
         rb = rb.header("content-type", "application/json").body(serde_json::to_vec(&Value::Object(payload)).unwrap_or_default());
     }
-    let r = rb.send().await.map_err(|e| e.to_string())?;
+    let r = rb.send().await.map_err(|e| e.without_url().to_string())?;
     let ok = r.status().is_success();
     Ok((ok, r.text().await.map_err(|e| e.to_string())?))
 }

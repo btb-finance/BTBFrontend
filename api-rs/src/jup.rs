@@ -46,7 +46,7 @@ async fn get(http: &reqwest::Client, url: String) -> Result<Value, String> {
     // The free Jupiter API limits bursts: wait and try again on 429.
     let mut tries = 0;
     let r = loop {
-        let r = http.get(&url).timeout(Duration::from_secs(12)).send().await.map_err(|e| e.to_string())?;
+        let r = http.get(&url).timeout(Duration::from_secs(12)).send().await.map_err(|e| e.without_url().to_string())?;
         if r.status().as_u16() == 429 && tries < 3 {
             tries += 1;
             tokio::time::sleep(Duration::from_millis(700 * tries)).await;

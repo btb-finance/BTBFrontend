@@ -677,7 +677,7 @@ pub async fn send_email(to: &str, subject: &str, text: &str) -> Result<(), Strin
             req = req.bearer_auth(t);
         }
     }
-    let res = req.send().await.map_err(|e| format!("email relay unreachable: {e}"))?;
+    let res = req.send().await.map_err(|e| format!("email relay unreachable: {}", e.without_url()))?;
     if res.status().is_success() { Ok(()) } else { Err(format!("email relay answered {}", res.status())) }
 }
 

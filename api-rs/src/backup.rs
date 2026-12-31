@@ -168,7 +168,7 @@ pub async fn send(http: &reqwest::Client, db: &Option<sqlx::PgPool>) -> Result<u
     }
     let sealed = seal(data.to_string().as_bytes()).ok_or("BACKUP_KEY is not set (16 characters or more)")?;
     let name = format!("accounts-{}.bin", chrono::Utc::now().format("%Y%m%dT%H%M%S"));
-    let r = http.put(format!("{url}/backup/{name}")).bearer_auth(&token).body(sealed.clone()).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?;
+    let r = http.put(format!("{url}/backup/{name}")).bearer_auth(&token).body(sealed.clone()).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.without_url().to_string())?;
     if !r.status().is_success() {
         return Err(format!("backup server answered {}", r.status()));
     }
@@ -178,7 +178,7 @@ pub async fn send(http: &reqwest::Client, db: &Option<sqlx::PgPool>) -> Result<u
 /// The newest backup, decrypted; None when the backup server has none.
 async fn fetch_latest(http: &reqwest::Client) -> Result<Option<Value>, String> {
     let (url, token) = target().ok_or("BACKUP_URL and BACKUP_TOKEN are not set")?;
-    let r = http.get(format!("{url}/backup/latest")).bearer_auth(&token).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.to_string())?;
+    let r = http.get(format!("{url}/backup/latest")).bearer_auth(&token).timeout(Duration::from_secs(60)).send().await.map_err(|e| e.without_url().to_string())?;
     if r.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }

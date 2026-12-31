@@ -184,7 +184,7 @@ pub fn messages_link(chain: i64, safe: &str) -> Option<String> {
 pub async fn send_message(http: &reqwest::Client, chain: i64, safe: &str, hash: &str, text: &str, signature: &str) -> Result<(), String> {
     let base = service(chain).ok_or("the Safe service does not cover this chain")?;
     let post = async |url: String, body: Value| {
-        let r = req(http, http.post(url)).json(&body).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.to_string())?;
+        let r = req(http, http.post(url)).json(&body).timeout(Duration::from_secs(15)).send().await.map_err(|e| e.without_url().to_string())?;
         if r.status().is_success() { return Ok(()); }
         Err(format!("{}: {}", r.status(), r.text().await.unwrap_or_default().chars().take(300).collect::<String>()))
     };
@@ -282,7 +282,7 @@ pub async fn propose(http: &reqwest::Client, chain: i64, safe: &str, to: &str, v
         "refundReceiver": "0x0000000000000000000000000000000000000000", "nonce": nonce, "contractTransactionHash": hash.to_string(),
         "sender": checksum(sender), "signature": signature.trim(), "origin": "BTB Finance",
     });
-    let r = req(http, http.post(format!("{base}/safes/{}/multisig-transactions/", checksum(safe)))).json(&body).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.to_string())?;
+    let r = req(http, http.post(format!("{base}/safes/{}/multisig-transactions/", checksum(safe)))).json(&body).timeout(Duration::from_secs(20)).send().await.map_err(|e| e.without_url().to_string())?;
     let code = r.status();
     if !code.is_success() {
         let text = r.text().await.unwrap_or_default();

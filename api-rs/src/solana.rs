@@ -160,13 +160,13 @@ async fn rpc_on(http: &reqwest::Client, method: &str, params: Value, tries: usiz
             Ok(r) => match r.json().await {
                 Ok(v) => v,
                 Err(e) => {
-                    last = e.to_string();
+                    last = e.without_url().to_string();
                     sol_rest(&url);
                     continue;
                 }
             },
             Err(e) => {
-                last = e.to_string();
+                last = e.without_url().to_string();
                 sol_rest(&url);
                 continue;
             }
@@ -188,11 +188,11 @@ async fn rpc_on(http: &reqwest::Client, method: &str, params: Value, tries: usiz
     Err(last)
 }
 async fn get_json(http: &reqwest::Client, url: String) -> Result<Value, String> {
-    let r = http.get(&url).header("user-agent", "btb-api").timeout(Duration::from_secs(12)).send().await.map_err(|e| e.to_string())?;
+    let r = http.get(&url).header("user-agent", "btb-api").timeout(Duration::from_secs(12)).send().await.map_err(|e| e.without_url().to_string())?;
     if !r.status().is_success() {
         return Err(format!("HTTP {}", r.status().as_u16()));
     }
-    r.json().await.map_err(|e| e.to_string())
+    r.json().await.map_err(|e| e.without_url().to_string())
 }
 
 /// Jupiter prices (USD) for mints, 50 per request.
