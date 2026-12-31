@@ -359,6 +359,13 @@ pub(crate) fn number(b: &[u8]) -> f64 {
 struct Pair { lp: String, t0: String, t1: String, r0: f64, r1: f64, share: f64, dex: (&'static str, &'static str) }
 struct Vault { share: String, name: String, symbol: String, asset: String, assets_raw: f64 }
 
+/// What the shares of an unlisted vault are worth, never more than the vault says it holds. Anyone can deploy a "wUSDC"
+/// that calls each share one USDC with nothing inside: a wallet holding 95 million of those was shown as 95 million dollars.
+fn backed(shares_worth: f64, vault_holds: Option<f64>) -> Option<f64> {
+    let worth = vault_holds.map_or(shares_worth, |h| shares_worth.min(h));
+    (worth > 0.0).then_some(worth)
+}
+
 /// Which unlisted tokens are V2 pairs or ERC-4626 vaults, read on chain.
 async fn classify(http: &reqwest::Client, chain: i64, tokens: &[(String, f64, u32)]) -> (Vec<Pair>, Vec<Vault>) {
     // One question to every token first: spam wallets hold thousands, and a pair or vault may be anywhere in the list.
@@ -387,12 +394,13 @@ async fn classify(http: &reqwest::Client, chain: i64, tokens: &[(String, f64, u3
     }
     let mut vaults = Vec::new();
     if !vault_probe.is_empty() {
-        let calls: Vec<(String, Vec<u8>)> = vault_probe.iter().flat_map(|(a, raw, _, _)| [call(a, "convertToAssets(uint256)", &[u_arg(*raw as u128)]), call(a, "name()", &[]), call(a, "symbol()", &[])]).collect();
+        let calls: Vec<(String, Vec<u8>)> = vault_probe.iter().flat_map(|(a, raw, _, _)| [call(a, "convertToAssets(uint256)", &[u_arg(*raw as u128)]), call(a, "name()", &[]), call(a, "symbol()", &[]), call(a, "totalAssets()", &[])]).collect();
         let res = crate::positions::mc(http, chain, &calls).await;
         for (i, (a, _, _, asset)) in vault_probe.into_iter().enumerate() {
-            let Some(assets_raw) = res.get(i * 3).cloned().flatten().and_then(|b| word(&b, 0)) else { continue };
-            let name = res.get(i * 3 + 1).cloned().flatten().and_then(|b| text(&b)).unwrap_or_default();
-            let symbol = res.get(i * 3 + 2).cloned().flatten().and_then(|b| text(&b)).unwrap_or_default();
+            let Some(assets_raw) = res.get(i * 4).cloned().flatten().and_then(|b| word(&b, 0)) else { continue };
+            let Some(assets_raw) = backed(assets_raw, res.get(i * 4 + 3).cloned().flatten().and_then(|b| word(&b, 0))) else { continue };
+            let name = res.get(i * 4 + 1).cloned().flatten().and_then(|b| text(&b)).unwrap_or_default();
+            let symbol = res.get(i * 4 + 2).cloned().flatten().and_then(|b| text(&b)).unwrap_or_default();
             vaults.push(Vault { share: a, name, symbol, asset, assets_raw });
         }
     }
@@ -560,6 +568,15 @@ pub async fn read(http: &reqwest::Client, wallet: &str, chains: &[i64], known: &
 #[cfg(test)]
 mod token_list_tests {
     use super::*;
+
+    #[test]
+    fn an_empty_vault_is_worth_nothing() {
+        assert_eq!(backed(95_144_743.0, Some(0.0)), None);
+        assert_eq!(backed(100.0, Some(5_000.0)), Some(100.0));
+        assert_eq!(backed(100.0, Some(40.0)), Some(40.0));
+        // A vault that does not answer is left as it was.
+        assert_eq!(backed(100.0, None), Some(100.0));
+    }
 
     #[test]
     fn staked_aero_brings_its_votes_and_every_coin_to_claim() {
