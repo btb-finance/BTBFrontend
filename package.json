@@ -1,14 +1,11 @@
 {
-  "name": "frontend",
+  "name": "btb-convex",
   "version": "0.1.0",
   "packageManager": "yarn@1.22.22",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "oxlint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p convex",
+    "registry": "node scripts/registry.mjs check"
   },
   "dependencies": {
     "@coinbase/wallet-sdk": "^4.4.0",

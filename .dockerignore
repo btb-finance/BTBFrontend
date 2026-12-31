@@ -1,6 +1,0 @@
-node_modules
-.next
-.git
-.netlify
-**/*.tsbuildinfo
-mcp-server/dist

@@ -4,7 +4,7 @@
 
 The web app for [BTB Finance](https://btb.finance): one place for the whole liquidity provider loop. Find a pool, simulate a range, add the position, claim, stake, rebalance and remove it, and get paid every Friday for using the app.
 
-Built with Next.js 16, React 19, TypeScript, wagmi and viem, with Convex as the backend.
+The site, the public API and the MCP server are one Rust program in `api-rs/`, with Postgres for stored data.
 
 ## What the app does
 
@@ -37,56 +37,29 @@ The LP tools are free. BTB takes a 1% fee on swaps routed through the app and sh
 ## Running locally
 
 ```bash
-yarn install
-yarn dev
+cd api-rs
+PORT=8080 cargo run
 ```
 
-Open http://localhost:3000. The repo uses yarn; `yarn.lock` is the only lockfile and it is what Netlify installs from.
-
-Other useful commands:
+Open http://localhost:8080. It starts without any secrets; see [api-rs/README.md](./api-rs/README.md) for the settings.
 
 ```bash
-yarn build             # production build
-yarn typecheck         # typecheck the app
-yarn lint              # oxlint
-npx convex dev --once  # push Convex functions to the live backend (grateful-oyster-780)
+cargo test                          # from api-rs
+node scripts/registry.mjs check     # check the protocol registry
 ```
-
-## Environment
-
-Copy `.env.example` to `.env.local`. The app runs with an empty file; each variable unlocks one thing.
-
-| Variable | Purpose |
-|---|---|
-| `NEXT_PUBLIC_CONVEX_URL` | The Convex deployment the app talks to (Discover snapshot, rewards, profiles). |
-| `NEXT_PUBLIC_WC_PROJECT_ID` | WalletConnect project id. A shared default is built in. |
-| `NEXT_PUBLIC_GRAPH_KEY` | Graph API key for Uniswap subgraph history in the simulator. Without it the app uses keyless sources. |
-| `NEXT_PUBLIC_BTB_SWAP_FEE_RECEIVER` | Address that receives the swap fee. |
-| `NEXT_PUBLIC_ROBINHOOD_RPC_URL` | Extra Robinhood Chain RPC added to the failover pool. |
-| `NEXT_PUBLIC_CONVEX_SITE_URL` | Convex HTTP actions URL (daily check-in). Defaults to the live deployment. |
-| `NEXT_PUBLIC_ALCHEMY_KEY` | Alchemy key for balances on other chains. Without it that fallback is skipped. |
-| `NEXT_PUBLIC_VAPID_PUBLIC_KEY` | Web Push public key for LP range alerts. |
-| `LIFI_INTEGRATOR`, `LIFI_FEE` | LI.FI integrator id and optional bridge fee. |
-| `KYBER_PROXY_SECRET` | Key for `/api/kyber`, the KyberSwap relay used by the MCP server on hosts KyberSwap refuses. Unset = relay off. |
-| `BTB_MCP_SWAP_FEE_BPS` | Swap fee on swaps the MCP connector builds for agents, in bps (0–1000). Defaults to the app's fee. |
-
-Convex-side secrets (rewards payout key, agent key, cron switches) are set on the Convex dashboard, not in `.env.local`.
 
 ## Project layout
 
 ```
-src/app/            Next.js routes: the app shell per tab, /discover/[chain], /vs comparison pages, SEO files
-src/components/     Screens and shared UI (Glass, Button, TopNav, CreatePosition, LpPositions, RebalanceFlow)
-src/lib/            Data: pools and Discover pipeline, market data clients, RPC failover, token store, profile
-src/protocols/      On-chain adapters: Uniswap V3 and V4, PancakeSwap, SushiSwap, Aerodrome, Robinhood forks, staking
-convex/             Backend: Discover refresh and DEX coverage crons, rewards epochs, users and XP, profiles
+api-rs/      The site, the API and the MCP server (Rust)
+registry/    One file per protocol: contracts, chains and links. Built into api-rs/data/registry.json
+plugins/     The BTB plugin for Claude Code
+convex/      The earlier backend, being retired, with the files it still uses in src/
 ```
-
-Shared components are the rule: one button, one glass card, one table. See [CONTRIBUTING.md](./CONTRIBUTING.md) before adding UI.
 
 ## Contributing
 
-Developers, designers and testers are welcome. Contributors earn BTB rewards and weekly recognition based on the impact of their work. [CONTRIBUTING.md](./CONTRIBUTING.md) covers setup, the project structure and the shared-component rules.
+Developers, designers and testers are welcome. Contributors earn BTB rewards and weekly recognition based on the impact of their work. [CONTRIBUTING.md](./CONTRIBUTING.md) covers setup and the project structure.
 
 ## Links
 
@@ -97,5 +70,5 @@ Developers, designers and testers are welcome. Contributors earn BTB rewards and
 
 ## BTB for Claude
 
-- **Connector** (claude.ai, Claude Code, any MCP client): `https://btb.finance/api/mcp`. Read-only: pools, risk grades, LP plans, earnings estimates, every LP position a wallet holds, auto-management status, and links the user signs on btb.finance. Code: `src/app/api/mcp`, `src/lib/mcp`.
+- **Connector** (claude.ai, Claude Code, any MCP client): `https://btb.finance/api/mcp`. Read-only: pools, risk grades, LP plans, earnings estimates, every LP position a wallet holds, auto-management status, and links the user signs on btb.finance. Code: `api-rs/src`.
 - **Claude Code plugin** (connector, skills and the `lp-manager` agent): `/plugin install btb-finance --marketplace btb-finance/BTBFrontend`. Code: `plugins/btb-finance`.
