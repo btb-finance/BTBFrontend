@@ -67,7 +67,8 @@ const MANUAL: &[Section] = &[
 <p><a href="/allocate">Aero votes</a> ranks Aero gauges for an amount of sAERO, or for the sAERO in your wallet, and shows the best split with the APR and dollars per day for each. You can change your votes there and claim what they earned.</p>"## },
     Section { group: "BTB", id: "mine", title: "Weekly rewards", body: r##"
 <p>BTB shares the revenue from its fees with the people who use the app. XP earned during a week sets your share, paid in BTB every Friday. See yours in <a href="/mine">Rewards</a>.</p>
-<p>You earn XP with a daily check in (with $1 or more in a pool), and 100 XP for each swap, bridge or other transaction, up to 20 a day. You also get 10% of the XP of friends you invite.</p>
+<p>You earn XP with a daily check in (with $1 or more in a pool), 1 XP a day for every 100 BTB in your wallet on Ethereum (from your second check in day in a row, at most 10,000 XP a day), and 100 XP for each swap, bridge or other transaction, up to 20 a day. You also get 10% of the XP of friends you invite.</p>
+<p>From January 1, 2027, a wallet also gets 10 XP a day when its portfolio is looked up, here, in the API or in an AI app. BTB is sent once your balance reaches 1,000 BTB; smaller amounts are kept and grow week by week. If a whole week passes without a check in or any XP of your own, the balance that is still waiting goes back to everyone.</p>
 <p>Mining BTB is not open yet.</p>"## },
     Section { group: "BTB", id: "ask", title: "Ask BTB", body: r##"
 <p><a href="/ask">Ask BTB</a> answers any question in plain words. For pools, tokens, prices, positions and swaps it uses the same tools as the API, so the numbers are real, and it says which model is answering if you ask.</p>

@@ -192,13 +192,20 @@ fn render(r: &Value, has_wallet: bool) -> String {
     };
     h.push_str(&format!(r#"<section class="ld"><div><div class="k">{title}</div><div class="n">{}</div><p>{under}</p></div>{}</section>"#, amount.strip_suffix(" BTB").map_or(amount.clone(), |n| format!("{n}<small>BTB</small>")), if action.is_empty() { String::new() } else { format!(r#"<div class="do">{action}</div>"#) }));
 
+    let hold = row("Hold BTB", "On Ethereum, from your second day in a row", "1 XP per 100 BTB", "each day you check in");
     h.push_str(r#"<div class="ql">"#);
     if let Some(w) = w {
         h.push_str(&row("Your XP this week", "100 for each swap or bridge", &big(num(&w["xpThisWeek"])), &format!("{}% of all XP", plain_pct(num(&w["sharePct"])))));
+        if let Some(b) = w["balance"]["btb"].as_f64() {
+            let keep = if b <= 0.0 { "Small shares add up here" } else if w["balance"]["activeThisWeek"] == true { "Kept, you were active this week" } else { "Check in this week to keep it" };
+            h.push_str(&row("Your balance", keep, &format!("{} BTB", big(b.floor())), &format!("sent at {}", big(num(&w["balance"]["sentAtBtb"])))));
+        }
         h.push_str(&row("Shared this Friday", "", &known(&r["potBtb"]), &dollars(&r["potUsd"])));
+        h.push_str(&hold);
     } else {
         h.push_str(&row("Swap or bridge", "Up to 20 a day", "100 XP", ""));
         h.push_str(&row("Check in daily", "With $1 in a pool. More each day", "Up to 50 XP", ""));
+        h.push_str(&hold);
     }
     h.push_str(r#"</div><div class="ql"><a href="/nft" id="rwbears"><b class="cub" style="--n:1;--w:40px" aria-hidden="true"></b><span><b>Bears</b><small>Mint one, stake it, earn BTB</small></span><span class="r"></span></a>"#);
     if let Some(link) = w.and_then(|w| w["inviteLink"].as_str()) {
@@ -292,7 +299,7 @@ mod tests {
         assert!(without.contains("Connect wallet") && !without.contains("Your XP"));
         // Nothing read is said, not shown as zero.
         let dark = render(&json!({ "potBtb": "0", "wallet": null }), true);
-        assert!(dark.contains("Not known now") && dark.contains("Could not read your XP") && !dark.contains("0 BTB"), "{dark}");
+        assert!(dark.contains("Not known now") && dark.contains("Could not read your XP") && !dark.contains(">0 BTB") && !dark.contains(">0<small>"), "{dark}");
         if let Ok(to) = std::env::var("BTB_PREVIEW") {
             day["wallet"]["checkedInToday"] = json!(false);
             day["wallet"]["inviteLink"] = json!("https://btb.finance/mine?ref=ab12cd34");

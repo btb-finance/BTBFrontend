@@ -367,6 +367,7 @@ pub async fn wallet_page(State(app): State<App>, h: HeaderMap, Path(wallet): Pat
     pg.tools.push("wallet_approvals");
     pg.tools.push("gas_prices");
     let look = if wallet == "all" { connected(&h).swap_remove(0).1 } else { wallet.clone() };
+    crate::rewards::looked_up(&look);
     crate::walletcache::look_first(&app, &look).await;
     let (state, inner) = if wallet == "all" { combined_view(&app, &h) } else { current_view(&app, &wallet) };
     let js = r#"(function(){

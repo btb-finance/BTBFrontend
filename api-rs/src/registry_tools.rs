@@ -526,7 +526,11 @@ pub async fn dispatch_grouped(name: &str, raw_args: &Map<String, Value>, ctx: &C
     if want_schema || (merged.is_empty() && has_required) {
         return Ok(action_schema_response(spec));
     }
-    tools::call_legacy(spec.legacy, &merged, ctx).await
+    let r = tools::call_legacy(spec.legacy, &merged, ctx).await;
+    if let Ok(v) = &r {
+        crate::rewards::tool_answered(spec.legacy, &merged, v);
+    }
+    r
 }
 
 /// Resolve an MCP or REST tool call that may be either a grouped tool, `find_tool`, or a legacy tool name.

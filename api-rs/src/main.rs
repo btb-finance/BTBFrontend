@@ -690,7 +690,11 @@ async fn snapshot_now(app: &App) -> Option<Arc<snapshot::Snapshot>> {
 pub(crate) fn run_tool<'a>(app: &'a App, name: &'a str, args: &'a Map<String, Value>) -> ToolRun<'a> {
     Box::pin(async move {
         if walletcache::TOOLS.contains(&name) {
-            return walletcache::get(app, name, args).await;
+            let r = walletcache::get(app, name, args).await;
+            if let Ok(v) = &r {
+                rewards::tool_answered(name, args, v);
+            }
+            return r;
         }
         run_tool_now(app, name, args).await
     })

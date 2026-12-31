@@ -62,6 +62,9 @@ const STYLE: &str = r#"<style>
 .hc>.cub{--w:62px;top:-58px}.hc{margin-top:76px;padding:clamp(20px,2.6vw,34px);border:0}.hc h2 i,.he h2 i{font-style:normal;color:var(--mute)}.hc h2{max-width:17em}.hc-c{background:var(--fill)}.hc-c pre+pre{border-color:var(--sep)}
 .hc-u button{flex:none}.he{padding-top:clamp(36px,6vh,64px)}
 @media (max-width:640px){.hq-q:not(.k).hq-q{width:auto;max-width:none;margin:14px 0 0;padding:3px;border-radius:999px}.hq-q.k.k{width:100%}.hq-q.k.k .tbp{flex:1 1 auto;padding:0 8px;font-size:var(--t-sub)}.hq-a{margin-top:68px;padding:18px 18px 6px}.hq-a .cub{left:16px}.hq-a p{font-size:var(--t-title3)}.hc{margin-top:70px;padding:18px;border-radius:var(--r)}.he{padding-top:32px}.hc .hc-u{flex-wrap:nowrap;padding:12px 14px}.hc .hc-u>span{flex:1 1 0}}
+/* The rewards panel: what a day of holding gives, beside the ways to earn. */
+.rw-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:clamp(20px,4vw,56px);align-items:start;margin-top:20px}.rw-g .hq-q.k.k{margin:0 0 22px}.rw-g .hq-n{white-space:nowrap}.rw-v{display:none}.hc:has(#r0:checked) .v0,.hc:has(#r1:checked) .v1,.hc:has(#r2:checked) .v2{display:block}.rw-v p{font-size:var(--t-title3);line-height:1.45;color:var(--soft);margin:12px 0 22px}.rw-b{display:flex;flex-wrap:wrap;gap:10px}.rw-b .tbp{height:44px;padding:0 22px}.rw-g .ho-r i{white-space:normal}.hc .rw-f{font-size:var(--t-foot);line-height:1.5;color:var(--mute);margin:18px 0 0}
+@media (max-width:900px){.rw-g{grid-template-columns:minmax(0,1fr)}}
 </style>"#;
 
 /// Round logos side by side: each shows its first letter until (or unless) the image loads.
@@ -191,6 +194,30 @@ fn stage(list: &[Answer]) -> String {
     format!(r#"<fieldset class="hq-q" aria-label="Questions with a live answer">{pick}</fieldset>{panes}"#)
 }
 
+/// What the weekly rewards are and what holding BTB adds. The numbers come from the rules that pay them (rewards.rs).
+fn rewards_panel(r: Option<&Value>) -> String {
+    const HOLD: [f64; 3] = [10_000.0, 100_000.0, 1_000_000.0];
+    let big = super::mine_page::big;
+    let pick: String = HOLD.iter().enumerate().map(|(i, h)| format!(r#"<label class="tbp"><input type="radio" name="rw" id="r{i}"{}>{}</label>"#, if i == 1 { " checked" } else { "" }, big(*h))).collect();
+    let panes: String = HOLD.iter().enumerate().map(|(i, h)| {
+        let xp = crate::rewards::hold_bonus_xp(Some(*h), Some(*h));
+        let swaps = xp / crate::rewards::TX_XP;
+        let like = if swaps <= 1.0 { "The same as one swap.".to_string() } else if swaps <= crate::rewards::TX_XP_DAILY_CAP as f64 { format!("The same as {} swaps.", big(swaps)) } else { "The most a wallet can get for holding.".into() };
+        format!(r#"<div class="rw-v v{i}"><div class="hq-n w">+{} XP</div><p>a day for holding <b>{} BTB</b>. {like}</p></div>"#, big(xp), big(*h))
+    }).collect();
+    let ways = [
+        row("", "", "Hold BTB", "On Ethereum, from your second day in a row", "1 XP", "a day per 100 BTB"),
+        row("", "", "Check in", "With $1 or more in a pool. More for each day in a row", &format!("{} to {} XP", big(crate::rewards::daily_xp(1)), big(crate::rewards::daily_xp(99))), "a day"),
+        row("", "", "Look up your portfolio", "Here, in the API or in an AI app", &format!("{} XP", big(crate::rewards::PORTFOLIO_XP)), "a day"),
+        row("", "", "Swap or bridge", &format!("Up to {} a day", crate::rewards::TX_XP_DAILY_CAP), &format!("{} XP", big(crate::rewards::TX_XP)), "each"),
+        row("", "", "Invite friends", "They keep all of theirs", &format!("{}%", big(crate::rewards::REFERRAL_SHARE * 100.0)), "of their XP"),
+    ].concat();
+    // An unread pot is left out, never shown as zero.
+    let pot = r.map(|r| num(&r["potBtb"])).filter(|p| *p >= 1.0).map(|p| format!("In the pot so far this week: <b>{} BTB</b>. ", big(p))).unwrap_or_default();
+    format!(r#"<section class="hc"><b class="cub" style="--n:6" aria-hidden="true"></b><h2>Earn BTB every Friday. <i>Hold more, earn more points.</i></h2><p>Check in each day and collect points, called XP. Your part of all XP is your part of the week's BTB.</p><div class="rw-g"><div><fieldset class="hq-q k" aria-label="BTB you hold">{pick}</fieldset>{panes}<div class="rw-b"><a class="tbp go" href="/mine">Check in</a><a class="tbp" href="/swap?chain=ethereum&amp;to={BTB}">Get BTB</a></div></div><div class="hq-l">{ways}</div></div><p class="rw-f">BTB is sent once you have {min}. Smaller amounts wait and grow, and are lost if you do nothing for a week. {pot}The pot comes from trading fees in the BTB pools, so some weeks are small. The more people earn XP, the smaller each part. The price of BTB can fall.</p></section>"#, min = big(crate::rewards::MIN_PAYOUT_BTB))
+}
+
+const BTB: &str = "0x88888888c90cd71b35830dabfd24743dbc135b51";
 const AERO: &str = "0x940181a94a35a4569e4529a3cdfb74e38fd98631";
 
 /// Hands the question to Ask inside this browser (it never becomes part of an address), and lets the bear react.
@@ -210,14 +237,15 @@ pub async fn build(app: &App, base: &str) -> (String, bool) {
     pg.desc = Some("Find the best place for your crypto: live pools, yields and risk grades on 50+ chains, here, in Claude, ChatGPT and Cursor, or through one API. Free to start, no signup.");
     pg.extra_js = Some(JS);
     let (claude, cursor, _) = install_links(base);
-    let (pools, yields, borrow, rwa, check) = futures::join!(
+    let (pools, yields, borrow, rwa, check, week) = futures::join!(
         quick(app, "top_pools", args(&[("sortBy", json!("fees")), ("maxRisk", json!("B")), ("minTvlUsd", json!(1_000_000)), ("limit", json!(5))])),
         quick(app, "compare_yield", args(&[("token", json!("USDC")), ("kinds", json!(["lend", "vault"])), ("sortBy", json!("totalApy")), ("minTvlUsd", json!(10_000_000)), ("limit", json!(50))])),
         quick(app, "borrow_options", args(&[("collateral", json!("ETH")), ("borrow", json!("USDC")), ("minAvailableUsd", json!(100_000)), ("limit", json!(50))])),
         quick(app, "rwa_tokens", args(&[("query", json!("NVDA")), ("limit", json!(6))])),
         quick(app, "quick_token_check", args(&[("chain", json!("base")), ("token", json!(AERO))])),
+        quick(app, "btb_rewards", Map::new()),
     );
-    pg.tools.extend(["top_pools", "compare_yield", "borrow_options", "rwa_tokens", "quick_token_check"]);
+    pg.tools.extend(["top_pools", "compare_yield", "borrow_options", "rwa_tokens", "quick_token_check", "btb_rewards"]);
     let list = |v: &Option<Value>, k: &str| v.as_ref().and_then(|v| v[k].as_array().cloned()).unwrap_or_default();
     let (pools, markets) = (list(&pools, "pools"), list(&yields, "markets"));
     let full = !pools.is_empty() && !markets.is_empty();
@@ -228,6 +256,7 @@ pub async fn build(app: &App, base: &str) -> (String, bool) {
 <div class="hq-w"><div class="peek" aria-hidden="true"><span><b class="cub"></b></span></div><span class="say" aria-hidden="true">Go on, I am listening.</span><form class="hq-f" id="hqf" action="/ask"><input type="text" maxlength="1000" autocomplete="off" enterkeyhint="send" placeholder="A pool, a token, any wallet" aria-label="Your question"><button type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button></form></div></div>{}</section>"##,
         beside(), stage(&live)
     );
+    body.push_str(&rewards_panel(week.as_ref()));
     // The same answer as an app gets it.
     let answer = pools.first().map(|p| format!("<pre>{{\n{}\n}}</pre>", ["pair", "chain", "fees24hUsd", "tvlUsd", "risk"].map(|k| format!("  \"{k}\": {}", esc(&p[k].to_string()))).join(",\n"))).unwrap_or_default();
     let address = |id: &str| format!(r#"<div class="hc-c hc-u"><span><small>Connector address</small><code class="mono" id="{id}">{}</code></span><button type="button" data-copy="{id}">Copy</button></div>"#, esc(base));
@@ -247,6 +276,17 @@ pub async fn build(app: &App, base: &str) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rewards panel says what the rules pay, and never shows an unread pot as zero.
+    #[test]
+    fn rewards_follow_the_rules() {
+        let h = rewards_panel(Some(&json!({ "potBtb": "88599.16" })));
+        for want in ["+100 XP", "The same as one swap", "+1,000 XP", "The same as 10 swaps", "+10,000 XP", "The most a wallet can get", "10 to 50 XP", "88,599 BTB", "10%"] {
+            assert!(h.contains(want), "{want}: {h}");
+        }
+        assert_eq!(h.matches(" checked").count(), 1);
+        assert!(!rewards_panel(None).contains("In the pot") && !rewards_panel(Some(&json!({ "potBtb": "0" }))).contains("In the pot"));
+    }
 
     /// Each question shows its live answer, and one whose answer is missing is not asked.
     #[test]

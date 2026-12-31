@@ -338,8 +338,8 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
         "potBtb": units(pot_raw, 18), "potUsd": price.map(|p| crate::pools::num((pot * p * 100.0).round() / 100.0)),
         "paysAt": chrono::DateTime::from_timestamp_millis(ends).map(|d| d.to_rfc3339()), "hoursLeft": crate::pools::num((hours * 10.0).round() / 10.0),
         "how": "Every trade in the BTB pools pays a 1% fee in the pool token to the BTB treasury. Each Friday 00:00 UTC the week's fees are turned into BTB and shared pro rata to the XP (points) each wallet earned that week. No new BTB is minted; the pot is whatever the fees were.",
-        "earnXp": "Earn XP: check in daily on btb.finance/mine (needs an LP position worth $1; streaks pay more, holding BTB pays a bonus), and 100 XP for each swap, bridge or other transaction BTB builds, from the site, the API or MCP alike (up to 20 a day). Inviting a friend pays 10% of the XP they earn.",
-        "payout": "Sent automatically to every wallet each week, many wallets per transaction when Ethereum gas is low. Nothing to claim.",
+        "earnXp": "Earn XP: check in daily on btb.finance/mine (needs an LP position worth $1; streaks pay more, holding BTB pays a bonus), and 100 XP for each swap, bridge or other transaction BTB builds, from the site, the API or MCP alike (up to 20 a day). From 2027-01-01, a wallet whose portfolio is looked up (site, API or MCP) also gets 10 XP, once a day. Inviting a friend pays 10% of the XP they earn.",
+        "payout": "Sent automatically, many wallets per transaction when Ethereum gas is low. Nothing to claim. From the week that starts 2027-01-01, a wallet is paid once its balance reaches 1,000 BTB; smaller shares are kept and added up week by week. A wallet that does nothing for a whole week (no check-in and no XP of its own) loses the balance that waits, and it goes back into the pot.",
         "pastWeeks": epochs.iter().map(|e| json!({
             "weekEnded": e["endsAt"].as_f64().and_then(|t| chrono::DateTime::from_timestamp_millis(t as i64)).map(|d| d.format("%Y-%m-%d").to_string()),
             "potBtb": e["btbPotRaw"].as_str().map(|r| units(r.parse().unwrap_or(0), 18)),
@@ -359,7 +359,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
             "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
             "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share.",
         });
-        for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts"] {
+        for k in ["checkedInToday", "streak", "longestStreak", "checkIns", "lifetimeXp", "referralXp", "inviteCode", "nextCheckInXp", "recentXp", "payouts", "balance"] {
             out["wallet"][k] = s[k].clone();
         }
         out["wallet"]["inviteLink"] = json!(s["inviteCode"].as_str().map(|c| format!("https://btb.finance/mine?ref={c}")));

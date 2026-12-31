@@ -8,6 +8,9 @@
 //!   to that target, with that calldata. So a swap through the API earns the same as one on the site.
 //! - Friday 00:00 UTC: the week's pool-token tax is burned into BTB, and the treasury's whole BTB balance is split by the
 //!   week's XP after the one-person-one-share rule (`counted_points`).
+//! - From the week that starts 2027-01-01 (`GROW_FROM`): a share under `MIN_PAYOUT_RAW` (1,000 BTB) waits in the wallet's
+//!   balance here and is sent once the balance reaches that. A wallet that does nothing for a whole week loses what waits;
+//!   it goes back into that week's pot. A wallet whose portfolio is looked up earns `PORTFOLIO_XP` once a day.
 //! - Payout: Disperse `disperseTokenSimple`, up to `BATCH` wallets a transaction, max fee `REWARDS_MAX_GWEI` (default
 //!   0.05). A transaction that waits is sent again with the same nonce, never a second time with a new one; one that
 //!   waits three days shows on /health. A transaction and what it pays are stored together before it is sent. When only
@@ -34,6 +37,10 @@ const MINT_RATIO: u128 = 1_000_000;
 const MIN_OPOS_BURN: u128 = 1_000_000_000_000_000_000_000_000;
 /// Smallest share sent (1 BTB); a smaller one stays in the treasury and joins next week's pot.
 const MIN_SEND_RAW: u128 = 1_000_000_000_000_000_000;
+/// A wallet's balance is sent once it reaches this (1,000 BTB); until then it waits and grows.
+const MIN_PAYOUT_RAW: u128 = 1_000 * MIN_SEND_RAW;
+/// The first week with a growing balance, and with XP for portfolio lookups: Friday 2027-01-01 00:00 UTC.
+const GROW_FROM: i64 = 2_974;
 /// Wallets per Disperse transaction.
 const BATCH: usize = 400;
 const HISTORY_CHAINS: [i64; 5] = [1, 8453, 4663, 42161, 10];
@@ -141,10 +148,17 @@ pub fn hold_bonus_xp(before: Option<f64>, now: Option<f64>) -> f64 {
         _ => 0.0,
     }
 }
-const REFERRAL_SHARE: f64 = 0.1;
-const TX_XP: f64 = 100.0;
-const TX_XP_DAILY_CAP: i64 = 20;
+pub const REFERRAL_SHARE: f64 = 0.1;
+pub const TX_XP: f64 = 100.0;
+pub const TX_XP_DAILY_CAP: i64 = 20;
 const LP_MIN_USD: f64 = 1.0;
+/// For a wallet whose portfolio is looked up, on the site, in the API or by an AI app: once a day.
+pub const PORTFOLIO_XP: f64 = 10.0;
+/// Wallets one internet connection can earn that for in a day, so a list of wallets fed to the API earns little.
+const LOOKUPS_PER_CALLER: usize = 20;
+const REFERRAL_REASON: &str = "A friend you invited earned XP";
+/// The balance a payout needs, in BTB.
+pub const MIN_PAYOUT_BTB: f64 = (MIN_PAYOUT_RAW / MIN_SEND_RAW) as f64;
 
 // ── Awarding XP ─────────────────────────────────────────────────────────────
 
@@ -185,7 +199,7 @@ fn award_on<'a>(c: &'a mut sqlx::PgConnection, wallet: &'a str, xp: f64, reason:
         if !from_referral {
             let inviter: Option<String> = sqlx::query_scalar("SELECT referred_by FROM rw_users WHERE wallet = $1").bind(wallet).fetch_optional(&mut *c).await.map_err(e)?.flatten();
             if let Some(inv) = inviter.filter(|i| i != wallet) {
-                award_on(c, &inv, xp * REFERRAL_SHARE, "A friend you invited earned XP", None, true).await?;
+                award_on(c, &inv, xp * REFERRAL_SHARE, REFERRAL_REASON, None, true).await?;
             }
         }
         Ok(())
@@ -548,12 +562,71 @@ pub async fn simulate_xp(app: &crate::App, wallet: &str, chain_id: i64) -> Resul
     Ok(json!({ "awarded": awarded }))
 }
 
+// ── XP for a portfolio lookup ───────────────────────────────────────────────
+
+/// The day, and the wallets each caller looked up in it.
+type Lookups = (i64, std::collections::HashMap<String, std::collections::HashSet<String>>);
+
+/// Whether this caller can still earn for this wallet today.
+fn may_earn(seen: &mut Lookups, day: i64, caller: &str, wallet: &str) -> bool {
+    if seen.0 != day {
+        *seen = (day, Default::default());
+    }
+    if seen.1.len() >= 50_000 && !seen.1.contains_key(caller) {
+        return false;
+    }
+    let mine = seen.1.entry(caller.to_string()).or_default();
+    mine.contains(wallet) || (mine.len() < LOOKUPS_PER_CALLER && mine.insert(wallet.to_string()))
+}
+
+/// A person or an app asked for this wallet's portfolio: the wallet earns its XP for today. Reads the server makes on
+/// its own have no caller and earn nothing.
+pub fn looked_up(wallet: &str) {
+    static SEEN: std::sync::LazyLock<std::sync::Mutex<Lookups>> = std::sync::LazyLock::new(Default::default);
+    let w = wallet.trim().to_lowercase();
+    if !live() || epoch_at(now_ms()) < GROW_FROM || !(w.len() == 42 && w.starts_with("0x") && w[2..].chars().all(|c| c.is_ascii_hexdigit())) {
+        return;
+    }
+    let (Some(db), Ok(ip)) = (db().cloned(), crate::CALLER_IP.try_with(|ip| ip.clone())) else { return };
+    if !may_earn(&mut SEEN.lock().unwrap_or_else(|e| e.into_inner()), now_ms().div_euclid(DAY_MS), &ip, &w) {
+        return;
+    }
+    tokio::spawn(async move {
+        if let Err(e) = portfolio_xp(&db, &w).await {
+            tracing::warn!(error = %e, "portfolio XP");
+        }
+    });
+}
+
+/// The same for a tool's answer. The wallet can be asked for by name (ENS); then the answer has its address.
+pub fn tool_answered(tool: &str, args: &serde_json::Map<String, Value>, answer: &Value) {
+    if matches!(tool, "wallet_overview" | "wallet_portfolio" | "wallet_tokens")
+        && let Some(w) = [&args.get("wallet").cloned().unwrap_or_default(), &answer["wallet"]].into_iter().filter_map(|v| v.as_str()).find(|w| w.starts_with("0x"))
+    {
+        looked_up(w);
+    }
+}
+
+/// Once a day per wallet; the mark and the XP are stored together. False when today's was already given.
+async fn portfolio_xp(db: &PgPool, wallet: &str) -> Result<bool, String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let now = now_ms();
+    let mut tx = db.begin().await.map_err(e)?;
+    let new = sqlx::query("INSERT INTO rw_awards (wallet, day, key, xp, created_at) VALUES ($1, $2, 'portfolio', $3, $4) ON CONFLICT DO NOTHING")
+        .bind(wallet).bind(now - now.rem_euclid(DAY_MS)).bind(PORTFOLIO_XP).bind(now).execute(&mut *tx).await.map_err(e)?.rows_affected() == 1;
+    if new {
+        award_on(&mut tx, wallet, PORTFOLIO_XP, "Portfolio looked up", None, false).await?;
+    }
+    tx.commit().await.map_err(e)?;
+    Ok(new)
+}
+
 // ── What /mine and btb_rewards show ─────────────────────────────────────────
 
 /// BTB promised but not sent yet (it still sits in the treasury, so it is not part of the next pot).
 pub async fn owed_raw() -> u128 {
     let Some(db) = db() else { return 0 };
-    let rows: Vec<String> = sqlx::query_scalar("SELECT amount_raw FROM rw_payouts WHERE state IN ('queued', 'sent')").fetch_all(db).await.unwrap_or_default();
+    let rows: Vec<String> = sqlx::query_scalar("SELECT amount_raw FROM rw_payouts WHERE state IN ('queued', 'sent', 'waiting')").fetch_all(db).await.unwrap_or_default();
     rows.iter().filter_map(|r| r.parse::<u128>().ok()).sum()
 }
 
@@ -584,20 +657,24 @@ pub async fn wallet_status(wallet: &str) -> Value {
         "SELECT p.epoch, p.amount_raw, p.state, b.tx_hash FROM rw_payouts p LEFT JOIN rw_batches b ON b.id = p.batch_id WHERE p.wallet = $1 ORDER BY p.epoch DESC LIMIT 8",
     )
     .bind(&w).fetch_all(db).await.unwrap_or_default();
+    let waiting: Vec<String> = sqlx::query_scalar("SELECT amount_raw FROM rw_payouts WHERE wallet = $1 AND state = 'waiting'").bind(&w).fetch_all(db).await.unwrap_or_default();
+    let waiting = waiting.iter().filter_map(|r| r.parse::<U256>().ok()).fold(U256::ZERO, |a, b| a + b);
+    let kept = active(&mut *match db.acquire().await { Ok(c) => c, Err(_) => return Value::Null }, epoch as i64, Some(&w)).await.is_ok_and(|a| !a.is_empty());
     let (last, streak, longest, checkins, points, ref_xp) = user.unwrap_or((None, 0, 0, 0, 0.0, 0.0));
     let checked_today = last.is_some_and(|l| l >= today);
     // A streak that missed yesterday is already over.
     let streak = if last.is_some_and(|l| l >= today - DAY_MS) { streak } else { 0 };
     json!({
         "myPoints": mine, "requestedPointsTotal": total.unwrap_or(0.0), "requesterCount": earners, "claimable": 0,
+        "balance": { "btb": to_f(waiting), "sentAtBtb": MIN_PAYOUT_BTB, "activeThisWeek": kept },
         "checkedInToday": checked_today, "streak": streak, "longestStreak": longest, "checkIns": checkins,
         "lifetimeXp": points, "referralXp": ref_xp, "inviteCode": w.get(2..10),
         "nextCheckInXp": daily_xp(streak as i64 + if checked_today { 0 } else { 1 }),
         "recentXp": recent.iter().map(|(at, xp, why)| json!({ "at": chrono::DateTime::from_timestamp_millis(*at).map(|d| d.to_rfc3339()), "xp": xp, "reason": why })).collect::<Vec<_>>(),
         "payouts": paid.iter().map(|(ep, amt, st, tx)| json!({
             "weekEnded": chrono::DateTime::from_timestamp_millis(epoch_window(*ep as i64).1).map(|d| d.format("%Y-%m-%d").to_string()),
-            "btb": crate::lite::format_units(amt, 18), "state": match st.as_str() { "confirmed" => "sent", "rolled" => "too small, rolled into next week", s => if s == "sent" { "sending" } else { "waiting for low gas" } },
-            "tx": tx.as_ref().filter(|_| st != "queued").map(|h| format!("https://etherscan.io/tx/{h}")),
+            "btb": crate::lite::format_units(amt, 18), "state": match st.as_str() { "confirmed" => "sent", "rolled" => "too small, rolled into next week", "waiting" => "in your balance, sent from 1,000 BTB", "slashed" => "lost, nothing done the week after", s => if s == "sent" { "sending" } else { "waiting for low gas" } },
+            "tx": tx.as_ref().filter(|_| matches!(st.as_str(), "sent" | "confirmed")).map(|h| format!("https://etherscan.io/tx/{h}")),
         })).collect::<Vec<_>>(),
     })
 }
@@ -1076,23 +1153,57 @@ pub async fn restored(db: &PgPool) -> Result<(), String> {
     Ok(())
 }
 
-/// The split: the treasury's BTB balance less the shares still waiting, pro rata to the XP each wallet counts. Integer math, so the shares
-/// never add up to more than the pot; dust and shares under 1 BTB stay for next week.
+/// Wallets that did something themselves in a week: a check-in, or anything that earned XP except a friend's work.
+async fn active(c: &mut sqlx::PgConnection, epoch: i64, only: Option<&str>) -> Result<std::collections::HashSet<String>, String> {
+    let (from, to) = epoch_window(epoch);
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT wallet FROM rw_log WHERE at >= $1 AND at < $2 AND reason <> $3 AND ($5::text IS NULL OR wallet = $5)
+         UNION SELECT wallet FROM rw_signals WHERE epoch = $4 AND ($5::text IS NULL OR wallet = $5)",
+    )
+    .bind(from).bind(to).bind(REFERRAL_REASON).bind(epoch as i32).bind(only).fetch_all(c).await.map_err(|e| e.to_string())?;
+    Ok(rows.into_iter().collect())
+}
+
+/// The split of the treasury's BTB: reads the chain, then `settle` writes the shares.
 async fn split(http: &reqwest::Client, db: &PgPool, s: &Signer, epoch: i64) -> Result<(), String> {
-    let e = |e: sqlx::Error| e.to_string();
-    let owed: Vec<String> = sqlx::query_scalar("SELECT amount_raw FROM rw_payouts WHERE state IN ('queued', 'sent')").fetch_all(db).await.map_err(e)?;
-    let owed = owed.iter().filter_map(|r| r.parse::<U256>().ok()).fold(U256::ZERO, |a, b| a + b);
-    let pot = balance_of(http, BTB, &s.address, "latest").await?.saturating_sub(owed);
-    let earners: Vec<(String, f64, Option<String>)> = sqlx::query_as("SELECT wallet, points, full_share FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch as i32).fetch_all(db).await.map_err(e)?;
-    let sigs: Vec<(String, String, String, String)> = sqlx::query_as("SELECT wallet, ip_hash, device_id, fp_hash FROM rw_signals WHERE epoch = $1").bind(epoch as i32).fetch_all(db).await.map_err(e)?;
-    let sigs: Vec<Sig> = sigs.into_iter().map(|(wallet, ip_hash, device_id, fp_hash)| Sig { wallet, ip_hash, device_id, fp_hash }).collect();
-    let wallets: Vec<String> = earners.iter().map(|x| x.0.clone()).collect();
+    let wallets: Vec<String> = sqlx::query_scalar("SELECT wallet FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch as i32).fetch_all(db).await.map_err(|e| e.to_string())?;
     let hist = history(http, &wallets).await;
+    let balance = balance_of(http, BTB, &s.address, "latest").await?;
+    settle(db, epoch, balance, &hist).await
+}
+
+/// The pot is the balance less what is promised already, shared pro rata to the XP each wallet counts. Integer math, so
+/// the shares never add up to more than the pot; dust stays for next week. From `GROW_FROM` on, small shares wait until
+/// the wallet has `MIN_PAYOUT_RAW`, and what waits for a wallet that did nothing this week joins the pot first.
+async fn settle(db: &PgPool, epoch: i64, balance: U256, hist: &std::collections::HashMap<String, Option<bool>>) -> Result<(), String> {
+    let e = |e: sqlx::Error| e.to_string();
+    let grow = epoch >= GROW_FROM;
+    let mut tx = db.begin().await.map_err(e)?;
+    let acted = if grow { active(&mut tx, epoch, None).await? } else { Default::default() };
+    // A week in which nobody could do anything (the server was down) costs nobody their balance.
+    if !acted.is_empty() {
+        let here: Vec<&String> = acted.iter().collect();
+        sqlx::query("UPDATE rw_payouts SET state = 'slashed' WHERE state = 'waiting' AND epoch < $1 AND NOT (wallet = ANY($2))").bind(epoch as i32).bind(&here).execute(&mut *tx).await.map_err(e)?;
+    }
+    let promised: Vec<(String, String, String)> = sqlx::query_as("SELECT wallet, amount_raw, state FROM rw_payouts WHERE state IN ('queued', 'sent', 'waiting')").fetch_all(&mut *tx).await.map_err(e)?;
+    let mut owed = U256::ZERO;
+    let mut saved: std::collections::HashMap<String, U256> = Default::default();
+    for (w, raw, state) in promised {
+        let a = raw.parse::<U256>().unwrap_or_default();
+        owed += a;
+        if state == "waiting" {
+            *saved.entry(w).or_default() += a;
+        }
+    }
+    let pot = balance.saturating_sub(owed);
+    let earners: Vec<(String, f64, Option<String>)> = sqlx::query_as("SELECT wallet, points, full_share FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch as i32).fetch_all(&mut *tx).await.map_err(e)?;
+    let sigs: Vec<(String, String, String, String)> = sqlx::query_as("SELECT wallet, ip_hash, device_id, fp_hash FROM rw_signals WHERE epoch = $1").bind(epoch as i32).fetch_all(&mut *tx).await.map_err(e)?;
+    let sigs: Vec<Sig> = sigs.into_iter().map(|(wallet, ip_hash, device_id, fp_hash)| Sig { wallet, ip_hash, device_id, fp_hash }).collect();
     let counted = counted_points(&earners, &clusters(&sigs), |w| hist.get(w).cloned().flatten() != Some(false));
     let total: u128 = counted.values().map(|c| c.0.round().max(0.0) as u128).sum();
     let now = now_ms();
-    let mut tx = db.begin().await.map_err(e)?;
-    let mut paid = U256::ZERO;
+    let mut shared = U256::ZERO;
+    let mut sending = false;
     let mut n = 0i32;
     for (w, raw, _) in &earners {
         let (pts, note) = counted.get(w).cloned().unwrap_or((0.0, None));
@@ -1103,17 +1214,23 @@ async fn split(http: &reqwest::Client, db: &PgPool, s: &Signer, epoch: i64) -> R
         if pts > 0 {
             n += 1;
         }
-        if amount >= U256::from(MIN_SEND_RAW) {
-            sqlx::query("INSERT INTO rw_payouts (epoch, wallet, amount_raw, state, created_at) VALUES ($1,$2,$3,'queued',$4) ON CONFLICT DO NOTHING")
-                .bind(epoch as i32).bind(w).bind(amount.to_string()).bind(now).execute(&mut *tx).await.map_err(e)?;
-            paid += amount;
+        let has = saved.get(w).copied().unwrap_or_default() + amount;
+        let send = if grow { has >= U256::from(MIN_PAYOUT_RAW) } else { amount >= U256::from(MIN_SEND_RAW) };
+        if amount.is_zero() || !(send || grow) {
+            continue;
         }
+        sqlx::query("INSERT INTO rw_payouts (epoch, wallet, amount_raw, state, created_at) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING")
+            .bind(epoch as i32).bind(w).bind(amount.to_string()).bind(if send { "queued" } else { "waiting" }).bind(now).execute(&mut *tx).await.map_err(e)?;
+        if send {
+            sqlx::query("UPDATE rw_payouts SET state = 'queued' WHERE wallet = $1 AND state = 'waiting'").bind(w).execute(&mut *tx).await.map_err(e)?;
+            sending = true;
+        }
+        shared += amount;
     }
     sqlx::query("UPDATE rw_epochs SET state = $2, pot_raw = $3, carry_raw = $4, total_points = $5, wallets = $6, settled_at = $7, error = NULL WHERE epoch = $1")
-        .bind(epoch as i32).bind(if paid > U256::ZERO { "paying" } else { "paid" }).bind(pot.to_string()).bind((pot - paid).to_string())
+        .bind(epoch as i32).bind(if sending { "paying" } else { "paid" }).bind(pot.to_string()).bind((pot - shared).to_string())
         .bind(total as f64).bind(n).bind(now).execute(&mut *tx).await.map_err(e)?;
-    tx.commit().await.map_err(e)?;
-    Ok(())
+    tx.commit().await.map_err(e)
 }
 
 /// Whether a wallet may read the admin view: ADMIN_WALLETS, comma separated.
@@ -1159,9 +1276,10 @@ pub async fn health() -> Value {
     let Some(db) = db() else { return json!({ "database": false }) };
     let queued: i64 = sqlx::query_scalar("SELECT count(*) FROM rw_payouts WHERE state = 'queued'").fetch_one(db).await.unwrap_or(0);
     let sent: Option<(String, String, i64)> = sqlx::query_as("SELECT kind, tx_hash, created_at FROM rw_batches WHERE state = 'sent' ORDER BY id LIMIT 1").fetch_optional(db).await.ok().flatten();
+    let waiting: i64 = sqlx::query_scalar("SELECT count(DISTINCT wallet) FROM rw_payouts WHERE state = 'waiting'").fetch_one(db).await.unwrap_or(0);
     json!({
         "live": live(), "signer": has_signer(), "maxGwei": to_f(max_fee() * U256::from(1_000_000_000u64)),
-        "queuedShares": queued,
+        "queuedShares": queued, "walletsWithBalance": waiting,
         "inFlight": sent.map(|(k, h, at)| json!({ "kind": k, "tx": h, "minutes": (now_ms() - at) / 60_000 })),
         "stuck": meta_get(db, "stuck").await, "hold": meta_get(db, "hold").await, "error": meta_get(db, "error").await,
     })
@@ -1402,6 +1520,74 @@ mod tests {
         assert!(a.is_some() && Checking::start("1:0xabc").is_none());
         drop(a);
         assert!(Checking::start("1:0xabc").is_some());
+    }
+
+    #[test]
+    fn growing_starts_on_a_friday_and_lookups_have_a_limit() {
+        let fri = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z").unwrap().timestamp_millis();
+        assert_eq!(epoch_window(GROW_FROM).0, fri);
+        let mut seen = Lookups::default();
+        for i in 0..LOOKUPS_PER_CALLER {
+            assert!(may_earn(&mut seen, 1, "ip", &format!("w{i}")));
+        }
+        assert!(!may_earn(&mut seen, 1, "ip", "one more") && may_earn(&mut seen, 1, "ip", "w0"));
+        assert!(may_earn(&mut seen, 1, "other", "one more") && may_earn(&mut seen, 2, "ip", "one more"));
+    }
+
+    /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test small_shares -- --ignored
+    #[tokio::test]
+    #[ignore]
+    async fn small_shares_grow_and_idle_wallets_lose_them() {
+        let db = PgPool::connect(&std::env::var("REWARDS_TEST_DB").unwrap()).await.unwrap();
+        init(&Some(db.clone())).await;
+        let btb = |n: u64| U256::from(n) * U256::from(MIN_SEND_RAW);
+        let xp = |ep: i64, w: &'static str, n: f64, why: &'static str| {
+            let db = db.clone();
+            async move {
+                sqlx::query("INSERT INTO rw_epochs (epoch, state) VALUES ($1, 'burned') ON CONFLICT DO NOTHING").bind(ep as i32).execute(&db).await.unwrap();
+                sqlx::query("INSERT INTO rw_points (epoch, wallet, points, updated_at) VALUES ($1, $2, $3, 1)").bind(ep as i32).bind(w).bind(n).execute(&db).await.unwrap();
+                sqlx::query("INSERT INTO rw_log (wallet, at, xp, reason) VALUES ($1, $2, $3, $4)").bind(w).bind(epoch_window(ep).0 + 5).bind(n).bind(why).execute(&db).await.unwrap();
+            }
+        };
+        let shares = || async {
+            let r: Vec<(i32, String, String, String)> = sqlx::query_as("SELECT epoch, wallet, amount_raw, state FROM rw_payouts ORDER BY epoch, wallet").fetch_all(&db).await.unwrap();
+            r.into_iter().map(|(ep, w, a, s)| format!("{}{w} {} {s}", ep as i64 - GROW_FROM, to_f(a.parse().unwrap()))).collect::<Vec<_>>()
+        };
+        let (g, none) = (GROW_FROM, Default::default());
+
+        // The last week of the old rule: a small share is still sent.
+        xp(g - 1, "z", 1.0, "Swap").await;
+        settle(&db, g - 1, btb(5), &none).await.unwrap();
+        assert_eq!(shares().await, ["-1z 5 queued"]);
+        sqlx::query("DELETE FROM rw_payouts").execute(&db).await.unwrap();
+
+        // Week 1, a pot of 2,400: only the big share goes out.
+        for (w, n) in [("a", 6.0), ("b", 3.0), ("c", 3.0)] { xp(g, w, n, "Swap").await; }
+        settle(&db, g, btb(2_400), &none).await.unwrap();
+        assert_eq!(shares().await, ["0a 1200 queued", "0b 600 waiting", "0c 600 waiting"]);
+        assert_eq!(owed_raw().await, btb(2_400).to::<u128>());
+        sqlx::query("UPDATE rw_payouts SET state = 'confirmed' WHERE state = 'queued'").execute(&db).await.unwrap();
+
+        // Week 2: b comes back; c only has a friend's XP, so its 600 join the 400 of new fees. b reaches 1,000 with both.
+        xp(g + 1, "b", 9.0, "Portfolio looked up").await;
+        xp(g + 1, "c", 1.0, REFERRAL_REASON).await;
+        settle(&db, g + 1, btb(1_600), &none).await.unwrap();
+        assert_eq!(shares().await, ["0a 1200 confirmed", "0b 600 queued", "0c 600 slashed", "1b 900 queued", "1c 100 waiting"]);
+        assert_eq!(owed_raw().await, btb(1_600).to::<u128>());
+
+        // A check-in without XP keeps a balance. A week with nobody in it takes nothing.
+        sqlx::query("UPDATE rw_payouts SET state = 'confirmed' WHERE state = 'queued'").execute(&db).await.unwrap();
+        sqlx::query("INSERT INTO rw_signals (wallet, epoch, day, at) VALUES ('c', $1, 1, 1)").bind(g as i32 + 2).execute(&db).await.unwrap();
+        settle(&db, g + 2, btb(100), &none).await.unwrap();
+        settle(&db, g + 3, btb(100), &none).await.unwrap();
+        assert_eq!(shares().await.last().unwrap(), "1c 100 waiting");
+
+        // A lookup counts once a day.
+        assert!(portfolio_xp(&db, "p").await.unwrap() && !portfolio_xp(&db, "p").await.unwrap());
+        let s = wallet_status("p").await;
+        assert_eq!((&s["myPoints"], &s["balance"]["activeThisWeek"]), (&json!(PORTFOLIO_XP), &json!(true)));
+        let s = wallet_status("c").await;
+        assert_eq!((&s["balance"]["btb"], &s["balance"]["activeThisWeek"]), (&json!(100.0), &json!(false)));
     }
 
     /// Real Postgres, an empty database: REWARDS_TEST_DB=postgres://... cargo test payouts_never -- --ignored
