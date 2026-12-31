@@ -284,7 +284,7 @@ pub async fn push_quotes(rows: &[Value]) -> Value {
 /// One symbol's price from its company page: the quote, the day's bar when the session is over, the screener row.
 pub async fn apply_company_quote(quote: &Value, bar: Option<&Value>) -> Value {
     let symbol = sym_of(quote, "symbol");
-    // An XD tag that was already up is the same event continuing, not a new one.
+    // A tag that was already up is usually the same event going on (see record_ex_marker).
     let prev_marker = store::get("quotes", &symbol).and_then(|q| fstr(&q, "marker").map(|m| m.to_uppercase())).filter(|m| !m.is_empty());
     let stored = upsert_quote_row(quote).await;
     let mut prices = 0;
@@ -301,12 +301,86 @@ pub async fn apply_company_quote(quote: &Value, bar: Option<&Value>) -> Value {
     out
 }
 
+fn marker_type(marker: &str) -> &'static str {
+    match marker {
+        "XD" => "ex_dividend",
+        "XB" => "bonus",
+        _ => "right",
+    }
+}
+
+/// Whether a stored corporate action carries the price factor of its ex-day.
+fn has_factor(a: &Value) -> bool {
+    a.get("details").and_then(|d| fnum(d, "factor")).is_some_and(|f| f > 0.0 && f < 1.0)
+}
+
+/// The ex-events PSX's own file proves for `session`: the share is in the file on this session and on the one before, and its
+/// reference price is below the last close. Company pages miss some of these (the tag is read at the wrong moment, or a split
+/// has no tag). The type comes from the tag or a dividend record near the day, else it is "price_reset". Returns events added.
+async fn record_reference_drops(session: &str, symbols: &[String]) -> usize {
+    let before = calendar::previous_trading_day(session);
+    let recent = metrics::days_between(session, &calendar::today()).is_some_and(|d| d.abs() <= 10);
+    let mut found = Vec::new();
+    for symbol in symbols {
+        let official = |day: &str| store::get("daily_prices", &format!("{symbol}|{day}")).filter(|b| fstr(b, "source") == Some(OFFICIAL));
+        let (Some(bar), Some(prev)) = (official(session), official(&before)) else { continue };
+        let (Some(ldcp), Some(close)) = (fnum(&bar, "ldcp"), fnum(&prev, "close")) else { continue };
+        if ldcp <= 0.0 || close - ldcp < 0.005 {
+            continue;
+        }
+        let prefix = format!("{symbol}|");
+        if store::prefix("corporate_actions", &prefix).iter().any(|a| fstr(a, "effective_date") == Some(session) && has_factor(a)) {
+            continue;
+        }
+        // The tag shown now only speaks for an event of the last days.
+        let tag = store::get("quotes", symbol)
+            .filter(|_| recent)
+            .and_then(|q| fstr(&q, "marker").map(|m| m.to_uppercase()))
+            .filter(|m| matches!(m.as_str(), "XD" | "XB" | "XR"));
+        let near = |d: Option<&str>| d.filter(|x| !x.is_empty()).and_then(|x| metrics::days_between(x, session)).is_some_and(|x| x.abs() <= 5);
+        let action_type = match &tag {
+            Some(m) => marker_type(m),
+            None => store::prefix("dividends", &prefix)
+                .iter()
+                .find(|d| near(fstr(d, "ex_date")) || near(fstr(d, "book_closure_from")))
+                .map_or("price_reset", |d| match fstr(d, "dividend_type").unwrap_or("") {
+                    "bonus" => "bonus",
+                    "right" => "right",
+                    _ => "ex_dividend",
+                }),
+        };
+        found.push(json!({
+            "symbol": symbol, "action_type": action_type, "announcement_date": null, "effective_date": session,
+            "details": {"marker": tag, "prev_close": close, "reference_price": ldcp, "factor": (ldcp / close * 1e6).round() / 1e6, "ratio": null},
+            "source": "psx-reference-price",
+        }));
+    }
+    if !found.is_empty() {
+        push_corporate_actions(&found).await;
+    }
+    found.len()
+}
+
+/// One time: the ex-events since `from` that were missed, read from the stored official bars (no request to PSX).
+async fn reference_drops_backfill(from: &str) -> Value {
+    let symbols = company_symbols();
+    let last = settled_session(calendar::pkt_now());
+    let mut d = if calendar::is_trading_day(from) { from.to_string() } else { calendar::next_trading_day(from) };
+    let mut added = 0;
+    while d <= last {
+        added += record_reference_drops(&d, &symbols).await;
+        d = calendar::next_trading_day(&d);
+    }
+    set_freshness("reference_drops_v1", "fresh", Some(&last), Some(&now_iso())).await;
+    json!({"added": added, "from": from, "to": last})
+}
+
 /// PSX's payouts listing is gone, so the one dividend signal left is the session marker: XD, XB or XR on the day a
 /// share goes ex. On XD the reference price drops by the dividend, so previous close minus reference is the cash.
 /// Each marker is recorded once; rows carry source "psx-ex-marker" so they never pass for an announced payout.
 async fn record_ex_marker(quote: &Value, bar_date: Option<&str>, prev_marker: Option<&str>) -> Option<String> {
     let marker = fstr(quote, "marker").unwrap_or("").to_uppercase();
-    if !matches!(marker.as_str(), "XD" | "XB" | "XR") || prev_marker == Some(marker.as_str()) {
+    if !matches!(marker.as_str(), "XD" | "XB" | "XR") {
         return None;
     }
     let symbol = sym_of(quote, "symbol");
@@ -315,7 +389,17 @@ async fn record_ex_marker(quote: &Value, bar_date: Option<&str>, prev_marker: Op
         return None;
     }
     let prefix = format!("{symbol}|");
+    let actions = store::prefix("corporate_actions", &prefix);
+    let same_day = |a: &Value| fstr(a, "effective_date") == Some(session.as_str()) && has_factor(a);
+    if actions.iter().any(|a| fstr(a, "source") == Some("psx-ex-marker") && same_day(a)) {
+        return None;
+    }
     let prev = store::prefix("daily_prices", &prefix).into_iter().rev().find(|d| fstr(d, "trade_date").is_some_and(|t| t < session.as_str()))?;
+    // PSX can put the tag up before it sets the new reference price, so a tag seen earlier may still be waiting for its
+    // event. Then only a close from PSX's own file proves the drop: a provisional close can be a little off.
+    if prev_marker == Some(marker.as_str()) && fstr(&prev, "source") != Some(OFFICIAL) {
+        return None;
+    }
     let ldcp = fnum(quote, "ldcp");
     let prev_close = fnum(&prev, "close");
     // Evidence that this session is the ex-day: the bar before is the previous trading day and PSX set the
@@ -325,15 +409,17 @@ async fn record_ex_marker(quote: &Value, bar_date: Option<&str>, prev_marker: Op
         (true, Some(pc), Some(l)) if pc > 0.0 && l > 0.0 && l < pc => Some((l / pc * 1e6).round() / 1e6),
         _ => None,
     }?;
-    push_corporate_actions(&[json!({
-        "symbol": symbol,
-        "action_type": match marker.as_str() { "XD" => "ex_dividend", "XB" => "bonus", _ => "right" },
-        "announcement_date": null,
-        "effective_date": session,
-        "details": {"marker": marker, "prev_close": n(prev_close), "reference_price": n(ldcp), "factor": factor, "ratio": null},
-        "source": "psx-ex-marker",
-    })])
-    .await;
+    if !actions.iter().any(|a| same_day(a)) {
+        push_corporate_actions(&[json!({
+            "symbol": symbol,
+            "action_type": marker_type(&marker),
+            "announcement_date": null,
+            "effective_date": session,
+            "details": {"marker": marker, "prev_close": n(prev_close), "reference_price": n(ldcp), "factor": factor, "ratio": null},
+            "source": "psx-ex-marker",
+        })])
+        .await;
+    }
 
     if marker == "XD" {
         let near = |d: Option<&str>| d.filter(|x| !x.is_empty()).and_then(|x| metrics::days_between(x, &session)).is_some_and(|x| x.abs() <= 5);
@@ -1842,7 +1928,10 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
     let companies_added = add_unknown_companies(&bars).await;
     let rows: Vec<Value> = bars.iter().map(|r| json!({"symbol": r.symbol, "trade_date": r.trade_date, "open": n(r.open), "high": n(r.high), "low": n(r.low), "close": r.close, "volume": n(r.volume), "ldcp": n(r.ldcp), "source": "psx-mkt-summary"})).collect();
     push_in_batches(&rows, async |c| push_daily_prices(c).await).await;
-    let mut out = json!({"date": date, "bars": rows.len(), "chunks": rows.len().div_ceil(150), "companies_added": companies_added});
+    // The next session is looked at too: when an older file arrives late, its close is what that session was waiting for.
+    let symbols: Vec<String> = bars.iter().map(|b| b.symbol.clone()).collect();
+    let ex_events = record_reference_drops(&date, &symbols).await + record_reference_drops(&calendar::next_trading_day(&date), &symbols).await;
+    let mut out = json!({"date": date, "ex_events": ex_events, "bars": rows.len(), "chunks": rows.len().div_ceil(150), "companies_added": companies_added});
     // Liquidity, drawdowns and 52 week ranges read these bars: refresh the screener now that they landed.
     if recompute {
         out["recomputed"] = recompute_screener_batch().await;
@@ -1850,8 +1939,10 @@ pub async fn market_summary_day(http: &reqwest::Client, date: Option<String>, re
     // "Loaded through" only ever moves forward: filling an older session (the history rebuild) must not make the data look old.
     let newest = store::get("dataset_freshness", "prices_mkt_summary").and_then(|f| fstr(&f, "updated_at").map(String::from)).unwrap_or_default();
     if date.as_str() >= newest.as_str() {
+        // Reading the same session again (every restart does) keeps the time it first became final.
+        let first = store::get("dataset_freshness", "eod_last_file").filter(|f| fstr(f, "session") == Some(date.as_str())).and_then(|f| fstr(&f, "loaded_at").map(String::from));
         set_freshness("prices_mkt_summary", "fresh", Some(&date), Some(&now_iso())).await;
-        store::put("dataset_freshness", vec![json!({"dataset": "eod_last_file", "status": "fresh", "session": date, "bars": rows.len(), "loaded_at": now_iso(), "updated_at": date, "retrieved_at": now_iso()})]).await;
+        store::put("dataset_freshness", vec![json!({"dataset": "eod_last_file", "status": "fresh", "session": date, "bars": rows.len(), "loaded_at": first.unwrap_or_else(now_iso), "updated_at": date, "retrieved_at": now_iso()})]).await;
     }
     out
 }
@@ -1861,10 +1952,14 @@ const PROBE_SYMBOLS: &[&str] = &["OGDC", "HBL", "LUCK", "ENGRO", "PPL", "UBL"];
 
 /// Trading sessions in the last `days` days (today excluded until its file is due) with no final bars stored, oldest first.
 pub fn missing_sessions(days: i64) -> Vec<String> {
-    let today = calendar::today();
-    let mut d = calendar::add_days(&today, -days);
+    missing_sessions_at(days, calendar::pkt_now())
+}
+
+fn missing_sessions_at(days: i64, now: chrono::DateTime<chrono::FixedOffset>) -> Vec<String> {
+    let last = settled_session(now);
+    let mut d = calendar::add_days(&now.format("%Y-%m-%d").to_string(), -days);
     let mut out = Vec::new();
-    while d.as_str() < today.as_str() {
+    while d <= last {
         // A session is settled once PSX's end of day file has been loaded for it (its bars say so in `source`); a day with no bars,
         // or only provisional ones from the company pages, is fetched.
         let settled = PROBE_SYMBOLS.iter().any(|s| store::get("daily_prices", &format!("{s}|{d}")).is_some_and(|b| b["source"].as_str() == Some("psx-mkt-summary")));
@@ -2263,6 +2358,7 @@ pub async fn run_job(http: &reqwest::Client, name: &str, args: &Value) -> Result
         "marketSummaryDay" => market_summary_day(http, arg_str(args, "date"), arg_bool(args, "recompute")).await,
         "marketSummaryCatchUp" => market_summary_catch_up(http, arg_u64(args, "days").map(|d| d as i64).unwrap_or(45), arg_u64(args, "max").map(|m| m as usize).unwrap_or(120)).await,
         "officialBarsRestore" => official_bars_restore(http, &arg_str(args, "from").unwrap_or_else(|| calendar::add_days(&calendar::today(), -60))).await,
+        "referenceDropsBackfill" => reference_drops_backfill(&arg_str(args, "from").unwrap_or_else(|| "2026-11-09".into())).await,
         "marketSummaryBackfill" => {
             let (Some(from), Some(to)) = (arg_str(args, "from"), arg_str(args, "to")) else { return Err("marketSummaryBackfill needs from and to".into()) };
             market_summary_backfill(http, &from, &to).await
@@ -2344,6 +2440,7 @@ const ONCE: &[(&str, &str, &str)] = &[
     ("screener_rebuilt", "recomputeScreenerBatch", "{}"),
     ("mkt_summary_backfill", "marketSummaryBackfill", r#"{"from":"2026-08-28","to":"2026-11-06"}"#),
     ("official_bars_restored", "officialBarsRestore", r#"{"from":"2026-11-09"}"#),
+    ("reference_drops_v1", "referenceDropsBackfill", r#"{"from":"2026-11-09"}"#),
 ];
 
 /// Whether an At schedule fires in the minute of `t` (UTC).
@@ -2672,6 +2769,75 @@ mod tests {
         q2["symbol"] = json!("ZZX2");
         let r2 = apply_company_quote(&q2, None).await;
         assert!(r2.get("ex_event").is_none());
+    }
+
+    #[tokio::test]
+    async fn an_early_tag_does_not_hide_the_event() {
+        store::put("daily_prices", vec![json!({"symbol": "ZZX3", "trade_date": "2026-12-04", "close": 10.5, "volume": 10, "version": 1, "source": OFFICIAL})]).await;
+        let mut q = quote("ZZX3", json!(10.5), json!(0.0), json!(500));
+        q["marker"] = json!("XB");
+        q["ldcp"] = json!(10.5);
+        q["timestamp"] = json!("2026-12-07T09:20:00+05:00");
+        assert!(apply_company_quote(&q, None).await.get("ex_event").is_none(), "tag up, reference price not set yet");
+        q["ldcp"] = json!(7.39);
+        q["timestamp"] = json!("2026-12-07T15:40:00+05:00");
+        assert_eq!(apply_company_quote(&q, None).await["ex_event"], "XB 2026-12-07");
+        assert!(apply_company_quote(&q, None).await.get("ex_event").is_none(), "recorded once");
+        assert_eq!(store::prefix("corporate_actions", "ZZX3|").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_file_itself_proves_an_ex_event_once() {
+        upsert_company(&json!({"symbol": "ZZX4", "name": "Split Limited", "retrieved_at": "2026-12-04T00:00:00.000Z"})).await;
+        let bar = |sym: &str, d: &str, close: f64, ldcp: f64, source: &str| json!({"symbol": sym, "trade_date": d, "close": close, "volume": 10, "ldcp": ldcp, "source": source});
+        push_daily_prices(&[
+            bar("ZZX4", "2026-12-04", 344.12, 340.04, OFFICIAL),
+            bar("ZZX4", "2026-12-07", 68.44, 68.82, OFFICIAL),
+            bar("ZZX5", "2026-12-04", 50.0, 49.0, OFFICIAL),
+            bar("ZZX5", "2026-12-07", 48.0, 50.0, OFFICIAL),
+            bar("ZZX6", "2026-12-04", 13.5, 13.0, "psx-company-page"),
+            bar("ZZX6", "2026-12-07", 13.0, 13.47, OFFICIAL),
+            bar("ZZX7", "2026-12-03", 51.0, 51.0, OFFICIAL),
+            bar("ZZX7", "2026-12-07", 50.0, 40.0, OFFICIAL),
+        ])
+        .await;
+        let symbols: Vec<String> = ["ZZX4", "ZZX5", "ZZX6", "ZZX7"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(record_reference_drops("2026-12-07", &symbols).await, 1, "only the drop between two official sessions in a row");
+        assert_eq!(record_reference_drops("2026-12-07", &symbols).await, 0, "recorded once");
+        let ca = store::prefix("corporate_actions", "ZZX4|");
+        assert_eq!((ca.len(), ca[0]["action_type"].as_str(), ca[0]["details"]["factor"].as_f64()), (1, Some("price_reset"), Some(0.199988)));
+        let h = crate::psx::api_market::get_price_history("ZZX4", None, None, None, None).unwrap();
+        assert_eq!(h["data"][0]["adjusted_close"], json!(68.82));
+        // The tag read later is the same event: nothing is counted twice.
+        let mut q = quote("ZZX4", json!(68.44), json!(-0.0055), json!(500));
+        q["ldcp"] = json!(68.82);
+        q["marker"] = json!("XB");
+        q["timestamp"] = json!("2026-12-07T15:40:00+05:00");
+        apply_company_quote(&q, None).await;
+        assert_eq!(store::prefix("corporate_actions", "ZZX4|").len(), 1);
+    }
+
+    /// Reads four of PSX's files: cargo test real_files_show_the_missed_events -- --ignored --nocapture
+    #[tokio::test]
+    #[ignore]
+    async fn real_files_show_the_missed_events() {
+        let http = reqwest::Client::new();
+        for d in ["2026-12-11", "2026-12-14", "2026-12-21", "2026-12-22"] {
+            println!("{}", market_summary_day(&http, Some(d.into()), false).await);
+        }
+        for (sym, day, factor) in [("NATF", "2026-12-14", 0.2), ("LSEVL", "2026-12-14", 0.2), ("PINL", "2026-12-22", 0.7038)] {
+            let ca = store::prefix("corporate_actions", &format!("{sym}|"));
+            let e = ca.iter().find(|a| fstr(a, "effective_date") == Some(day)).unwrap_or_else(|| panic!("{sym} has no event"));
+            println!("{e}");
+            assert!((fnum(&e["details"], "factor").unwrap() - factor).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn a_late_file_is_asked_for_again_the_same_day() {
+        let missing = |h, m| missing_sessions_at(3, chrono::FixedOffset::east_opt(5 * 3600).unwrap().with_ymd_and_hms(2025, 3, 5, h, m, 0).unwrap());
+        assert!(!missing(16, 0).contains(&"2025-03-05".to_string()), "not before the file is due");
+        assert!(missing(17, 20).contains(&"2025-03-05".to_string()));
     }
 
     #[tokio::test]
