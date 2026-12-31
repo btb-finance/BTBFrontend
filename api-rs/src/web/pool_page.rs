@@ -311,8 +311,11 @@ fn more(d: &Value, sv: Option<&Value>, days: &str, chain: &str, key: &str, own: 
     )
 }
 
-pub async fn page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
-    let canon = format!("/pools/{}/{}", urlenc(&chain), urlenc(&id));
+pub async fn page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q, axum::extract::RawQuery(raw): axum::extract::RawQuery) -> Response {
+    if let Some(r) = other_chain_name(&chain, &id, "", raw.as_deref()) {
+        return r;
+    }
+    let canon = crate::pools::page_path(&chain, &id);
     let mut pg = Page::new("Pool", "pools", None);
     pg.canonical = Some(&canon);
     let key = format!("{chain}:{id}");

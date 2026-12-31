@@ -159,6 +159,13 @@ pub fn chain_key(input: &str) -> String {
     alias.to_string()
 }
 
+/// The one address of a pool's page on the site. "BNB Chain" and "bnb chain" are bnbchain, and an 0x address is in
+/// small letters: another spelling is another page to a search engine.
+pub fn page_path(chain: &str, id: &str) -> String {
+    let id = if id.starts_with("0x") || id.starts_with("0X") { id.to_lowercase() } else { id.to_string() };
+    format!("/pools/{}/{}", chain_key(chain), encode_uri_component(&id))
+}
+
 pub fn chain_id_of(p: &Pool) -> Option<i64> {
     if let Some(id) = p.chain_id {
         return Some(id as i64);

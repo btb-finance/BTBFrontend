@@ -249,6 +249,11 @@ Disallow: /s/\n\
 Disallow: /api/x402/\n\
 Disallow: /api/v1/account\n\
 Disallow: /api/v1/admin\n\
+Disallow: /api/v1/followed-pools\n\
+Disallow: /api/v1/alerts\n\
+Disallow: /api/v1/sign-status\n\
+Disallow: /simulate/xp\n\
+Disallow: /allocate/edit\n\
 Disallow: /notifications\n\
 Disallow: /search/live\n\
 Disallow: /followed\n\

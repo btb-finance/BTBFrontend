@@ -195,7 +195,7 @@ pub async fn page(State(app): State<App>) -> Response {
             let tvl = n["tvlUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
             let vol = n["volume24hUsd"].as_f64().map(usd).unwrap_or_else(|| "n/a".into());
             let apy = n["apyPct"].as_f64().unwrap_or(0.0);
-            let href = format!("/pools/{}/{}", urlenc(&ch.to_lowercase()), urlenc(pid));
+            let href = crate::pools::page_path(ch, pid);
             desk.push_str(&format!(
                 r#"<tr><td><a href="{href}"><b>{}</b></a></td><td>{} · {}</td><td class="num">{tvl}</td><td class="num">{vol}</td><td class="num"><span class="spill up">{apy:.1}%</span></td><td class="num"><a class="btn" href="{href}">Pool</a></td></tr>"#,
                 esc(pair), esc(&dex), esc(ch)

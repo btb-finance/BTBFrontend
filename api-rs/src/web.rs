@@ -324,6 +324,14 @@ fn old_pool_links_find_the_pool() {
         assert_eq!(old_pool_page(&l, c, id), format!("/pools?chain={c}"));
     }
     assert_eq!(old_pool_page(&l, "a b&c", "\"><x"), "/pools?chain=a%20b%26c");
+    // Another spelling of the chain goes to the one address, with the question kept; the right one stays.
+    let to = |c: &str, tail: &str, q: Option<&str>| other_chain_name(c, "0xcd", tail, q).map(|r| r.headers()["location"].to_str().unwrap().to_string());
+    assert_eq!(to("bnb chain", "", None).as_deref(), Some("/pools/bnbchain/0xcd"));
+    assert_eq!(to("Robinhood Chain", "/add", Some("range=5&amount=10")).as_deref(), Some("/pools/robinhoodchain/0xcd/add?range=5&amount=10"));
+    assert_eq!(to("bnbchain", "", Some("amount=10")), None);
+    assert_eq!(to("//evil.com", "", None).as_deref(), Some("/pools/evilcom/0xcd"));
+    assert_eq!(crate::pools::page_path("BNB Chain", "0xCD"), "/pools/bnbchain/0xcd");
+    assert_eq!(crate::pools::page_path("solana", "So1Ana"), "/pools/solana/So1Ana");
     // What the API gives out is the page itself.
     assert_eq!(crate::pools::pool_link(&l[2]), "https://btb.finance/pools/bnbchain/0xcd");
 }
@@ -338,7 +346,7 @@ async fn resolve_address(State(app): State<App>, Path(addr): Path<String>, h: He
     if let Some(sn) = crate::snapshot_now(&app).await {
         let al = addr.to_lowercase();
         if let Some(p) = sn.pools.iter().find(|p| p.id.eq_ignore_ascii_case(&al)) {
-            return redirect_perm(&format!("/pools/{}/{}", urlenc(&p.chain.to_lowercase()), urlenc(&p.id)));
+            return redirect_perm(&crate::pools::page_path(&p.chain, &p.id));
         }
         let mut tok_hits: Vec<&crate::pools::Pool> = sn
             .pools
@@ -437,6 +445,15 @@ fn redirect(to: &str) -> Response {
 }
 fn redirect_perm(to: &str) -> Response {
     (StatusCode::MOVED_PERMANENTLY, [("location", to.to_string())]).into_response()
+}
+/// A pool page asked for with another spelling of its chain ("bnb chain", "bsc") goes to its one address, with what was asked.
+fn other_chain_name(chain: &str, id: &str, tail: &str, query: Option<&str>) -> Option<Response> {
+    let known = crate::pools::chain_key(chain);
+    if known.is_empty() || known == chain {
+        return None;
+    }
+    let ask = query.filter(|q| !q.is_empty()).map(|q| format!("?{q}")).unwrap_or_default();
+    Some(redirect_perm(&format!("/pools/{known}/{}{tail}{ask}", urlenc(id))))
 }
 fn page_only(body: String) -> Response {
     (StatusCode::OK, [("content-type", "text/html; charset=utf-8"), ("cache-control", "public, max-age=3600")], body).into_response()

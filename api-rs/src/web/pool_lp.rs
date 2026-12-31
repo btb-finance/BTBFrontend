@@ -450,9 +450,13 @@ fn chain_order(a: (String, String), b: (String, String)) -> ((String, String), (
 
 /// `/pools/{chain}/{id}/add`: answers instantly from the warm in-memory pool snapshot (zero RPCs);
 /// live price, balances, and range estimates fill in asynchronously from `/pools/lp/plan`.
-pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q) -> Response {
+pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, String)>, Query(qm): Q, axum::extract::RawQuery(raw): axum::extract::RawQuery) -> Response {
+    if let Some(r) = other_chain_name(&chain, &id, "/add", raw.as_deref()) {
+        return r;
+    }
     let key = format!("{chain}:{id}");
-    let canon = format!("/pools/{}/{}/add", urlenc(&chain), urlenc(&id));
+    // The pool's own page is the one search engines list: this form says little that is not there.
+    let canon = crate::pools::page_path(&chain, &id);
     let mut pg = Page::new("Add liquidity", "pools", None);
     pg.canonical = Some(&canon);
     pg.tools.extend(["pool_details", "pool_price", "lp_range_sim", "build_add_liquidity"]);
