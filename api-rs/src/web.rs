@@ -1526,7 +1526,7 @@ fn note(text: &str, warn: bool) -> String {
 async fn root_get(State(app): State<App>, h: HeaderMap) -> Response {
     let accept = h.get("accept").and_then(|v| v.to_str().ok()).unwrap_or("");
     if accept.contains("text/event-stream") && !accept.contains("text/html") {
-        return crate::mcp_get().await;
+        return crate::mcp_get(h).await;
     }
     home(app, h).await
 }

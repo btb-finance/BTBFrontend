@@ -1380,7 +1380,12 @@ async fn no_route(uri: axum::http::Uri, h: HeaderMap) -> Response {
 
 // ---- MCP (JSON-RPC over POST, JSON responses) ----
 
-async fn mcp_get() -> Response {
+async fn mcp_get(h: HeaderMap) -> Response {
+    // A person who opens the address in a browser gets the page that says how to connect.
+    let accept = h.get("accept").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if accept.contains("text/html") && !accept.contains("text/event-stream") {
+        return (StatusCode::FOUND, [("location", "/developers#connect"), ("cache-control", "no-store"), ("vary", "accept")]).into_response();
+    }
     // No server-initiated stream: every answer comes back on the POST.
     (StatusCode::METHOD_NOT_ALLOWED, [("allow", "POST")], "").into_response()
 }
@@ -2555,5 +2560,25 @@ mod caller_tests {
         assert_ne!(l("2001:db8:1:2::1"), l("2001:db8:1:3::1"));
         assert_eq!(l("::ffff:1.2.3.4"), "1.2.3.4");
         assert_eq!((l("1.2.3.4"), l("direct")), ("1.2.3.4".into(), "direct".into()));
+    }
+}
+
+#[cfg(test)]
+mod mcp_get_tests {
+    use super::*;
+
+    async fn ask(accept: &'static str) -> Response {
+        let mut h = HeaderMap::new();
+        h.insert("accept", axum::http::HeaderValue::from_static(accept));
+        mcp_get(h).await
+    }
+
+    #[tokio::test]
+    async fn people_get_the_guide_and_clients_get_405() {
+        let r = ask("text/html,application/xhtml+xml,*/*;q=0.8").await;
+        assert_eq!((r.status(), r.headers()["location"].to_str().unwrap()), (StatusCode::FOUND, "/developers#connect"));
+        for a in ["text/event-stream", "application/json, text/event-stream", "*/*", "text/html, text/event-stream"] {
+            assert_eq!(ask(a).await.status(), StatusCode::METHOD_NOT_ALLOWED, "{a}");
+        }
     }
 }

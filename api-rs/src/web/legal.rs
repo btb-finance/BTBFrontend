@@ -219,7 +219,7 @@ const ABOUT: Doc = Doc {
             "<strong>Look after your LP:</strong> <a href=\"/lp-check\">check if it is in range</a> and <a href=\"/alerts\">get a message</a> when it is not.",
             "<strong>Build with our data:</strong> one <a href=\"/developers\">API and MCP server</a> for apps and AI, free to start.",
         ])]),
-        ("Who we are", &[B::P("We are a small team that has worked on BTB for about five years. Our aim is good, open data for every DeFi project, so people can decide with real numbers. Much of our code is public on <a href=\"https://github.com/btb-finance\" rel=\"noopener\" target=\"_blank\">GitHub</a>.")]),
+        ("Who we are", &[B::P("We are a small team that has worked on BTB since 2022. Our aim is good, open data for every DeFi project, so people can decide with real numbers. Much of our code is public on <a href=\"https://github.com/btb-finance\" rel=\"noopener\" target=\"_blank\">GitHub</a>.")]),
         ("Where our numbers come from", &[B::P("We read most prices, pools and balances straight from the blockchains, and some figures from the public data of the projects themselves. When something could not be read, we say so and do not guess. The <a href=\"/status\">Status</a> page shows what works right now.")]),
         ("How we earn money", &[B::P("Looking is free. We charge a fee on some actions, such as swaps, and for heavy use of the API. You see the price before you pay. Our <a href=\"/pricing\">API prices</a> are public.")]),
         ("You keep your keys", &[B::P("We never ask for your secret phrase or private key. If someone who says they are from BTB asks for it, it is a scam. DeFi has real risks, so please read about the <a href=\"/risk\">Risks</a> first. Nothing here is financial advice.")]),
