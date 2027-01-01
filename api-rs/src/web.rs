@@ -1592,7 +1592,9 @@ const post=(u,b)=>fetch(u,{method:'POST',headers:{'content-type':'application/js
 const report=(step,hash,safe,batch)=>post('/api/v1/sign-status',{id:P.id,step,hash,safe:!!safe,batch:!!batch}).catch(()=>{});
 // Stops before a signature when the terms got worse than shown; the next press goes on with the new ones.
 class Changed extends Error{}let least=null;
-const fresh=async s=>{if(!s.swap)return s;say('Refreshing the price...');const r=await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');const min=Number(String(j.quote&&j.quote.minReceived||0).replace(/,/g,''));if(j.changed&&(least===null||min<least*0.999)){least=min;throw new Changed(j.changed)}return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
+// An option's firm price is asked from here, by the signer: the venue decides by place who may trade. Our server checks the answer.
+const option=async s=>{const q=await fetch(s.ask,{cache:'no-store'});let b=await q.json().catch(()=>({}));if(!q.ok)b=Object.assign({error:{}},b,{status:q.status});return post('/api/v1/sign/option/'+P.token+'/'+s.n,b)};
+const fresh=async s=>{if(!s.swap)return s;say('Refreshing the price...');const r=s.ask?await option(s):await fetch('/api/v1/sign/fresh/'+P.token+'/'+s.n);const j=await r.json();if(!r.ok)throw new Error(j.error&&j.error.message||'could not refresh the swap');const min=Number(String(j.quote&&j.quote.minReceived||0).replace(/,/g,''));if(j.changed&&(least===null||min<least*0.999)){least=min;throw new Changed(j.changed)}return Object.assign({},s,{to:j.to,data:j.data,value:j.value})};
 // A bundle: what is left is built again from live balances, before the first signature and before each next part.
 async function rest(){if(!P.bundle)return;say('Reading your live balances...');for(let k=0;;k++){const r=await fetch('/api/v1/sign/rest/'+P.token,{cache:'no-store'});const j=await r.json();
 if(r.ok){P.steps=P.steps.slice(0,j.done?P.steps.length:j.from).map(s=>Object.assign(s,{done:true})).concat(j.steps);if(j.changed)throw new Changed(j.changed);return}
@@ -1730,7 +1732,9 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
     let mut todo: Vec<usize> = (0..sim_steps.len()).filter(|i| !sent_state(i + 1)).collect();
     let all_sent = todo.is_empty() && !sim_steps.is_empty();
     // Staking a position this link opens can only be checked once its number exists.
-    let later = todo.iter().skip(1).position(|i| steps[*i]["waits"] == true).map(|at| todo.split_off(at + 1)).unwrap_or_default();
+    let mut later = todo.iter().skip(1).position(|i| steps[*i]["waits"] == true).map(|at| todo.split_off(at + 1)).unwrap_or_default();
+    // The sale of an option has no price until it is signed; it is run dry then.
+    later.extend(todo.extract_if(.., |i| crate::options::is_sale(&steps[*i])));
     let todo_steps: Vec<crate::sim::Step> = todo.iter().map(|i| { let (t, d, v) = &sim_steps[*i]; crate::sim::Step { to: t, data: d, value: *v } }).collect();
     let (dry_todo, sim_changes, queue, gas_price_res) = futures::join!(
         async { if solana || todo_steps.is_empty() { vec![] } else { crate::sim::steps(&app.http, chain_id, &w, &todo_steps).await } },
@@ -1858,6 +1862,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         let fmt = |a: f64| crate::pools::num_text((a.abs() * 1e6).round() / 1e6);
         let line = |r: &(String, f64, Option<f64>)| format!(r#"<div class="mline"><span class="amt">{} {}</span><span class="muted">{}</span></div>"#, fmt(r.1), esc(&r.0), r.2.map(|u| format!("${}", crate::pools::num_text((u.abs() * 100.0).round() / 100.0))).unwrap_or_default());
         // Change from rounding in a bundle is not worth a line.
+        let money = crate::options::money(&plan).filter(|_| !all_sent).unwrap_or(money);
         let money: Vec<_> = if plan["bundle"].is_array() { money.into_iter().filter(|r| r.2.is_none_or(|u| u.abs() >= 0.005)).collect() } else { money };
         let pay: String = money.iter().filter(|r| r.1 < 0.0).map(line).collect();
         let get: String = money.iter().filter(|r| r.1 > 0.0).map(line).collect();
@@ -1964,7 +1969,7 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         };
         body.push_str(&format!(r#"<tr><td class="n">{n}</td><td class="wrap">{}</td><td class="wrap">{what}</td><td class="n">{}</td>{dry}<td>{status}</td></tr>"#, esc(s(x, "label")), if value > 0 { format!("{} {native}", amount(&format!("{}", value as f64 / 1e18))) } else { "0".into() }));
         let is_done = matches!(state, "confirmed" | "pending" | "unknown" | "queued" | "ready_to_execute");
-        js_steps.push(if solana { let b = if sui { &x["sui"] } else { &x["solana"] }; json!({ "n": n, "tool": b["tool"], "args": b["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "done": is_done }) });
+        js_steps.push(if solana { let b = if sui { &x["sui"] } else { &x["solana"] }; json!({ "n": n, "tool": b["tool"], "args": b["args"], "done": is_done }) } else { json!({ "n": n, "part": x["part"], "waits": x["waits"], "label": x["label"], "to": x["to"], "data": x["data"], "value": x["value"], "swap": !x["swap"].is_null(), "ask": x["swap"]["ask"], "done": is_done }) });
     }
     body.push_str("</tbody></table></div></details>");
     if let Some(alerts) = explained.as_ref().and_then(|e| e["alerts"].as_array()).filter(|a| !a.is_empty()) {

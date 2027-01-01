@@ -1,0 +1,493 @@
+{
+  "slug": "hastra",
+  "name": "Hastra",
+  "category": "RWA",
+  "description": "Dollar vaults over loans of Figure. USDC goes into wYLDS one to one; wYLDS goes into PRIME (home equity loans), AUTO or SMB, whose share price grows. Shares go back to wYLDS at once; wYLDS to USDC is a request that Hastra settles after its checks. Also on Solana.",
+  "website": "https://hastra.io",
+  "docs": "https://github.com/provenance-io/hastra-eth-vault",
+  "defillama": null,
+  "chains": [
+    "ethereum",
+    "base",
+    "avalanche",
+    "ink"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x6aD038cA6C04e885630851278ca0a856Ad9a66Cc",
+      "name": "wYLDS (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x19ebb35279A16207Ec4ba82799CC64715065F7F6",
+      "name": "PRIME (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x997E2Efbce91D170B00EA402e35a66C887EE1da9",
+      "name": "AUTO (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xBd49537Cc9105E8c1651Ed12b94cD9A3D79Bf3d9",
+      "name": "SMB (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x85ADB3Fdc2b052Cd178089DF87B79FBfdafe3cf4",
+      "name": "wYLDS (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x91cea5EE73eEd4fa2bEde28C1f86128D725e523c",
+      "name": "PRIME (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xcB7787e319691e0993103929cF7199bF9dFa4Ec8",
+      "name": "AUTO (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3a5a9F459Fe22e7F966B0088E655baa50610c849",
+      "name": "SMB (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xDA962f7a0308e9D4F2F60c5Aab94f173C26d1A1D",
+      "name": "wYLDS (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0x19ebb35279A16207Ec4ba82799CC64715065F7F6",
+      "name": "PRIME (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xED58fd2cd2c5081C59Da3B179512f3b2137C04C6",
+      "name": "AUTO (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "avalanche",
+      "chainId": 43114,
+      "address": "0xE661366764d23B3dC52385E63c712Ba89AF5Bc10",
+      "name": "SMB (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ink",
+      "chainId": 57073,
+      "address": "0xDA962f7a0308e9D4F2F60c5Aab94f173C26d1A1D",
+      "name": "wYLDS (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ink",
+      "chainId": 57073,
+      "address": "0x19ebb35279A16207Ec4ba82799CC64715065F7F6",
+      "name": "PRIME (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ink",
+      "chainId": 57073,
+      "address": "0xED58fd2cd2c5081C59Da3B179512f3b2137C04C6",
+      "name": "AUTO (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    },
+    {
+      "chain": "ink",
+      "chainId": 57073,
+      "address": "0xD75d90cf3a549469D590c8510fA578c63fecFFC9",
+      "name": "SMB (ERC-4626)",
+      "role": "vault",
+      "proxy": true,
+      "source": "https://github.com/provenance-io/hastra-eth-vault",
+      "keyFunctions": [
+        {
+          "signature": "deposit(uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit the coin and receive shares. Arguments: assets, receiver. Approve the vault first."
+        },
+        {
+          "signature": "redeem(uint256,address,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Give back shares for the coin. Arguments: shares, receiver, owner."
+        },
+        {
+          "signature": "convertToAssets(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an amount of shares is worth in the coin."
+        }
+      ]
+    }
+  ],
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Going from wYLDS back to USDC is a request that Hastra settles later, not at once."
+  ],
+  "notes": "Also on Solana.",
+  "sources": [
+    "https://github.com/provenance-io/hastra-eth-vault"
+  ],
+  "researchedAt": "2026-12-31"
+}

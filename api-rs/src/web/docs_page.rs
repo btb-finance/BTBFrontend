@@ -28,7 +28,7 @@ const MANUAL: &[Section] = &[
 <tr><td>Swap</td><td>KyberSwap on EVM chains, Jupiter on Solana.</td></tr>
 <tr><td>Bridge</td><td>LI.FI, from one chain to another in one signature.</td></tr>
 </tbody></table>
-<p>A few kinds of pools, such as Algebra, are listed with their data but cannot be added to here yet. Those pools have no Add LP button.</p>"## },
+<p>A few kinds of pools, such as Alandale's, are listed with their data but cannot be added to here yet. Those pools have no Add LP button.</p>"## },
     Section { group: "Pools and liquidity", id: "pools", title: "Pools", body: r##"
 <p>The list can be filtered by chain, DEX, risk, minimum TVL, stable pairs and real world assets, and sorted by fees, APR or TVL. Each pool card shows APR, TVL and 24 hour fees.</p>
 <ul>
@@ -52,7 +52,7 @@ const MANUAL: &[Section] = &[
 <li><b>Remove</b> 25%, 50% or 75%, or <b>remove all and close</b>. The minimum you receive is worked out from a dry run of the removal.</li>
 <li><b>Claim and unstake</b> for positions staked in a gauge.</li>
 </ul>
-<p>Management works for Uniswap V3 style and Slipstream positions. Positions held by a smart wallet, and Ramses, Algebra, V4 and Giga farm positions, show no buttons yet. Tokens come back as the wrapped token, such as WETH. To rebalance, remove everything and add liquidity again at a new range.</p>"## },
+<p>Management works for Uniswap V3 style, Slipstream, QuickSwap and Metric positions. Positions held by a smart wallet, and Ramses, Alandale, Uniswap V4 and Giga farm positions, show no buttons yet. Tokens come back as the wrapped token, such as WETH. To rebalance, remove everything and add liquidity again at a new range.</p>"## },
     Section { group: "Pools and liquidity", id: "earn", title: "Earn", body: r##"
 <p>Pick a token and a chain and Earn ranks lending markets, vaults, savings and staking, with pools after them. Where a one tap deposit exists (Aave V3 and V4, Morpho and other vaults) the Deposit button builds the steps for your wallet. Other markets show their rate only.</p>"## },
     Section { group: "Swap and tokens", id: "swap", title: "Swap and bridge", body: r##"

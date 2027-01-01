@@ -1,0 +1,165 @@
+{
+  "slug": "quickswap",
+  "name": "QuickSwap",
+  "category": "Dexs",
+  "description": "Algebra concentrated liquidity on Polygon (V3 and V4) and Base (V4), and the QuickX order book on Base.",
+  "website": "https://quickswap.exchange",
+  "docs": "https://docs.quickswap.exchange",
+  "chains": [
+    "polygon",
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x411b0fAcC3489691f28ad58c47006AF5E3Ab3A28",
+      "name": "AlgebraFactory (V3)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "poolByPair(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The pair's own pool, or the zero address."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x8eF88E4c7CfbbaC1C163f7eddd4B578792201de6",
+      "name": "NonfungiblePositionManager (V3)",
+      "role": "positionManager",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Take liquidity out."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": false,
+          "description": "Collect tokens owed."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x134c1dBE4860A9cAaf89002574fFe814772D9904",
+      "name": "AlgebraFactory (V4)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "poolByPair(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The pair's own pool, or the zero address."
+        }
+      ]
+    },
+    {
+      "chain": "polygon",
+      "chainId": 137,
+      "address": "0x7219C5d9928DB34973b5397d0b6ef00622dD3E8f",
+      "name": "NonfungiblePositionManager (V4)",
+      "role": "positionManager",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Take liquidity out."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": false,
+          "description": "Collect tokens owed."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xC5396866754799B9720125B104AE01d935Ab9C7b",
+      "name": "AlgebraFactory (V4)",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "poolByPair(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "The pair's own pool, or the zero address."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x84715977598247125C3D6E2e85370d1F6fDA1eaF",
+      "name": "NonfungiblePositionManager (V4)",
+      "role": "positionManager",
+      "proxy": false,
+      "source": "https://docs.quickswap.exchange/overview/contracts-and-addresses",
+      "keyFunctions": [
+        {
+          "signature": "mint((address,address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))",
+          "kind": "write",
+          "payable": true,
+          "description": "Open a position."
+        },
+        {
+          "signature": "decreaseLiquidity((uint256,uint128,uint256,uint256,uint256))",
+          "kind": "write",
+          "payable": false,
+          "description": "Take liquidity out."
+        },
+        {
+          "signature": "collect((uint256,address,uint128,uint128))",
+          "kind": "write",
+          "payable": false,
+          "description": "Collect tokens owed."
+        }
+      ]
+    }
+  ],
+  "defillama": null,
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Concentrated positions earn nothing while the price is out of their range."
+  ],
+  "notes": "QuickX trades under KalqiX's bridge contract on Base; BTB only reads it.",
+  "sources": [
+    "https://docs.quickswap.exchange/overview/contracts-and-addresses"
+  ],
+  "researchedAt": "2026-12-31"
+}

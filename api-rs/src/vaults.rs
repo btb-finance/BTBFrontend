@@ -17,6 +17,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, LazyLock, RwLock};
 use std::time::Duration;
 
+#[path = "threef.rs"]
+mod threef;
+
 /// keccak256("Deposit(address,address,uint256,uint256)")
 const DEPOSIT: &str = "0xdcbc1c05240f31ff3ad067ef1ee35ce4997762752e3a095284754544f4c709d7";
 /// Ember's vaults have the standard shape and log a deposit of their own with the vault first (seen on Bitwise Premium+,
@@ -80,6 +83,10 @@ fn priced_as(chain: i64, coin: &str) -> (i64, String) {
         (143, GAS_COIN) => (143, "0x3bd359c1119da7da1d913d1c4d2b7c461115433a".into()),
         // Treehouse counts in units of its own that are wstETH one to one.
         (1, "0x1b6238e95bbcabee58997c99badd4154ad68ba92") => (1, "0x7f39c581f595b53c5cb19bd0b3f8da6c935e2ca0".into()),
+        // Hastra's wYLDS: its contract mints and redeems it one to one for USDC. Most of its chains have no pool for it.
+        (1, "0x6ad038ca6c04e885630851278ca0a856ad9a66cc") => (1, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into()),
+        (8453, "0x85adb3fdc2b052cd178089df87b79fbfdafe3cf4") => (8453, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913".into()),
+        (43114 | 57073, "0xda962f7a0308e9d4f2f60c5aab94f173c26d1a1d") => (1, "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48".into()),
         (c, a) => (c, crate::tokens::wrapped_native(c).filter(|_| a == GAS_COIN).unwrap_or(a).to_string()),
     }
 }
@@ -139,6 +146,9 @@ struct Vault {
     /// Rounds in a row without an answer: its numbers are old, so it is not shown.
     #[serde(default)]
     silent: u32,
+    /// BTB builds nothing for it: where to go instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    only: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -726,6 +736,7 @@ async fn round(http: &reqwest::Client, chain: i64, c: &mut Chain, known: &HashMa
     seen.extend(known.keys().filter(|k| k.0 == chain).map(|k| k.1.clone()));
     seen.extend(crate::registry::vault_like(chain));
     seen.extend(seeds(chain));
+    seen.extend(crate::makers::platforms().into_keys().filter(|k| k.0 == chain).map(|k| k.1));
     seen.retain(|a| crate::poolsync::is_addr(a) && !c.vaults.contains_key(a) && (!c.others.contains_key(a) || known.contains_key(&(chain, a.clone()))));
 
     // Size and price of every vault, old and new, in one program. The search took a while: a fresh block.
@@ -887,6 +898,7 @@ pub fn start(http: reqwest::Client, index: crate::store::Index) {
                 ALL.write().unwrap().insert(*chain, Arc::new(c));
             }
         }
+        threef::load();
         tokio::time::sleep(FIRST).await;
         loop {
             crate::lastrun::job("vaults", "start");
@@ -895,6 +907,7 @@ pub fn start(http: reqwest::Client, index: crate::store::Index) {
             use futures::StreamExt;
             let jobs: Vec<futures::future::BoxFuture<'static, ()>> = LOGS.iter().map(|l| Box::pin(one(http.clone(), l.0, known.clone())) as _).collect();
             futures::stream::iter(jobs).buffer_unordered(3).collect::<Vec<()>>().await;
+            threef::refresh(&http).await;
             crate::lastrun::job("vaults", "done");
             crate::feedgen::bump();
             tokio::time::sleep(ROUND).await;
@@ -936,7 +949,12 @@ fn believable(apy: f64) -> bool {
 
 pub const UNVERIFIED: &str = "BTB does not know who made this vault. The name is only what the contract calls itself, and a vault with this shape can be written to keep your money. Check the project yourself before you put anything in.";
 
-fn show(chain: i64, addr: &str, v: &Vault, c: &Chain) -> Value {
+/// Said instead of the general text when the vault stands on a platform BTB knows: that is all it proves.
+fn on_platform(p: &str) -> String {
+    format!("This vault stands on {p}, whose own list has it, but anyone can make a vault there and BTB does not know who runs this one. The name is only what the contract calls itself. Check who runs it before you put anything in.")
+}
+
+fn show(chain: i64, addr: &str, v: &Vault, c: &Chain, platform: Option<&String>) -> Value {
     let r2 = |x: f64| crate::pools::num(crate::pools::js_round(x * 100.0) / 100.0);
     let (week, month) = (rate(v, c.read, 7), rate(v, c.read, 30));
     let ok = |r: Option<(f64, f64)>| r.map(|x| x.0).filter(|x| believable(*x));
@@ -946,7 +964,7 @@ fn show(chain: i64, addr: &str, v: &Vault, c: &Chain) -> Value {
         "token": c.coins[&v.coin].symbol, "tokenAddress": v.coin,
         "tvlUsd": v.usd.map(|x| crate::pools::num(x.round())), "totalAssets": v.total, "sharePrice": v.price,
         "apyPct": ok(week).map(r2), "apyDays": ok(week).and(week).map(|x| r2(x.1)), "apy30dPct": ok(month).map(r2), "apy30dDays": ok(month).and(month).map(|x| r2(x.1)), "apyNote": jump,
-        "madeBy": v.maker, "unverified": v.maker.is_none(),
+        "madeBy": v.maker, "platform": platform, "unverified": v.maker.is_none(),
         "test": match &v.test {
             Some(x) => json!({
                 "amountUsd": x.usd, "depositWorks": x.works,
@@ -963,8 +981,13 @@ fn show(chain: i64, addr: &str, v: &Vault, c: &Chain) -> Value {
     if v.coin == GAS_COIN {
         o["howToDeposit"] = json!("Takes the chain's own coin, not a token: deposit on the project's own site.");
     }
+    if let Some(x) = &v.only {
+        o["howToDeposit"] = json!(x);
+        o["viewOnly"] = json!(true);
+        o["warning"] = json!(threef::RISK);
+    }
     if v.maker.is_none() {
-        o["warning"] = json!(UNVERIFIED);
+        o["warning"] = json!(platform.map_or_else(|| UNVERIFIED.to_string(), |p| on_platform(p)));
     }
     o
 }
@@ -989,14 +1012,22 @@ pub async fn find_vaults(a: &Map<String, Value>) -> Result<Value, ToolError> {
     };
     let n = limit(a, 100.0, 20)?;
     let skip = opt_num(a, "offset")?.unwrap_or(0.0).max(0.0) as usize;
-    let all: Vec<(i64, Arc<Chain>)> = { let g = ALL.read().unwrap(); LOGS.iter().filter(|l| chain.is_none_or(|c| c == l.0)).filter_map(|l| Some((l.0, g.get(&l.0)?.clone()))).collect() };
+    let mut all: Vec<(i64, Arc<Chain>)> = { let g = ALL.read().unwrap(); LOGS.iter().filter(|l| chain.is_none_or(|c| c == l.0)).filter_map(|l| Some((l.0, g.get(&l.0)?.clone()))).collect() };
     let waiting: Vec<String> = LOGS.iter().filter(|l| chain.is_none_or(|c| c == l.0) && !all.iter().any(|x| x.0 == l.0)).map(|l| crate::portfolio::chain_label(l.0)).collect();
+    let read = all.len();
+    all.extend(threef::all().into_iter().filter(|x| chain.is_none_or(|c| c == x.0)));
+    let maker = opt_str(a, "madeBy")?.map(|t| t.trim().to_lowercase()).filter(|t| !t.is_empty());
+    let platforms = crate::makers::platforms();
+    let by = |id: i64, addr: &String, v: &Vault| maker.as_ref().is_none_or(|q| v.maker.iter().chain(platforms.get(&(id, addr.clone()))).any(|m| m.to_lowercase().contains(q.as_str())));
     let (mut rows, mut hidden, mut odd, mut unsized_) = (Vec::new(), 0, 0, 0);
     for (id, c) in &all {
         for (addr, v) in c.vaults.iter().filter(|(_, v)| v.silent == 0) {
             let k = &c.coins[&v.coin];
             if let Some(x) = &one {
                 if x == addr { rows.push((*id, addr, v, c)); }
+                continue;
+            }
+            if !by(*id, addr, v) {
                 continue;
             }
             if token.as_ref().is_some_and(|q| if q.starts_with("0x") { *q != v.coin } else { !same_coin(&k.symbol, q) }) {
@@ -1012,11 +1043,12 @@ pub async fn find_vaults(a: &Map<String, Value>) -> Result<Value, ToolError> {
         }
     }
     let key = |v: &Vault, c: &Chain| if by_size { v.usd.unwrap_or(0.0) } else { rate(v, c.read, 7).map(|x| x.0).filter(|x| believable(*x)).unwrap_or(f64::MIN) };
-    // Vaults of known makers always come before the others, whatever rate those show.
-    rows.sort_by(|x, y| y.2.maker.is_some().cmp(&x.2.maker.is_some()).then(key(y.2, y.3).partial_cmp(&key(x.2, x.3)).unwrap_or(std::cmp::Ordering::Equal)));
+    // Vaults of known makers always come before the others, whatever rate those show, and what BTB cannot build comes last.
+    let class = |v: &Vault| (v.maker.is_none(), v.only.is_some());
+    rows.sort_by(|x, y| class(x.2).cmp(&class(y.2)).then(key(y.2, y.3).partial_cmp(&key(x.2, x.3)).unwrap_or(std::cmp::Ordering::Equal)));
     let total = rows.len();
     let list: Vec<Value> = rows.into_iter().skip(skip).take(n).map(|(id, addr, v, c)| {
-        let mut o = show(id, addr, v, c);
+        let mut o = show(id, addr, v, c, platforms.get(&(id, addr.clone())));
         if let Some(d) = &v.doubt { o["numbersNotTrusted"] = json!(format!("Do not rely on these numbers: {d}.")); }
         o
     }).collect();
@@ -1031,7 +1063,7 @@ pub async fn find_vaults(a: &Map<String, Value>) -> Result<Value, ToolError> {
     if !waiting.is_empty() { notes.push(format!("Not read yet since this server started: {}. Ask again in some minutes; this is not a list of all vaults there.", waiting.join(", "))); }
     Ok(json!({
         "matches": total, "unverifiedLeftOut": hidden, "vaults": list,
-        "chains": all.iter().map(|(id, c)| json!({ "chain": crate::portfolio::chain_label(*id), "vaults": c.vaults.len(), "readAt": chrono::DateTime::from_timestamp(c.read, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()), "blockSamples": c.done, "blockSamplesPlanned": c.goal, "blockSamplesMissed": c.missed })).collect::<Vec<_>>(),
+        "chains": all.iter().take(read).map(|(id, c)| json!({ "chain": crate::portfolio::chain_label(*id), "vaults": c.vaults.len(), "readAt": chrono::DateTime::from_timestamp(c.read, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()), "blockSamples": c.done, "blockSamplesPlanned": c.goal, "blockSamplesMissed": c.missed })).collect::<Vec<_>>(),
         "notYetRead": waiting, "notes": notes,
     }))
 }
@@ -1045,10 +1077,11 @@ pub fn definitions(read: &Value) -> Vec<Value> {
     vec![json!({
         "name": "find_vaults",
         "title": "Find standard vaults of any project",
-        "description": "Standard vaults (ERC-4626) on the main EVM chains, found on the chain itself by their shape, not project by project: coin, size, what the share price really earned over the last week and month, who made it, and whether a pretended deposit went in and came back out at once. Vaults whose maker BTB does not know are left out by default; includeUnverified shows them with a warning, and they are never a recommendation. build_vault_deposit and build_vault_withdraw work with every vault listed. To compare all ways to earn on a token use compare_yield.",
+        "description": "Standard vaults (ERC-4626) on the main EVM chains, found on the chain itself by their shape, not project by project: coin, size, what the share price really earned over the last week and month, who made it, and whether a pretended deposit went in and came back out at once. Vaults whose maker BTB does not know are left out by default; includeUnverified shows them with a warning, and they are never a recommendation. build_vault_deposit and build_vault_withdraw work with every vault listed that is not viewOnly. Shares of 3F are listed too, to look at only (viewOnly). To compare all ways to earn on a token use compare_yield.",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Only this chain, by name or id. Default: all that are read." },
             "token": { "type": "string", "description": "The coin the vault takes: symbol or address, e.g. \"USDC\", \"WETH\". Default all." },
+            "madeBy": { "type": "string", "description": "Part of the maker's name, or of the platform it stands on, e.g. \"Hastra\", \"628 Labs\", \"IPOR Fusion\"." },
             "vault": { "type": "string", "description": "One vault by its address, whatever its size or maker." },
             "minTvlUsd": { "type": "number", "minimum": 0, "description": "Smallest size in dollars. Default 100000." },
             "instantOnly": { "type": "boolean", "description": "Only vaults where at least 99% of a pretended deposit came back at once." },
@@ -1136,7 +1169,7 @@ mod tests {
         assert!((((head.0 - at) * 2) as i64 - 30 * DAY).abs() < 60);
         let mut c = Chain { read: t, ..Default::default() };
         c.coins.insert(String::new(), Coin::default());
-        assert_eq!(show(1, "0x0", &old, &c)["apy30dDays"].as_f64(), Some(30.0));
+        assert_eq!(show(1, "0x0", &old, &c, None)["apy30dDays"].as_f64(), Some(30.0));
     }
 
     #[test]

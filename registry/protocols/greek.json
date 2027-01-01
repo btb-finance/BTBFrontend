@@ -1,0 +1,200 @@
+{
+  "slug": "greek",
+  "name": "Greek",
+  "category": "Options",
+  "description": "Covered calls and cash secured puts settled in tokens. A seller locks a coin or dollars and gets a premium at once; the buyer may exercise only in the hour after the end. Bebop Options trades the same contracts. The factory is also deployed on BNB Chain, Robinhood Chain and Ink, where no option had been made on 2026-12-31. The factory is not verified on explorers.",
+  "website": "https://greek.fi",
+  "docs": "https://apidocs.greek.fi",
+  "defillama": null,
+  "chains": [
+    "ethereum",
+    "base",
+    "hemi"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x999999999999c45B20e740009ae8Aa33ddc50d55",
+      "name": "Option Factory v1.4",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://github.com/greekfi/sdk/blob/main/deployments/v1.4.json",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        },
+        {
+          "signature": "permissions(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an operator may do with an owner's option tokens (1 transfer, 2 mint)."
+        },
+        {
+          "signature": "setPermissions(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Set an operator's permission; 0 takes it back."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x9999999999906A9a5B3CFB1151Ac6812B3042191",
+      "name": "Option Factory v1.3 (older options)",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://api00.greek.fi/greek/v1/chains (retiredFactories); code read on chain",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xbbbbbBB520d69a9775E85b458C58c648259FAD5F",
+      "name": "BebopSettlement",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.bebop.xyz (options API); api00.greek.fi/greek/v1/chains",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x999999999999c45B20e740009ae8Aa33ddc50d55",
+      "name": "Option Factory v1.4",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://github.com/greekfi/sdk/blob/main/deployments/v1.4.json",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        },
+        {
+          "signature": "permissions(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an operator may do with an owner's option tokens (1 transfer, 2 mint)."
+        },
+        {
+          "signature": "setPermissions(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Set an operator's permission; 0 takes it back."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9999999999906A9a5B3CFB1151Ac6812B3042191",
+      "name": "Option Factory v1.3 (older options)",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://api00.greek.fi/greek/v1/chains (retiredFactories); code read on chain",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xbbbbbBB520d69a9775E85b458C58c648259FAD5F",
+      "name": "BebopSettlement",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.bebop.xyz (options API); api00.greek.fi/greek/v1/chains",
+      "keyFunctions": []
+    },
+    {
+      "chain": "hemi",
+      "chainId": 43111,
+      "address": "0x999999999999c45B20e740009ae8Aa33ddc50d55",
+      "name": "Option Factory v1.4",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://github.com/greekfi/sdk/blob/main/deployments/v1.4.json",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        },
+        {
+          "signature": "permissions(address,address)",
+          "kind": "read",
+          "payable": false,
+          "description": "What an operator may do with an owner's option tokens (1 transfer, 2 mint)."
+        },
+        {
+          "signature": "setPermissions(address,uint256)",
+          "kind": "write",
+          "payable": false,
+          "description": "Set an operator's permission; 0 takes it back."
+        }
+      ]
+    },
+    {
+      "chain": "hemi",
+      "chainId": 43111,
+      "address": "0x9999999999906A9a5B3CFB1151Ac6812B3042191",
+      "name": "Option Factory v1.3 (older options)",
+      "role": "factory",
+      "proxy": null,
+      "source": "https://api00.greek.fi/greek/v1/chains (retiredFactories); code read on chain",
+      "keyFunctions": [
+        {
+          "signature": "receipts(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether a receipt token was made by this factory."
+        }
+      ]
+    },
+    {
+      "chain": "hemi",
+      "chainId": 43111,
+      "address": "0xbbbbbBB520d69a9775E85b458C58c648259FAD5F",
+      "name": "BebopSettlement",
+      "role": "router",
+      "proxy": null,
+      "source": "https://docs.bebop.xyz (options API); api00.greek.fi/greek/v1/chains",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "The option factory is not verified on explorers and its owner can pause redemption.",
+    "A seller gives up the gain above the strike (call) or must buy at the strike (put).",
+    "The venue serves no people in the US, Canada, Singapore, China and some other places."
+  ],
+  "notes": "BTB shows options and can redeem ended ones on Base; it does not sell them.",
+  "sources": [
+    "https://api00.greek.fi/greek/v1/chains (retiredFactories); code read on chain",
+    "https://docs.bebop.xyz (options API); api00.greek.fi/greek/v1/chains",
+    "https://github.com/greekfi/sdk/blob/main/deployments/v1.4.json"
+  ],
+  "researchedAt": "2026-12-31"
+}

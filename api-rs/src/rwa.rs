@@ -1,5 +1,6 @@
 //! rwa_tokens: real world asset tokens (tokenized treasuries, money market funds, stocks, ETFs, gold, credit, real
-//! estate...) with who issues them and their contract on every chain, from CoinGecko's RWA categories. Built in the
+//! estate...) with who issues them and their contract on every chain, from CoinGecko's RWA categories, Coinbase and the
+//! projects read by rwasources.rs. Built in the
 //! background and refreshed every 12 hours; calls read the built catalog.
 
 use crate::tools::{opt_bool, opt_str, ToolError};
@@ -128,6 +129,11 @@ pub fn chain_id_of(chain: &str) -> Option<i64> {
         "linea" => Some(59144),
         "berachain" => Some(80094),
         "scroll" => Some(534352),
+        "monad" => Some(143),
+        "x-layer" => Some(196),
+        "arc" => Some(5042),
+        "ink" => Some(57073),
+        "plume" => Some(98866),
         _ => None,
     }
 }
@@ -153,6 +159,47 @@ pub struct Token {
     pub source: Option<String>,
     pub change_30d: Option<f64>,
     pub chains: BTreeMap<String, String>,
+    /// What the project itself says and what BTB read of it (rwasources.rs).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<Own>,
+}
+
+/// None in kyc, us or how: not known.
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Own {
+    pub source: String,
+    pub link: String,
+    /// Tokens on each chain; a chain that is not here was not read.
+    pub supplies: BTreeMap<String, f64>,
+    /// A price only the issuer names and nobody can check: never used for a size.
+    pub claimed: Option<f64>,
+    pub note: Option<String>,
+    pub kyc: Option<String>,
+    pub us: Option<String>,
+    pub how: Option<String>,
+}
+
+/// Joins what the projects say to the catalog, by address on a chain. What the catalog has already stays; gaps are filled.
+fn join_own(tokens: &mut HashMap<String, Token>, found: Vec<Token>) {
+    let mut at: HashMap<(String, String), String> = tokens.iter().flat_map(|(id, t)| t.chains.iter().map(move |(c, a)| ((c.clone(), a.to_lowercase()), id.clone()))).collect();
+    for f in found {
+        let keys: Vec<(String, String)> = f.chains.iter().map(|(c, a)| (c.clone(), a.to_lowercase())).collect();
+        let id = keys.iter().find_map(|k| at.get(k)).cloned().unwrap_or_else(|| f.id.clone());
+        keys.into_iter().for_each(|k| { at.insert(k, id.clone()); });
+        match tokens.get_mut(&id).filter(|t| t.id != f.id) {
+            None => { tokens.insert(id, f); }
+            Some(t) => {
+                f.chains.into_iter().for_each(|(c, a)| { t.chains.entry(c).or_insert(a); });
+                t.issuer = t.issuer.take().or(f.issuer);
+                t.nav_price = t.nav_price.or(f.nav_price);
+                t.total_supply = f.total_supply.or(t.total_supply);
+                if t.market_cap <= 0.0 {
+                    t.market_cap = f.market_cap;
+                }
+                t.own = f.own;
+            }
+        }
+    }
 }
 
 /// Snapshot of the current RWA catalog for other modules (such as the tokenized stocks tracker).
@@ -434,6 +481,7 @@ pub async fn refresh_coinbase(http: &reqwest::Client) -> usize {
                 source: Some("coinbase".into()),
                 change_30d: None,
                 chains,
+                own: None,
             });
             added += 1;
         }
@@ -475,6 +523,7 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
                     source: Some("coingecko".into()),
                     change_30d: c["price_change_percentage_30d_in_currency"].as_f64(),
                     chains: BTreeMap::new(),
+                    own: None,
                 });
                 if !t.types.iter().any(|x| x == ty) {
                     t.types.push(ty.to_string());
@@ -502,7 +551,7 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
                     id: id.to_string(), name: c["name"].as_str().unwrap_or("").to_string(), symbol: c["symbol"].as_str().unwrap_or("").to_uppercase(),
                     types: vec![ty.to_string()], issuer: None, market_cap: c["market_cap"].as_f64().unwrap_or(0.0), price: c["current_price"].as_f64(),
                     nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: Some("coingecko".into()),
-                    change_30d: c["price_change_percentage_30d_in_currency"].as_f64(), chains: BTreeMap::new(),
+                    change_30d: c["price_change_percentage_30d_in_currency"].as_f64(), chains: BTreeMap::new(), own: None,
                 });
             }
             pace().await;
@@ -603,16 +652,20 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
                     source: Some("coinbase".into()),
                     change_30d: None,
                     chains,
+                    own: None,
                 });
             }
         }
     }
+
+    join_own(&mut by_id, crate::rwasources::all(http).await);
 
     if by_id.is_empty() {
         anyhow::bail!("Both CoinGecko and Coinbase answered nothing");
     }
     if let Some(old) = CATALOG.read().unwrap().as_ref() {
         keep_unread(&mut by_id, &old.tokens, &failed);
+        keep_own(&mut by_id, &old.tokens);
     }
     let mut tokens: Vec<Token> = by_id.into_values().collect();
     tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
@@ -652,6 +705,17 @@ pub fn start(http: reqwest::Client) {
     });
 }
 
+/// A project that did not answer this time (none of its tokens came) keeps the ones it had.
+fn keep_own(new: &mut HashMap<String, Token>, old: &[Token]) {
+    let came: std::collections::HashSet<String> = new.values().filter_map(|t| t.own.as_ref().map(|o| o.source.clone())).collect();
+    for t in old.iter().filter(|t| t.own.as_ref().is_some_and(|o| !came.contains(&o.source))) {
+        match new.get_mut(&t.id) {
+            Some(n) => n.own = t.own.clone(),
+            None => { new.insert(t.id.clone(), t.clone()); }
+        }
+    }
+}
+
 /// A kind that could not be read keeps its tokens from the last list. Without this a restart at a busy moment left the
 /// pages for gold and bonds empty (2026-12-30).
 fn keep_unread(new: &mut HashMap<String, Token>, old: &[Token], failed: &[&str]) {
@@ -665,8 +729,57 @@ mod keep_test {
     use super::*;
 
     #[test]
+    fn what_a_project_says_fills_gaps_only() {
+        let t = |id: &str, cap: f64, at: &[(&str, &str)]| Token { id: id.into(), name: id.into(), symbol: id.into(), types: vec!["credit".into()], issuer: None, market_cap: cap, price: None, nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: at.iter().map(|(c, a)| (c.to_string(), a.to_string())).collect(), own: None };
+        let mut have = HashMap::from([("jaaa".to_string(), t("jaaa", 600.0, &[("ethereum", "0xAB")]))]);
+        let mut f = t("own-jaaa-0xab", 687.0, &[("ethereum", "0xab"), ("arc", "0xcd")]);
+        (f.issuer, f.nav_price, f.total_supply) = (Some("Centrifuge".into()), Some(1.06), Some(648.0));
+        f.own = Some(Own { source: "Centrifuge".into(), claimed: Some(100.0), ..Default::default() });
+        let mut alone = t("own-town-0xee", 0.0, &[("base", "0xee")]);
+        (alone.own, alone.total_supply) = (f.own.clone(), Some(5.0));
+        join_own(&mut have, vec![f, alone.clone()]);
+        let j = &have["jaaa"];
+        assert_eq!((have.len(), j.market_cap, j.nav_price, j.chains.len(), j.issuer.as_deref()), (2, 600.0, Some(1.06), 2, Some("Centrifuge")));
+        // Joined again (the list is refreshed on top of itself): still one.
+        join_own(&mut have, vec![alone]);
+        assert_eq!(have.len(), 2);
+        // The project does not answer the next time: its token stays. When it answers, what it dropped goes.
+        let old: Vec<Token> = have.values().cloned().collect();
+        let mut next = HashMap::new();
+        keep_own(&mut next, &old);
+        assert_eq!(next.len(), 2);
+        let mut next = HashMap::from([("jaaa".to_string(), have["jaaa"].clone())]);
+        keep_own(&mut next, &old);
+        assert_eq!(next.len(), 1);
+        // No price anyone can check: none is given.
+        assert_eq!(resolve_price(&have["own-town-0xee"], None), (None, None));
+    }
+
+    /// The projects joined to Coinbase's list, kept in BTB_DATA_DIR for a server started there.
+    #[tokio::test]
+    #[ignore = "asks public nodes, Coinbase and Centrifuge"]
+    async fn joined_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::rank(&http).await;
+        assert!(refresh_coinbase(&http).await > 0);
+        let mut m: HashMap<String, Token> = catalog_snapshot().unwrap().1.into_iter().map(|t| (t.id.clone(), t)).collect();
+        let before = m.len();
+        join_own(&mut m, crate::rwasources::all(&http).await);
+        let mut tokens: Vec<Token> = m.into_values().collect();
+        tokens.sort_by(|a, b| b.market_cap.total_cmp(&a.market_cap));
+        println!("{before} tokens before, {} after", tokens.len());
+        let c = Catalog { built_at: chrono::Utc::now().timestamp(), tokens };
+        std::fs::write(cache_file(), serde_json::to_string(&c).unwrap()).unwrap();
+        *CATALOG.write().unwrap() = Some(c);
+        for q in ["townREIT", "deSPXA", "PRIME"] {
+            let v = rwa_tokens(json!({ "query": q }).as_object().unwrap(), &PoolMoney::new()).ok().unwrap();
+            println!("{}", serde_json::to_string_pretty(&v["tokens"][0]).unwrap());
+        }
+    }
+
+    #[test]
     fn a_kind_that_was_not_read_stays() {
-        let t = |id: &str, ty: &str| Token { id: id.into(), name: id.into(), symbol: id.into(), types: vec![ty.into()], issuer: None, market_cap: 1.0, price: None, nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new() };
+        let t = |id: &str, ty: &str| Token { id: id.into(), name: id.into(), symbol: id.into(), types: vec![ty.into()], issuer: None, market_cap: 1.0, price: None, nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new(), own: None };
         let old = [t("xaut", "gold"), t("gone", "stock"), t("nvda", "stock")];
         let mut new = HashMap::from([("nvda".to_string(), t("nvda", "stock"))]);
         keep_unread(&mut new, &old, &["gold"]);
@@ -690,6 +803,9 @@ fn yield_30d(t: &Token) -> Value {
 
 /// Who can buy it and how, by issuer. Terms change: always point to the issuer's own pages.
 fn access(t: &Token) -> Value {
+    if let Some(o) = t.own.as_ref().filter(|o| o.kyc.is_some() || o.us.is_some()) {
+        return json!({ "kyc": o.kyc, "usPersons": o.us, "howToBuy": o.how, "note": format!("From {}; what is null is not known. Check its own pages before buying: {}", o.source, o.link) });
+    }
     let i = t.issuer.as_deref().unwrap_or("").to_lowercase();
     let (kyc, us, how) = if i.contains("blackrock") || i.contains("apollo") || i.contains("hamilton") {
         ("qualified purchasers only, through Securitize; high minimum investment", "restricted", "Mint and redeem with the issuer after onboarding; transfers only between approved wallets")
@@ -713,6 +829,18 @@ fn access(t: &Token) -> Value {
     json!({ "kyc": kyc, "usPersons": us, "howToBuy": how, "note": "Summary of the issuer's usual terms; check its own pages before buying." })
 }
 
+/// Who may hold a listed real world asset, in one sentence; None for any other token or an issuer we have no terms of.
+pub fn holder_note(chain: i64, address: &str) -> Option<String> {
+    let g = CATALOG.read().unwrap();
+    let t = g.as_ref()?.tokens.iter().find(|t| t.chains.iter().any(|(c, a)| a.eq_ignore_ascii_case(address) && chain_id_of(c) == Some(chain)))?;
+    says_who(t)
+}
+
+fn says_who(t: &Token) -> Option<String> {
+    let a = access(t);
+    Some(format!("{} is a token of {}: {}; {}. Check the issuer's own terms before you hold it.", t.symbol, t.issuer.as_deref()?, a["kyc"].as_str()?, a["usPersons"].as_str()?))
+}
+
 /// Resolve token price in order: live on-chain pool price (prices.rs), then CoinGecko, then Coinbase NAV feed.
 pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Option<&'static str>) {
     let keys: Vec<(i64, String)> = t
@@ -733,7 +861,7 @@ pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Opt
         return (Some(p), Some("coingecko"));
     }
     if let Some(p) = t.nav_price.filter(|p| p.is_finite() && *p > 0.0) {
-        return (Some(p), Some("nav_feed"));
+        return (Some(p), Some(if t.own.is_some() { "issuer_nav" } else { "nav_feed" }));
     }
     (None, None)
 }
@@ -754,7 +882,15 @@ pub fn pool_money(snap: &crate::snapshot::Snapshot) -> PoolMoney {
 }
 
 /// "no", "yes", "depends" or "unknown": may people in the US buy it, from the issuer's usual terms above.
-fn us_allowed(access: &Value) -> &'static str {
+/// Who a token at this address is for: its issuer and the issuer's usual terms. None when BTB's list does not know it.
+pub fn access_of(address: &str) -> Option<(String, Value)> {
+    let guard = CATALOG.read().unwrap();
+    let t = guard.as_ref()?.tokens.iter().find(|t| t.chains.values().any(|a| a.eq_ignore_ascii_case(address)))?;
+    let a = access(t);
+    Some((t.issuer.clone().filter(|_| a["kyc"].is_string())?, a))
+}
+
+pub(crate) fn us_allowed(access: &Value) -> &'static str {
     match access["usPersons"].as_str() {
         None => "unknown",
         Some(x) if x.starts_with("allowed") => "yes",
@@ -906,7 +1042,7 @@ pub fn rwa_tokens(a: &Map<String, Value>, money: &PoolMoney) -> Result<Value, To
                 "mainChain": main.as_ref().map(|c| json!({ "chain": c, "address": t.chains.get(c) })),
                 "canSwapOnBtb": pool_count > 0 && main.as_deref().is_some_and(|c| SWAP_CHAINS.contains(&c)),
                 "name": t.name, "symbol": t.symbol, "types": t.types, "issuer": t.issuer, "wrapped": t.name.starts_with("Wrapped "),
-                "marketCapUsdAllChains": round(t.market_cap),
+                "marketCapUsdAllChains": if t.market_cap <= 0.0 && t.own.is_some() { Value::Null } else { json!(round(t.market_cap)) },
                 "priceUsd": price_usd,
                 "priceSource": price_source,
                 "yieldFromPrice30dPct": yield_30d(t), "access": access,
@@ -919,7 +1055,15 @@ pub fn rwa_tokens(a: &Map<String, Value>, money: &PoolMoney) -> Result<Value, To
                 if let Some(isin) = &t.isin {
                     m.insert("isin".into(), json!(isin));
                 }
-                if !t.id.starts_with("coinbase-") {
+                if let Some(o) = &t.own {
+                    m.insert("supplyByChain".into(), json!(o.supplies));
+                    m.insert("aboutThisToken".into(), json!(o.note));
+                    m.insert("readFrom".into(), json!({ "project": o.source, "link": o.link }));
+                    if let Some(p) = o.claimed {
+                        m.insert("priceTheIssuerNamesUsd".into(), json!(p));
+                    }
+                }
+                if !t.id.starts_with("coinbase-") && !t.id.starts_with("own-") {
                     m.insert("coingecko".into(), json!(format!("https://www.coingecko.com/en/coins/{}", t.id)));
                 }
             }
@@ -959,7 +1103,7 @@ pub fn rwa_tokens(a: &Map<String, Value>, money: &PoolMoney) -> Result<Value, To
         "byChain": chains.iter().take(20).map(|(k, (n, m))| json!({ "chain": k, "tokens": n, "marketCapOfTheseTokensAllChainsUsd": round(*m) })).collect::<Vec<_>>(),
         "marketCapNote": "Market caps are each token's total across every chain (CoinGecko has no per-chain supply), so a token on five chains counts in each chain's row; use them to rank tokens, not to size one chain.",
         "tokens": tokens,
-        "note": "Merged from CoinGecko RWA categories and Coinbase tokenized stocks on Base, refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then CoinGecko, then NAV feed.",
+        "note": "Merged from CoinGecko RWA categories, Coinbase tokenized stocks on Base, and Centrifuge, Hastra and TownSquare themselves (readFrom), refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then CoinGecko, then NAV feed, then the fund's own value (issuer_nav). A size of null is not known.",
     });
     if let Some(list) = assets {
         out["matchedAssets"] = json!(asset_count);
@@ -977,7 +1121,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
         "description": "Tokenized real world assets: treasuries and T-bills, money market funds, stocks, ETFs, pre-IPO shares, gold, silver, commodities, private credit, real estate and bank deposits. Each token comes with its issuer (BlackRock, Ondo, Franklin Templeton, Paxos, Midas, xStocks, Robinhood...), market cap, price and contract address on each chain it lives on, Solana included. Each also says who can buy it (KYC, US persons, how) and, for treasury and fund tokens whose price grows, the yield over the last 30 days. Filter by chain (\"ethereum\", \"solana\", \"base\", \"robinhood\", or all), type, issuer or name (\"NVDA\" finds every issuer's NVDA token); totals by type and by chain come with every answer. Read only.",
         "inputSchema": { "type": "object", "properties": {
             "chain": { "type": "string", "description": "Only tokens deployed on this chain: ethereum, solana, base, arbitrum, bsc, polygon, avalanche, optimism, robinhood, plume, stellar... Leave out (or \"all\") for every chain." },
-            "type": { "type": "string", "description": "treasury, money-market-fund, government-bond, stock, etf, fund, pre-ipo, gold, silver, commodity, credit, real-estate or bank-deposit. Several with commas: \"gold,silver\"." },
+            "type": { "type": "string", "description": "treasury, money-market-fund, government-bond, stock, etf, index-fund, fund, pre-ipo, gold, silver, commodity, credit, real-estate, bank-deposit or other (nobody checked what it is). Several with commas: \"gold,silver\"." },
             "issuer": { "type": "string", "description": "Part of the issuer's name, e.g. \"Ondo\", \"BlackRock\", \"Robinhood\", \"xStocks\"." },
             "query": { "type": "string", "description": "Part of the token name, or its exact symbol (e.g. \"BUIDL\", \"PAXG\")." },
             "minMarketCapUsd": { "type": "number", "minimum": 0, "description": "Skip tokens smaller than this. Default 0." },
@@ -1115,7 +1259,7 @@ pub fn stock_tickers() -> Vec<(String, String, usize, f64)> {
 mod underlying_test {
     use super::*;
     fn tok(sym: &str, name: &str, issuer: Option<&str>) -> Token {
-        Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new() }
+        Token { id: sym.into(), name: name.into(), symbol: sym.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(1.0), nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: BTreeMap::new(), own: None }
     }
     /// NVIDIA of three issuers is one asset; a look-alike, another class, an unknown issuer or a far price is not.
     #[test]
@@ -1133,6 +1277,12 @@ mod underlying_test {
     fn a_logo_is_the_companys() {
         assert!(logo_rank(Some("Robinhood")).is_none() && logo_rank(Some("bStocks")).is_none());
         assert!(logo_rank(Some("Ondo")) < logo_rank(Some("Coinbase")) && logo_rank(Some("Coinbase")) < logo_rank(Some("Dinari")) && logo_rank(None).is_some());
+    }
+    #[test]
+    fn holder_words() {
+        let say = |issuer: Option<&str>| says_who(&tok("NVDAc", "NVIDIA", issuer));
+        assert!(say(Some("Coinbase")).unwrap().contains("not offered to US persons"));
+        assert!(say(Some("Nobody we know")).is_none() && say(None).is_none());
     }
     /// Who may not buy is never shown as "yes" or left blank.
     #[test]

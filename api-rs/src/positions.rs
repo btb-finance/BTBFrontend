@@ -58,6 +58,16 @@ pub(crate) enum Layout {
     Compact,
     /// Algebra Integral (Alandale): no fee field, one pool per pair, globalState, fee growth at 4-5.
     Algebra,
+    /// Algebra V1.9 (QuickSwap V3): as Algebra, fee growth at 2-3.
+    AlgebraV1,
+    /// Algebra Integral with a deployer at field 4 (QuickSwap V4); 0 is the factory's own pool of the pair.
+    AlgebraPlus,
+}
+
+impl Layout {
+    pub(crate) fn algebra(self) -> bool {
+        matches!(self, Layout::Algebra | Layout::AlgebraV1 | Layout::AlgebraPlus)
+    }
 }
 
 pub(crate) struct Dex {
@@ -81,6 +91,10 @@ pub(crate) const DEXES: &[Dex] = &[
     Dex { chain: 42161, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xF0cBce1942A68BEB3d1b73F0dd86C8DCc363eF49", factory: "0x1af415a1EbA07a4986a52B6f2e7dE7003D82231e", layout: Layout::V3 },
     Dex { chain: 137, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xb7402ee99F0A008e461098AC3A27F4957Df89a40", factory: "0x917933899c6a5F8E37F31E19f92CdBFF7e8FF0e2", layout: Layout::V3 },
     Dex { chain: 56, label: "SushiSwap V3", protocol: "sushiswap-v3", npm: "0xF70c086618dcf2b1A461311275e00D6B722ef914", factory: "0x126555dd55a39328F69400d6aE4F782Bd4C34ABb", layout: Layout::V3 },
+    // QuickSwap: docs.quickswap.exchange, Contracts and Addresses; each manager's factory was read from it on chain 2026-12-31.
+    Dex { chain: 137, label: "QuickSwap V3", protocol: "quickswap-v3", npm: "0x8eF88E4c7CfbbaC1C163f7eddd4B578792201de6", factory: "0x411b0fAcC3489691f28ad58c47006AF5E3Ab3A28", layout: Layout::AlgebraV1 },
+    Dex { chain: 137, label: "QuickSwap V4", protocol: "quickswap-v4", npm: "0x7219C5d9928DB34973b5397d0b6ef00622dD3E8f", factory: "0x134c1dBE4860A9cAaf89002574fFe814772D9904", layout: Layout::AlgebraPlus },
+    Dex { chain: 8453, label: "QuickSwap V4", protocol: "quickswap-v4", npm: "0x84715977598247125C3D6E2e85370d1F6fDA1eaF", factory: "0xC5396866754799B9720125B104AE01d935Ab9C7b", layout: Layout::AlgebraPlus },
     // Elysium (Kinetiq, chain 99901): Aero's position manager at its usual address, "Slipstream V3 Deposit", factory
     // read from it on chain 2026-11-28 (not in Aero's public deployment files).
     Dex { chain: 99901, label: "Aero", protocol: "aero-cl", npm: "0x4857DB576eE0e45F10525eC59527BfD10beeC60b", factory: "0xefd7a089d3057f05189b05f74ffcf30610c42891", layout: Layout::Slip },
@@ -457,9 +471,9 @@ struct Pos {
 fn decode_position(d: &Dex, owner: &str, id: u128, b: &[u8]) -> Option<Pos> {
     // Field offsets per layout: token0, token1, feeOrSpacing, tickLower, tickUpper, liquidity, fgi0, fgi1, owed0, owed1.
     let o: [usize; 10] = match d.layout {
-        Layout::V3 | Layout::Slip => [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        Layout::V3 | Layout::Slip | Layout::AlgebraPlus => [2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
         Layout::Compact => [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-        Layout::Algebra => [2, 3, usize::MAX, 4, 5, 6, 7, 8, 9, 10],
+        Layout::Algebra | Layout::AlgebraV1 => [2, 3, usize::MAX, 4, 5, 6, 7, 8, 9, 10],
     };
     if b.len() < 32 * (o[9] + 1) {
         return None;
@@ -473,7 +487,8 @@ fn decode_position(d: &Dex, owner: &str, id: u128, b: &[u8]) -> Option<Pos> {
         id,
         token0: addr(b, o[0]),
         token1: addr(b, o[1]),
-        fee_or_spacing: if o[2] == usize::MAX { 0 } else { int(b, o[2]) },
+        // A deployer is an address: only whether there is one matters, and pools of one are told apart by its last bytes.
+        fee_or_spacing: match o[2] { usize::MAX => 0, i if d.layout == Layout::AlgebraPlus => (int(b, i) & i64::MAX) | (addr(b, i) != ZERO) as i64, i => int(b, i) },
         tick_lower: int(b, o[3]),
         tick_upper: int(b, o[4]),
         liquidity: u(b, o[5]),
@@ -545,7 +560,9 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
             let p = &ps[i];
             let fac = factories.get(&p.npm).cloned().unwrap_or_else(|| ZERO.into());
             let data = match p.layout {
-                Layout::Algebra => call_data("poolByPair(address,address)", &[aw(&p.token0), aw(&p.token1)]),
+                // A pool of another deployer is not the pair's own one: asked with no tokens, so it stays not known.
+                Layout::AlgebraPlus if p.fee_or_spacing != 0 => call_data("poolByPair(address,address)", &[aw(ZERO), aw(ZERO)]),
+                Layout::Algebra | Layout::AlgebraV1 | Layout::AlgebraPlus => call_data("poolByPair(address,address)", &[aw(&p.token0), aw(&p.token1)]),
                 Layout::Slip | Layout::Compact => call_data("getPool(address,address,int24)", &[aw(&p.token0), aw(&p.token1), sword(p.fee_or_spacing)]),
                 Layout::V3 => call_data("getPool(address,address,uint24)", &[aw(&p.token0), aw(&p.token1), uw(p.fee_or_spacing as u128)]),
             };
@@ -566,7 +583,7 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
     let pool_list: Vec<(String, Layout)> = uniq.iter().filter_map(|&i| pool_of.get(&key(&ps[i])).map(|a| (a.clone(), ps[i].layout))).collect::<Vec<_>>();
     let mut state_calls = Vec::new();
     for (a, l) in &pool_list {
-        let algebra = *l == Layout::Algebra;
+        let algebra = l.algebra();
         state_calls.push((a.clone(), unhex(if algebra { "e76c01e4" } else { "3850c7bd" }))); // globalState() / slot0()
         state_calls.push((a.clone(), unhex("ddca3f43"))); // fee()
         state_calls.push((a.clone(), unhex(if algebra { "6378ae44" } else { "f3058399" }))); // totalFeeGrowth0Token / feeGrowthGlobal0X128
@@ -576,7 +593,7 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
     let mut state: HashMap<String, (f64, i64, Option<i64>, Vec<u8>, Vec<u8>)> = HashMap::new();
     for (i, (a, l)) in pool_list.iter().enumerate() {
         let Some(s) = &st[i * 4] else { continue };
-        let fee = if *l == Layout::Algebra { Some(u(s, 2) as i64) } else { st[i * 4 + 1].as_ref().map(|b| u(b, 0) as i64) };
+        let fee = if l.algebra() { Some(u(s, 2) as i64) } else { st[i * 4 + 1].as_ref().map(|b| u(b, 0) as i64) };
         let g0 = st[i * 4 + 2].clone().unwrap_or_default();
         let g1 = st[i * 4 + 3].clone().unwrap_or_default();
         state.insert(a.clone(), (f(s, 0), int(s, 1), fee, g0, g1));
@@ -617,7 +634,7 @@ async fn enrich(http: &reqwest::Client, chain: i64, ps: &mut [Pos]) {
 /// Where ticks() keeps the fee growth outside, for token0 and token1.
 fn outside(l: Layout) -> (usize, usize) {
     match l {
-        Layout::Algebra => (4, 5),
+        Layout::Algebra | Layout::AlgebraPlus => (4, 5),
         Layout::Slip => (3, 4),
         _ => (2, 3),
     }
@@ -691,6 +708,7 @@ pub(crate) async fn read_exact(http: &reqwest::Client, chain: i64, npm: &str, id
             let spacing = match p.layout {
                 Layout::Slip | Layout::Compact => p.fee_or_spacing,
                 Layout::Algebra => 60,
+                Layout::AlgebraV1 | Layout::AlgebraPlus => 0,
                 Layout::V3 => match p.fee_or_spacing { 100 => 1, 200 => 4, 50 | 500 => 10, 1000 => 20, 2000 => 40, 3000 => 60, 10_000 => 200, 20_000 => 400, _ => 0 },
             };
             Ok(One {
@@ -1469,7 +1487,11 @@ async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client) -> Result<V
         not_read.extend(missed);
         all.extend(ps);
     }
-    let Rows { mut rows, value, fees, unpriced, rewards_usd } = self::rows(http, &wallet, &all, &jobs, kr.as_deref()).await;
+    let here: Vec<i64> = chains.iter().copied().filter(|c| *used.get(c).unwrap_or(&true)).collect();
+    let (Rows { mut rows, mut value, fees, mut unpriced, rewards_usd }, metric) = futures::join!(self::rows(http, &wallet, &all, &jobs, kr.as_deref()), crate::metric::held(http, &wallet, &here));
+    rows.extend(metric.rows);
+    value += metric.value;
+    unpriced += metric.unpriced;
     rows.sort_by(|x, y| y["valueUsd"].as_f64().unwrap_or(-1.0).total_cmp(&x["valueUsd"].as_f64().unwrap_or(-1.0)));
     let n = rows.len();
     not_read.extend(crate::missed::so_far().into_iter().map(|(c, what)| if c == 0 { what } else { format!("{} {what}", chain_name(c)) }));
@@ -1581,5 +1603,32 @@ mod v4_debug {
         }
         let r: Result<(), String> = Ok(());
         if let Err(e) = r { println!("error: {e}"); }
+    }
+}
+
+#[cfg(test)]
+mod quickswap_tests {
+    use super::*;
+
+    fn dex(protocol: &str) -> &'static Dex {
+        DEXES.iter().find(|d| d.chain == 137 && d.protocol == protocol).unwrap()
+    }
+
+    /// Two real positions on Polygon, read 2026-12-31.
+    #[test]
+    fn reads_both_kinds_of_position() {
+        let v3 = decode_position(dex("quickswap-v3"), ZERO, 187500, &unhex(include_str!("positions/quickswap_v3_187500.hex"))).unwrap();
+        assert_eq!((v3.liquidity, v3.fee_or_spacing), (390183908163830, 0));
+        assert!(v3.tick_lower < v3.tick_upper);
+        let b = unhex(include_str!("positions/quickswap_v4_912.hex"));
+        let v4 = decode_position(dex("quickswap-v4"), ZERO, 912, &b).unwrap();
+        assert_eq!((v4.liquidity, v4.fee_or_spacing), (624399735386056611, 0));
+        assert!(v4.tick_lower < v4.tick_upper);
+        // A pool of another deployer never passes for the pair's own one.
+        let mut other = b.clone();
+        other[4 * 32 + 12] = 1;
+        assert_ne!(decode_position(dex("quickswap-v4"), ZERO, 912, &other).unwrap().fee_or_spacing, 0);
+        assert!(decode_position(dex("quickswap-v4"), ZERO, 912, &b[..11 * 32]).is_none());
+        assert_eq!((outside(Layout::AlgebraV1), outside(Layout::AlgebraPlus)), ((2, 3), (4, 5)));
     }
 }

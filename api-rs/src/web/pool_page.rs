@@ -103,6 +103,9 @@ fn if_moved(r: &Value) -> String {
         let by = m["priceMovePct"].as_f64()?;
         (by.abs() >= 10.0).then(|| format!(r#"<div><span>{by:+.0}%</span><b>{}</b></div>"#, signed(&m["vsHoldPct"]).unwrap_or_default()))
     }).collect();
+    if moves.is_empty() {
+        return String::new();
+    }
     format!(r#"<h3>If the price moves by this much, against just holding</h3><div class="smv">{moves}</div><p class="snote">Before the fees you earn.</p>"#)
 }
 
@@ -123,14 +126,16 @@ fn simulator(d: &Value, sv: &Value, amount: f64, days: &str, embed: bool) -> Str
         let row = measured(sv, name);
         let real = row.and_then(|m| real_answer(m, amount));
         let picture = row.filter(|_| real.is_some()).and_then(|m| chart(&sv["priceHistory"], m, &d["tokens"]));
-        let usual = format!("The estimate assumes the price moves as it usually does, about {}% a day.", sv["dailyVolatilityPct"]);
+        // A pool whose range moves with the price (Metric) has no daily move to assume.
+        let follows = sv["rangeFollowsPrice"] == true;
+        let usual = if follows { "The estimate is what the whole pool earned over the last 7 days. Losses from price moves are not in it.".into() } else { format!("The estimate assumes the price moves as it usually does, about {}% a day.", sv["dailyVolatilityPct"]) };
         let (fees, end) = (r["feesUsd"].as_f64().map_or("an unknown amount".into(), dollars), against(&r["netVsHoldUsd"]));
         let body = match &real {
             // The same time is covered: the estimate would only stand against the fact.
             Some(x) if days == "30" && row.is_some_and(|m| m["days"].as_f64().unwrap_or(0.0) >= 25.0) => x.clone(),
             Some(x) => format!(r#"{x}<div class="pe"><p class="pl">Estimate for the next {when}</p><p>About {fees} in fees{}. {usual}</p></div>"#, end.map(|e| format!(", ending {e}")).unwrap_or_default()),
             None => {
-                let why = if sv["measuredTooBig"].is_string() { "This amount is a large part of the pool. With it inside everyone would have earned less, so the past gives no figure for it." } else if row.is_some() || d["measured"].is_array() { "What this range really earned is not known yet." } else { "What this pool really earned is not known: BTB measures only the biggest pools it can read." };
+                let why = if follows { "The range is set around an oracle's price and moves with it." } else if sv["measuredTooBig"].is_string() { "This amount is a large part of the pool. With it inside everyone would have earned less, so the past gives no figure for it." } else if row.is_some() || d["measured"].is_array() { "What this range really earned is not known yet." } else { "What this pool really earned is not known: BTB measures only the biggest pools it can read." };
                 format!(r#"<p class="pl">Estimate for the next {when}, not a real result</p><h2>{} could earn about {fees} in fees{}.</h2><p class="po">{why} {usual}</p>{}"#, dollars(amount), end.map(|e| format!(" and end {e}")).unwrap_or_default(),
                     parts(("Fees", &r["feesUsd"], format!("{} a year", pct(&r["feeAprPct"]))), &r["lossFromPriceMovesUsd"], &r["timeInRangePct"]))
             }
@@ -144,7 +149,7 @@ fn simulator(d: &Value, sv: &Value, amount: f64, days: &str, embed: bool) -> Str
     format!(
         r##"<section class="panel pd" id="sim"><style>.rg{{display:none}}{css}</style><div class="pt"><form action="#sim" id="simf">{}<div class="pk"><span>If you put in</span><label class="samt"><i>$</i><input name="amount" id="sima" inputmode="decimal" autocomplete="off" aria-label="Amount in dollars" value="{}"></label></div>{}</form>{}</div><div class="pa" aria-live="polite">{panes}</div><div class="pa">{pictures}</div></section>"##,
         if embed { r#"<input type="hidden" name="embed" value="1">"# } else { "" }, pct_plain(amount), track("For how long", &times),
-        if list.len() > 1 { track("Price range, up and down", &tabs) } else { format!(r#"<div class="pk pk1"><span>Price range</span><b>Every price. This pool has no ranges.</b><div hidden>{tabs}</div></div>"#) }
+        if list.len() > 1 { track("Price range, up and down", &tabs) } else { format!(r#"<div class="pk pk1"><span>Price range</span><b>{}</b><div hidden>{tabs}</div></div>"#, if sv["rangeFollowsPrice"] == true { "Set around an oracle's price. It moves with it." } else { "Every price. This pool has no ranges." }) }
     )
 }
 
@@ -176,10 +181,13 @@ fn estimate(sv: &Value, days: &str) -> String {
             line("Fees", &r["feesUsd"].as_f64().map_or("Not known".into(), |x| format!("+{}", dollars(x))), ""),
             line("Loss from price moves", &r["lossFromPriceMovesUsd"].as_f64().map_or("Not known".into(), |x| format!("-{}", dollars(x))), "One coin is sold for the other while the price moves, so you hold less of the one that went up."),
             line("Time in the range", &pct(&r["timeInRangePct"]), ""),
-            line("Times you would move the range", &pct_plain(r["expectedRebalances"].as_f64().unwrap_or(0.0).round()), "Network fees for this are not counted."),
+            if sv["rangeFollowsPrice"] == true { String::new() } else { line("Times you would move the range", &pct_plain(r["expectedRebalances"].as_f64().unwrap_or(0.0).round()), "Network fees for this are not counted.") },
             if drawn { if_moved(r) } else { String::new() }
         )
     }).collect();
+    if sv["rangeFollowsPrice"] == true {
+        return format!(r#"<div id="simm">{panes}<p class="snote">What one range earned against another is not known. Real results can be far from it.</p></div>"#);
+    }
     format!(r#"<div id="simm">{panes}<p class="snote">An estimate assumes the price moves {}% a day. Real results can be far from it.</p></div>"#, sv["dailyVolatilityPct"])
 }
 
@@ -327,7 +335,8 @@ pub async fn page(State(app): State<App>, Path((chain, id)): Path<(String, Strin
     let own = async { if asked { Some(aero_page::one(&app, &key, &get("range"), amt).await) } else { None } };
     // The ranges to ask for depend on the pool, so its sheet is read first; both are answered from memory.
     let d = api(&app, "pool_details", args(&[("pool", json!(key))])).await;
-    let fixed = d.as_ref().is_ok_and(|d| s(d, "liquidityModel") == "AMM");
+    // Metric's ranges move with the price, and what one width earns is not known: one row says it all.
+    let fixed = d.as_ref().is_ok_and(|d| s(d, "liquidityModel") == "AMM" || s(d, "dex") == "Metric");
     let wide = d.as_ref().map(|d| widths(d, fixed)).unwrap_or(Value::Null);
     let (sim, link, own, today) = futures::join!(
         api_uncounted(&app, "lp_range_sim", args(&[("pool", json!(key)), ("amountUsd", json!(amt)), ("days", json!(days.parse::<f64>().unwrap_or(30.0))), ("rangesPct", wide)])),

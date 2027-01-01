@@ -29,7 +29,7 @@ pub struct Found {
 
 /// Whether loans that no token shows can exist on this chain.
 pub fn has_loans(chain: i64) -> bool {
-    crate::morpho_blue::blue(chain).is_some() || crate::ownrates::COMETS.iter().any(|c| c.0 == chain)
+    crate::aavev4::has(chain) || crate::morpho_blue::blue(chain).is_some() || crate::ownrates::COMETS.iter().any(|c| c.0 == chain)
 }
 
 /// The wallet's loans and deposits in Compound V3 and Morpho markets of one chain. A wallet that never sent anything
@@ -40,13 +40,15 @@ pub async fn loans(http: &reqwest::Client, chain: i64, wallet: &str, nonce: Opti
     }
     // Aave's markets are read by portfolio.rs itself.
     let p = Places { pools: vec![], ..crate::loans::places(http, chain).await };
-    let l = crate::loans::read(http, chain, wallet, &p, None).await;
+    let (l, (v4, v4_lent, _)) = futures::join!(crate::loans::read(http, chain, wallet, &p, None), crate::aavev4::rows(http, chain, wallet));
     for m in crate::loans::not_read(&p, &l) {
         crate::missed::note(chain, &m);
     }
-    let (rows, unpriced) = crate::loans::rows(http, chain, &l).await;
+    let (mut rows, unpriced) = crate::loans::rows(http, chain, &l).await;
+    rows.extend(v4);
     let mut f = Found { not_counted: unpriced.into_iter().map(|w| json!({ "chain": crate::portfolio::chain_label(chain), "what": w })).collect(), ..Default::default() };
-    let lent = crate::loans::lent(http, chain, &l).await;
+    let mut lent = crate::loans::lent(http, chain, &l).await;
+    lent.extend(v4_lent);
     let mut by: HashMap<String, Vec<Value>> = HashMap::new();
     // Less than a cent on both sides is what a closed loan leaves behind.
     for r in rows.iter().filter(|r| r.collateral.max(r.debt) >= 0.01) {
@@ -56,7 +58,7 @@ pub async fn loans(http: &reqwest::Client, chain: i64, wallet: &str, nonce: Opti
     for x in &lent {
         by.entry(x.protocol.into()).or_default().push(lent_row(chain, x));
     }
-    f.groups = by.into_iter().map(|(protocol, positions)| Group { slug: if protocol == "Morpho" { "morpho".into() } else { "compound-v3".into() }, category: "Lending".into(), usd: positions.iter().map(|p| num(&p["usd"])).sum(), protocol, positions }).collect();
+    f.groups = by.into_iter().map(|(protocol, positions)| Group { slug: match protocol.as_str() { "Morpho" => "morpho", "Aave V4" => "aave-v4", _ => "compound-v3" }.into(), category: "Lending".into(), usd: positions.iter().map(|p| num(&p["usd"])).sum(), protocol, positions }).collect();
     f
 }
 

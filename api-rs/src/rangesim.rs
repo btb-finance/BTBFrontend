@@ -104,6 +104,9 @@ fn in_dollars(r: &mut Value, amount: f64) {
 }
 
 pub fn simulate(p: &Pool, amount: f64, days: f64, ranges: &[f64]) -> Value {
+    if p.project == "metric" {
+        return crate::metric::simulate(p, amount, days, ranges);
+    }
     let (vol, vol_src) = daily_vol(p);
     // The ±5% measured APR is the anchor; without it, the pool's fee APR as if full range.
     let measured = p.apr_range.filter(|r| r.is_finite() && *r > 0.0);

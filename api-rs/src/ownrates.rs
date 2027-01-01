@@ -208,10 +208,14 @@ fn v4_reward(rewards: &Value, side: &str, now: &str) -> f64 {
 async fn aave_v4(http: &reqwest::Client) -> Read {
     const URL: &str = "https://api.aave.com/graphql";
     let ids: Vec<i64> = gql(http, URL, "{ chains(request: { query: { filter: ALL } }) { chainId } }").await.ok().map(|d| d["chains"].as_array().into_iter().flatten().filter_map(|c| c["chainId"].as_i64()).collect::<Vec<_>>()).filter(|v| !v.is_empty()).unwrap_or_else(|| vec![1, 8453, 43114, 5042]);
-    let d = gql(http, URL, &format!("{{ reserves(request: {{ query: {{ chainIds: {ids:?} }} }}) {{ chain {{ chainId }} canBorrow canSupply canUseAsCollateral spoke {{ name address }} asset {{ underlying {{ address info {{ symbol }} }} }} settings {{ collateralFactor {{ normalized }} }} status {{ frozen paused }} summary {{ supplied {{ exchange {{ value }} }} borrowed {{ exchange {{ value }} }} borrowable {{ exchange {{ value }} }} supplyApy {{ normalized }} borrowApy {{ normalized }} rewards {{ __typename ... on MerklSupplyReward {{ startDate endDate s: extraApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} ... on MerklBorrowReward {{ startDate endDate b: discountApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} }} }} }} }}")).await?;
+    let d = gql(http, URL, &format!("{{ reserves(request: {{ query: {{ chainIds: {ids:?} }} }}) {{ chain {{ chainId }} canBorrow canSupply canUseAsCollateral spoke {{ name address }} asset {{ hub {{ address }} underlying {{ address info {{ symbol }} }} }} settings {{ collateralFactor {{ normalized }} }} status {{ frozen paused }} summary {{ supplied {{ exchange {{ value }} }} borrowed {{ exchange {{ value }} }} borrowable {{ exchange {{ value }} }} supplyApy {{ normalized }} borrowApy {{ normalized }} rewards {{ __typename ... on MerklSupplyReward {{ startDate endDate s: extraApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} ... on MerklBorrowReward {{ startDate endDate b: discountApy {{ normalized }} criteria {{ ... on MerklGenericCriteria {{ text }} }} }} }} }} }} }}")).await?;
     let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     let mut out = Out::default();
     let mut spokes: indexmap::IndexMap<(i64, String, String), Vec<Value>> = indexmap::IndexMap::new();
+    let mut times: HashMap<(&str, &str), usize> = HashMap::new();
+    for r in d["reserves"].as_array().into_iter().flatten() {
+        *times.entry((s(&r["spoke"]["address"]), s(&r["asset"]["underlying"]["address"]))).or_default() += 1;
+    }
     for r in d["reserves"].as_array().into_iter().flatten() {
         if r["status"]["paused"] == true || r["status"]["frozen"] == true {
             continue;
@@ -222,19 +226,21 @@ async fn aave_v4(http: &reqwest::Client) -> Read {
         let (size, lent) = (n(&m["supplied"]["exchange"]["value"]), n(&m["borrowed"]["exchange"]["value"]));
         if r["canSupply"] == true {
             out.rows.extend(row(Row {
-                project: "aave-v4", chain: cid, key: format!("{spoke}:{addr}"), symbol: sym, meta: Some(name.into()), tvl: (size - lent).max(0.0),
+                project: "aave-v4", chain: cid, key: crate::aavev4::market_key(spoke, addr, s(&r["asset"]["hub"]["address"]), times[&(spoke, addr)] > 1), symbol: sym, meta: Some(name.into()), tvl: (size - lent).max(0.0),
                 base: n(&m["supplyApy"]["normalized"]), reward: v4_reward(&m["rewards"], "s", &now), underlying: addr, address: None, probe: None,
             }));
         }
-        spokes.entry((cid, spoke.into(), name.into())).or_default().push(asset(Asset {
+        let mut a = asset(Asset {
             symbol: sym, address: addr, ltv: if r["canUseAsCollateral"] == true { n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0 } else { 0.0 },
             // One number is both: the most that can be borrowed and the line at which it is sold off.
             liq: Some(n(&r["settings"]["collateralFactor"]["normalized"]) / 100.0),
             borrowable: r["canBorrow"] == true, borrow_apy: n(&m["borrowApy"]["normalized"]), borrow_reward: v4_reward(&m["rewards"], "b", &now),
             available: n(&m["borrowable"]["exchange"]["value"]), supplied: size,
-        }));
+        });
+        a["hub"] = r["asset"]["hub"]["address"].clone();
+        spokes.entry((cid, spoke.into(), name.into())).or_default().push(a);
     }
-    out.markets = spokes.into_iter().map(|((c, _, name), a)| market("aave-v4", c, Some(&name), a)).collect();
+    out.markets = spokes.into_iter().map(|((c, spoke, name), a)| { let mut m = market("aave-v4", c, Some(&name), a); m["id"] = json!(spoke); m }).collect();
     Ok(out)
 }
 

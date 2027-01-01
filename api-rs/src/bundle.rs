@@ -908,7 +908,9 @@ fn worse(old: &Value, new: &[Line], sent: &[(f64, String, String)]) -> Option<St
 
 /// Whether the list leaves more debt than there was: a loan taken and repaid in it is none.
 fn owes(w: &Whole) -> bool {
-    w.lines.iter().any(|x| x.of.as_ref().is_some_and(|o| o.debt) && x.amount > 0.0)
+    // Aave V4 gives no token for a debt, so its loans are told by the steps: borrowed, and not paid back in full after.
+    let v4 = w.parts.iter().flat_map(|p| &p.2.results).filter(|(_, r)| r["protocol"] == "Aave V4").fold(false, |open, (t, r)| match t.as_ref() { "build_borrow" => true, "build_repay" => open && r["repay"] != "all", _ => open });
+    v4 || w.lines.iter().any(|x| x.of.as_ref().is_some_and(|o| o.debt) && x.amount > 0.0)
 }
 
 fn warnings_of(w: &Whole) -> Vec<String> {

@@ -1,0 +1,99 @@
+{
+  "slug": "townsquare-rwa",
+  "name": "TownSquare private credit",
+  "category": "RWA",
+  "description": "Tokens of private credit and real estate issued by TownSquare: townREIT, townBATT and townAIROBO. Only for approved institutions and professional investors outside the USA and the Republic of Korea; the token moves only between approved wallets. Its worth is not known on the chain.",
+  "website": "https://townsq.xyz",
+  "docs": "https://docs.townsq.xyz",
+  "defillama": null,
+  "chains": [
+    "base",
+    "robinhood",
+    "monad"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xd58d35857A202d041c3Cf943e07dB1e151bc4D58",
+      "name": "townREIT",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0xf7B1A92916C84A95e18C309C04eEd807975D5863",
+      "name": "townREIT",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "monad",
+      "chainId": 143,
+      "address": "0x805710d7A631C03C5cC246DA55985Fef0919Fa59",
+      "name": "townREIT",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xB2C1C97274B7FAA1aD544A17163FDC1C6a29EfCB",
+      "name": "townBATT",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x8967227480445eb5F249c167d8f9aF4D1D5539F2",
+      "name": "townBATT",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xdADEbb81A35F62938c20232597cE351F62a32E5A",
+      "name": "townAIROBO",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x210cc08eb503dfD1d35430cB71b74e635eBf640C",
+      "name": "townAIROBO",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.townsq.xyz",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Only for approved professional investors outside the USA and the Republic of Korea.",
+    "The worth of the loans cannot be checked on chain."
+  ],
+  "notes": "View only in BTB.",
+  "sources": [
+    "https://docs.townsq.xyz"
+  ],
+  "researchedAt": "2026-12-31"
+}

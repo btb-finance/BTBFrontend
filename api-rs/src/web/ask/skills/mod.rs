@@ -19,7 +19,7 @@ pub(super) struct Skill {
 
 const FILES: &[(&str, &str)] = &[
     ("pools", include_str!("pools.md")), ("lp_range", include_str!("lp_range.md")), ("yields", include_str!("yields.md")),
-    ("borrow", include_str!("borrow.md")), ("funding", include_str!("funding.md")), ("arbitrage", include_str!("arbitrage.md")),
+    ("borrow", include_str!("borrow.md")), ("options", include_str!("options.md")), ("funding", include_str!("funding.md")), ("arbitrage", include_str!("arbitrage.md")),
     ("token", include_str!("token.md")), ("wallet", include_str!("wallet.md")), ("swap", include_str!("swap.md")),
     ("deposit", include_str!("deposit.md")), ("lp_build", include_str!("lp_build.md")), ("stocks", include_str!("stocks.md")),
     ("market", include_str!("market.md")), ("contract", include_str!("contract.md")), ("aero", include_str!("aero.md")),

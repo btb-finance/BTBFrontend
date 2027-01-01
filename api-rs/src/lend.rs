@@ -58,18 +58,23 @@ async fn everywhere(wallet: &str, http: &reqwest::Client) -> Value {
         let name = crate::tokens::chain_name(c);
         let holes: Vec<String> = missing.iter().map(|m| format!("{m} on {name}: could not be read right now")).chain(unpriced.iter().map(|m| format!("{m} ({name})"))).collect();
         (rows.into_iter().filter(|r| r.debt > 0.0 || r.collateral > 0.0).map(|r| (r.health.unwrap_or(f64::INFINITY), position(c, r))).collect::<Vec<_>>(), holes)
-    })).await;
+    }));
+    let v4 = futures::future::join_all(crate::aavev4::CHAINS.iter().map(|&c| async move {
+        let (rows, _, missing) = crate::aavev4::rows(http, c, wallet).await;
+        (rows.into_iter().map(|r| (r.health.unwrap_or(f64::INFINITY), position(c, r))).collect::<Vec<_>>(), missing.iter().map(|m| format!("{m} on {}: could not be read right now", crate::tokens::chain_name(c))).collect::<Vec<_>>())
+    }));
+    let (all, v4) = futures::join!(all, v4);
     let mut rows: Vec<(f64, Value)> = Vec::new();
     let mut holes = Vec::new();
-    for (r, h) in all {
+    for (r, h) in all.into_iter().chain(v4) {
         rows.extend(r);
         holes.extend(h);
     }
     rows.sort_by(|a, b| a.0.total_cmp(&b.0));
     let mut r = json!({
-        "wallet": wallet, "chains": crate::loans::MAIN_CHAINS.iter().map(|c| crate::tokens::chain_name(*c)).collect::<Vec<_>>(),
+        "wallet": wallet, "chains": crate::loans::MAIN_CHAINS.iter().chain(crate::aavev4::CHAINS.iter().filter(|c| !crate::loans::MAIN_CHAINS.contains(c))).map(|c| crate::tokens::chain_name(*c)).collect::<Vec<_>>(),
         "positions": rows.into_iter().map(|x| x.1).collect::<Vec<_>>(),
-        "note": "Aave V3, SparkLend, Compound V3 and the listed Morpho markets, closest to liquidation first. Health factor = collateral x liquidation threshold / debt. Under 1 the loan is liquidated. crash_test shows what a price drop does. Not financial advice.",
+        "note": "Aave V3, Aave V4, SparkLend, Compound V3 and the listed Morpho markets, closest to liquidation first. Health factor = collateral x liquidation threshold / debt. Under 1 the loan is liquidated. crash_test shows what a price drop does. Not financial advice.",
     });
     if !holes.is_empty() {
         r["notRead"] = json!(holes);
@@ -85,8 +90,8 @@ async fn live(w: &str, chain_in: Option<String>, http: &reqwest::Client) -> Resu
     };
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
     let pool = aave_pool(chain).await;
-    let (p, l) = crate::loans::recent(http, chain, w.trim()).await;
-    if let Err(e) = &pool && p.pools.is_empty() && p.comets.is_empty() && p.ids.is_empty() {
+    let ((p, l), (v4, _, v4_missing)) = futures::join!(crate::loans::recent(http, chain, w.trim()), crate::aavev4::rows(http, chain, w.trim()));
+    if let Err(e) = &pool && !crate::aavev4::has(chain) && p.pools.is_empty() && p.comets.is_empty() && p.ids.is_empty() {
         return Err(ToolError(e.0.clone()));
     }
     let (rows, unpriced) = crate::loans::rows(http, chain, &l).await;
@@ -104,7 +109,7 @@ async fn live(w: &str, chain_in: Option<String>, http: &reqwest::Client) -> Resu
     };
     let mut others: Vec<Value> = Vec::new();
     let mut assets = Value::Null;
-    for r in rows {
+    for r in rows.into_iter().chain(v4) {
         if account.is_some() && r.protocol == "Aave V3" {
             assets = r.details["assets"].clone();
         } else if r.debt > 0.0 || r.collateral > 0.0 {
@@ -126,7 +131,7 @@ async fn live(w: &str, chain_in: Option<String>, http: &reqwest::Client) -> Resu
     if !others.is_empty() {
         r["otherLoans"] = json!(others);
     }
-    let holes: Vec<String> = missing.into_iter().map(|m| format!("{m}: could not be read right now")).chain(unpriced).collect();
+    let holes: Vec<String> = missing.into_iter().chain(v4_missing).map(|m| format!("{m}: could not be read right now")).chain(unpriced).collect();
     if !holes.is_empty() {
         r["notRead"] = json!(holes);
     }
@@ -284,6 +289,9 @@ pub async fn build_borrow(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     if crate::kamino::asked(a) {
         return crate::kamino::borrow(ctx.http, a).await.map_err(ToolError);
     }
+    if crate::aavev4::asked(a) {
+        return crate::aavev4::borrow(a, ctx).await;
+    }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -376,6 +384,9 @@ pub async fn build_repay(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value,
     if crate::kamino::asked(a) {
         return crate::kamino::repay(ctx.http, a).await.map_err(ToolError);
     }
+    if crate::aavev4::asked(a) {
+        return crate::aavev4::repay(a, ctx).await;
+    }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
     let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
@@ -423,7 +434,7 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
     vec![
         crate::borrow::definition(read),
         json!({ "name": "loan_health", "title": "Loan health and liquidation risk",
-            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains. A Solana wallet gives its Kamino loans in all Kamino markets. For any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
+            "description": "How safe a loan is: health factor, current LTV, how far the collateral can fall before liquidation, how much more can be borrowed, and what borrowing would keep the health factor at 1.5 or 2. For live loans give wallet and chain (Aave V3 with each asset, and its Aave V4, SparkLend, Morpho and Compound V3 loans on that chain in otherLoans), or only wallet for all main lending chains. A Solana wallet gives its Kamino loans in all Kamino markets. For any other loan give collateralUsd, debtUsd and liquidationThresholdPct (or maxLtvPct from borrow_options). Add collateralApyPct and borrowApyPct for loop (leverage) math: net APY and liquidation distance at each leverage.",
             "inputSchema": { "type": "object", "properties": {
                 "wallet": w.clone(), "chain": { "type": "string", "description": "Leave out to read all main lending chains." },
                 "collateralUsd": { "type": "number" }, "debtUsd": { "type": "number" },
@@ -433,9 +444,10 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
             } }, "annotations": read }),
         crate::crashtest::definition(read),
         json!({ "name": "build_borrow", "title": "Build an Aave or Kamino borrow (unsigned)",
-            "description": "Borrow on Aave V3, optionally supplying collateral in the same link (supplyToken, supplyAmount): exact approval, supply, then the borrow, with the health factor after it. Refuses a borrow that would leave the health factor under minHealthFactor (default 1.3) and says how much would fit. Every step is dry run in order. Returns a signLink. With chain \"solana\" it borrows on Kamino's main market, collateral and borrow in one transaction.",
+            "description": "Borrow on Aave V3, or on Aave V4 with protocol \"aave-v4\" (also against tokenized stocks on Base), optionally supplying collateral in the same link (supplyToken, supplyAmount): exact approval, supply, then the borrow, with the health factor after it. Refuses a borrow that would leave the health factor under minHealthFactor (default 1.3) and says how much would fit. Every step is dry run in order. Returns a signLink. With chain \"solana\" it borrows on Kamino's main market, collateral and borrow in one transaction.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id; \"solana\" for Kamino." }, "wallet": w.clone(),
+                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino." }, "market": crate::aavev4::arg("market"), "hub": crate::aavev4::arg("hub"),
                 "token": { "type": "string", "description": "What to borrow: symbol or address, e.g. \"USDC\"." },
                 "amount": { "type": "string", "pattern": "^\\d+(\\.\\d+)?$" },
                 "supplyToken": { "type": "string", "description": "Collateral to supply first, e.g. \"WETH\"." },
@@ -443,9 +455,10 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
                 "minHealthFactor": { "type": "number", "minimum": 1.05, "description": "Default 1.3." }
             }, "required": ["chain", "wallet", "token", "amount"] }, "annotations": write.clone() }),
         json!({ "name": "build_repay", "title": "Build an Aave or Kamino repay (unsigned)",
-            "description": "Repay an Aave V3 loan: reads the live debt, approves what is needed and repays an amount or all of it (\"max\", the default), with a dry run. Refuses when there is no debt or the wallet holds too little. Returns a signLink. With chain \"solana\" it repays a Kamino loan on the main market.",
+            "description": "Repay an Aave V3 loan, or an Aave V4 loan with protocol \"aave-v4\": reads the live debt, approves what is needed and repays an amount or all of it (\"max\", the default), with a dry run. Refuses when there is no debt or the wallet holds too little. Returns a signLink. With chain \"solana\" it repays a Kamino loan on the main market.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id; \"solana\" for Kamino." }, "wallet": w,
+                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino." }, "market": crate::aavev4::arg("market"), "hub": crate::aavev4::arg("hub"),
                 "token": { "type": "string", "description": "The borrowed token, e.g. \"USDC\"." },
                 "amount": { "type": "string", "description": "Whole units, or \"max\" for all of it (default)." }
             }, "required": ["chain", "wallet", "token"] }, "annotations": write.clone() }),

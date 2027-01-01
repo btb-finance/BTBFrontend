@@ -75,9 +75,9 @@ fn flag(bit: u8) -> String {
 /// Words of positions() that matter: token0, liquidity, tokensOwed0 and 1, tickLower, and how many there are.
 fn fields(l: Layout) -> (usize, usize, [usize; 2], usize, usize) {
     match l {
-        Layout::V3 | Layout::Slip => (2, 7, [10, 11], 5, 12),
+        Layout::V3 | Layout::Slip | Layout::AlgebraPlus => (2, 7, [10, 11], 5, 12),
         Layout::Compact => (0, 5, [8, 9], 3, 10),
-        Layout::Algebra => (2, 6, [9, 10], 4, 11),
+        Layout::Algebra | Layout::AlgebraV1 => (2, 6, [9, 10], 4, 11),
     }
 }
 
@@ -90,11 +90,13 @@ fn position(d: &Dex, s: &str, closed: bool, more: &str) -> String {
     let field = |k: usize| val(1 + k);
     let (a, b, c) = (field(t0), field(t0 + 1), field(t0 + 2));
     let find = match d.layout {
-        Layout::Algebra => ask(d.factory, "poolByPair(address,address)", &[&a, &b], &at(13), 1),
+        Layout::Algebra | Layout::AlgebraV1 => ask(d.factory, "poolByPair(address,address)", &[&a, &b], &at(13), 1),
+        // Only the pair's own pool; one of another deployer is left without a pool.
+        Layout::AlgebraPlus => format!("{} {c} ISZERO AND", ask(d.factory, "poolByPair(address,address)", &[&a, &b], &at(13), 1)),
         Layout::Slip | Layout::Compact => ask(d.factory, "getPool(address,address,int24)", &[&a, &b, &c], &at(13), 1),
         Layout::V3 => ask(d.factory, "getPool(address,address,uint24)", &[&a, &b, &c], &at(13), 1),
     };
-    let algebra = d.layout == Layout::Algebra;
+    let algebra = d.layout.algebra();
     let price = if algebra { ask(&pool, "globalState()", &[], &at(14), 3) } else { ask(&pool, "slot0()", &[], &at(14), 2) };
     let fee = if algebra { "0".into() } else { ask(&pool, "fee()", &[], &at(17), 1) };
     let (g0, g1) = if algebra { ("totalFeeGrowth0Token()", "totalFeeGrowth1Token()") } else { ("feeGrowthGlobal0X128()", "feeGrowthGlobal1X128()") };
@@ -254,7 +256,7 @@ fn decode(d: &Dex, owner: &str, row: &[u8]) -> Option<(Pos, u8)> {
         p.pool = Some(addr(row, 13));
         p.sqrt_price = f(row, 14);
         p.tick = int(row, 15);
-        let fee = if p.layout == Layout::Algebra { Some(u(row, 16) as i64) } else { (has & HAS_FEE > 0).then(|| u(row, 17) as i64) };
+        let fee = if p.layout.algebra() { Some(u(row, 16) as i64) } else { (has & HAS_FEE > 0).then(|| u(row, 17) as i64) };
         p.fee_ppm = fee.or(if p.layout == Layout::V3 { Some(p.fee_or_spacing) } else { None });
         p.fees0 = p.owed0;
         p.fees1 = p.owed1;

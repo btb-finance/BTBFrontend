@@ -75,6 +75,7 @@ fn range_dex(id: &str, network: &str) -> Option<(String, String, String)> {
         "pancakeswap-v3" => ("PancakeSwap", "pancakeswap-amm-v3"), "sushiswap-v3" => ("SushiSwap", "sushiswap-v3"),
         "pharaoh-exchange-v3" => ("Pharaoh", "pharaoh-v3"), "blackhole-v3" => ("Blackhole", "blackhole-clmm"),
         "ramses-v3" => ("Ramses", "ramses-cl-v2"), "camelot-v3" => ("Camelot", "camelot-v3"), "quickswap-v3" => ("QuickSwap", "quickswap-v3"),
+        "quickswap-v4" => ("QuickSwap", "quickswap-v4"),
         "hyperswap-v3" => ("HyperSwap", "hyperswap-v3"), "nest" => ("Nest", "nest-cl"), "project-x" => ("Project X", "project-x-v3"),
         "kittenswap-algebra" => ("Kittenswap", "kittenswap-v3"), "velodrome-finance-slipstream" => ("Velodrome", "velodrome-v3"),
         _ => return None,
@@ -871,9 +872,15 @@ fn replace_aero(pools: &mut Vec<Value>, aero: Vec<Value>, whole: &HashSet<i64>) 
     pools.extend(aero);
 }
 
+/// The name a chain has in the lists above, else the site's own.
+fn list_chain(id: i64) -> String {
+    let name = TOP_POOLS.iter().map(|(i, _, c, _)| (*i, *c)).chain(DISCOVERY_CHAINS.iter().map(|(i, _, c)| (*i, *c))).find(|(i, _)| *i == id).map(|(_, c)| c.to_string());
+    name.unwrap_or_else(|| crate::portfolio::chain_label(id))
+}
 
-/// src/lib/metricPools.ts: Metric's oracle-priced pools on Ethereum, BNB Chain and Robinhood Chain.
-pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> {
+/// Metric's oracle priced pools on every chain its API lists and BTB knows, and how many pools were left out for a chain
+/// BTB does not know, by Metric's own name of that chain.
+pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<(Vec<Value>, std::collections::BTreeMap<String, usize>)> {
     let mut rows: Vec<Value> = Vec::new();
     let mut offset = 0;
     loop {
@@ -884,12 +891,23 @@ pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> 
         if v["nextOffset"].is_null() || n < 500 { break; }
         offset += 500;
     }
-    Ok(rows.iter().filter_map(|p| {
-        let (chain_id, chain) = match p["chain"].as_str()?.to_lowercase().as_str() { "ethereum" => (1, "Ethereum"), "bsc" => (56, "BNB Chain"), "robinhood" => (4663, "Robinhood Chain"), _ => return None };
+    Ok(metric_rows(&rows))
+}
+
+fn metric_rows(rows: &[Value]) -> (Vec<Value>, std::collections::BTreeMap<String, usize>) {
+    let mut unknown = std::collections::BTreeMap::new();
+    let out = rows.iter().filter_map(|p| {
         let tvl = p["tvlFiat"].as_f64().unwrap_or(0.0);
         if tvl < 10_000.0 || p["pauseLevel"].as_f64().unwrap_or(0.0) > 0.0 || p["depositWhitelistingEnabled"].as_bool() == Some(true) || p["classificationSummary"]["tierQualification"].as_str() == Some("red") {
             return None;
         }
+        // Any chain BTB can read, so one Metric adds later is listed without a change here.
+        let named = p["chain"].as_str().unwrap_or("no name");
+        let Some(chain_id) = crate::lite::rpc_chain_id(named).filter(|c| crate::rpcpool::has_chain(*c)) else {
+            *unknown.entry(named.to_string()).or_insert(0) += 1;
+            return None;
+        };
+        let chain = list_chain(chain_id);
         let apr = p["aprBps7d"].as_f64().unwrap_or(0.0) / 100.0;
         let (s0, s1) = (p["token0Symbol"].as_str()?, p["token1Symbol"].as_str()?);
         let stable = stable_pair(s0, s1);
@@ -904,8 +922,10 @@ pub async fn metric_pools(http: &reqwest::Client) -> anyhow::Result<Vec<Value>> 
         });
         if let Some(v) = p["analytics24h"]["volumeFiat"].as_f64() { o["volume24hUsd"] = json!(v); }
         if let Some(v) = p["analytics24h"]["feesFiat"].as_f64() { o["fees24hUsd"] = json!(v); }
+        if let Some(t) = born(&p["createdTimestamp"]) { o["createdAt"] = json!(t); }
         Some(o)
-    }).collect())
+    }).collect();
+    (out, unknown)
 }
 
 // ---- carry-forward ----
@@ -928,7 +948,7 @@ async fn first_list(http: &reqwest::Client) {
     let mut pools: Vec<Value> = robin.unwrap_or_default();
     pools.extend(found.into_iter().flatten().chain(solana).chain(sui));
     pools.retain(is_concentrated);
-    pools.extend(aero.0.into_iter().chain(metric.unwrap_or_default()));
+    pools.extend(aero.0.into_iter().chain(metric.unwrap_or_default().0));
     let mut seen = HashSet::new();
     let mut pools: Vec<Value> = pools.into_iter().rev().filter(|p| (0.0..MAX_TVL).contains(&f(p, "tvlUsd")) && seen.insert((p["chain"].as_str().unwrap_or("").to_string(), p["id"].as_str().unwrap_or("").to_lowercase()))).collect();
     stamp(&mut pools, chrono::Utc::now().timestamp());
@@ -1459,9 +1479,10 @@ pub async fn build(http: &reqwest::Client) -> (Vec<Value>, Value) {
     }
     // Metric: replaces all Metric rows.
     match metric_pools(http).await {
-        Ok(mut m) if !m.is_empty() => {
+        Ok((mut m, unknown)) if !m.is_empty() => {
             stamp(&mut m, now);
             notes.insert("metric".into(), json!(m.len()));
+            if !unknown.is_empty() { notes.insert("metricChainsNotKnown".into(), json!(unknown)); }
             let fresh: HashSet<String> = m.iter().filter_map(|p| p["id"].as_str().map(str::to_lowercase)).collect();
             pools.retain(|p| p["project"] != "metric" && !fresh.contains(&p["id"].as_str().unwrap_or("").to_lowercase()));
             pools.extend(m);
@@ -1977,5 +1998,36 @@ mod created_test {
         let mut rows = [json!({ "chain": "Base", "id": "0xab" }), json!({ "chain": "Ink", "id": "0xab" }), json!({ "chain": "Base", "id": "0xab", "createdAt": 7 })];
         with_births(&mut rows, &known);
         assert_eq!(rows.iter().map(|r| r["createdAt"].as_i64()).collect::<Vec<_>>(), [Some(5), None, Some(7)]);
+    }
+}
+
+#[cfg(test)]
+mod metric_tests {
+    use super::*;
+
+    #[test]
+    fn metric_lists_every_chain_we_know_and_counts_the_rest() {
+        let row = |chain: &str, tvl: f64, more: Value| {
+            let mut r = json!({ "chain": chain, "tvlFiat": tvl, "pauseLevel": 0, "depositWhitelistingEnabled": false, "aprBps7d": 1250, "token0Symbol": "WETH", "token1Symbol": "USDC", "poolAddress": "0xADFBb8ce464997eB3d432e7f1aDEA4c8E3b0f621", "token0": "0xAA", "token1": "0xBB", "createdTimestamp": 1790000000 });
+            for (k, v) in more.as_object().unwrap() { r[k] = v.clone(); }
+            r
+        };
+        let none = || json!({});
+        let rows = [
+            row("base", 50_000.0, none()), row("BSC", 50_000.0, none()), row("ethereum", 50_000.0, none()), row("Robinhood", 50_000.0, none()), row("arbitrum", 50_000.0, none()),
+            row("newchain", 50_000.0, none()), row("newchain", 60_000.0, none()), row("newchain", 5_000.0, none()),
+            row("base", 9_999.0, none()), row("base", 50_000.0, json!({ "pauseLevel": 1 })), row("base", 50_000.0, json!({ "depositWhitelistingEnabled": true })),
+            row("base", 50_000.0, json!({ "classificationSummary": { "tierQualification": "red" } })),
+        ];
+        let (out, unknown) = metric_rows(&rows);
+        assert_eq!(out.iter().map(|r| r["chainId"].as_i64().unwrap()).collect::<Vec<_>>(), [8453, 56, 1, 4663, 42161]);
+        // The same names as the rest of the list, or one chain would show as two.
+        for (r, id) in out.iter().zip([8453, 56, 1, 4663]) {
+            assert_eq!(r["chain"], json!(DISCOVERY_CHAINS.iter().find(|c| c.0 == id).unwrap().2));
+        }
+        // A pool the filters drop is not counted as a chain we do not know.
+        assert_eq!(unknown, [("newchain".to_string(), 2)].into());
+        assert_eq!((out[0]["apy"].as_f64(), out[0]["project"].as_str()), (Some(12.5), Some("metric")));
+        assert!(metric_rows(&[]).0.is_empty());
     }
 }

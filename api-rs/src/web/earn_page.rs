@@ -55,7 +55,8 @@ fn deposit_of(m: &Value) -> Option<(&'static str, String, &'static str, String)>
     }
     match (s(m, "kind"), s(m, "protocol"), s(m, "source")) {
         ("lend", "Aave V3", "aave") => Some(("lend", chain, "aave-v3", String::new())),
-        ("lend", "Aave V4", _) if matches!(chain.as_str(), "1" | "43114") => Some(("lend", chain, "aave-v4", String::new())),
+        // One coin can be in several Aave V4 markets: the market says which, and the hub where it has the coin twice.
+        ("lend", "Aave V4", _) if crate::yields::builds(m) => Some(("lend", chain, "aave-v4", [s(m, "market"), s(m, "hub")].join(" ").trim().to_string())),
         // On Sui two coins can have one name: the coin type says which.
         ("lend", p @ ("Suilend" | "NAVI"), _) if m["chainId"] == crate::sui::CHAIN_ID => m["tokenAddress"].as_str().map(|t| ("lend", chain, if p == "NAVI" { "navi" } else { "suilend" }, t.to_string())),
         ("vault", _, _) | ("savings", _, _) => m["address"].as_str().filter(|a| a.len() == 42).map(|a| ("vault", chain, "", a.to_string())),
@@ -378,10 +379,6 @@ pub async fn deposit(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Resp
         (Some(w), Some(a)) => crate::builders::payable(&app.http, id, a, s(&m, "token"), w).await,
         _ => vec![],
     };
-    // Aave V4 takes the token only.
-    if q(&qm, "protocol") == "aave-v4" {
-        pay.retain(|p| p.0 == s(&m, "token"));
-    }
     // The one with more in it is chosen first.
     let amount = |x: &str| x.parse::<f64>().unwrap_or(0.0);
     pay.sort_by(|a, b| amount(&b.2).total_cmp(&amount(&a.2)));
@@ -427,7 +424,7 @@ pub async fn withdraw(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Res
     let have = p["suppliedNow"].as_str().or(p["worthNow"].as_str()).or(p["owedNow"].as_str()).unwrap_or("0");
     let now = p["withdrawableNow"].as_str().or(p["canRepayNow"].as_str()).filter(|x| x.parse::<f64>().is_ok()).unwrap_or(have);
     let name = if repay { format!("Repay {sym} on Kamino") } else if q(&qm, "chain") == "solana" { format!("{sym} on Kamino") } else if s(&r, "vaultName").is_empty() { format!("{sym} on Aave") } else { s(&r, "vaultName").to_string() };
-    let query = format!("kind={}&chain={}&token={}&vault={}", urlenc(q(&qm, "kind")), urlenc(q(&qm, "chain")), urlenc(q(&qm, "token")), urlenc(q(&qm, "vault")));
+    let query = format!("kind={}&chain={}&token={}&vault={}&protocol={}", urlenc(q(&qm, "kind")), urlenc(q(&qm, "chain")), urlenc(q(&qm, "token")), urlenc(q(&qm, "vault")), urlenc(q(&qm, "protocol")));
     let amount = |x: &str| x.parse::<f64>().unwrap_or(0.0);
     // All of it can leave: "All" then takes the interest of the last seconds too.
     let whole = if repay { p["coversAll"] == true } else { amount(now) >= amount(have) };
@@ -461,11 +458,23 @@ async fn take_back(app: &App, qm: &HashMap<String, String>, wallet: &str, amount
         a.insert("token".into(), json!(q(qm, "token")));
         if crate::sui::is_sui(q(qm, "chain")) {
             a.insert("protocol".into(), json!(q(qm, "vault")));
+        } else if q(qm, "protocol") == "aave-v4" {
+            a.insert("protocol".into(), json!("aave-v4"));
+            v4_market(&mut a, qm);
         }
         api_uncounted(app, "build_withdraw", a).await
     } else {
         a.insert("vault".into(), json!(q(qm, "vault")));
         api_uncounted(app, "build_vault_withdraw", a).await
+    }
+}
+
+/// The Aave V4 market, and its hub, that a panel's address carries.
+fn v4_market(a: &mut Map<String, Value>, qm: &HashMap<String, String>) {
+    if q(qm, "protocol") == "aave-v4" {
+        for (k, v) in ["market", "hub"].iter().zip(q(qm, "vault").split_whitespace()) {
+            a.insert((*k).into(), json!(v));
+        }
     }
 }
 
@@ -489,7 +498,11 @@ pub async fn build(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Respon
     let chain = q(&qm, "chain");
     let pay = if crate::sui::is_sui(q(&qm, "chain")) { q(&qm, "vault") } else if q(&qm, "pay").is_empty() { q(&qm, "token") } else { q(&qm, "pay") };
     let r = match q(&qm, "kind") {
-        "lend" => api_uncounted(&app, "build_lend", args(&[("chain", json!(chain)), ("token", json!(pay)), ("protocol", json!(q(&qm, "protocol"))), ("wallet", json!(wallet)), ("amount", json!(amount))])).await,
+        "lend" => {
+            let mut a = args(&[("chain", json!(chain)), ("token", json!(pay)), ("protocol", json!(q(&qm, "protocol"))), ("wallet", json!(wallet)), ("amount", json!(amount))]);
+            v4_market(&mut a, &qm);
+            api_uncounted(&app, "build_lend", a).await
+        }
         "vault" => api_uncounted(&app, "build_vault_deposit", args(&[("chain", json!(chain)), ("vault", json!(q(&qm, "vault"))), ("wallet", json!(wallet)), ("amount", json!(amount)), ("payWith", json!(pay))])).await,
         "unlend" | "unvault" | "repay" => take_back(&app, &qm, &wallet, amount).await,
         _ => Err("Unknown deposit.".to_string()),
@@ -542,7 +555,12 @@ mod tests {
         let vault = json!({ "kind": "vault", "protocol": "Morpho", "chain": "Base", "chainId": 8453, "token": "USDC", "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5", "totalApyPct": 5.0, "baseApyPct": 5.0 });
         assert!(row(&vault).contains("kind=vault") && row(&vault).contains("vault=0xa238"));
         let v4 = json!({ "kind": "lend", "protocol": "Aave V4", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9 });
-        assert!(deposit_of(&v4).is_none());
+        assert!(deposit_of(&v4).is_none(), "no market, no deposit");
+        let v4 = json!({ "kind": "lend", "protocol": "Aave V4", "chain": "Base", "chainId": 8453, "token": "USDC", "totalApyPct": 4.9, "market": "0x17905db0e4a3514467539956c084180616ae7b8d", "hub": "0xa4d5947eb727a052bae69c593ffc84247ec9864e" });
+        let (_, _, p, at) = deposit_of(&v4).unwrap();
+        let mut a = Map::new();
+        v4_market(&mut a, &HashMap::from([("protocol".into(), p.to_string()), ("vault".into(), at)]));
+        assert_eq!(Value::Object(a), json!({ "market": v4["market"], "hub": v4["hub"] }));
     }
 
     #[test]
@@ -579,7 +597,7 @@ mod tests {
         assert!(!filters_bar(none).contains("tbf on") && !filters_bar(none).contains("tb-reset"), "nothing is filtered by default");
         assert_eq!(none, Ask { token: "", chain: "", kind: "", protocol: "", sort: "tvl", apps: "" });
         // The list of places to deposit here and the button agree.
-        for m in [json!({ "kind": "lend", "protocol": "Aave V3", "source": "aave", "chainId": 1 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 8453 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 1 }), json!({ "kind": "vault", "chainId": 1, "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5" }), json!({ "kind": "lend", "protocol": "Kamino" })] {
+        for m in [json!({ "kind": "lend", "protocol": "Aave V3", "source": "aave", "chainId": 1 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 8453 }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 1, "market": "0x94e7a5dcbe816e498b89ab752661904e2f56c485" }), json!({ "kind": "lend", "protocol": "Aave V4", "chainId": 4217, "market": "0x94e7a5dcbe816e498b89ab752661904e2f56c485" }), json!({ "kind": "vault", "chainId": 1, "address": "0xa238dd80c259a72e81d7e4664a9801593f98d1c5" }), json!({ "kind": "lend", "protocol": "Kamino" })] {
             assert_eq!(crate::yields::builds(&m), deposit_of(&m).is_some(), "{m}");
         }
         assert_eq!(slug("BNB Chain"), "bnb");

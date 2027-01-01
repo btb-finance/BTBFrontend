@@ -71,10 +71,10 @@ fn reply(v: Value) -> Response {
 
 /// `POST /direct/sign` with one step: the page that signs it, for the connected wallet, or why it cannot be done.
 pub async fn sign(State(app): State<App>, h: HeaderMap, body: String) -> Response {
-    // On Solana and Sui one tool builds the whole transaction, so there is no bundle around it.
-    if let Some(v) = serde_json::from_str::<Value>(&body).ok().filter(|v| body.len() < 50_000 && (v["chain"] == "solana" || v["chain"] == "sui")) {
-        let sui = v["chain"] == "sui";
-        let Some(wallet) = (if sui { cookie_sui(&h) } else { cookie_sol(&h) }) else { return reply(json!({ "error": if sui { "Connect a Sui wallet first." } else { "Connect a Solana wallet first." } })) };
+    // On Solana and Sui, and on Aave V4, one tool builds the whole loan, so there is no bundle around it.
+    if let Some(v) = serde_json::from_str::<Value>(&body).ok().filter(|v| body.len() < 50_000 && (v["chain"] == "solana" || v["chain"] == "sui" || v["tool"] == "build_borrow")) {
+        let (sui, sol) = (v["chain"] == "sui", v["chain"] == "solana");
+        let Some(wallet) = (if sui { cookie_sui(&h) } else if sol { cookie_sol(&h) } else { cookie_wallet(&h).filter(|w| is_evm(w)) }) else { return reply(json!({ "error": if sui { "Connect a Sui wallet first." } else if sol { "Connect a Solana wallet first." } else { "Connect your wallet first." } })) };
         let one = if sui { (s(&v["actions"][0], "do") == "borrow").then(|| &v["actions"][0]["args"]) } else { (v["tool"] == "build_borrow").then(|| &v["args"]) };
         let Some(mut a) = one.and_then(|x| x.as_object().cloned()) else { return reply(json!({ "error": "This could not be read. Reload the page and try again." })) };
         a.insert("wallet".into(), json!(wallet));

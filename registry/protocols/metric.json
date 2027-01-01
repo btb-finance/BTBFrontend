@@ -1,0 +1,233 @@
+{
+  "slug": "metric",
+  "name": "Metric",
+  "category": "Dexs",
+  "description": "Pools priced by an oracle: money sits in bins around the oracle's price, so a range moves with it.",
+  "website": "https://metric.xyz",
+  "docs": "https://docs.metric.xyz",
+  "chains": [
+    "ethereum",
+    "bnb",
+    "robinhood",
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "both",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x2a53833cc95548cf52c7b159110e22D3a9018f32",
+      "name": "MetricOmmPoolFactory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "isPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an address is a Metric pool."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x768587F812460B85adD52Ec6974Ca942E1fEF945",
+      "name": "LiquidityAdder",
+      "role": "router",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "addLiquidityWeighted(address,uint80,(int256[],uint256[]),uint256,uint256,(int16,uint104,int16,uint104),bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into chosen bins, taking at most the two amounts given."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x9831026ce8D3C797D629A34D3200195194861116",
+      "name": "MetricOmmPoolDataProvider",
+      "role": "lens",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "slot0(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pause level, current bin and place in it."
+        }
+      ]
+    },
+    {
+      "chain": "bnb",
+      "chainId": 56,
+      "address": "0x2a53833cc95548cf52c7b159110e22D3a9018f32",
+      "name": "MetricOmmPoolFactory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "isPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an address is a Metric pool."
+        }
+      ]
+    },
+    {
+      "chain": "bnb",
+      "chainId": 56,
+      "address": "0x768587F812460B85adD52Ec6974Ca942E1fEF945",
+      "name": "LiquidityAdder",
+      "role": "router",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "addLiquidityWeighted(address,uint80,(int256[],uint256[]),uint256,uint256,(int16,uint104,int16,uint104),bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into chosen bins, taking at most the two amounts given."
+        }
+      ]
+    },
+    {
+      "chain": "bnb",
+      "chainId": 56,
+      "address": "0x9831026ce8D3C797D629A34D3200195194861116",
+      "name": "MetricOmmPoolDataProvider",
+      "role": "lens",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "slot0(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pause level, current bin and place in it."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x2a53833cc95548cf52c7b159110e22D3a9018f32",
+      "name": "MetricOmmPoolFactory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "isPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an address is a Metric pool."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x768587F812460B85adD52Ec6974Ca942E1fEF945",
+      "name": "LiquidityAdder",
+      "role": "router",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "addLiquidityWeighted(address,uint80,(int256[],uint256[]),uint256,uint256,(int16,uint104,int16,uint104),bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into chosen bins, taking at most the two amounts given."
+        }
+      ]
+    },
+    {
+      "chain": "robinhood",
+      "chainId": 4663,
+      "address": "0x9831026ce8D3C797D629A34D3200195194861116",
+      "name": "MetricOmmPoolDataProvider",
+      "role": "lens",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "slot0(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pause level, current bin and place in it."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x2a53833cc95548cf52c7b159110e22D3a9018f32",
+      "name": "MetricOmmPoolFactory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "isPool(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Whether an address is a Metric pool."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x768587F812460B85adD52Ec6974Ca942E1fEF945",
+      "name": "LiquidityAdder",
+      "role": "router",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "addLiquidityWeighted(address,uint80,(int256[],uint256[]),uint256,uint256,(int16,uint104,int16,uint104),bytes)",
+          "kind": "write",
+          "payable": false,
+          "description": "Deposit into chosen bins, taking at most the two amounts given."
+        }
+      ]
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9831026ce8D3C797D629A34D3200195194861116",
+      "name": "MetricOmmPoolDataProvider",
+      "role": "lens",
+      "proxy": false,
+      "source": "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1",
+      "keyFunctions": [
+        {
+          "signature": "slot0(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Pause level, current bin and place in it."
+        }
+      ]
+    }
+  ],
+  "defillama": null,
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Prices come from an oracle: a late or wrong price lets others trade against the pool."
+  ],
+  "notes": "Positions are held by the pool, not as an NFT.",
+  "sources": [
+    "https://www.npmjs.com/package/@metric.xyz/metric-omm-sdk-v1"
+  ],
+  "researchedAt": "2026-12-31"
+}

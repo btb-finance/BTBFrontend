@@ -35,7 +35,7 @@ pub fn builds(m: &Value) -> bool {
     }
     chain.is_some() && match (m["kind"].as_str(), m["protocol"].as_str()) {
         (Some("lend"), Some("Aave V3")) => m["source"] == "aave",
-        (Some("lend"), Some("Aave V4")) => matches!(chain, Some(1 | 43114)),
+        (Some("lend"), Some("Aave V4")) => chain.is_some_and(crate::aavev4::builds) && has("market"),
         (Some("lend"), Some("Suilend" | "NAVI")) => chain == Some(crate::sui::CHAIN_ID),
         (Some("vault" | "savings"), _) => has("address"),
         (Some("fixed"), _) => has("market"),
@@ -91,6 +91,8 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     if need_pendle {
         if token != "all" {
             pa.insert("token".into(), json!(token));
+            // Here it is a coin, never the project behind a market: "eth" is not Ethena.
+            pa.insert("nameOnly".into(), json!(true));
         }
         if let Some(c) = &chain {
             pa.insert("chain".into(), json!(c));
@@ -140,9 +142,10 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         if stable_only && stable == Some(false) {
             continue;
         }
+        let v4 = (m.protocol == "Aave V4").then(|| crate::aavev4::market_of(&m.id)).flatten();
         let how = match (m.kind.as_str(), m.protocol.as_str()) {
             ("lend", "Aave V3") => "build_lend (and build_withdraw later)".to_string(),
-            ("lend", p) if p.contains("Aave V4") => "build_lend with protocol \"aave-v4\"".to_string(),
+            ("lend", p) if p.contains("Aave V4") => format!("build_lend with protocol \"aave-v4\"{}{} (and build_withdraw later)", v4.as_ref().map_or(String::new(), |m| format!(" and market {}", m.0)), v4.as_ref().and_then(|m| m.1.as_ref()).map_or(String::new(), |h| format!(" and hub {h}"))),
             ("vault", _) if m.address.is_some() => format!("build_vault_deposit with chain {} and vault {}", m.chain_id, m.address.clone().unwrap_or_default()),
             ("stake", _) => format!("build_swap from ETH to {} (staking tokens trade like any token)", m.asset_symbol),
             _ => "get_protocol for the contracts, then build_tx".to_string(),
@@ -167,6 +170,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "rewardRestricted": restricted.then_some("The reward is only for some users (a whitelist): check eligibility before counting on it."),
             "totalApyPct": num(round2(m.apy_base + reward)),
             "kind": m.kind, "protocol": m.protocol, "name": m.name, "chain": m.chain, "chainId": m.chain_id,
+            "market": v4.as_ref().map(|m| &m.0), "hub": v4.as_ref().and_then(|m| m.1.as_ref()),
             "token": m.asset_symbol, "tokenAddress": m.asset_address, "address": m.address, "curator": m.curator,
             "baseApyPct": num(round2(m.apy_base)), "rewardApyPct": num(round2(reward)),
             "apy1dPct": m.apy_1d.map(|x| num(round2(x))), "apy7dPct": m.apy_7d.map(|x| num(round2(x))), "apy30dPct": m.apy_30d.map(|x| num(round2(x))), "apy7dPctBtbHistory": own.map(|x| num(round2(x))),
@@ -234,7 +238,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
                 "token": if token == "all" { m["name"].clone() } else { json!(token.to_uppercase()) }, "baseApyPct": num(round2(fixed)), "rewardApyPct": 0, "totalApyPct": num(round2(fixed)),
                 "steady": true, "tvlUsd": m["liquidityUsd"], "maturity": m["maturity"], "chainId": m["chainId"], "market": m["market"], "pt": m["pt"], "tokenAddress": m["underlying"],
                 "url": format!("https://app.pendle.finance/trade/markets/{}/swap?chain={}", m["market"].as_str().unwrap_or(""), slug),
-                "howToDeposit": "build_pendle (action buy); the rate is fixed if held to maturity.", "source": "Pendle",
+                "howToDeposit": m["how"], "source": "Pendle",
             })));
         }
     }

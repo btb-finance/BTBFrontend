@@ -503,10 +503,13 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
     let box_ = |i: usize, sym: &str, addr: &str| format!(r#"<div class="fld"><div class="fh"><label class="sr" for="al-amt{i}">{}</label><span class="bal" id="al-bal{i}"></span></div><div class="rw"><input id="al-amt{i}" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="{} amount"><span class="tkb stat">{}{}</span><span class="seg2" id="al-pay{i}" role="group" aria-label="Pay with" hidden></span></div><div class="usd" id="al-usd{i}"></div></div>"#, esc(sym), esc(sym), tlogo(addr, sym), esc(sym));
     let stable = p.stable();
     // A Meteora position is a row of price bins: how wide one can be depends on the pool's step. Not known in time: the tightest pool's.
-    let widest = if p.project == "meteora-dlmm" {
+    let widest = if p.project == "metric" {
+        Some(crate::metric::widest(&app.http, p).await)
+    } else if p.project == "meteora-dlmm" {
         let read = crate::meteora::read_pool(&app.http, &p.id);
         Some(tokio::time::timeout(std::time::Duration::from_millis(1500), read).await.ok().and_then(|r| r.ok()).map_or(0.7, |x| x.widest_pct()))
     } else { None };
+    let words = if p.project == "metric" { crate::metric::words(p).iter().map(|x| format!(r#"<p class="muted">{}</p>"#, esc(x))).collect() } else { String::new() };
     let usual = opens_with(stable, widest);
     let first = first_plan(&app, &key, stable, usual).await;
     let chip = |v: &str| {
@@ -529,9 +532,9 @@ pub async fn add_page(State(app): State<App>, Path((chain, id)): Path<(String, S
 <div class="simrow" id="al-simrow"><div class="simchips"><button type="button" data-u="100">$100</button><button type="button" data-u="1000" class="on">$1,000</button><button type="button" data-u="10000">$10,000</button></div></div>
 <div class="earn" id="al-earn"></div></section></div>
 <div class="col"><section class="acard">{}{}<div id="al-zap" class="zapnote"></div>
-<button type="button" id="al-bring" class="bgbtn">Pay with any token</button><button type="button" id="al-go" class="btn go" style="height:var(--ctl-l);width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>
+<button type="button" id="al-bring" class="bgbtn">Pay with any token</button><button type="button" id="al-go" class="btn go" style="height:var(--ctl-l);width:100%" disabled>Enter an amount</button><div id="al-msg" class="swmsg" role="status" aria-live="polite"></div></section></div></div>{}
 <div class="pick" id="bg" hidden><div class="pk"><div class="pkh"><b><span class="sr">Add to {} / {}. </span>Pay with any token</b><button type="button" id="bg-x" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div><div id="bg-list"></div><div id="bg-form" class="bgform" hidden><div class="fld"><div class="fh"><label id="bg-lbl" for="bg-amt"></label><span id="bg-bal"></span></div><div class="rw"><input id="bg-amt" class="big" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Amount to pay"><button type="button" id="bg-tok" class="tkb" aria-label="Choose another token"></button></div></div><div class="bgto" id="bg-to"></div><button type="button" id="bg-go" class="btn go" style="height:var(--ctl-l)" disabled>Enter an amount</button><div id="bg-msg" class="swmsg" role="status" aria-live="polite"></div></div></div></div></div>"#,
-        swap_page::STYLE, tlogo(&a0, &s0), tlogo(&a1, &s1), esc(&s0), esc(&s1), esc(&dex_lbl), esc(&cname), esc(&fee), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), start_range(&qm, stable, usual), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), esc(&s0), esc(&s1));
+        swap_page::STYLE, tlogo(&a0, &s0), tlogo(&a1, &s1), esc(&s0), esc(&s1), esc(&dex_lbl), esc(&cname), esc(&fee), esc(&key), esc(&s0), esc(&s1), esc(&a0), esc(&a1), esc(&cname), start_range(&qm, stable, usual), bound("min", "Min price"), bound("max", "Max price"), box_(0, &s0, &a0), box_(1, &s1, &a1), words, esc(&s0), esc(&s1));
     ok(pg.render(&body), "public, max-age=30")
 }
 
@@ -606,8 +609,8 @@ var CHN=String(r.dataset.chain).toLowerCase(),SOL=CHN==='solana',SUI=CHN==='sui'
 var cw=function(){var g=function(n){var m=document.cookie.match(new RegExp('(?:^|; )'+n+'=([^;]+)'));return m?decodeURIComponent(m[1]):''};if(SUI){var u=g('btb_sui');return /^0x[0-9a-fA-F]{64}$/.test(u)?u:''}if(!SOL)return g('btb_wallet');var s=g('btb_sol')||g('btb_wallet');return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s)?s:''};
 var px=function(x){x=+x;if(!isFinite(x))return '-';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(5)))};
 var amt=function(x){x=+x;if(!isFinite(x))return '0';if(x>=1000)return Math.round(x).toLocaleString('en-US');return String(parseFloat(x.toPrecision(6)))};
-var usd=function(x){x=+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<0?'-':'')+'$'+(a>=100?Math.round(a).toLocaleString('en-US'):a.toFixed(2))};
-var pc=function(x){x=+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString('en-US'):x.toFixed(1))+'%':'-'};
+var usd=function(x){x=x==null?NaN:+x;if(!isFinite(x))return '-';var a=Math.abs(x);return (x<0?'-':'')+'$'+(a>=100?Math.round(a).toLocaleString('en-US'):a.toFixed(2))};
+var pc=function(x){x=x==null?NaN:+x;return isFinite(x)?(x>=100?Math.round(x).toLocaleString('en-US'):x.toFixed(1))+'%':'-'};
 function say(t,c){var m=$('al-msg');m.textContent=t||'';m.className='swmsg'+(c?' '+c:'')}
 function go(t,dis){[0,1].forEach(function(k){$('al-amt'+k).setAttribute('aria-invalid',!!plan&&t==='Not enough '+(plan.syms||[])[k])});var b=$('al-go');b.textContent=t;b.disabled=!!dis}
 function rangeQ(){return (st.mode==='custom'&&parseFloat(st.min)>0?'&mode=custom&min='+enc(st.min)+'&max='+enc(parseFloat(st.max)>0?st.max:1e30):'&range='+enc(st.range))+(one?'&one='+one:'')}
@@ -633,7 +636,7 @@ function paint(){var P=plan;if(!P)return;sides(P);var s0=P.syms[0],s1=P.syms[1],
  var tot=V.depositUsd;
  var sim=P.sim||{},U=P.simAmountUsd,apr=sim.feeAprPct,E=V.earn||{};$('al-aprh').textContent=apr!=null?(tot>0?'on '+usd(U)+' · ':'')+pc(apr)+' APR':'';
  $('al-simrow').style.display=tot>0||one?'none':'flex';
- $('al-earn').innerHTML=one?'<p class="muted" style="margin:0">'+V.notes[one].replace(/[<&]/g,'')+'</p>':apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
+ $('al-earn').innerHTML=one?'<p class="muted" style="margin:0">'+V.notes[one].replace(/[<&]/g,'')+'</p>':apr==null?'':('<div class="e3"><div><span>Day</span><b>'+usd(E.dayUsd)+'</b></div><div><span>Month</span><b>'+usd(E.monthUsd)+'</b></div><div><span>Year</span><b>'+usd(E.yearUsd)+'</b></div></div><details class="qdet"><summary><span>Risk and details</span><span class="chev"></span></summary><div class="qr"><span>Time in range</span><b>'+pc(sim.timeInRangePct)+'</b></div><div class="qr"><span>Rebalances in 30 days</span><b>'+(sim.expectedRebalances==null?'-':sim.expectedRebalances)+'</b></div><div class="qr"><span>Loss at a typical move</span><b>'+pc(sim.impermanentLossAtTypicalMovePct)+'</b></div><div class="qr"><span>Net against holding</span><b class="'+(sim.netVsHoldUsd==null?'':sim.netVsHoldUsd>=0?'ok':'warn')+'">'+usd(sim.netVsHoldUsd)+'</b></div></details>');
  var z=P.zap;$('al-zap').textContent=z?('You hold no '+z.to+'. Swaps '+amt(z.swapAmount)+' '+z.from+' for '+z.to+' first, then adds both.'):P.payWith&&P.deposit?('Paid with '+P.payWith+' from your wallet. Whatever is not used comes back.'):'';
  var has=parseFloat(st.amt[st.side])>0;
  if(!cw())go('Connect wallet',false);else if(!has)go('Enter an amount',true);else if(P.buildError)go('Not available',true),say(P.buildError,'err');else if(P.short){var sh=P.short;go('Not enough '+sh.symbol,true);say(sh.toOpen?'Opening this also takes about '+amt(sh.toOpen)+' SOL. '+(sh.keptByPool>0?amt(sh.keptByPool)+' of it opens a new price range and does not come back. ':'Most of it comes back when you close. ')+(parseFloat(sh.max)>0?'You can add up to '+amt(sh.max)+' SOL.':''):'You hold '+amt(sh.have)+' '+(sh.as||sh.symbol)+'.','err')}else if(stale)$('al-go').disabled=true;else{say('');go(z?'Swap and add liquidity':'Add liquidity',false)}}

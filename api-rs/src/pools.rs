@@ -432,6 +432,9 @@ pub fn addable(p: &Pool) -> bool {
     if p.chain == crate::sui::CHAIN {
         return p.project == crate::sui::cetus::PROJECT;
     }
+    if p.project == "metric" {
+        return chain_id_of(p).is_some_and(|c| crate::metric::BUILDS.contains(&c));
+    }
     // Pancake Infinity pools have a 32 byte id like Uniswap V4 but another manager, which is not built here.
     if p.id.len() == 66 && !p.project.to_lowercase().contains("uniswap") {
         return false;

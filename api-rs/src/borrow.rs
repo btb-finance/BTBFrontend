@@ -217,8 +217,18 @@ fn select(pooled: &[Value], morpho: &[Value], q: &Ask) -> (Vec<Place>, usize) {
                 if c["full"] == true {
                     row["collateralFull"] = json!(true);
                 }
+                let v4 = project == "aave-v4" && c["full"] != true && crate::aavev4::builds(cid);
+                if project == "aave-v4" {
+                    (row["marketAddress"], row["hub"]) = (m["id"].clone(), b["hub"].clone());
+                    if let Some(t) = crate::aavev4::limits(text(&c["address"]), text(&c["symbol"]), crate::aavev4::is_coinbase_stock(cid, text(&c["address"]), text(&c["hub"]))) {
+                        row["restricted"] = json!(t);
+                    }
+                }
+                if v4 {
+                    row["howTo"] = json!("build_borrow with protocol aave-v4, this marketAddress as market and this hub: supply the collateral and borrow in one transaction");
+                }
                 let kamino = m["id"] == crate::kamino::MAIN && c["full"] != true;
-                let here = kamino || c["full"] != true && (crate::sui::lend::builds(project) || project == "aave-v3" && m["market"].is_null() && crate::lend::aave_here(cid));
+                let here = kamino || v4 || c["full"] != true && (crate::sui::lend::builds(project) || project == "aave-v3" && m["market"].is_null() && crate::lend::aave_here(cid));
                 row["canBuild"] = json!(here);
                 // Aave takes the chain's own coin too, so nobody has to wrap it first.
                 if kamino {
@@ -265,6 +275,11 @@ fn select(pooled: &[Value], morpho: &[Value], q: &Ask) -> (Vec<Place>, usize) {
         let cid = cid.unwrap_or(0);
         place(&mut row, "morpho-blue", cid, "", text(&c["address"]), text(&l["address"]));
         row["canBuild"] = json!(m["listed"] != false && crate::morpho_blue::blue(cid).is_some() && crate::rpcpool::has_chain(cid));
+        // The same words as for Aave: who may hold a token does not depend on where it is lent.
+        let coll = text(&c["address"]);
+        if let Some(t) = crate::aavev4::limits(coll, text(&c["symbol"]), cid == 8453 && crate::aavev4::stock_address(coll)) {
+            row["restricted"] = json!(t);
+        }
         out.push((apy, row));
     }
     out.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -371,6 +386,11 @@ impl Loan {
         let (true, Some(cid), Some(give), Some(take)) = (row["canBuild"] == true, row["chainId"].as_i64(), self.coll_coins(), self.debt_coins()) else { return Value::Null };
         if cid == crate::sui::CHAIN_ID {
             return crate::sui::lend::borrow_step(row, &give, &take);
+        }
+        if text(&row["protocol"]) == "Aave V4" {
+            // It takes the chain's own coin itself, and dry runs on chains where a bundle cannot.
+            let coin = row["payWith"][0].as_str().filter(|c| c.eq_ignore_ascii_case(asked.trim())).or(row["collateralAddress"].as_str());
+            return json!({ "tool": "build_borrow", "args": { "chain": crate::tokens::chain_name(cid), "protocol": "aave-v4", "market": row["marketAddress"], "hub": row["hub"], "token": row["borrowAddress"], "amount": take, "supplyToken": coin, "supplyAmount": give } });
         }
         let actions = if text(&row["protocol"]) == "Morpho" {
             let one = |act: &str, amount: &str| json!({ "do": "morpho_loan", "args": { "action": act, "marketId": row["market"], "amount": amount } });
@@ -843,5 +863,28 @@ mod tests {
             assert!(positive(json!({ "collateralAmount": v }).as_object().unwrap(), "collateralAmount").is_err(), "{v}");
         }
         assert_eq!(positive(&Map::new(), "collateralAmount").ok().unwrap(), None);
+    }
+
+    #[test]
+    fn aave_v4_is_built_here_and_says_who_a_stock_is_for() {
+        let (nvda, usdc, spoke, hub) = ("0xb20000000000000000000078ee7ce2fE4908108C", "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "0x17905Db0e4A3514467539956c084180616AE7B8D", "0xa4d5947Eb727A052bae69C593FfC84247EC9864E");
+        let market = |chain: i64| json!({ "project": "aave-v4", "chain": "Base", "chainId": chain, "market": "Coinbase Stocks", "id": spoke, "assets": [
+            { "symbol": "NVDAc", "address": nvda, "ltv": 0.65, "liqLtv": 0.65, "borrowable": false, "hub": hub, "suppliedUsd": 7e6 },
+            { "symbol": "USDC", "address": usdc, "ltv": 0.0, "borrowable": true, "borrowApy": 3.87, "availableUsd": 2e6, "hub": hub }] });
+        let ask = Ask { coll: "NVDA".into(), want: "USDC".into(), chain: None, protocol: None, min_usd: 0.0 };
+        let (rows, _) = select(&[market(8453)], &[], &ask);
+        let r = &rows[0].1;
+        assert!(r["canBuild"] == true && r["marketAddress"] == spoke && r["restricted"].as_str().unwrap().contains("not offered to US persons"), "{r}");
+        let l = loan(Some(8.0), Some(400.0), None, (Some(136.0), Some(1.0)), 65.0).unwrap();
+        let b = l.build(r, "NVDA");
+        assert_eq!((&b["tool"], &b["args"]["protocol"], &b["args"]["market"], &b["args"]["supplyToken"], &b["args"]["amount"]), (&json!("build_borrow"), &json!("aave-v4"), &json!(spoke), &json!(nvda), &json!("400")));
+        // The same stock on Morpho says the same; a plain coin there says nothing.
+        let mut blue = morpho();
+        blue[0]["collateralAsset"] = json!({ "address": nvda, "symbol": "NVDAc", "name": "NVIDIA Corporation" });
+        assert!(select(&[], &blue, &ask).0[0].1["restricted"].as_str().unwrap().contains("not offered to US persons"));
+        assert!(select(&[], &morpho(), &Ask { coll: "cbBTC".into(), ..ask.clone() }).0[0].1["restricted"].is_null());
+        // A chain BTB cannot build on keeps the link to Aave's own app.
+        let (rows, _) = select(&[market(4217)], &[], &ask);
+        assert!(rows[0].1["canBuild"] == false && l.build(&rows[0].1, "NVDA").is_null());
     }
 }

@@ -7,6 +7,7 @@
 //!   GET  /api/v1/...         REST
 //!   GET  /health
 
+mod aavev4;
 mod activity;
 mod aero;
 mod aerostaked;
@@ -74,6 +75,8 @@ mod worldprice;
 mod assets;
 mod lphistory;
 mod poolmap;
+mod metric;
+mod quickx;
 mod poolsync;
 mod realapr;
 mod positions;
@@ -110,6 +113,7 @@ mod snapshot;
 mod split;
 mod store;
 mod rwa;
+mod rwasources;
 mod follow;
 mod funding;
 mod scan;
@@ -128,6 +132,7 @@ mod walletcache;
 mod walletcheck;
 mod reprice;
 mod retention;
+mod options;
 mod pairprice;
 mod x402;
 mod security;
@@ -555,6 +560,7 @@ async fn run() {
         .route("/api/v1/safe/confirm", post(safequeue::http_confirm))
         .route("/api/v1/safe/tx/{chain}/{hash}", get(safequeue::http_one))
         .route("/api/v1/sign/fresh/{token}/{step}", get(sign_fresh))
+        .route("/api/v1/sign/option/{token}/{step}", axum::routing::post(sign_option))
         .route("/api/v1/sign/rest/{token}", get(sign_rest))
         .route("/manifest.json", get(safe_manifest))
         .route("/sign/{token}/manifest.json", get(safe_manifest))
@@ -772,6 +778,7 @@ async fn memory_report(app: &App, snap: &snapshot::Snapshot) -> Value {
         }
         m.insert("tokenLogos".into(), logos::mem_stats());
         m.insert("fundingPast".into(), funding::mem_stats());
+        m.insert("options".into(), options::mem_stats());
         m.insert("vaults".into(), vaults::mem_stats());
         if let Some((_, rows)) = poolsync::rows() {
             m.insert("poolRows".into(), line(rows.len(), rows.iter().map(memreport::value_bytes).sum()));
@@ -1339,6 +1346,9 @@ fn rest_routes(r: Router<App>) -> Router<App> {
     let r = route_tool!(r, "/api/v1/build/borrow", "build_borrow", &[]);
     let r = route_tool!(r, "/api/v1/build/repay", "build_repay", &[]);
     let r = route_tool!(r, "/api/v1/build/pendle", "build_pendle", &[]);
+    let r = route_tool!(r, "/api/v1/options", "options_markets", &[]);
+    let r = route_tool!(r, "/api/v1/wallets/{address}/options", "option_positions", &[("address", "wallet")]);
+    let r = route_tool!(r, "/api/v1/build/option", "build_option", &[]);
     let r = route_tool!(r, "/api/v1/build/morpho-loan", "build_morpho_loan", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-deposit", "build_vault_deposit", &[]);
     let r = route_tool!(r, "/api/v1/build/vault-withdraw", "build_vault_withdraw", &[]);
@@ -2411,6 +2421,7 @@ async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, u
     };
     let Some(st) = plan["steps"].get(step.saturating_sub(1)) else { return rest_error(StatusCode::NOT_FOUND, "not_found", "No such step.") };
     let Some(sw) = st["swap"].as_object() else { return json_response(StatusCode::OK, &json!({ "to": st["to"], "data": st["data"], "value": st["value"], "fresh": false })) };
+    if options::is_sale(st) { return rest_error(StatusCode::BAD_REQUEST, "sign_on_page", "The price of an option is asked by the signer's own browser: open the sign link."); }
     let mut a = Map::new();
     for k in ["chainId", "tokenIn", "tokenOut", "amount", "slippageBps", "recipient"] {
         if let Some(v) = sw.get(k) { a.insert(if k == "chainId" { "chain".into() } else { k.into() }, if k == "chainId" { json!(v.to_string()) } else { v.clone() }); }
@@ -2430,6 +2441,18 @@ async fn sign_fresh(State(app): State<App>, Path((token, step)): Path<(String, u
             let last = v["transactions"].as_array().and_then(|t| t.last()).cloned().unwrap_or(Value::Null);
             json_response(StatusCode::OK, &json!({ "to": last["to"], "data": last["data"], "value": last["value"], "fresh": true, "quote": v["quote"], "changed": changed }))
         }
+        Err(tools::ToolError(e)) => rest_error(StatusCode::BAD_REQUEST, "rebuild_failed", &e),
+    }
+}
+
+/// POST /api/v1/sign/option/{token}/{step}: the firm price the signer's browser got for an option sale, checked and run dry.
+async fn sign_option(State(app): State<App>, h: HeaderMap, Path((token, step)): Path<(String, usize)>, axum::Json(quote): axum::Json<Value>) -> Response {
+    if let Err(wait) = take_limited(&app, &format!("option:{}", client_ip(&h)), 20) {
+        return rest_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited", &format!("Too many tries. Wait {wait}s."));
+    }
+    let signlink::Opened::Ok(plan) = signlink::open(&token) else { return rest_error(StatusCode::BAD_REQUEST, "invalid_link", "Not a valid sign link.") };
+    match options::fresh(&app.http, &plan, step, &quote).await {
+        Ok(v) => json_response(StatusCode::OK, &v),
         Err(tools::ToolError(e)) => rest_error(StatusCode::BAD_REQUEST, "rebuild_failed", &e),
     }
 }

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 // ---- encoding and chain reads ----
 
-fn pad_addr(a: &str) -> String {
+pub(crate) fn pad_addr(a: &str) -> String {
     format!("{:0>64}", a.trim_prefix("0x").to_lowercase())
 }
 pub(crate) fn pad_u(x: u128) -> String {
@@ -456,8 +456,8 @@ pub async fn build_lend(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     if crate::kamino::asked(a) {
         return crate::kamino::lend(ctx.http, a).await.map_err(ToolError);
     }
-    if opt_str(a, "protocol")?.map(|p| p.to_lowercase().replace([' ', '_'], "-")).as_deref().is_some_and(|p| p == "aave-v4" || p == "v4") {
-        return build_lend_v4(a, ctx).await;
+    if crate::aavev4::asked(a) {
+        return crate::aavev4::lend(a, ctx).await;
     }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
@@ -505,76 +505,12 @@ pub async fn build_lend(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, 
     Ok(with_sign_link(r, &title, &wallet, &sims, None))
 }
 
-/// Aave V4 Main Spoke and its Core Hub per chain (registry aave-v4).
-fn aave_v4(chain: i64) -> Option<(&'static str, &'static str)> {
-    match chain {
-        1 => Some(("0x94e7A5dCbE816e498b89aB752661904E2F56c485", "0xCca852Bc40e560adC3b1Cc58CA5b55638ce826c9")),
-        43114 => Some(("0x435272CefF93a1E657E8ABfdf0A13e95900A3a56", "0xd07369fAE4A5BB13c9Ce446B052c7867B1AbDf6e")),
-        _ => None,
-    }
-}
-
-/// Lend on Aave V4: approve the Spoke, then Spoke.supply(reserveId, amount, wallet). reserveId comes from the Hub's
-/// asset id for the token (Hub.getAssetId, Spoke.getReserveId).
-async fn build_lend_v4(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
-    let http = ctx.http;
-    let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
-    let token_in = opt_str(a, "token")?.ok_or_else(|| bad("token is required"))?;
-    let amount_in = opt_str(a, "amount")?.ok_or_else(|| bad("amount is required"))?;
-    let wallet = wallet_arg(a)?;
-    let chain = token_chain_id(&chain_in).ok_or_else(|| ToolError(format!("Unknown chain \"{chain_in}\".")))?;
-    let (spoke, hub) = aave_v4(chain).ok_or_else(|| ToolError("Aave V4 lending is built for ethereum and avalanche (the Core markets).".into()))?;
-    let (asset, sym, dec) = resolve_token(http, ctx.tokens, chain, &token_in).await?;
-    let asset_id = swap::eth_call(http, chain, hub, &format!("0x{}{}", crate::launchpads::selector("getAssetId(address)"), pad_addr(&asset)), None)
-        .await
-        .map_err(|_| ToolError(format!("Aave V4 does not list {sym} on this chain's Core market.")))?;
-    let reserve_id = read_u(http, chain, spoke, format!("0x{}{}{}", crate::launchpads::selector("getReserveId(address,uint256)"), pad_addr(hub), asset_id.trim_prefix("0x"))).await
-        .map_err(|_| ToolError(format!("Aave V4's main market does not take {sym} on this chain.")))?;
-    let (bal, allow) = futures::join!(balance_of(http, chain, &asset, &wallet), allowance(http, chain, &asset, &wallet, spoke));
-    let (bal, allow) = (bal?, allow?);
-    let amount = if amount_in == "max" { bal } else { parse_units(&amount_in, dec)? };
-    if amount == 0 {
-        return Err(ToolError(format!("The wallet holds no {sym} on this chain.")));
-    }
-    let human = units(amount, dec);
-    let mut calls = Vec::new();
-    if allow < amount {
-        calls.push(Call { to: asset.clone(), data: approve_data(spoke, amount), value: 0, gas: None, label: format!("Approve exactly {human} {sym} for Aave V4") });
-    }
-    let data = format!("0x{}{}{}{}", crate::launchpads::selector("supply(uint256,uint256,address)"), pad_u(reserve_id), pad_u(amount), pad_addr(&wallet));
-    calls.push(Call { to: spoke.to_string(), data: data.clone(), value: 0, gas: None, label: format!("Lend {human} {sym} on Aave V4") });
-    let sim = if bal < amount {
-        json!({ "status": "skipped", "reason": format!("The wallet holds {} {sym}, less than {human}.", units(bal, dec)) })
-    } else {
-        flow(http, chain, &wallet, &calls).await
-    };
-    // Today's rate for this market, from the same feed as lending_rates.
-    let mut q = Map::new();
-    q.insert("token".into(), json!(sym));
-    q.insert("protocol".into(), json!("aave"));
-    let chain_name = if chain == 1 { "Ethereum" } else { "Avalanche" };
-    let apy = crate::rates::lending(&q, ctx.rates, http).await.ok().and_then(|v| {
-        v["markets"].as_array()?.iter().filter(|m| m["protocol"] == "Aave V4" && m["chain"].as_str().is_some_and(|c| c.eq_ignore_ascii_case(chain_name)))
-            .max_by(|x, y| x["tvlUsd"].as_f64().unwrap_or(0.0).total_cmp(&y["tvlUsd"].as_f64().unwrap_or(0.0)))
-            .and_then(|m| m["supplyApyPct"].as_f64())
-    });
-    let yearly = apy.map(|p| to_precision3(human.parse::<f64>().unwrap_or(0.0) * p / 100.0));
-    let n = calls.len();
-    let r = json!({
-        "chainId": chain, "protocol": "Aave V4", "action": "lend", "spoke": spoke, "hub": hub, "reserveId": reserve_id.to_string(),
-        "token": { "address": asset, "symbol": sym, "decimals": dec }, "amount": human, "supplyApyPct": apy.map(num),
-        "position": { "earnPerYearAtCurrentRate": yearly.map(|y| format!("{y} {sym}")) },
-        "simulation": sim, "transactions": tx_out(&calls, chain, &wallet),
-        "warnings": if bal < amount { json!([format!("Not enough {sym}: the wallet holds {}.", units(bal, dec))]) } else { json!([]) },
-    });
-    let title = format!("Lend {human} {sym} on Aave V4");
-    let sims = last_sim(n, &r["simulation"]);
-    Ok(with_sign_link(r, &title, &wallet, &sims, None))
-}
-
 pub async fn build_withdraw(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     if crate::kamino::asked(a) {
         return crate::kamino::withdraw(ctx.http, a).await.map_err(ToolError);
+    }
+    if crate::aavev4::asked(a) {
+        return crate::aavev4::withdraw(a, ctx).await;
     }
     let http = ctx.http;
     let chain_in = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
@@ -1343,17 +1279,19 @@ pub fn definitions() -> Vec<Value> {
                 "slippageBps": { "type": "integer", "minimum": 1, "maximum": 3000, "description": "Slippage tolerance in bps. Default 50 (0.5%)." }
             }, "required": ["chain", "tokenIn", "tokenOut", "amount", "wallet"] }, "annotations": w }),
         json!({ "name": "build_lend", "title": "Lend on Aave or Kamino (ready to sign)",
-            "description": "Lend a token on Aave V3, or Aave V4 with protocol \"aave-v4\" (the Core markets on ethereum and avalanche): the exact approval only if needed, then the supply, as ONE signLink for the person, with the live supply APY, what the amount earns a year, the wallet's health factor (V3) and a dry run. Use this, not build_tx, for Aave deposits. With chain \"solana\" it lends on Kamino's main market.",
+            "description": "Lend a token on Aave V3, or Aave V4 with protocol \"aave-v4\" (ethereum, base, avalanche, arc; market picks one of its markets, asCollateral true makes the deposit count for a loan): the exact approval only if needed, then the supply, as ONE signLink for the person, with the live supply APY, what the amount earns a year, the wallet's health factor (V3) and a dry run. Use this, not build_tx, for Aave deposits. With chain \"solana\" it lends on Kamino's main market.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb, or solana (Kamino)." },
-                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino. aave-v4 lends in Aave V4's Core market (ethereum, avalanche)." },
+                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino. aave-v4 is on ethereum, base, avalanche and arc." },
+                "market": crate::aavev4::arg("market"), "hub": crate::aavev4::arg("hub"), "asCollateral": { "type": "boolean", "description": "Aave V4 only: also use the deposit as collateral, in the same transaction." },
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". On V3 the chain's own coin (ETH, BNB, POL, AVAX) works too, in one transaction with nothing to wrap or approve." },
                 "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\"." }, "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, e.g. \"10\", or \"max\" for the whole balance." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
         json!({ "name": "build_withdraw", "title": "Withdraw from Aave or Kamino (ready to sign)",
-            "description": "Take a lent token back from Aave V3, or from Kamino's main market with chain \"solana\", as a signLink for the person: how much is supplied, how much can be withdrawn right now, the health factor (if the wallet borrows) and a dry run. amount \"max\" takes everything including interest.",
+            "description": "Take a lent token back from Aave V3, from Aave V4 with protocol \"aave-v4\", or from Kamino's main market with chain \"solana\", as a signLink for the person: how much is supplied, how much can be withdrawn right now, the health factor (if the wallet borrows) and a dry run. amount \"max\" takes everything including interest.",
             "inputSchema": { "type": "object", "properties": {
                 "chain": { "type": "string", "description": "Chain name or id: ethereum, base, arbitrum, optimism, polygon, avalanche, bnb, or solana (Kamino)." },
+                "protocol": { "type": "string", "enum": ["aave-v3", "aave-v4", "kamino"], "description": "Default aave-v3; on solana always kamino." }, "market": crate::aavev4::arg("market"), "hub": crate::aavev4::arg("hub"),
                 "token": { "type": "string", "description": "Symbol or address, e.g. \"USDC\", \"WETH\". Aave takes the wrapped coin, not native ETH." },
                 "wallet": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet that signs: 0x address, or a Solana address with chain \"solana\"." }, "amount": { "type": "string", "pattern": "^(\\d+(\\.\\d+)?|max)$", "description": "Whole units, or \"max\" for all of it." }
             }, "required": ["chain", "token", "wallet", "amount"] }, "annotations": w }),
@@ -1433,12 +1371,15 @@ fn pool_chain_id(p: &crate::pools::Pool) -> Option<i64> {
 /// The position managers a pool could be minted with, by brand (the pool's own factory decides at build time).
 pub(crate) fn lp_candidates(p: &crate::pools::Pool) -> Vec<LpDep> {
     let Some(chain) = pool_chain_id(p) else { return vec![] };
-    let v4 = p.version.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("v4")) || (p.id.len() == 66 && p.id.starts_with("0x"));
+    // QuickSwap calls its Algebra pools V4: they are contracts of their own, not Uniswap V4.
+    let quick = p.project.to_lowercase().starts_with("quickswap");
+    let v4 = !quick && p.version.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("v4")) || (p.id.len() == 66 && p.id.starts_with("0x"));
     if v4 || p.tokens().len() != 2 {
         return vec![];
     }
     let brand = format!("{} {}", p.project, p.dex.as_deref().unwrap_or("")).to_lowercase();
-    let want: &[&str] = if brand.contains("pancake") { &["pancakeswap-v3"] }
+    let want: &[&str] = if quick { if brand.contains("v4") { &["quickswap-v4"] } else if brand.contains("v3") { &["quickswap-v3"] } else { &[] } }
+        else if brand.contains("pancake") { &["pancakeswap-v3"] }
         else if brand.contains("sushi") { &["sushiswap-v3"] }
         else if brand.contains("aerodrome") || brand.contains("slipstream") { &["aerodrome-cl"] }
         else if brand.starts_with("aero") { &["aero-cl"] }
@@ -1698,9 +1639,9 @@ fn pay_native(forced: bool, auto: bool, need: W, wrapped: W, coin: W, keep: W) -
 }
 
 /// The mint and `refundETH()` in one call of the position manager: it wraps what the position takes and returns the rest.
-fn mint_with_refund(mint: &str) -> String {
+fn mint_with_refund(mint: &str, algebra: bool) -> String {
     use crate::launchpads::{T, calldata, unhex};
-    calldata("multicall(bytes[])", &[T::Arr(vec![T::Bytes(unhex(mint)), T::Bytes(unhex(&calldata("refundETH()", &[])))])])
+    calldata("multicall(bytes[])", &[T::Arr(vec![T::Bytes(unhex(mint)), T::Bytes(unhex(&calldata(if algebra { "refundNativeToken()" } else { "refundETH()" }, &[])))])])
 }
 
 pub async fn build_add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
@@ -1783,6 +1724,9 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
             None => Err(ToolError(format!("BTB does not build Uniswap V4 deposits on {} yet.", p.chain))),
         };
     }
+    if p.project == "metric" {
+        return crate::metric::build_add(a, p, chain, &wallet, ctx).await;
+    }
     let cands = lp_candidates(p);
     if cands.is_empty() {
         return Err(ToolError(format!("BTB cannot build a deposit for {} on {} yet.", p.dex.as_deref().unwrap_or(&p.project), p.chain)));
@@ -1810,7 +1754,7 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let mut reads = vec![
         (pool.clone(), bytes(&sel_hex("token0()"))),
         (pool.clone(), bytes(&sel_hex("token1()"))),
-        (pool.clone(), bytes(&sel_hex("slot0()"))),
+        (pool.clone(), bytes(&sel_hex(if dep.layout.algebra() { "globalState()" } else { "slot0()" }))),
         (pool.clone(), bytes(&sel_hex("tickSpacing()"))),
     ];
     if dep.layout == Layout::V3 {
@@ -1821,6 +1765,13 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let (Some(t0), Some(t1), Some(s0), Some(sp_raw)) = (g(0).and_then(|b| a_word(&b, 0)), g(1).and_then(|b| a_word(&b, 0)), g(2), g(3).and_then(|b| i_word(&b, 0))) else {
         return Err(ToolError("Could not read the pool on chain. Try again in a moment.".into()));
     };
+    if dep.layout.algebra() {
+        // Algebra's factory has one pool of its own per pair; the manager would mint into that one, not into a special one.
+        let r = crate::positions::mc(http, chain, &[(dep.factory.clone(), bytes(&format!("{}{}{}", sel_hex("poolByPair(address,address)"), pad_addr(&t0), pad_addr(&t1))))]).await;
+        if r.first().cloned().flatten().and_then(|b| a_word(&b, 0)).as_ref() != Some(&pool) {
+            return Err(ToolError("This is not the main pool of its pair, so BTB does not build deposits into it.".into()));
+        }
+    }
     let sqrt_price = w_word(&s0, 0).unwrap_or(W::ZERO);
     let tick = i_word(&s0, 1).unwrap_or(0);
     if sqrt_price.is_zero() || sp_raw <= 0 {
@@ -1841,7 +1792,7 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
     let pay = opt_str(a, "payWith")?.unwrap_or_default().trim().to_lowercase();
     let (forced, auto) = (asked || is_native_name(&pay), pay == "auto");
     let told = forced || auto || pay == "wrapped";
-    tr.push((dep.npm.clone(), bytes(&sel_hex("WETH9()"))));
+    tr.push((dep.npm.clone(), bytes(&sel_hex(if dep.layout.algebra() { "WNativeToken()" } else { "WETH9()" }))));
     let coin = async { if told { native_balance(http, chain, &wallet).await } else { 0 } };
     let (tr, coin) = futures::join!(crate::positions::mc(http, chain, &tr), coin);
     let coin = W::from(coin);
@@ -1914,6 +1865,8 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         Layout::V3 => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,uint24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(fee)),
         Layout::Slip => format!("0x{}{head}{}{tail}{}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256,uint160))"), pad_i(sp_raw), pad_u(0)),
         Layout::Compact => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,int24,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_i(sp_raw)),
+        Layout::AlgebraV1 => format!("0x{}{head}{tail}", sel_hex("mint((address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))")),
+        Layout::AlgebraPlus => format!("0x{}{head}{}{tail}", sel_hex("mint((address,address,address,int24,int24,uint256,uint256,uint256,uint256,address,uint256))"), pad_u(0)),
         Layout::Algebra => return Err(ToolError("Algebra pools are not built here yet.".into())),
     }.replace("0x0x", "0x");
     let range_label = range_words(a, pct, custom.is_some());
@@ -1927,7 +1880,7 @@ async fn add_liquidity(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, T
         }
     }
     let (data, value) = match native {
-        Some(i) => (mint_with_refund(&mint), needs[i].to::<u128>()),
+        Some(i) => (mint_with_refund(&mint, dep.layout.algebra()), needs[i].to::<u128>()),
         None => (mint.clone(), 0),
     };
     let paid = if native.is_some() { format!(", paid with {coin_sym}, any rest comes back") } else { String::new() };
@@ -2277,8 +2230,10 @@ mod tests {
         assert!(!pay_native(false, true, w(5), w(5), w(9), w(1)), "auto: enough wrapped token");
         assert!(!pay_native(false, true, w(5), w(4), w(5), w(1)), "auto: nothing left for fees");
         assert!(!pay_native(false, false, w(5), w(0), w(9), w(1)) && !pay_native(true, true, w(0), w(0), w(9), w(1)));
-        let d = mint_with_refund("0x88316456aa");
+        let d = mint_with_refund("0x88316456aa", false);
         assert!(d.starts_with("0xac9650d8") && d.contains("88316456aa") && d.contains("12210e8a"), "{d}");
+        // Algebra's manager names it refundNativeToken: 0x41865270.
+        assert!(mint_with_refund("0x88316456aa", true).contains("41865270"));
         assert!(is_native_name("ETH") && is_native_name("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE") && !is_native_name("WETH"));
     }
 }

@@ -113,7 +113,7 @@ pub fn is_outside_us_market_hours() -> (bool, bool) {
 }
 
 fn is_stock_token(t: &rwa::Token) -> bool {
-    t.types.iter().any(|ty| matches!(ty.as_str(), "stock" | "etf" | "pre-ipo"))
+    t.types.iter().any(|ty| matches!(ty.as_str(), "stock" | "etf" | "index-fund" | "pre-ipo"))
 }
 
 #[derive(Clone)]
@@ -526,7 +526,7 @@ pub async fn stock_markets(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Valu
 
     let filtered: Vec<&StockMarketRow> = markets
         .iter()
-        .filter(|m| chain_filter.as_ref().is_none_or(|c| m.chain == *c))
+        .filter(|m| chain_filter.as_ref().is_none_or(|c| rwa::chain_alias_pub(&m.chain) == *c))
         .filter(|m| venue_filter.as_ref().is_none_or(|v| m.venue.to_lowercase().contains(v.as_str())))
         .collect();
 
@@ -700,7 +700,7 @@ pub async fn stock_venues(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value
     let mut reporting_markets = 0usize;
 
     for m in &markets {
-        if chain_filter.as_ref().is_some_and(|c| m.chain != *c) {
+        if chain_filter.as_ref().is_some_and(|c| rwa::chain_alias_pub(&m.chain) != *c) {
             continue;
         }
         if kind_filter.as_ref().is_some_and(|k| !k.is_empty() && k != "all" && m.venue_kind != *k) {

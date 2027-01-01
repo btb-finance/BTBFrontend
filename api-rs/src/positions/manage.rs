@@ -609,12 +609,21 @@ fn on_solana(a: &Map<String, Value>) -> Result<Option<(String, String)>, ToolErr
     Ok(Some((wallet, id)))
 }
 
+/// The position contract when it is a Metric pool: its positions are held by the pool itself.
+async fn metric_pool<'a>(http: &reqwest::Client, chain: i64, npm: Option<&'a str>) -> Option<&'a str> {
+    let npm = npm.filter(|n| !DEXES.iter().any(|d| d.chain == chain && d.npm.eq_ignore_ascii_case(n)) && !V4S.iter().any(|v| v.chain == chain && v.posm.eq_ignore_ascii_case(n)))?;
+    crate::metric::is_pool(http, chain, npm).await.then_some(npm)
+}
+
 /// One position with its numbers and what can be done with it.
 pub async fn details(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolError> {
     if let Some((wallet, id)) = on_solana(a)? {
         return crate::soldex::details(ctx.http, &wallet, &id).await.map_err(ToolError);
     }
     let (chain, wallet, id, npm) = arg_position(a)?;
+    if let Some(pool) = metric_pool(ctx.http, chain, npm.as_deref()).await {
+        return crate::metric::details(ctx.http, chain, &wallet, pool, id).await;
+    }
     let (f, jobs) = futures::join!(locate(ctx.http, chain, &wallet, id, npm.as_deref()), async { crate::autolp::jobs_of(&wallet).await.unwrap_or_default() });
     let f = f?;
     remember(chain, &wallet, id, &npm, &f);
@@ -656,6 +665,10 @@ pub async fn build(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, ToolE
     let pct = a.get("percent").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|x| x.parse().ok()))).unwrap_or(100.0);
     if action == "remove" && !(pct > 0.0 && pct <= 100.0) {
         return Err(bad("percent must be above 0 and at most 100"));
+    }
+    if let Some(pool) = metric_pool(ctx.http, chain, npm.as_deref()).await {
+        let coin = opt_str(a, "receiveAs")?.is_some_and(|x| x.trim().eq_ignore_ascii_case("native"));
+        return crate::metric::manage(ctx.http, chain, &wallet, pool, id, &action, pct, coin).await;
     }
     let bps = a.get("slippageBps").and_then(|v| v.as_u64()).map_or(if chain == 4663 { 300 } else { 100 }, |b| b.clamp(1, 3000) as u32);
     let key = (chain, wallet.clone(), id, npm.clone().unwrap_or_default());

@@ -206,6 +206,7 @@ fn withdraw_href(protocol: &str, p: &Value) -> Option<String> {
     match s(p, "kind") {
         "aToken" if p["chainId"] == crate::sui::CHAIN_ID => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&token={}&vault={}", urlenc(p["address"].as_str()?), protocol.to_lowercase())),
         "aToken" if protocol == "Aave V3" => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&token={}", urlenc(p["underlying"]["address"].as_str().filter(|a| is_evm(a))?))),
+        "lent" if protocol == "Aave V4" && crate::aavev4::builds(chain) => Some(format!("/earn/withdraw?kind=unlend&chain={chain}&protocol=aave-v4&token={}&vault={}", urlenc(p["lent"]["address"].as_str().filter(|a| is_evm(a))?), urlenc(p["pool"].as_str().filter(|a| is_evm(a))?))),
         "vault" if p["underlying"].is_object() => Some(format!("/earn/withdraw?kind=unvault&chain={chain}&vault={}", urlenc(p["address"].as_str().filter(|a| is_evm(a))?))),
         _ => None,
     }
@@ -261,7 +262,9 @@ fn proto_rows(g: &Value, demo: bool) -> String {
     let told: Vec<&Value> = all.iter().filter(|p| !demo && own_row(p) && worth(p).abs() >= 1.0).collect();
     if !told.is_empty() {
         let name = s(g, "protocol");
-        let mut h: String = told.iter().map(|p| prow(&ico, s(p, "name"), &if s(p, "chain") == name { name.to_string() } else { format!("{name} · {}", s(p, "chain")) }, &money_cell(&json!(worth(p))), &row_status(p))).collect();
+        let mut h: String = told.iter().map(|p| if let Some(href) = withdraw_href(name, p) {
+            format!(r#"<div class="prow ic has">{ico}<div class="a">{}</div><div class="v">{}</div><div class="b">{} · {}</div><div class="c">{} {}</div><div class="act"><a class="btn go" href="{}">Withdraw</a></div></div>"#, esc(s(p, "name")), money_cell(&json!(worth(p))), esc(name), esc(s(p, "chain")), sig(num(&p["lent"]["amount"])), esc(s(&p["lent"], "symbol")), esc(&href))
+        } else { prow(&ico, s(p, "name"), &if s(p, "chain") == name { name.to_string() } else { format!("{name} · {}", s(p, "chain")) }, &money_cell(&json!(worth(p))), &row_status(p)) }).collect();
         let rest: Vec<Value> = all.iter().filter(|p| !own_row(p)).cloned().collect(); // pennies are left out
         if !rest.is_empty() {
             let usd: f64 = rest.iter().map(|p| num(&p["usd"])).sum();

@@ -1,0 +1,88 @@
+{
+  "slug": "3f",
+  "name": "3F",
+  "category": "RWA",
+  "description": "Shares in borrowed positions of tokenized credit funds (FalconX, mGLO, JAAA, USCC) at a fixed leverage. Only wallets 3F has onboarded can hold a share. New positions are listed in its deployments file.",
+  "website": "https://3f.xyz",
+  "docs": "https://docs.3f.xyz",
+  "defillama": "https://defillama.com/protocol/3f",
+  "chains": [
+    "ethereum",
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x4e013ca8fF612a58F53C822904cDD0eC538a4A4F",
+      "name": "Facility (deposits and redemptions in rounds)",
+      "role": "router",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x3FFAC1fdccc3FC6015f2B4fd733Af483550171CB",
+      "name": "InKindFacility",
+      "role": "router",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x809649b3Af57E0AE8c53342e628F367EaA464622",
+      "name": "TransferGuard (who may hold shares)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3f6909F4742cc30F9AcA4131690B4404aC73b180",
+      "name": "Facility (deposits and redemptions in rounds)",
+      "role": "router",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x3FFAC1fdccc3FC6015f2B4fd733Af483550171CB",
+      "name": "InKindFacility",
+      "role": "router",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x20b0aF11f254b4c11487620e44E485180f0928Cc",
+      "name": "TransferGuard (who may hold shares)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.3f.xyz/deployments.json",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Borrowed positions: a fall of the fund's price or dear borrowing can lead to a liquidation.",
+    "Only wallets 3F has onboarded can hold a share."
+  ],
+  "notes": "View only in BTB.",
+  "sources": [
+    "https://docs.3f.xyz/deployments.json"
+  ],
+  "researchedAt": "2026-12-31"
+}

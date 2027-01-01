@@ -2,12 +2,13 @@
   "slug": "3jane-lending",
   "name": "3Jane Lending",
   "category": "Uncollateralized Lending",
-  "description": "Credit based money market on Ethereum. Supply USDC to earn yield through the senior tranche (USD3) and junior tranche (sUSD3), or borrow USDC on a credit line set by underwriting. The Helper contract takes USDC directly.",
+  "description": "Credit based money market on Ethereum. Supply USDC to earn yield through the senior tranche (USD3) and junior tranche (sUSD3), or borrow USDC on a credit line set by underwriting. The Helper contract takes USDC directly. USD3 is also on Base as a bridged token (Chainlink CCIP); it is minted and redeemed only on Ethereum.",
   "website": "https://www.3jane.xyz",
   "docs": "https://docs.3jane.xyz",
   "defillama": "https://defillama.com/protocol/3jane-lending",
   "chains": [
-    "ethereum"
+    "ethereum",
+    "base"
   ],
   "vm": "evm",
   "agentAccess": "onchain",
@@ -15,7 +16,7 @@
     {
       "chain": "ethereum",
       "chainId": 1,
-      "address": "0x82736F81A56935c8429ADdbDa4aEBec737444505",
+      "address": "0x2A66F992bF227D2e50eF19EDD21503C3c4F3f682",
       "name": "Helper (USDC in and out, USD3 and sUSD3 deposits, credit line draws)",
       "role": "router",
       "proxy": false,
@@ -32,18 +33,6 @@
           "kind": "write",
           "payable": false,
           "description": "Redeem USD3 shares for USDC. Arguments: shares, receiver. Approve the Helper for your USD3 shares first, because it redeems them on your behalf."
-        },
-        {
-          "signature": "borrow((address,address,address,address,uint256),uint256)",
-          "kind": "write",
-          "payable": false,
-          "description": "Draw USDC on your credit line. Arguments: MarketParams tuple (loanToken, collateralToken, oracle, irm, lltv) and assets. Returns the USDC received and the borrow shares. Only accounts with a credit line can borrow."
-        },
-        {
-          "signature": "repay((address,address,address,address,uint256),uint256,address,bytes)",
-          "kind": "write",
-          "payable": false,
-          "description": "Repay credit line debt in USDC. Arguments: MarketParams tuple, assets, onBehalf, data (empty bytes). Approve the Helper to spend the USDC first."
         }
       ]
     },
@@ -157,6 +146,116 @@
           "description": "Repay borrowed waEthUSDC. Arguments: MarketParams tuple, assets, shares, onBehalf, data. Approve the contract for the amount first."
         }
       ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x26389b03298BA5DA0664FfD6bF78cF3A7820c6A9",
+      "name": "CreditLine",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x4507B5B23340D248457d955a211C8B0634D29935",
+      "name": "InsuranceFund",
+      "role": "other",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x333333330522f64ee8d0b3039c460b41670e3404",
+      "name": "JANE",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xDF697c55f0D696CA9E3E624cD52d8186C6745904",
+      "name": "USD3l",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x95431c2Fbfe3E0f17a61EF1d7601Eb34aE6cd6ba",
+      "name": "LCCVaultFactory",
+      "role": "factory",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8350ba7c69aeADD74b891EFc53F52a0f592aD796",
+      "name": "LCC-WAETHUSDC-01 (vault made by LCCVaultFactory, not ERC-4626)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xF4ae98CD6ef156aD87C1f004BBF0cdaB6442042f",
+      "name": "LCC-WAETHUSDT-01 (vault made by LCCVaultFactory, not ERC-4626)",
+      "role": "other",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xa035105cB2fb830DA1FF77eCb24B1B9d3e650855",
+      "name": "USD3 bridge lockbox",
+      "role": "bridge",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xdeba6Bd02fA37180113C2820beFC85Da8911599A",
+      "name": "USD3 bridge pool",
+      "role": "bridge",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x03bd1FEB4B9BE3D968D2CFf39422da310a8B2f31",
+      "name": "USD3 on Base (bridged token, not a vault)",
+      "role": "token",
+      "proxy": true,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0xe3DA422e0752DE84925A6483E124C5BcD71c3CdE",
+      "name": "USD3 bridge pool on Base",
+      "role": "bridge",
+      "proxy": false,
+      "source": "https://docs.3jane.xyz/developers/addresses.md",
+      "keyFunctions": []
     }
   ],
   "offchainApis": [],

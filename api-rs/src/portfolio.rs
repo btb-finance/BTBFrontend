@@ -54,7 +54,7 @@ const DOLLARS: &[&str] = &[
     "frxUSD", "ftUSD", "pUSD", "thUSD",
 ];
 /// Coins that are only held, neither dollars nor in GOV: wrapped coins, and tokens that earn nothing by themselves.
-const COINS: &[&str] = &["AERO", "BTB", "BTBB", "BTCB", "CVX", "FLIP", "RIPE", "WBTC", "WETH", "WHYPE"];
+const COINS: &[&str] = &["AERO", "BTB", "BTBB", "BTCB", "CVX", "FLIP", "JANE", "RIPE", "SPXA", "WBTC", "WETH", "WHYPE", "deSPXA"];
 /// Categories whose positions are not ERC-20 balances, or that have nothing to hold.
 const NOT_YET: &[(&str, &str)] = &[
     ("uniswap", "LP positions: see wallet_positions"),
@@ -830,7 +830,8 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
     );
     let pendle = crate::outside::pendle(http, &wallet, only.as_ref());
     let hyper = async { if only.is_none() { crate::outside::hyperliquid(http, &wallet).await } else { Default::default() } };
-    let (hidden_loans, pendle, hyper, (scans, loans, late, eigen, extra)) = futures::join!(hidden_loans, pendle, hyper, async { futures::join!(scans, loans, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known)) });
+    let options = crate::options::held(http, &wallet, only.as_ref());
+    let (hidden_loans, pendle, hyper, options, (scans, loans, late, eigen, extra)) = futures::join!(hidden_loans, pendle, hyper, options, async { futures::join!(scans, loans, async { if nonces_first { HashMap::new() } else { fetch_nonces().await } }, eigenlayer(http, &wallet), crate::extra::read(http, &wallet, &extra_chains, &known)) });
     nonces.extend(late);
     let loan_on: HashSet<i64> = loans.iter().filter(|(.., x)| x.is_some()).map(|(c, ..)| *c).chain(hidden_loans.iter().filter(|(_, f)| !f.groups.is_empty() || !f.not_counted.is_empty()).map(|(c, _)| *c)).collect();
 
@@ -926,7 +927,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
         g.3.extend(eigen);
     }
     let mut not_counted: Vec<Value> = Vec::new();
-    for f in hidden_loans.into_iter().map(|(_, f)| f).chain([pendle, hyper]) {
+    for f in hidden_loans.into_iter().map(|(_, f)| f).chain([pendle, hyper, options]) {
         debt += f.debt;
         total += f.debt; // the rows below are net of what is owed; the total is what is held
         not_counted.extend(f.not_counted);
@@ -935,7 +936,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             let e = groups.entry(g.protocol).or_insert_with(|| (g.slug, g.category, 0.0, vec![]));
             e.2 += g.usd;
             for p in &g.positions {
-                let kind = match p["kind"].as_str() { Some("fixed") => "fixed", Some("yield") => "yield", Some("lp") => "lp", Some("perps") => "perps", Some("spot") => "spot", Some("staked") => "staked", Some("vault") => "vault", _ => "lent" };
+                let kind = match p["kind"].as_str() { Some("fixed") => "fixed", Some("yield") => "yield", Some("lp") => "lp", Some("perps") => "perps", Some("spot") => "spot", Some("staked") => "staked", Some("vault") => "vault", Some("option") => "option", _ => "lent" };
                 *by_kind.entry(kind).or_default() += p["suppliedUsd"].as_f64().or(p["usd"].as_f64()).unwrap_or(0.0).max(0.0);
             }
             e.3.extend(g.positions);
@@ -995,7 +996,7 @@ async fn read_wallet(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "notReadHereYet": pending,
             "notCounted": not_counted,
         },
-        "kinds": { "fixed": "Pendle PT: a fixed yield until its date, at today's value", "yield": "Pendle YT: the yield until its date", "perps": "a Hyperliquid perps account, with its open positions", "spot": "coins on Hyperliquid", "locked": "locked or vote escrowed (sAERO with its votes, veYB)", "rewards": "coins earned and ready to claim (sAERO voting rewards), with the tool that claims them", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
+        "kinds": { "fixed": "Pendle PT: a fixed yield until its date, at today's value", "yield": "Pendle YT: the yield until its date", "perps": "a Hyperliquid perps account, with its open positions", "spot": "coins on Hyperliquid", "option": "options sold (collateral locked, less what the option is worth) or held, on Greek", "locked": "locked or vote escrowed (sAERO with its votes, veYB)", "rewards": "coins earned and ready to claim (sAERO voting rewards), with the tool that claims them", "lp": "liquidity pool tokens (Uniswap V2 style), worth their share of the reserves", "lent": "supplied to a lending market (Aave, SparkLend, HyperLend, Venus: net of borrowing in usd)", "vault": "shares of a vault, worth the underlying shown", "staked": "liquid staking or restaking tokens", "deposit": "a protocol's yield or savings token", "stablecoin": "stablecoins held", "token": "a coin held in the wallet: the protocol's own token, or a wrapped coin like WBTC" },
         "notes": ["Public on-chain data, read-only. Values from DefiLlama prices; unpriced dust is hidden.", "LP positions are in wallet_positions."],
     });
     if let Ok(mut m) = cache.lock() {
@@ -1297,8 +1298,10 @@ mod missed_reads {
     #[test]
     fn registry_tokens_called_deposits_are_known() {
         const EARNING: &[&str] = &[
-            "3Crv", "LBTC", "bUSD0", "cvxCRV", "gOHM", "rt-bUSD0", "sOHM", "sUSDS", "sUSDat", "sUSDe", "syrupUSDC", "syrupUSDG", "syrupUSDT", "vBNB", "vBTC", "vETH", "vUSDC",
+            "3Crv", "JAAA", "JTRSY", "LBTC", "USD3", "USD3l", "bUSD0", "cvxCRV", "deJAAA", "deJTRSY", "gOHM", "rt-bUSD0", "sOHM", "sUSDS", "sUSDat", "sUSDe", "syrupUSDC", "syrupUSDG", "syrupUSDT", "vBNB", "vBTC", "vETH", "vUSDC",
             "vUSDT", "xSWAP",
+            // Private credit: what the loans pay is for the holder, though the worth is not known on chain.
+            "townAIROBO", "townBATT", "townREIT",
         ];
         // Not coins: names, troves and outcome shares are NFTs or ERC-1155.
         const NOT_COINS: &[&str] = &["BaseRegistrar", "Conditional", "PositionManager", "TroveNFT"];

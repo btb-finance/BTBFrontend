@@ -1,0 +1,87 @@
+{
+  "slug": "centrifuge",
+  "name": "Centrifuge",
+  "category": "RWA",
+  "description": "Tokenized funds: treasuries (JTRSY), AAA CLOs (JAAA), credit (ACRDX) and an S&P 500 fund (SPXA), with freely moving versions (names that start with de). All tokens with their chains come from its public API; see rwa_tokens.",
+  "website": "https://centrifuge.io",
+  "docs": "https://docs.centrifuge.io",
+  "defillama": null,
+  "chains": [
+    "ethereum",
+    "base"
+  ],
+  "vm": "evm",
+  "agentAccess": "onchain",
+  "contracts": [
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x8c213ee79581ff4984583c6a801e5263418c4b86",
+      "name": "JTRSY",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x5a0f93d040de44e78f251b03c43be9cf317dcf64",
+      "name": "JAAA",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xa6233014b9b7aaa74f38fa1977ffc7a89642dc72",
+      "name": "deJTRSY",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xaaa0008c8cf3a7dca931adaf04336a5d808c82cc",
+      "name": "deJAAA",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x09b61343097c1f9b159a3ae7151298efd10f0db2",
+      "name": "SPXA",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    },
+    {
+      "chain": "base",
+      "chainId": 8453,
+      "address": "0x9c5c365e764829876243d0b289733b9d2b729685",
+      "name": "deSPXA",
+      "role": "token",
+      "proxy": false,
+      "source": "https://docs.centrifuge.io/developer/protocol/deployments/",
+      "keyFunctions": []
+    }
+  ],
+  "offchainApis": [],
+  "actions": [],
+  "risks": [
+    "Funds ask for KYC to mint and redeem; check the issuer's terms, many are not for US persons."
+  ],
+  "notes": "Tokens exist on more chains than listed here; rwa_tokens has them all.",
+  "sources": [
+    "https://docs.centrifuge.io/developer/protocol/deployments/"
+  ],
+  "researchedAt": "2026-12-31"
+}

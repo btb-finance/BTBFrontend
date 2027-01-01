@@ -66,6 +66,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(crate::loop_preview::definition(&read));
     more.push(crate::pendle::definition(&read));
     more.push(crate::pendle_build::definition(&write));
+    more.extend(crate::options::definitions(&read, &write));
     more.push(crate::pt_loop::definition(&write));
     more.push(crate::aero::definition(&read));
     more.push(crate::aero::build_definition());
@@ -75,6 +76,7 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::worldprice::definitions(&read));
     more.extend(crate::assets::definitions(&read));
     more.extend(crate::btbpairs::definitions());
+    more.extend(crate::quickx::definitions(&read));
     more.push(crate::activity::definition(&read));
     more.extend(crate::alerts::definitions(&read, &write));
     more.extend(crate::follow::definitions(&read));
@@ -652,6 +654,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "new_listings" => on_heap(|| crate::scanners::new_listings(args, ctx)).await,
         "tokenized_stocks" => on_heap(|| crate::stocktracker::tokenized_stocks(args, ctx)).await,
         "stock_tokens" => on_heap(|| crate::stocktracker::stock_tokens(args, ctx)).await,
+        "order_book_markets" => crate::quickx::order_book_markets(args, ctx).await,
         "stock_markets" => on_heap(|| crate::stocktracker::stock_markets(args, ctx)).await,
         "stock_venues" => on_heap(|| crate::stocktracker::stock_venues(args, ctx)).await,
         "get_abi" => on_heap(|| crate::contracts::get_abi(args, ctx.http)).await,
@@ -674,7 +677,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
                     Err(e) => crate::damm::pool_price(ctx.http, &id).await.map_err(|_| ToolError(e)),
                 },
             },
-            None => crate::prices::pool_price(args),
+            None => match crate::metric::pool_price(args, ctx).await { Some(r) => r, None => crate::prices::pool_price(args) },
         },
         "wallet_activity" => on_heap(|| crate::activity::wallet_activity(args, ctx.http)).await,
         "btb_pairs" => crate::btbpairs::btb_pairs(ctx.http).await.map_err(ToolError),
@@ -872,6 +875,9 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         }
         "build_swap" => on_heap(|| crate::builders::build_swap(args, ctx)).await,
         "build_pendle" => on_heap(|| crate::pendle_build::build(args, ctx)).await,
+        "options_markets" => on_heap(|| crate::options::markets(args, ctx.http)).await,
+        "option_positions" => on_heap(|| crate::options::positions(args, ctx.http)).await,
+        "build_option" => on_heap(|| crate::options::build(args, ctx)).await,
         "build_morpho_loan" => on_heap(|| crate::pt_loop::build(args, ctx)).await,
         "build_send" => on_heap(|| crate::send::build(args, ctx)).await,
         "build_bundle" => on_heap(|| crate::bundle::build(args, ctx)).await,

@@ -286,14 +286,14 @@ fn result(w: &Want, v: &Value, m: &Value, fits: bool, have: &[(String, f64)]) ->
     let words = |t: String| format!("<p>{t}</p>");
     let mut out = if typed && fits { String::new() } else if fits { words(format!("Example: {} {} given, {} {} borrowed. Type your own amounts.", short(s(l, "collateralAmount")), esc(coin), short(s(l, "borrowAmount")), esc(s(m, "borrow")))) } else { String::new() };
     out += &format!(r#"<div class="glist">{h}</div>"#);
-    if let Some(t) = m["rateNote"].as_str() { out += &words(esc(t)); }
+    for t in [&m["rateNote"], &m["restricted"]].iter().filter_map(|t| t.as_str()) { out += &words(esc(t)); }
     if !fits {
         return out + &words(format!(r#"<span class="careful">This loan does not fit here. Borrow less, or give more {}.</span>"#, esc(coin)));
     }
     out += &words("At that price part or all of what you gave is sold to pay the loan back, with a penalty. The price is an estimate: interest adds up, so it moves closer with time.".to_string());
     let app = m["app"].as_str().filter(|u| u.starts_with("https://"));
-    // On Solana the borrow tool itself is the step.
-    let sol = m["build"]["args"].is_object().then(|| json!({ "chain": "solana", "tool": m["build"]["tool"], "args": m["build"]["args"] }));
+    // On Solana and on Aave V4 the borrow tool itself is the step.
+    let sol = m["build"]["args"].is_object().then(|| json!({ "chain": m["build"]["args"]["chain"], "tool": m["build"]["tool"], "args": m["build"]["args"] }));
     let step = sol.as_ref().unwrap_or(&m["build"]["step"]);
     if !step.is_object() {
         if m["canBuild"] == true { return out + &words("The price of this coin is not known right now. Type both amounts to go on.".into()); }

@@ -22,9 +22,15 @@ pub struct Line {
     pub of: Option<Of>,
 }
 
+/// Arc pays its fees in USDC.
+const ARC: i64 = 5042;
+
 /// Where a chain's coin is priced: ETH is ETH on every chain, so it takes Ethereum's price (Robinhood Chain has none of its
 /// own); any other coin goes by its wrapped token.
 pub fn coin_key(chain: i64) -> (i64, String) {
+    if chain == ARC {
+        return (ARC, "0x3600000000000000000000000000000000000000".into());
+    }
     let c = if crate::swap::native_symbol(chain) == "ETH" { 1 } else { chain };
     (c, crate::tokens::wrapped_native(c).unwrap_or("").to_lowercase())
 }
@@ -307,7 +313,7 @@ pub async fn finish(tool: &str, mut r: Value, ctx: &Ctx<'_>) -> Value {
         if let Some(g) = gp {
             let n = gas_used as f64 * g / 1e18;
             let usd = px.get(&coin[0]).map(|p| n * p);
-            let text = format!("{}{} {} in gas{}", if n < 0.0001 { "" } else { "about " }, say(n), crate::swap::native_symbol(chain_id), usd.map(|x| format!(" ({})", if x < 0.01 { "under $0.01".into() } else { crate::preview::usd(x) })).unwrap_or_default());
+            let text = format!("{}{} {} in gas{}", if n < 0.0001 { "" } else { "about " }, say(n), if chain_id == ARC { "USDC" } else { crate::swap::native_symbol(chain_id) }, usd.map(|x| format!(" ({})", if x < 0.01 { "under $0.01".into() } else { crate::preview::usd(x) })).unwrap_or_default());
             if let Some(rows) = r["preview"]["rows"].as_array_mut() { rows.push(json!({ "label": "Network fee", "value": text })); }
         }
     }

@@ -9,7 +9,8 @@
   "chains": [
     "ethereum",
     "base",
-    "avalanche"
+    "avalanche",
+    "arc"
   ],
   "vm": "evm",
   "agentAccess": "onchain",
@@ -520,6 +521,198 @@
           "kind": "read",
           "payable": false,
           "description": "Address of the wrapped native token the gateway uses."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x06002e9c4412CB7814a791eA3666D905871E536A",
+      "name": "Plus Hub (Ethereum)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of assets listed in this Hub."
+        },
+        {
+          "signature": "getAssetDrawnRate(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrow rate a year of a Hub asset id, 1e27 is 100%."
+        },
+        {
+          "signature": "getSpokeAddress(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Spoke address at an index for a Hub asset id: (assetId, index)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x943827DCA022D0F354a8a8c332dA1e5Eb9f9F931",
+      "name": "Prime Hub (Ethereum)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of assets listed in this Hub."
+        },
+        {
+          "signature": "getAssetDrawnRate(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrow rate a year of a Hub asset id, 1e27 is 100%."
+        },
+        {
+          "signature": "getSpokeAddress(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Spoke address at an index for a Hub asset id: (assetId, index)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0x62d63197660c080236193CA60b70E49A08E90368",
+      "name": "Global Dollar Hub (Ethereum)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4Ethereum.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of assets listed in this Hub."
+        },
+        {
+          "signature": "getAssetDrawnRate(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrow rate a year of a Hub asset id, 1e27 is 100%."
+        },
+        {
+          "signature": "getSpokeAddress(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Spoke address at an index for a Hub asset id: (assetId, index)."
+        }
+      ]
+    },
+    {
+      "chain": "ethereum",
+      "chainId": 1,
+      "address": "0xD138FcB0E8C52fDbB2Ac4573FA4d8925cf11e9c2",
+      "name": "Sentora Hub (Ethereum)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4EthereumSentoraCurated.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of assets listed in this Hub."
+        },
+        {
+          "signature": "getAssetDrawnRate(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrow rate a year of a Hub asset id, 1e27 is 100%."
+        },
+        {
+          "signature": "getSpokeAddress(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Spoke address at an index for a Hub asset id: (assetId, index)."
+        }
+      ]
+    },
+    {
+      "chain": "arc",
+      "chainId": 5042,
+      "address": "0x17288dfc86205301064577b98B02b81017e6F79C",
+      "name": "Core Hub (Arc)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4Arc.sol",
+      "keyFunctions": [
+        {
+          "signature": "getAssetCount()",
+          "kind": "read",
+          "payable": false,
+          "description": "Number of assets listed in this Hub."
+        },
+        {
+          "signature": "getAssetDrawnRate(uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Borrow rate a year of a Hub asset id, 1e27 is 100%."
+        },
+        {
+          "signature": "getSpokeAddress(uint256,uint256)",
+          "kind": "read",
+          "payable": false,
+          "description": "Spoke address at an index for a Hub asset id: (assetId, index)."
+        }
+      ]
+    },
+    {
+      "chain": "arc",
+      "chainId": 5042,
+      "address": "0xB843bdC3a87A05E77E07Df9FE48928b3A34b134d",
+      "name": "Main Spoke (Arc)",
+      "role": "pool",
+      "proxy": null,
+      "source": "https://github.com/bgd-labs/aave-address-book/blob/main/src/AaveV4Arc.sol",
+      "keyFunctions": [
+        {
+          "signature": "supply(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Supply: (reserveId, amount, onBehalfOf). Approve the token to the Spoke first."
+        },
+        {
+          "signature": "withdraw(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Withdraw: (reserveId, amount, onBehalfOf)."
+        },
+        {
+          "signature": "borrow(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Borrow: (reserveId, amount, onBehalfOf)."
+        },
+        {
+          "signature": "repay(uint256,uint256,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Repay: (reserveId, amount, onBehalfOf). Approve the token to the Spoke first."
+        },
+        {
+          "signature": "setUsingAsCollateral(uint256,bool,address)",
+          "kind": "write",
+          "payable": false,
+          "description": "Use a supplied reserve as collateral, or stop."
+        },
+        {
+          "signature": "getUserAccountData(address)",
+          "kind": "read",
+          "payable": false,
+          "description": "Risk premium, average collateral factor, health factor, collateral and debt."
         }
       ]
     }

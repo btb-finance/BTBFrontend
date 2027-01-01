@@ -61,6 +61,14 @@ fn known_error(sel: &str) -> Option<&'static str> {
         ("AssetNotBorrowableInIsolation()", "Aave: this asset cannot be borrowed against isolated collateral"),
         ("LtvValidationFailed()", "Aave: no collateral counts for this borrow (supply a collateral asset, enable it as collateral, or borrow less)"),
         ("UserInIsolationModeOrLtvZero()", "Aave: the collateral is isolated or has an LTV of 0"),
+        ("HealthFactorBelowThreshold()", "Aave V4: the health factor would fall below 1 (borrow less or add collateral)"),
+        ("AddCapExceeded(uint256)", "Aave V4: this market takes no more of this token now"),
+        ("DrawCapExceeded(uint256)", "Aave V4: this market lends no more of this token now"),
+        ("InsufficientLiquidity(uint256)", "Aave V4: the hub has too little of this token now"),
+        ("ReserveNotBorrowable()", "Aave V4: this token cannot be borrowed in this market"),
+        ("SpokeHalted()", "Aave V4: this market is halted"),
+        ("SpokeNotActive()", "Aave V4: this market is not active"),
+        ("PolicyForbids(bytes32,uint64)", "the token's maker does not let this wallet move it"),
     ];
     ERRORS.iter().find(|(sig, _)| crate::launchpads::selector(sig) == sel).map(|(_, text)| *text)
 }
@@ -134,6 +142,10 @@ pub async fn steps(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step
         name_errors(http, &mut out).await;
         return out;
     }
+    if let Some(mut out) = in_place(http, chain, from, steps, end).await {
+        name_errors(http, &mut out).await;
+        return out;
+    }
     // Fallback: the first step alone.
     let first = &steps[0];
     let mut c = json!({ "from": from, "to": first.to, "data": first.data });
@@ -149,6 +161,68 @@ pub async fn steps(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step
     let mut out = vec![head];
     out.extend((1..steps.len()).map(|_| json!({ "status": "skipped", "reason": "This node cannot simulate steps in sequence; this step runs after the one before it." })));
     out
+}
+
+/// For chains whose nodes have no eth_simulateV1 (Avalanche): a small program stands in the wallet's place inside one
+/// eth_call and makes every step itself, so each contract sees the wallet as the caller. Nothing is put on chain. The
+/// call data is, for each step: to, value, length, then the data filled up to whole words. The answer is how many steps
+/// passed and, when one failed, its reason.
+///
+/// Anyone else calling the wallet meets a plain wallet: nothing happens. Only the question whether it takes an NFT
+/// (onERC721Received and the two of ERC-1155) is answered with yes, as a contract that sees code here asks it.
+const ONE_AFTER_ANOTHER: &str = "
+    CALLER ADDRESS EQ @loop JUMPI
+    0 CALLDATALOAD 224 SHR
+    DUP1 353073666 EQ @takes JUMPI
+    DUP1 4063915617 EQ @takes JUMPI
+    DUP1 3155786881 EQ @takes JUMPI
+    0 0 RETURN
+    takes: 224 SHL 0 MSTORE 32 0 RETURN
+    loop: 0 MLOAD CALLDATASIZE EQ @done JUMPI
+    0 MLOAD 64 ADD CALLDATALOAD
+    DUP1 0 MLOAD 96 ADD 128 CALLDATACOPY
+    0 0 DUP3 128 0 MLOAD 32 ADD CALLDATALOAD 0 MLOAD CALLDATALOAD GAS CALL ISZERO @bad JUMPI
+    31 ADD 31 NOT AND 96 ADD 0 MLOAD ADD 0 MSTORE
+    32 MLOAD 1 ADD 32 MSTORE
+    @loop JUMP
+    done: 32 32 RETURN
+    bad: RETURNDATASIZE 0 64 RETURNDATACOPY RETURNDATASIZE 32 ADD 32 RETURN";
+
+fn packed(steps: &[Step<'_>]) -> String {
+    let mut d = String::from("0x");
+    for s in steps {
+        let data = s.data.trim_start_matches("0x");
+        d += &format!("{:0>64}{:0>64x}{:0>64x}{data:0<w$}", s.to.trim_start_matches("0x"), s.value, data.len() / 2, w = data.len().div_ceil(64) * 64);
+    }
+    d
+}
+
+/// What the program answered, as one result a step. None when it did not run.
+fn unpacked(ret: &str, n: usize) -> Option<Vec<Value>> {
+    let b = ret.trim_start_matches("0x");
+    let passed = usize::from_str_radix(b.get(..64)?, 16).ok().filter(|p| *p <= n)?;
+    let mut out: Vec<Value> = (0..passed).map(|_| json!({ "status": "passed" })).collect();
+    if passed < n {
+        out.push(json!({ "status": "reverted", "reason": revert_reason(&format!("0x{}", &b[64..]), "execution reverted"), "step": passed + 1 }));
+        out.extend((passed + 1..n).map(|_| json!({ "status": "not reached" })));
+    }
+    Some(out)
+}
+
+async fn in_place(http: &reqwest::Client, chain: i64, from: &str, steps: &[Step<'_>], end: Instant) -> Option<Vec<Value>> {
+    // Inside a bundle the nodes answer on top of the steps before, which is their own way of doing this.
+    if crate::rpcpool::is_after() {
+        return None;
+    }
+    let code: String = crate::onecall::asm(ONE_AFTER_ANOTHER).iter().map(|x| format!("{x:02x}")).collect();
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{ "from": from, "to": from, "data": packed(steps) }, "latest", { from: { "code": format!("0x{code}") } }] });
+    for _ in 0..2 {
+        let left = time_left(end)?;
+        if let Ok(v) = crate::rpcpool::post(http, chain, &body, left).await && let Some(out) = v["result"].as_str().and_then(|r| unpacked(r, steps.len())) {
+            return Some(out);
+        }
+    }
+    None
 }
 
 /// One summary for a flow: passed when every step passed, otherwise the first failure.
@@ -299,5 +373,77 @@ mod moved_tests {
         // Minted and staked in the same list: it neither arrives nor leaves.
         m.read(&json!([log("0xNFT", vec![w("cc"), w("ff"), w("2a")], "0x")]), me);
         assert!(m.nft_in.is_empty() && m.nft_out.len() == 1);
+    }
+}
+
+#[cfg(test)]
+mod in_place_tests {
+    use super::*;
+
+    #[test]
+    fn steps_are_packed_and_answers_read() {
+        assert!(!crate::onecall::asm(ONE_AFTER_ANOTHER).is_empty());
+        let a = "0x94e7a5dcbe816e498b89ab752661904e2f56c485";
+        let d = packed(&[Step { to: a, data: "0xd0e30db0", value: 5 }, Step { to: a, data: "0x", value: 0 }]);
+        let w = |i: usize| &d[2 + 64 * i..66 + 64 * i];
+        assert_eq!((d.len(), w(0).ends_with(&a[2..]), w(1).ends_with('5'), w(2).ends_with('4'), w(3).starts_with("d0e30db0"), w(6)), (2 + 64 * 7, true, true, true, true, "0".repeat(64).as_str()));
+        let n = |x: usize| format!("{x:064x}");
+        assert_eq!(summary(&unpacked(&format!("0x{}", n(2)), 2).unwrap())["status"], "passed");
+        let bad = unpacked(&format!("0x{}{}", n(1), crate::launchpads::selector("HealthFactorBelowThreshold()")), 3).unwrap();
+        assert_eq!((bad.len(), &bad[0]["status"], &bad[2]["status"], &bad[1]["step"]), (3, &json!("passed"), &json!("not reached"), &json!(2)));
+        assert!(bad[1]["reason"].as_str().unwrap().contains("Aave V4"), "{bad:?}");
+        // A node without overrides answers nothing or something else.
+        assert!(unpacked("0x", 2).is_none() && unpacked(&n(9), 2).is_none() && unpacked(&"f".repeat(64), 2).is_none());
+    }
+
+    /// An NFT sent with the safe transfer asks the receiver first: a wallet takes it on Avalanche too.
+    /// cargo test takes_an_nft_live -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "asks public nodes"]
+    async fn takes_an_nft_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::refresh(&http).await;
+        crate::rpcpool::rank(&http).await;
+        // Uniswap V3's position manager on Avalanche.
+        let npm = "0x655c406ebfa14ee2006250925e54ec43ad184f8b";
+        let asks: Vec<(String, Vec<u8>)> = (60_000u128..60_060).map(|i| (npm.to_string(), crate::launchpads::unhex(&format!("0x6352211e{}", crate::builders::pad_u(i))))).collect();
+        let r = crate::positions::mc(&http, 43114, &asks).await;
+        let owners: Vec<(u128, String)> = r.iter().enumerate().filter_map(|(i, b)| b.as_deref().filter(|b| b.len() >= 32).map(|b| (60_000 + i as u128, crate::launchpads::word_addr(b, 0)))).collect();
+        let (mut passed, mut tried) = (0, 0);
+        for (id, w) in owners.iter().take(4) {
+            let send = |to: &str| format!("0x42842e0e{}{}{}", crate::builders::pad_addr(w), crate::builders::pad_addr(to), crate::builders::pad_u(*id));
+            let (own, stranger) = (send(w), send(npm));
+            let good = steps(&http, 43114, w, &[Step { to: npm, data: &own, value: 0 }, Step { to: npm, data: &own, value: 0 }]).await;
+            // A contract that takes no NFT still refuses it.
+            let bad = steps(&http, 43114, w, &[Step { to: npm, data: &own, value: 0 }, Step { to: npm, data: &stranger, value: 0 }]).await;
+            println!("{id} {w}: {good:?} {bad:?}");
+            tried += 1;
+            passed += i32::from(good.iter().all(|x| x["status"] == "passed") && bad[1]["status"] == "reverted");
+        }
+        assert!(tried > 0 && passed == tried, "{passed} of {tried}");
+    }
+
+    /// Avalanche has no eth_simulateV1: approve and supply, and the same with a supply that is too big.
+    /// cargo test in_place_live -- --ignored --nocapture
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "asks public nodes"]
+    async fn in_place_live() {
+        let http = reqwest::Client::builder().user_agent("check/1.0").build().unwrap();
+        crate::rpcpool::refresh(&http).await;
+        crate::rpcpool::rank(&http).await;
+        let (usdc, spoke, w) = ("0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e", "0x435272ceff93a1e657e8abfdf0a13e95900a3a56", "0xf04c572e6cf90ee47e4cee2379a25d25ec508fb5");
+        let ok = crate::builders::approve_data(spoke, 1_000_000);
+        let supply = |x: u128| format!("0x{}{}{}{}", crate::launchpads::selector("supply(uint256,uint256,address)"), crate::builders::pad_u(2), crate::builders::pad_u(x), crate::builders::pad_addr(w));
+        for (x, want) in [(1_000_000, "passed"), (1_000_001, "reverted")] {
+            let d = supply(x);
+            let r = steps(&http, 43114, w, &[Step { to: usdc, data: &ok, value: 0 }, Step { to: spoke, data: &d, value: 0 }]).await;
+            println!("{x}: {r:?}");
+            assert_eq!((r[0]["status"].as_str(), r[1]["status"].as_str()), (Some("passed"), Some(want)));
+        }
+        // Without the approval the first step fails, and nothing after it is tried.
+        let d = supply(1_000_000);
+        let r = steps(&http, 43114, w, &[Step { to: spoke, data: &d, value: 0 }, Step { to: usdc, data: &ok, value: 0 }]).await;
+        println!("{r:?}");
+        assert_eq!((r[0]["status"].as_str(), r[1]["status"].as_str()), (Some("reverted"), Some("not reached")));
     }
 }
