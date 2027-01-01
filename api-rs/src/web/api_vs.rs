@@ -43,8 +43,8 @@ pub const API_COMPETITORS: &[ApiComp] = &[
     ApiComp {
         slug: "zapper",
         name: "Zapper",
-        title: "Zapper API Alternative After the Shutdown",
-        desc: "Zapper closed its app and API on August 3, 2026. What each Zapper GraphQL query becomes on the free BTB Finance API, and what BTB does not have: NFTs, price charts and full history.",
+        title: "Zapper API Alternative and Migration Guide",
+        desc: "Zapper closed its API on August 3, 2026. Move to the free BTB Finance API: steps, every query and field side by side, code to copy, and what is missing.",
         card: "Closed on August 3, 2026. What each query becomes here.",
         answer: "Zapper closed on August 3, 2026: the website, the phone apps and the API. BTB Finance is a free replacement for its token balances, DeFi positions, net worth and prices, over REST or MCP. It does not replace Zapper's NFT data, price charts or readable transaction history.",
         rows: &[
@@ -87,6 +87,27 @@ for (const t of tokens)
   console.log(t.symbol, t.balance, t.usd, t.chain);"#,
             ),
             (
+                "DeFi positions",
+                r#"query ($addresses: [Address!]!) {
+  portfolioV2(addresses: $addresses) {
+    appBalances {
+      byApp(first: 25) {
+        edges { node { balanceUSD app { displayName } network { name } } }
+      }
+    }
+  }
+}"#,
+                r#"const wallet = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+const url = `https://btb.finance/api/v1/wallets/${wallet}/portfolio`;
+const { protocols } = await (await fetch(url)).json();
+
+// Coins that only lie in the wallet are in /tokens already.
+const plain = ["token", "stablecoin"];
+for (const app of protocols)
+  for (const p of app.positions.filter((p) => !plain.includes(p.kind)))
+    console.log(app.protocol, p.chain, p.kind, p.name, p.usd);"#,
+            ),
+            (
                 "Token price",
                 r#"query ($address: Address!, $chainId: Int!) {
   fungibleTokenV2(address: $address, chainId: $chainId) {
@@ -106,7 +127,7 @@ const { symbol, priceUsd, confidence } = await (await fetch(url)).json();"#,
             ("What can I use instead of the Zapper app?", "Open btb.finance/portfolio and enter any wallet address. It shows tokens, DeFi positions and LP positions for free, without connecting a wallet."),
         ],
         source: "Zapper's closing notice on zapper.xyz, and its GraphQL names as listed in Zerion's migration guide",
-        checked: DAY,
+        checked: "2027-01-01",
     },
     ApiComp {
         slug: "dune-sim",
@@ -479,6 +500,31 @@ const { symbol, priceUsd, confidence } = await (await fetch(url)).json();"#,
     },
 ];
 
+/// The way from Zapper in order, then its field names beside ours (read from real answers on 2027-01-01).
+const ZAPPER_MOVE: &str = r#"<h2>How to move from Zapper, step by step</h2><ol>
+<li>List the Zapper queries your app uses and find each one in the table below.</li>
+<li>Try the new call in your browser. You need no key for 20 calls a minute.</li>
+<li>Get a <a href="/account">free key</a> and send it as <code>x-api-key</code>. That gives you 120 calls a minute.</li>
+<li>Replace the query with the call. One call reads one wallet, so send one call for each address.</li>
+<li>Rename the fields with the second table. There are no <code>edges</code> and <code>node</code> to unwrap.</li>
+<li>Compare one wallet you know well before you switch everyone over.</li>
+</ol>
+<p>Do not add the total of <code>/portfolio</code> to the total of <code>/tokens</code>. Stablecoins and protocol coins in the wallet are in both, and would count twice.</p>"#;
+const ZAPPER_FIELDS: &str = r#"<h2>Field names, side by side</h2><div class="tbl"><table><thead><tr><th>Zapper</th><th>BTB Finance</th></tr></thead><tbody>
+<tr><td>byToken: symbol, name, decimals</td><td>tokens[]: the same names</td></tr>
+<tr><td>byToken: tokenAddress</td><td>tokens[].address</td></tr>
+<tr><td>byToken: balance (number)</td><td>tokens[].balance (text, so no digits are lost)</td></tr>
+<tr><td>byToken: price, balanceUSD</td><td>tokens[].priceUsd, tokens[].usd</td></tr>
+<tr><td>byToken: network.name, network.chainId</td><td>tokens[].chain, tokens[].chainId</td></tr>
+<tr><td>tokenBalances.totalBalanceUSD</td><td>totalUsd of /tokens</td></tr>
+<tr><td>byApp: app.displayName, app.slug</td><td>protocols[].protocol, protocols[].slug</td></tr>
+<tr><td>byApp: balanceUSD</td><td>protocols[].usd</td></tr>
+<tr><td>byApp: network</td><td>protocols[].positions[].chain</td></tr>
+<tr><td>transaction.hash, transaction.timestamp</td><td>transfers[].hash, transfers[].time (ISO date, not milliseconds)</td></tr>
+<tr><td>The sign of a token amount in deltas</td><td>transfers[].direction: in or out</td></tr>
+<tr><td>interpretation.processedDescription</td><td>Not here</td></tr>
+</tbody></table></div>"#;
+
 pub fn render(slug: &str) -> Option<String> {
     let c = API_COMPETITORS.iter().find(|c| c.slug == slug)?;
     let canon = format!("/vs/{}", c.slug);
@@ -493,6 +539,7 @@ pub fn render(slug: &str) -> Option<String> {
         let rows: String = c.map.iter().map(|(from, to)| format!("<tr><td>{}</td><td>{}</td></tr>", esc(from), esc(to))).collect();
         format!(r#"<h2>Move from {name} to BTB</h2><div class="tbl"><table><thead><tr><th>{name}</th><th>BTB Finance</th></tr></thead><tbody>{rows}</tbody></table></div>"#)
     };
+    let map = if c.slug == "zapper" { format!("{ZAPPER_MOVE}{map}{ZAPPER_FIELDS}") } else { map };
     let code: String = c.code.iter().map(|(what, from, to)| format!("<h3>{}</h3><p>{name}</p><pre>{}</pre><p>BTB Finance</p><pre>{}</pre>", esc(what), esc(from), esc(to))).collect();
     let code = if code.is_empty() { code } else { format!("<h2>The same call, before and after</h2>{code}") };
     let has = if ["Closed", "ended"].iter().any(|w| c.rows[0].1.contains(w)) { "had" } else { "has" };
@@ -500,7 +547,7 @@ pub fn render(slug: &str) -> Option<String> {
     let qs: String = c.faq.iter().map(|(q, a)| format!("<h3>{}</h3><p>{}</p>", esc(q), esc(a))).collect();
     let ld = json!({ "@context": "https://schema.org", "@type": "FAQPage", "mainEntity": c.faq.iter().map(|(q, a)| json!({ "@type": "Question", "name": q, "acceptedAnswer": { "@type": "Answer", "text": a } })).collect::<Vec<_>>() }).to_string().replace('<', "\\u003c");
     Some(pg.render(&format!(
-        r#"{STYLE}<style>.seo ul{{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 14px;padding-left:20px}}.seo h3{{font-size:var(--t-head);font-weight:600;margin:14px 0 4px}}</style><script type="application/ld+json">{ld}</script><div class="seo">
+        r#"{STYLE}<style>.seo :is(ul,ol){{color:var(--soft);font-size:var(--t-head);line-height:1.6;margin:0 0 14px;padding-left:20px}}.seo h3{{font-size:var(--t-head);font-weight:600;margin:14px 0 4px}}</style><script type="application/ld+json">{ld}</script><div class="seo">
 <h1>{}</h1>
 <p class="lede">{}</p>
 <div class="acts"><a class="btn go" href="/account">Get a free key</a><a class="btn" href="/developers/reference">API reference</a><a class="btn" href="/portfolio">Look up a wallet</a></div>

@@ -133,7 +133,7 @@ fn bands() -> std::collections::BTreeMap<u64, Vec<String>> {
 
 /// `GET /pricing`: three plans, what one call costs, and how to pay without an account.
 pub async fn pricing(h: HeaderMap) -> Response {
-    let mut pg = Page::new("API pricing", "pricing", None);
+    let mut pg = Page::new("DeFi API Pricing: Free, Then Pay per Call", "pricing", None);
     pg.desc = Some("The BTB API is free up to a limit per minute. After that a call costs from $0.002 to $0.05, paid in USDC. No monthly fee.");
     let base = crate::base_url(&h);
     let limits = crate::rest_catalog(&base)["limits"].clone();

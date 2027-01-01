@@ -234,7 +234,7 @@ document.querySelectorAll('main .cub').forEach(c=>c.addEventListener('click',()=
 /// The page, and whether its live answers are all there (right after a restart some tools are still loading).
 pub async fn build(app: &App, base: &str) -> (String, bool) {
     let mut pg = Page::new("DeFi API and MCP Server for AI and Apps", "home", None);
-    pg.desc = Some("Find the best place for your crypto: live pools, yields and risk grades on 50+ chains, here, in Claude, ChatGPT and Cursor, or through one API. Free to start, no signup.");
+    pg.desc = Some("BTB Finance shows live pools, yields and risk grades on 50+ chains: here, in Claude, ChatGPT and Cursor, or through one API. Free to start, no signup.");
     pg.extra_js = Some(JS);
     let (claude, cursor, _) = install_links(base);
     let (pools, yields, borrow, rwa, check, week) = futures::join!(
@@ -251,7 +251,7 @@ pub async fn build(app: &App, base: &str) -> (String, bool) {
     let full = !pools.is_empty() && !markets.is_empty();
     let live = answers(&pools, &markets, &list(&borrow, "markets"), &rwa.unwrap_or(Value::Null), check.as_ref());
     let mut body = format!(
-        r##"{STYLE}<style>{CUB}</style><section class="hq"><div class="hs"><div class="fx" aria-hidden="true">{}</div><h1>Find the best place<br>for your crypto.</h1>
+        r##"{STYLE}<style>{CUB}</style><section class="hq"><div class="hs"><div class="fx" aria-hidden="true">{}</div><h1>Find the best place <br>for your crypto.</h1>
 <p class="hq-s">Live pools, yields and risk grades on 50+ chains. You keep your keys.</p>
 <div class="hq-w"><div class="peek" aria-hidden="true"><span><b class="cub"></b></span></div><span class="say" aria-hidden="true">Go on, I am listening.</span><form class="hq-f" id="hqf" action="/ask"><input type="text" maxlength="1000" autocomplete="off" enterkeyhint="send" placeholder="A pool, a token, any wallet" aria-label="Your question"><button type="submit" aria-label="Ask"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M5.5 11.5 12 5l6.5 6.5"/></svg></button></form></div></div>{}</section>"##,
         beside(), stage(&live)

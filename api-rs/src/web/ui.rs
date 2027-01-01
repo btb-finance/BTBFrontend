@@ -187,7 +187,7 @@ main .copybox>button{position:absolute;top:0;right:4px;height:44px!important;min
 /* The rest of a page, behind one button. */
 main details.more{margin:16px 0 0}main details.more>summary{display:flex;align-items:center;justify-content:center;width:max-content;min-height:var(--ctl);margin:0 auto;padding:0 18px;border:0;border-radius:999px;background:var(--fill);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.more>summary::-webkit-details-marker{display:none}main details.more[open]>summary{display:none}main details.more h2{font-size:var(--t-head);margin:16px 0 6px}
 /* Questions about what the page shows, answered in full sentences: closed for people, read whole by search engines. */
-main details.qa{margin:16px 0}main details.qa>summary{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--ctl);padding:0 18px;border-radius:999px;background:var(--fill);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.qa>summary::-webkit-details-marker{display:none}.qa>div{margin-top:12px;padding:18px 20px;border-radius:var(--r);background:var(--card)}.qa h3{margin:16px 0 4px;font-size:var(--t-body);overflow-wrap:anywhere}.qa h3:first-child{margin-top:0}.qa p{margin:0;color:var(--soft);font-size:var(--t-body);overflow-wrap:anywhere}
+main details.qa{margin:16px 0}main details.qa>summary{display:flex;align-items:center;justify-content:center;width:100%;min-height:var(--ctl);padding:0 18px;border-radius:999px;background:var(--fill);font-size:var(--t-sub);font-weight:600;cursor:pointer;list-style:none}main details.qa>summary::-webkit-details-marker{display:none}main details.qa>summary>h2{all:unset}.qa>div{margin-top:12px;padding:18px 20px;border-radius:var(--r);background:var(--card)}.qa h3{margin:16px 0 4px;font-size:var(--t-body);overflow-wrap:anywhere}.qa h3:first-child{margin-top:0}.qa p{margin:0;color:var(--soft);font-size:var(--t-body);overflow-wrap:anywhere}
 main>.sect.sect{margin-top:16px;margin-bottom:16px}
 /* What needs attention: the first one leads, the rest follow quietly. A dot says how bad. */
 .now{margin:8px 0 14px}.now>a,.now details>a{position:relative;display:block;padding:9px 0 9px 22px;color:var(--text)}.now a::before,.now-s::before{content:"";position:absolute;left:0;top:1.05em;width:9px;height:9px;border-radius:50%;background:var(--line2)}.now a.bad::before,.now-s.bad::before{background:var(--red)}.now a.careful::before,.now-s.careful::before{background:var(--amber)}
@@ -473,7 +473,7 @@ pub fn answers(title: &str, list: &[(String, String)]) -> String {
     }
     let ld = serde_json::json!({ "@context": "https://schema.org", "@type": "FAQPage", "mainEntity": list.iter().map(|(q, a)| serde_json::json!({ "@type": "Question", "name": q, "acceptedAnswer": { "@type": "Answer", "text": a } })).collect::<Vec<_>>() });
     let body: String = list.iter().map(|(q, a)| format!("<h3>{}</h3><p>{}</p>", super::esc(q), super::esc(a))).collect();
-    format!(r#"<script type="application/ld+json">{}</script><details class="qa"><summary>{}</summary><div>{body}</div></details>"#, ld.to_string().replace('<', "\\u003c"), super::esc(title))
+    format!(r#"<script type="application/ld+json">{}</script><details class="qa"><summary><h2>{}</h2></summary><div>{body}</div></details>"#, ld.to_string().replace('<', "\\u003c"), super::esc(title))
 }
 
 /// A plain list: the header cells, whole `<tr>` rows, and how many show before "Show all". A column of class `xs` is left out on a phone.

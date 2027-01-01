@@ -616,7 +616,7 @@ mod tests {
         for want in ["What is 0xed664536023d8e4b1640c394777d34abaff1df8f? It is the contract address of Dolphin (POD), a token on Base.", "down 4.2% in 24 hours", "Its market cap is $84.20M.", "1,453 wallets hold POD.", "BTB grades it C", "$2.50M is in 4 pools with POD. The biggest: Uniswap v3 against WETH."] {
             assert!(t.contains(want), "{want} in {t}");
         }
-        assert!(render_scan(&d, "/scan", "").contains("<summary>About POD</summary>"));
+        assert!(render_scan(&d, "/scan", "").contains("<summary><h2>About POD</h2></summary>"));
         d["priceUsd"] = Value::Null;
         d["holders"] = Value::Null;
         d["read"]["pools"] = json!(false);

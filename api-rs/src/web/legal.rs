@@ -200,6 +200,33 @@ pub async fn privacy() -> Response {
 pub async fn risk() -> Response {
     page("Risks", "/risk", &RISK)
 }
+pub async fn about() -> Response {
+    let mut pg = Page::new("About BTB Finance: What We Build and How We Earn", "", None);
+    pg.canonical = Some("/about");
+    pg.desc = Some("BTB Finance shows where crypto earns and what it risks, in a free app, an API and an MCP server for AI. What we do, how we earn money and how to reach us.");
+    ok(pg.render(&render(&ABOUT)), "public, max-age=3600")
+}
+
+const ABOUT: Doc = Doc {
+    eyebrow: "About",
+    title: "About BTB Finance",
+    lead: "BTB Finance helps you find the best place for your crypto and see what it risks. Use it here, in an AI app like Claude or ChatGPT, or in your own app through our API.",
+    updated: "1 January 2027",
+    sections: &[
+        ("What you can do", &[B::L(&[
+            "<strong>Find a place to earn:</strong> compare <a href=\"/pools\">pools</a> and <a href=\"/earn\">lending and staking rates</a> on 50+ chains. Pools have a risk grade from A to E.",
+            "<strong>See what you have:</strong> look up any wallet in <a href=\"/portfolio\">Portfolio</a> without connecting it.",
+            "<strong>Look after your LP:</strong> <a href=\"/lp-check\">check if it is in range</a> and <a href=\"/alerts\">get a message</a> when it is not.",
+            "<strong>Build with our data:</strong> one <a href=\"/developers\">API and MCP server</a> for apps and AI, free to start.",
+        ])]),
+        ("Who we are", &[B::P("We are a small team that has worked on BTB for about five years. Our aim is good, open data for every DeFi project, so people can decide with real numbers. Much of our code is public on <a href=\"https://github.com/btb-finance\" rel=\"noopener\" target=\"_blank\">GitHub</a>.")]),
+        ("Where our numbers come from", &[B::P("We read most prices, pools and balances straight from the blockchains, and some figures from the public data of the projects themselves. When something could not be read, we say so and do not guess. The <a href=\"/status\">Status</a> page shows what works right now.")]),
+        ("How we earn money", &[B::P("Looking is free. We charge a fee on some actions, such as swaps, and for heavy use of the API. You see the price before you pay. Our <a href=\"/pricing\">API prices</a> are public.")]),
+        ("You keep your keys", &[B::P("We never ask for your secret phrase or private key. If someone who says they are from BTB asks for it, it is a scam. DeFi has real risks, so please read about the <a href=\"/risk\">Risks</a> first. Nothing here is financial advice.")]),
+        ("Contact", &[B::P("Write to {MAIL}. Email is the best way to reach us. You also find us on <a href=\"https://x.com/BTB_Finance\" rel=\"noopener\" target=\"_blank\">X</a> and <a href=\"https://discord.gg/bqFEPA56Tc\" rel=\"noopener\" target=\"_blank\">Discord</a>.")]),
+    ],
+};
+
 pub async fn install() -> Response {
     page("Install the app", "/install", &INSTALL)
 }
@@ -413,6 +440,8 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/data", "weekly", "0.8"),
     ("/docs", "weekly", "0.8"),
     ("/pricing", "monthly", "0.75"),
+    ("/alerts", "weekly", "0.8"),
+    ("/about", "monthly", "0.5"),
     ("/terms", "monthly", "0.3"),
     ("/risk", "monthly", "0.3"),
     ("/privacy", "monthly", "0.3"),
@@ -421,6 +450,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
 /// Guides and comparisons, and the day their words last changed. Change the day only together with the text: search
 /// engines stop trusting dates that move on their own.
 const WRITTEN: &[(&str, &str)] = &[
+    ("/about", "2027-01-01"),
     ("/guides/lp-management-tools", "2026-12-24"),
     ("/guides/auto-rebalance-platforms", "2026-12-24"),
     ("/guides/free-lp-position-tracker", "2026-12-24"),
@@ -470,7 +500,7 @@ mod tests {
 
     #[test]
     fn pages_and_files() {
-        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "9. Using and reselling our data"), (&TERMS, "12. Changes and contact")] {
+        for (d, want) in [(&PRIVACY, "What we store"), (&RISK, "Impermanent loss"), (&TERMS, "9. Using and reselling our data"), (&TERMS, "12. Changes and contact"), (&ABOUT, "How we earn money")] {
             let h = render(d);
             assert!(h.contains(want) && h.contains("mailto:hello@btb.finance") && !h.contains("{MAIL}") && !h.to_lowercase().contains("opos") && !h.contains("Convex"));
         }

@@ -263,21 +263,21 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
     let (title_s, desc_s, h1_s, summary_s) = match &best {
         Some((apy, proto, ch, tvl)) if is_staking => (
             format!("Best Crypto Staking Yields Today (Up to {} APY)", pc(*apy)),
-            format!("Live crypto liquid staking yields across {count} protocols. Top staking rate today is {} on {proto} ({ch}, {tvl} TVL). Compare ETH, SOL, and multi-chain staking on BTB.", pc(*apy)),
+            format!("Live staking yields of {count} protocols for ETH, SOL and more. The top rate now is {} on {proto} ({ch}, {tvl} in it).", pc(*apy)),
             "Best crypto staking yields today".to_string(),
-            format!("The best staking rate now is {} on {} ({}, {} in it).", pc(*apy), esc(proto), esc(ch), esc(tvl)),
+            format!("The best staking rate now is {} on {} ({}, {} in it).", pc(*apy), proto, ch, tvl),
         ),
         Some((apy, _, ch, tvl)) if w.kind == "fixed" => (
             format!("Pendle Fixed Rates Today (Up to {} APY)", pc(*apy)),
             format!("{count} live Pendle fixed rates. The highest is {} on {ch} ({tvl} TVL). Lock a rate until a set day, sell early or redeem at the end, on BTB.", pc(*apy)),
             "Pendle fixed rates".to_string(),
-            format!("You lock a rate today and get it on the day shown. The highest now is {} on {} ({} in it), of {count}. Selling before that day can pay less.", pc(*apy), esc(ch), esc(tvl)),
+            format!("You lock a rate today and get it on the day shown. The highest now is {} on {} ({} in it), of {count}. Selling before that day can pay less.", pc(*apy), ch, tvl),
         ),
         Some((apy, proto, ch, tvl)) => (
             format!("Best Place to Earn {named} Yield Today (Up to {} APY)", pc(*apy)),
-            format!("Compare {count} live {named} DeFi yields across Aave, Morpho, Compound, Pendle, Euler, and Kamino. Top live {named} rate today is {} on {proto} ({ch}, {tvl} TVL). Deposit directly on BTB.", pc(*apy)),
+            format!("Compare {count} live {named} DeFi yields on Aave, Morpho, Pendle, Kamino and more. The top rate now is {} on {proto} ({ch}, {tvl} in it).", pc(*apy)),
             format!("Best place to earn {named} yield today"),
-            format!("The best {} rate now is {} on {} ({}, {} in it), of {}.", if token.is_empty() { "" } else { token }, pc(*apy), esc(proto), esc(ch), esc(tvl), ui::count(count, "place")).replace("best  rate", "best rate"),
+            format!("The best {} rate now is {} on {} ({}, {} in it), of {}.", if token.is_empty() { "" } else { token }, pc(*apy), proto, ch, tvl, ui::count(count, "place")).replace("best  rate", "best rate"),
         ),
         None if is_staking => (
             "Best Crypto Staking Yields Today (ETH, SOL & Liquid Staking)".to_string(),
@@ -292,15 +292,8 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
             format!("Compare live {named} lending, vault, Pendle fixed-rate, and savings yields across chains."),
         ),
     };
-    let faq_ld = json!({
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        "mainEntity": [{
-            "@type": "Question",
-            "name": if is_staking { "Where can I earn the highest crypto staking yield today?".to_string() } else { format!("Where is the best place to earn {named} yield today?") },
-            "acceptedAnswer": { "@type": "Answer", "text": summary_s }
-        }]
-    });
+    let first = if is_staking { "Where can I earn the highest crypto staking yield today?".to_string() } else { format!("Where is the best place to earn {named} yield today?") };
+    let asked = ui::answers("About these rates", &answers::earn(first, &summary_s, is_staking, w.kind == "fixed"));
     let mut pg = Page::new(&title_s, if is_staking { "staking" } else if w.kind == "fixed" { "pendle" } else { "earn" }, None);
     pg.desc = Some(&desc_s);
     if let Some(c) = canon_override {
@@ -312,11 +305,11 @@ async fn render_earn_page(app: &App, w: Ask, page: usize, canon_override: Option
     let link = |p: usize| format!("/earn?{}", super::qs(&[("token", token.into()), ("chain", w.chain.into()), ("kind", w.kind.into()), ("protocol", w.protocol.into()), ("sort", if w.sort == "tvl" { String::new() } else { w.sort.into() }), ("apps", w.apps.into()), ("page", p.to_string())]));
     let pager = if page < pages { ui::more(&link(page + 1)) } else { String::new() };
     let body = format!(
-        r#"{STYLE}<script type="application/ld+json">{}</script><h1 class="sr">{}</h1><div class="lean-top">{}{}</div>{rows_html}{pager}<p class="lean-n">{summary_s} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>"#,
-        faq_ld.to_string().replace('<', "\\u003c"),
+        r#"{STYLE}<h1 class="sr">{}</h1><div class="lean-top">{}{}</div>{rows_html}{pager}<p class="lean-n">{} Rates change, and money in a contract can be lost.</p><p class="lean-n"><a href="/ask?q={}">Ask BTB</a></p>{asked}"#,
         esc(&h1_s),
         nav::pills(pg.nav),
         filters_bar(w),
+        esc(&summary_s),
         urlenc(&ask_q),
     );
     ok(pg.render(&body), "public, max-age=60")

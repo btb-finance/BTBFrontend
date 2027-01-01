@@ -173,7 +173,8 @@ pub async fn docs(h: HeaderMap) -> Response {
     static BODY_CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
     // The same page for everyone: it is cached as public, so nothing about the caller's wallet may be in it.
-    let mut pg = Page::new("Docs", "docs", None);
+    let mut pg = Page::new("BTB Docs: App Guide, DeFi API and MCP Server", "docs", None);
+    pg.desc = Some("How to use BTB: check your LP, find the best yield, read any wallet, and call the DeFi API or MCP server from your app or AI. With examples to copy.");
     pg.tools.extend(["GET /api/v1", "tools/list"]);
     pg.extra_js = Some(JS);
     let base = crate::base_url(&h);

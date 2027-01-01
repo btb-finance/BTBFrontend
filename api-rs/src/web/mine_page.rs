@@ -36,20 +36,21 @@ pub(super) fn countdown(hours: f64) -> String {
 
 /// `/mine`: the page answers at once; the numbers fill in.
 pub async fn mine() -> Response {
-    let mut pg = Page::new("Rewards", "mine", None);
+    let mut pg = Page::new("BTB Rewards: Hold BTB, Earn BTB Every Friday", "mine", None);
     pg.desc = Some("BTB shared every Friday with the people who hold BTB and use the app. See your share, check in daily, and collect what your BTB Bears earned.");
     pg.tools.push("btb_rewards");
     static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     pg.extra_js = Some(J.get_or_init(|| format!("{}{JS}", super::auto_page::SIGN_JS)));
     let body = format!(
-        r#"<style>{}{MINE_CSS}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div><div id="rwmsg"></div>"#,
-        home_page::CUB
+        r#"<style>{}{MINE_CSS}</style>{CHECKIN_JS}<h1 class="sr">Rewards</h1><div id="qf" data-u="/mine/data"><div class="ld"><div class="skel" style="height:108px"></div></div><div class="skel" style="height:210px"></div></div><div id="rwmsg"></div><div class="rwqa">{}</div>"#,
+        home_page::CUB,
+        ui::answers("About Rewards", &answers::rewards())
     );
     ok(pg.render(&body), "no-store")
 }
 
 /// The answer stands alone in the middle, the way a wallet shows a balance; everything else is a quiet group under it.
-const MINE_CSS: &str = "#qf .ld:not(.owed){display:flex;flex-direction:column;gap:0;margin:0;padding:clamp(10px,3vh,24px) 0 16px;border:0;background:none;text-align:center}#qf .ld .k{font-size:var(--t-body);color:var(--mute)}#qf .ld .n{font-size:clamp(44px,8vw,76px);margin:8px 0}#qf .ld .n small{margin-left:.22em;font-size:.42em;font-weight:600;letter-spacing:-.01em;color:var(--mute)}#qf .ld:not(.owed) .do{width:100%;max-width:340px;margin-top:22px}#qf .ld:not(.owed) .do:has(#ckmsg){min-height:80px;align-content:start}#qf .ld .do .btn{border-radius:999px}#qf .ld.owed{border:0;border-radius:var(--r);margin:16px 0 0;padding:16px 18px;grid-template-columns:minmax(0,1fr) auto}#qf .ld.owed .do{min-width:0}#qf .ld.owed .btn{height:var(--ctl);padding:0 20px;font-size:var(--t-sub)}#qf,#rwmsg{max-width:720px;margin-left:auto;margin-right:auto}:is(#qf,#rwmsg) h2{margin:16px 0 6px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute);letter-spacing:0}#qf .ql+.ql{margin-top:14px}#qf .ql .cub{margin:0 -4px 0 -2px}";
+const MINE_CSS: &str = "#qf .ld:not(.owed){display:flex;flex-direction:column;gap:0;margin:0;padding:clamp(10px,3vh,24px) 0 16px;border:0;background:none;text-align:center}#qf .ld .k{font-size:var(--t-body);color:var(--mute)}#qf .ld .n{font-size:clamp(44px,8vw,76px);margin:8px 0}#qf .ld .n small{margin-left:.22em;font-size:.42em;font-weight:600;letter-spacing:-.01em;color:var(--mute)}#qf .ld:not(.owed) .do{width:100%;max-width:340px;margin-top:22px}#qf .ld:not(.owed) .do:has(#ckmsg){min-height:80px;align-content:start}#qf .ld .do .btn{border-radius:999px}#qf .ld.owed{border:0;border-radius:var(--r);margin:16px 0 0;padding:16px 18px;grid-template-columns:minmax(0,1fr) auto}#qf .ld.owed .do{min-width:0}#qf .ld.owed .btn{height:var(--ctl);padding:0 20px;font-size:var(--t-sub)}#qf,#rwmsg,.rwqa{max-width:720px;margin-left:auto;margin-right:auto}:is(#qf,#rwmsg) h2{margin:16px 0 6px;padding:0 18px;font-size:var(--t-foot);font-weight:400;color:var(--mute);letter-spacing:0}#qf .ql+.ql{margin-top:14px}#qf .ql .cub{margin:0 -4px 0 -2px}";
 
 /// Fills the page, the messages, then the line about the visitor's bears, which reads Ethereum and may take a moment.
 const JS: &str = r#"(function(){var el=document.getElementById('qf');if(!el)return;var get=function(u){return fetch(u,{credentials:'same-origin',cache:'no-store'})};

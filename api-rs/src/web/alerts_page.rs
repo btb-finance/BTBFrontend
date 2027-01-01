@@ -80,7 +80,7 @@ fn line(id: &str, name: &str, right: &str) -> String {
 }
 
 fn body(wallet: &str, telegram: bool, start: &str, found: Option<&Value>) -> String {
-    let kinds: String = [("price", "Price"), ("range", "My LPs"), ("pool", "Pool APR"), ("spike", "High APRs")].map(|(k, n)| format!(r#"<button type="button" data-kind="{k}" aria-pressed="false">{n}</button>"#)).concat();
+    let kinds: String = [("range", "My LPs"), ("price", "Price"), ("pool", "Pool APR"), ("spike", "High APRs")].map(|(k, n)| format!(r#"<button type="button" data-kind="{k}" aria-pressed="false">{n}</button>"#)).concat();
     let price = [line("al-side", "Tell me when it is", &select("al-side", "Above or below", &[("price_above", "Above"), ("price_below", "Below")], "price_above")), line("al-price", "Price in dollars", r#"<input id="al-price" inputmode="decimal" autocomplete="off" placeholder="0.00">"#)].concat();
     let apr = [line("al-way", "Tell me when it is", &select("al-way", "Above or below", &[("pool_apr_below", "Below"), ("pool_apr_above", "Above")], "pool_apr_below")), line("al-apr", "APR", r#"<input id="al-apr" inputmode="decimal" autocomplete="off" placeholder="20">%"#)].concat();
     let range = [
@@ -105,13 +105,14 @@ fn body(wallet: &str, telegram: bool, start: &str, found: Option<&Value>) -> Str
     };
     let found = found.map(|f| format!(r#" data-found="{}""#, esc(&f.to_string()))).unwrap_or_default();
     format!(
-        r#"{STYLE}<h1 class="sr">Alerts</h1><div class="al" id="al" data-start="{start}"{found}><section><form id="al-form" novalidate style="display:contents"><div class="picks" role="group" aria-label="What to watch">{kinds}</div>
+        r#"{STYLE}<h1 class="sr">LP out of range, price and APR alerts</h1><div class="al" id="al" data-start="{start}"{found}><section><form id="al-form" novalidate style="display:contents"><div class="picks" role="group" aria-label="What to watch">{kinds}</div>
 <div class="ql" data-for="price pool"><div id="al-search"><input id="al-q" type="text" aria-label="Search" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><span class="r">{}</span></div><div id="al-got" hidden><span><b id="al-got-n"></b><small id="al-got-s"></small></span><span class="r"><button type="button" class="btn" id="al-again">Change</button></span></div></div>
 <div class="ql hits" id="al-hits" hidden></div>
 <div class="ql" data-for="price">{price}</div><div class="ql" data-for="pool">{apr}</div><div class="ql" data-for="range">{range}</div><div class="ql" data-for="spike">{spike}</div>
 <button type="submit" class="btn go" id="al-go">Create alert</button><p class="say" id="al-say" role="status" aria-live="polite"></p><p class="say" id="al-hint"></p></form></section>
-<section>{tg}<div class="ql" id="al-none" hidden><div><span><b>No alerts yet</b><small>The ones you make here show up in this list with their messages.</small></span></div></div><div class="ql" id="al-list" hidden></div><p class="say err" id="al-err"></p><p class="say" id="al-kept" hidden>Only this browser can show and delete them.</p></section></div>"#,
-        select("al-chain", "Network", &CHAINS, "base")
+<section>{tg}<div class="ql" id="al-none" hidden><div><span><b>No alerts yet</b><small>The ones you make here show up in this list with their messages.</small></span></div></div><div class="ql" id="al-list" hidden></div><p class="say err" id="al-err"></p><p class="say" id="al-kept" hidden>Only this browser can show and delete them.</p></section></div>{}"#,
+        select("al-chain", "Network", &CHAINS, "base"),
+        ui::answers("About alerts", &answers::alerts(telegram))
     )
 }
 
@@ -155,19 +156,20 @@ pub async fn find(State(app): State<App>, Query(qm): Q) -> Response {
 /// `/alerts`, or with `?pool=base:0x...`, `?token=0x...&chain=base` or `?kind=range&wallet=0x...` already filled in.
 pub async fn page(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
     let wallet = Some(q(&qm, "wallet").to_string()).filter(|w| is_evm(w)).or_else(|| cookie_wallet(&h).filter(|w| is_evm(w))).unwrap_or_default();
-    let (mut start, mut found) = ("price", None);
+    let (mut start, mut found) = ("range", None);
     if !q(&qm, "pool").is_empty() {
         start = "pool";
         found = api_uncounted(&app, "pool_details", args(&[("pool", json!(q(&qm, "pool")))])).await.ok().and_then(|p| pool_row(&p));
     } else if !q(&qm, "token").is_empty() {
+        start = "price";
         let chain = Some(q(&qm, "chain")).filter(|c| !c.is_empty()).unwrap_or("base");
         found = tokens(&app, q(&qm, "token"), chain).await.into_iter().next();
-    } else if let Some(k) = ["range", "pool", "spike"].iter().find(|k| **k == q(&qm, "kind")) {
+    } else if let Some(k) = ["price", "pool", "spike"].iter().find(|k| **k == q(&qm, "kind")) {
         start = k;
     }
-    let mut pg = Page::new("Alerts", "alerts", None);
+    let mut pg = Page::new("LP Out of Range Alerts, Price and APR Alerts", "alerts", None);
     pg.canonical = Some("/alerts");
-    pg.desc = Some("Free crypto alerts: token prices, liquidity positions leaving their range, pool APRs and new high APR pools, in Telegram or on this page. No account needed.");
+    pg.desc = Some("Get a free message when your LP goes out of range: Uniswap, Pancake, Aerodrome and more. Also alerts for token prices and pool APR. No account needed.");
     pg.tools.extend(["create_alert", "list_alerts", "delete_alert"]);
     pg.extra_js = Some(JS);
     ok(pg.render(&body(&wallet, crate::telegram::offered(), start, found.as_ref())), "no-store")

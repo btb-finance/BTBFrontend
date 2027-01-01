@@ -242,7 +242,7 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
         "What Aero LP positions really earned over the last 30 days: staked for AERO, or not staked for trading fees, side by side for every measured pool.".into()
     } else {
         let what = if dex.is_empty() { format!("{} liquidity pools", view.what) } else { format!("{} liquidity pools", shown_dex(&dex)) };
-        format!("Compare live {what}{} ranked by 24h fees, real 30 day APR, TVL, and risk grade. Simulate LP ranges and add liquidity in one click on BTB.", if chain.is_empty() { " across all chains" } else { &on })
+        format!("Compare live {what}{} by fees, real 30 day APR, size and risk grade. Test a price range, then add liquidity.", if chain.is_empty() { " across all chains" } else { &on })
     };
     // Each kind is a page of its own for search engines; other filters are views of the same list.
     let canon = if kind.is_empty() { "/pools".to_string() } else { format!("/pools?kind={kind}") };

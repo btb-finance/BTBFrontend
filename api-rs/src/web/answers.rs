@@ -114,6 +114,40 @@ pub(super) fn borrow(coll: &str, take: &str, v: &Value) -> Qa {
     out
 }
 
+/// The alerts form: how to be told, by what, and for how much.
+pub(super) fn alerts(telegram: bool) -> Qa {
+    vec![
+        ("How do I know when my LP is out of range?".into(), "Choose My LPs, paste the wallet that holds the position and press Create alert. All open positions of that wallet are watched, and a message comes 5 to 10 minutes after the price leaves the range. You can also be warned before it happens, when the price is 1%, 2% or 5% away from the edge.".into()),
+        ("What does out of range mean?".into(), "You chose a lowest and a highest price for your position. While the market price is outside them, your position earns no trading fees and holds only one of the two coins.".into()),
+        ("Where do I get the messages?".into(), if telegram { "In Telegram when you connect it, and on this page. Developers can have them sent to their own server through the API." } else { "On this page. Developers can have them sent to their own server through the API." }.into()),
+        ("Do I have to connect my wallet?".into(), "No. The address is enough, and an address is public. Alerts only read: they cannot move your position or your coins.".into()),
+        ("Are the alerts free?".into(), "Yes. They cost nothing and need no account.".into()),
+    ]
+}
+
+/// Weekly rewards: the same rules as in Docs, with the numbers the payout itself uses.
+pub(super) fn rewards() -> Qa {
+    use crate::rewards as r;
+    let n = |x: f64| thousands(x as u64);
+    vec![
+        ("How do I earn BTB every Friday?".into(), "Collect points, called XP, during the week. Your part of all XP is your part of the week's BTB. The pot comes from fees, so some weeks are small, and the price of BTB can fall.".into()),
+        ("How much XP do I get for holding BTB?".into(), "1 XP a day for every 100 BTB in your wallet on Ethereum, from your second check in day in a row, and at most 10,000 XP a day.".into()),
+        ("What else gives XP?".into(), format!("A daily check in with $1 or more in a pool, {} XP for each swap or bridge, up to {} a day, and {} XP a day when your portfolio is looked up.", n(r::TX_XP), r::TX_XP_DAILY_CAP, n(r::PORTFOLIO_XP))),
+        ("When is my BTB sent?".into(), format!("On Friday, once you have {} BTB. Smaller amounts wait and grow. If you do nothing for a whole week, the waiting amount goes back to everyone.", n(r::MIN_PAYOUT_BTB))),
+    ]
+}
+
+/// A list of yields: the best one now, and what the number does and does not promise.
+pub(super) fn earn(first: String, best: &str, staking: bool, fixed: bool) -> Qa {
+    let source = if staking { "From the network itself: it pays the people who stake to keep it running. The staking service keeps a part." } else if fixed { "You buy a coin below its full value and get the full value on the day shown. The difference is your rate, and it is set when you buy." } else { "Mostly from people who borrow your coin and pay interest. Some places add reward coins on top, which can end at any time." };
+    vec![
+        (first, best.to_string()),
+        ("Where does the yield come from?".into(), source.into()),
+        ("What does APY mean?".into(), "What you would earn in a year at the rate of now, with the earnings added back in. At 5% APY, $1,000 becomes about $1,050 after a year if the rate stays the same.".into()),
+        ("Can I lose money?".into(), "Yes. A contract can have a fault or be attacked, a coin can lose its value, and a place can be short of coins when you want yours back. A very high rate is usually a sign of more risk.".into()),
+    ]
+}
+
 /// The LP check: what the words on it mean.
 pub(super) fn range() -> Qa {
     vec![
