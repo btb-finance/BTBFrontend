@@ -6,6 +6,7 @@
 
 - [MCP server](https://btb.finance/api/mcp): Streamable HTTP, no key. Works in Claude, ChatGPT, Grok, Gemini, Perplexity, Le Chat, Claude Code, Cursor and any MCP client. Claude Code: `claude mcp add --transport http btb https://btb.finance/api/mcp`
 - [REST API](https://btb.finance/api/v1): the same tools as JSON over HTTP. Any tool by name: `POST /api/v1/tools/<name>`. 20 calls a minute per IP without a key, 120 with a free key: sign in at https://btb.finance/account.
+- [Webhooks](https://btb.finance/docs#webhooks): new prices, rates, yields, pools and funding sent to your server when they change. `POST /api/v1/webhooks` with a free key, e.g. {"tool":"token/onchain_price","args":{"chain":"base","token":"WETH"},"url":"https://your-server.com/btb"}.
 - [OpenAPI spec](https://btb.finance/openapi.json): every endpoint and argument, for SDK generators and function calling.
 - [Site search](https://btb.finance/.well-known/search?q=wallet+portfolio): `GET /.well-known/search?q=<question>` returns the parts of this site that fit, in Markdown.
 - [Docs](https://btb.finance/docs): setup per assistant, tool reference, how transactions work, a full example of an agent signing with its own wallet.

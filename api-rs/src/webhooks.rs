@@ -387,6 +387,11 @@ fn listed(tool: &str) -> String {
     crate::registry_tools::find_by_legacy(tool).map_or_else(|| tool.to_string(), |a| format!("{}/{}", a.group, a.action))
 }
 
+/// Every call that can be watched, by its public name, with its shortest time between two messages. For the docs.
+pub fn feeds() -> impl Iterator<Item = (String, i64)> {
+    FEEDS.iter().map(|f| (listed(f.0), f.1))
+}
+
 /// The call to watch, by its own name or as "group/action", with the shortest time between its messages.
 fn feed_of(name: &str) -> Result<(&'static str, i64), ToolError> {
     let n = name.trim();

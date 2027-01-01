@@ -616,7 +616,9 @@ pub async fn dedupe_dividends() -> Value {
 /// Announcements, keyed "SYMBOL|date|title|source". A re-read without a link, category or event date keeps the stored one.
 pub async fn push_announcements(rows: &[Value]) -> Value {
     let mut stored = 0;
-    let mut docs = Vec::new();
+    let mut docs: Vec<Value> = Vec::new();
+    // The same announcement can come twice in one read, once with its link and once without.
+    let mut at: HashMap<String, usize> = HashMap::new();
     for row in rows {
         let symbol = sym_of(row, "symbol");
         let title = fstr(row, "title").unwrap_or("");
@@ -628,13 +630,14 @@ pub async fn push_announcements(rows: &[Value]) -> Value {
         let date = pkt_date(raw_date);
         let ann_key = format!("{symbol}|{date}|{title}|{source}");
         let existing = store::get("announcements", &ann_key);
-        let ex = existing.as_deref();
+        let twin = at.get(&ann_key).copied();
+        let ex = twin.map(|i| &docs[i]).or(existing.as_deref());
         let exf = |k: &str| ex.and_then(|e| e.get(k));
         let category = match keep(&field(row, "category"), exf("category")) {
             Value::Null => json!(parse::announcement_category(title)),
             c => c,
         };
-        docs.push(json!({
+        let doc = json!({
             "symbol": symbol,
             "ann_key": ann_key,
             "announcement_date": date,
@@ -646,7 +649,14 @@ pub async fn push_announcements(rows: &[Value]) -> Value {
             "source": source,
             "source_url": keep(&field(row, "source_url"), exf("source_url")),
             "doc_url": keep(&field(row, "doc_url"), exf("doc_url")),
-        }));
+        });
+        match twin {
+            Some(i) => docs[i] = doc,
+            None => {
+                at.insert(ann_key, docs.len());
+                docs.push(doc);
+            }
+        }
         stored += 1;
     }
     dividends_from_announcements(&docs).await;
@@ -2714,6 +2724,10 @@ mod tests {
         let a = store::get("announcements", "ZZA1|2026-12-03|Financial Results for the year|psx").unwrap();
         assert_eq!(a["doc_url"], "https://x/doc.pdf");
         assert_eq!(a["category"], "financial_results");
+        // Both copies in one read: the link stays too.
+        let twin = |doc: Value| json!({"symbol": "zza2", "announcement_date": "2026-12-03", "title": "Board Meeting", "doc_url": doc, "source": "psx"});
+        push_announcements(&[twin(json!("https://x/b.pdf")), twin(Value::Null)]).await;
+        assert_eq!(store::get("announcements", "ZZA2|2026-12-03|Board Meeting|psx").unwrap()["doc_url"], "https://x/b.pdf");
     }
 
     #[tokio::test]

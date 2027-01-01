@@ -229,6 +229,15 @@ fn static_name(table: &str) -> Option<&'static str> {
     TABLES.iter().copied().find(|t| *t == table)
 }
 
+/// One row per key, the last one given, as in memory. Postgres refuses a whole batch that holds the same key twice.
+fn last_of_each<A, B>(rows: &mut Vec<(String, A, B)>) {
+    let last: HashMap<String, usize> = rows.iter().enumerate().map(|(i, r)| (r.0.clone(), i)).collect();
+    if last.len() < rows.len() {
+        let mut i = 0;
+        rows.retain(|r| { i += 1; last[&r.0] == i - 1 });
+    }
+}
+
 /// Writes documents (insert or replace by natural key) to memory and Postgres. Returns how many were written.
 /// A `_creationTime` field (an imported row's original time) is taken out of the document and kept as its first-write
 /// time; otherwise a replaced row keeps its first-write time and a new row gets now.
@@ -244,6 +253,7 @@ pub async fn put(table: &str, docs: Vec<Value>) -> usize {
     if rows.is_empty() {
         return 0;
     }
+    last_of_each(&mut rows);
     // Copied before the lock, so readers do not wait for it.
     let kept: Vec<Arc<Value>> = if t == BARS { vec![] } else { rows.iter().map(|r| compact(r.1.clone())).collect() };
     {
@@ -442,6 +452,13 @@ pub fn parse_d1_line(line: &str) -> Option<(String, Value)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_key_given_twice_is_written_once_with_the_last_row() {
+        let mut r = vec![("a".to_string(), 1, ()), ("b".to_string(), 2, ()), ("a".to_string(), 3, ())];
+        last_of_each(&mut r);
+        assert_eq!(r, [("b".to_string(), 2, ()), ("a".to_string(), 3, ())]);
+    }
 
     #[tokio::test]
     async fn first_write_order_survives_and_stays_hidden() {

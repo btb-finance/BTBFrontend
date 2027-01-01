@@ -145,6 +145,7 @@ pub async fn docs(h: HeaderMap) -> Response {
     // ---- assemble: the index, then every section ----
     struct Out<'a> { group: &'a str, id: String, title: String, body: String }
     let mut all: Vec<Out> = MANUAL.iter().map(|m| Out { group: m.group, id: m.id.into(), title: m.title.into(), body: m.body.into() }).collect();
+    all.push(Out { group: "API", id: "webhooks".into(), title: "Webhooks".into(), body: webhooks(&base) });
     all.push(Out { group: "API", id: "tools".into(), title: "Every call".into(), body: tools });
     all.push(Out { group: "Help", id: "faq".into(), title: "Questions".into(), body: faq });
     all.push(Out { group: "Help", id: "contact".into(), title: "Contact".into(), body: contact.into() });
@@ -175,6 +176,54 @@ pub async fn docs(h: HeaderMap) -> Response {
         g.insert(base, body.clone());
     }
     ok(pg.render(&body), "public, max-age=60")
+}
+
+/// Limits, prices and the list of calls come from the webhooks themselves, so this page cannot say something else.
+fn webhooks(base: &str) -> String {
+    let fast: Vec<String> = crate::webhooks::feeds().filter(|f| f.1 < 60).map(|f| format!("<code>{}</code>", f.0)).collect();
+    let rest: Vec<String> = crate::webhooks::feeds().filter(|f| f.1 >= 60).map(|f| format!("<code>{}</code>", f.0)).collect();
+    format!(r##"<p>Your server gets new prices and rates each time they change, so your app stays up to date without asking again and again.</p>
+<h3>Start</h3>
+<ol>
+<li>Get a free key on <a href="/account">your account page</a>. Webhooks do not work without a key.</li>
+<li>Name a data call, its arguments and the https address of your server:</li>
+</ol>
+<div class="copybox"><pre class="code" id="wh1">curl -s {base}/api/v1/webhooks \
+  -H 'content-type: application/json' -H 'x-api-key: btb_...' \
+  -d '{{"tool": "token/onchain_price", "args": {{"chain": "base", "token": "WETH"}}, "url": "https://your-server.com/btb", "everySeconds": 60, "minChangePct": 0.2}}'</pre><button data-copy="wh1">Copy</button></div>
+<p>The first message comes at once as a test. Your server must answer with a 2xx code within 10 seconds, or the webhook is not saved. The answer holds the <code>secret</code>, shown only once: keep it.</p>
+<h3>Settings</h3>
+<table><thead><tr><th>Name</th><th>What it does</th></tr></thead><tbody>
+<tr><td class="mono">everySeconds</td><td>The shortest time between two messages, 60 if you leave it out.</td></tr>
+<tr><td class="mono">minChangePct</td><td>Leaves out moves smaller than this percentage.</td></tr>
+<tr><td class="mono">watch</td><td>Only these fields count as a change, for example <code>["priceUsd"]</code>.</td></tr>
+</tbody></table>
+<h3>What your server gets</h3>
+<div class="copybox"><pre class="code" id="wh2">{{
+  "event": "data.updated",
+  "webhookId": "wh_...",
+  "deliveryId": "dl_...",
+  "sentAt": "2027-01-01T12:00:00Z",
+  "tool": "token/onchain_price",
+  "args": {{"chain": "base", "token": "WETH"}},
+  "data": {{ the same answer as the API call }}
+}}</pre><button data-copy="wh2">Copy</button></div>
+<p>To check that a message is ours, make the hex HMAC SHA-256 of the time in <code>x-btb-timestamp</code>, a dot and the body, with your secret. It must equal <code>x-btb-signature</code>. <a href="/developers/examples#webhooks">Code to copy</a></p>
+<h3>What you can watch</h3>
+<p><b>Every 10 seconds at most:</b> {fast}</p>
+<p><b>Every 60 seconds at most:</b> {rest}</p>
+<h3>Price and limits</h3>
+<ul>
+<li>{free} messages a day are free, for all your webhooks together. After that one message costs {price} from your balance. A message that does not arrive costs nothing.</li>
+<li>One account can have {most} webhooks.</li>
+<li>If your server does not answer, we try again later with new data. After 3 days without success the webhook stops.</li>
+</ul>
+<h3>See and delete</h3>
+<p><code>GET /api/v1/webhooks</code> shows your webhooks and today's count. <code>DELETE /api/v1/webhooks/ID</code> removes one.</p>
+<p>For a message in Telegram, Discord or Slack use an <a href="/alerts">alert</a> instead.</p>"##,
+        base = esc(base), fast = fast.join(", "), rest = rest.join(", "), most = crate::webhooks::PER_ACCOUNT,
+        free = crate::web::thousands(crate::webhooks::FREE_A_DAY as u64), price = api_pages::call_price(crate::webhooks::PRICE as u64),
+    )
 }
 
 const STYLE: &str = r#"<style>

@@ -41,6 +41,7 @@ pub async fn connect(h: HeaderMap) -> Response {
     let link = |href: &str, name: &str, what: &str| format!(r#"<a href="{href}"><span><b>{name}</b><small>{what}</small></span></a>"#);
     let more = [
         link("/developers/examples", "Examples", "Code to copy"),
+        link("/docs#webhooks", "Webhooks", "New prices and rates sent to your server"),
         link("/developers/reference", "Full reference", "Every call, with a form to run it"),
         link("/openapi.json", "OpenAPI file", "For code generators"),
         link("/llms.txt", "llms.txt", "For AI agents"),
@@ -98,7 +99,7 @@ pub async fn data(State(app): State<App>) -> Response {
 }
 
 /// Dollars of one call: 0.002 -> "$0.002", 0.05 -> "$0.05".
-fn call_price(micro: u64) -> String {
+pub(super) fn call_price(micro: u64) -> String {
     if micro == 0 { return "Free".into() }
     let t = format!("{:.4}", micro as f64 / 1e6);
     let t = t.trim_end_matches('0');
