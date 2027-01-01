@@ -98,7 +98,7 @@ fn reserve(v: &Value, now: f64, e: &Extra) -> Option<Market> {
     }
     let ltv = ray("ltv");
     Some(Market {
-        index: id, coin: crate::sui::Coin { kind, symbol: String::new(), name: String::new(), decimals: 0, icon: None }, price: None,
+        index: id, coin: crate::sui::Coin { kind, symbol: String::new(), name: String::new(), decimals: 0, icon: None }, price: None, own: None,
         supply_apy: apy(earn), supply_reward: sr, borrow_apy: apy(pay), borrow_reward: br, supplied, borrowed: lent,
         available: (supplied * share.min(1.0) - lent).max(0.0), room: (cap - supplied).max(0.0), ltv, liq: ray_of(&v["liquidation_factors"]["threshold"]), weight: 1.0,
         open: open && cap > 0.0, lends: open && share > 0.0, feeds: e.feeds.get(&id).map(|f| f.iter().map(|x| x.1.clone()).collect()).unwrap_or_default(),
@@ -109,12 +109,32 @@ fn ray_of(v: &Value) -> f64 {
     n(v) / RAY
 }
 
+/// NAVI's own price table: oracle id to dollars. Empty when it cannot be read.
+async fn own_prices(http: &reqwest::Client, now: f64) -> HashMap<u64, f64> {
+    let Ok(o) = object(http, PRICES).await else { return HashMap::new() };
+    let Some(table) = o.json["price_oracles"]["id"].as_str() else { return HashMap::new() };
+    let rows = fields(http, table, 200).await.unwrap_or_default();
+    rows.iter().filter_map(|f| {
+        let v = &f.json["value"];
+        let id = f.json["name"].as_u64().or_else(|| f.json["name"].as_str()?.parse().ok())?;
+        Some((id, crate::sui::lend::fresh(n(&v["value"]) / 10f64.powi(n(&v["decimal"]) as i32), n(&v["timestamp"]) / 1000.0, now / 1000.0)?))
+    }).collect()
+}
+
 pub async fn markets(http: &reqwest::Client) -> Result<Vec<Market>, String> {
     let (s, e) = futures::join!(object(http, STORAGE), extras(http));
     let (s, e) = (s?, e?);
     let table = s.json["reserves"]["id"].as_str().filter(|_| s.kind == format!("{FIRST}::storage::Storage")).ok_or("NAVI's market could not be read.")?;
     let now = chrono::Utc::now().timestamp_millis() as f64;
-    let mut all: Vec<Market> = fields(http, table, 200).await?.iter().filter_map(|f| reserve(&f.json["value"], now, &e)).collect();
+    let (rows, px) = futures::join!(fields(http, table, 200), own_prices(http, now));
+    let mut all: Vec<Market> = rows?
+        .iter()
+        .filter_map(|f| {
+            let mut m = reserve(&f.json["value"], now, &e)?;
+            m.own = px.get(&(n(&f.json["value"]["oracle_id"]) as u64)).copied();
+            Some(m)
+        })
+        .collect();
     let names = coins(http, &all.iter().map(|m| m.coin.kind.clone()).collect::<Vec<_>>()).await;
     all.retain_mut(|m| names.get(&m.coin.kind).map(|c| m.coin = c.clone()).is_some());
     all.sort_by_key(|m| m.index);

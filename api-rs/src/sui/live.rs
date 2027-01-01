@@ -84,3 +84,25 @@ async fn sui_live_lend() {
         }
     }
 }
+
+/// What the lending contracts themselves say each coin is worth, against the outside price: c test sui_live_own -- --ignored --nocapture
+#[tokio::test]
+#[ignore]
+async fn sui_live_own_prices() {
+    let http = http();
+    let now = chrono::Utc::now().timestamp() as f64;
+    let m = object(&http, "0x84030d26d85eaa7035084a057f2f11f701b7e2e4eda87551becbc7c97505ece1").await.unwrap();
+    for r in m.json["reserves"].as_array().unwrap() {
+        println!("SUILEND {} price {} smooth {} at {} now {now}", r["coin_type"], r["price"], r["smoothed_price"], r["price_last_update_timestamp_s"]);
+    }
+    let p = object(&http, "0x1568865ed9a0b5ec414220e8f79b3d04c77acc82358f6e5ae4635687392ffbef").await.unwrap();
+    println!("NAVI {}", p.json);
+    if let Some(t) = p.json["price_oracles"]["id"].as_str() {
+        for f in fields(&http, t, 200).await.unwrap() { println!("NAVIP {}", f.json); }
+    }
+    for p in [crate::sui::lend::Project::Suilend, crate::sui::lend::Project::Navi] {
+        for m in crate::sui::lend::markets(&http, p).await.unwrap() {
+            println!("MARKET {} {} {} {} llama {:?} supplied {} reward {} {}", p.slug(), m.index, m.coin.symbol, m.coin.kind, m.price, m.supplied, m.supply_reward, m.borrow_reward);
+        }
+    }
+}

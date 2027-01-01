@@ -153,9 +153,8 @@ pub async fn vaults(http: &reqwest::Client) -> Vec<Vault> {
         let told: Vec<Option<f64>> = if old.iter().all(Option::is_none) { told_apy(http, cid, &list).await } else { vec![None; list.len()] };
         let assets: Vec<String> = (0..list.len()).map(|i| d[i * F.len()].as_ref().filter(|b| b.len() >= 32).map(|b| word_addr(b, 0)).unwrap_or_default()).collect();
         let uniq: Vec<String> = assets.iter().filter(|a| a.len() == 42).cloned().collect::<HashSet<_>>().into_iter().collect();
-        let keys: Vec<(i64, String)> = uniq.iter().map(|a| (cid, a.clone())).collect();
         let decs: Vec<_> = uniq.iter().map(|a| (a.clone(), sel("decimals()"))).collect();
-        let (sym, usd, dec) = futures::join!(symbols(http, cid, &uniq), crate::portfolio::prices(http, &keys), crate::positions::mc(http, cid, &decs));
+        let (sym, usd, dec) = futures::join!(symbols(http, cid, &uniq), crate::ownprice::usd(http, cid, &uniq), crate::positions::mc(http, cid, &decs));
         let dec: HashMap<&String, f64> = uniq.iter().enumerate().filter_map(|(i, a)| Some((a, at(&dec, i, 0)?))).collect();
         list.iter().enumerate().filter_map(|(i, v)| {
             let share = at(&now, i, 0).filter(|x| *x > 0.0);
@@ -168,7 +167,7 @@ pub async fn vaults(http: &reqwest::Client) -> Vec<Vault> {
             Some(Vault {
                 chain: cid, address: v.clone(), name: text(&d[i * F.len() + 3]).unwrap_or_else(|| "Morpho vault".into()), symbol: text(&d[i * F.len() + 4]).unwrap_or_default(),
                 asset: a.clone(), asset_symbol: sym.get(a)?.clone(), curator: d[i * F.len() + 2].as_ref().filter(|b| b.len() >= 32).map(|b| word_addr(b, 0)).filter(|c| !c.ends_with("0000000000000000000000000000000000000000")),
-                tvl_usd: at(&d, i * F.len() + 1, 0)? / 10f64.powi(*dec.get(a)? as i32) * usd.get(&(cid, a.clone())).copied().unwrap_or(0.0), apy,
+                tvl_usd: at(&d, i * F.len() + 1, 0)? / 10f64.powi(*dec.get(a)? as i32) * usd.get(a).copied().unwrap_or(0.0), apy,
             })
         }).collect::<Vec<_>>()
     }))
@@ -176,7 +175,31 @@ pub async fn vaults(http: &reqwest::Client) -> Vec<Vault> {
     read.into_iter().flatten().collect()
 }
 
-/// Every listed Morpho Blue market, in the shape borrow_options reads.
+/// What the listed markets of one chain say their collateral is worth in the coin they lend. Kept ten minutes.
+pub async fn links(http: &reqwest::Client, chain: i64) -> std::sync::Arc<Vec<crate::ownprice::Link>> {
+    type Kept = HashMap<i64, (std::time::Instant, std::sync::Arc<Vec<crate::ownprice::Link>>)>;
+    static KEPT: LazyLock<Mutex<Kept>> = LazyLock::new(Default::default);
+    let Some(blue) = blue(chain) else { return Default::default() };
+    if let Some((_, v)) = KEPT.lock().unwrap().get(&chain).filter(|x| x.0.elapsed() < Duration::from_mins(10)) {
+        return v.clone();
+    }
+    let ids: Vec<String> = lists(http).await.markets.into_iter().filter(|m| m.0 == chain).map(|m| m.1).collect();
+    let calls: Vec<_> = ids.iter().map(|id| { let mut d = sel("idToMarketParams(bytes32)"); d.extend(hexb(id)); (blue.to_string(), d) }).collect();
+    let sides: Vec<[String; 3]> = crate::positions::mc(http, chain, &calls).await.into_iter().flatten().filter(|b| b.len() >= 160).map(|b| [0, 1, 2].map(|w| word_addr(&b, w))).collect();
+    let calls: Vec<_> = sides.iter().flat_map(|[loan, coll, oracle]| [(oracle.clone(), sel("price()")), (coll.clone(), sel("decimals()")), (loan.clone(), sel("decimals()"))]).collect();
+    let r = crate::positions::mc(http, chain, &calls).await;
+    // The price is for the smallest units of both coins, times 1e36.
+    let out: Vec<_> = sides.into_iter().enumerate().filter_map(|(i, [loan, coll, _])| {
+        let (p, c, l) = (at(&r, i * 3, 0)?, at(&r, i * 3 + 1, 0)?, at(&r, i * 3 + 2, 0)?);
+        Some(crate::ownprice::Link { coll, loan, rate: p / 1e36 * 10f64.powi(c as i32 - l as i32) })
+    }).collect();
+    let out = std::sync::Arc::new(out);
+    if !out.is_empty() {
+        KEPT.lock().unwrap().insert(chain, (std::time::Instant::now(), out.clone()));
+    }
+    out
+}
+
 /// The markets the listed vaults lend into, from each vault's own withdraw queue. Vaults of the newer kind have no such
 /// queue and answer nothing.
 async fn vault_markets(http: &reqwest::Client, vaults: Vec<(i64, String)>) -> Vec<(i64, String)> {
@@ -224,6 +247,7 @@ pub async fn ids(http: &reqwest::Client, chain: i64) -> Vec<String> {
     out
 }
 
+/// Every listed Morpho Blue market, in the shape borrow_options reads.
 pub async fn markets(http: &reqwest::Client) -> Option<Vec<Value>> {
     let l = lists(http).await;
     let mut ids: HashSet<(i64, String)> = l.markets.into_iter().collect();
@@ -245,14 +269,14 @@ pub async fn markets(http: &reqwest::Client) -> Option<Vec<Value>> {
         let rates = crate::positions::mc(http, cid, &rate_calls).await;
         let toks: Vec<String> = (0..ids.len()).flat_map(|i| [0, 1].map(|w| d[i * 2].as_ref().map(|b| word_addr(b, w)).unwrap_or_default())).filter(|a| a.len() == 42 && !a.ends_with("0000000000000000000000000000000000000000")).collect::<HashSet<_>>().into_iter().collect();
         let info: Vec<_> = toks.iter().flat_map(|t| [(t.clone(), sel("decimals()")), (t.clone(), sel("name()"))]).collect();
-        let loans: Vec<(i64, String)> = (0..ids.len()).filter_map(|i| Some((cid, word_addr(d[i * 2].as_ref()?, 0)))).collect::<HashSet<_>>().into_iter().collect();
-        let (sym, info, usd) = futures::join!(symbols(http, cid, &toks), crate::positions::mc(http, cid, &info), crate::portfolio::prices(http, &loans));
+        let loans: Vec<String> = (0..ids.len()).filter_map(|i| Some(word_addr(d[i * 2].as_ref()?, 0))).collect::<HashSet<_>>().into_iter().collect();
+        let (sym, info, usd) = futures::join!(symbols(http, cid, &toks), crate::positions::mc(http, cid, &info), crate::ownprice::usd(http, cid, &loans));
         let pos: HashMap<&String, usize> = toks.iter().enumerate().map(|(i, t)| (t, i)).collect();
         ids.iter().enumerate().filter_map(|(i, id)| {
             let (p, m) = (d[i * 2].as_ref().filter(|b| b.len() >= 160)?, d[i * 2 + 1].as_ref().filter(|b| b.len() >= 192)?);
             let (loan, coll) = (word_addr(p, 0), word_addr(p, 1));
             let unit = 10f64.powi(at(&info, pos.get(&loan)? * 2, 0)? as i32);
-            let px = usd.get(&(cid, loan.clone())).copied()?;
+            let px = usd.get(&loan).copied()?;
             let (size, lent) = (u256_f(m, 0), u256_f(m, 2));
             Some(json!({
                 "marketId": id, "listed": true, "lltv": u256_f(p, 4).to_string(), "chain": { "id": cid },

@@ -3,7 +3,6 @@
 //! Every job replaces its own source as a whole, so a market that disappears upstream disappears here too.
 
 use crate::store::{Index, Market};
-use serde_json::Value;
 use std::time::Duration;
 
 fn now() -> i64 {
@@ -41,14 +40,6 @@ where
             tokio::time::sleep(every).await;
         }
     });
-}
-
-async fn get_json(http: &reqwest::Client, url: &str) -> anyhow::Result<Value> {
-    let r = http.get(url).timeout(Duration::from_secs(20)).send().await?;
-    if !r.status().is_success() {
-        anyhow::bail!("{url}: HTTP {}", r.status());
-    }
-    Ok(r.json().await?)
 }
 
 // ---- Morpho vaults (src/morpho_blue.rs) ----
@@ -96,16 +87,16 @@ pub async fn morpho(index: &Index, http: &reqwest::Client) -> anyhow::Result<usi
 
 // ---- Aave V3: reserves read from the Pool on each chain (public RPCs, no keys) ----
 
-/// (chainId, Pool address from the BTB registry, DefiLlama price chain name). Reads go through the shared RPC pool.
-const AAVE: &[(i64, &str, &str)] = &[
-    (1, "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2", "ethereum"),
-    (8453, "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5", "base"),
-    (42161, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "arbitrum"),
-    (10, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "optimism"),
-    (137, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "polygon"),
-    (43114, "0x794a61358D6845594F94dc1DB02A252b5b4814aD", "avax"),
-    (56, "0x6807dc923806fE8Fd134338EABCA509979a7e0cB", "bsc"),
-    (100, "0xb50201558B00496A145fE76f7424749556E326D8", "xdai"),
+/// (chainId, Pool address from the BTB registry). Reads go through the shared RPC pool.
+const AAVE: &[(i64, &str)] = &[
+    (1, "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"),
+    (8453, "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"),
+    (42161, "0x794a61358D6845594F94dc1DB02A252b5b4814aD"),
+    (10, "0x794a61358D6845594F94dc1DB02A252b5b4814aD"),
+    (137, "0x794a61358D6845594F94dc1DB02A252b5b4814aD"),
+    (43114, "0x794a61358D6845594F94dc1DB02A252b5b4814aD"),
+    (56, "0x6807dc923806fE8Fd134338EABCA509979a7e0cB"),
+    (100, "0xb50201558B00496A145fE76f7424749556E326D8"),
 ];
 
 /// Many contract reads bundled into one call (Multicall3). A JSON-RPC batch is refused by several free nodes (some allow
@@ -151,7 +142,7 @@ fn ray_apy_pct(rate: f64) -> f64 {
     ((1.0 + rate / 1e27 / SECONDS_PER_YEAR).powf(SECONDS_PER_YEAR) - 1.0) * 100.0
 }
 
-async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain: &str) -> anyhow::Result<Vec<Market>> {
+async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str) -> anyhow::Result<Vec<Market>> {
     // getReservesList()
     let list = eth_calls(http, chain, &[(pool.to_string(), "0xd1946dbc".into())]).await;
     let list = list.first().cloned().flatten().ok_or_else(|| anyhow::anyhow!("getReservesList failed"))?;
@@ -184,17 +175,14 @@ async fn aave_chain(http: &reqwest::Client, chain: i64, pool: &str, price_chain:
     }
     let supply = eth_calls(http, chain, &reserves.iter().map(|r| (r.4.clone(), "0x18160ddd".to_string())).collect::<Vec<_>>()).await;
     anyhow::ensure!(supply.iter().all(Option::is_some), "a market size did not answer");
-    // USD prices from DefiLlama's price API, all assets in one call.
-    let keys = reserves.iter().map(|r| format!("{price_chain}:{}", r.0)).collect::<Vec<_>>().join(",");
-    let prices = get_json(http, &format!("https://coins.llama.fi/prices/current/{keys}")).await.unwrap_or(Value::Null);
+    let prices = crate::ownprice::usd(http, chain, &reserves.iter().map(|r| r.0.clone()).collect::<Vec<_>>()).await;
     let mut out = Vec::new();
     for (i, (asset, symbol, decimals, rate, _atoken, open)) in reserves.into_iter().enumerate() {
         if !open {
             continue;
         }
         let total = supply[i].as_deref().map(|h| word_u128(words(h).first().copied().unwrap_or("0"))).unwrap_or(0.0);
-        // The live on-chain price first (prices.rs), DefiLlama's otherwise.
-        let price = crate::prices::usd_of(&[(chain, asset.to_lowercase())]).into_values().next().unwrap_or_else(|| prices["coins"][format!("{price_chain}:{asset}")]["price"].as_f64().unwrap_or(0.0));
+        let price = prices.get(&asset.to_lowercase()).copied().unwrap_or(0.0);
         out.push(Market {
             id: format!("lend:{chain}:aave-v3:{asset}"),
             kind: "lend".into(),
@@ -226,7 +214,7 @@ fn kept_rows<'a>(rows: impl Iterator<Item = &'a Market>, chain: i64, now: i64) -
 }
 
 pub async fn aave(index: &Index, http: &reqwest::Client) -> anyhow::Result<usize> {
-    let all = futures::future::join_all(AAVE.iter().map(|(c, p, pc)| aave_chain(http, *c, p, pc))).await;
+    let all = futures::future::join_all(AAVE.iter().map(|(c, p)| aave_chain(http, *c, p))).await;
     anyhow::ensure!(all.iter().any(|r| r.as_ref().is_ok_and(|m| !m.is_empty())), "no Aave reserves read");
     let mut fresh = Vec::new();
     for (res, (chain, ..)) in all.into_iter().zip(AAVE) {

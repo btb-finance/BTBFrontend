@@ -8,9 +8,12 @@ use crate::sui::bcs::{addr, Arg, Ptb, Type};
 use crate::sui::lend::{apy, Account, Action, Do, Job, Market};
 use crate::sui::{coin_type, coins, object, objects, owned, package, prices, pyth, CLOCK, SUI};
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// The first package names the types for ever; the newest one is looked up from it.
 const FIRST: &str = "0xf95b06141ed4a174f239417323bde3f209b972f5930d8521ea38a52aff3a6ddf";
+/// Circle's own USDC on Sui.
+const USDC: &str = "0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC";
 const MARKET: &str = "0x84030d26d85eaa7035084a057f2f11f701b7e2e4eda87551becbc7c97505ece1";
 const SYSTEM: &str = "0x5";
 const YEAR_MS: f64 = 31_536_000_000.0;
@@ -70,6 +73,7 @@ fn reserve(r: &Value, now: f64) -> Option<Reserve> {
     Some(Reserve {
         market: Market {
             index, coin: crate::sui::Coin { kind: kind.clone(), symbol: String::new(), name: String::new(), decimals: one.log10().round() as u32, icon: None }, price: None,
+            own: crate::sui::lend::fresh(dec(&r["price"]), n(&r["price_last_update_timestamp_s"]), now / 1000.0),
             supply_apy: apy(borrow * used * (1.0 - n(&c["spread_fee_bps"]) / 10_000.0)), supply_reward: 0.0, borrow_apy: apy(borrow), borrow_reward: 0.0,
             supplied: all / one, borrowed: lent / one, available: (free - fees - 100.0).min(loan_cap - lent).max(0.0) / one, room: (cap - all).max(0.0) / one,
             ltv: n(&c["open_ltv_pct"]) / 100.0, liq: n(&c["close_ltv_pct"]) / 100.0, weight: n(&c["borrow_weight_bps"]).max(10_000.0) / 10_000.0,
@@ -98,7 +102,8 @@ pub async fn markets(http: &reqwest::Client) -> Result<Vec<Market>, String> {
     let mut paid: Vec<String> = all.iter().flat_map(|r| r.earn.iter().chain(&r.pay)).map(|x| x.0.clone()).chain(kinds.iter().cloned()).collect();
     paid.sort();
     paid.dedup();
-    let (names, px, more) = futures::join!(coins(http, &kinds), prices(http, &paid), coins(http, &paid));
+    let (names, more) = futures::join!(coins(http, &kinds), coins(http, &paid));
+    let px = own_prices(&all, &names);
     // A reward's share of the year's value, in percent; a coin without a price adds nothing.
     let pct = |list: &[(String, f64)], on: f64, kind: &str| -> f64 {
         let Some(base) = px.get(kind).map(|p| p * on).filter(|x| *x > 1.0) else { return 0.0 };
@@ -113,10 +118,21 @@ pub async fn markets(http: &reqwest::Client) -> Result<Vec<Market>, String> {
                 r.market.room = r.market.room.min((r.usd_limits.0 / p - r.market.supplied).max(0.0));
                 r.market.available = r.market.available.min((r.usd_limits.1 / p - r.market.borrowed).max(0.0));
             }
+            r.market.own = px.get(&r.kind).copied();
             r.market.coin = names.get(&r.kind)?.clone();
             Some(r.market)
         })
         .collect())
+}
+
+/// The reserves' own prices. A coin Suilend has no real price for gets USDC's feed as a stand-in: that is no price,
+/// unless the coin is a dollar coin itself.
+fn own_prices(all: &[Reserve], names: &HashMap<String, crate::sui::Coin>) -> HashMap<String, f64> {
+    let usdc = all.iter().find(|r| r.kind == USDC).map(|r| r.market.feeds.clone());
+    all.iter()
+        .filter(|r| Some(&r.market.feeds) != usdc.as_ref() || names.get(&r.kind).is_some_and(|c| crate::pools::is_usd_stable(&c.symbol)))
+        .filter_map(|r| Some((r.kind.clone(), r.market.own?)))
+        .collect()
 }
 
 /// Reads one obligation against the reserves as they are now.
@@ -237,6 +253,28 @@ pub async fn add(j: &Job<'_>, t: &mut Ptb, steps: &[Do<'_>]) -> Result<(), Strin
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn stand_in_and_old_prices_are_no_prices() {
+        let v: Value = serde_json::from_str(include_str!("../../data/sui_suilend.json")).unwrap();
+        let now = 1_798_519_000_000.0;
+        let one = |kind: &str, feed: &str, price: &str, hours: f64| {
+            let mut r = v["reserve"].clone();
+            r["coin_type"] = json!(kind.trim_start_matches("0x"));
+            r["price_identifier"] = json!({ "bytes": feed.repeat(64) });
+            r["price"] = json!({ "value": price });
+            r["price_last_update_timestamp_s"] = json!(format!("{}", now / 1000.0 - hours * 3600.0));
+            reserve(&r, now).unwrap()
+        };
+        let d = "999800000000000000";
+        let all = [one(USDC, "a", d, 1.0), one("0x5::fud::FUD", "a", d, 1.0), one("0x6::ausd::AUSD", "a", d, 1.0), one("0x7::deep::DEEP", "b", "9840000000000000", 71.0), one("0x8::old::OLD", "c", d, 73.0), one("0x9::no::NO", "d", "0", 1.0)];
+        let names = all.iter().map(|r| (r.kind.clone(), crate::sui::Coin { kind: r.kind.clone(), symbol: r.kind.rsplit("::").next().unwrap().into(), name: String::new(), decimals: 9, icon: None })).collect();
+        let px = own_prices(&all, &names);
+        let mut have: Vec<&str> = px.keys().map(|k| k.rsplit("::").next().unwrap()).collect();
+        have.sort();
+        assert_eq!(have, ["AUSD", "DEEP", "USDC"]);
+        assert!((px[&all[3].kind] - 0.00984).abs() < 1e-9);
+    }
 
     #[test]
     fn a_rate_lies_between_its_two_points() {

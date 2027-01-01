@@ -101,6 +101,7 @@ mod preview;
 mod rangesim;
 mod rangeyield;
 mod morpho_blue;
+mod ownprice;
 mod ownrates;
 mod rates;
 mod registry;

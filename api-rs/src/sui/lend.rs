@@ -40,6 +40,9 @@ pub struct Market {
     pub index: u64,
     pub coin: Coin,
     pub price: Option<f64>,
+    /// What the project's own contract says the coin is worth. Staked SUI counts as plain SUI there, a few percent less
+    /// than it sells for.
+    pub own: Option<f64>,
     pub supply_apy: f64,
     pub supply_reward: f64,
     pub borrow_apy: f64,
@@ -117,11 +120,21 @@ pub fn apy(rate: f64) -> f64 {
     rate.exp_m1() * 100.0
 }
 
+/// A contract's own price, unless nobody has renewed it for three days.
+pub fn fresh(price: f64, at_secs: f64, now_secs: f64) -> Option<f64> {
+    (price.is_finite() && price > 0.0 && now_secs - at_secs < 3.0 * 86_400.0).then_some(price)
+}
+
+/// The markets with the contract's own prices only: no outside price service is asked.
+pub async fn read(http: &reqwest::Client, p: Project) -> Result<Vec<Market>, String> {
+    match p {
+        Project::Suilend => crate::sui::suilend::markets(http).await,
+        Project::Navi => crate::sui::navi::markets(http).await,
+    }
+}
+
 pub async fn markets(http: &reqwest::Client, p: Project) -> Result<Vec<Market>, String> {
-    let mut m = match p {
-        Project::Suilend => crate::sui::suilend::markets(http).await?,
-        Project::Navi => crate::sui::navi::markets(http).await?,
-    };
+    let mut m = read(http, p).await?;
     let px = prices(http, &m.iter().map(|x| x.coin.kind.clone()).collect::<Vec<_>>()).await;
     m.iter_mut().for_each(|x| x.price = px.get(&x.coin.kind).copied());
     Ok(m)
@@ -514,7 +527,7 @@ mod tests {
     use super::*;
 
     pub(crate) fn market(index: u64, symbol: &str, kind: &str, dec: u32, price: Option<f64>, liq: f64) -> Market {
-        Market { index, coin: Coin { kind: kind.into(), symbol: symbol.into(), name: symbol.into(), decimals: dec, icon: None }, price, supply_apy: 1.0, supply_reward: 0.0, borrow_apy: 2.0, borrow_reward: 0.0, supplied: 1e6, borrowed: 5e5, available: 1e5, room: 1e6, ltv: liq - 0.05, liq, weight: 1.0, open: true, lends: true, feeds: vec![], share: 1.0, pool: None, indexes: (1.0, 1.0) }
+        Market { index, coin: Coin { kind: kind.into(), symbol: symbol.into(), name: symbol.into(), decimals: dec, icon: None }, price, own: None, supply_apy: 1.0, supply_reward: 0.0, borrow_apy: 2.0, borrow_reward: 0.0, supplied: 1e6, borrowed: 5e5, available: 1e5, room: 1e6, ltv: liq - 0.05, liq, weight: 1.0, open: true, lends: true, feeds: vec![], share: 1.0, pool: None, indexes: (1.0, 1.0) }
     }
 
     #[test]

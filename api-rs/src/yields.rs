@@ -170,7 +170,7 @@ pub async fn compare(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Value, Too
             "token": m.asset_symbol, "tokenAddress": m.asset_address, "address": m.address, "curator": m.curator,
             "baseApyPct": num(round2(m.apy_base)), "rewardApyPct": num(round2(reward)),
             "apy1dPct": m.apy_1d.map(|x| num(round2(x))), "apy7dPct": m.apy_7d.map(|x| num(round2(x))), "apy30dPct": m.apy_30d.map(|x| num(round2(x))), "apy7dPctBtbHistory": own.map(|x| num(round2(x))),
-            "steady": stable, "tvlUsd": num(m.tvl_usd.round()), "listed": m.listed, "howToDeposit": how,
+            "steady": stable, "tvlUsd": (m.tvl_usd > 0.0).then(|| num(m.tvl_usd.round())), "listed": m.listed, "howToDeposit": how,
             "source": m.source,
         })));
     }

@@ -637,8 +637,8 @@ async fn jupiter(http: &reqwest::Client) -> Read {
 /// price, is left out.
 async fn sui_lending(http: &reqwest::Client, p: crate::sui::lend::Project) -> Read {
     let (mut out, mut assets) = (Out::default(), Vec::new());
-    for m in crate::sui::lend::markets(http, p).await.map_err(anyhow::Error::msg)?.iter().filter(|m| m.open || m.lends) {
-        let Some(usd) = m.price else { continue };
+    for m in crate::sui::lend::read(http, p).await.map_err(anyhow::Error::msg)?.iter().filter(|m| m.open || m.lends) {
+        let Some(usd) = m.own else { continue };
         let (project, sym, kind) = (p.rates_slug(), m.coin.symbol.as_str(), m.coin.kind.as_str());
         if m.open {
             out.rows.extend(row(Row { project, chain: crate::sui::CHAIN_ID, key: kind.into(), symbol: sym, meta: None, tvl: (m.supplied - m.borrowed).max(0.0) * usd, base: m.supply_apy, reward: m.supply_reward, underlying: kind, address: None, probe: None }));
