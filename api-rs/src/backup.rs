@@ -149,6 +149,7 @@ async fn restore(http: &reqwest::Client, db: &Option<sqlx::PgPool>) -> Result<bo
         crate::btbbal::reload_live(db).await;
     }
     crate::alerts::import(&v["alerts"]);
+    crate::webhooks::import(&v["webhooks"]);
     tracing::warn!(accounts, rows, "the database was empty: restored from the latest backup");
     Ok(true)
 }
@@ -161,6 +162,7 @@ pub async fn send(http: &reqwest::Client, db: &Option<sqlx::PgPool>) -> Result<u
         data["tables"] = export_tables(db).await?;
     }
     data["alerts"] = crate::alerts::export();
+    data["webhooks"] = crate::webhooks::export();
     // An empty backup would become the newest one, the one a restore reads.
     let some = |v: &Value| v.as_array().is_some_and(|a| !a.is_empty());
     if !some(&data["accounts"]) && !some(&data["alerts"]) && !GROUPS.iter().any(|g| some(&data["tables"][g[0]])) {

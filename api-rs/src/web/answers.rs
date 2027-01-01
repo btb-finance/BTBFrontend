@@ -114,6 +114,15 @@ pub(super) fn borrow(coll: &str, take: &str, v: &Value) -> Qa {
     out
 }
 
+/// The LP check: what the words on it mean.
+pub(super) fn range() -> Qa {
+    vec![
+        ("What does out of range mean?".into(), "You chose a lowest and a highest price for your position. While the market price is outside them, your position earns no trading fees and holds only one of the two coins.".into()),
+        ("What can I do when my LP is out of range?".into(), "Wait until the price comes back, or close the position and open one around the price of today. Moving costs network fees and fixes the loss against holding, so it is not always better.".into()),
+        ("Is it safe to paste my wallet address?".into(), "Yes. An address is public, and this page only reads. It never asks for a signature or a secret phrase.".into()),
+    ]
+}
+
 pub(super) fn smart(v: &Value) -> Qa {
     let mut out = Qa::new();
     let mut seen = std::collections::HashSet::new();

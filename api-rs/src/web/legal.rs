@@ -283,6 +283,7 @@ Disallow: /mine/checkin\n\
 Disallow: /scan/data\n\
 Disallow: /allocate/data\n\
 Disallow: /smart-lps/data\n\
+Disallow: /lp-check/data\n\
 Disallow: /btb-pairs/data\n";
     let body = format!(
         "User-agent: OAI-SearchBot\nAllow: /\n{disallow}\n\
@@ -321,6 +322,7 @@ pub async fn llms_full() -> Response {
          - Liquidity-ranked popular tokens and ultra-fast 1-5 KB compressed WebP/JPEG logos (`/logo/token/{chain}/{address}`).\n\
          - Live swaps (KyberSwap EVM, Jupiter Solana) and cross-chain bridging across all LI.FI mainnet EVM chains, plus 1-click cross-chain `build_bridge_and_zap`.\n\
          - Live price, pool APR, APR spike and LP out-of-range alerts, in Telegram or by webhook (`POST /api/v1/alerts`).\n\
+         - Data webhooks: new prices, rates, yields, pools and funding sent to your server when they change (`POST /api/v1/webhooks`, free key).\n\
          - Every MCP tool is also callable over REST at `GET/POST /api/v1/tools/{name}`.\n\n\
          ## All Tools (MCP + REST)\n\n"
     );
@@ -399,6 +401,7 @@ const SITEMAP: &[(&str, &str, &str)] = &[
     ("/earn/staking", "hourly", "0.95"),
     ("/dexes", "hourly", "0.8"),
     ("/smart-lps", "hourly", "0.8"),
+    ("/lp-check", "weekly", "0.8"),
     ("/scan", "weekly", "0.7"),
     ("/allocate", "daily", "0.7"),
     ("/earn/pendle", "daily", "0.7"),

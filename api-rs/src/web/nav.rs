@@ -29,6 +29,7 @@ pub struct Sub(pub &'static str, pub &'static str, pub &'static str, pub &'stati
 pub const SUBS: &[Sub] = &[
     Sub("/aero-staking", "Aero staking", "aero-staking", "pools", "stake gauge aerodrome velodrome"),
     Sub("/dexes", "DEXes", "dexes", "pools", "exchanges uniswap pancake"),
+    Sub("/lp-check", "LP check", "lp-check", "pools", "in range out of range position check my lp wallet"),
     Sub("/smart-lps", "Smart LPs", "smart-lps", "pools", "best providers copy"),
     Sub("/followed", "Followed", "followed", "pools", "followed pools watchlist follow following saved favorites"),
     Sub("/simulate", "Simulator", "simulate", "pools", "simulate backtest range"),

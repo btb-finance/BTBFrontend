@@ -209,7 +209,7 @@ pub async fn pools(State(app): State<App>, Query(qm): Q) -> Response {
             }
             let reset = if [&query, &kind, &chain, &dex, &risk, &min, &on_known].iter().any(|x| !x.is_empty()) { r#"<a class="rs" href="/pools">Reset</a>"# } else { "" };
             let won = if aero { format!(". Staking won in {}, fees in {}", v["answers"]["stake"], v["answers"]["dontStake"]) } else { String::new() };
-            body.push_str(&format!(r#"<div class="pl-top"><span>{} pools{won}</span>{reset}{}<a href="/smart-lps">Smart LPs</a><a href="/dexes">DEXes</a></div>"#, thousands(total as u64), if aero { "" } else { r#"<a href="/followed">Followed</a>"# }));
+            body.push_str(&format!(r#"<div class="pl-top"><span>{} pools{won}</span>{reset}{}<a href="/lp-check">LP check</a><a href="/smart-lps">Smart LPs</a><a href="/dexes">DEXes</a></div>"#, thousands(total as u64), if aero { "" } else { r#"<a href="/followed">Followed</a>"# }));
             let mut cols = if aero { AERO } else { PLAIN };
             if !aero && sort == "volume" { cols[3].0 = "Volume 24h"; }
             if sort == "apr7d" { cols[1].0 = "APR 7d"; }

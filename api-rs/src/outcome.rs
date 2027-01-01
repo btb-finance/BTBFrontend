@@ -139,7 +139,7 @@ pub fn say(x: f64) -> String {
 }
 
 /// A token or pair name that is safe to read out: spam tokens put links and orders in their symbol.
-fn name(s: &str) -> String {
+pub(crate) fn name(s: &str) -> String {
     let ok = !s.is_empty() && s != "?" && s.chars().count() <= 24 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '+' | '$' | '/' | ' ')) && !s.to_lowercase().contains("http") && s.split(' ').count() <= 2;
     if ok { s.to_string() } else { "a token".into() }
 }
@@ -171,6 +171,7 @@ pub fn sentence(tool: &str, r: &Value, l: &[Line], chain: &str) -> String {
     let n = r["transactions"].as_array().map_or(0, Vec::len);
     let s = match tool {
         "build_swap" if !out.is_empty() && !get.is_empty() => format!("Swap {pay} for about {got}{on}."),
+        "build_revoke" => if n == 1 { format!("Stop one app from spending a token{on}. Nothing leaves your wallet.") } else { format!("Revoke {n} approvals{on}. Nothing leaves your wallet.") },
         "build_send" if !out.is_empty() => format!("Send {pay} to the address ending {}{on}.", last4(r["recipient"].as_str().unwrap_or(""))),
         "build_add_liquidity" | "build_zap_liquidity" if !out.is_empty() => format!("Put {pay} into a {pair} position{on}."),
         "build_manage_position" => match r["action"].as_str().unwrap_or("") {

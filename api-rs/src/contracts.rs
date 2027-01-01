@@ -6,6 +6,7 @@
 //! selectors in the deployed bytecode named from OpenChain's signature database (guessed). EIP-1967, beacon,
 //! EIP-1822, legacy OpenZeppelin, EIP-1167 and Safe proxies are followed one hop.
 
+use futures::StreamExt;
 use crate::lite::token_chain_id;
 use crate::tools::{bad, opt_str, ToolError};
 use alloy_dyn_abi::{DynSolType, DynSolValue, FunctionExt, JsonAbiExt, Specifier};
@@ -780,6 +781,20 @@ async fn auto_value(http: &reqwest::Client, chain: i64, from: &str, to: &str, da
 
 // ---- explain_tx ----
 
+/// approve(address,uint256) and Permit2's own approve: the same on every contract that has them.
+fn plain_approval(selector: &str) -> Option<Fun> {
+    let sig = match selector { "0x095ea7b3" => "approve(address spender, uint256 amount)", "0x87517c45" => "approve(address token, address spender, uint160 amount, uint48 expiration)", _ => return None };
+    Function::parse(sig).ok().map(|f| fun(f, true))
+}
+
+/// Whether an approval call sets everything to zero or false, so it only takes a permission away.
+fn takes_back(vals: Option<&[DynSolValue]>) -> bool {
+    vals.is_some_and(|v| {
+        let set: Vec<bool> = v.iter().filter_map(|x| match x { DynSolValue::Uint(u, _) => Some(u.is_zero()), DynSolValue::Bool(b) => Some(!b), _ => None }).collect();
+        !set.is_empty() && set.iter().all(|x| *x)
+    })
+}
+
 /// Decode what a sign link or a raw transaction will do, from the calldata itself (not the titles in the link).
 pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
     let mut steps: Vec<(i64, String, String, u128)> = Vec::new(); // chain, to, data, value
@@ -813,7 +828,10 @@ pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
     }
     let mut out = Vec::new();
     let mut alerts: Vec<String> = Vec::new();
-    for (i, (chain, to, data, value)) in steps.iter().enumerate() {
+    // Side by side: one after another, a link with 16 steps took over 10 seconds to open.
+    let jobs: Vec<_> = steps.into_iter().enumerate().map(|(i, (chain, to, data, value))| async move {
+        let (chain, to, data, value) = (&chain, &to, &data, &value);
+        let mut alerts: Vec<String> = Vec::new();
         let known = crate::registry::by_address(*chain, to);
         let code = code_at(http, *chain, to).await.unwrap_or_default();
         let mut row = json!({ "step": i + 1, "chainId": chain, "to": to, "knownAs": known.as_ref().map(|k| format!("{} ({})", k.0, k.1)), "toIsContract": !code.is_empty(), "valueEth": crate::lite::format_units(&value.to_string(), 18) });
@@ -823,13 +841,14 @@ pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
             if *value > 0 && code.is_empty() && known.is_none() {
                 alerts.push(format!("Step {}: sends {} of the native coin to {to}, a plain wallet not in the registry.", i + 1, crate::lite::format_units(&value.to_string(), 18)));
             }
-            out.push(row);
-            continue;
+            return (row, alerts);
         }
         let selector = hex(&bytes[..4]);
-        let r = abi_for(http, *chain, to).await.ok();
+        // Setting an approval is the same call on every token: its own code need not be fetched to read it.
+        let plain = plain_approval(&selector);
+        let r = if plain.is_some() { None } else { abi_for(http, *chain, to).await.ok() };
         let f = r.as_ref().and_then(|r| r.funs.iter().find(|f| f.known && hex(f.f.selector().as_slice()) == selector).cloned());
-        let f = match f {
+        let f = match f.or(plain) {
             Some(f) => Some(f),
             None => openchain(http, std::slice::from_ref(&selector)).await.get(&selector).and_then(|n| Function::parse(n).ok()).map(|f| fun(f, true)),
         };
@@ -841,13 +860,21 @@ pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
                     row["args"] = named(v, &f.f.inputs);
                 }
                 if APPROVALS.contains(&f.f.name.as_str()) {
-                    let spender = vals.as_ref().and_then(|v| v.first()).and_then(|v| if let DynSolValue::Address(a) = v { Some(a.to_string().to_lowercase()) } else { None });
+                    // Permit2's approve names the token first, permit names the owner first.
+                    let at = usize::from(f.f.name == "permit" || f.f.name == "approve" && f.f.inputs.len() == 4);
+                    let spender = vals.as_ref().and_then(|v| v.get(at)).and_then(|v| if let DynSolValue::Address(a) = v { Some(a.to_string().to_lowercase()) } else { None });
                     let unlimited = vals.as_ref().is_some_and(|v| v.iter().any(|x| matches!(x, DynSolValue::Uint(u, _) if *u >= U256::from(1u128) << 200) || matches!(x, DynSolValue::Bool(true))));
+                    let zero = takes_back(vals.as_deref());
+                    if zero {
+                        row["note"] = json!("Takes an approval back: it can spend nothing after this.");
+                    }
                     if let Some(sp) = spender {
                         let sp_code = code_at(http, *chain, &sp).await.unwrap_or_default();
                         let sp_known = crate::registry::by_address(*chain, &sp);
-                        row["approval"] = json!({ "spender": sp, "spenderKnownAs": sp_known.as_ref().map(|k| format!("{} ({})", k.0, k.1)), "spenderIsContract": !sp_code.is_empty(), "unlimited": unlimited });
-                        if sp_code.is_empty() {
+                        row["approval"] = json!({ "spender": sp, "spenderKnownAs": sp_known.as_ref().map(|k| format!("{} ({})", k.0, k.1)), "spenderIsContract": !sp_code.is_empty(), "unlimited": unlimited, "revokes": zero });
+                        if zero {
+                            // The cure, whoever held the approval.
+                        } else if sp_code.is_empty() {
                             alerts.push(format!("Step {}: approves {sp}, which is not a contract, to move tokens{}. This is the classic drainer pattern: do not sign.", i + 1, if unlimited { " without limit" } else { "" }));
                         } else if unlimited && sp_known.is_none() {
                             alerts.push(format!("Step {}: unlimited approval to {sp}, a contract not in the BTB registry.", i + 1));
@@ -869,7 +896,12 @@ pub async fn explain_tx(a: &Map<String, Value>, http: &reqwest::Client) -> Resul
         if code.is_empty() {
             alerts.push(format!("Step {}: {to} has no contract code, yet the step calls a function on it.", i + 1));
         }
+        (row, alerts)
+    }).collect();
+    let read: Vec<_> = futures::stream::iter(jobs).buffered(8).collect().await;
+    for (row, a) in read {
         out.push(row);
+        alerts.extend(a);
     }
     Ok(json!({
         "title": title, "wallet": link_wallet,
@@ -922,4 +954,22 @@ pub fn definitions(read: &Value, write: &Value) -> Vec<Value> {
 pub fn mem_stats() -> Value {
     let c = CACHE.lock().unwrap();
     crate::memreport::line(c.len(), c.values().map(|(_, r)| 512 + r.funs.len() * 400).sum())
+}
+
+#[cfg(test)]
+mod revoke_tests {
+    use super::*;
+
+    /// A revoke from a scammer's wallet once read "classic drainer pattern: do not sign": a warning against the cure.
+    #[test]
+    fn taking_back_is_told_from_giving() {
+        let vals = |data: &str| { let b = hex_bytes(data); plain_approval(&hex(&b[..4])).unwrap().f.abi_decode_input(&b[4..]).unwrap() };
+        let w = |x: &str| format!("{x:0>64}");
+        let (sp, tok) = (w("1111111111111111111111111111111111111111"), w("2222222222222222222222222222222222222222"));
+        assert!(takes_back(Some(&vals(&format!("0x095ea7b3{sp}{}", w("0"))))));
+        assert!(!takes_back(Some(&vals(&format!("0x095ea7b3{sp}{}", w("1"))))));
+        assert!(takes_back(Some(&vals(&format!("0x87517c45{tok}{sp}{}{}", w("0"), w("0"))))));
+        assert!(!takes_back(Some(&vals(&format!("0x87517c45{tok}{sp}{}{}", w("0"), w("9"))))), "a time without an amount is not ours");
+        assert!(!takes_back(None) && plain_approval("0xa9059cbb").is_none());
+    }
 }

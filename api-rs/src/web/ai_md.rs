@@ -260,7 +260,8 @@ async fn render_markdown(app: &App, base: &str, path: &str) -> String {
              - **Yields & RWA:** `/api/v1/yield`, `/api/v1/lending`, `/api/v1/staking`, `/api/v1/pendle`, `/api/v1/borrow`, `/api/v1/merkl`, `/api/v1/rwa`, `/api/v1/aero/allocate`\n\
              - **Tokens & Logos:** `/api/v1/tokens/popular`, `/api/v1/tokens/catalog`, `/api/v1/tokens/find`, `/logo/token/{{chain}}/{{address}}`, `/logo/chain/{{chain}}`\n\
              - **Unsigned Tx Builders (dry-run + QR):** `/api/v1/build/swap`, `/api/v1/build/bridge`, `/api/v1/build/add-liquidity`, `/api/v1/build/zap-liquidity`, `/api/v1/build/bridge-and-zap`, `/api/v1/build/lend`, `/api/v1/build/vault-deposit`, `/api/v1/build/tx`\n\
-             - **Alerts:** `GET/POST {base}/api/v1/alerts`, `DELETE {base}/api/v1/alerts/{{id}}`\n"
+             - **Alerts:** `GET/POST {base}/api/v1/alerts`, `DELETE {base}/api/v1/alerts/{{id}}`\n\
+             - **Data webhooks (free key):** `GET/POST {base}/api/v1/webhooks`, `DELETE {base}/api/v1/webhooks/{{id}}`: new prices, rates, yields, pools and funding sent to your server when they change\n"
         ),
         p if p.starts_with("/vs") || p.starts_with("/alternatives") || p.starts_with("/compare") || p.ends_with("-alternative") => format!(
             "## How BTB Finance Compares to Paid DeFi APIs & LP Tools\n\n\

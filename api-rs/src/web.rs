@@ -54,6 +54,7 @@ mod pool_page;
 mod loop_page;
 mod widgets_page;
 mod scan_page;
+mod lp_check_page;
 mod smartlps_page;
 mod dev_page;
 mod guides;
@@ -196,6 +197,8 @@ pub fn routes(r: Router<App>) -> Router<App> {
         .route("/ask/s/{id}/data", get(ask::shared_data))
         .route("/overview", get(|| async { redirect_perm("/") }))
         .route("/smart-lps", get(smartlps_page::smart_lps))
+        .route("/lp-check", get(lp_check_page::page))
+        .route("/lp-check/data", post(lp_check_page::data))
         .route("/followed", get(follow_page::page))
         .route("/followed/rows", post(follow_page::rows))
         .route("/followed/state", get(follow_page::state))
@@ -1892,7 +1895,9 @@ async fn sign(State(app): State<App>, h: HeaderMap, Path(token): Path<String>) -
         if gone.is_empty() || !pay.is_empty() || !get.is_empty() {
             let swaps = has_swap || plan["bundle"].as_array().into_iter().flatten().any(|x| matches!(x["do"].as_str(), Some("swap" | "sell_all" | "sell_many")));
             let approvals = !steps.is_empty() && steps.iter().all(|x| s(x, "data").starts_with("0x095ea7b3"));
-            let none = if swaps && all_sent { format!("The amount in {native} could not be read right now. It is in the transaction linked under Steps") } else if approvals { "Nothing: this only gives an approval".to_string() } else if all_sent { "No tokens came back to the wallet".to_string() } else { "No tokens come back to the wallet".to_string() };
+            // approve(spender, 0), and Permit2's approve with no amount and no time.
+            let revokes = !steps.is_empty() && steps.iter().all(|x| { let d = s(x, "data"); d.starts_with("0x095ea7b3") && d.ends_with(&"0".repeat(64)) || d.starts_with("0x87517c45") && d.ends_with(&"0".repeat(128)) });
+            let none = if swaps && all_sent { format!("The amount in {native} could not be read right now. It is in the transaction linked under Steps") } else if revokes { "Nothing: this only takes approvals back".to_string() } else if approvals { "Nothing: this only gives an approval".to_string() } else if all_sent { "No tokens came back to the wallet".to_string() } else { "No tokens come back to the wallet".to_string() };
             rows.push_str(&row(if all_sent { "You paid" } else { "You pay" }, &if pay.is_empty() { quiet("No tokens leave your wallet (only gas)") } else { pay }));
             if !get.is_empty() || lender.is_empty() && !plan["added"].as_array().is_some_and(|x| !x.is_empty()) && !plan["loopRows"].as_array().is_some_and(|x| !x.is_empty()) { rows.push_str(&row(if all_sent { "You got" } else { "You get" }, &if get.is_empty() { quiet(&none) } else { get })); }
         }

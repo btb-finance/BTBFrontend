@@ -151,7 +151,7 @@ pub fn hold_bonus_xp(before: Option<f64>, now: Option<f64>) -> f64 {
 pub const REFERRAL_SHARE: f64 = 0.1;
 pub const TX_XP: f64 = 100.0;
 pub const TX_XP_DAILY_CAP: i64 = 20;
-const LP_MIN_USD: f64 = 1.0;
+pub const LP_MIN_USD: f64 = 1.0;
 /// For a wallet whose portfolio is looked up, on the site, in the API or by an AI app: once a day.
 pub const PORTFOLIO_XP: f64 = 10.0;
 /// Wallets one internet connection can earn that for in a day, so a list of wallets fed to the API earns little.

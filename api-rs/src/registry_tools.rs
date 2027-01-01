@@ -186,6 +186,7 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "build", action: "option", legacy: "build_option", summary: "Redeem a covered call or cash secured put on Base after it ended", read_only: true, market_data: false, example: r#"{"wallet":"0x...","option":"0x...","action":"redeem"}"# },
     ActionSpec { group: "build", action: "morpho_loan", legacy: "build_morpho_loan", summary: "One move of a Morpho Blue loan: supply collateral, borrow, repay or withdraw", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","marketId":"0x...","action":"supply","amount":"100"}"# },
     ActionSpec { group: "build", action: "bundle", legacy: "build_bundle", summary: "Several build actions as one dry run and one sign link; recipes: rebalance, exit, compound, increase (add to a position), zap_and_stake, claim_and_send, split (one amount over several pools), loop_open and loop_close (borrow, swap and lend again on Aave or Compound), pt_loop_open and pt_loop_close (the same with a Pendle PT on Morpho); or a plan of several (steps)", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","recipe":"rebalance","tokenId":"123","rangePct":5}"# },
+    ActionSpec { group: "build", action: "revoke", legacy: "build_revoke", summary: "Revoke many token approvals on one chain with one signature, Safe too", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","all":true}"# },
     ActionSpec { group: "build", action: "tx", legacy: "build_tx", summary: "Build any unsigned contract call or revoke transaction with sign link", read_only: true, market_data: false, example: r#"{"chain":"base","wallet":"0x...","address":"0x...","function":"approve(address,uint256)","args":["0x...","0"]}"# },
 
     // ---- tx ----
@@ -202,6 +203,9 @@ pub const ACTIONS: &[ActionSpec] = &[
     ActionSpec { group: "manage", action: "create_alert", legacy: "create_alert", summary: "Create an alert for a price, a pool APR, APR spikes across pools or an LP range, told in Telegram or by webhook", read_only: false, market_data: false, example: r#"{"kind":"price_above","chain":"base","token":"0x...","threshold":2,"webhookUrl":"https://..."}"# },
     ActionSpec { group: "manage", action: "list_alerts", legacy: "list_alerts", summary: "List active alerts for a wallet", read_only: false, market_data: false, example: r#"{"wallet":"0x..."}"# },
     ActionSpec { group: "manage", action: "delete_alert", legacy: "delete_alert", summary: "Delete an existing alert by ID", read_only: false, market_data: false, example: r#"{"id":"...","manageKey":"..."}"# },
+    ActionSpec { group: "manage", action: "create_webhook", legacy: "create_webhook", summary: "Get prices, rates, yields, pools or funding sent to your server each time they change (needs your key)", read_only: false, market_data: false, example: r#"{"tool":"token/onchain_price","args":{"chain":"base","token":"WETH"},"url":"https://..."}"# },
+    ActionSpec { group: "manage", action: "list_webhooks", legacy: "list_webhooks", summary: "Your data webhooks, whether they arrive, and every call that can be watched (needs your key)", read_only: false, market_data: false, example: r#"{}"# },
+    ActionSpec { group: "manage", action: "delete_webhook", legacy: "delete_webhook", summary: "Delete one of your data webhooks (needs your key)", read_only: false, market_data: false, example: r#"{"id":"wh_..."}"# },
     ActionSpec { group: "manage", action: "connect_telegram", legacy: "connect_telegram", summary: "Get alerts in Telegram: a one time link to BTB's bot, and whether Start was pressed", read_only: false, market_data: false, example: r#"{}"# },
     ActionSpec { group: "manage", action: "disconnect_telegram", legacy: "disconnect_telegram", summary: "Stop alerts in Telegram and delete the chat from BTB's records", read_only: false, market_data: false, example: r#"{"telegramKey":"tk_..."}"# },
     ActionSpec { group: "manage", action: "auto_manage_setup", legacy: "auto_manage_setup", summary: "Configure automated LP range management for a wallet", read_only: false, market_data: false, example: r#"{"chain":"base"}"# },
@@ -621,8 +625,9 @@ mod tests {
         a.insert("query".into(), json!("revoke an approval"));
         let res = run_find_tool(&a).ok().unwrap();
         let first = &res["matches"][0];
-        assert_eq!(first["group"], "wallet");
-        assert_eq!(first["action"], "approvals");
+        assert_eq!(first["group"], "build");
+        assert_eq!(first["action"], "revoke");
+        assert!(res["matches"].as_array().unwrap().iter().any(|m| m["group"] == "wallet" && m["action"] == "approvals"), "the list to choose from");
         assert!(first["inputSchema"]["properties"].is_object());
         assert!(first.get("legacyNotice").is_none());
 

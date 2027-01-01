@@ -40,7 +40,7 @@ const PRICES: &[(&str, f64)] = &[
 const DEFAULT_PRICE: f64 = 0.01;
 
 pub fn price(tool: &str) -> f64 {
-    if tool.starts_with("build_") || matches!(tool, "sign_status" | "price_list") || crate::follow::TOOLS.contains(&tool) {
+    if tool.starts_with("build_") || matches!(tool, "sign_status" | "price_list") || crate::follow::TOOLS.contains(&tool) || crate::webhooks::TOOLS.contains(&tool) {
         return 0.0;
     }
     PRICES.iter().find(|(t, _)| *t == tool).map(|(_, p)| *p).unwrap_or(DEFAULT_PRICE)

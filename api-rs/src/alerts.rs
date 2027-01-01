@@ -307,7 +307,7 @@ fn shown(w: &Watch) -> Value {
 }
 
 /// The webhook address when it is safe to call: https and a public host name. A development build also takes 127.0.0.1.
-fn webhook(url: &str) -> Result<String, ToolError> {
+pub(crate) fn webhook(url: &str) -> Result<String, ToolError> {
     let u = url.trim();
     let p = reqwest::Url::parse(u).map_err(|_| bad("webhookUrl is not a valid address. It must start with https://."))?;
     let host = p.host_str().unwrap_or("").to_lowercase();

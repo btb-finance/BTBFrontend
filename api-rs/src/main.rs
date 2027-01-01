@@ -134,6 +134,7 @@ mod reprice;
 mod retention;
 mod options;
 mod pairprice;
+mod webhooks;
 mod x402;
 mod security;
 mod intel;
@@ -148,6 +149,7 @@ mod web;
 mod sui;
 mod swap;
 mod sellmany;
+mod revoke;
 mod rewards;
 mod tools;
 mod txstatus;
@@ -624,6 +626,7 @@ async fn run() {
     }
     // Background price, APR, and LP range alerts evaluator (checks every 5 minutes).
     alerts::start(app.clone());
+    webhooks::start(app.clone());
     let db_shutdown = app.index.db.clone();
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown_signal())
@@ -1293,6 +1296,8 @@ fn rest_routes(r: Router<App>) -> Router<App> {
         .route("/api/v1/tokens/popular", get(api_tokens_popular))
         .route("/api/v1/tokens/catalog", get(api_tokens_catalog))
         .route("/api/v1/bridge/chains", get(api_bridge_chains))
+        .route("/api/v1/webhooks", get(api_webhooks).post(api_webhooks))
+        .route("/api/v1/webhooks/{id}", axum::routing::delete(api_webhooks_delete))
         .route("/api/v1/alerts", get(api_alerts_list).post(api_alerts_create))
         .route("/api/v1/alerts/{id}", axum::routing::delete(api_alerts_delete))
         .route("/api/v1/alerts/telegram", post(api_alerts_telegram).delete(api_alerts_telegram_off))
@@ -2361,6 +2366,17 @@ async fn x402_tool(app: App, name: String, q: HashMap<String, String>, body: Opt
         }
     }
     r
+}
+
+/// GET /api/v1/webhooks lists an account's data webhooks, POST makes one. Both need the account's key.
+async fn api_webhooks(State(app): State<App>, m: axum::http::Method, u: axum::http::Uri, h: HeaderMap, Query(q): Query<HashMap<String, String>>, body: Bytes) -> Response {
+    let post = m == axum::http::Method::POST;
+    rest(app, if post { "create_webhook" } else { "list_webhooks" }, &[], HashMap::new(), q, post.then_some(body), h, m, u).await
+}
+
+/// DELETE /api/v1/webhooks/{id}
+async fn api_webhooks_delete(State(app): State<App>, Path(p): Path<HashMap<String, String>>, m: axum::http::Method, u: axum::http::Uri, h: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    rest(app, "delete_webhook", &[], p, q, None, h, m, u).await
 }
 
 async fn api_alerts_list(Query(q): Query<HashMap<String, String>>) -> Response {

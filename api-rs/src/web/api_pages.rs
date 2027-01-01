@@ -160,10 +160,12 @@ pub async fn pricing(h: HeaderMap) -> Response {
     let body = format!(
         r#"<h1 class="sr">API pricing</h1><section class="pr-grid">{}{}{}</section>
 <h2 class="qh" id="rates">One call, above the free limit</h2><div class="folds">{rows}</div><p class="qp">The same list as JSON: <a href="/api/v1/pricing">/api/v1/pricing</a></p>
+<h2 class="qh" id="webhooks">Webhooks</h2><p class="qp">New prices and rates are sent to your server when they change. {} messages a day are free with a key. After that one message costs {} from your balance. A message that does not arrive costs nothing. <a href="/developers/examples#webhooks">How to start</a></p>
 <h2 class="qh" id="start">Pay without an account</h2><p class="qp">Send the call. Above the free limit the answer is code 402 with the price. Sign that amount in USDC on Base, Polygon, Arbitrum or Solana, and send the call again. You need no gas. This is the x402 standard.</p>{}"#,
         plan("Free", "$0", "", &[format!("{} calls a minute, no signup", limits["anonymousPerMinute"]), format!("{} a minute with a free key", limits["withFreeKeyPerMinute"]), "Every call, every chain".into()], r#"<a class="btn go" href="/account">Get a free key</a>"#.into()),
         plan("Pay as you go", &call_price(low), &format!("to {} a call", call_price(high)), &["No limit per minute".into(), "Pay in USDC, no monthly fee".into(), "A failed call costs nothing".into()], r#"<a class="btn" href="/account">Top up</a>"#.into()),
         plan("Enterprise", "Custom", "", &["Wallets refreshed every 5 minutes".into(), "Messages to your server when a balance, loan or range changes".into(), "Your own server and limits".into()], contact_link("Contact us").replace("btn go", "btn")),
+        crate::web::thousands(crate::webhooks::FREE_A_DAY as u64), call_price(crate::webhooks::PRICE as u64),
         code("c-p2", &format!("curl -s '{base}/api/v1/pricing'\n\ncurl -s '{base}/api/v1/pools?chain=base' \\\n  -H 'PAYMENT-SIGNATURE: <your signed payment>'")),
     );
     ok(pg.render(&body), "public, max-age=300")

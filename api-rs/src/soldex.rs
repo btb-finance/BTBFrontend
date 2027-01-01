@@ -983,7 +983,7 @@ pub async fn positions_tool(http: &reqwest::Client, wallet: &str) -> Result<Valu
     let fees: f64 = priced.iter().filter_map(|r| r["uncollectedFeesUsd"].as_f64()).sum();
     Ok(json!({
         "address": wallet, "chain": "Solana",
-        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": (value * 100.0).round() / 100.0, "uncollectedFeesUsd": (fees * 100.0).round() / 100.0, "unpriced": n - priced.len() },
+        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "outOfRange": crate::positions::idle(&rows).0, "outOfRangeUsd": crate::positions::idle(&rows).1, "valueUsd": (value * 100.0).round() / 100.0, "uncollectedFeesUsd": (fees * 100.0).round() / 100.0, "unpriced": n - priced.len() },
         "positions": rows, "notRead": missed,
         "sources": ["On-chain reads of the wallet's positions on Orca Whirlpools, Raydium CLMM, Meteora DLMM and Meteora DAMM v2. Fees not yet collected come from the pools' own counters."],
     }))

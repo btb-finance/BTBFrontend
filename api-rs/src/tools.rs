@@ -49,6 +49,7 @@ fn build_definitions() -> Vec<Value> {
         more.push(crate::autostart::definition(&w));
         more.extend(crate::sellmany::definitions(&read, &w));
         more.extend(crate::send::definitions(&w));
+        more.push(crate::revoke::definition(&w));
         more.extend(crate::bundle::definitions(&w));
         more.extend(crate::positions::manage::definitions(&read, &w));
         more.extend(crate::aero::manage::definitions(&read, &w));
@@ -79,6 +80,7 @@ fn build_definitions() -> Vec<Value> {
     more.extend(crate::quickx::definitions(&read));
     more.push(crate::activity::definition(&read));
     more.extend(crate::alerts::definitions(&read, &write));
+    more.extend(crate::webhooks::definitions(&read, &write));
     more.extend(crate::follow::definitions(&read));
     more.extend(crate::telegram::definitions(&write));
     more.push(crate::pnl::definition(&read));
@@ -184,7 +186,7 @@ fn build_definitions() -> Vec<Value> {
     more.push(json!({
         "name": "wallet_positions",
         "title": "Wallet LP positions",
-        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Celo, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not, price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. A Solana address reads its Orca Whirlpools, Raydium concentrated and Meteora DLMM positions the same way (amounts, range, fees not yet collected). Public on-chain data, read-only.",
+        "description": "Every LP position a wallet holds on Ethereum, Base, BNB Chain, Arbitrum, Optimism, Polygon, Avalanche, Celo, Robinhood Chain, Arc and Unichain (Uniswap V3/V4, PancakeSwap, SushiSwap, Aerodrome, Aero, Giga, Ramses, UP, Alandale), including ones staked in gauges and farms and ones in its BTB smart wallets: pair, amounts, USD value, in range or not (totals count those out of range and what they are worth), price range, live uncollected fees, staking rewards, auto-management, and PnL when Krystal has it. Chains the wallet never used are skipped. A Solana address reads its Orca Whirlpools, Raydium concentrated and Meteora DLMM positions the same way (amounts, range, fees not yet collected). Public on-chain data, read-only.",
         "inputSchema": { "type": "object", "properties": {
             "address": { "type": "string", "pattern": "^(0x[0-9a-fA-F]{40}|[1-9A-HJ-NP-Za-km-z]{32,44})$", "description": "The wallet address: 0x, or a Solana address." },
             "chain": { "type": "string", "description": "Only this chain (faster): ethereum, base, bnb, robinhood, arc or unichain." }
@@ -879,6 +881,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "option_positions" => on_heap(|| crate::options::positions(args, ctx.http)).await,
         "build_option" => on_heap(|| crate::options::build(args, ctx)).await,
         "build_morpho_loan" => on_heap(|| crate::pt_loop::build(args, ctx)).await,
+        "build_revoke" => on_heap(|| crate::revoke::build(args, ctx)).await,
         "build_send" => on_heap(|| crate::send::build(args, ctx)).await,
         "build_bundle" => on_heap(|| crate::bundle::build(args, ctx)).await,
         "build_sell_many" => on_heap(|| crate::sellmany::build(args, ctx)).await,
@@ -891,6 +894,7 @@ async fn run_legacy(name: &str, args: &Map<String, Value>, ctx: &Ctx<'_>) -> Res
         "build_bridge_and_zap" => on_heap(|| crate::autotools::bridge_and_zap(args, ctx)).await,
         "pools_by_key" | "follow_pools" | "unfollow_pools" | "followed_pools" => on_heap(|| crate::follow::dispatch(name, args, ctx)).await,
         "create_alert" | "list_alerts" | "delete_alert" | "connect_telegram" | "disconnect_telegram" => on_heap(|| crate::alerts::dispatch(name, args, ctx)).await,
+        "create_webhook" | "list_webhooks" | "delete_webhook" => on_heap(|| crate::webhooks::dispatch(name, args, ctx)).await,
         "wallet_pnl" => on_heap(|| crate::pnl::wallet_pnl(args, ctx)).await,
         "auto_manage_status" => on_heap(|| crate::autotools::status(args, ctx)).await,
         "auto_manage_setup" => crate::autotools::setup(args),

@@ -38,7 +38,7 @@ fn may_own(account: &str) -> bool {
     !account.is_empty() && !account.starts_with("psx:")
 }
 
-fn owner() -> Result<String, ToolError> {
+pub(crate) fn owner() -> Result<String, ToolError> {
     OWNER.try_with(|o| o.clone()).ok().filter(|o| may_own(o)).ok_or_else(|| ToolError("Followed pools belong to an account. Send your BTB key (btb_...) as x-api-key, or add it to the connector address: https://btb.finance/?key=btb_... Get a free key at https://btb.finance/account. Without an account, pools_by_key answers for any list of pools.".into()))
 }
 

@@ -280,7 +280,7 @@ const PERMIT2: &str = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 const PANCAKE_PERMIT2: &str = "0x31c2F6fcFf4F8759b3Bd5Bf0e1084A055615c768";
 
 /// The Permit2 contracts of a chain that `default_spenders` lists: approvals to apps are kept inside them.
-fn permit2s(chain_id: i64) -> &'static [&'static str] {
+pub(crate) fn permit2s(chain_id: i64) -> &'static [&'static str] {
     if matches!(chain_id, 1 | 42161 | 8453 | 56) { &[PERMIT2, PANCAKE_PERMIT2] } else { &[PERMIT2] }
 }
 
@@ -296,6 +296,11 @@ fn uniswap_v4_spenders(chain_id: i64) -> &'static [(bool, &'static str)] {
         56 => &[(false, "0x1906c1d672b88cD1B9aC7593301cA990F94Eae07"), (false, "0x8B844f885672f333Bc0042cB669255f93a4C1E6b"), (false, "0xDc264714F68d84CF29BC605589405E78bDBE7C9f"), (true, "0x7A4a5c919aE2541AeD11041A1AEeE68f1287f95b")],
         _ => &[],
     }
+}
+
+/// Names of the apps BTB knows on a chain, by address in small letters.
+pub(crate) fn spender_names(chain_id: i64) -> std::collections::HashMap<String, String> {
+    default_spenders(chain_id).iter().map(|(n, a)| (a.to_lowercase(), (*n).to_string())).collect()
 }
 
 fn default_spenders(chain_id: i64) -> Vec<(&'static str, &'static str)> {
@@ -631,6 +636,8 @@ struct Scan {
     pairs: usize,
     tokens: usize,
     approvals: Vec<Value>,
+    /// What the tokens allow every wallet, apart from the approvals.
+    fixed: Vec<Value>,
     blockscout: bool,
 }
 
@@ -752,7 +759,7 @@ async fn scan_chain_approvals(
 
     let pairs: Vec<(String, String, Option<i64>)> = pair_map.into_iter().map(|((t, s), ts)| (t, s, ts)).collect();
     if pairs.is_empty() && given.is_empty() && inner.is_empty() {
-        return Scan { pairs: grid_pairs, tokens: tokens_checked, approvals: Vec::new(), blockscout: used_blockscout };
+        return Scan { pairs: grid_pairs, tokens: tokens_checked, approvals: Vec::new(), fixed: vec![], blockscout: used_blockscout };
     }
 
     // Unique tokens for balanceOf() queries (plus symbol/decimals for discovered unknown tokens).
@@ -912,7 +919,7 @@ async fn scan_chain_approvals(
             "revokeCalldata": revoke_calldata,
         }));
     }
-    Scan { pairs: grid_pairs + pairs.len(), tokens: tokens_checked, approvals, blockscout: used_blockscout }
+    Scan { pairs: grid_pairs + pairs.len(), tokens: tokens_checked, approvals, fixed: vec![], blockscout: used_blockscout }
 }
 
 /// An approval kept inside Permit2 as the tool shows it. `to_permit2`: what the token itself allows Permit2; without
@@ -953,8 +960,19 @@ fn inner_json(chain_id: i64, i: &Inner, name: &str, sym: &str, dec: u8, balance:
 }
 
 /// Permit2's approve(address token, address spender, uint160 amount, uint48 expiration) with both numbers 0.
-fn revoke_inner(token: &str, spender: &str) -> String {
+pub(crate) fn revoke_inner(token: &str, spender: &str) -> String {
     format!("0x87517c45{}{}{}{}", pad_addr(token), pad_addr(spender), pad_u256(0), pad_u256(0))
+}
+
+/// A wallet nobody has: what a token lets an app take from it was never approved by anyone.
+const NOBODY: &str = "0x00000000000000000000000000000000b7b00001";
+
+/// Of these (token, spender) pairs, the ones the token itself allows for every wallet (some tokens have Permit2 in their
+/// code). Nobody gave them and nobody can take them back: a revoke fails, or costs gas and changes nothing.
+pub(crate) async fn built_in(http: &reqwest::Client, chain: i64, pairs: &[(String, String)]) -> std::collections::HashSet<(String, String)> {
+    let calls: Vec<(String, Vec<u8>)> = pairs.iter().map(|(t, s)| (t.clone(), crate::launchpads::unhex(&format!("0xdd62ed3e{}{}", pad_addr(NOBODY), pad_addr(s))))).collect();
+    let got = crate::positions::mc(http, chain, &calls).await;
+    pairs.iter().zip(got).filter(|(_, b)| b.as_ref().is_some_and(|b| b.len() >= 32 && b[..32].iter().any(|x| *x != 0))).map(|(p, _)| p.clone()).collect()
 }
 
 /// `wallet_approvals`: checks active ERC-20 allowances for a wallet across one chain or all chains
@@ -982,12 +1000,22 @@ pub async fn wallet_approvals(a: &Map<String, Value>, http: &reqwest::Client) ->
         let ct = custom_token.as_deref();
         let cs = custom_spender.as_deref();
         let w = wallet.as_str();
-        async move { (cid, scan_chain_approvals(http, cid, w, ct, cs).await) }
+        async move {
+            let mut scan = scan_chain_approvals(http, cid, w, ct, cs).await;
+            let pair = |x: &Value| (x["tokenAddress"].as_str().unwrap_or("").to_lowercase(), x["spenderAddress"].as_str().unwrap_or("").to_lowercase());
+            let own: Vec<(String, String)> = scan.approvals.iter().filter(|x| !x["grantedThrough"].is_string()).map(pair).collect();
+            if !own.is_empty() {
+                let fixed = built_in(http, cid, &own).await;
+                scan.fixed = scan.approvals.extract_if(.., |x| !x["grantedThrough"].is_string() && fixed.contains(&pair(x))).map(|x| json!({ "chain": x["chain"], "chainId": x["chainId"], "token": x["token"], "tokenAddress": x["tokenAddress"], "spenderName": x["spenderName"], "spenderAddress": x["spenderAddress"] })).collect();
+            }
+            (cid, scan)
+        }
     });
     let (results, missed) = crate::missed::trial(futures::future::join_all(futs)).await;
 
     let (mut checked_pairs, mut checked_tokens) = (0usize, 0usize);
     let mut approvals: Vec<Value> = Vec::new();
+    let mut fixed: Vec<Value> = Vec::new();
     let mut blockscout_chains: Vec<&'static str> = Vec::new();
     // Chains where only the known apps were asked about.
     let mut not_searched: Vec<&'static str> = Vec::new();
@@ -1000,6 +1028,7 @@ pub async fn wallet_approvals(a: &Map<String, Value>, http: &reqwest::Client) ->
             not_searched.push(chain_label(cid));
         }
         approvals.append(&mut scan.approvals);
+        fixed.append(&mut scan.fixed);
     }
 
     // Sort highest risk then highest dollars exposed first.
@@ -1054,8 +1083,10 @@ pub async fn wallet_approvals(a: &Map<String, Value>, http: &reqwest::Client) ->
             "low": approvals.iter().filter(|x| x["risk"] == "low").count(),
         },
         "approvals": approvals,
+        "builtInByToken": fixed,
+        "builtInNote": "Permissions in builtInByToken are part of the token's own code, for every wallet. Nobody gave them and they cannot be revoked, so they are not counted.",
         "notRead": missed.into_iter().map(|(c, what)| format!("{} {what}", chain_label(c))).collect::<Vec<_>>(),
-        "hint": "On the chains in unknownAppsNotSearched only well known apps were checked: an approval to any other app there would be missing here. Pass revokeTo and revokeCalldata to build_tx to revoke any stale or unlimited allowance safely. Rows with grantedThrough Permit2 are revoked on the Permit2 contract, not on the token. Checked: tokens on the chain's list and spenders BTB knows, the token and spender you pass, and those found in event logs.",
+        "hint": "On the chains in unknownAppsNotSearched only well known apps were checked: an approval to any other app there would be missing here. To revoke, pass rows to build_revoke: up to 40 on one chain in one signature. Rows with grantedThrough Permit2 are revoked on the Permit2 contract, not on the token. Checked: tokens on the chain's list and spenders BTB knows, the token and spender you pass, and those found in event logs.",
     }))
 }
 

@@ -359,9 +359,25 @@ fn decode_batch(b: &[u8], n: usize) -> Vec<Option<Vec<u8>>> {
     out
 }
 
+/// The open positions that are out of range, so earn no trading fees: how many, and what they are worth (none when the
+/// price of one is not known). One that is closed with fees left is not one of them.
+pub(crate) fn idle(rows: &[Value]) -> (usize, Value) {
+    let out: Vec<&Value> = rows.iter().filter(|r| r["inRange"] == false && r["closed"] != true).collect();
+    let usd: Option<f64> = out.iter().map(|r| r["valueUsd"].as_f64()).sum();
+    (out.len(), usd.map_or(Value::Null, |x| json!((x * 100.0).round() / 100.0)))
+}
+
 #[cfg(test)]
 mod batch_tests {
     use super::*;
+
+    #[test]
+    fn idle_money_counts_only_open_positions_out_of_range() {
+        let r = [json!({ "inRange": false, "valueUsd": 42.66 }), json!({ "inRange": true, "valueUsd": 9.0 }), json!({ "inRange": false, "valueUsd": 0.5, "closed": true }), json!({ "inRange": null, "valueUsd": 3.0 })];
+        assert_eq!(idle(&r), (1, json!(42.66)));
+        assert_eq!(idle(&[json!({ "inRange": false, "valueUsd": null })]), (1, Value::Null));
+        assert_eq!(idle(&[]), (0, json!(0.0)));
+    }
 
     #[tokio::test]
     async fn a_call_that_burns_the_gas_hides_only_itself() {
@@ -1498,7 +1514,7 @@ async fn read_wallet(a: &Map<String, Value>, http: &reqwest::Client) -> Result<V
     Ok(json!({
         "address": wallet,
         "ownersRead": std::iter::once(json!({ "address": wallet, "kind": "wallet" })).chain(smart.iter().map(|s| json!({ "address": s, "kind": "BTB smart wallet" }))).collect::<Vec<_>>(),
-        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "valueUsd": if n > unpriced { json!((value * 100.0).round() / 100.0) } else { Value::Null }, "uncollectedFeesUsd": if n > unpriced { json!((fees * 100.0).round() / 100.0) } else { Value::Null }, "stakingRewardsUsd": (rewards_usd * 100.0).round() / 100.0, "unpriced": unpriced },
+        "totals": { "positions": n, "inRange": rows.iter().filter(|r| r["inRange"] == true).count(), "outOfRange": idle(&rows).0, "outOfRangeUsd": idle(&rows).1, "valueUsd": if n > unpriced { json!((value * 100.0).round() / 100.0) } else { Value::Null }, "uncollectedFeesUsd": if n > unpriced { json!((fees * 100.0).round() / 100.0) } else { Value::Null }, "stakingRewardsUsd": (rewards_usd * 100.0).round() / 100.0, "unpriced": unpriced },
         "positions": rows,
         "notRead": not_read,
         "skippedChains": skipped,

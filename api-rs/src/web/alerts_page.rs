@@ -152,9 +152,9 @@ pub async fn find(State(app): State<App>, Query(qm): Q) -> Response {
     (StatusCode::OK, [("content-type", "application/json"), ("cache-control", "no-store")], json!({ "found": found }).to_string()).into_response()
 }
 
-/// `/alerts`, or with `?pool=base:0x...`, `?token=0x...&chain=base` or `?kind=range` already filled in.
+/// `/alerts`, or with `?pool=base:0x...`, `?token=0x...&chain=base` or `?kind=range&wallet=0x...` already filled in.
 pub async fn page(State(app): State<App>, h: HeaderMap, Query(qm): Q) -> Response {
-    let wallet = cookie_wallet(&h).filter(|w| is_evm(w)).unwrap_or_default();
+    let wallet = Some(q(&qm, "wallet").to_string()).filter(|w| is_evm(w)).or_else(|| cookie_wallet(&h).filter(|w| is_evm(w))).unwrap_or_default();
     let (mut start, mut found) = ("price", None);
     if !q(&qm, "pool").is_empty() {
         start = "pool";

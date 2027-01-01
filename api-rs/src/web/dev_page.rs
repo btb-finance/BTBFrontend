@@ -17,7 +17,7 @@ fn tag_for(path: &str, tool: &str) -> &'static str {
         "Lending, Yield & RWA"
     } else if path.starts_with("/api/v1/wallets") || path.starts_with("/api/v1/auto-manage") || path.starts_with("/api/v1/btb") {
         "Wallets & P&L"
-    } else if path.starts_with("/api/v1/alerts") {
+    } else if path.starts_with("/api/v1/alerts") || path.starts_with("/api/v1/webhooks") {
         "Alerts"
     } else if path.starts_with("/api/v1/contracts") || path.starts_with("/api/v1/tx") || path.starts_with("/api/v1/protocols") || path.starts_with("/api/v1/sign") {
         "Contracts & Protocols"
@@ -220,6 +220,31 @@ pub async fn openapi_json(h: HeaderMap) -> Response {
                 { "name": "chain", "in": "path", "required": true, "schema": { "type": "string" } }
             ],
             "responses": { "200": { "description": "Compressed image bytes" } }
+        }
+    }));
+    let hook = |t: &str| crate::registry_tools::legacy_schema(t);
+    paths.insert("/api/v1/webhooks".into(), json!({
+        "get": {
+            "operationId": "list_webhooks",
+            "summary": "Your data webhooks and every call that can be watched (needs your key)",
+            "tags": ["Alerts"],
+            "responses": { "200": { "description": "JSON response" } }
+        },
+        "post": {
+            "operationId": "create_webhook",
+            "summary": "Get a data call's new answer sent to your server each time it changes (needs your key)",
+            "tags": ["Alerts"],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": hook("create_webhook") } } },
+            "responses": { "200": { "description": "The webhook and its secret" } }
+        }
+    }));
+    paths.insert("/api/v1/webhooks/{id}".into(), json!({
+        "delete": {
+            "operationId": "delete_webhook",
+            "summary": "Delete one of your data webhooks (needs your key)",
+            "tags": ["Alerts"],
+            "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+            "responses": { "200": { "description": "Deletion result" } }
         }
     }));
     paths.insert("/api/v1/alerts".into(), json!({
@@ -486,6 +511,22 @@ curl -s {BASE}/api/v1/tools/lp_range_sim \
 <div class="copybox"><pre class="code" id="ex5">curl -s {BASE}/api/v1/alerts \
   -H 'content-type: application/json' \
   -d '{"kind": "lp_out_of_range", "wallet": "0xYourWallet", "webhookUrl": "https://discord.com/api/webhooks/..."}'</pre><button data-copy="ex5">Copy</button></div>
+
+<h2 class="qh" id="webhooks">New prices and rates sent to your server</h2>
+<p class="qp">Name a data call and your address. Your server gets the full new answer each time the data changes: prices, lending rates, yields, pools, funding, tokenized assets, gas. It needs your free key, and the first message comes at once as a test. <code>everySeconds</code> is the shortest time between two messages (10 for <code>token/onchain_price</code> and <code>pool/price</code>, 60 for the rest), <code>minChangePct</code> leaves out small moves. What it costs is on <a href="/pricing#webhooks">Pricing</a>.</p>
+<div class="copybox"><pre class="code" id="ex5b">curl -s {BASE}/api/v1/webhooks \
+  -H 'content-type: application/json' -H 'x-api-key: btb_...' \
+  -d '{"tool": "token/onchain_price", "args": {"chain": "base", "token": "WETH"}, "url": "https://your-server.com/btb", "everySeconds": 60, "minChangePct": 0.2}'</pre><button data-copy="ex5b">Copy</button></div>
+<p class="qp">Check that a message is ours: <code>x-btb-signature</code> is the hex HMAC SHA-256 of the timestamp in <code>x-btb-timestamp</code>, a dot and the body, with the secret from the answer.</p>
+<div class="copybox"><pre class="code" id="ex5c">import { createHmac, timingSafeEqual } from "node:crypto";
+
+function fromBtb(headers, rawBody, secret) {
+  const at = headers["x-btb-timestamp"];
+  const want = createHmac("sha256", secret).update(at + "." + rawBody).digest("hex");
+  const got = String(headers["x-btb-signature"]);
+  const recent = Math.abs(Date.now() / 1000 - Number(at)) < 300;
+  return recent && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}</pre><button data-copy="ex5c">Copy</button></div>
 
 <h2 class="qh">LP positions and P&amp;L of a wallet</h2>
 <p class="qp">Concentrated liquidity positions across chains, with value, fees and range status.</p>

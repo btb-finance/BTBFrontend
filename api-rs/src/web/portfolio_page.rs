@@ -9,7 +9,7 @@ use axum::http::{HeaderValue, header};
 
 /// Build tools a suggestion may call from this page, each returning a sign link for the wallet.
 const DOTS: &str = r#"<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>"#;
-const BUILDERS: &[&str] = &["build_lend", "build_withdraw", "build_vault_deposit", "build_vault_withdraw", "build_add_liquidity", "build_zap_liquidity", "build_swap", "build_tx"];
+const BUILDERS: &[&str] = &["build_lend", "build_withdraw", "build_vault_deposit", "build_vault_withdraw", "build_add_liquidity", "build_zap_liquidity", "build_swap", "build_tx", "build_revoke"];
 
 fn count(v: &Value) -> usize {
     v.as_array().map(|a| a.len()).unwrap_or(0)
@@ -110,7 +110,8 @@ pub(super) fn sig(x: f64) -> String {
 
 /// One liquidity position: value, venue and status, the price range with where the price sits, both token amounts, fees and rewards.
 pub(super) fn lp_card(p: &Value, manage: bool) -> String {
-    let state = match p["inRange"].as_bool() { Some(true) if p["price"]["marketInRange"] == false => r#"<span class="warn">Market out of range</span>"#, Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" };
+    // Closed with fees left: out of range would sound like something to wait for.
+    let state = if p["closed"] == true { "<span>Closed</span>" } else { match p["inRange"].as_bool() { Some(true) if p["price"]["marketInRange"] == false => r#"<span class="warn">Market out of range</span>"#, Some(true) => r#"<span class="ok">In range</span>"#, Some(false) => r#"<span class="warn">Out of range</span>"#, None => "" } };
     let auto = if p["autoManaged"].as_bool() == Some(true) || p["autoManaged"]["active"] == true { " · auto" } else { "" };
     let fee = p["feePct"].as_f64().map(|f| format!(r#"<span class="fee">{}%</span>"#, sig(f))).unwrap_or_default();
     let sol = s(p, "chain") == "Solana";
@@ -398,6 +399,11 @@ function wireHoldings(){
 function safe(x){return String(x==null?'':x).replace(/[&<>"']/g,function(c){return '&#'+c.charCodeAt(0)+';'})}
 function more(n,shown){return n>shown?'<button type="button" class="pf-more" data-n="'+n+'" aria-expanded="false">Show all '+n+'</button>':''}
 el.addEventListener('click',function(e){var b=e.target.closest('.pf-more');if(!b)return;var l=b.closest('.pf-tray').querySelector('.pf-list'),on=l.classList.toggle('open');l.scrollTop=0;b.setAttribute('aria-expanded',on);b.textContent=on?'Show less':'Show all '+b.dataset.n});
+/* The button of a network: everything there, or only what is ticked. One signature holds 40. */
+function pick(g){var all=[].slice.call(g.querySelectorAll('input')),on=all.filter(function(x){return x.checked}),l=(on.length?on:all).slice(0,40),n=(on.length||all.length),b=g.querySelector('[data-rv]');
+ b.textContent=n>40?'Revoke 40 of '+n:on.length?'Revoke '+on.length:all.length>1?'Revoke all':'Revoke';
+ b.href='/portfolio/'+encodeURIComponent(w)+'/do?tool=build_revoke&args='+encodeURIComponent(JSON.stringify({chain:g.dataset.c,approvals:l.map(function(x){return x.value})}))}
+el.addEventListener('change',function(e){var g=e.target.closest('.apg');if(g)pick(g)});
 function hydrateExtras(){
   wireHoldings();
   var ap=document.getElementById('pf-approvals'),apd=document.getElementById('pf-apd');
@@ -406,25 +412,25 @@ function hydrateExtras(){
     ap.dataset.loaded='1';
     fetch('/api/v1/wallet/approvals?chain=all&wallet='+encodeURIComponent(w))
       .then(function(r){return r.json()}).then(function(d){
-        var list=d.approvals||[],h='<div class="pf-list ap">';
-        if(!list.length){h+='<div class="pad muted">Nobody can spend your tokens.</div>';}
-        else{
-          list.slice(0,100).forEach(function(a){
-            var tok=safe(a.token),who=safe(a.spenderName);
-            var args=JSON.stringify({chain:String(a.chainId),to:a.revokeTo,data:a.revokeCalldata,value:'0',summary:'Revoke '+a.token+' approval for '+a.spenderName});
-            var href='/portfolio/'+encodeURIComponent(w)+'/do?tool=build_tx&args='+encodeURIComponent(args);
-            var cls=a.risk==='high'?'bad':(a.risk==='medium'?'warn':'ok');
-            var bcls='btn';
-            var sub=(a.unlimited?'Unlimited':'Limited')+' · '+a.chain+(a.idleDays?' · Idle '+a.idleDays+'d':'');
-            var tUrl=a.tokenAddress?'/logo/token/'+encodeURIComponent(String(a.chainId))+'/'+encodeURIComponent(String(a.tokenAddress).toLowerCase()):'';
-            var cSlug=String(a.chain||'').toLowerCase().split(' ')[0];
-            var cUrl=cSlug?'/logo/chain/'+encodeURIComponent(cSlug):'';
-            var ico='<span class="pf-ico"><em>'+safe(String(a.token||'?').slice(0,2))+'</em>'+(tUrl?'<img src="'+tUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+(cUrl?'<img class="pf-chb" src="'+cUrl+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>';
-            h+='<div class="pf-aprow"><div class="pf-apleft">'+ico+'<div><div class="pf-aptit" title="'+tok+' to '+who+'"><b>'+tok+'</b> &rarr; <span>'+who+'</span></div><div class="pf-apsub"><span class="pfbadge '+cls+'">'+a.risk+' risk</span> <span>'+sub+'</span></div></div></div><div class="pf-apright"><span class="mono muted">$'+Number(a.exposedUsd||0).toFixed(2)+'</span><a class="'+bcls+'" href="'+href+'">Revoke</a></div></div>';
+        var list=d.approvals||[],by={},h='',gone=(d.notRead||[]).length;
+        list.forEach(function(a){(by[a.chainId]=by[a.chainId]||[]).push(a)});
+        var usd=function(l){return l.reduce(function(x,a){return x+Number(a.exposedUsd||0)},0)};
+        /* One box for each network: a signature, and a Safe, belongs to one network. */
+        Object.keys(by).sort(function(x,y){return usd(by[y])-usd(by[x])||by[y].length-by[x].length}).forEach(function(c){
+          var l=by[c],slug=String(l[0].chain||'').toLowerCase().split(' ')[0];
+          h+='<div class="pf-tray apg" data-c="'+safe(c)+'"><div class="apg-h"><span class="pf-ico"><img src="/logo/chain/'+encodeURIComponent(slug)+'" alt="" onerror="this.remove()"></span><b>'+safe(l[0].chain)+'</b><i>'+l.length+'</i><a class="btn" data-rv href="/portfolio"></a></div><div class="pf-list ap">';
+          l.forEach(function(a){
+            var tok=safe(a.token),who=safe(a.spenderName),key=a.tokenAddress+':'+a.spenderAddress+(a.permit2Address?':'+a.permit2Address:'');
+            var cls=a.risk==='high'?'bad':(a.risk==='medium'?'warn':'ok'),out=Number(a.exposedUsd||0);
+            var ico='<span class="pf-ico"><em>'+safe(String(a.token||'?').slice(0,2))+'</em>'+(a.tokenAddress?'<img src="/logo/token/'+encodeURIComponent(String(a.chainId))+'/'+encodeURIComponent(String(a.tokenAddress).toLowerCase())+'" alt="" loading="lazy" onerror="this.remove()">':'')+'</span>';
+            h+='<label class="pf-aprow"><input type="checkbox" value="'+safe(key)+'" aria-label="'+tok+' to '+who+'"><div class="pf-apleft">'+ico+'<div><div class="pf-aptit" title="'+tok+' to '+who+'"><b>'+tok+'</b> &rarr; <span>'+who+'</span></div><div class="pf-apsub"><span class="pfbadge '+cls+'">'+safe(a.risk)+' risk</span> <span>'+(a.unlimited?'Unlimited':'Limited')+(a.idleDays?' · Idle '+a.idleDays+'d':'')+'</span></div></div></div>'+(out>=.01?'<span class="mono muted">$'+out.toFixed(2)+'</span>':'')+'</label>';
           });
-        }
-        var m=more(Math.min(list.length,100),4);h+='</div>'+(m?'<div class="pf-trayfoot">'+m+'</div>':'');
-        ap.innerHTML=h;
+          var m=more(l.length,4);h+='</div>'+(m?'<div class="pf-trayfoot">'+m+'</div>':'')+'</div>';
+        });
+        if(!h)h='<div class="pad muted">'+(gone?'Some networks could not be read. Reload to try again.':'Nobody can spend your tokens.')+'</div>';
+        else if(gone)h+='<p class="muted apg-n">Some networks could not be read in full. Reload to try again.</p>';
+        ap.classList.toggle('many',list.length>0);
+        ap.innerHTML=h;ap.querySelectorAll('.apg').forEach(pick);
       }).catch(function(){delete ap.dataset.loaded;ap.innerHTML='<div class="pad muted">Could not read this right now. Close it and try again later.</div>';});
   }
 }
@@ -700,7 +706,9 @@ main table.lean.pf-htbl .dots{width:44px;padding:0 4px 0 0!important;text-align:
 .pf-aprow:last-child{border-bottom:0}
 .pf-apleft{display:flex;align-items:center;gap:10px;min-width:0}.pf-apleft>div{min-width:0}
 .pf-aptit{font-size:var(--t-sub)}.pf-apsub{font-size:var(--t-foot);color:var(--mute);margin-top:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.pf-apright{display:flex;align-items:center;gap:10px;flex:none}
+label.pf-aprow{cursor:pointer}.pf-aprow>input{flex:none;width:22px;height:22px;margin:0;accent-color:var(--blue)}.pf-aprow>.pf-apleft{flex:1}.pf-aprow>.mono{flex:none}
+.apg-h{display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:6px;padding:0 4px}.apg-h b{font-size:var(--t-head);font-weight:600}.apg-h i{font-style:normal;color:var(--mute)}.apg-h .btn{margin-left:auto}.apg-n{margin:12px 4px 0;font-size:var(--t-foot)}
+#pf #pf-approvals.many{background:none;border-radius:0;overflow:visible}#pf #pf-approvals .apg:first-child{margin-top:0}#pf .apg .pf-list{border-radius:var(--r);background:var(--card);overflow:hidden}#pf #pf-approvals .apg .pf-trayfoot{border-top:0}
 .pf-tray .rng.full span+span{display:none}.lp>span:has(>.rng){grid-column:1/-1;min-width:0}.lp>span>.rng{max-width:none}
 /* The rest of a long list opens with "Show all". */
 .pf-list.op:not(.open)>:nth-child(n+5),.pf-list.tks:not(.open):not(.filt)>:nth-child(n+9),.pf-list.po:not(.open)>:nth-child(n+6),.pf-list.ap:not(.open)>:nth-child(n+5){display:none}

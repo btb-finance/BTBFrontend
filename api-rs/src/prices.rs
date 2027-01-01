@@ -126,6 +126,12 @@ fn word_f64(b: &[u8], i: usize) -> Option<f64> {
     Some(w.iter().fold(0.0, |acc, x| acc * 256.0 + *x as f64))
 }
 
+/// A chain by any name this file itself gives it: the stream says "HyperEVM", so asking for hyperevm must work.
+fn chain_named(name: &str) -> Option<i64> {
+    let key = crate::pools::chain_key(name);
+    crate::pools::chain_name_id(name).or_else(|| crate::rpcpool::chains().into_iter().find(|c| crate::pools::chain_key(&crate::portfolio::chain_label(*c)) == key))
+}
+
 fn chain_of(p: &crate::pools::Pool) -> Option<i64> {
     crate::pools::chain_id_of(p)
 }
@@ -552,7 +558,7 @@ use crate::tools::{bad, opt_num, opt_str, ToolError};
 /// token_price: one token (address or symbol), or the most liquid priced tokens of a chain.
 pub fn token_price(a: &Map<String, Value>) -> Result<Value, ToolError> {
     let chain = opt_str(a, "chain")?.ok_or_else(|| bad("chain is required"))?;
-    let cid = crate::pools::chain_name_id(&chain).ok_or_else(|| bad(format!("unknown chain \"{chain}\"")))?;
+    let cid = chain_named(&chain).ok_or_else(|| bad(format!("unknown chain \"{chain}\"")))?;
     let st = STORE.read().unwrap();
     let mut rows: Vec<(&String, &TokenPx)> = st.tokens.iter().filter(|((c, _), t)| *c == cid && t.at.elapsed() < Duration::from_mins(2)).map(|((_, a), t)| (a, t)).collect();
     if let Some(q) = opt_str(a, "token")?.filter(|q| !q.trim().is_empty()) {
@@ -588,7 +594,7 @@ pub fn pool_price(a: &Map<String, Value>) -> Result<Value, ToolError> {
         Some((c, i)) => (c.to_string(), i.to_string()),
         None => (opt_str(a, "chain")?.ok_or_else(|| bad("chain is required (or a pool key like base:0x...)"))?, raw),
     };
-    let cid = crate::pools::chain_name_id(&chain).ok_or_else(|| bad(format!("unknown chain \"{chain}\"")))?;
+    let cid = chain_named(&chain).ok_or_else(|| bad(format!("unknown chain \"{chain}\"")))?;
     let st = STORE.read().unwrap();
     let p = st.pools.get(&(cid, id.trim().to_lowercase())).ok_or_else(|| ToolError("No live price for this pool: it is not followed (EVM pools with $10K+ TVL), or its design is not read yet (stable-swap pools).".into()))?;
     Ok(pool_json(cid, p))
@@ -613,7 +619,7 @@ pub fn definitions(read: &Value) -> Vec<Value> {
 
 /// GET /api/v1/prices/stream: pool price changes as server-sent events, optionally for one chain or pool.
 pub fn stream(q: HashMap<String, String>) -> Sse<impl futures::Stream<Item = Result<Event, Infallible>>> {
-    let chain = q.get("chain").and_then(|c| crate::pools::chain_name_id(c));
+    let chain = q.get("chain").and_then(|c| chain_named(c));
     let pool = q.get("pool").map(|p| p.to_lowercase());
     let s = futures::stream::unfold(TICKS.subscribe(), move |mut rx| {
         let pool = pool.clone();
