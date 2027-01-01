@@ -34,14 +34,10 @@ pub(super) fn countdown(hours: f64) -> String {
     if d > 0 { format!("{d}d {h}h") } else if h > 0 { format!("{h}h {mm}m") } else { format!("{mm}m") }
 }
 
-fn dollars(v: &Value) -> String {
-    v.as_f64().map(|x| if x >= 1.0 { usd(x) } else { format!("${:.2}", x) }).unwrap_or_default()
-}
-
 /// `/mine`: the page answers at once; the numbers fill in.
 pub async fn mine() -> Response {
     let mut pg = Page::new("Rewards", "mine", None);
-    pg.desc = Some("BTB shared every Friday with the people who use the app. Check in daily, earn XP, and collect what your BTB Bears earned.");
+    pg.desc = Some("BTB shared every Friday with the people who hold BTB and use the app. See your share, check in daily, and collect what your BTB Bears earned.");
     pg.tools.push("btb_rewards");
     static J: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     pg.extra_js = Some(J.get_or_init(|| format!("{}{JS}", super::auto_page::SIGN_JS)));
@@ -76,7 +72,7 @@ document.addEventListener('click',async function(e){var b=e.target.closest('[dat
 var f;try{f=await fp()}catch(_){}var ref;try{ref=localStorage.getItem('btb:ref')||undefined}catch(_){}
 try{var r=await fetch('/mine/checkin',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({deviceId:dev(),fpHash:f,ref:ref})});var j=await r.json().catch(function(){return{}});
 if(!r.ok){b.disabled=false;b.textContent='Check in';if(out)out.textContent=j.error||'Could not check in. Try again.';return}
-var m=j.alreadyCheckedIn?'Already checked in today.':('Day '+j.newStreak+': +'+Math.round(j.earned||0).toLocaleString()+' XP'+(j.needsLp?'. No daily XP today: it needs an LP position worth $1.':''));
+var m=j.alreadyCheckedIn?'Already checked in today.':('Day '+j.newStreak+' in a row.'+(j.holdBonus>0?' Your BTB counted today.':'')+(j.needsLp?' With $1 or more in a pool, the check in adds to your share too.':''));
 b.textContent='Checked in';if(out)out.textContent=m;// The page redraws its own part in place; one that does not know how is loaded again.
 setTimeout(function(){if(document.dispatchEvent(new CustomEvent('btb:checkedin',{cancelable:true})))location.reload()},1600)}catch(_){b.disabled=false;b.textContent='Check in';if(out)out.textContent='Could not check in. Try again.'}})})();</script>"#;
 
@@ -164,7 +160,6 @@ fn render(r: &Value, has_wallet: bool) -> String {
     let w = Some(&r["wallet"]).filter(|w| has_wallet && w.is_object());
     let known = |v: &Value| btb(v).map_or("Not known now".to_string(), |x| format!("{} BTB", big(x)));
     let when = r["hoursLeft"].as_f64().map(|h| format!("in {}", countdown(h))).unwrap_or_default();
-    let worth = |v: &Value| [dollars(v), when.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(", ");
     let go = |first: &mut bool| if std::mem::take(first) { "btn go" } else { "btn" };
     let mut first = true;
     let mut h = String::new();
@@ -178,39 +173,45 @@ fn render(r: &Value, has_wallet: bool) -> String {
             let check = if w.get("checkedInToday").is_none() {
                 String::new()
             } else if w["checkedInToday"] == true {
-                format!(r#"<b>Checked in today</b><p id="ckmsg">Day {}. Tomorrow +{} XP.</p>"#, big(num(&w["streak"])), big((num(&w["nextCheckInXp"]) + 2.0).min(50.0)))
+                format!(r#"<b>Checked in today</b><p id="ckmsg">Day {} in a row. Come back tomorrow.</p>"#, big(num(&w["streak"])))
             } else {
                 let streak = num(&w["streak"]);
-                format!(r#"<button class="{}" data-checkin>Check in</button><p id="ckmsg">+{} XP{}</p>"#, go(&mut first), big(num(&w["nextCheckInXp"])), if streak > 0.0 { format!(", day {} in a row", big(streak + 1.0)) } else { ", more every day".into() })
+                format!(r#"<button class="{}" data-checkin>Check in</button><p id="ckmsg">{}</p>"#, go(&mut first), if streak > 0.0 { format!("Day {} in a row", big(streak + 1.0)) } else { "Raises your share, more every day".into() })
             };
             // Without XP the share is a real zero; without a pot it is not known.
             let mine = if btb(&r["potBtb"]).is_none() { "Not known now".into() } else { format!("{} BTB", big(num(&w["estimatedBtb"]))) };
-            ("Yours this Friday, so far", mine, worth(&w["estimatedUsd"]), check)
+            ("Yours this Friday, so far", mine, when.clone(), check)
         }
-        None if has_wallet => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), "<p>Could not read your XP. Try again.</p>".into()),
-        None => ("Shared this Friday", known(&r["potBtb"]), worth(&r["potUsd"]), super::swap_page::connect_button("Connect wallet")),
+        None if has_wallet => ("Shared this Friday", known(&r["potBtb"]), when.clone(), "<p>Could not read your share. Try again.</p>".into()),
+        None => ("Shared this Friday", known(&r["potBtb"]), when.clone(), super::swap_page::connect_button("Connect wallet")),
     };
     h.push_str(&format!(r#"<section class="ld"><div><div class="k">{title}</div><div class="n">{}</div><p>{under}</p></div>{}</section>"#, amount.strip_suffix(" BTB").map_or(amount.clone(), |n| format!("{n}<small>BTB</small>")), if action.is_empty() { String::new() } else { format!(r#"<div class="do">{action}</div>"#) }));
 
-    let hold = row("Hold BTB", "On Ethereum, from your second day in a row", "1 XP per 100 BTB", "each day you check in");
+    let most = |v: &Value| v.as_f64().unwrap_or(crate::rewards::HOLD_COUNTS_TO);
     h.push_str(r#"<div class="ql">"#);
     if let Some(w) = w {
-        h.push_str(&row("Your XP this week", "100 for each swap or bridge", &big(num(&w["xpThisWeek"])), &format!("{}% of all XP", plain_pct(num(&w["sharePct"])))));
+        let held = w["holding"]["btb"].as_f64();
+        let most = most(&w["holding"]["countsUpToBtb"]);
+        let more = if held.is_some_and(|b| b >= most) { format!("The most that counts is {}", big(most)) } else { "Hold more, get more".into() };
+        h.push_str(&row("BTB you hold", "On Ethereum. Counts each day you check in, from your second day in a row", &held.map_or("Not known now".to_string(), |b| format!("{} BTB", big(b.floor()))), &more));
+        if let Some(x) = w["holding"]["xpPerDay"].as_f64() {
+            let week = num(&w["holding"]["xpThisWeek"]);
+            h.push_str(&row("XP from holding", "1 XP a day for each 100 BTB", &format!("{} XP a day", big(x)), &if week > 0.0 { format!("{} earned this week", big(week)) } else { "none earned yet this week".into() }));
+        }
+        h.push_str(&row("Your share", "Swaps, bridges and check ins raise it too", &format!("{}%", plain_pct(num(&w["sharePct"]))), "of this Friday"));
         if let Some(b) = w["balance"]["btb"].as_f64() {
             let keep = if b <= 0.0 { "Small shares add up here" } else if w["balance"]["activeThisWeek"] == true { "Kept, you were active this week" } else { "Check in this week to keep it" };
             h.push_str(&row("Your balance", keep, &format!("{} BTB", big(b.floor())), &format!("sent at {}", big(num(&w["balance"]["sentAtBtb"])))));
         }
-        h.push_str(&row("Shared this Friday", "", &known(&r["potBtb"]), &dollars(&r["potUsd"])));
-        h.push_str(&hold);
+        h.push_str(&row("Shared this Friday", "", &known(&r["potBtb"]), ""));
     } else {
-        h.push_str(&row("Swap or bridge", "Up to 20 a day", "100 XP", ""));
-        h.push_str(&row("Check in daily", "With $1 in a pool. More each day", "Up to 50 XP", ""));
-        h.push_str(&hold);
+        h.push_str(&row("Hold BTB", "On Ethereum. Counts each day you check in, from your second day in a row", "1 XP per 100 BTB", &format!("a day, up to {} XP", big(most(&Value::Null) / 100.0))));
+        h.push_str(&row("Check in daily", "With $1 or more in a pool", "Raises your share", "more each day"));
+        h.push_str(&row("Swap or bridge", "", "Raises your share", &format!("up to {} a day", crate::rewards::TX_XP_DAILY_CAP)));
     }
     h.push_str(r#"</div><div class="ql"><a href="/nft" id="rwbears"><b class="cub" style="--n:1;--w:40px" aria-hidden="true"></b><span><b>Bears</b><small>Mint one, stake it, earn BTB</small></span><span class="r"></span></a>"#);
     if let Some(link) = w.and_then(|w| w["inviteLink"].as_str()) {
-        let xp = num(&r["wallet"]["referralXp"]);
-        h.push_str(&format!(r#"<div><span><b>Invite friends</b><small>Earn 10% of their XP{}</small><small class="mono" id="rwlink">{}</small></span><span class="r"><button type="button" class="btn" data-copy="rwlink">Copy link</button></span></div>"#, if xp > 0.0 { format!(", {} so far", big(xp)) } else { String::new() }, esc(link)));
+        h.push_str(&format!(r#"<div><span><b>Invite friends</b><small>When they earn, your share grows too</small><small class="mono" id="rwlink">{}</small></span><span class="r"><button type="button" class="btn" data-copy="rwlink">Copy link</button></span></div>"#, esc(link)));
     }
     h.push_str("</div>");
 
@@ -226,11 +227,15 @@ fn render(r: &Value, has_wallet: bool) -> String {
             };
             row(&nice_day(s(p, "weekEnded")), &state, &known(&p["btb"]), "")
         }));
-        list("Your XP", rows(&w["recentXp"], &|x| row(&esc(s(x, "reason")), &nice_day(s(x, "at")), &format!("+{}", big(num(&x["xp"]))), "")));
+        // The reason carries its points in brackets; what stays is what was done, and whether the BTB counted.
+        list("What raised your share", rows(&w["recentXp"], &|x| {
+            let (did, extra) = s(x, "reason").split_once(" (").unwrap_or((s(x, "reason"), ""));
+            row(&esc(did), &nice_day(s(x, "at")), if extra.contains("holding BTB") { "Your BTB counted" } else { "" }, "")
+        }));
     }
     list("Past weeks", rows(&r["pastWeeks"], &|w| {
         let n = |k: &str, what: &str| w[k].as_f64().map(|x| format!("{} {what}", big(x))).unwrap_or_default();
-        row(&nice_day(s(w, "weekEnded")), &n("wallets", "wallets"), &known(&w["potBtb"]), &n("totalXp", "XP"))
+        row(&nice_day(s(w, "weekEnded")), &n("wallets", "wallets"), &known(&w["potBtb"]), "")
     }));
     if !past.is_empty() {
         h.push_str(&format!(r#"<details class="more"><summary>Show more</summary>{past}</details>"#));
@@ -273,9 +278,9 @@ mod tests {
         assert_eq!(plain_pct(0.27), "0.27");
         assert_eq!(plain_pct(12.0), "12");
         let r = json!({ "potBtb": "250000.5", "potUsd": 123.45, "hoursLeft": 30.0, "pastWeeks": [{ "weekEnded": "2026-11-25", "potBtb": "100000", "wallets": 24, "totalXp": 5000 }],
-            "wallet": { "xpThisWeek": 800, "allXpThisWeek": 5000, "sharePct": 16, "estimatedBtb": 40000, "estimatedUsd": 19.2, "toClaimBtb": null, "claimable": [] } });
+            "wallet": { "holding": { "btb": 120000.7, "xpPerDay": 1200, "xpThisWeek": 3600, "countsUpToBtb": 1000000 }, "recentXp": [{ "reason": "Daily check-in, day 3 (+1200 for holding BTB)", "at": "2026-12-24T09:00:00Z", "xp": 1214 }], "referralXp": 40, "inviteLink": "https://btb.finance/mine?ref=ab12cd34", "xpThisWeek": 800, "allXpThisWeek": 5000, "sharePct": 16, "estimatedBtb": 40000, "estimatedUsd": 19.2, "toClaimBtb": null, "claimable": [] } });
         let with = render(&r, true);
-        for want in ["in 1d 6h", "250,001 BTB", "$123.45", "Your XP this week", "16% of all XP", "40,000<small>BTB</small>", "$19.20", "Past weeks", "25 Nov", "24 wallets", "5,000 XP", r#"href="/nft""#] {
+        for want in ["in 1d 6h", "250,001 BTB", "BTB you hold", "120,000 BTB", "Hold more, get more", ">16%<", "40,000<small>BTB</small>", "Past weeks", "25 Nov", "24 wallets", r#"href="/nft""#] {
             assert!(with.contains(want), "missing {want}: {with}");
         }
         // Without the check in facts there is no button; with them there is, once, until the day is done.
@@ -285,10 +290,10 @@ mod tests {
         day["wallet"]["streak"] = json!(3);
         day["wallet"]["nextCheckInXp"] = json!(16);
         let open = render(&day, true);
-        assert!(open.contains(r#"class="btn go" data-checkin"#) && open.contains(r#"id="ckmsg">+16 XP, day 4 in a row"#), "{open}");
+        assert!(open.contains(r#"class="btn go" data-checkin"#) && open.contains(r#"id="ckmsg">Day 4 in a row"#), "{open}");
         day["wallet"]["checkedInToday"] = json!(true);
         let done = render(&day, true);
-        assert!(done.contains("Checked in today") && done.contains("Day 3. Tomorrow +18 XP.") && !done.contains("data-checkin"));
+        assert!(done.contains("Checked in today") && done.contains("Day 3 in a row. Come back tomorrow.") && !done.contains("data-checkin"));
         let mut owed = r.clone();
         owed["wallet"]["claimable"] = json!([{ "amountRaw": "664941101206355450569159", "epochId": 1 }]);
         owed["wallet"]["toClaimBtb"] = json!("664941.101206355450569159");
@@ -296,10 +301,19 @@ mod tests {
         assert!(owed.contains("664,941 BTB") && owed.contains(">Claim<") && !owed.contains("amountRaw"), "{owed}");
         assert_eq!(owed.matches("btn go").count(), 1);
         let without = render(&r, false);
-        assert!(without.contains("Connect wallet") && !without.contains("Your XP"));
+        assert!(without.contains("Connect wallet") && !without.contains("BTB you hold"));
+        assert!(with.contains("1,200 XP a day") && with.contains("3,600 earned this week") && without.contains("1 XP per 100 BTB"));
+        // The user wants no dollars of BTB on this page, and only the XP that holding earns (2027-01-01).
+        for page in [&with, &open, &done, &owed, &without] {
+            assert!(!page.contains("XP this week") && !page.contains("of all XP") && !page.contains("5,000 XP") && !page.contains("$123") && !page.contains("$19") && !page.contains("1200"), "{page}");
+        }
+        assert!(with.contains("Your BTB counted") && with.contains("Daily check-in, day 3<"));
+        let mut unread = r.clone();
+        unread["wallet"]["holding"]["btb"] = Value::Null;
+        assert!(render(&unread, true).contains("Not known now"));
         // Nothing read is said, not shown as zero.
         let dark = render(&json!({ "potBtb": "0", "wallet": null }), true);
-        assert!(dark.contains("Not known now") && dark.contains("Could not read your XP") && !dark.contains(">0 BTB") && !dark.contains(">0<small>"), "{dark}");
+        assert!(dark.contains("Not known now") && dark.contains("Could not read your share") && !dark.contains(">0 BTB") && !dark.contains(">0<small>"), "{dark}");
         if let Ok(to) = std::env::var("BTB_PREVIEW") {
             day["wallet"]["checkedInToday"] = json!(false);
             day["wallet"]["inviteLink"] = json!("https://btb.finance/mine?ref=ab12cd34");

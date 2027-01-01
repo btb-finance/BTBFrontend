@@ -247,16 +247,18 @@ pub async fn mine(State(app): State<App>, h: HeaderMap) -> Response {
         let done = w["checkedInToday"] == true;
         out.push_str(&format!(
             r#"<h1>{}</h1><p class="note" id="ckmsg">{}</p>{}"#,
-            if done { "Checked in".to_string() } else { format!("+{} XP", mine_page::big(num(&w["nextCheckInXp"]))) },
+            if done { "Checked in" } else { "Check in today" },
             if done { format!("Day {} streak", mine_page::big(num(&w["streak"]))) } else { "Check in once a day".into() },
             if done { "" } else { r#"<button class="btn" data-checkin style="margin-bottom:8px">Check in</button>"# }
         ));
     }
     if wallet.is_some() && w.is_object() {
-        out.push_str(&row(None, "Your XP", "This week", "", &mine_page::big(num(&w["xpThisWeek"]))));
-        out.push_str(&row(None, "Your share", &format!("{} BTB", mine_page::big(num(&w["estimatedBtb"]))), "", &dollars(num(&w["estimatedUsd"]))));
+        if let Some(b) = w["holding"]["btb"].as_f64() {
+            out.push_str(&row(None, "You hold", "On Ethereum", "", &format!("{} BTB", mine_page::big(b.floor()))));
+        }
+        out.push_str(&row(None, "Your share", "This Friday", "", &format!("{} BTB", mine_page::big(num(&w["estimatedBtb"])))));
     }
-    out.push_str(&row(None, "Pot", &format!("{} BTB", mine_page::big(num(&r["potBtb"]))), "", &dollars(num(&r["potUsd"]))));
+    out.push_str(&row(None, "Pot", "Shared by all", "", &format!("{} BTB", mine_page::big(num(&r["potBtb"])))));
     out.push_str(&row(None, "Pays in", "Every Friday", "", &mine_page::countdown(num(&r["hoursLeft"]))));
     super::swap_page::fragment(out)
 }

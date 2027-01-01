@@ -21,6 +21,26 @@ const MANUAL: &[Section] = &[
 <li>Pick a pool and press Add LP, or open Portfolio to see what you hold.</li>
 </ol>
 <p>Signing always happens in your wallet. If your wallet is a Safe, BTB gives you a sign link that proposes the transaction to the Safe, and the other owners sign there.</p>"## },
+    Section { group: "Start here", id: "quick-start", title: "Quick start for the API", body: r##"
+<h3>1. Make a call</h3>
+<p>You need no key to try it:</p>
+<div class="copybox"><pre class="code" id="qs1">curl -s "{BASE}/api/v1/token/onchain_price?chain=base&amp;token=WETH"</pre><button data-copy="qs1">Copy</button></div>
+<h3>2. See the answer</h3>
+<pre class="code dans">{ANSWER}</pre>
+<p>This example is shortened. Every answer is JSON.</p>
+<h3>3. Get a free key</h3>
+<p>Without a key you can make 20 calls a minute, with a free key 120. Make one on <a href="/account">your account page</a> and send it with each call:</p>
+<div class="copybox"><pre class="code" id="qs2">curl -s {BASE}/api/v1/pool/top \
+  -H 'content-type: application/json' -H 'x-api-key: btb_...' \
+  -d '{"chain": "base", "sortBy": "fees", "maxRisk": "B", "limit": 5}'</pre><button data-copy="qs2">Copy</button></div>
+<h3>If something is wrong</h3>
+<p>The answer has an <code>error</code> with a <code>message</code> that says what to change. Code 429 or 402 means too many calls in this minute: wait as long as the message says, or use a key.</p>
+<h3>Next</h3>
+<ul>
+<li>Use it in Claude, ChatGPT or Cursor: <a href="/developers">add BTB to your AI app</a>.</li>
+<li>Get new prices sent to your server: <a href="#webhooks">Webhooks</a>.</li>
+<li>Look up a call: <a href="#tools">Every call</a>.</li>
+</ul>"## },
     Section { group: "Start here", id: "chains-dexes", title: "Supported chains and DEXes", body: r##"
 <table><thead><tr><th>Action</th><th>Where</th></tr></thead><tbody>
 <tr><td>Browse pools and risk</td><td>50+ chains, with live prices for pools that have $10K or more in liquidity.</td></tr>
@@ -29,6 +49,53 @@ const MANUAL: &[Section] = &[
 <tr><td>Bridge</td><td>LI.FI, from one chain to another in one signature.</td></tr>
 </tbody></table>
 <p>A few kinds of pools, such as Alandale's, are listed with their data but cannot be added to here yet. Those pools have no Add LP button.</p>"## },
+    Section { group: "How to", id: "revoke", title: "Take back token permissions", body: r##"
+<p>When you use an app, it gets permission to spend a token from your wallet. Old permissions stay until you take them back.</p>
+<ol>
+<li>Open <a href="/portfolio">Portfolio</a> with your wallet and open <b>Who can spend my tokens</b>, near the bottom.</li>
+<li>Each network has its own box. Tick the permissions you want to end, or tick none to end all of them.</li>
+<li>Press the Revoke button of that network and sign. One signature holds up to 40.</li>
+</ol>
+<p>With a Safe, all of them become one Safe transaction on that network, and the other owners sign it there. Your tokens do not move. An app asks for permission again the next time you use it.</p>
+<p>Some tokens give an app access in their own code. Nobody can take that back, so they are not in the list.</p>
+<h3>With the API</h3>
+<div class="copybox"><pre class="code" id="hw1">curl -s {BASE}/api/v1/build/revoke \
+  -H 'content-type: application/json' \
+  -d '{"chain": "base", "wallet": "0xYourWallet", "all": true}'</pre><button data-copy="hw1">Copy</button></div>
+<p>The answer has a <code>signLink</code>. Open it to check and sign.</p>"## },
+    Section { group: "How to", id: "check-lp", title: "Check if your LP earns fees", body: r##"
+<p>A position earns fees only while the price is inside its range.</p>
+<ol>
+<li>Open <a href="/lp-check">LP check</a> and paste a wallet address. You do not need to connect.</li>
+<li>Press <b>Check</b>. You see which positions are out of range, how much money earns nothing, and how far the price must move to come back.</li>
+<li>For a message when it happens again, set an <a href="/alerts">alert</a>.</li>
+</ol>
+<h3>With the API</h3>
+<div class="copybox"><pre class="code" id="hw2">curl -s {BASE}/api/v1/wallet/positions \
+  -H 'content-type: application/json' \
+  -d '{"wallet": "0xYourWallet", "chain": "base"}'</pre><button data-copy="hw2">Copy</button></div>
+<p>Each position has <code>inRange</code>, and <code>totals</code> has <code>outOfRange</code> and <code>outOfRangeUsd</code>.</p>"## },
+    Section { group: "How to", id: "see-wallet", title: "See everything in a wallet", body: r##"
+<ol>
+<li>Open <a href="/portfolio">Portfolio</a> and connect, or paste any address.</li>
+<li>You see tokens, pools, deposits, loans and rewards to collect, on all networks together.</li>
+</ol>
+<h3>With the API</h3>
+<div class="copybox"><pre class="code" id="hw3">curl -s {BASE}/api/v1/wallet/overview \
+  -H 'content-type: application/json' \
+  -d '{"wallet": "0xYourWallet"}'</pre><button data-copy="hw3">Copy</button></div>
+<p>A wallet is read in full once an hour, and <code>dataAge</code> says how old that read is. Use <code>wallet/tokens</code> for the tokens only.</p>"## },
+    Section { group: "How to", id: "best-yield", title: "Find the best rate for a token", body: r##"
+<ol>
+<li>Open <a href="/earn">Earn</a> and pick your token and network.</li>
+<li>Look at the 30 day rate too, not only the rate of today. A high rate often falls back.</li>
+<li>Where BTB can build the deposit, press Deposit and sign.</li>
+</ol>
+<h3>With the API</h3>
+<div class="copybox"><pre class="code" id="hw4">curl -s {BASE}/api/v1/yield/compare \
+  -H 'content-type: application/json' \
+  -d '{"token": "USDC", "chain": "base", "limit": 5}'</pre><button data-copy="hw4">Copy</button></div>
+<p><code>baseApyPct</code> is paid in the token itself. <code>rewardApyPct</code> is paid in another token and can stop. <code>steady</code> is false when the rate jumped.</p>"## },
     Section { group: "Pools and liquidity", id: "pools", title: "Pools", body: r##"
 <p>The list can be filtered by chain, DEX, risk, minimum TVL, stable pairs and real world assets, and sorted by fees, APR or TVL. Each pool card shows APR, TVL and 24 hour fees.</p>
 <ul>
@@ -97,6 +164,11 @@ const FAQ: &[(&str, &str)] = &[
     ("Where does the data come from?", "Pool state is read from the chain through a pool of public nodes, and pool lists come from public indexes. Prices come from on chain pools."),
 ];
 
+/// One call of each group with what it really answered, fields left out to keep it short.
+#[derive(serde::Deserialize)]
+struct Example { group: String, path: String, body: String, answer: String }
+static EXAMPLES: std::sync::LazyLock<Vec<Example>> = std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../assets/doc_examples.json")).expect("doc_examples.json"));
+
 pub async fn docs(h: HeaderMap) -> Response {
     static BODY_CACHE: std::sync::LazyLock<std::sync::RwLock<HashMap<String, String>>> =
         std::sync::LazyLock::new(|| std::sync::RwLock::new(HashMap::new()));
@@ -118,6 +190,16 @@ pub async fn docs(h: HeaderMap) -> Response {
     let mut tools = String::from(r##"<p>Call them over MCP, or with GET or POST at the address shown. Send your key as <span class="mono">x-api-key</span>. The same list as JSON: <a href="/api/v1/tools">/api/v1/tools</a>.</p><i id="routes"></i><i id="older-names"></i><label for="tq" class="vh">Find a call</label><input id="tq" class="tq" type="search" placeholder="Find a call: swap, pool, wallet" autocomplete="off">"##);
     for g in crate::registry_tools::GROUPS {
         tools.push_str(&format!(r#"<details class="fg" id="tool-{}"><summary>{}</summary>"#, g.name, esc(g.title)));
+        if let Some(x) = EXAMPLES.iter().find(|x| x.group == g.name) {
+            tools.push_str(&format!(
+                r#"<div class="copybox"><pre class="code" id="eg-{0}">curl -s {1}/api/v1/{2} \
+  -H 'content-type: application/json' \
+  -d '{3}'</pre><button data-copy="eg-{0}">Copy</button></div><p class="muted">A real answer of January 1, 2027, shortened:</p><pre class="code dans">{4}</pre><h3>Calls</h3>"#,
+                g.name, esc(&base), x.path, esc(&x.body), esc(&x.answer),
+            ));
+        } else if g.name == "manage" {
+            tools.push_str(r##"<p>These calls save something in your account, so they need your key. <a href="#webhooks">Webhooks</a> has an example.</p>"##);
+        }
         for a in crate::registry_tools::group_actions(g.name) {
             let schema = crate::registry_tools::legacy_schema(a.legacy);
             let required: Vec<&str> = schema["required"].as_array().into_iter().flatten().filter_map(|x| x.as_str()).collect();
@@ -144,7 +226,7 @@ pub async fn docs(h: HeaderMap) -> Response {
 
     // ---- assemble: the index, then every section ----
     struct Out<'a> { group: &'a str, id: String, title: String, body: String }
-    let mut all: Vec<Out> = MANUAL.iter().map(|m| Out { group: m.group, id: m.id.into(), title: m.title.into(), body: m.body.into() }).collect();
+    let mut all: Vec<Out> = MANUAL.iter().map(|m| Out { group: m.group, id: m.id.into(), title: m.title.into(), body: m.body.replace("{BASE}", &esc(&base)).replace("{ANSWER}", &esc(&EXAMPLES[0].answer)) }).collect();
     all.push(Out { group: "API", id: "webhooks".into(), title: "Webhooks".into(), body: webhooks(&base) });
     all.push(Out { group: "API", id: "tools".into(), title: "Every call".into(), body: tools });
     all.push(Out { group: "Help", id: "faq".into(), title: "Questions".into(), body: faq });
@@ -237,6 +319,7 @@ const STYLE: &str = r#"<style>
 .dsec{max-width:760px;padding:0 0 16px;margin:0 0 16px;border-bottom:.5px solid var(--sep);scroll-margin-top:72px}.dsec[hidden]{display:none}
 .dsec h2{font-size:var(--t-title);margin:0 0 4px;letter-spacing:var(--tight)}.dsec h3{font-size:var(--t-head);margin:14px 0 4px}
 .dsec p,.dsec li{line-height:1.55;font-size:var(--t-body);color:var(--soft)}.dsec :is(p,li) b{color:var(--text);font-weight:600}.dsec p{margin:12px 0}.dsec ul,.dsec ol{margin:12px 0;padding-left:24px;display:grid;gap:8px}
+.dans{margin:12px 0;padding:14px 18px;border-radius:var(--r);background:var(--card);overflow-x:auto}.fg>h3{margin:10px 0 4px}
 .dsec table{width:100%;margin:12px 0;table-layout:auto}.dsec td,.dsec th{vertical-align:top;white-space:normal;overflow-wrap:anywhere}.dsec td:first-child{white-space:nowrap}.dsec .scroll table{margin:0}
 .dtoc.dtoc input,.dtoc-m input,.tq{width:100%;height:var(--ctl);box-sizing:border-box;margin:0 0 10px;padding:0 16px;border:0;border-radius:999px;background:var(--fill);color:var(--text);font:inherit}.tq{margin:8px 0 14px}
 .dnav{display:block}:is(.fg,.fn)[hidden]{display:none}:is(.fg,.fn,.dsec h3){scroll-margin-top:72px}
@@ -272,3 +355,32 @@ function show(){var e=null;try{e=location.hash.length>1&&document.getElementById
 addEventListener('hashchange',show);show();
 r.querySelector('.dback').addEventListener('click',function(e){e.preventDefault();e.stopPropagation();history.pushState({},'','/docs');show()});
 })();"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An example that no longer fits its call would teach people a call that fails.
+    #[test]
+    fn every_group_has_an_example_that_fits_its_call() {
+        for g in crate::registry_tools::GROUPS.iter().filter(|g| g.name != "manage") {
+            let x = EXAMPLES.iter().find(|x| x.group == g.name).unwrap_or_else(|| panic!("no example for {}", g.name));
+            let a = crate::registry_tools::group_actions(g.name).into_iter().find(|a| x.path == format!("{}/{}", a.group, a.action)).unwrap_or_else(|| panic!("no call {}", x.path));
+            let schema = crate::registry_tools::legacy_schema(a.legacy);
+            let body: Map<String, Value> = serde_json::from_str(&x.body).unwrap();
+            for k in body.keys() { assert!(schema["properties"].get(k).is_some(), "{} has no argument {k}", x.path); }
+            for k in schema["required"].as_array().into_iter().flatten() { assert!(body.contains_key(k.as_str().unwrap()), "{} needs {k}", x.path); }
+            assert!(serde_json::from_str::<Value>(&x.answer).is_ok());
+        }
+    }
+
+    #[test]
+    fn calls_in_the_manual_exist() {
+        for m in MANUAL {
+            for p in m.body.split("{BASE}/api/v1/").skip(1) {
+                let p: String = p.chars().take_while(|c| c.is_ascii_lowercase() || "_/".contains(*c)).collect();
+                assert!(crate::registry_tools::ACTIONS.iter().any(|a| p == format!("{}/{}", a.group, a.action)), "{}: {p}", m.id);
+            }
+        }
+    }
+}

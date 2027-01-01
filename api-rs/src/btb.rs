@@ -314,7 +314,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
     // Every number but the balances comes from Postgres (src/rewards.rs). A server without the rewards, as in local use,
     // still answers with the pot, and with no weeks and no wallet.
     let live = crate::rewards::live();
-    let (btb, pool, owed, epochs, status, price) = futures::join!(
+    let (btb, pool, owed, epochs, status, price, held) = futures::join!(
         u(http, BTB, "balanceOf(address)", t.to_vec()),
         u(http, WRAPPER, "balanceOf(address)", t.to_vec()),
         async { if live { crate::rewards::owed_raw().await } else { 0 } },
@@ -326,6 +326,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
             }
         },
         btb_price(http),
+        async { match wallet { Some(w) if live => crate::rewards::held(http, w).await, _ => None } },
     );
     // The pool-token tax the treasury holds becomes BTB at 1,000,000:1 on Friday.
     let pot_raw = (btb + pool / 1_000_000).saturating_sub(owed);
@@ -356,6 +357,7 @@ pub async fn rewards(http: &reqwest::Client, wallet: Option<&str>) -> Value {
             "estimatedBtb": crate::pools::num((pot * share).round()),
             "estimatedUsd": price.map(|p| crate::pools::num((pot * share * p * 100.0).round() / 100.0)),
             "toClaimBtb": s["claimable"].as_array().filter(|l| !l.is_empty()).map(|l| units(l.iter().filter_map(|c| c["amountRaw"].as_str()?.parse::<u128>().ok()).sum(), 18)),
+            "holding": { "btb": held, "xpPerDay": held.map(|b| crate::rewards::hold_bonus_xp(Some(b), Some(b))), "xpThisWeek": s["holdXpThisWeek"], "countsUpToBtb": crate::rewards::HOLD_COUNTS_TO, "note": "BTB held on Ethereum raises the share on each day the wallet checks in, from its second day in a row." },
             "claimable": s["claimable"], "lastWeek": s["lastEpoch"],
             "note": "The estimate moves until Friday: more fees grow the pot, more XP from others shrinks the share.",
         });

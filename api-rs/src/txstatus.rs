@@ -150,17 +150,26 @@ pub async fn tx_status(a: &Map<String, Value>, http: &reqwest::Client, catalog: 
     let link = explorer.map(|e| json!(format!("{e}/tx/{hash}"))).unwrap_or(Value::Null);
     // A transaction BTB built earns its sender XP once it confirms (src/rewards.rs checks it really is one).
     crate::rewards::seen(http, chain_id, &hash);
-    let Some(receipt) = rpc(http, chain_id, "eth_getTransactionReceipt", json!([hash])).await else {
-        let tx = rpc(http, chain_id, "eth_getTransactionByHash", json!([hash])).await;
+    let unread = |_| ToolError("No node of this chain answered, so nothing is known about this transaction yet. Try again in a minute, and do not send it again before that.".into());
+    let receipt = match rpc(http, chain_id, "eth_getTransactionReceipt", json!([hash])).await {
+        Some(r) => Some(r),
+        None => crate::rpcpool::seek(http, chain_id, "eth_getTransactionReceipt", json!([hash])).await.map_err(unread)?,
+    };
+    let Some(receipt) = receipt else {
+        let tx = crate::rpcpool::seek(http, chain_id, "eth_getTransactionByHash", json!([hash])).await.map_err(unread)?;
         return Ok(if tx.is_some() {
             json!({ "chainId": chain_id, "hash": hash, "status": "pending", "note": "Sent but not in a block yet. Check again in a few seconds.", "link": link })
         } else {
-            json!({ "chainId": chain_id, "hash": hash, "status": "not_found", "note": "No transaction with this hash on this chain. Check the chain, or that it was sent.", "link": link })
+            json!({ "chainId": chain_id, "hash": hash, "status": "not_found", "note": "None of the nodes asked has a transaction with this hash. Check the chain, and look at the explorer link before sending it again.", "link": link })
         });
     };
+    let old = async |method: &str, params: Value| match rpc(http, chain_id, method, params.clone()).await {
+        Some(v) => Some(v),
+        None => crate::rpcpool::seek(http, chain_id, method, params).await.ok().flatten(),
+    };
     let (tx, block, cat) = futures::join!(
-        rpc(http, chain_id, "eth_getTransactionByHash", json!([hash])),
-        rpc(http, chain_id, "eth_getBlockByNumber", json!([receipt["blockNumber"].clone(), false])),
+        old("eth_getTransactionByHash", json!([hash])),
+        old("eth_getBlockByNumber", json!([receipt["blockNumber"].clone(), false])),
         catalog.get(http, chain_id),
     );
     let from = receipt["from"].as_str().unwrap_or("").to_lowercase();

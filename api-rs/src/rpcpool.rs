@@ -344,6 +344,22 @@ async fn send(http: &reqwest::Client, chain: i64, body: &Value, timeout: Duratio
     Err(last)
 }
 
+/// Something old, such as a transaction: many public nodes keep only the last days and answer null for the rest, as if it
+/// never was. Eight nodes are asked at once and the first that has it wins. `Ok(None)`: nodes answered, none has it.
+pub async fn seek(http: &reqwest::Client, chain: i64, method: &str, params: Value) -> Result<Option<Value>, String> {
+    let body = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let mut asked: futures::stream::FuturesUnordered<_> = order(chain).into_iter().take(8).map(|u| try_one(http, chain, u, &body, Duration::from_secs(6))).collect();
+    let mut out = Err("no RPC for this chain".to_string());
+    while let Some(r) = futures::StreamExt::next(&mut asked).await {
+        match r {
+            Ok(v) if !v["result"].is_null() => return Ok(Some(v["result"].clone())),
+            Ok(_) => out = Ok(None),
+            Err(e) => if out.is_err() { out = Err(e) },
+        }
+    }
+    out
+}
+
 /// Nodes that did not run a program sent with a call (onecall.rs), and when: they get only plain calls for a while.
 static NO_PROGRAM: std::sync::LazyLock<Mutex<HashMap<&'static str, Instant>>> = std::sync::LazyLock::new(Default::default);
 

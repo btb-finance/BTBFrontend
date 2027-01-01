@@ -144,11 +144,13 @@ pub fn week_milestone_xp(streak: i64) -> f64 {
 /// 1 XP per 100 BTB held since the last check-in (the lower of then and now), at most 10,000.
 pub fn hold_bonus_xp(before: Option<f64>, now: Option<f64>) -> f64 {
     match (before, now) {
-        (Some(a), Some(b)) => (a.min(b) / 100.0).floor().clamp(0.0, 10_000.0),
+        (Some(a), Some(b)) => (a.min(b) / 100.0).floor().clamp(0.0, HOLD_COUNTS_TO / 100.0),
         _ => 0.0,
     }
 }
 pub const REFERRAL_SHARE: f64 = 0.1;
+/// BTB held above this adds nothing more.
+pub const HOLD_COUNTS_TO: f64 = 1_000_000.0;
 pub const TX_XP: f64 = 100.0;
 pub const TX_XP_DAILY_CAP: i64 = 20;
 pub const LP_MIN_USD: f64 = 1.0;
@@ -252,6 +254,11 @@ fn to_f(x: U256) -> f64 {
 }
 
 /// BTB held now, and at a random block in the last day (so one balance passed wallet to wallet earns once).
+/// BTB in the wallet on Ethereum now; None when it could not be read, never a zero.
+pub async fn held(http: &reqwest::Client, wallet: &str) -> Option<f64> {
+    balance_of(http, BTB, wallet, "latest").await.ok().map(to_f)
+}
+
 async fn btb_now_and_before(http: &reqwest::Client, wallet: &str) -> (Option<f64>, Option<f64>) {
     let now = balance_of(http, BTB, wallet, "latest").await.ok().map(to_f);
     let mut b = [0u8; 4];
@@ -642,6 +649,11 @@ pub async fn past_weeks(limit: i64) -> Vec<Value> {
         .collect()
 }
 
+/// The XP for holding inside a check-in's reason: "Daily check-in, day 8 (+50 week streak bonus, +1200 for holding BTB)".
+fn hold_xp_in(reason: &str) -> f64 {
+    reason.split_once(" for holding BTB").and_then(|(a, _)| a.rsplit_once('+')).and_then(|(_, n)| n.replace(',', "").parse().ok()).unwrap_or(0.0)
+}
+
 /// One wallet: this week's XP against everyone's, streak, recent XP, and what was sent to it.
 pub async fn wallet_status(wallet: &str) -> Value {
     let Some(db) = db() else { return Value::Null };
@@ -653,6 +665,7 @@ pub async fn wallet_status(wallet: &str) -> Value {
     let (total, earners): (Option<f64>, i64) = sqlx::query_as("SELECT sum(points), count(*) FROM rw_points WHERE epoch = $1 AND points > 0").bind(epoch).fetch_one(db).await.unwrap_or((None, 0));
     let user: Option<(Option<i64>, i32, i32, i32, f64, f64)> = sqlx::query_as("SELECT last_checkin, streak, longest, checkins, points, referral_xp FROM rw_users WHERE wallet = $1").bind(&w).fetch_optional(db).await.ok().flatten();
     let recent: Vec<(i64, f64, String)> = sqlx::query_as("SELECT at, xp, reason FROM rw_log WHERE wallet = $1 ORDER BY at DESC LIMIT 12").bind(&w).fetch_all(db).await.unwrap_or_default();
+    let held_log: Vec<String> = sqlx::query_scalar("SELECT reason FROM rw_log WHERE wallet = $1 AND at >= $2 AND reason LIKE '%for holding BTB%'").bind(&w).bind(epoch_window(epoch as i64).0).fetch_all(db).await.unwrap_or_default();
     let paid: Vec<(i32, String, String, Option<String>)> = sqlx::query_as(
         "SELECT p.epoch, p.amount_raw, p.state, b.tx_hash FROM rw_payouts p LEFT JOIN rw_batches b ON b.id = p.batch_id WHERE p.wallet = $1 ORDER BY p.epoch DESC LIMIT 8",
     )
@@ -667,6 +680,7 @@ pub async fn wallet_status(wallet: &str) -> Value {
     json!({
         "myPoints": mine, "requestedPointsTotal": total.unwrap_or(0.0), "requesterCount": earners, "claimable": 0,
         "balance": { "btb": to_f(waiting), "sentAtBtb": MIN_PAYOUT_BTB, "activeThisWeek": kept },
+        "holdXpThisWeek": held_log.iter().map(|r| hold_xp_in(r)).sum::<f64>(),
         "checkedInToday": checked_today, "streak": streak, "longestStreak": longest, "checkIns": checkins,
         "lifetimeXp": points, "referralXp": ref_xp, "inviteCode": w.get(2..10),
         "nextCheckInXp": daily_xp(streak as i64 + if checked_today { 0 } else { 1 }),
@@ -1464,6 +1478,8 @@ mod tests {
         assert_eq!(week_milestone_xp(8), 0.0);
         assert_eq!(hold_bonus_xp(Some(5_000.0), Some(1_250.0)), 12.0);
         assert_eq!(hold_bonus_xp(Some(1e9), Some(1e9)), 10_000.0);
+        assert_eq!(hold_xp_in(&format!("Daily check-in, day 8 (+50 week streak bonus, +{} for holding BTB)", crate::pools::num_text(1200.0))), 1200.0);
+        assert_eq!(hold_xp_in("Daily check-in, day 7 (+50 week streak bonus)"), 0.0);
         assert_eq!(hold_bonus_xp(None, Some(1e6)), 0.0);
         // A Friday 2026-12-11 00:00 UTC starts a week.
         let fri = chrono::DateTime::parse_from_rfc3339("2026-12-11T00:00:00Z").unwrap().timestamp_millis();

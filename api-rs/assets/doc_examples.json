@@ -1,0 +1,80 @@
+[
+ {
+  "group": "token",
+  "path": "token/onchain_price",
+  "body": "{\"chain\": \"base\", \"token\": \"WETH\"}",
+  "answer": "{\n  \"chain\": \"Base\",\n  \"token\": \"0x4200000000000000000000000000000000000006\",\n  \"symbol\": \"WETH\",\n  \"priceUsd\": 1613.4160556455602,\n  \"confidence\": \"high\",\n  \"secondsAgo\": 4\n}"
+ },
+ {
+  "group": "pool",
+  "path": "pool/top",
+  "body": "{\"chain\": \"base\", \"sortBy\": \"fees\", \"maxRisk\": \"B\", \"limit\": 1}",
+  "answer": "{\n  \"count\": 1,\n  \"total\": 196,\n  \"pools\": [\n    {\n      \"key\": \"base:0x6c561b446416e1a00e8e93e221854d6ea4171372\",\n      \"pair\": \"WETH-USDC\",\n      \"chain\": \"Base\",\n      \"dex\": \"Uniswap V3\",\n      \"feePct\": 0.3,\n      \"tvlUsd\": 73809384,\n      \"aprPct\": 113.52,\n      \"aprKind\": \"measured ±5% range APR\",\n      \"fees24hUsd\": 64400,\n      \"risk\": \"A\"\n    }\n  ]\n}"
+ },
+ {
+  "group": "yield",
+  "path": "yield/compare",
+  "body": "{\"token\": \"USDC\", \"chain\": \"base\", \"limit\": 1}",
+  "answer": "{\n  \"matches\": 32,\n  \"markets\": [\n    {\n      \"protocol\": \"Morpho\",\n      \"name\": \"Noon Ecosystem Vault\",\n      \"chain\": \"Base\",\n      \"token\": \"USDC\",\n      \"address\": \"0x8b12106a70fe2f8bb255f691f1cf9a9ccfb278af\",\n      \"totalApyPct\": 11.62,\n      \"baseApyPct\": 8.53,\n      \"rewardApyPct\": 3.09,\n      \"apy30dPct\": 6,\n      \"steady\": false,\n      \"tvlUsd\": 3800599\n    }\n  ]\n}"
+ },
+ {
+  "group": "lend",
+  "path": "lend/rates",
+  "body": "{\"token\": \"USDC\", \"chain\": \"base\", \"limit\": 1}",
+  "answer": "{\n  \"count\": 1,\n  \"markets\": [\n    {\n      \"protocol\": \"Morpho\",\n      \"chain\": \"Base\",\n      \"market\": \"NOONECOUSDC vault\",\n      \"supplyApyPct\": 11.62,\n      \"avg30dApyPct\": 6,\n      \"tvlUsd\": 3800599,\n      \"asOf\": \"2027-01-01T12:36:45Z\"\n    }\n  ]\n}"
+ },
+ {
+  "group": "wallet",
+  "path": "wallet/tokens",
+  "body": "{\"wallet\": \"0x4225fc4876c4fcda39c12e237df5437b81dd1869\", \"chain\": \"base\", \"minUsd\": 10}",
+  "answer": "{\n  \"wallet\": \"0x4225fc4876c4fcda39c12e237df5437b81dd1869\",\n  \"totalUsd\": 316.99,\n  \"tokens\": [\n    {\n      \"chain\": \"base\",\n      \"address\": \"0x311935cd80b76769bf2ecc9d8ab7635b2139cf82\",\n      \"symbol\": \"SOL\",\n      \"balance\": \"5.21729982\",\n      \"priceUsd\": 60.75826813869363,\n      \"usd\": 316.99\n    }\n  ]\n}"
+ },
+ {
+  "group": "perps",
+  "path": "perps/funding_rates",
+  "body": "{\"symbol\": \"ETH\", \"limit\": 1}",
+  "answer": "{\n  \"coverage\": \"19 of 21 venues reporting\",\n  \"matched\": 22,\n  \"rates\": [\n    {\n      \"venue\": \"Deribit\",\n      \"symbol\": \"ETH\",\n      \"market\": \"ETH-PERPETUAL\",\n      \"ratePerPaymentPct\": 0.027,\n      \"intervalHours\": 8.0,\n      \"aprPct\": 29.57,\n      \"earned7dPct\": 0.1649,\n      \"earned30dPct\": -0.0121\n    }\n  ]\n}"
+ },
+ {
+  "group": "stocks",
+  "path": "stocks/rwa_tokens",
+  "body": "{\"type\": \"treasury\", \"limit\": 1}",
+  "answer": "{\n  \"matched\": 22,\n  \"totalMarketCapUsd\": 9418466778.9,\n  \"tokens\": [\n    {\n      \"name\": \"BlackRock USD Institutional Digital Liquidity Fund\",\n      \"symbol\": \"BUIDL\",\n      \"types\": [\n        \"treasury\",\n        \"money-market-fund\"\n      ],\n      \"issuer\": \"BlackRock (Securitize)\",\n      \"mainChain\": {\n        \"chain\": \"ethereum\",\n        \"address\": \"0x7712c34205737192402172409a8f7ccef8aa2aec\"\n      }\n    }\n  ]\n}"
+ },
+ {
+  "group": "scan",
+  "path": "scan/depeg",
+  "body": "{}",
+  "answer": "{\n  \"coverage\": \"17 of 19 pegged assets reporting\",\n  \"count\": 4,\n  \"alerts\": [\n    {\n      \"symbol\": \"RETH\",\n      \"reference\": \"WETH\",\n      \"chain\": \"Ethereum\",\n      \"priceUsd\": 1845.6784,\n      \"impliedRatio\": 1.144,\n      \"referenceRatio\": 1.179,\n      \"deviationPct\": -2.971,\n      \"direction\": \"discount\"\n    }\n  ]\n}"
+ },
+ {
+  "group": "market",
+  "path": "market/gas",
+  "body": "{\"chain\": \"base\"}",
+  "answer": "{\n  \"count\": 1,\n  \"chains\": [\n    {\n      \"chain\": \"Base\",\n      \"nativeToken\": \"ETH\",\n      \"gasPriceGwei\": 0.006,\n      \"estCostUsd\": {\n        \"transfer\": 0.0003,\n        \"swap\": 0.0027,\n        \"lpMint\": 0.0052\n      }\n    }\n  ]\n}"
+ },
+ {
+  "group": "contract",
+  "path": "contract/read",
+  "body": "{\"chain\": \"base\", \"address\": \"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913\", \"function\": \"totalSupply\"}",
+  "answer": "{\n  \"chainId\": 8453,\n  \"contract\": \"0x833589fcd6edb6e08f4c7c32d4f71b54bda02913\",\n  \"function\": \"totalSupply()\",\n  \"outputs\": [\n    \"uint256\"\n  ],\n  \"result\": \"4308077114402828\"\n}"
+ },
+ {
+  "group": "build",
+  "path": "build/swap",
+  "body": "{\"chain\": \"base\", \"wallet\": \"0xYourWallet\", \"tokenIn\": \"USDC\", \"tokenOut\": \"WETH\", \"amount\": \"10\"}",
+  "answer": "{\n  \"summary\": \"Swap 10 USDC for about 0.00613 WETH on Base.\",\n  \"quote\": {\n    \"amountIn\": \"10\",\n    \"symbolIn\": \"USDC\",\n    \"amountOut\": \"0.00613\",\n    \"symbolOut\": \"WETH\",\n    \"minReceived\": \"0.006099239846256748\",\n    \"priceImpactPct\": 0.1,\n    \"btbFeePct\": 1\n  },\n  \"simulation\": {\n    \"status\": \"passed\"\n  },\n  \"signLink\": \"https://btb.finance/sign/...\",\n  \"expiresInSeconds\": 900\n}"
+ },
+ {
+  "group": "tx",
+  "path": "tx/status",
+  "body": "{\"chain\": \"ethereum\", \"hash\": \"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\"}",
+  "answer": "{\n  \"chainId\": 1,\n  \"hash\": \"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060\",\n  \"status\": \"confirmed\",\n  \"block\": 46147,\n  \"time\": \"2015-08-07T03:30:33.000Z\",\n  \"from\": \"0xa1e4380a3b1f749673e270229993ee55f35663b4\",\n  \"to\": \"0x5df9b87991262f6ba471f09758cde1c0fc1de734\",\n  \"nativeSent\": \"0.000000000000031337 ETH\",\n  \"fee\": \"1.05 ETH\"\n}"
+ },
+ {
+  "group": "btb",
+  "path": "btb/rewards",
+  "body": "{}",
+  "answer": "{\n  \"potBtb\": \"5769.218489448071741807\",\n  \"potUsd\": 0.12,\n  \"paysAt\": \"2027-01-08T00:00:00+00:00\",\n  \"hoursLeft\": 154.9\n}"
+ }
+]
