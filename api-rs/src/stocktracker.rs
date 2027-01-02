@@ -31,12 +31,12 @@ pub struct IssuerMeta {
 
 pub const ISSUER_REGISTRY: &[IssuerMeta] = &[
     IssuerMeta { name: "Coinbase", legal_entity: "Coinbase Onchain SPV Ltd", flag: "verified", coverage_source: "coinbase_api" },
-    IssuerMeta { name: "Robinhood", legal_entity: "Robinhood Assets (Jersey) Limited", flag: "verified", coverage_source: "coingecko" },
-    IssuerMeta { name: "Robinhood EU", legal_entity: "Robinhood Assets (Jersey) Limited", flag: "verified", coverage_source: "coingecko" },
-    IssuerMeta { name: "xStocks (Backed)", legal_entity: "Backed Assets (JE) Limited", flag: "verified", coverage_source: "coingecko" },
-    IssuerMeta { name: "Backed", legal_entity: "Backed Assets (JE) Limited", flag: "verified", coverage_source: "coingecko" },
+    IssuerMeta { name: "Robinhood", legal_entity: "Robinhood Assets (Jersey) Limited", flag: "verified", coverage_source: "issuer" },
+    IssuerMeta { name: "Robinhood EU", legal_entity: "Robinhood Assets (Jersey) Limited", flag: "verified", coverage_source: "issuer" },
+    IssuerMeta { name: "xStocks (Backed)", legal_entity: "Backed Assets (JE) Limited", flag: "verified", coverage_source: "issuer" },
+    IssuerMeta { name: "Backed", legal_entity: "Backed Assets (JE) Limited", flag: "verified", coverage_source: "issuer" },
     IssuerMeta { name: "bStocks", legal_entity: "BTech Holdings Limited", flag: "verified", coverage_source: "coingecko" },
-    IssuerMeta { name: "Ondo", legal_entity: "Ondo Global Markets (BVI) Limited", flag: "verified", coverage_source: "coingecko" },
+    IssuerMeta { name: "Ondo", legal_entity: "Ondo Global Markets (BVI) Limited", flag: "verified", coverage_source: "issuer" },
     IssuerMeta { name: "ST0x", legal_entity: "ST0x (S01 Issuer GmbH)", flag: "verified", coverage_source: "coingecko" },
     IssuerMeta { name: "Dinari", legal_entity: "Dinari Global, Inc.", flag: "verified", coverage_source: "coingecko" },
     IssuerMeta { name: "Securitize", legal_entity: "Securitize Markets, LLC", flag: "verified", coverage_source: "coingecko" },

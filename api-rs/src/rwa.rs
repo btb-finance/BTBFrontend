@@ -134,6 +134,9 @@ pub fn chain_id_of(chain: &str) -> Option<i64> {
         "arc" => Some(5042),
         "ink" => Some(57073),
         "plume" => Some(98866),
+        "robinhood" => Some(4663),
+        "mantle" => Some(5000),
+        "etherlink" => Some(42793),
         _ => None,
     }
 }
@@ -166,6 +169,7 @@ pub struct Token {
 
 /// None in kyc, us or how: not known.
 #[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Own {
     pub source: String,
     pub link: String,
@@ -177,6 +181,11 @@ pub struct Own {
     pub kyc: Option<String>,
     pub us: Option<String>,
     pub how: Option<String>,
+    /// From the issuer's own public list (issuers.rs): the share behind it, its picture and the dollars for one token.
+    pub ticker: Option<String>,
+    pub logo: Option<String>,
+    pub quote: Option<f64>,
+    pub listed: bool,
 }
 
 /// Joins what the projects say to the catalog, by address on a chain. What the catalog has already stays; gaps are filled.
@@ -196,6 +205,7 @@ fn join_own(tokens: &mut HashMap<String, Token>, found: Vec<Token>) {
                 if t.market_cap <= 0.0 {
                     t.market_cap = f.market_cap;
                 }
+                t.isin = t.isin.take().or(f.isin);
                 t.own = f.own;
             }
         }
@@ -272,20 +282,22 @@ pub fn match_token(address: Option<&str>, symbol: &str) -> Option<(String, Strin
     Some((t.symbol.clone(), t.types.first().cloned().unwrap_or_default(), t.issuer.clone()))
 }
 
+/// After CoinGecko refused us it is left alone for the rest of the round: it only fills gaps.
+static CG_REFUSED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 async fn cg(http: &reqwest::Client, path: &str) -> Option<Value> {
-    // A demo key, when set, lifts the public rate limit.
-    let key = crate::keys::get("COINGECKO_API_KEY");
-    for attempt in 0..4 {
-        let mut rb = http.get(format!("https://api.coingecko.com/api/v3/{path}")).timeout(Duration::from_secs(30)).header("accept", "application/json");
-        if let Some(k) = &key {
-            rb = rb.header("x-cg-demo-api-key", k);
+    use std::sync::atomic::Ordering::Relaxed;
+    for attempt in 0..3 {
+        if CG_REFUSED.load(Relaxed) {
+            return None;
         }
-        match rb.send().await {
-            Ok(r) if r.status().as_u16() == 429 => tokio::time::sleep(Duration::from_secs(20 * (attempt + 1))).await,
+        match http.get(format!("https://api.coingecko.com/api/v3/{path}")).timeout(Duration::from_secs(30)).header("accept", "application/json").send().await {
             Ok(r) if r.status().is_success() => return r.json().await.ok(),
-            _ => tokio::time::sleep(Duration::from_secs(5)).await,
+            Ok(r) if r.status().as_u16() != 429 && r.status().is_client_error() => return None,
+            _ => tokio::time::sleep(Duration::from_secs(30 * (attempt + 1))).await,
         }
     }
+    CG_REFUSED.store(true, Relaxed);
     None
 }
 
@@ -501,6 +513,7 @@ pub async fn refresh_coinbase(http: &reqwest::Client) -> usize {
 pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
     let mut by_id: HashMap<String, Token> = HashMap::new();
     let mut failed: Vec<&str> = vec![];
+    CG_REFUSED.store(false, std::sync::atomic::Ordering::Relaxed);
     let pace = || tokio::time::sleep(Duration::from_millis(2_500));
     for (cat, ty) in TYPES {
         for page in 1..=4 {
@@ -658,13 +671,29 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
         }
     }
 
-    join_own(&mut by_id, crate::rwasources::all(http).await);
-
-    if by_id.is_empty() {
-        anyhow::bail!("Both CoinGecko and Coinbase answered nothing");
-    }
+    // CoinGecko refused: the last catalog is the ground, and the issuers' own lists renew it.
+    let refused = CG_REFUSED.load(std::sync::atomic::Ordering::Relaxed);
     if let Some(old) = CATALOG.read().unwrap().as_ref() {
         keep_unread(&mut by_id, &old.tokens, &failed);
+        if refused {
+            stand_on(&mut by_id, &old.tokens);
+        }
+    }
+    join_own(&mut by_id, crate::rwasources::all(http).await);
+    for (name, list) in crate::issuers::all(http).await {
+        match list {
+            Some(l) => join_own(&mut by_id, l),
+            None => tracing::warn!(source = name, "issuers: not read, keeping the last list"),
+        }
+    }
+    // After joining, so a token is also counted on the chains only the catalog knew.
+    let mut listed: Vec<&mut Token> = by_id.values_mut().filter(|t| t.own.as_ref().is_some_and(|o| o.listed)).collect();
+    crate::issuers::measure(http, &mut listed).await;
+
+    if by_id.is_empty() {
+        anyhow::bail!("No source answered");
+    }
+    if let Some(old) = CATALOG.read().unwrap().as_ref() {
         keep_own(&mut by_id, &old.tokens);
     }
     let mut tokens: Vec<Token> = by_id.into_values().collect();
@@ -677,13 +706,13 @@ pub async fn refresh(http: &reqwest::Client) -> anyhow::Result<usize> {
     *CATALOG.write().unwrap() = Some(cat);
     if !failed.is_empty() {
         failed.dedup();
-        anyhow::bail!("not read: {}", failed.join(", "));
+        tracing::warn!(kinds = failed.join(", "), "rwa: CoinGecko did not answer for these; the issuers' lists and the last catalog stand in");
     }
     Ok(n)
 }
 
-/// The list again every 12 hours; sooner while a part of it could not be read.
-pub fn start(http: reqwest::Client) {
+/// The list again every 12 hours. Never sooner because an outside service refused: asking more only makes that worse.
+pub fn start(http: reqwest::Client, db: Option<sqlx::PgPool>, snap: crate::snapshot::Shared) {
     tokio::spawn(async move {
         loop {
             crate::lastrun::job("rwa", "start");
@@ -693,11 +722,28 @@ pub fn start(http: reqwest::Client) {
                 Ok(n) => {
                     crate::feedgen::bump();
                     tracing::info!(job = "rwa", markets = n, "indexed");
+                    if let Some(db) = &db {
+                        // Right after a start the pools may not be there yet: a day without them would lack its volume.
+                        let mut pools = snap.read().await.clone();
+                        for _ in 0..60 {
+                            if pools.is_some() {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_secs(30)).await;
+                            pools = snap.read().await.clone();
+                        }
+                        match pools {
+                            Some(s) => if let Err(e) = crate::assetstore::save(db, &s).await {
+                                tracing::warn!(error = %e, "asset store: not saved");
+                            },
+                            None => tracing::warn!("asset store: not saved, no pools"),
+                        }
+                    }
                     12.0
                 }
                 Err(e) => {
                     tracing::warn!(job = "rwa", error = %e, "index job not complete; what was not read stays as it was");
-                    0.5
+                    2.0
                 }
             };
             tokio::time::sleep(Duration::from_secs_f64(hours * 3600.0)).await;
@@ -714,6 +760,25 @@ fn keep_own(new: &mut HashMap<String, Token>, old: &[Token]) {
             None => { new.insert(t.id.clone(), t.clone()); }
         }
     }
+}
+
+/// Everything of the last catalog, under what was read this time.
+fn stand_on(new: &mut HashMap<String, Token>, old: &[Token]) {
+    for o in old {
+        match new.get_mut(&o.id) {
+            None => { new.insert(o.id.clone(), o.clone()); }
+            Some(t) => {
+                t.issuer = t.issuer.take().or_else(|| o.issuer.clone());
+                o.chains.iter().for_each(|(c, a)| { t.chains.entry(c.clone()).or_insert_with(|| a.clone()); });
+            }
+        }
+    }
+}
+
+/// The picture an issuer's own list gives for the token at this address.
+pub fn issuer_logo(chain: i64, address: &str) -> Option<String> {
+    let g = CATALOG.read().unwrap();
+    g.as_ref()?.tokens.iter().filter(|t| t.own.as_ref().is_some_and(|o| o.logo.is_some())).find(|t| t.chains.iter().any(|(c, a)| a.eq_ignore_ascii_case(address) && chain_id_of(c) == Some(chain)))?.own.as_ref()?.logo.clone()
 }
 
 /// A kind that could not be read keeps its tokens from the last list. Without this a restart at a busy moment left the
@@ -775,6 +840,23 @@ mod keep_test {
             let v = rwa_tokens(json!({ "query": q }).as_object().unwrap(), &PoolMoney::new()).ok().unwrap();
             println!("{}", serde_json::to_string_pretty(&v["tokens"][0]).unwrap());
         }
+    }
+
+    #[test]
+    fn a_refused_service_takes_nothing_away() {
+        let t = |id: &str, issuer: Option<&str>, at: &[&str]| Token { id: id.into(), name: id.into(), symbol: id.into(), types: vec!["stock".into()], issuer: issuer.map(String::from), market_cap: 1.0, price: Some(9.0), nav_price: None, total_supply: None, isin: None, nav_feed_address: None, source: None, change_30d: None, chains: at.iter().map(|c| (c.to_string(), "0xab".to_string())).collect(), own: None };
+        let old = [t("a", Some("Ondo"), &["ethereum"]), t("b", None, &["bsc"])];
+        let mut new = HashMap::from([("a".to_string(), t("a", None, &["base"]))]);
+        stand_on(&mut new, &old);
+        assert!(new.len() == 2 && new["a"].issuer.as_deref() == Some("Ondo") && new["a"].chains.len() == 2);
+        // The issuer's price goes before the one of an outside service.
+        let mut f = t("own-b", Some("Ondo"), &["bsc"]);
+        f.market_cap = 50.0;
+        f.own = Some(Own { source: "Ondo".into(), quote: Some(10.0), listed: true, supplies: BTreeMap::from([("bsc".to_string(), 5.0)]), ..Default::default() });
+        join_own(&mut new, vec![f]);
+        assert_eq!((new["b"].market_cap, resolve_price(&new["b"], None)), (1.0, (Some(10.0), Some("issuer"))));
+        // A catalog saved before these fields existed still loads.
+        assert!(!serde_json::from_str::<Own>(r#"{"source":"x","link":"y","supplies":{},"claimed":null,"note":null,"kyc":null,"us":null,"how":null}"#).unwrap().listed);
     }
 
     #[test]
@@ -841,7 +923,7 @@ fn says_who(t: &Token) -> Option<String> {
     Some(format!("{} is a token of {}: {}; {}. Check the issuer's own terms before you hold it.", t.symbol, t.issuer.as_deref()?, a["kyc"].as_str()?, a["usPersons"].as_str()?))
 }
 
-/// Resolve token price in order: live on-chain pool price (prices.rs), then CoinGecko, then Coinbase NAV feed.
+/// Resolve token price in order: live on-chain pool price (prices.rs), the issuer's own price, CoinGecko, Coinbase NAV feed.
 pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Option<&'static str>) {
     let keys: Vec<(i64, String)> = t
         .chains
@@ -856,6 +938,9 @@ pub fn resolve_price(t: &Token, chain_filter: Option<&str>) -> (Option<f64>, Opt
                 return (Some((best.usd * 10_000.0).round() / 10_000.0), Some("pool"));
             }
         }
+    }
+    if let Some((p, o)) = t.own.as_ref().and_then(|o| Some((o.quote.filter(|p| p.is_finite() && *p > 0.0)?, o))) {
+        return (Some((p * 10_000.0).round() / 10_000.0), Some(if o.source == "xStocks" { "share_price" } else { "issuer" }));
     }
     if let Some(p) = t.price.filter(|p| p.is_finite() && *p > 0.0) {
         return (Some(p), Some("coingecko"));
@@ -1103,7 +1188,7 @@ pub fn rwa_tokens(a: &Map<String, Value>, money: &PoolMoney) -> Result<Value, To
         "byChain": chains.iter().take(20).map(|(k, (n, m))| json!({ "chain": k, "tokens": n, "marketCapOfTheseTokensAllChainsUsd": round(*m) })).collect::<Vec<_>>(),
         "marketCapNote": "Market caps are each token's total across every chain (CoinGecko has no per-chain supply), so a token on five chains counts in each chain's row; use them to rank tokens, not to size one chain.",
         "tokens": tokens,
-        "note": "Merged from CoinGecko RWA categories, Coinbase tokenized stocks on Base, and Centrifuge, Hastra and TownSquare themselves (readFrom), refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then CoinGecko, then NAV feed, then the fund's own value (issuer_nav). A size of null is not known.",
+        "note": "Read from the issuers themselves (xStocks, Ondo, Robinhood, Coinbase, Spiko, Centrifuge, Hastra, TownSquare), with supplies counted on the chains, and CoinGecko's RWA categories for the rest, refreshed every 12 hours. Zero supply tokens are hidden unless include_zero_supply is true. Price priority is live pool price, then the issuer's own token price (issuer) or the price of the share behind it (share_price), then CoinGecko, then NAV feed, then the fund's own value (issuer_nav). A size of null is not known.",
     });
     if let Some(list) = assets {
         out["matchedAssets"] = json!(asset_count);

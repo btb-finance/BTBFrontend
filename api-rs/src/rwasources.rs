@@ -252,7 +252,7 @@ fn town_list(read: Vec<(BTreeMap<String, f64>, Option<f64>)>) -> Vec<Token> {
             source: "TownSquare".into(), link: "https://docs.townsq.xyz".into(), supplies, claimed: Some(100.0),
             note: Some("What it is worth is not known. The issuer names a price of $100 a token itself; BTB knows no market for it and found no price on the chain, and the code of the contracts is not published. The supply is read from the chain.".into()),
             kyc: Some("Only institutions and professional investors TownSquare has approved; the token moves only between approved wallets".into()),
-            us: Some("excluded: only for investors outside the USA and the Republic of Korea".into()), how: Some("With TownSquare after its checks".into()),
+            us: Some("excluded: only for investors outside the USA and the Republic of Korea".into()), how: Some("With TownSquare after its checks".into()), ..Default::default()
         };
         let mut t = token(symbol, name, kind, Some("TownSquare"), at.iter().map(|(c, a)| (chain_of(*c, "?"), a.to_lowercase())).collect(), own);
         t.total_supply = Some(supply);

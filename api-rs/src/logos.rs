@@ -56,7 +56,7 @@ pub async fn token_logos(http: &reqwest::Client, chain: i64, addrs: &[String]) -
     let mut out: HashMap<String, Option<String>> = HashMap::new();
     let mut ask: Vec<String> = Vec::new();
     for a in addrs.iter().map(|a| a.to_lowercase()).filter(|a| is_addr(a)) {
-        if let Some(l) = crate::tokens::logo(chain, &a) {
+        if let Some(l) = crate::tokens::logo(chain, &a).or_else(|| crate::rwa::issuer_logo(chain, &a)) {
             out.insert(a, Some(l));
         } else {
             match crate::poolsync::logo_lookup(chain, &a) {

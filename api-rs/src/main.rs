@@ -112,6 +112,8 @@ mod registry_tools;
 mod snapshot;
 mod split;
 mod store;
+mod issuers;
+mod assetstore;
 mod rwa;
 mod rwasources;
 mod follow;
@@ -444,7 +446,7 @@ async fn run() {
         indexers::every("rates", Duration::from_mins(30), move || { let (i, h) = (i.clone(), h.clone()); async move { indexers::rates(&i, &h).await } });
         // The Discover pool pipeline (src/poolsync.rs): built hourly.
         let h = http.clone();
-        rwa::start(http.clone());
+        rwa::start(http.clone(), app.index.db.clone(), app.snap.clone());
         // The Discover pool list, built here and served (src/poolsync.rs), every 3 hours.
         indexers::every("poolsync", Duration::from_hours(3), move || { let h = h.clone(); async move { poolsync::refresh(&h).await } });
         // What fixed ranges of the biggest pools earned over 30 days (src/realapr.rs), a few pools at a time.

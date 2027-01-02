@@ -341,22 +341,47 @@ async fn in_batches<F: Future<Output = Batch>>(n: usize, size: usize, ask: impl 
 
 /// aggregate3's (bool success, bytes data)[]: the data of each call that succeeded.
 fn decode_batch(b: &[u8], n: usize) -> Vec<Option<Vec<u8>>> {
-    let mut out = vec![None; n];
-    let arr = u(b, 0) as usize;
-    let len = u(&b[arr..], 0) as usize;
-    let base = arr + 32;
-    for (i, o) in out.iter_mut().enumerate().take(len) {
-        let el = base + u(&b[base..], i) as usize;
-        if el + 64 > b.len() || u(&b[el..], 0) == 0 {
-            continue;
+    // Every place is checked: a node once sent an answer that pointed far outside itself (2027-01-01).
+    let at = |from: usize, i: usize| -> Option<usize> {
+        let x = from.checked_add(i.checked_mul(32)?)?;
+        usize::try_from(u(b.get(x..x.checked_add(32)?)?, 0)).ok()
+    };
+    let one = |base: usize, i: usize| -> Option<Vec<u8>> {
+        let el = base.checked_add(at(base, i)?)?;
+        if at(el, 0)? == 0 {
+            return None;
         }
-        let data = el + u(&b[el..], 1) as usize;
-        let n = u(&b[data..], 0) as usize;
-        if data + 32 + n <= b.len() && n > 0 {
-            *o = Some(b[data + 32..data + 32 + n].to_vec());
+        let data = el.checked_add(at(el, 1)?)?;
+        let n = at(data, 0).filter(|n| *n > 0)?;
+        let from = data.checked_add(32)?;
+        b.get(from..from.checked_add(n)?).map(<[u8]>::to_vec)
+    };
+    let mut out = vec![None; n];
+    let Some((base, len)) = at(0, 0).and_then(|arr| Some((arr.checked_add(32)?, at(arr, 0)?))) else { return out };
+    out.iter_mut().enumerate().take(len).for_each(|(i, o)| *o = one(base, i));
+    out
+}
+
+#[cfg(test)]
+mod decode_test {
+    use super::*;
+
+    #[test]
+    fn a_broken_answer_is_no_answer() {
+        let word = |x: u128| uw(x).to_vec();
+        let good: Vec<u8> = [0x20, 1, 0x20, 1, 0x40, 32, 7].into_iter().flat_map(word).collect();
+        assert_eq!(decode_batch(&good, 2), [Some(word(7)), None]);
+        for i in 0..7 {
+            for bad in [u128::MAX, 4_983_793_823_769_701, 1 << 63, 1344] {
+                let mut b = good.clone();
+                b[i * 32..i * 32 + 32].copy_from_slice(&uw(bad));
+                assert_eq!(decode_batch(&b, 2).len(), 2);
+            }
+        }
+        for cut in 0..good.len() {
+            assert_eq!(decode_batch(&good[..cut], 1), [None]);
         }
     }
-    out
 }
 
 /// The open positions that are out of range, so earn no trading fees: how many, and what they are worth (none when the

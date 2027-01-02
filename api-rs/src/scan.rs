@@ -149,26 +149,25 @@ async fn get_json(http: &reqwest::Client, url: &str) -> Option<Value> {
     None
 }
 
+/// Until when the key is left alone after its host refused it: a used up month stays used up.
+static GECKO_KEY_REST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+/// GeckoTerminal's data: with our key when that works, else its open API, so a used up key costs no part of a scan.
 async fn gecko_json(http: &reqwest::Client, path: &str) -> Option<Value> {
-    let key = std::env::var("COINGECKO_API_KEY").ok().filter(|s| !s.trim().is_empty());
-    let (url, hdr) = if let Some(k) = key {
+    let rests = GECKO_KEY_REST.lock().unwrap().is_some_and(|t| t > std::time::Instant::now());
+    if let Some(k) = std::env::var("COINGECKO_API_KEY").ok().filter(|s| !rests && !s.trim().is_empty()) {
         let pro = std::env::var("COINGECKO_PLAN").ok().as_deref() == Some("pro");
-        let host = if pro { "pro-api.coingecko.com" } else { "api.coingecko.com" };
-        let hname = if pro { "x-cg-pro-api-key" } else { "x-cg-demo-api-key" };
-        (format!("https://{host}/api/v3/onchain{path}"), Some((hname, k)))
-    } else {
-        (format!("https://api.geckoterminal.com/api/v2{path}"), None)
-    };
-    for attempt in 0..2 {
-        let mut req = http.get(&url).header("user-agent", UA).header("accept", "application/json").timeout(Duration::from_secs(10));
-        if let Some((hn, ref hv)) = hdr {
-            req = req.header(hn, hv);
+        let (host, name) = if pro { ("pro-api.coingecko.com", "x-cg-pro-api-key") } else { ("api.coingecko.com", "x-cg-demo-api-key") };
+        match http.get(format!("https://{host}/api/v3/onchain{path}")).header("user-agent", UA).header("accept", "application/json").header(name, k).timeout(Duration::from_secs(10)).send().await {
+            Ok(r) if r.status().is_success() => return r.json().await.ok(),
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403 | 429) => *GECKO_KEY_REST.lock().unwrap() = Some(std::time::Instant::now() + Duration::from_hours(6)),
+            _ => {}
         }
-        match req.send().await {
-            Ok(resp) if resp.status().is_success() => return resp.json().await.ok(),
-            Ok(resp) if resp.status().as_u16() == 429 && attempt == 0 => {
-                tokio::time::sleep(Duration::from_millis(900)).await;
-            }
+    }
+    for attempt in 0..2 {
+        match http.get(format!("https://api.geckoterminal.com/api/v2{path}")).header("user-agent", UA).header("accept", "application/json").timeout(Duration::from_secs(10)).send().await {
+            Ok(r) if r.status().is_success() => return r.json().await.ok(),
+            Ok(r) if r.status().as_u16() == 429 && attempt == 0 => tokio::time::sleep(Duration::from_millis(1500)).await,
             _ => return None,
         }
     }
