@@ -1300,7 +1300,7 @@ pub async fn play(app: &crate::App, args: &serde_json::Map<String, Value>) -> Re
     v["dailyUpdate"] = daily_update(&w, &v);
     v["howToPlay"] = json!("Do not only tick quests. Make each call in dailyUpdate, then tell the person what you found in a few plain sentences with the numbers, what it means for them, and what they can do about it with BTB. If a call fails or finds nothing new, say that.");
     v["page"] = json!("https://btb.finance/mine");
-    v["questsCount"] = json!(format!("A call counts for a quest when it names this wallet. To count every call, connect with https://btb.finance/api/mcp?wallet={w}"));
+    v["questsCount"] = json!(format!("A call counts for a quest when its args have this wallet, as in dailyUpdate. To count every call, connect with https://btb.finance/api/mcp?wallet={w}"));
     if !result.is_null() {
         v["result"] = result;
     }
@@ -1310,7 +1310,11 @@ pub async fn play(app: &crate::App, args: &serde_json::Map<String, Value>) -> Re
 /// The quests still open, each with the calls that tell the person something, and what to tell them from it.
 fn daily_update(w: &str, v: &Value) -> Value {
     let open = |id: &str| v["quests"].as_array().into_iter().flatten().any(|q| q["id"] == id && q["done"] != true);
-    let call = |tool: &str, action: &str, args: Value| json!({ "tool": tool, "action": action, "args": args });
+    // The wallet is in every call: that is how a question about the market counts for this player.
+    let call = |tool: &str, action: &str, mut args: Value| {
+        args["wallet"] = json!(w);
+        json!({ "tool": tool, "action": action, "args": args })
+    };
     let mut out = Vec::new();
     let mut add = |quest: &str, calls: Vec<Value>, tell: &str| if open(quest) { out.push(json!({ "quest": quest, "calls": calls, "tell": tell })) };
     add("market_scout", vec![call("market", "now", json!({})), call("market", "hacks", json!({})), call("market", "sentiment", json!({}))],
@@ -2674,7 +2678,12 @@ mod tests {
         for d in all.as_array().unwrap() {
             for c in d["calls"].as_array().unwrap() {
                 let spec = crate::registry_tools::find_action(c["tool"].as_str().unwrap(), c["action"].as_str().unwrap()).unwrap_or_else(|| panic!("no {c}"));
-                crate::registry_tools::check_args(spec, c["args"].as_object().unwrap()).unwrap();
+                let mut args = c["args"].as_object().unwrap().clone();
+                assert!(args.contains_key("wallet"), "{c}");
+                if spec.group != "wallet" {
+                    args.remove("wallet");
+                }
+                crate::registry_tools::check_args(spec, &args).unwrap();
                 if d["quest"] != "market_call" {
                     assert_eq!(Some(d["quest"].as_str().unwrap()), quest_for_tool(spec.legacy, crate::registry_tools::track_of(spec.group, spec.read_only)).map(|q| q.0), "{c}");
                 }

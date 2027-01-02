@@ -134,7 +134,8 @@ fn ignored(spec: &ActionSpec, args: &Map<String, Value>) -> Vec<String> {
     let schema = registry_tools::legacy_schema(spec.legacy);
     let Some(props) = schema["properties"].as_object() else { return vec![] };
     let free: Vec<&str> = props.keys().map(|k| k.as_str()).filter(|p| !args.contains_key(*p)).collect();
-    args.iter().filter(|(k, v)| !v.is_null() && !props.contains_key(*k) && !QUIET.contains(&k.as_str()) && !k.starts_with('_') && !k.starts_with("utm_")).take(5).map(|(k, _)| {
+    // A wallet on any call names the BTB Mining player it counts for.
+    args.iter().filter(|(k, v)| !v.is_null() && k.as_str() != "wallet" && !props.contains_key(*k) && !QUIET.contains(&k.as_str()) && !k.starts_with('_') && !k.starts_with("utm_")).take(5).map(|(k, _)| {
         let also = meant(k, &free).map(|p| format!(" Did you mean \"{p}\"?")).unwrap_or_default();
         format!("\"{}\" is not an argument of {}, so it was ignored.{also}", quoted(k), spec.legacy)
     }).collect()
