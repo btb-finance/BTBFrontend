@@ -373,6 +373,7 @@ fn today(w: Option<&Value>, m: &Value, first: &mut bool) -> String {
     let words = match checked {
         Some(true) => format!("Day {} in a row. Come back tomorrow.", big(streak)),
         Some(false) if streak > 0.0 => format!("Day {} in a row", big(streak + 1.0)),
+        _ if m["activeDays"].as_i64().unwrap_or(0) > 0 => "Starts a new row of days. Your quests count already".into(),
         _ => "Do this first, then your quests count".into(),
     };
     let right = match checked {
@@ -424,7 +425,7 @@ fn level_part(m: &Value, mine: bool, first: &mut bool) -> String {
     let next = table.get(level as usize);
     let quest = |m: f64| (20.0 * m).round();
     let example = match next {
-        Some((_, _, n, _)) => format!("Your level decides how much your quests give. A 20 XP quest gives you {} XP now, and {} XP at level {}.", quest(*mult), quest(*n), level + 1),
+        Some((_, _, n, _)) => format!("Your level decides how much your quests give. A 20 XP quest gives you {} XP now, and {} XP at level {}. A transaction gives the same XP at every level.", quest(*mult), quest(*n), level + 1),
         None => format!("The highest level. A 20 XP quest gives you {} XP.", quest(*mult)),
     };
     let up = if m["canUpgrade"] == true { format!(r#"<button type="button" class="{}" data-upgrade>Level up</button>"#, if std::mem::take(first) { "btn go" } else { "btn" }) } else { String::new() };

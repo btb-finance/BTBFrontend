@@ -61,12 +61,30 @@ fn apy(m: &Value) -> f64 {
     let base = m["apy7dPct"].as_f64().unwrap_or_else(|| f(&m["baseApyPct"]));
     base + f(&m["rewardApyPct"])
 }
+/// The rate right now, the same number yield compare shows.
+fn now_apy(m: &Value) -> f64 {
+    m["totalApyPct"].as_f64().unwrap_or_else(|| f(&m["baseApyPct"]) + f(&m["rewardApyPct"]))
+}
+/// "9.55% now, 8.80% on its 7 day average"; one number when they are the same.
+fn rate_words(m: &Value) -> String {
+    let (now, week) = (now_apy(m), apy(m));
+    if (now - week).abs() < 0.05 { format!("{now:.2}%") } else { format!("{now:.2}% now, {week:.2}% on its 7 day average") }
+}
+/// What a swap into the dollar coin of the chain costs and what is left of the first year: (fee, gain after the fee).
+fn after_swap(usd: f64, rate: f64) -> (f64, f64) {
+    let fee = usd * crate::swap::BTB_SWAP_FEE_BPS as f64 / 10_000.0;
+    (fee, (usd - fee) * rate / 100.0 - fee)
+}
+/// Older bridged dollars that few places take, next to the chain's own USDC.
+fn bridged_usdc(sym: &str) -> bool {
+    ["USDC.E", "USDBC"].contains(&sym.to_uppercase().as_str())
+}
 /// A market can take this amount without becoming most of its own deposits (at most 10% of its TVL).
 fn fits(m: &Value, usd: f64) -> bool {
     f(&m["tvlUsd"]) >= usd * 10.0
 }
 fn market_brief(m: &Value) -> Value {
-    json!({ "name": m["name"], "protocol": m["protocol"], "kind": m["kind"], "address": m["address"], "apyPct": r2(apy(m)), "apy7dPct": m["apy7dPct"], "tvlUsd": m["tvlUsd"] })
+    json!({ "name": m["name"], "protocol": m["protocol"], "kind": m["kind"], "address": m["address"], "apyPct": r2(now_apy(m)), "steadyApyPct": r2(apy(m)), "apy7dPct": m["apy7dPct"], "tvlUsd": m["tvlUsd"] })
 }
 
 async fn best_for(ctx: &Ctx<'_>, token: &str, chain: i64) -> Vec<Value> {
@@ -430,7 +448,29 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         let (Some(chain), Some(sym)) = (t["chainId"].as_i64(), t["symbol"].as_str()) else { continue };
         let markets = best_for(ctx, sym, chain).await;
         let usd = f(&t["usd"]);
-        let Some(best) = markets.iter().filter(|m| actionable(m) && fits(m, usd)).max_by(|x, y| apy(x).total_cmp(&apy(y))) else { continue };
+        let pick = |l: &[Value]| l.iter().filter(|m| actionable(m) && fits(m, usd)).max_by(|x, y| apy(x).total_cmp(&apy(y))).cloned();
+        let found = pick(&markets);
+        if found.is_none() && bridged_usdc(sym) {
+            // Nowhere to put it as it is: through the chain's own USDC, with the cost of the swap counted.
+            let Some(best) = pick(&best_for(ctx, "USDC", chain).await) else { continue };
+            let (fee, gain) = after_swap(usd, apy(&best));
+            let place = if best["kind"] == "vault" {
+                json!({ "tool": "build_vault_deposit", "arguments": { "chain": chain.to_string(), "vault": best["address"], "wallet": wallet, "amount": "max" }, "after": "the swap confirms" })
+            } else {
+                json!({ "tool": "build_lend", "arguments": { "chain": chain.to_string(), "token": best["tokenAddress"], "wallet": wallet, "amount": "max" }, "after": "the swap confirms" })
+            };
+            opportunities.push(json!({
+                "type": "idle_stablecoin",
+                "chain": t["chain"], "chainId": chain, "token": sym, "amount": t["balance"], "usd": r2(usd),
+                "message": format!("{} {} on {} earns nothing, and no market here takes it. Swap it to USDC (fee about {}), then {} ({}) pays {}: about {} in the first year after the fee.", readable(t["balance"].as_str().unwrap_or("")), sym, chain_name(t["chain"].as_str().unwrap_or("")), money(fee), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate_words(&best), money(gain)),
+                "swapTo": "USDC", "swapFeeUsd": r2(fee),
+                "extraPerYearUsd": r2(gain),
+                "to": market_brief(&best),
+                "act": [{ "tool": "build_swap", "arguments": { "chain": chain.to_string(), "tokenIn": t["address"], "tokenOut": best["tokenAddress"], "amount": "max", "wallet": wallet } }, place],
+            }));
+            continue;
+        }
+        let Some(best) = found.as_ref() else { continue };
         let rate = apy(best);
         let token_addr = t["address"].as_str().unwrap_or(sym);
         let (tool, args) = if best["kind"] == "vault" {
@@ -441,7 +481,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         opportunities.push(json!({
             "type": "idle_stablecoin",
             "chain": t["chain"], "chainId": chain, "token": sym, "amount": t["balance"], "usd": r2(usd),
-            "message": format!("{} {} on {} earns nothing. {} ({}) pays {:.2}%: about {} a year.", readable(t["balance"].as_str().unwrap_or("")), sym, chain_name(t["chain"].as_str().unwrap_or("")), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate, money(usd * rate / 100.0)),
+            "message": format!("{} {} on {} earns nothing. {} ({}) pays {}: about {} a year.", readable(t["balance"].as_str().unwrap_or("")), sym, chain_name(t["chain"].as_str().unwrap_or("")), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate_words(best), money(usd * rate / 100.0)),
             "extraPerYearUsd": r2(usd * rate / 100.0),
             "to": market_brief(best),
             "act": [{ "tool": tool, "arguments": args }],
@@ -474,7 +514,7 @@ pub async fn wallet_overview(a: &Map<String, Value>, ctx: &Ctx<'_>) -> Result<Va
         opportunities.push(json!({
             "type": "better_vault",
             "chain": p["chain"], "chainId": chain, "token": sym, "usd": r2(usd),
-            "message": format!("{} in {} {} on {} earns {:.2}%. {} ({}) pays {:.2}% on the same token: about {} more a year.", money(usd), protocol, p["symbol"].as_str().unwrap_or(""), chain_name(p["chain"].as_str().unwrap_or("")), now.unwrap_or(0.0), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), apy(best), money(usd * gain / 100.0)),
+            "message": format!("{} in {} {} on {} earns {}. {} ({}) pays {} on the same token: about {} more a year.", money(usd), protocol, p["symbol"].as_str().unwrap_or(""), chain_name(p["chain"].as_str().unwrap_or("")), current.map(rate_words).unwrap_or_default(), best["name"].as_str().unwrap_or(""), best["protocol"].as_str().unwrap_or(""), rate_words(best), money(usd * gain / 100.0)),
             "extraPerYearUsd": r2(usd * gain / 100.0),
             "from": current.map(market_brief), "to": market_brief(best),
             "act": [{ "tool": "build_vault_withdraw", "arguments": { "chain": chain.to_string(), "vault": addr, "wallet": wallet, "amount": "max" } }, deposit],
@@ -698,6 +738,20 @@ async fn solana_overview(ctx: &Ctx<'_>, wallet: &str) -> Result<Value, ToolError
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_rate_and_the_swap_fee_is_counted() {
+        // The Noon vault of 2027-01-02: compare said 9.55%, the overview 8.80%.
+        let noon = json!({ "totalApyPct": 9.55, "baseApyPct": 6.69, "rewardApyPct": 2.85, "apy7dPct": 5.95 });
+        let b = market_brief(&noon);
+        assert_eq!((b["apyPct"].as_f64(), b["steadyApyPct"].as_f64()), (Some(9.55), Some(8.8)));
+        assert_eq!(rate_words(&noon), "9.55% now, 8.80% on its 7 day average");
+        assert_eq!(rate_words(&json!({ "totalApyPct": 2.8, "baseApyPct": 2.8 })), "2.80%");
+        let (fee, gain) = after_swap(1308.69, 2.8);
+        assert_eq!((format!("{fee:.2}"), format!("{gain:.2}")), ("13.09".into(), "23.19".into()));
+        assert!(after_swap(163.0, 0.5).1 < 1.0, "not worth the fee, so it is not shown");
+        assert!(bridged_usdc("USDC.e") && bridged_usdc("USDbC") && !bridged_usdc("USDC"));
+    }
 
     #[test]
     fn an_overview_says_what_stands_on_each_network() {

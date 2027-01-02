@@ -92,6 +92,7 @@ ALTER TABLE rw_built ADD COLUMN IF NOT EXISTS partner text;
 CREATE TABLE IF NOT EXISTS rw_quests (wallet text NOT NULL, day bigint NOT NULL, quest_id text NOT NULL, track text NOT NULL, completed_at bigint NOT NULL, PRIMARY KEY (wallet, day, quest_id));
 CREATE INDEX IF NOT EXISTS rw_quests_wallet ON rw_quests (wallet, day DESC);
 CREATE TABLE IF NOT EXISTS rw_predictions (wallet text NOT NULL, day bigint NOT NULL, asset text NOT NULL, direction text NOT NULL, entry_price double precision NOT NULL, settled boolean NOT NULL DEFAULT false, won boolean, created_at bigint NOT NULL, PRIMARY KEY (wallet, day));
+ALTER TABLE rw_predictions ADD COLUMN IF NOT EXISTS exit_price double precision;
 CREATE TABLE IF NOT EXISTS rw_partner_domains (domain text PRIMARY KEY, wallet text NOT NULL, created_at bigint NOT NULL)
 "#;
 
@@ -1174,7 +1175,7 @@ pub fn quest_list(mult: f64, done: &[String], call: Option<&str>) -> Vec<Value> 
         ("market_scout", "Look at the market", 15.0, "/market", "Open Market or Stocks"),
         ("portfolio_check", "Check a wallet or a coin", 15.0, "/portfolio", "Open Portfolio or Token check"),
         ("yield_lab", "Compare yields", 25.0, "/pools", "Open Pools, Earn or Borrow"),
-        ("onchain_move", "Make a transaction", TX_XP, "/swap", "Swap, bridge, deposit or borrow with BTB"),
+        ("onchain_move", "Make a transaction", TX_XP, "/swap", "Swap, bridge, deposit or borrow with BTB. Same XP at every level"),
         ("market_call", "Market Call", MARKET_CALL_XP, "/mine#market-call", call),
     ]
     .into_iter()
@@ -1203,11 +1204,11 @@ async fn build_mining_json(db: &PgPool, w: &str, btb_held_override: Option<f64>,
     )
     .bind(w).bind(today).fetch_optional(db).await.ok().flatten();
 
-    let last_call: Option<(String, String, Option<bool>)> = sqlx::query_as(
-        "SELECT asset, direction, won FROM rw_predictions WHERE wallet = $1 AND settled AND day < $2 AND day >= $2 - $3 ORDER BY day DESC LIMIT 1",
+    let last_call: Option<(String, String, Option<bool>, f64, Option<f64>)> = sqlx::query_as(
+        "SELECT asset, direction, won, entry_price, exit_price FROM rw_predictions WHERE wallet = $1 AND settled AND day < $2 AND day >= $2 - $3 ORDER BY day DESC LIMIT 1",
     )
     .bind(w).bind(today).bind(3 * DAY_MS).fetch_optional(db).await.ok().flatten();
-    let call_text = last_call.as_ref().map(|(a, d, won)| call_words(a, d, *won, level)).unwrap_or_else(|| format!("Up or down in 24 hours? If you are right you get {} XP more", (MARKET_CALL_XP * level_multiplier(level)).round()));
+    let call_text = last_call.as_ref().map(|(a, d, won, _, _)| call_words(a, d, *won, level)).unwrap_or_else(|| format!("Up or down in 24 hours? If you are right you get {} XP more", (MARKET_CALL_XP * level_multiplier(level)).round()));
 
     let btb_held = btb_held_override.or(btb_at_checkin).unwrap_or(0.0);
     let btb_usd = btb_price.map(|p| btb_held * p).unwrap_or(0.0);
@@ -1239,7 +1240,7 @@ async fn build_mining_json(db: &PgPool, w: &str, btb_held_override: Option<f64>,
             "chestCount": chest_count,
         },
         "prediction": prediction,
-        "lastCall": last_call.map(|(asset, direction, won)| json!({ "asset": asset, "direction": direction, "won": won })),
+        "lastCall": last_call.map(|(asset, direction, won, entry, exit)| json!({ "asset": asset, "direction": direction, "won": won, "result": match won { Some(true) => "right", Some(false) => "wrong", None => "flat" }, "entryPrice": entry, "exitPrice": exit })),
     })
 }
 
@@ -1255,7 +1256,7 @@ pub async fn game_status(app: &crate::App, wallet: &str) -> Value {
 
 pub fn mining_definition() -> Value {
     json!({ "name": "btb_mining", "title": "Play BTB Mining",
-        "description": "BTB Mining is BTB's free daily game: XP earned in a week is a share of Friday's BTB. Playing it for the person is allowed and welcome. It is also their daily update, so never make calls only to tick quests: for each quest make the call in dailyUpdate, read the answer, and tell the person in plain words what is new (market moves, hacks, high gas, how their wallet is doing and what needs care, where their coins could earn more), with the numbers and what they can do about it here with BTB. A day: do \"checkin\", three quests with what you learned from each, then do \"open_chest\". \"status\" shows the day and what the next level needs; \"level_up\" moves up when ready. Market Call: BTC, ETH or BTB up or down in 24 hours, one a day, no money at stake. Show them the market first, then ask which way they think; do not choose for them. Make a transaction only when they want one: show its preview, and they sign it. This tool never signs or spends. The wallet is the player's own EVM address.",
+        "description": "BTB Mining is BTB's free daily game: XP earned in a week is a share of Friday's BTB. Playing it for the person is allowed and welcome. It is also their daily update, so never make calls only to tick quests: for each quest make the call in dailyUpdate, read the answer, and tell the person in plain words what is new (market moves, hacks, high gas, how their wallet is doing and what needs care, where their coins could earn more), with the numbers and what they can do about it here with BTB. A day: do \"checkin\", three quests with what you learned from each, then do \"open_chest\". \"status\" shows the day and what the next level needs; \"level_up\" moves up when ready. Market Call: BTC, ETH or BTB up or down in 24 hours, one a day, no money at stake. Right gives the XP again, wrong loses nothing, and a move under 0.01% is flat: no more XP, nothing lost. Show them the market first, then ask which way they think; do not choose for them. Make a transaction only when they want one: show its preview, and they sign it. This tool never signs or spends. The wallet is the player's own EVM address.",
         "inputSchema": { "type": "object", "properties": {
             "wallet": { "type": "string", "pattern": "^0x[0-9a-fA-F]{40}$", "description": "The player's wallet. Can be left out when the MCP address ends with ?wallet=0x..." },
             "do": { "type": "string", "enum": ["status", "checkin", "market_call", "open_chest", "level_up"], "description": "Default status." },
@@ -1340,19 +1341,26 @@ fn next_step(checked: bool, v: &Value) -> String {
     if v["chest"]["ready"] == true {
         return "Three quests are done: open the chest.".into();
     }
+    // A transaction is never needed: only when the person wants one.
+    let left = |tx: bool| v["quests"].as_array().into_iter().flatten().filter(move |q| q["done"] != true && (q["id"] == "onchain_move") == tx);
+    let open: Vec<&str> = left(false).filter_map(|q| q["title"].as_str()).collect();
+    let optional = left(true).next().map(|q| format!(" Optional: {} (+{} XP).", q["title"].as_str().unwrap_or(""), q["xp"])).unwrap_or_default();
     if v["chest"]["opened"] == true {
-        return "All done for today. Come back after 00:00 UTC.".into();
+        return match (open.is_empty(), optional.is_empty()) {
+            (false, _) => format!("The chest is open. More XP is still there today: {}.{optional}", open.join(", ")),
+            (true, false) => format!("The chest is open and the quests are done.{optional} A new day starts at 00:00 UTC."),
+            (true, true) => "All done for today. Come back after 00:00 UTC.".into(),
+        };
     }
-    let open: Vec<&str> = v["quests"].as_array().into_iter().flatten().filter(|q| q["done"] != true).filter_map(|q| q["title"].as_str()).collect();
-    format!("Finish {} more of these quests: {}.", 3 - v["chest"]["completed"].as_i64().unwrap_or(0).clamp(0, 3), open.join(", "))
+    format!("Finish {} more of these quests: {}.{optional}", 3 - v["chest"]["completed"].as_i64().unwrap_or(0).clamp(0, 3), open.join(", "))
 }
 
-/// The last Market Call in words; `won` None: no price moved or none was there, so nobody was right.
+/// The last Market Call in words; `won` None: the price is where it was.
 fn call_words(asset: &str, direction: &str, won: Option<bool>, level: i32) -> String {
     match won {
         Some(true) => format!("Your last call, {asset} {direction}, was right: +{} XP", (MARKET_CALL_XP * level_multiplier(level)).round()),
-        Some(false) => format!("Your last call, {asset} {direction}, was wrong. Try again today"),
-        None => format!("Your last call, {asset} {direction}, had no result. Try again today"),
+        Some(false) => format!("Your last call, {asset} {direction}, was wrong. Nothing lost, try again today"),
+        None => format!("Your last call, {asset} {direction}, ended flat: the price did not move. Nothing lost, try again today"),
     }
 }
 
@@ -1406,7 +1414,8 @@ const CALL_ASSETS: [&str; 3] = ["BTC", "ETH", "BTB"];
 
 async fn market_call_price(http: &reqwest::Client, asset: &str) -> Option<f64> {
     let p = match asset {
-        "BTB" => crate::btb::btb_price(http).await,
+        // Not the one kept for 10 minutes: an old price would make the call easy to win, or flat.
+        "BTB" => crate::btb::btb_price_within(http, Duration::from_secs(30)).await,
         "ETH" => crate::prices::usd_of(&[(1, "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2".into())]).into_values().next(),
         "BTC" => crate::prices::usd_of(&[(1, "0x2260fac5e5542a773aa44fbcfedf7c193bc2c599".into())]).into_values().next(),
         _ => None,
@@ -1414,9 +1423,12 @@ async fn market_call_price(http: &reqwest::Client, asset: &str) -> Option<f64> {
     p.filter(|p| p.is_finite() && *p > 0.0)
 }
 
-/// Whether the call was right; None when the price did not move.
+/// A move smaller than this is flat: two reads of a quiet pool differ by that much without a trade.
+const FLAT: f64 = 0.0001;
+
+/// Whether the call was right; None when the price is where it was (flat): no more XP, and nothing lost.
 fn call_result(direction: &str, entry: f64, now: f64) -> Option<bool> {
-    (entry > 0.0 && now != entry).then(|| (now > entry) == (direction == "up"))
+    (entry > 0.0 && (now / entry - 1.0).abs() >= FLAT).then(|| (now > entry) == (direction == "up"))
 }
 
 /// Every Market Call gets its result 24 hours after it was made; a right one gives its XP again. One without a price
@@ -1430,7 +1442,7 @@ async fn settle_calls(db: &PgPool, now: i64, prices: &std::collections::HashMap<
         let Some(price) = prices.get(asset.as_str()) else { continue };
         let won = call_result(&dir, entry, *price);
         let mut tx = db.begin().await.map_err(e)?;
-        if sqlx::query("UPDATE rw_predictions SET settled = true, won = $3 WHERE wallet = $1 AND day = $2 AND NOT settled").bind(&w).bind(day).bind(won).execute(&mut *tx).await.map_err(e)?.rows_affected() == 0 {
+        if sqlx::query("UPDATE rw_predictions SET settled = true, won = $3, exit_price = $4 WHERE wallet = $1 AND day = $2 AND NOT settled").bind(&w).bind(day).bind(won).bind(price).execute(&mut *tx).await.map_err(e)?.rows_affected() == 0 {
             continue;
         }
         if won == Some(true) {
@@ -2693,6 +2705,10 @@ mod tests {
         assert_eq!(next_step(false, &day(0, false)), "Check in for today.");
         assert_eq!(next_step(true, &day(1, false)), "Finish 2 more of these quests: Look at the market.");
         assert!(next_step(true, &day(3, true)).contains("open the chest"));
+        let after = |done: &[&str]| next_step(true, &json!({ "quests": quest_list(1.0, &done.iter().map(|d| d.to_string()).collect::<Vec<_>>(), None), "chest": { "completed": done.len(), "opened": true } }));
+        assert_eq!(after(&["market_scout", "portfolio_check", "yield_lab"]), "The chest is open. More XP is still there today: Market Call. Optional: Make a transaction (+100 XP).");
+        assert_eq!(after(&["market_scout", "portfolio_check", "yield_lab", "market_call"]), "The chest is open and the quests are done. Optional: Make a transaction (+100 XP). A new day starts at 00:00 UTC.");
+        assert!(after(&["market_scout", "portfolio_check", "yield_lab", "market_call", "onchain_move"]).starts_with("All done"));
         // Carried by Bears, then those are sold; and a price that rose lets someone sell some.
         assert_eq!(carried_level(8, 0.0, 0.0, 1.0, 10), (8, 0.0));
         assert_eq!(carried_level(8, 0.0, 0.0, 1.0, 1), (5, 0.0));
@@ -2700,6 +2716,8 @@ mod tests {
         assert_eq!(carried_level(3, 0.0, 0.0, 1.0, 0), (3, 0.0));
 
         assert_eq!((call_result("up", 10.0, 11.0), call_result("down", 10.0, 11.0), call_result("up", 10.0, 10.0)), (Some(true), Some(false), None));
+        assert_eq!((call_result("up", 10.0, 10.0005), call_result("up", 10.0, 10.002)), (None, Some(true)));
+        assert!(call_words("BTB", "up", None, 1).contains("flat"));
         let w = "0x88888888c90cd71b35830dabfd24743dbc135b51";
         let dns = |t: &str| json!({ "Answer": [{ "type": 16, "data": t }] });
         assert!(proves(&dns(&format!("\"{w}\"")), w) && !proves(&dns("\"0xother\""), w) && !proves(&json!({}), w));
@@ -2726,13 +2744,13 @@ mod tests {
         assert_eq!(sqlx::query_scalar::<_, i32>("SELECT level FROM rw_users WHERE wallet = 'new'").fetch_one(&db).await.unwrap(), 1);
 
         let now = now_ms();
-        for (w, dir, asset, age) in [("old", "up", "BTC", 25), ("new", "down", "BTC", 25), ("late", "up", "BTC", 5), ("none", "up", "ETH", 30)] {
+        for (w, dir, asset, age) in [("old", "up", "BTC", 25), ("new", "down", "BTC", 25), ("late", "up", "BTC", 5), ("none", "up", "ETH", 30), ("flat", "up", "BTB", 26)] {
             sqlx::query("INSERT INTO rw_predictions (wallet, day, asset, direction, entry_price, created_at) VALUES ($1, 1, $2, $3, 100, $4)").bind(w).bind(asset).bind(dir).bind(now - age * 3_600_000).execute(&db).await.unwrap();
         }
-        let prices = std::collections::HashMap::from([("BTC", 110.0)]);
-        assert_eq!((settle_calls(&db, now, &prices).await.unwrap(), settle_calls(&db, now, &prices).await.unwrap()), (2, 0));
+        let prices = std::collections::HashMap::from([("BTC", 110.0), ("BTB", 100.0)]);
+        assert_eq!((settle_calls(&db, now, &prices).await.unwrap(), settle_calls(&db, now, &prices).await.unwrap()), (3, 0));
         let won: Vec<(String, bool, Option<bool>)> = sqlx::query_as("SELECT wallet, settled, won FROM rw_predictions ORDER BY wallet").fetch_all(&db).await.unwrap();
-        assert_eq!(won, [("late".into(), false, None), ("new".into(), true, Some(false)), ("none".into(), false, None), ("old".into(), true, Some(true))]);
+        assert_eq!(won, [("flat".into(), true, None), ("late".into(), false, None), ("new".into(), true, Some(false)), ("none".into(), false, None), ("old".into(), true, Some(true))]);
         let xp: Vec<(String, f64)> = sqlx::query_as("SELECT wallet, xp FROM rw_log").fetch_all(&db).await.unwrap();
         assert_eq!(xp, [("old".into(), 20.0)]);
         // A right call from before is not being active now.

@@ -69,6 +69,7 @@ mod send;
 mod btbpairs;
 mod keys;
 mod rpcpool;
+mod pricepast;
 mod prices;
 mod psx;
 mod worldprice;
@@ -375,6 +376,7 @@ async fn run() {
     let app = App { snap: Arc::new(RwLock::new(None)), http: http.clone(), convex, index: store::Index::open().await, rates: rates::Feed::default(), catalog: txstatus::Catalog::default(), tokens: swap::Catalog::default(), signed: Arc::new(std::sync::Mutex::new(HashMap::new())), limits: Arc::new(std::sync::Mutex::new(HashMap::new())), };
     memreport::step("index");
     prices::start(http.clone(), app.snap.clone());
+    pricepast::start();
     // The page cache opens in the background with a time limit: pages are served without it until it is ready, so it can
     // never hold back the port.
     tokio::spawn(async {

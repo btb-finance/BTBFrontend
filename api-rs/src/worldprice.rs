@@ -25,7 +25,7 @@ const MIN_LIQ: f64 = 50_000.0;
 pub fn definitions(read: &Value) -> Vec<Value> {
     vec![
         json!({ "name": "price", "title": "Price of anything",
-            "description": "One price for any symbol: crypto (BTC, ETH, SOL, any token, read live from on-chain pools every 10 seconds on EVM chains and from Jupiter on Solana), tokenized US stocks and ETFs (AAPL, TSLA, SPY: every tokenized version with issuer, chains, live on-chain price and who can buy it), and Pakistan Stock Exchange shares (psx:OGDC, in PKR). The cheapest call for a price; price_list (free) lists what is covered.",
+            "description": "One price for any symbol: crypto (BTC, ETH, SOL, any token, read live from on-chain pools every 10 seconds on EVM chains and from Jupiter on Solana), tokenized US stocks and ETFs (AAPL, TSLA, SPY: every tokenized version with issuer, chains, live on-chain price and who can buy it), and Pakistan Stock Exchange shares (psx:OGDC, in PKR). Crypto comes with change24hPct, null when a day ago is not known. The cheapest call for a price; price_list (free) lists what is covered.",
             "inputSchema": { "type": "object", "properties": {
                 "symbol": { "type": "string", "description": "BTC, ETH, SOL, AAPL, TSLA, AAPLX, psx:OGDC, or a token address with chain." },
                 "market": { "type": "string", "enum": ["crypto", "stock", "psx"], "description": "Only when a symbol means two things (a ticker and a token)." },
@@ -115,10 +115,19 @@ async fn crypto(http: &reqwest::Client, sym: &str, chain: Option<&str>) -> Optio
         (None, Some(s)) => (s, vec![]),
         (None, None) => return None,
     };
+    // Our own note of a day ago; for a big coin without one yet, its perp market.
+    let (change, change_from) = match main["change24hPct"].as_f64() {
+        Some(c) => (Some(c), if main["from"].is_string() { "dollar stablecoin, counted as $1" } else if main["from"]["source"] == "Jupiter" { "Jupiter" } else { "our on-chain price 24 hours ago" }),
+        None => match main["priceUsd"].as_f64() {
+            Some(p) => (crate::pricepast::from_perp(http, sym, p).await, "Hyperliquid"),
+            None => (None, ""),
+        },
+    };
     let mut also = also;
     also.extend(evm.iter().skip(1).take(6).map(|(c, a, t)| crate::prices::token_view(*c, a, t)));
     Some(json!({
         "symbol": sym.to_uppercase(), "market": "crypto", "currency": "USD", "priceUsd": main["priceUsd"],
+        "change24hPct": change.map(|c| (c * 100.0).round() / 100.0), "change24hFrom": change.map(|_| change_from),
         "best": main, "otherChains": also,
         "how": "Read live from on-chain pools: on EVM chains every 10 seconds through each token's deepest pool ($50K+) to a dollar stablecoin; on Solana from Jupiter. The deepest market gives priceUsd.",
     }))

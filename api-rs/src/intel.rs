@@ -165,11 +165,13 @@ fn f64_of(v: &Value) -> f64 {
 
 // ---- 1. Hyperliquid perp_markets ----
 
-pub async fn perp_markets(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+/// Every Hyperliquid perp with its price, day change, volume and funding, read at most every 30 seconds.
+pub async fn perp_rows(http: &reqwest::Client) -> Result<Vec<Value>, ToolError> {
     static CACHE: LazyLock<RwLock<Option<(Instant, Vec<Value>)>>> = LazyLock::new(|| RwLock::new(None));
-    let rows: Vec<Value> = if let Some(hit) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 30).map(|(_, v)| v.clone())) {
-        hit
-    } else {
+    if let Some(hit) = CACHE.read().ok().and_then(|g| g.as_ref().filter(|(t, _)| t.elapsed().as_secs() < 30).map(|(_, v)| v.clone())) {
+        return Ok(hit);
+    }
+    {
         let resp: Value = http
             .post("https://api.hyperliquid.xyz/info")
             .json(&json!({ "type": "metaAndAssetCtxs" }))
@@ -210,8 +212,12 @@ pub async fn perp_markets(a: &Map<String, Value>, http: &reqwest::Client) -> Res
         if let Ok(mut g) = CACHE.write() {
             *g = Some((Instant::now(), built.clone()));
         }
-        built
-    };
+        Ok(built)
+    }
+}
+
+pub async fn perp_markets(a: &Map<String, Value>, http: &reqwest::Client) -> Result<Value, ToolError> {
+    let rows = perp_rows(http).await?;
 
     let coin_q = opt_str(a, "coin")?.map(|s| s.to_uppercase());
     let sort_by = opt_str(a, "sortBy")?.unwrap_or_else(|| "volume".into());

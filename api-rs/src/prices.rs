@@ -547,6 +547,7 @@ fn pool_json(chain: i64, p: &PoolPx) -> Value {
 fn token_json(chain: i64, addr: &str, t: &TokenPx) -> Value {
     json!({
         "chainId": chain, "chain": crate::portfolio::chain_label(chain), "token": addr, "symbol": t.symbol, "priceUsd": t.usd,
+        "change24hPct": if t.anchor { Some(0.0) } else { crate::pricepast::change_24h(chain, addr, t.usd) },
         "from": if t.anchor { json!("dollar stablecoin, counted as $1") } else { json!({ "pool": t.pool, "poolTvlUsd": t.pool_tvl.round(), "poolsChecked": t.pools, "poolsAgreeing": t.agree }) },
         "confidence": if !t.live { "low: last trade price, no liquidity at the current price" } else if t.anchor || t.agree >= 2 { "high" } else if t.pools == 1 { "single pool" } else { "low: pools disagree" },
         "secondsAgo": t.at.elapsed().as_secs(),
@@ -754,6 +755,12 @@ pub fn by_symbol(symbol: &str) -> Vec<(i64, String, TokenPx)> {
         .collect();
     v.sort_by(|a, b| b.2.pool_tvl.total_cmp(&a.2.pool_tvl));
     v
+}
+
+/// Every live price with a pool deep enough to set one, for the notes of the past day (pricepast.rs).
+pub fn all_live() -> Vec<(i64, String, f64)> {
+    let st = STORE.read().unwrap();
+    st.tokens.iter().filter(|(_, t)| t.live && !t.anchor && t.at.elapsed() < Duration::from_mins(2)).map(|((c, a), t)| (*c, a.clone(), t.usd)).collect()
 }
 
 /// Live prices of these (chain, address) tokens where read in the last two minutes.

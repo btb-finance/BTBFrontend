@@ -281,8 +281,13 @@ pub async fn build(http: &reqwest::Client, wallet: &str, action: &str, count: Op
 /// BTB's USD price: what 1,000,000 BTB sells for in USDC on Ethereum at the best route right now, kept 10 minutes.
 /// No price feed lists BTB, and its pool token, BTBB and the pool token are 1:1 with it.
 pub async fn btb_price(http: &reqwest::Client) -> Option<f64> {
+    btb_price_within(http, std::time::Duration::from_mins(10)).await
+}
+
+/// The same, read again when the kept one is older than this (a Market Call needs the price of now).
+pub async fn btb_price_within(http: &reqwest::Client, age: std::time::Duration) -> Option<f64> {
     static C: std::sync::LazyLock<std::sync::Mutex<Option<(std::time::Instant, f64)>>> = std::sync::LazyLock::new(Default::default);
-    if let Some((at, p)) = *C.lock().unwrap() && at.elapsed() < std::time::Duration::from_mins(10) {
+    if let Some((at, p)) = *C.lock().unwrap() && at.elapsed() < age {
         return Some(p);
     }
     let amount = format!("1000000{}", "0".repeat(18));
